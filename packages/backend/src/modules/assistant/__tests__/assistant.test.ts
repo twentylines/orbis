@@ -47,7 +47,7 @@ class DashboardRoutes {
     return {
       app: urn === 'music:store' ? null : installed,
       info: { urn, name: urn === 'photos:store' ? 'Photos\n of   mine' : 'Music', version: '2.1', port: 8300, form_fields: fields },
-      metadata: { latestVersion: 2 },
+      metadata: { latestVersion: 2, ...(urn === 'music:store' && { repository }) },
     };
   }
 
@@ -105,6 +105,7 @@ let installed: Record<string, unknown> | null;
 let fields: unknown[];
 let hash: string;
 let everyone: boolean;
+let repository: string;
 let hangs: boolean;
 let refuses: boolean;
 let misunderstood: string[];
@@ -121,6 +122,7 @@ beforeEach(async () => {
   fields = [];
   hash = 'a'.repeat(64);
   everyone = false;
+  repository = 'store:main';
   hangs = false;
   refuses = false;
   misunderstood = [];
@@ -262,7 +264,7 @@ it('is off until a signed-in person switches it on', async () => {
   expect((await choose('claude:anna')).status).toBe(409);
   expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(409);
   expect(questions).toHaveLength(0);
-  const own = { authorization: agentTickets.issue(3, 'PUT', '/api/assistant') };
+  const own = { authorization: agentTickets.issue(3, 'PUT', '/api/assistant', { name: 'Claude', rights: [] }) };
   expect((await send('PUT', '', { enabled: true }, own)).status).toBe(403);
   expect(asked).toEqual([]);
   expect((await send('PUT', '', { enabled: true })).status).toBe(200);
@@ -483,7 +485,7 @@ it('shows everything an install would really do, and installs only that', async 
   const answers: string[] = [];
   program = async ({ key }, say) => {
     for (const settings of [{}, { ADMIN: 'root', exposed: true, domain: 'music.test' }])
-      answers.push((await use(key, 'install_app', { app: 'music:store', settings })).text);
+      answers.push((await use(key, 'install_app', { app: 'music:store', repository: 'store:main', settings })).text);
     say({ done: true });
   };
   const { id } = await ask('Install Music');
@@ -509,6 +511,11 @@ it('shows everything an install would really do, and installs only that', async 
   await decide(id, String(action?.id), true);
   expect(received).not.toHaveBeenCalled();
   expect(actions(await ended(id))).toMatchObject([{ state: 'failed', result: expect.stringContaining('has changed meanwhile') }]);
+  repository = 'other:main';
+  await ask('Again', id);
+  await ended(id);
+  expect(answers.at(-1)).toContain('Read get_app again');
+  repository = 'store:main';
   await ask('Again', id);
   const again = actions(await ended(id))[0];
   await decide(id, String(again?.id), true);

@@ -157,14 +157,21 @@ const SelectTrigger = ({ className, error, label, children, value: _value, onCle
   const errorId = `${triggerId}-error`;
   const message = error || (context.invalid ? 'Choose an option.' : undefined);
   return (
-    <label htmlFor={triggerId} className={clsx(!fitContent && 'w-100', className)}>
+    <label
+      {...(label ? { part: 'form.row' } : undefined)}
+      data-invalid={(Boolean(label) && Boolean(message)) || undefined}
+      data-disabled={(Boolean(label) && (context.disabled || props.disabled)) || undefined}
+      htmlFor={triggerId}
+      className={clsx(!fitContent && 'w-100', className)}
+    >
       {Boolean(label) && (
-        <span id={labelId} className="form-label">
+        <span part="form.label" id={labelId} className="form-label">
           {label}
         </span>
       )}
       <div className="position-relative">
         <DropdownMenuTrigger
+          part="select"
           {...props}
           id={triggerId}
           ref={context.trigger}
@@ -187,7 +194,7 @@ const SelectTrigger = ({ className, error, label, children, value: _value, onCle
         </DropdownMenuTrigger>
       </div>
       {message && (
-        <div id={errorId} className="invalid-feedback d-block">
+        <div part="form.problem" id={errorId} className="invalid-feedback d-block">
           {message}
         </div>
       )}
@@ -235,11 +242,14 @@ const SelectItem = ({ className, children, textValue, ...props }: ItemProps) => 
   const text = typeof children === 'string' ? children : undefined;
   return (
     <Menu.RadioItem
+      part="menu.item"
       className={clsx('position-relative d-flex align-items-center dropdown-item orbis-select-item', className)}
       textValue={textValue || textOf(children) || props.value}
       {...props}
     >
-      <span className="orbis-select-item-text">{text ? <WrapWords text={text} /> : children}</span>
+      <span part="menu.item.label" className="orbis-select-item-text">
+        {text ? <WrapWords text={text} /> : children}
+      </span>
       <span className="orbis-select-item-indicator" aria-hidden="true">
         <Menu.ItemIndicator>
           <IconCheck size={20} />

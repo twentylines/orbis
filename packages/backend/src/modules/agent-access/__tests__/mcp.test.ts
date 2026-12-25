@@ -5,13 +5,15 @@ import path from 'node:path';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
+import { readJson } from '@/common/large-text';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthMiddleware } from '@/modules/auth/auth.middleware';
 import { AuthService } from '@/modules/auth/auth.service';
 import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, Delete, Get, type INestApplication, Param, Patch, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
 import cookieParser from 'cookie-parser';
@@ -26,6 +28,8 @@ import { McpController } from '../mcp.controller';
 import { McpService } from '../mcp.service';
 
 const received = vi.fn();
+const css = 'a { }\n'.repeat(15_000);
+const agent = { name: 'Claude', rights: [] };
 const info = {
   urn: 'demo:store',
   name: 'Demo',
@@ -53,6 +57,22 @@ class DashboardRoutes {
     return { requestId: 'task-1' };
   }
 
+  @Post('themes/publishing/:id/request')
+  publish(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
+    received(request.agent, id, body);
+    return { waiting: true };
+  }
+
+  @Get('themes/packages/:id/files')
+  theme() {
+    return { version: '1.0.0', digest: 'a', files: { 'theme.json': '{}', 'theme.css': css }, others: [] };
+  }
+
+  @Post('themes/check')
+  check() {
+    return { ok: true, messages: [], text: 'fine' };
+  }
+
   @Delete('app-lifecycle/:urn/uninstall')
   uninstall(@Body() body: unknown) {
     received(body);
@@ -62,7 +82,7 @@ class DashboardRoutes {
 
 const user = { id: 3, username: 'me', password: 'hash-1', operator: true };
 let folder: string;
-let app: INestApplication;
+let app: NestExpressApplication;
 let base: string;
 let keys: AgentKeysService;
 const users = mock<UserRepository>();
@@ -95,9 +115,10 @@ beforeEach(async () => {
       { provide: LoggerService, useValue: mock<LoggerService>() },
     ],
   }).compile();
-  app = module.createNestApplication();
+  app = module.createNestApplication<NestExpressApplication>();
   app.setGlobalPrefix('/api');
   app.use(cookieParser());
+  readJson(app);
   const middleware = new AuthMiddleware(mock<CacheService>(), config, users);
   app.use(async (request: Request, response: Response, next: NextFunction) => {
     if (request.headers['x-test-session']) {
@@ -177,6 +198,59 @@ it('gives existing keys nothing of what only Ask Orbis may do', async () => {
     });
 });
 
+it('asks to publish a theme only after a person allowed it with the password, and reads long theme files in pieces', async () => {
+  const headers = { 'content-type': 'application/json', origin: base.slice(0, -4), 'x-test-session': '1' };
+  const key = await connect('manage');
+  const offered = async () => JSON.stringify(await (await send(key, request('tools/list'))).json()).includes('publish_theme');
+  const [connected] = await keys.list(3);
+  const allow = (body: object, more = headers) =>
+    fetch(`${base}/agent-access/${connected?.id}/rights`, { method: 'PUT', headers: more, body: JSON.stringify(body) });
+
+  expect(connected?.rights).toEqual([]);
+  expect(await offered()).toBe(false);
+  expect(await call(key, 'publish_theme', { id: 'hills' })).toMatchObject({ error: true, text: expect.stringContaining('A person has to allow it') });
+  expect((await allow({ publishThemes: true })).status).toBe(400);
+  expect((await allow({ publishThemes: true, password: 'wrong' })).ok).toBe(false);
+  const own = agentTickets.issue(3, 'PUT', `/api/agent-access/${connected?.id}/rights`, agent);
+  const { 'x-test-session': _session, ...bare } = headers;
+  expect((await allow({ publishThemes: true, password: 'right' }, { ...bare, authorization: own } as never)).status).toBe(403);
+  expect(await offered()).toBe(false);
+
+  expect((await allow({ publishThemes: true, password: 'right' })).status).toBe(200);
+  expect(await offered()).toBe(true);
+  expect((await call(key, 'publish_theme', { id: 'hills', notes: 'New' })).text).toContain('Nothing is public yet.');
+  expect(received).toHaveBeenCalledExactlyOnceWith({ name: 'Claude', rights: ['publish-themes'] }, 'hills', { notes: 'New' });
+  expect((await allow({ publishThemes: false })).status).toBe(200);
+  expect(await offered()).toBe(false);
+
+  const whole = JSON.parse((await call(key, 'get_theme', { id: 'hills' })).text);
+  expect(whole).toMatchObject({ files: { 'theme.json': '{}' }, more: [{ name: 'theme.css', characters: 90_000 }] });
+  let text = '';
+  for (let from: number | null = 0; from !== null; ) {
+    const part = JSON.parse((await call(key, 'get_theme', { id: 'hills', file: 'theme.css', from })).text);
+    text += part.text;
+    from = part.next;
+  }
+  expect(text).toBe(css);
+  expect((await call(key, 'get_theme', { id: 'hills', file: 'other.css' })).text).toContain('It has theme.json, theme.css.');
+  expect((await call(key, 'check_theme', { files: { 'theme.css': css, 'theme.json': '{}' } })).text).toBe('{"ok":true,"messages":[]}');
+  expect((await call(key, 'save_theme_draft', { files: { 'theme.css': 7 } })).text).toBe('"files.theme.css" must be text.');
+});
+
+it('takes large texts only where a theme is sent', async () => {
+  const text = 'a'.repeat(150_000);
+  const post = (route: string, body: string) =>
+    fetch(`${base}/${route}`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', origin: base.slice(0, -4), 'x-test-session': '1' },
+      body,
+    });
+  expect((await post('themes/check', JSON.stringify({ text }))).status).toBe(201);
+  expect((await post('themes/publishing/hills/request', JSON.stringify({ text }))).status).toBe(413);
+  expect((await post('themes/check', JSON.stringify({ text: text.repeat(20) }))).status).toBe(413);
+  expect((await post('themes/publishing/hills/request', '{"notes":"x"}')).status).toBe(201);
+});
+
 it('hides secrets from the AI app', async () => {
   const key = await connect('view');
   const details = await call(key, 'get_app', { app: 'demo:store' });
@@ -237,7 +311,7 @@ it('lets only a signed-in person with the password connect apps', async () => {
       headers: { ...headers, ...extra },
       body: JSON.stringify({ name: 'Claude', access: 'full', days: 90, password }),
     });
-  const own = agentTickets.issue(3, 'POST', '/api/agent-access');
+  const own = agentTickets.issue(3, 'POST', '/api/agent-access', agent);
   expect((await create({ authorization: own })).status).toBe(403);
   expect((await create({ authorization: `Bearer ${await connect('full')}` })).status).toBe(401);
   expect((await create({ 'x-test-session': '1' }, 'wrong')).ok).toBe(false);
@@ -246,9 +320,9 @@ it('lets only a signed-in person with the password connect apps', async () => {
 });
 
 it('lets a ticket open one route once', () => {
-  const ticket = agentTickets.issue(3, 'GET', '/api/apps/a:b');
+  const ticket = agentTickets.issue(3, 'GET', '/api/apps/a:b', agent);
   expect(agentTickets.consume(ticket, 'DELETE', '/api/apps/a:b')).toBeUndefined();
   expect(agentTickets.consume(ticket, 'GET', '/api/apps/a:b')).toBeUndefined();
-  const next = agentTickets.issue(3, 'GET', '/api/apps/a:b');
-  expect(agentTickets.consume(next, 'GET', '/api/apps/a:b')).toBe(3);
+  const next = agentTickets.issue(3, 'GET', '/api/apps/a:b', agent);
+  expect(agentTickets.consume(next, 'GET', '/api/apps/a:b')).toEqual({ userId: 3, agent });
 });

@@ -1,4 +1,4 @@
-import { ThemeSetting } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeSetting } from '@/modules/themes/library/theme-setting';
 import {
   defaultDesktopPreferences,
   isPreferences,
@@ -23,6 +23,8 @@ import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-sa
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
+import { useLook } from '@/modules/themes/active-look';
+import { useShownTheme } from '@/modules/themes/library/themes-api';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 
 const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> = {
@@ -52,7 +54,7 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
         </div>
       </section>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent size="md" className="appearance-reset-dialog" aria-describedby="appearance-reset-description">
+        <DialogContent kind="question" data-destructive size="md" className="appearance-reset-dialog" aria-describedby="appearance-reset-description">
           <DialogHeader>
             <DialogTitle>Reset customisation?</DialogTitle>
           </DialogHeader>
@@ -103,8 +105,9 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 }
 
 export const Appearance = () => {
-  const { preferences, frameworkAppearanceMode, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
-  const themed = frameworkAppearanceMode === 'framework';
+  const { preferences, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
+  const themed = useShownTheme() !== null;
+  const sounds = useLook()?.theme?.sounds;
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
@@ -215,7 +218,7 @@ export const Appearance = () => {
       <div id="setting-theme-packs">
         <ThemeSetting />
       </div>
-      {frameworkAppearanceMode === 'framework' ? <ThemeSoundSettings accountId={user.id} /> : null}
+      {sounds ? <ThemeSoundSettings accountId={user.id} /> : null}
       <section className="appearance-section" aria-labelledby="appearance-preset">
         <div>
           <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>

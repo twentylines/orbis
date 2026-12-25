@@ -119,8 +119,9 @@ const settingLabels: Record<string, string> = {
 /** All that a change would really do, read from this server and never from the words of an AI. Without it there is no suggestion. */
 export const agentEffects: Record<string, Effects> = {
   install_app: async (input, api) => {
-    const [{ app, info }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
+    const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');
+    if (input.repository !== metadata.repository) throw new ToolError('Read get_app again and pass on the repository it names.');
     const form = requireKnownSettings(input.settings, info);
     if (form.exposed && !form.domain) throw new ToolError('An internet address needs a domain.');
     return [

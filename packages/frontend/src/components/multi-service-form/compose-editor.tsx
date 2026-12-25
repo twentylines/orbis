@@ -1,3 +1,4 @@
+import { leavingForGood } from '@/lib/departure';
 import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas/compose-yaml';
 import { convertLegacyToYaml } from '@runtipi/common/schemas/utils/convert-legacy-schema';
 import { dynamicComposeSchemaArk } from '@runtipi/common/schemas/dynamic-compose-ark';
@@ -173,7 +174,7 @@ export const ComposeEditor = ({ store, onChange, initialFormat = 'yaml', initial
 
   useEffect(() => {
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
-      if (isDirtyStore) {
+      if (isDirtyStore && !leavingForGood()) {
         e.preventDefault();
         return t('MULTI_SERVICE_UNSAVED_CHANGES_CONFIRM');
       }

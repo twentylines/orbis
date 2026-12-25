@@ -32,3 +32,10 @@ test('browser history selects the opener source for a same-app preview, even whe
   expect(resolvePreviewCard(cataloguePane, urn, spotlight, null)).toBe(catalogue);
   expect(resolvePreviewCard(pane(catalogue), urn, null, 'recommendation')).toBe(catalogue);
 });
+
+test('the card of an app stays the anchor when another store of the same app is opened', () => {
+  const listed = card('hoarder:runtipi');
+  listed.dataset.storeSources = 'hoarder:runtipi karakeep:umbrel';
+  expect(resolvePreviewCard(pane(card('other:umbrel'), listed), 'karakeep:umbrel')).toBe(listed);
+  expect(resolvePreviewCard(pane(listed), 'keep:umbrel')).toBeNull();
+});

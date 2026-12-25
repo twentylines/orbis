@@ -67,7 +67,7 @@ x-runtipi: { schema_version: 2 }
 
 const send = async (name: string, input: Record<string, unknown>) => {
   const sent: { verb: string; path: string; body: unknown }[] = [];
-  const api = new AgentApi(1, 1, (message) => message);
+  const api = new AgentApi(1, 1, { name: 'Claude', rights: [] }, (message) => message);
   vi.spyOn(api, 'call').mockImplementation(async (verb, path, body) => {
     if (verb === 'GET') return answers[path];
     sent.push({ verb, path, body: JSON.parse(JSON.stringify(body)) });
@@ -80,7 +80,7 @@ const send = async (name: string, input: Record<string, unknown>) => {
 };
 
 it.each([
-  ['install_app', { app, settings: { USERNAME: 'you', openPort: true } }],
+  ['install_app', { app, repository: 'store:main', settings: { USERNAME: 'you', openPort: true } }],
   ['change_app_settings', { app, settings: { USERNAME: 'you' } }],
   ['update_app', { app }],
   ['update_all_apps', {}],
@@ -100,7 +100,7 @@ it.each([
   const sent = await send(name, input);
   expect(sent).not.toHaveLength(0);
   for (const { verb, path, body } of sent) {
-    const route = bodyTypes.find((one) => one.verb === verb && one.route.test(path));
+    const route = bodyTypes.find((one) => one.verb === verb && one.route.test(path.split('?')[0] ?? ''));
     if (!route) throw new Error(`No route checks ${verb} ${path}.`);
     const pipe = new ArkValidationPipe(route.body as ArkDto);
     expect(() => pipe.transform(body, { type: 'body', metatype: route.body as ArkDto })).not.toThrow();

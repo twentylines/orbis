@@ -31,7 +31,7 @@ import { nextStorePreviewHistory, type StorePreviewHistory } from './store-previ
 import { useStorePreview } from './store-preview-context';
 import { useDockSections } from '@/desktop/dock-sections';
 import './app-store-page.css';
-import { ThemeStore } from '@/modules/theme-packs/theme-packs-catalogue';
+import { ThemeStore } from '@/modules/themes/library/theme-store';
 import { InstallDialog } from '../components/dialogs/install-dialog/install-dialog';
 import toast from 'react-hot-toast';
 import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';
@@ -75,11 +75,19 @@ function LocalStore() {
     return { installedApps, pendingApps };
   }, [installed.data, tasks.data]);
   const queryClient = useQueryClient();
-  const [install, setInstall] = useState<{ request: number; app: AppInfoSimple; info?: AppInfo; previewInfo?: AppInfo; open: boolean } | null>(null);
+  const [install, setInstall] = useState<{
+    request: number;
+    app: AppInfoSimple;
+    info?: AppInfo;
+    previewInfo?: AppInfo;
+    open: boolean;
+    missing?: boolean;
+    repository?: string;
+  } | null>(null);
   const installAnchor = useRef<HTMLButtonElement>(null);
   const openingInstall = install?.open && !install.info;
   const installGeneration = useRef(0);
-  const installScope = `${visible}:${location.pathname}:${location.search}`;
+  const installScope = `${location.pathname}${location.search}`;
   const scopeNow = useRef(installScope);
   const previousScope = useRef(installScope);
   scopeNow.current = installScope;
@@ -131,7 +139,8 @@ function LocalStore() {
           toast.error('This app is unavailable for installation.');
           return;
         }
-        setInstall({ request: generation, app, info: details.info, open: true });
+        const { repository } = details.metadata;
+        setInstall({ request: generation, app, info: details.info, open: true, missing: details.app?.status === 'missing', repository });
       } catch {
         if (generation === installGeneration.current && scopeNow.current === scope)
           toast.error('Installation options could not be loaded. Try again.');
@@ -442,6 +451,8 @@ function LocalStore() {
           checking={!install.info}
           isOpen={install.open}
           onClose={closeInstall}
+          requireNew={!install.missing}
+          repository={install.repository}
         />
       ) : null}
     </section>

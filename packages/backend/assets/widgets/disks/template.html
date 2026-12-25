@@ -1,0 +1,19 @@
+<if data="widget.size" is="bar"><span>Disk {storage.percent}</span></if>
+<if data="widget.size" is="small">
+  <h2>System disk</h2>
+  <p class="figure">{storage.free} free</p>
+  <part name="progress" value="{storage.percent}"></part>
+  <small>{storage.percent} of {storage.total} used</small>
+</if>
+<if data="widget.size" is="medium">
+  <h2>Disks</h2>
+  <ul>
+    <repeat items="disks">
+      <li>
+        <span class="line"><span>{title}</span><strong>{percent}</strong></span>
+        <part name="progress" value="{percent}"></part>
+        <small>{free} free of {total}</small>
+      </li>
+    </repeat>
+  </ul>
+</if>

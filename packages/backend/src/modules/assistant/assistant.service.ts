@@ -316,7 +316,7 @@ export class AssistantService implements OnModuleDestroy {
 
   private async answer(run: Run, kind: string, chosen: ChosenProgram, name: string, asked: string) {
     const { conversation, message, stop } = run;
-    const grant = conversationKeys.issue({ userId: conversation.userId, name: 'Assistant', access: 'full', person: this.person(run) });
+    const grant = conversationKeys.issue({ userId: conversation.userId, name: 'Assistant', access: 'full', rights: [], person: this.person(run) });
     stop.signal.addEventListener('abort', grant.revoke);
     let saved = Date.now();
     let size = 0;
@@ -435,6 +435,7 @@ export class AssistantService implements OnModuleDestroy {
           userId,
           name: 'Assistant',
           access: 'full',
+          rights: [],
           port,
           confirmed: suggestion.plan,
         });

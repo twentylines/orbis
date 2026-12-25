@@ -6,6 +6,7 @@ import { CodeEditor } from '@/components/code-editor/code-editor';
 import { yaml } from '@codemirror/lang-yaml';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
 import type { AppInfo } from '@/types/app.types';
+import type { TranslatableError } from '@/types/error.types';
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
@@ -14,6 +15,8 @@ import { getUserConfigOptions, getUserConfigQueryKey, updateUserConfigMutation }
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
 import { appDetailsChanged, appMutationInvalidation } from '@/desktop/app-event-cache';
+import { useChangedElsewhere } from '@/desktop/changed-elsewhere';
+import { useUnsavedWork } from '@/desktop/page-frame';
 import toast from 'react-hot-toast';
 import './app-user-config.css';
 
@@ -23,6 +26,7 @@ interface AppUserConfigProps {
   initialAppEnv?: string;
   initialSourceCompose?: string;
   initialIsEnabled?: boolean;
+  revision?: string;
 }
 const yamlExtensions = [yaml()];
 
@@ -40,11 +44,19 @@ export const AppUserConfig = (props: AppUserConfigProps) => {
       initialDockerCompose={data.dockerCompose || ''}
       initialSourceCompose={data.sourceCompose || ''}
       initialIsEnabled={data.isEnabled}
+      revision={data.revision}
     />
   );
 };
 
-export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose, initialSourceCompose, initialIsEnabled }: AppUserConfigProps) => {
+export const AppUserConfigEditors = ({
+  info,
+  initialAppEnv,
+  initialDockerCompose,
+  initialSourceCompose,
+  initialIsEnabled,
+  revision,
+}: AppUserConfigProps) => {
   const { t } = useTranslation();
   const showError = useErrorToast();
   const client = useQueryClient();
@@ -64,15 +76,28 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
 `;
 
   const appEnv = initialAppEnv ?? '';
-
+  const loadedCompose = initialDockerCompose ?? '';
   const updateMutation = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateUserConfigMutation(),
     onSuccess: () => {
       toast.success(t('USER_CONFIG_UPDATE_SUCCESS'));
     },
-    onError: showError,
   });
+  const kept = updateMutation.isSuccess ? updateMutation.variables.body?.dockerCompose : undefined;
+  const edited = dockerCompose.trimEnd() !== loadedCompose.trimEnd() && dockerCompose.trimEnd() !== kept;
+  const elsewhere = useChangedElsewhere({
+    edited: (since) => dockerCompose.trimEnd() !== since.compose.trimEnd(),
+    loaded: { value: { compose: loadedCompose, env: appEnv }, revision },
+    same: (left, right) => left.compose.trimEnd() === right.compose.trimEnd() && left.env.trimEnd() === right.env.trimEnd(),
+    read: async () => {
+      const { data } = await getUserConfig({ path: { urn: info.urn }, cache: 'no-store', throwOnError: true });
+      return { value: { compose: data.dockerCompose || '', env: data.appEnv || '' }, revision: data.revision };
+    },
+    take: ({ compose }) => setDockerCompose(compose),
+    failed: (error) => showError(error as TranslatableError),
+  });
+  useUnsavedWork(updateMutation.isPending ? dockerCompose.trimEnd() !== updateMutation.variables.body?.dockerCompose : edited);
 
   const overrides = useAutosavedToggle({
     id: `compose-overrides:${info.urn}`,
@@ -100,7 +125,10 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
   });
 
   const handleSave = () => {
-    updateMutation.mutate({ path: { urn: info.urn }, body: { dockerCompose: dockerCompose.trimEnd(), appEnv: appEnv.trimEnd() } });
+    void elsewhere.save(
+      ({ env }) => ({ compose: dockerCompose.trimEnd(), env: env.trimEnd() }),
+      (headers, { compose, env }) => updateMutation.mutateAsync({ headers, path: { urn: info.urn }, body: { dockerCompose: compose, appEnv: env } }),
+    );
   };
 
   return (
@@ -150,6 +178,7 @@ export const AppUserConfigEditors = ({ info, initialAppEnv, initialDockerCompose
           </TabsContent>
         </Tabs>
       </div>
+      {elsewhere.question}
     </div>
   );
 };

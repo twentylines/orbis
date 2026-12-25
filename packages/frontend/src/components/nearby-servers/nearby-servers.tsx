@@ -8,11 +8,11 @@ import './nearby-servers.css';
 
 export function NearbyResult({ item, disabled, onSelect }: { item: NearbyCandidate; disabled: boolean; onSelect: () => void }) {
   return (
-    <li>
+    <li part="list.item">
       <div>
-        <strong>Orbis {item.id.slice(0, 6)}</strong>
-        <span>{item.kind === 'address' ? `${item.address}:${item.port}` : item.origin}</span>
-        <span>{item.kind === 'address' ? 'Unverified · HTTPS required' : 'Unverified'}</span>
+        <strong part="list.item.label">Orbis {item.id.slice(0, 6)}</strong>
+        <span part="list.item.detail">{item.kind === 'address' ? `${item.address}:${item.port}` : item.origin}</span>
+        <span part="list.item.detail">{item.kind === 'address' ? 'Unverified · HTTPS required' : 'Unverified'}</span>
       </div>
       {item.kind === 'address' ? null : (
         <Button type="button" variant="outline" disabled={disabled} onClick={onSelect}>
@@ -70,7 +70,7 @@ export function NearbyServers({ onSelect }: { onSelect: (origin: string) => void
       </div>
       <output aria-live="polite">{busy ? 'Searching…' : message}</output>
       {candidates.length ? (
-        <ul>
+        <ul part="list">
           {candidates.map((item) => (
             <NearbyResult
               key={item.id}

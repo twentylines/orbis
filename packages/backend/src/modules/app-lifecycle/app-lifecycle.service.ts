@@ -613,13 +613,13 @@ export class AppLifecycleService {
     return this.admitAppRequest(params, 'reset', () => this.appState.reset(params.appUrn));
   }
 
-  public async updateAppSettings(params: { appUrn: AppUrn; form: unknown; installation?: AppInstallation }) {
+  public async updateAppSettings(params: { appUrn: AppUrn; form: unknown; loaded?: string; installation?: AppInstallation }) {
     if (this.mutex.resourceLocks.has(params.appUrn)) throw new ConflictException('Wait for the current app operation to finish.');
     const pending = await this.admit(params.appUrn, 'generate_env', async () => {
       if (params.installation) await this.requireInstallation(params.appUrn, params.installation);
       if (await this.backups.hasPendingRestore(params.appUrn))
         throw new ConflictException('Review the unfinished app operation before changing its settings.');
-      return this.updateConfigHandler.prepare(params.appUrn, { form: params.form });
+      return this.updateConfigHandler.prepare(params.appUrn, { form: params.form, loaded: params.loaded });
     });
     // Publication is admitted under the app lock; waiting for its worker must happen after release.
     const { requestId } = await pending.complete();

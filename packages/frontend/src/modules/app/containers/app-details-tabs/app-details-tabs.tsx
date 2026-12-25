@@ -1,3 +1,4 @@
+import { useUnsavedWork } from '@/desktop/page-frame';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { updateAppMetadataMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
@@ -78,6 +79,8 @@ export const AppDetailsTabs = ({ info, app, metadata }: IProps) => {
       toast.error(t('APP_ERROR_SAVE_NOTES'));
     },
   });
+
+  useUnsavedWork(isEditing && meta !== info.description && !saveMetaMutation.isPending, { keepsTabs: true });
 
   const handleTabChange = (newTab: string) => {
     setParams(

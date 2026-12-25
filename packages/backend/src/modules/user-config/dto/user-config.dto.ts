@@ -6,6 +6,7 @@ const getUserConfigSchema = type({
   appEnv: 'string | null',
   sourceCompose: 'string | null',
   isEnabled: 'boolean',
+  revision: 'string?',
 });
 
 const updateUserConfigSchema = type({

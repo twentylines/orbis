@@ -1,5 +1,7 @@
 //! What the dashboard may ask of the server itself.
 
+mod ai_programs;
+pub mod ai_usage;
 pub mod assistant;
 mod assistant_gate;
 mod assistant_sign_in;
@@ -31,6 +33,7 @@ use crate::docker::Docker;
 use crate::http::{Request, Response};
 use crate::json::Json;
 use crate::systemd::Systemd;
+use ai_usage::AiUsage;
 use assistant::Assistant;
 use counters::Counters;
 use drives::Drives;
@@ -46,6 +49,7 @@ const BODY: usize = 1 << 20;
 
 pub struct Host {
     assistant: Assistant,
+    ai_usage: AiUsage,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
@@ -92,6 +96,7 @@ impl Host {
         let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
             assistant: Assistant::new(&config, &program),
+            ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
@@ -131,6 +136,7 @@ impl Host {
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
+            ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
@@ -159,7 +165,7 @@ impl Host {
             }
             ("POST", "/v1/packages/setup") => answered(202, self.packages.set_up()),
             ("POST", "/v1/packages/refresh") => answered(202, self.packages.refresh()),
-            ("POST", "/v1/packages/plan") => answered(200, self.packages.review(&body["names"])),
+            ("POST", "/v1/packages/plan") => answered(200, self.packages.review(&body)),
             ("POST", "/v1/packages/apply") => answered(202, self.packages.apply(field("planId"), None)),
             ("POST", "/v1/channel") => answered(200, self.updates.choose(&body)),
             ("POST", "/v1/plan") => answered(200, self.updates.review(field("tag"), body["returnToStable"] == true)),

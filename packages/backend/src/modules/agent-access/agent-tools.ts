@@ -11,6 +11,8 @@ import { INSTALLATION_HEADER } from '../app-lifecycle/app-installation.decorator
 import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
+import type { AgentRight } from './agent-tickets';
+import { themeTools } from './theme-tools';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
 export type AgentAccess = (typeof AGENT_ACCESS)[number];
@@ -25,8 +27,10 @@ type Context = {
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
-type Tool = {
+export type Tool = {
   access: AgentAccess;
+  /** What a person has to allow for one app besides its access. */
+  right?: AgentRight;
   title: string;
   description: string;
   input?: ToolInput;
@@ -37,6 +41,8 @@ type Tool = {
   prepares?: boolean;
   /** Only for Ask Orbis, where a person confirms each change. Keys of other AI apps were given without it. */
   inside?: boolean;
+  /** Not for Ask Orbis, which cannot show a draft or a publication yet. */
+  outside?: boolean;
   run: (input: Input, context: Context) => Promise<unknown>;
 };
 
@@ -57,6 +63,15 @@ export const generalSettings: ToolInput = {
   eventsTimeout: { type: 'integer', minimum: 1, maximum: 120, description: 'Minutes an app task may take' },
   advancedSettings: { type: 'boolean', description: 'Shows the advanced options of apps' },
 };
+
+const widgetId = { type: 'string', maxLength: 64, description: 'id from list_widgets' } as const;
+const widgetText = { type: 'string', maxLength: 262_144 } as const;
+const widgetFiles = {
+  type: 'object',
+  description: 'The complete text of each file. Pictures the widget already has are kept.',
+  properties: { 'widget.json': widgetText, 'template.html': widgetText, 'widget.css': widgetText },
+  required: ['widget.json', 'template.html'],
+} as const;
 
 export const settingNames = [
   'port',
@@ -278,6 +293,7 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...summary(found),
         installed: Boolean(found.app),
+        repository: found.metadata.repository,
         ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
         fields,
         defaultPort: found.info.port,
@@ -310,7 +326,8 @@ export const agentTools: Record<string, Tool> = {
   search_apps: {
     access: 'view',
     title: 'Search the app stores',
-    description: 'Find apps to install. Pass next as cursor for more results.',
+    description:
+      'Find apps to install. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
@@ -326,7 +343,13 @@ export const agentTools: Record<string, Tool> = {
         pageSize: 20,
       })) as { data: Input[]; nextCursor?: string; total: number };
       return {
-        apps: data.map(({ urn, ...item }) => ({ app: urn, ...pick(item, ['name', 'short_desc', 'categories', 'available', 'deprecated']) })),
+        apps: data.map(({ urn, sources, ...item }) => ({
+          app: urn,
+          ...pick(item, ['name', 'short_desc', 'categories', 'available', 'installed', 'deprecated', 'store']),
+          ...(Array.isArray(sources) && {
+            sources: sources.map((source: Input) => ({ app: source.urn, ...pick(source, ['store', 'installed', 'refusal']) })),
+          }),
+        })),
         total,
         next: nextCursor ?? null,
       };
@@ -451,15 +474,77 @@ export const agentTools: Record<string, Tool> = {
     run: (input, { api }) => api.get('/host-updates/automatic/apps/:urn', { urn: input.app }),
   },
 
+  list_widgets: {
+    access: 'view',
+    title: 'Widgets',
+    description: 'The widgets of Orbis and those people added, with drafts that wait for approval.',
+    run: async (_input, { api }) => ((await api.get('/widgets')) as { widgets: Input[] }).widgets,
+  },
+  get_widget_guide: {
+    access: 'view',
+    title: 'How to write a widget',
+    description: 'Everything needed to write a widget: the files, the template and style rules, and every source with its values. Read it first.',
+    run: async (_input, { api }) => {
+      const [described, reference] = await Promise.all([api.get('/widgets/sources'), api.get('/widgets/reference')]);
+      return { ...(described as Input), reference };
+    },
+  },
+  get_widget: {
+    access: 'view',
+    title: 'Files of a widget',
+    description: 'The text files of one widget, in use or as a draft, and the digest of this version.',
+    input: { id: widgetId, version: { type: 'string', enum: ['draft', 'active'] } },
+    required: ['id'],
+    run: async ({ id, version }, { api }) => {
+      const { digest, files } = (await api.get('/widgets/own/:id/files', { id }, { version: String(version ?? 'active') })) as {
+        digest: string;
+        files: Record<string, string>;
+      };
+      const isText = (name: string) => Object.hasOwn(widgetFiles.properties, name);
+      return {
+        digest,
+        files: Object.fromEntries(
+          Object.entries(files)
+            .filter(([name]) => isText(name))
+            .map(([name, text]) => [name, Buffer.from(text, 'base64').toString()]),
+        ),
+        pictures: Object.keys(files).filter((name) => !isText(name)),
+      };
+    },
+  },
+  check_widget: {
+    access: 'view',
+    title: 'Check a widget',
+    description: 'Finds the mistakes in a widget and shows as text what each size would say with made-up values. Saves nothing.',
+    input: { files: widgetFiles },
+    required: ['files'],
+    run: async ({ files }, { api }) => pick(await api.post('/widgets/check', {}, { files }), ['ok', 'messages', 'preview']),
+  },
+  save_widget_draft: {
+    access: 'manage',
+    outside: true,
+    title: 'Save a widget as a draft',
+    description:
+      'Saves a widget as a draft. It is not shown and reads no address until a person approves it on Home under Edit, Layout options, Add widget. To change a draft a person saved, read it with get_widget and pass its digest as replaces.',
+    input: { files: widgetFiles, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_widget' } },
+    required: ['files'],
+    run: async ({ files, replaces }, { api }) => {
+      const saved = await api.post('/widgets/drafts', {}, { files, replaces });
+      return isRecord(saved) && saved.saved ? { ...saved, next: 'Ask the person to look at the draft and approve it.' } : saved;
+    },
+  },
+  ...themeTools,
   install_app: {
     access: 'manage',
     title: 'Install an app',
-    description: 'Install an app from a store. Read get_app first for the fields it needs.',
-    input: { app, settings },
-    required: ['app'],
+    description:
+      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
+    input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
+    required: ['app', 'repository'],
     run: async (input, { api }) => {
       const { info } = await readApp(api, input.app);
-      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info)));
+      const query = { requireNew: 'true', repository: input.repository as string };
+      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), {}, query));
     },
   },
   control_app: {

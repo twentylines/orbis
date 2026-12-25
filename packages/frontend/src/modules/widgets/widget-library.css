@@ -1,0 +1,131 @@
+body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
+  padding-inline: var(--orbis-dialog-gutter);
+}
+.widget-dialog.orbis-dialog-content[data-size="xl"] {
+  max-width: 1080px;
+}
+.widget-dialog .widget-library {
+  gap: 0;
+}
+.widget-library section {
+  display: grid;
+  gap: 12px;
+}
+.widget-library h3 {
+  margin: 0;
+  font-size: 1rem;
+}
+.widget-library ul {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.widget-library li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 16px;
+  padding: 12px 0;
+}
+.widget-library > ul:last-child > li:last-child {
+  padding-bottom: 0;
+}
+.widget-library :is(section + ul, li + li) {
+  border-block-start: 1px solid var(--desktop-line);
+}
+.widget-library li > div:first-child {
+  display: grid;
+  flex: 1 1 14rem;
+  gap: 4px;
+  min-width: 0;
+}
+.widget-library small {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.widget-library-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.widget-editor {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  align-items: start;
+}
+.widget-editor-result,
+.widget-review {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.widget-editor .cm-editor {
+  height: 26rem;
+}
+.widget-review p {
+  margin: 0;
+}
+.widget-fields {
+  display: grid;
+  gap: 8px;
+}
+.widget-fields ul {
+  display: grid;
+  gap: 4px;
+  margin: 0;
+  padding-inline-start: 20px;
+  overflow-wrap: anywhere;
+}
+.widget-preview {
+  display: grid;
+  gap: 16px;
+}
+.widget-preview figure {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+.widget-preview figcaption {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+}
+.widget-preview figure[data-size="small"] {
+  max-width: 20rem;
+}
+.widget-preview :is(.widget-card, .widget-preview-bar) {
+  border: 1px solid var(--desktop-line);
+}
+.widget-preview-bar {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 14px;
+}
+.widget-problems {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.widget-problems li {
+  display: grid;
+  gap: 4px;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.widget-problems li[data-level="error"] strong {
+  color: var(--desktop-negative);
+}
+@media (max-width: 48rem) {
+  .widget-editor {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .widget-preview figure[data-size="small"] {
+    max-width: none;
+  }
+}

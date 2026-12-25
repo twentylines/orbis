@@ -1,5 +1,12 @@
 import { expect, test } from 'bun:test';
-import { appEventAffectsQuery, installationInvalidation, appDetailsChanged, linksChanged, batchUpdateChanged } from './app-event-cache';
+import {
+  appEventAffectsQuery,
+  installationInvalidation,
+  appDetailsChanged,
+  linksChanged,
+  batchUpdateChanged,
+  eventChangesCatalogue,
+} from './app-event-cache';
 
 test('resynchronizes open app details and backups after missed events while keeping unrelated host queries cached', () => {
   for (const id of ['getApp', 'getAppBackups', 'getUserConfig'])
@@ -91,7 +98,7 @@ test('optimistic status changes preserve the real operational app, catalogue met
 
 test('install and uninstall refresh catalogue and affected app without reloading host telemetry and unrelated apps', () => {
   const refresh = installationInvalidation('notes:store');
-  for (const _id of ['getInstalledApps', 'searchApps', 'appContext', 'getGuestApps']) expect(refresh([{ _id }])).toBe(true);
+  for (const _id of ['getInstalledApps', 'searchApps', 'getAppSources', 'appContext', 'getGuestApps']) expect(refresh([{ _id }])).toBe(true);
   expect(refresh([{ _id: 'getApp', path: { urn: 'notes:store' } }])).toBe(true);
   expect(refresh([{ _id: 'getApp', path: { urn: 'other:store' } }])).toBe(false);
   expect(refresh(['host-telemetry'])).toBe(false);
@@ -111,8 +118,13 @@ test('app edits stay local, while updating all apps also refreshes their version
     expect(local(key)).toBe(false);
     expect(batchUpdateChanged(key)).toBe(true);
   }
-  for (const key of [['host-telemetry'], ['theme-packs'], [{ _id: 'getGuestLinks' }]]) {
+  for (const key of [['host-telemetry'], ['themes'], [{ _id: 'getGuestLinks' }]]) {
     expect(local(key)).toBe(false);
     expect(batchUpdateChanged(key)).toBe(false);
   }
+});
+
+test('a failed install refreshes the Store, a status tick does not', () => {
+  expect(['install_success', 'install_error', 'uninstall_success', 'update_success'].every(eventChangesCatalogue)).toBe(true);
+  expect(['status_change', 'start_success', 'update_error'].some(eventChangesCatalogue)).toBe(false);
 });

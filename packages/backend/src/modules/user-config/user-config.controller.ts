@@ -1,5 +1,5 @@
-import { Body, Controller, Get, Param, Post, Put, UseGuards } from '@nestjs/common';
-import { ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
+import { Body, Controller, Get, Headers, Param, Post, Put, UseGuards } from '@nestjs/common';
+import { ApiHeader, ApiOperation, ApiResponse, ApiTags } from '@nestjs/swagger';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { GetUserConfigDto, UpdateUserConfigDto } from './dto/user-config.dto';
 import { UserConfigService } from './user-config.service';
@@ -22,8 +22,9 @@ export class UserConfigController {
   @Put(':urn')
   @UseGuards(AuthGuard)
   @ApiOperation({ summary: 'Update the user configuration for an app' })
-  updateUserConfig(@Param('urn') urn: string, @Body() updateUserConfigDto: UpdateUserConfigDto): Promise<void> {
-    return this.userConfigService.updateUserConfig(castAppUrn(urn), updateUserConfigDto);
+  @ApiHeader({ name: 'if-match', required: false, description: 'The revision the editor began with.' })
+  updateUserConfig(@Param('urn') urn: string, @Body() updateUserConfigDto: UpdateUserConfigDto, @Headers('if-match') loaded?: string): Promise<void> {
+    return this.userConfigService.updateUserConfig(castAppUrn(urn), updateUserConfigDto, loaded);
   }
 
   @Post(':urn/enable')

@@ -23,7 +23,11 @@ pub const CHANGES: &str = "state/app-changes";
 /// The dashboard ignores a hold this long after it was last renewed, in case nobody is left to remove it.
 const LASTS: Duration = Duration::from_secs(5 * 60);
 const RENEWED: Duration = Duration::from_secs(60);
-const PATIENCE: Duration = Duration::from_secs(30 * 60);
+const PATIENCE: Duration = if cfg!(test) {
+    Duration::from_secs(10)
+} else {
+    Duration::from_secs(30 * 60)
+};
 
 #[derive(Default)]
 struct Stage {
@@ -196,6 +200,10 @@ mod tests {
     }
     use crate::fake::Fake;
 
+    fn eventually(ready: impl FnMut() -> bool) -> bool {
+        files::wait_for(Duration::from_secs(5), 10, ready)
+    }
+
     #[test]
     fn waits_for_the_dashboard_and_keeps_the_hold_alive() {
         let root = crate::fake::Folder::new("pause");
@@ -212,23 +220,30 @@ mod tests {
                 pause.only(Some("three:store"), &["three:store", "two:store"]).unwrap();
                 pause
             });
-            std::thread::sleep(Duration::from_millis(500));
-            assert!(!making.is_finished(), "the dashboard still changes an app");
-            assert_eq!(seen(&root).unwrap()["all"], true);
+            let held = eventually(|| seen(&root).is_some_and(|hold| hold["all"] == true));
+            let waiting = !making.is_finished();
             fs::remove_file(mark("one:store")).unwrap();
+            assert!(held && waiting, "the dashboard still changes an app");
             let pause = making.join().unwrap();
             let hold = seen(&root).unwrap();
             assert_eq!((&hold["all"], &hold["app"]), (&json!(false), &json!("three:store")));
             assert_eq!(hold["waiting"], json!(["three:store", "two:store"]));
             let until = hold["until"].as_u64().unwrap();
-            std::thread::sleep(Duration::from_millis(100));
-            assert!(seen(&root).unwrap()["until"].as_u64().unwrap() > until, "it is renewed");
+            assert!(
+                eventually(|| seen(&root).is_some_and(|hold| hold["until"].as_u64().unwrap() > until)),
+                "it is renewed"
+            );
 
             fake.running.lock().unwrap().clear();
             pause.only(Some("two:store"), &[]).unwrap();
-            fs::rename(root.join("state"), root.join("away")).unwrap();
-            std::thread::sleep(Duration::from_millis(100));
-            assert!(pause.check().is_err(), "a hold that cannot be renewed ends the backup");
+            {
+                let _stage = locked(&pause.shared.0);
+                fs::rename(root.join("state"), root.join("away")).unwrap();
+            }
+            assert!(
+                eventually(|| pause.check().is_err()),
+                "a hold that cannot be renewed ends the backup"
+            );
             assert!(pause.only(None, &[]).is_err());
             fs::rename(root.join("away"), root.join("state")).unwrap();
         });
@@ -240,10 +255,12 @@ mod tests {
         let root = crate::fake::Folder::new("owner");
         fs::create_dir_all(root.join("state")).unwrap();
         let docker = Docker::at("/nonexistent");
-        let first = Pause::renewed_every(Duration::from_millis(200), &docker, &root, "a").unwrap();
-        let second = Pause::everything(&docker, &root, "b").unwrap();
-        std::thread::sleep(Duration::from_millis(500));
-        assert!(first.check().is_err(), "whoever lost it does not go on");
+        let first = Pause::renewed_every(Duration::from_millis(20), &docker, &root, "a").unwrap();
+        let second = {
+            let _stage = locked(&first.shared.0);
+            Pause::everything(&docker, &root, "b").unwrap()
+        };
+        assert!(eventually(|| first.check().is_err()), "whoever lost it does not go on");
         assert!(first.only(None, &[]).is_err());
         drop(first);
         release(&root, "a");

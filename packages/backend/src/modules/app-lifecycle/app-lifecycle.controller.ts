@@ -6,6 +6,7 @@ import {
   Delete,
   ForbiddenException,
   Get,
+  Headers,
   Header,
   Param,
   Patch,
@@ -18,7 +19,7 @@ import { AuthGuard } from '../auth/auth.guard';
 import { MeantInstallation } from './app-installation.decorator';
 import { type AppInstallation, AppLifecycleService } from './app-lifecycle.service';
 import { AppFormBody, AppJobDto, LifecycleRequestDto, RestoreAppBody, UninstallAppBody, UpdateAppBody } from './dto/app-lifecycle.dto';
-import { ApiQuery, ApiResponse } from '@nestjs/swagger';
+import { ApiHeader, ApiQuery, ApiResponse } from '@nestjs/swagger';
 import { AppJobService } from './services/app-job.service';
 import type { Request } from 'express';
 import { InstallRecoveryReviewService } from './services/install-recovery-review.service';
@@ -77,11 +78,19 @@ export class AppLifecycleController {
   @Post(':urn/install')
   @ApiResponse({ type: LifecycleRequestDto })
   @ApiQuery({ name: 'requireNew', required: false, type: Boolean })
-  async installApp(@Req() request: Request, @Param('urn') urn: string, @Body() body: AppFormBody, @Query('requireNew') requireNew?: string) {
+  @ApiQuery({ name: 'repository', required: false, type: String })
+  async installApp(
+    @Req() request: Request,
+    @Param('urn') urn: string,
+    @Body() body: AppFormBody,
+    @Query('requireNew') requireNew?: string,
+    @Query('repository') repository?: string,
+  ) {
     const res = await this.appLifecycleService.installApp({
       appUrn: castAppUrn(urn),
       form: body,
       requireNew: requireNew === 'true',
+      ...(repository && { repository }),
       userId: request.user?.id,
     });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
@@ -137,9 +146,15 @@ export class AppLifecycleController {
   }
 
   @Patch(':urn/update-config')
+  @ApiHeader({ name: 'if-match', required: false, description: 'The revision the editor began with.' })
   @ApiResponse({ type: LifecycleRequestDto })
-  async updateAppSettings(@Param('urn') urn: string, @Body() body: AppFormBody, @MeantInstallation() installation?: AppInstallation) {
-    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body, installation });
+  async updateAppSettings(
+    @Param('urn') urn: string,
+    @Body() body: AppFormBody,
+    @Headers('if-match') loaded?: string,
+    @MeantInstallation() installation?: AppInstallation,
+  ) {
+    const res = await this.appLifecycleService.updateAppSettings({ appUrn: castAppUrn(urn), form: body, loaded, installation });
     return LifecycleRequestDto.parse(res, { reportOnly: true });
   }
 

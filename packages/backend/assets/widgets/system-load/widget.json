@@ -1,0 +1,9 @@
+{
+  "api": 1,
+  "id": "system-load",
+  "name": "System load",
+  "version": "1.0.0",
+  "description": "Processor, memory and network now.",
+  "sizes": ["bar", "small", "medium"],
+  "data": ["cpu.percent", "memory.percent", "memory.used", "memory.total", "network.download", "network.upload", "uptime.seconds"]
+}

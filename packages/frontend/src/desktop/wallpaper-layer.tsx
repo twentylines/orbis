@@ -266,6 +266,7 @@ export function WallpaperLayer({
   return (
     <div
       ref={layer}
+      part="wallpaper"
       className="desktop-wallpaper-layer"
       data-wallpaper-managed="true"
       aria-hidden="true"

@@ -25,7 +25,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
   const button = useRef<HTMLButtonElement>(null);
   const noMenuItem = useRef<HTMLElement>(null);
   const showError = useErrorToast();
-  const [dialog, setDialog] = useState<{ info: AppInfo; form?: Record<string, unknown> }>();
+  const [dialog, setDialog] = useState<{ info: AppInfo; repository?: string; form?: Record<string, unknown> }>();
   const app = useQuery({ ...getAppOptions({ path: { urn } }), retry: false, staleTime: 0 });
   const retry = useMutation({
     meta: { invalidates: appMutationInvalidation(urn, true) },
@@ -39,7 +39,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
         const { form } = await readJson<{ form: Record<string, unknown> | null }>(path, AbortSignal.timeout(10_000), '', 'no-store').catch(() => ({
           form: null,
         }));
-        return setDialog({ info: data.info, form: form ?? undefined });
+        return setDialog({ info: data.info, repository: data.metadata.repository, form: form ?? undefined });
       }
       await requests[action as keyof typeof requests]({ path: { urn }, throwOnError: true });
       onAccepted();
@@ -54,7 +54,14 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
         Try again
       </button>
       {action === 'install' ? (
-        <InstallDialog requireNew info={dialog?.info ?? app.data.info} initialValues={dialog?.form} isOpen={!!dialog} onClose={close} />
+        <InstallDialog
+          requireNew
+          info={dialog?.info ?? app.data.info}
+          repository={dialog?.repository}
+          initialValues={dialog?.form}
+          isOpen={!!dialog}
+          onClose={close}
+        />
       ) : null}
       {action === 'uninstall' ? (
         <UninstallDialog anchor={button} menuItem={noMenuItem} info={app.data.info} isOpen={!!dialog} onClose={close} />

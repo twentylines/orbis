@@ -36,6 +36,7 @@ export function PackagePages({
 
   const historyButton = history ? (
     <button
+      part="button"
       type="button"
       ref={historyLink}
       className="desktop-update-action secondary"
@@ -43,8 +44,10 @@ export function PackagePages({
       aria-controls={historyId}
       onClick={() => setHistoryOpen(!historyOpen)}
     >
-      <span className="orbis-control-label">Last update</span>
-      <IconChevronDown className="update-disclosure" size={16} aria-hidden="true" />
+      <span part="button.label" className="orbis-control-label">
+        Last update
+      </span>
+      <IconChevronDown part="button.icon" className="update-disclosure" size={16} aria-hidden="true" />
     </button>
   ) : null;
   const historyPanel = history ? (
@@ -71,6 +74,7 @@ export function PackagePages({
       {renderOverview(
         available ? (
           <button
+            part="button"
             type="button"
             ref={link}
             className="desktop-update-action secondary package-open"
@@ -79,13 +83,13 @@ export function PackagePages({
             aria-controls={packagesId}
             onClick={() => setPackagesOpen(showing && reduced ? undefined : !showing)}
           >
-            <span className="package-switch">
+            <span part="button.label" className="package-switch">
               <span aria-hidden={showing}>
-                <IconPackages size={18} aria-hidden="true" />
+                <IconPackages part="button.icon" size={18} aria-hidden="true" />
                 Package details
               </span>
               <span aria-hidden={!showing}>
-                <IconChevronDown size={18} aria-hidden="true" />
+                <IconChevronDown part="button.icon" size={18} aria-hidden="true" />
                 Show less
               </span>
             </span>

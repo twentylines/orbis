@@ -160,6 +160,8 @@ export function BackupRemovalConfirmation({
     >
       <DialogContent
         ref={setPanel}
+        kind="question"
+        data-destructive
         size="sm"
         className="backup-removal-dialog"
         closeDisabled={busy}

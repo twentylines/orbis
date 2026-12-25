@@ -48,12 +48,18 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div ref={linkAnchor} className="app-link-tile" data-testid={`link-tile-${link.title}`}>
-            <div className="card card-sm card-link">
+            <div part="card app" className="card card-sm card-link">
               <div className="card-body d-flex align-items-start gap-3 app-link-tile-body">
-                <AppLogo url={link.iconUrl || ''} size={60} />
+                <AppLogo part="app.icon" url={link.iconUrl || ''} size={60} />
                 <div className="app-link-tile-copy" lang={i18n.resolvedLanguage ?? i18n.language}>
-                  <span className="fw-bolder">{link.title}</span>
-                  {link.description?.length !== 0 && <div className="text-muted text-break">{link.description}</div>}
+                  <span part="app.label" className="fw-bolder">
+                    {link.title}
+                  </span>
+                  {link.description?.length !== 0 && (
+                    <div part="app.detail" className="text-muted text-break">
+                      {link.description}
+                    </div>
+                  )}
                 </div>
               </div>
             </div>
@@ -64,7 +70,7 @@ export const LinkTile: React.FC<LinkTileProps> = ({ link }) => {
             <IconEdit size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_EDIT_CONTEXT_MENU')}</span>
           </ContextMenuItem>
-          <ContextMenuItem onPointerEnter={deleteLinkDialog.preload} onFocus={deleteLinkDialog.preload} onClick={handleDelete}>
+          <ContextMenuItem data-destructive onPointerEnter={deleteLinkDialog.preload} onFocus={deleteLinkDialog.preload} onClick={handleDelete}>
             <IconTrash size={15} className="me-1" />
             <span className="orbis-control-label">{t('LINKS_DELETE_CONTEXT_MENU')}</span>
           </ContextMenuItem>

@@ -1,4 +1,4 @@
-import { useSearchParams } from 'react-router';
+import { useNavigate, useSearchParams } from 'react-router';
 import { useLayoutEffect, useRef } from 'react';
 import { useTasks } from '@/desktop/tasks';
 import { useAppContext } from '@/context/app-context';
@@ -16,6 +16,7 @@ export default function Tasks() {
   const [params, setParams] = useSearchParams();
   const requestedApp = params.get('app');
   const appScope = requestedApp && requestedApp.length <= 180 && /^[^:]+:[^:]+$/.test(requestedApp) ? requestedApp : null;
+  const navigate = useNavigate();
   const page = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const element = page.current;
@@ -38,11 +39,12 @@ export default function Tasks() {
   return (
     <div className="task-centre-page" ref={page}>
       {appScope ? (
-        <div className="task-scope">
-          <span>
+        <div part="notice" className="task-scope">
+          <span part="notice.text">
             Application: <strong>{names.get(appScope) ?? appScope}</strong>
           </span>
           <button
+            part="button"
             type="button"
             onClick={() =>
               setParams((previous) => {
@@ -62,6 +64,13 @@ export default function Tasks() {
           key={appScope ?? 'all'}
           surface="page"
           initialSource={appScope ?? 'all'}
+          section={params.get('section')}
+          onSection={(section) => {
+            const next = new URLSearchParams(params);
+            if (section) next.set('section', section);
+            else next.delete('section');
+            void navigate({ search: next.toString() });
+          }}
           tasks={records}
           names={names}
           restoreRequests={appScope ? undefined : requests}

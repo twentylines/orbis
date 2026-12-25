@@ -92,7 +92,7 @@ export function MonitorChartLink({
 
 function positionChart(target: HTMLElement) {
   const document = target.ownerDocument;
-  const panel = target.closest<HTMLElement>('[role="tabpanel"]');
+  const panel = target.closest<HTMLElement>('[role="tabpanel"], section[data-module]');
   const pane = panel?.parentElement;
   const inner = pane && ['auto', 'scroll'].includes(getComputedStyle(pane).overflowY) ? pane : routeScrollPane(target);
   const scroller = inner ?? pageScroller();

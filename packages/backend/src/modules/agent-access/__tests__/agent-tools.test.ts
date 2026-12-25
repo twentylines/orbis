@@ -53,7 +53,9 @@ it.each([
 });
 
 it('can show what every changing tool would do', () => {
-  const changing = Object.entries(agentTools).flatMap(([name, { access, prepares }]) => (access === 'view' || prepares ? [] : [name]));
+  const changing = Object.entries(agentTools).flatMap(([name, { access, prepares, outside }]) =>
+    access === 'view' || prepares || outside ? [] : [name],
+  );
   expect(Object.keys(agentEffects).sort()).toEqual(changing.sort());
 });
 
