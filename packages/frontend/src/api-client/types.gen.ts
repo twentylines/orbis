@@ -119,6 +119,16 @@ export type UserSettingsBody = {
     trustedProxyIps?: string;
 };
 
+export type UpdatedSettingsDto = {
+    networkChange: string | null;
+};
+
+export type NetworkChangeDto = {
+    id: string;
+    reason: string | null;
+    state: 'complete' | 'running' | 'undone';
+};
+
 export type LoadDto = {
     cpuLoad: number;
     diskSize: number;
@@ -1050,8 +1060,25 @@ export type UpdateUserSettingsData = {
 };
 
 export type UpdateUserSettingsResponses = {
-    200: unknown;
+    default: UpdatedSettingsDto;
 };
+
+export type UpdateUserSettingsResponse = UpdateUserSettingsResponses[keyof UpdateUserSettingsResponses];
+
+export type AppNetworkChangeData = {
+    body?: never;
+    path: {
+        id: string;
+    };
+    query?: never;
+    url: '/api/user-settings/network/{id}';
+};
+
+export type AppNetworkChangeResponses = {
+    default: NetworkChangeDto;
+};
+
+export type AppNetworkChangeResponse = AppNetworkChangeResponses[keyof AppNetworkChangeResponses];
 
 export type AcknowledgeWelcomeData = {
     body?: never;

@@ -15,6 +15,8 @@ import { TimeZoneSuspense } from '@/components/timezone-selector/timezone.suspen
 import { useSettingsPreferenceActivity } from '../../pages/settings-save';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import type { useGeneralSettingToggles } from '../../hooks/use-general-setting-toggles';
+import type { TranslatableError } from '@/types/error.types';
+import { isNetworkField } from '../../helpers/network-change';
 import { AutosavedSettingSwitch } from '../autosaved-setting-switch';
 
 const TimeZoneSelector = lazy(() =>
@@ -22,6 +24,8 @@ const TimeZoneSelector = lazy(() =>
     default: module.TimeZoneSelector,
   })),
 );
+
+const OWN_FORWARD_AUTH = 'http://runtipi:3000/api/auth/traefik';
 
 const logLevels = ['debug', 'info', 'warn', 'error'] as const;
 type LogLevel = (typeof logLevels)[number];
@@ -42,6 +46,7 @@ const settingsSchema = type({
   domain: 'string?',
   appDataPath: 'string?',
   forwardAuthUrl: 'string.url?',
+  trustedProxyIps: 'string?',
   logLevel: type.enumerated(...logLevels).optional(),
 });
 
@@ -61,6 +66,7 @@ export type SettingsFormValues = {
   domain?: string;
   appDataPath?: string;
   forwardAuthUrl?: string;
+  trustedProxyIps?: string;
   logLevel?: LogLevel;
 };
 
@@ -110,7 +116,7 @@ export const UserSettingsForm = (props: IProps) => {
 
   const commit = async (field: Field, value: SettingsFormValues[Field], changed = dirtyFields[field]) => {
     if (signal?.aborted || !changed || inFlight.current.has(field)) return;
-    const patch = { [field]: value };
+    const patch = { [field]: field === 'forwardAuthUrl' && !value ? OWN_FORWARD_AUTH : value };
     const domainError = validateFields(patch)[field];
     const schema = settingsSchema(patch);
     if (domainError || schema instanceof type.errors) {
@@ -126,8 +132,11 @@ export const UserSettingsForm = (props: IProps) => {
       if (signal?.aborted) return;
       if (Object.is(getValues(field), value)) resetField(field, { defaultValue: value });
       setSaved(true);
-    } catch {
-      if (!signal?.aborted) setFailed((current) => new Set([...current, field]));
+    } catch (error) {
+      if (signal?.aborted) return;
+      const { message, intlParams } = error as TranslatableError;
+      if (isNetworkField(field)) setError(field, { message: t(message, { ...intlParams, nsSeparator: false }) });
+      else setFailed((current) => new Set([...current, field]));
     } finally {
       inFlight.current.delete(field);
       if (!signal?.aborted) setPending(new Set(inFlight.current));
@@ -313,7 +322,14 @@ export const UserSettingsForm = (props: IProps) => {
               {textSetting(
                 'forwardAuthUrl',
                 hinted('forward-auth-url', t('SETTINGS_GENERAL_FORWARD_AUTH_URL'), t('SETTINGS_GENERAL_FORWARD_AUTH_URL_HINT')),
-                'https://auth.example.com',
+                'https://auth.example.com/api/authz/forward-auth',
+              )}
+            </div>
+            <div className="mb-3">
+              {textSetting(
+                'trustedProxyIps',
+                hinted('trusted-proxies', t('SETTINGS_GENERAL_TRUSTED_PROXIES'), t('SETTINGS_GENERAL_TRUSTED_PROXIES_HINT')),
+                '192.168.1.10, 10.0.0.0/8',
               )}
             </div>
             <div className="mb-3">
