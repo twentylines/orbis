@@ -1,0 +1,340 @@
+import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconTrash } from '@tabler/icons-react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { createPortal } from 'react-dom';
+import { useNavigate, useSearchParams } from 'react-router';
+import { Button } from '@/components/ui/Button';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { usePageFrame } from '@/desktop/page-frame';
+import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
+import { useWindowVisible } from '@/desktop/window-visibility';
+import { isComposingInput } from '@/lib/keyboard-input';
+import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
+import { openAssistant } from '../assistant/assistant-access';
+import { AskChat } from './ask-chat';
+import { effortName, modelsOf } from './ask-models';
+import { askSections } from './ask-sections';
+import { onQuestion, takeQuestion } from './ask-window';
+import { useAsk, type Ask } from './use-ask';
+import './ask.css';
+import './ask-page.css';
+
+/** Ask Orbis as a page of its own, for themes with windows. In every other look the top bar answers. */
+export default function AskPage() {
+  return usePageFrame() ? <AskWindow /> : <ToTopBar />;
+}
+
+function ToTopBar() {
+  const navigate = useNavigate();
+  useEffect(() => {
+    // The bar listens once the whole page is there.
+    const timer = window.setTimeout(() => {
+      openAssistant();
+      void navigate('/dashboard', { replace: true });
+    });
+    return () => window.clearTimeout(timer);
+  }, [navigate]);
+  return null;
+}
+
+const stay = () => undefined;
+
+function AskWindow() {
+  const [params, setParams] = useSearchParams();
+  const ask = useAsk({ open: useWindowVisible(), scope: 'all', reduced: true, onLeave: stay, home: 'chat', first: params.get('conversation') });
+  const arrangement = usePageArrangement('assistant');
+  const [listed, setListed] = useState(false);
+  const field = useRef<HTMLTextAreaElement>(null);
+
+  // A window that is loaded again goes on with its conversation.
+  const { current } = ask;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The address follows the conversation, not the other way round.
+  useEffect(() => {
+    if (current !== params.get('conversation')) setParams(current ? { conversation: current } : {}, { replace: true, preventScrollReset: true });
+  }, [current]);
+
+  const fill = useRef<() => void>(undefined);
+  fill.current = () => {
+    const question = takeQuestion();
+    if (question) {
+      ask.fresh();
+      ask.write(question);
+      setListed(false);
+    }
+    field.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    fill.current?.();
+    return onQuestion(() => fill.current?.());
+  }, []);
+
+  if (!ask.ai) return <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />;
+
+  const open = (id: string) => {
+    ask.openConversation(id);
+    setListed(false);
+    field.current?.focus({ preventScroll: true });
+  };
+  const fresh = ask.current || ask.messages.length || ask.problem ? ask.fresh : undefined;
+  const draw: Record<(typeof askSections)[number]['id'], () => ReturnType<PageModule['render']>> = {
+    conversation: () => <Conversation ask={ask} />,
+    question: () => <Question ask={ask} field={field} />,
+    model: () => <Model ask={ask} />,
+    effort: () => <Effort ask={ask} />,
+    history: () => <History ask={ask} open={open} />,
+  };
+  const modules = askSections.map(
+    ({ id, label }): PageModule => ({
+      id,
+      label,
+      headed: true,
+      available: id === 'effort' ? Boolean(ask.choice?.model.efforts.length) : id === 'model' ? ask.choice !== undefined : true,
+      render: draw[id],
+    }),
+  );
+  const missing = ask.missing ? <Unready text={ask.missing} openSettings={ask.openSettings} /> : null;
+  if (arrangement)
+    return (
+      <arrangement.View
+        modules={modules}
+        above={missing}
+        actions={{ 'new-conversation': fresh, 'stop-answer': ask.working && !ask.stopping ? ask.stop : undefined }}
+        values={{
+          'assistant.title': ask.title,
+          'assistant.working': ask.working,
+          'assistant.model': ask.choice && (ask.choice.model.id === 'default' ? ask.choice.program.name : ask.choice.model.name),
+          'assistant.company': ask.choice?.program.company,
+        }}
+      />
+    );
+  return (
+    <Whole>
+      {missing}
+      {listed ? <History ask={ask} open={open} /> : <Conversation ask={ask} />}
+      <Question ask={ask} field={field} />
+      <div className="ask-page-tools">
+        <Model ask={ask} />
+        <Effort ask={ask} />
+        <Button type="button" size="icon" aria-label="Earlier questions" aria-pressed={listed} onClick={() => setListed(!listed)}>
+          <IconHistory size={20} aria-hidden="true" />
+        </Button>
+        <Button
+          type="button"
+          size="icon"
+          aria-label="New question"
+          disabled={!fresh}
+          onClick={() => {
+            fresh?.();
+            setListed(false);
+            field.current?.focus({ preventScroll: true });
+          }}
+        >
+          <IconMessagePlus size={20} aria-hidden="true" />
+        </Button>
+      </div>
+    </Whole>
+  );
+}
+
+/** Takes the whole inside of the window, so that only the conversation scrolls. */
+function Whole({ children }: { children: ReactNode }) {
+  const place = usePageFrame()?.place;
+  useLayoutEffect(() => {
+    if (!place) return;
+    place.dataset.drawn = '';
+    return () => {
+      delete place.dataset.drawn;
+    };
+  }, [place]);
+  const page = <div className="page-arrangement ask-page">{children}</div>;
+  return place ? createPortal(page, place) : page;
+}
+
+function Unready({ text, openSettings }: { text: string; openSettings: () => void }) {
+  return (
+    <div part="notice" className="ask-unready" data-level="warning">
+      <p part="notice.text">{text}</p>
+      <Button type="button" onClick={openSettings}>
+        Open settings
+      </Button>
+    </div>
+  );
+}
+
+function Conversation({ ask }: { ask: Ask }) {
+  const follow = useRef(true);
+  const content = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const scroller = content.current?.parentElement;
+    if (!content.current || !scroller || typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      if (follow.current) scroller.scrollTop = scroller.scrollHeight;
+    });
+    observer.observe(content.current);
+    return () => observer.disconnect();
+  }, []);
+  // What somebody just asked is always in view.
+  if (ask.sent) follow.current = true;
+  const empty = !ask.messages.length && !ask.sent && !ask.problem;
+  return (
+    <div
+      className="ask-room"
+      onScroll={({ currentTarget }) => {
+        follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
+      }}
+    >
+      <div ref={content}>
+        {empty ? (
+          <p part="empty" className="ask-hint">
+            {ask.loading ? 'Loading…' : 'Ask about your apps, storage, updates or logs. Nothing changes until you allow it here.'}
+          </p>
+        ) : (
+          <AskChat
+            messages={ask.messages}
+            sent={ask.sent || undefined}
+            from={Number.POSITIVE_INFINITY}
+            deciding={ask.deciding}
+            problem={ask.problem}
+            nameOf={ask.nameOf}
+            onDecide={ask.decide}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaElement | null> }) {
+  const canSend = Boolean(ask.text.trim() && ask.choice && !ask.working && !ask.loading);
+  const send = () => canSend && ask.askNow();
+  const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key !== 'Enter' || event.shiftKey || isComposingInput(event.nativeEvent)) return;
+    if (window.matchMedia('(pointer: coarse)').matches) return;
+    event.preventDefault();
+    send();
+  };
+  return (
+    <form
+      className="ask-compose"
+      onSubmit={(event) => {
+        event.preventDefault();
+        send();
+      }}
+    >
+      <textarea
+        ref={field}
+        part="field"
+        className="form-control"
+        aria-label="Your question"
+        placeholder={ask.messages.length ? 'Ask something else' : 'Ask Orbis'}
+        rows={1}
+        maxLength={8000}
+        value={ask.text}
+        onChange={(event) => ask.write(event.target.value)}
+        onKeyDown={keys}
+      />
+      {ask.working ? (
+        <Button type="button" size="icon" aria-label="Stop" disabled={ask.stopping} onClick={ask.stop}>
+          <IconPlayerStopFilled size={20} aria-hidden="true" />
+        </Button>
+      ) : (
+        <Button type="submit" size="icon" intent="primary" aria-label="Send" disabled={!canSend}>
+          <IconArrowUp size={20} aria-hidden="true" />
+        </Button>
+      )}
+    </form>
+  );
+}
+
+function Model({ ask: { programs, choice, choose, working } }: { ask: Ask }) {
+  const id = useId();
+  if (!choice) return null;
+  const all = programs.flatMap((program) => modelsOf(program).map((model) => ({ program, model, key: `${program.id} ${model.id}` })));
+  return (
+    <Select
+      value={`${choice.program.id} ${choice.model.id}`}
+      disabled={working}
+      onValueChange={(key) => {
+        const next = all.find((one) => one.key === key);
+        if (next)
+          choose({
+            program: next.program.id,
+            model: next.model.id,
+            effort: next.model.efforts.includes(choice.effort) ? choice.effort : 'default',
+          });
+      }}
+    >
+      <SelectTrigger fitContent id={id} aria-label="Model">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {all.map(({ program, model, key }) => (
+          <SelectItem key={key} value={key}>
+            {model.id === 'default' ? program.name : programs.length > 1 ? `${model.name} (${program.name})` : model.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function Effort({ ask: { choice, choose, working } }: { ask: Ask }) {
+  const id = useId();
+  if (!choice?.model.efforts.length) return null;
+  return (
+    <Select
+      value={choice.effort}
+      disabled={working}
+      onValueChange={(effort) => choose({ program: choice.program.id, model: choice.model.id, effort })}
+    >
+      <SelectTrigger fitContent id={id} aria-label="Effort">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {['default', ...choice.model.efforts.filter((effort) => effort !== 'default')].map((effort) => (
+          <SelectItem key={effort} value={effort}>
+            {effort === 'default' ? 'Usual effort' : effortName(effort)}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+
+function History({ ask, open }: { ask: Ask; open: (id: string) => void }) {
+  return (
+    <div className="ask-room">
+      {ask.conversations?.length ? (
+        <ul className="ask-history">
+          {ask.conversations.map(({ id, title, updatedAt }) => (
+            <li key={id}>
+              <button type="button" part="list.item" aria-current={id === ask.current || undefined} onClick={() => open(id)}>
+                <strong part="list.item.label">{title}</strong>
+                <small part="list.item.detail">{moment(updatedAt)}</small>
+              </button>
+              <Button type="button" size="icon" aria-label={`Delete ${title}`} onClick={() => ask.askDelete(id)}>
+                <IconTrash size={20} aria-hidden="true" />
+              </Button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p part="empty" className="ask-hint">
+          {ask.listProblem ?? (ask.conversations ? 'No questions yet' : 'Loading…')}
+        </p>
+      )}
+      <ConfirmDialog
+        title="Delete this conversation?"
+        submitLabel="Delete"
+        intent="danger"
+        size="sm"
+        isOpen={ask.deleting !== undefined}
+        onClose={ask.deleteNo}
+        onConfirm={ask.deleteYes}
+      >
+        {ask.deleteProblem ?? 'It is deleted from this server. The AI company may keep what was sent to it.'}
+      </ConfirmDialog>
+    </div>
+  );
+}

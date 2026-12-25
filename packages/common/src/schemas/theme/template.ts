@@ -714,10 +714,18 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             target = [to.value];
           } else {
             const known = currentName('module', to.value, api);
-            const reachable = [...pages, ...Object.keys(modules).filter((entry) => !entry.startsWith('app.'))];
+            const reachable = [...pages, ...Object.keys(modules)].filter((entry) => !/^(?:app\.|assistant\b)/.test(entry));
             if (!reachable.includes(known)) {
               const near = suggest(to.value, reachable);
-              report(to, `There is no page called "${to.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`);
+              report(
+                to,
+                `There is no page called "${to.value}".`,
+                known.startsWith('assistant')
+                  ? 'Ask Orbis opens with action="open-assistant".'
+                  : near
+                    ? `Did you mean "${near}"?`
+                    : `Pages are ${reachable.filter((entry) => !entry.includes('.')).join(', ')}.`,
+              );
               return null;
             }
             target = [known];

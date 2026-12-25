@@ -3,6 +3,7 @@ import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { expect, test } from 'vitest';
 import { appSections } from '@/modules/app/containers/app-workspace/app-sections';
 import { appsSections } from '@/modules/app/pages/apps-sections';
+import { askSections } from '@/modules/ask/ask-sections';
 import { homeSections } from '@/modules/dashboard/pages/home-sections';
 import { pageCategories } from './workspace/page-registry';
 
@@ -10,6 +11,7 @@ const parts: Partial<Record<PageName | 'app', readonly { id: string; label: stri
   home: homeSections,
   apps: appsSections,
   app: appSections,
+  assistant: askSections,
 };
 
 const offered = (page: PageName | 'app') =>

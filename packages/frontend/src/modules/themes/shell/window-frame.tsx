@@ -16,7 +16,7 @@ import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/templ
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { useThemeScope } from '../templates/theme-scope';
-import { pageDetails, pageIds } from '../workspace/page-registry';
+import { pageDetails, pageIds, pageLabel } from '../workspace/page-registry';
 import { stackId, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { BodyPlace, WindowButtons, WindowName, type FrameProps } from '../workspace/window-parts';
 import { useWindowPlace, useWindowSteps } from '../workspace/window-steps';
@@ -32,7 +32,7 @@ function useWindowPage(item: PageWindow, workspace: PageWorkspace) {
   const { category, loading } = useWindowPlace(item);
   const steps = useWindowSteps(item, workspace);
   return {
-    address: [pageDetails(page)?.label ?? page, ...(category ? [category.label] : [])].join(' › '),
+    address: [pageLabel(page), ...(category ? [category.label] : [])].join(' › '),
     icon: category ? `${page}.${category.id}` : `page.${page}`,
     loading,
     back: steps['go-back'],
@@ -87,7 +87,7 @@ function Menus({ item, workspace, maximised, small, look, page }: FrameProps & {
           line('Back', page.back),
           line('Forward', page.forward),
           null,
-          ...pageIds.map((id) => line(pageDetails(id)?.label ?? id, () => workspace.openPage(id))),
+          ...pageIds.filter(pageDetails).map((id) => line(pageLabel(id), () => workspace.openPage(id))),
         ]}
       />
       <Menu

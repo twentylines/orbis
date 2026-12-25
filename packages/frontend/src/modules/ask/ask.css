@@ -44,6 +44,8 @@ button.ask-row[data-side] {
   color: var(--desktop-ink);
 }
 .ask-icon:has(> img, > .app-logo) {
+  width: max-content;
+  height: max-content;
   background: none;
 }
 .ask-icon[data-fill] {

@@ -68,7 +68,7 @@ const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', '
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {
   const visible = useWindowVisible();
-  const { user, version } = useAppContext();
+  const { user, version, assistantReady } = useAppContext();
   const { preferences } = useDesktopPreferences();
   const names = useMemo(() => namesIn(nodes), [nodes]);
   const { elsewhere = nothing } = given;
@@ -119,6 +119,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'server.address': window.location.host,
       'server.version': version.current,
       'sounds.on': sounds,
+      'assistant.ready': assistantReady === true && user.operator === true,
       ...known(given.values),
     },
     lists: {

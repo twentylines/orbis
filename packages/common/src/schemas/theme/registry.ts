@@ -66,7 +66,7 @@ export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
 export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
 export type WidgetSize = (typeof widgetSizes)[number];
 
-export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks'] as const;
+export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant'] as const;
 export type PageName = (typeof pages)[number];
 
 type Module = { kind: ModuleKind; page?: PageName | 'app'; label: string; about: string };
@@ -78,6 +78,8 @@ const monitor = (label: string, about: string) => ({ kind: 'collection', page: '
 const store = (label: string, about = 'Apps of this kind, with search.') => ({ kind: 'collection', page: 'store', label, about }) as const;
 const updates = (label: string, about: string) => ({ kind: 'collection', page: 'updates', label, about }) as const;
 const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
+
+const assistant = (label: string, about: string) => ({ kind: 'collection', page: 'assistant', label, about }) as const;
 
 /** The pieces pages are made of. Each page lists the same names with what they render. */
 export const modules = {
@@ -145,12 +147,20 @@ export const modules = {
   'tasks.attention': tasks('Needs attention', 'Operations that failed or wait for somebody.'),
   'tasks.recent': tasks('Recent activity', 'What finished lately.'),
   'tasks.history': tasks('History', 'All operations, with search.'),
+  'assistant.conversation': assistant(
+    'Conversation',
+    'What was asked and answered. When something is to be changed, Orbis asks for permission in it.',
+  ),
+  'assistant.question': assistant('Question', 'The line to type in, with the button that sends it or stops the answer.'),
+  'assistant.model': assistant('Model', 'A list of the AI models this server can use.'),
+  'assistant.effort': assistant('Effort', 'A list of how long the model may think. Only there when the model has a choice.'),
+  'assistant.history': assistant('Earlier questions', 'The conversations of this account, to go on with or delete.'),
 } as const satisfies Record<string, Module>;
 export type ModuleName = keyof typeof modules;
 
 /** The pages with every category that can open as a window of its own, and the page of one app. */
-type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}`>;
-export const categoryNames = (Object.keys(modules) as ModuleName[]).filter((name): name is CategoryName => !/^(?:home|apps?)\./.test(name));
+type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}` | `assistant.${string}`>;
+export const categoryNames = (Object.keys(modules) as ModuleName[]).filter((name): name is CategoryName => !/^(?:home|apps?|assistant)\./.test(name));
 export type PageTemplate = `page.${PageName | CategoryName | 'app'}`;
 export const pageTemplates: readonly PageTemplate[] = [...pages, 'app' as const, ...categoryNames].map((name) => `page.${name}` as const);
 
@@ -269,7 +279,7 @@ export const states = {
   stopped: ':is([data-status="stopped"])',
   paused: ':is([data-status="paused"])',
   failed: ':is([data-status="failed"])',
-  primary: ':is(.btn-primary)',
+  primary: ':is(.btn-primary,[data-yes])',
   danger: ':is(.btn-danger,[data-destructive])',
   success: ':is([data-level="success"])',
   warning: ':is([data-level="warning"])',
@@ -563,6 +573,18 @@ const named = {
     pieces: item,
     template: { in: inPages, attributes: ['action', 'target'] },
   },
+  chat: { about: 'A conversation with Ask Orbis.' },
+  'chat.question': { about: 'What the person asked.' },
+  'chat.answer': { about: 'One answer.' },
+  'chat.source': { about: 'Something that was looked at for the answer. [open] shows what was read there.', states: ['open', 'busy', 'disabled'] },
+  'chat.reading': { about: 'What was read there.' },
+  'chat.note': { about: 'A remark below an answer: stopped, or what went wrong.' },
+  'chat.permission': {
+    about: 'Orbis asks before anything is changed. Its words, facts and the two buttons are those of Orbis.',
+    pieces: ['title', 'actions'],
+    essential: true,
+  },
+  'chat.permission.facts': { about: 'What exactly would change, with access and effects.', essential: true },
   empty: { about: 'Shown when there is nothing to list.', template: { in: inPages } },
   'group.box': { about: 'A frame around things that belong together, with its title on the line.', pieces: ['title'], template: { in: inPages } },
   facts: { about: 'Names with their values, such as version and author.', pieces: ['name', 'value'] },
@@ -818,6 +840,15 @@ export const data = {
   'session.failed': { type: 'flag', in: sequences, about: 'Orbis has stopped trying. Without it Orbis still waits, also beside a problem.' },
   'sounds.on': { type: 'flag', in: themeOnly, about: 'Sounds are on in this browser. toggle-sounds changes it.' },
   'updates.checking': { type: 'flag', in: inUpdates, about: 'Orbis is looking for updates now.' },
+  'assistant.ready': {
+    type: 'flag',
+    in: themeOnly,
+    about: 'Ask Orbis can be used: an AI tool is connected and allowed. Without it open-assistant and everything around it is left out.',
+  },
+  'assistant.title': { type: 'text', in: ['page.assistant'], about: 'The first question of this conversation. Absent before it.' },
+  'assistant.working': { type: 'flag', in: ['page.assistant'], about: 'An answer is being written, or Orbis is doing something for it.' },
+  'assistant.model': { type: 'text', in: ['page.assistant'], about: 'The model that answers.' },
+  'assistant.company': { type: 'text', in: ['page.assistant'], about: 'The company the questions and what is looked up go to.' },
   'page.view': { type: 'text', in: inPages, about: 'The view chosen with set-view, kept in this browser. "default" until somebody chooses.' },
   'cpu.live': { type: 'series', in: inPages, about: 'Processor use in percent, one number per second, up to the last 4 minutes.' },
   'memory.live': { type: 'series', in: inPages, about: 'Memory use in percent, the same way.' },
@@ -1038,6 +1069,9 @@ export const actions = {
   'add-link': { target: null, about: 'Adds an external link.' },
   'open-link': { target: 'link', about: 'Opens an external link in a new tab. Only inside <repeat items="links">.' },
   search: { target: null, about: 'Opens the search.' },
+  'open-assistant': { target: null, about: 'Opens Ask Orbis. The control is not there while no AI tool is connected.' },
+  'new-conversation': { target: null, in: ['page.assistant'], about: 'Starts again with an empty conversation. [disabled] while it is empty.' },
+  'stop-answer': { target: null, in: ['page.assistant'], about: 'Stops the answer. [disabled] while none is written.' },
   'log-out': { target: null, about: 'Ends the session.' },
   'switch-mode': { target: null, about: 'Changes between light and dark.' },
   power: { target: null, about: 'Asks whether to log out, restart or turn off.' },

@@ -38,8 +38,8 @@ function WidgetDraft({ draft: { id, name, digest, at }, hasReview }: { draft: Dr
       ? 'You can use this widget. Add it on Home under Edit, Layout options, Add widget.'
       : 'This draft is no longer there.';
   return (
-    <section className="assistant-action" aria-label={name}>
-      <strong>{name}</strong>
+    <section part="chat.permission" className="assistant-action" aria-label={name}>
+      <strong part="chat.permission.title">{name}</strong>
       <p>{said}</p>
       {widget?.draft?.ok ? (
         <Suspense>
@@ -47,7 +47,7 @@ function WidgetDraft({ draft: { id, name, digest, at }, hasReview }: { draft: Dr
         </Suspense>
       ) : null}
       {waits && !hasReview ? (
-        <div className="assistant-choices">
+        <div part="chat.permission.actions" className="assistant-choices">
           <Button type="button" intent="primary" aria-label={`Review ${name}`} onClick={() => setReviewing(true)}>
             Review
           </Button>
@@ -75,8 +75,8 @@ function ThemeDraft({ draft }: { draft: Draft }) {
     await tryLook({ theme: draft.id, look: item.look, mode: null, scheme: null }, true);
   };
   return (
-    <section className="assistant-action">
-      <strong>{draft.name}</strong>
+    <section part="chat.permission" className="assistant-action">
+      <strong part="chat.permission.title">{draft.name}</strong>
       <Button type="button" onClick={() => void preview().catch((error) => setProblem(error.message))}>
         Preview theme
       </Button>
@@ -116,7 +116,7 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
   };
   return (
     <>
-      <div className="assistant-choices">
+      <div part="chat.permission.actions" className="assistant-choices">
         <Button type="button" disabled={pending || busy} onClick={() => onDone(false)}>
           Cancel
         </Button>

@@ -25,7 +25,8 @@ import { AskAppContext, ShellActionsContext, type AppQuestion, type ShellActions
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
-import { Assistant } from '@/modules/assistant/assistant';
+import { assistantEvent, assistantQuestion } from '@/modules/assistant/assistant-access';
+import { fillAskWindow } from '@/modules/ask/ask-window';
 import type { Look } from '../active-look';
 import { appTitle, pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
@@ -56,6 +57,14 @@ export default function ThemedDashboard({ look }: { look: Look }) {
   const { workspace, windows } = usePageWorkspace(look);
   useTabFocus();
   useWindowMotion(look.theme?.motion);
+  useEffect(() => {
+    const ask = (event: Event) => {
+      fillAskWindow(assistantQuestion(event));
+      workspace.openPage('assistant');
+    };
+    window.addEventListener(assistantEvent, ask);
+    return () => window.removeEventListener(assistantEvent, ask);
+  }, [workspace]);
   const logOut = async () => {
     if (await workspace.mayLeave()) await handleLogout();
   };
@@ -78,7 +87,6 @@ export default function ThemedDashboard({ look }: { look: Look }) {
                 <Around look={look} workspace={workspace} windows={windows} ending={loggingOff} logOut={logOut}>
                   <Windows look={look} workspace={workspace} windows={windows} />
                 </Around>
-                {loggingOff ? null : <Assistant />}
                 {loggingOff ? null : <RestartUpdateCover />}
               </div>
             </AppLauncherProvider>

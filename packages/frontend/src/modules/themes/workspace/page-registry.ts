@@ -6,7 +6,7 @@ import { updateSections } from '@/modules/updates/pages/update-sections';
 import { taskSections } from '@/desktop/task-sections';
 
 export type PageLocation = { pathname: string; search: string; hash: string };
-export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks';
+export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks' | 'assistant';
 /** `app` is the address of the one app this window is about, "store/id". */
 export type WindowTarget = { key: string; page: PageId; category?: string; app?: string; title: string };
 /** What a theme says about the window of a page, of "settings.security", or of one app as "app". */
@@ -20,12 +20,16 @@ const pagePaths: Record<PageId, string> = {
   updates: '/updates',
   settings: '/settings',
   tasks: '/tasks',
+  assistant: '/ask',
 };
 export const pageIds = Object.keys(pagePaths) as PageId[];
 export const pagePath = (page: PageId) => pagePaths[page];
 
 const under = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 export const pageAt = (pathname: string) => (pathname === '/time-machine' ? 'settings' : pageIds.find((page) => under(pathname, pagePaths[page])));
+/** Pages that are in no list of pages, because they are not always there. */
+const otherPages: Partial<Record<PageId, string>> = { assistant: 'Ask Orbis' };
+export const pageLabel = (page: PageId) => pageDetails(page)?.label ?? otherPages[page] ?? page;
 export const pageDetails = (page: PageId) => desktopNavigation.find(({ path }) => path === pagePaths[page]);
 
 type Categories = {
@@ -70,7 +74,7 @@ export function windowTarget(location: PageLocation, opensInWindows: (page: Page
   if (!page) return null;
   const app = names.app && appAt(location.pathname);
   if (app && app !== 'create') return { key: `app.${app}`, page, app, title: names.app?.title ?? appTitle };
-  const title = names[page]?.title ?? pageDetails(page)?.label ?? page;
+  const title = names[page]?.title ?? pageLabel(page);
   const categories = pageCategories[page];
   const current = categories && opensInWindows(page) ? categories.current(location) : null;
   const category = current && categories?.list.find(({ id }) => id === current);

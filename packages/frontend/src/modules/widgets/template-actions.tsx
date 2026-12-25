@@ -15,6 +15,7 @@ import SearchAppActionDialog from '@/desktop/command-search-app-action';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { openAssistant } from '@/modules/assistant/assistant-access';
 import { copyText } from '@/lib/clipboard';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { setIconOrder, useIconOrder } from '@/modules/themes/shell/icon-order';
@@ -75,7 +76,8 @@ export function useTemplateActions(given?: ShellActions): {
   const openApp = useAppLauncher();
   const { apps: opened, openAs } = useOpenApps();
   const access = usePlatformAccess();
-  const { user, userSettings } = useAppContext();
+  const { user, userSettings, assistantReady } = useAppContext();
+  const asks = assistantReady === true && user.operator;
   const { preferences, update, resolvedMode } = useDesktopPreferences();
   const around = useContext(ShellActionsContext);
   const shell = given ?? around;
@@ -227,6 +229,8 @@ export function useTemplateActions(given?: ShellActions): {
           return () => sounds.save(!sounds.enabled, sounds.volume);
         case 'sort-icons':
           return () => setIconOrder(target);
+        case 'open-assistant':
+          return asks ? () => openAssistant() : undefined;
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
@@ -241,6 +245,7 @@ export function useTemplateActions(given?: ShellActions): {
     };
   }, [
     access,
+    asks,
     client,
     navigate,
     openApp,
@@ -258,7 +263,8 @@ export function useTemplateActions(given?: ShellActions): {
     sounds.volume,
     sounds.save,
   ]);
-  const able = (action: string) => !(forOperators.has(action) && !user.operator) && (!shellOnly(action) || Object.hasOwn(shell, action));
+  const able = (action: string) =>
+    !(action === 'open-assistant' && !asks) && !(forOperators.has(action) && !user.operator) && (!shellOnly(action) || Object.hasOwn(shell, action));
   return {
     press,
     able,

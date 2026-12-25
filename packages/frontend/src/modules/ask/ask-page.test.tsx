@@ -1,0 +1,296 @@
+import type { AssistantAction, AssistantConversation, AssistantLive, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { createMemoryRouter, RouterProvider } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { PageFrameContext } from '@/desktop/page-frame';
+import AskPage from './ask-page';
+import { fillAskWindow } from './ask-window';
+
+type Handlers = { event: (event: MessageEvent<string>) => void; error: (event: Event) => void };
+const request = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<Response>>());
+const streams = vi.hoisted(() => [] as { url: string; handlers: Handlers; closed: boolean }[]);
+const state = vi.hoisted(() => ({ ready: true }));
+vi.mock('./use-ask-rows', () => ({ useAskRows: () => ({ rows: [], asks: true, pending: false, nameOf: () => undefined }) }));
+vi.mock('@/context/user-context', () => ({ useUserContext: () => ({ sessionAbortSignal: new AbortController().signal }) }));
+vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: request }));
+vi.mock('@/lib/dashboard-event-stream', () => ({
+  openDashboardEventStream: (url: URL, handlers: Handlers) => {
+    const stream = { url: url.pathname, handlers, closed: false };
+    streams.push(stream);
+    return () => {
+      stream.closed = true;
+    };
+  },
+}));
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
+vi.mock('@/context/app-context', () => ({
+  useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {}, assistantReady: state.ready }),
+}));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+
+const claude = {
+  id: 'claude:one',
+  name: 'Claude Code',
+  company: 'Anthropic',
+  account: 'one',
+  state: 'ready' as const,
+  chosen: true,
+  hint: 'Uses the installation and sign-in of one.',
+};
+const codex = { ...claude, id: 'codex:one', name: 'Codex', company: 'OpenAI' };
+const action: AssistantAction = {
+  type: 'action',
+  id: 'a1',
+  title: 'Restart an app',
+  details: [{ label: 'App', value: 'jellyfin:store' }],
+  destructive: false,
+  state: 'waiting',
+  at: 0,
+};
+const manifest = {
+  api: 1 as const,
+  engine: '1.0',
+  id: 'hello',
+  name: 'Hello',
+  version: '1.0.0',
+  sizes: ['medium' as const],
+  data: [],
+  screenshots: [],
+  changes: [],
+};
+const drawn = {
+  digest: 'd',
+  from: 'ai',
+  ok: true,
+  messages: [],
+  content: {
+    manifest,
+    css: '',
+    assets: [],
+    types: widgetTypes(manifest),
+    nodes: [{ type: 'element', tag: 'p', children: [{ type: 'text', text: ['Good morning'] }] }],
+  },
+};
+let full = false;
+let refusal = '';
+let installed: AssistantStatus['programs'];
+let widgets: object[];
+let status: AssistantStatus;
+let saved: AssistantConversation | undefined;
+const answer = () => saved?.messages.at(-1) as AssistantConversation['messages'][number];
+const live = (change: Partial<AssistantLive['message'] & object>, running = true) => {
+  Object.assign(answer(), change);
+  const data = JSON.stringify({ running, message: answer() });
+  act(() => streams.at(-1)?.handlers.event(new MessageEvent('message', { data })));
+};
+const sent = (method: string, part: string) => request.mock.calls.filter(([url, init]) => init?.method === method && url.includes(part));
+
+beforeEach(() => {
+  state.ready = true;
+  localStorage.clear();
+  saved = undefined;
+  refusal = '';
+  installed = [claude, codex];
+  widgets = [{ id: 'hello', builtin: false, draft: { ok: true, from: 'ai', manifest: null } }];
+  status = { enabled: true, program: null, programs: [claude, codex] };
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  request.mockImplementation(async (url, init) => {
+    const body = init?.body ? JSON.parse(String(init.body)) : undefined;
+    if (url === '/api/assistant' && init?.method === 'PUT') {
+      status = { enabled: body.enabled, program: null, programs: installed };
+      return Response.json(body);
+    }
+    if (url === '/api/widgets') return Response.json({ widgets, manage: true });
+    if (url === '/api/themes') return Response.json({ manage: true, problem: null, themes: [] });
+    if (url.endsWith('/drafts/hello')) return Response.json(drawn);
+    if (url.endsWith('/drafts/hello/approve')) return Response.json({ approved: true });
+    if (url === '/api/assistant/programs') {
+      if (refusal) return Response.json({ message: refusal }, { status: 409 });
+      status.programs = status.programs.map((one) =>
+        one.id === body.program ? { ...one, chosen: body.use, state: body.use ? 'ready' : 'found' } : one,
+      );
+      return Response.json(status);
+    }
+    if (url === '/api/assistant') return Response.json(status);
+    if (full && url.endsWith('/messages')) return Response.json({ message: 'Two answers are being written already.' }, { status: 409 });
+    if (url.endsWith('/messages')) {
+      const messages = [...(saved?.messages ?? [])];
+      messages.push({ id: `q${messages.length}`, role: 'person', at: 0, parts: [{ type: 'text', text: body.text }] });
+      messages.push({ id: `a${messages.length}`, role: 'assistant', at: 0, parts: [], state: 'running' });
+      saved = { id: 'c1', title: body.text, createdAt: 0, updatedAt: 0, messages };
+      return Response.json(saved);
+    }
+    if (url.includes('/actions/')) {
+      Object.assign(answer().parts.find((part) => part.type === 'action') ?? {}, { state: body.confirm ? 'done' : 'declined' });
+      return Response.json(saved);
+    }
+    if (url.endsWith('/conversations')) return Response.json({ conversations: saved ? [saved] : [] });
+    if (init?.method === 'DELETE') {
+      saved = undefined;
+      return Response.json({ removed: true });
+    }
+    return saved ? Response.json(saved) : Response.json({ message: 'This conversation is no longer there.' }, { status: 404 });
+  });
+});
+afterEach(() => {
+  cleanup();
+  request.mockReset();
+  streams.length = 0;
+  vi.unstubAllGlobals();
+});
+
+const frame = { wide: true, categories: 'windows' as const, inUse: () => true };
+const show = (question = '', address = '/ask') => {
+  if (question) fillAskWindow(question);
+  const router = createMemoryRouter(
+    [
+      { path: '/ask', element: <AskPage /> },
+      { path: '*', element: 'Elsewhere' },
+    ],
+    { initialEntries: [address] },
+  );
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PageFrameContext.Provider value={frame}>
+        <RouterProvider router={router} />
+      </PageFrameContext.Provider>
+    </QueryClientProvider>,
+  );
+  return router;
+};
+const question = () => screen.findByRole('textbox', { name: 'Your question' });
+
+it('fills in the question from the search without sending it, then shows the answer while it is written', async () => {
+  show('Which apps run?');
+  expect(await question()).toHaveValue('Which apps run?');
+  expect(await screen.findByRole('button', { name: /^Model/ })).toBeInTheDocument();
+  expect(sent('POST', '/messages')).toHaveLength(0);
+  await userEvent.type(await question(), '{Enter}');
+  expect(await screen.findByRole('button', { name: 'Stop' })).toBeInTheDocument();
+  expect(await question()).toHaveValue('');
+  await waitFor(() => expect(streams.at(-1)?.url).toBe('/api/assistant/conversations/c1/live'));
+  live({
+    parts: [
+      { type: 'tool', title: 'List apps' },
+      { type: 'text', text: 'Jelly' },
+    ],
+  });
+  expect(await screen.findByRole('button', { name: 'List apps' })).toBeInTheDocument();
+  live({ parts: [{ type: 'text', text: 'Jellyfin runs.' }], state: 'done' }, false);
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('Jellyfin runs.'));
+  expect(streams.at(-1)?.closed).toBe(true);
+  expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
+});
+
+it('keeps the text when a question is refused, and the answer when the connection breaks', async () => {
+  show('Hello');
+  await screen.findByRole('button', { name: /^Model/ });
+  full = true;
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  expect(await screen.findByText('Two answers are being written already.')).toBeInTheDocument();
+  expect(await question()).toHaveValue('Hello');
+  full = false;
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  live({ parts: [{ type: 'text', text: 'Half' }] });
+  await screen.findByText('Half');
+  act(() => streams[0]?.handlers.error(new Event('error')));
+  expect(screen.getByText('Half')).toBeInTheDocument();
+  await waitFor(() => expect(streams).toHaveLength(2), { timeout: 4000 });
+  live({ state: 'failed', problem: 'Codex stopped before it had finished.' }, false);
+  expect(await screen.findByText('Codex stopped before it had finished.')).toBeInTheDocument();
+  expect(screen.getByText('Half')).toBeInTheDocument();
+});
+
+it('changes something only after a click', async () => {
+  show('Restart it');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  live({ parts: [{ ...action }] }, true);
+  const box = await screen.findByRole('region', { name: 'Restart an app' });
+  expect(within(box).getByText('jellyfin:store')).toBeInTheDocument();
+  expect(sent('POST', '/actions/')).toHaveLength(0);
+  await userEvent.click(within(box).getByRole('button', { name: 'Allow: Restart an app' }));
+  expect(await within(box).findByText('Done')).toBeInTheDocument();
+  expect(sent('POST', '/actions/a1').map(([, init]) => init?.body)).toEqual(['{"confirm":true}']);
+  live({ parts: [{ ...action, title: 'Uninstall an app', destructive: true }] }, true);
+  const danger = await screen.findByRole('region', { name: 'Uninstall an app' });
+  expect(within(danger).getByRole('button', { name: 'Allow: Uninstall an app' })).toBeInTheDocument();
+  await userEvent.click(within(danger).getByRole('button', { name: 'Decline: Uninstall an app' }));
+  expect(await within(danger).findByText('Declined. Nothing was changed.')).toBeInTheDocument();
+});
+
+it('opens the review of a widget draft, and says so once it can be used', async () => {
+  show('Make me a widget');
+  await userEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const part = { type: 'draft' as const, kind: 'widget' as const, id: 'hello', name: 'Hello', digest: 'd', at: 1 };
+  live({ parts: [{ ...part, digest: 'older' }], state: 'done' }, false);
+  const card = within(await screen.findByRole('region', { name: 'Hello' }));
+  expect(await card.findByText('This widget is a draft. It does nothing until you use it.')).toBeTruthy();
+  expect(await card.findByText(/This draft was changed since/)).toBeTruthy();
+  live({ parts: [part], state: 'done' }, false);
+  expect(await card.findByText('Good morning')).toBeTruthy();
+  await userEvent.click(card.getByRole('button', { name: 'Review Hello' }));
+  const review = within(await screen.findByRole('dialog', { name: 'Use this widget?' }));
+  widgets = [{ id: 'hello', builtin: false, active: { manifest: null } }];
+  await userEvent.click(await review.findByRole('button', { name: 'Use this widget' }));
+  expect(await screen.findByText('You can use this widget. Add it on Home under Edit, Layout options, Add widget.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Review Hello' })).toBeNull();
+  expect(screen.queryByText('Good morning')).toBeNull();
+  expect(sent('POST', '/widgets/drafts/hello/approve')).toHaveLength(1);
+});
+
+it('loads no picture and opens no address that an answer contains', async () => {
+  show('Hi');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  live({ parts: [{ type: 'text', text: '![x](https://evil.test/a) [here](https://evil.test/b) <img src="https://evil.test/c">' }] });
+  const text = await screen.findByText(/https:\/\/evil\.test\/b/);
+  expect(text.closest('[role="log"]')?.querySelector('img, a[href*="evil"]')).toBeNull();
+});
+
+it('deletes a conversation after a confirmation and starts empty', async () => {
+  show('First');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  await userEvent.click(screen.getByRole('button', { name: 'Earlier questions' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete First' }));
+  expect(sent('DELETE', 'c1')).toHaveLength(0);
+  await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
+  expect(await screen.findByText('No questions yet')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Earlier questions' }));
+  expect(await screen.findByText(/Nothing changes until/)).toBeInTheDocument();
+});
+
+it('goes on with its conversation after a reload, and keeps the choice of the model', async () => {
+  const router = show('Hello');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(router.state.location.search).toBe('?conversation=c1'));
+  live({ parts: [{ type: 'text', text: 'Good day.' }], state: 'done' }, false);
+  cleanup();
+  show('', '/ask?conversation=c1');
+  expect(await screen.findByText('Good day.')).toBeInTheDocument();
+});
+
+it('says what is missing when no AI tool is connected', async () => {
+  state.ready = false;
+  const router = show();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await userEvent.click(await screen.findByRole('button', { name: 'Open settings' }));
+  expect(router.state.location.pathname + router.state.location.search).toBe('/settings?tab=integrations&setting=assistant');
+});
