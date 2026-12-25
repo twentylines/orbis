@@ -1,4 +1,5 @@
 import { SHA256 } from '@/common/values';
+import { isWebAddress } from '@runtipi/common/schemas/theme/manifest';
 import { parseOrbisVersion } from '@runtipi/common/schemas/orbis-release-channel';
 import { type } from 'arktype';
 import { type KeyObject, verify } from 'node:crypto';
@@ -7,8 +8,9 @@ import { maximumPicture } from './theme-pictures';
 import { notesSchema, publicKeySchema } from './theme-publication';
 import { storeWithdrawalSchema, themeIdSchema, versionSchema } from './theme-schemas';
 
+export const maximumCatalogue = 4 * 1024 * 1024;
 const address = type('0 < string <= 500');
-const webAddress = type('string <= 300').narrow((value) => value.startsWith('https://') && URL.canParse(value));
+const webAddress = type('string <= 300').narrow(isWebAddress);
 const count = type('0 <= number.integer <= 1000');
 const pictureSchema = type({
   url: address,
@@ -74,6 +76,7 @@ const envelopeSchema = type({ signed: 'string', signature: 'string <= 200' });
 
 /** Nothing if somebody else than the store wrote it. */
 export function openCatalogue(bytes: Buffer, key: KeyObject): Catalogue | null {
+  if (bytes.length > maximumCatalogue) return null;
   const { signed, signature } = envelopeSchema.assert(JSON.parse(bytes.toString()));
   if (!verify(null, Buffer.from(signedAs + signed), key, Buffer.from(signature, 'base64'))) return null;
   return catalogueSchema.assert(JSON.parse(signed));

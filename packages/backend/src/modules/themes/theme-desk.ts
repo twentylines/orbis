@@ -8,13 +8,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { type Catalogue, openCatalogue, reasonFor } from './theme-catalogue-schema';
-import { addVersion, sealCatalogue } from './theme-catalogue-writer';
+import { addVersion, checkChange, DeskRefusal, sealCatalogue } from './theme-catalogue-writer';
 import { checkTheme, themeOf } from './theme-check';
 import { maximumPackage, PackageProblem, readPackage, writePackage } from './theme-files';
 import { type Publish, publicKeySchema, publicKeyText, readLetter, readPublicKey, type Withdraw } from './theme-publication';
 
-/** Why a store does not take something, in words for the person who sent it. */
-export class DeskRefusal extends Error {}
+export { DeskRefusal };
 
 export const LIST = 'catalogue.json';
 /** What was sent and waits for the store: a signed letter, and next to it the package it speaks about. */
@@ -186,7 +185,9 @@ async function withdraw({ catalogue }: Store, { id, versions, reason }: Withdraw
   if (entry?.publisher?.key !== key) throw new DeskRefusal('Only its publisher can withdraw a theme.');
   const known = versions.filter((version) => entry.versions.some((release) => release.version === version) && !reasonFor(catalogue, id, version));
   if (!known.length) throw new DeskRefusal('These versions are not public.');
-  catalogue.withdrawn.push({ id, versions: known, reason });
+  const withdrawn = [...catalogue.withdrawn, { id, versions: known, reason }];
+  checkChange({ ...catalogue, withdrawn });
+  catalogue.withdrawn = withdrawn;
 }
 
 /** Why this key cannot publish this version. The server asks the same before it sends anything. */

@@ -10,7 +10,7 @@ import type { LoggerService } from '@/core/logger/logger.service';
 import { sha256Hex } from '@/common/values';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { exportThemes, importThemes } from '../theme-export';
-import { openCatalogue } from '../theme-catalogue-schema';
+import { maximumCatalogue, openCatalogue } from '../theme-catalogue-schema';
 import { sealCatalogue } from '../theme-catalogue-writer';
 import { ThemeCatalogueService } from '../theme-catalogue.service';
 import { createStore, post, stopTheme, takeIn } from '../theme-desk';
@@ -306,6 +306,32 @@ describe('the store', () => {
     if (bytes) await fs.writeFile(path.join(shop, 'inbox', `${name}.orbis`), bytes);
   }
   const inbox = () => fs.readdir(path.join(shop, 'inbox'));
+
+  it('accepts the same HTTPS addresses as the theme checker', async () => {
+    const { bytes } = writePackage(theme('1.0.0', { website: 'HTTPS://example.org' }));
+    await drop(writeLetter(statement(bytes), key), bytes);
+    expect((await takeIn(shop, null))[0]?.refusal).toBeNull();
+    await accept();
+    expect((await readList()).themes[0]?.website).toBe('HTTPS://example.org');
+  });
+
+  it('reserves room for withdrawals, refuses a full list before writing files and never signs an oversized envelope', async () => {
+    const value = await readList();
+    const entry = { id: 'old', reason: '界'.repeat(500) };
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 9;
+    value.withdrawn = Array.from({ length: Math.floor((maximumCatalogue - 30000) / size) }, () => entry);
+    const text = sealCatalogue(value, storeKey);
+    expect(Buffer.byteLength(text)).toBeGreaterThan(maximumCatalogue - 65536);
+    await fs.writeFile(list(), text);
+    const { bytes } = writePackage(theme());
+    await drop(writeLetter(statement(bytes), key), bytes);
+    for (const signer of [null, storeKey]) expect((await takeIn(shop, signer))[0]?.refusal).toContain('list is full');
+    expect(await fs.readdir(shop)).not.toContain('themes');
+    expect(await fs.readdir(shop)).not.toContain('pictures');
+    expect(await fs.readFile(list(), 'utf8')).toBe(text);
+    value.withdrawn.push(...Array.from({ length: 50 }, () => entry));
+    expect(() => sealCatalogue(value, storeKey)).toThrow('list is full');
+  });
 
   it('believes nothing it was sent, and says the same before and after', async () => {
     const good = writePackage(theme()).bytes;

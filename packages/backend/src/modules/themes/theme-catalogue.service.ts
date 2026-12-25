@@ -19,7 +19,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { setTimeout } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { type Catalogue, type Entry, openCatalogue, reasonFor, type Release, type StorePicture } from './theme-catalogue-schema';
+import { type Catalogue, type Entry, maximumCatalogue, openCatalogue, reasonFor, type Release, type StorePicture } from './theme-catalogue-schema';
 import { fits, isUsable } from './theme-fits';
 import { PackageProblem, readPackage } from './theme-files';
 import { pictureOf } from './theme-pictures';
@@ -27,7 +27,6 @@ import { readPublicKey } from './theme-publication';
 import { type InstalledTheme, sameOrigin } from './theme-schemas';
 import { RefusedTheme, ThemeStoreService } from './theme-store.service';
 
-const maximumCatalogue = 4 * 1024 * 1024;
 const freshFor = 5 * 60_000;
 const lookEvery = 12 * 60 * 60_000;
 /** Whoever already sees the last list does not wait longer than this for a newer one. */
