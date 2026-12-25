@@ -471,6 +471,10 @@ impl Guard {
             eprintln!("Sentinel has no certificates to use: {error}");
         }
         let open = orbis.units.start(&[power::DOOR[0].to_owned()]).is_ok();
+        if !open {
+            // A proxy that came back in between has its ports. That is no fault to report.
+            let _ = orbis.units.manage("reset-failed", &power::DOOR.map(str::to_owned));
+        }
         Response::json(200, &json!({ "open": open }))
     }
 

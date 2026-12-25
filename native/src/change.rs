@@ -259,8 +259,9 @@ impl Turn {
             return Err(refuse("Another change to Orbis is not finished yet."));
         }
         let mut record = Record { turn: self, change };
-        fs::create_dir_all(record.copies())?;
-        if let Err(error) = record.write(|_| ()) {
+        // First the record, so a power cut leaves no folder that nothing names.
+        let begun = record.write(|_| ()).and_then(|()| fs::create_dir_all(record.copies()));
+        if let Err(error) = begun {
             let _ = fs::remove_file(record.file());
             let _ = fs::remove_dir_all(record.copies());
             return Err(error);
@@ -997,6 +998,20 @@ mod tests {
             assert_old(&root);
             assert!(later.change.notes.is_empty(), "{:?}", later.change.notes);
             assert!(!later.copies().exists());
+        }
+    }
+
+    #[test]
+    fn a_beginning_cut_short_leaves_nothing_without_a_name() {
+        for at in 0.. {
+            let root = Folder::new(&format!("begin{at}"));
+            let change = Change::new("a", None, "2.0.0", serde_json::json!({}));
+            let (_, begun) = faulty(Some((at, Fault::Cut)), || begin(&root, change).map(drop));
+            assert!(root.join(FILE).exists() || !root.join("changes").exists(), "cut {at}");
+            if begun.is_some() {
+                assert!(at > 0);
+                break;
+            }
         }
     }
 
