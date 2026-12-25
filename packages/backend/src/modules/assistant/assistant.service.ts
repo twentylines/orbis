@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { enterBackupMutation } from '@/common/backup-maintenance';
 import { isRecord } from '@/common/values';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -18,7 +19,7 @@ import { ToolError } from '../agent-access/agent-input';
 import { agentTools, startedAsTask } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
-import { HostProblem, askHost, checkProgram, identifyProgram, readHostPrograms } from './assistant-host';
+import { HostProblem, askHost, checkProgram, clearPrograms, identifyProgram, readHostPrograms } from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import { AssistantStore, type ChosenProgram, type SavedConversation, maximumConversation, maximumConversations } from './assistant-store';
 import { describeAction, describeReview, programHint, programProblem, programs, question, rules } from './assistant-text';
@@ -49,6 +50,8 @@ export class AssistantService implements OnModuleDestroy {
   private starting = 0;
   /** Changes whenever the assistant is switched off, so nothing that began before can go on. */
   private era = 0;
+  /** Everything that is looked up outside of an answer ends with it. */
+  private life = new AbortController();
 
   constructor(
     private readonly config: ConfigurationService,
@@ -57,7 +60,17 @@ export class AssistantService implements OnModuleDestroy {
   ) {}
 
   async onModuleDestroy() {
+    await this.end();
+  }
+
+  private async end() {
+    this.life.abort();
+    this.life = new AbortController();
     await this.stopAll();
+  }
+
+  private freeSpace() {
+    void clearPrograms().catch((error) => this.logger.debug(`The copies of the AI tools could not be removed: ${String(error)}`));
   }
 
   private async stopAll(which: (run: Run) => boolean = () => true) {
@@ -69,8 +82,9 @@ export class AssistantService implements OnModuleDestroy {
 
   /** Before accounts or conversations are deleted: whatever still works on them ends, and saves nothing afterwards. */
   async forget() {
-    await this.store.change(({ era }) => (era ? { era: null } : null));
-    await this.stopAll();
+    await this.store.reset();
+    await this.end();
+    this.freeSpace();
     conversationKeys.revokeAll();
     const open = [...this.held.keys()];
     this.held.clear();
@@ -83,22 +97,25 @@ export class AssistantService implements OnModuleDestroy {
 
   /** Off means that nobody looks for the programs, and none of them runs. */
   async status(): Promise<AssistantStatus> {
+    const { signal } = this.life;
+    const off: AssistantStatus = { enabled: false, program: null, programs: [] };
     const { era, program, chosen } = await this.store.settings();
-    if (!era) return { enabled: false, program: null, programs: [] };
+    if (!era) return off;
     try {
-      const found = (await readHostPrograms()).filter((one) => Object.hasOwn(programs, one.program));
+      const found = (await readHostPrograms(signal)).filter((one) => Object.hasOwn(programs, one.program));
       const list = await Promise.all(
         found.map(async ({ id, program: kind, account, reason }): Promise<AssistantProgram> => {
           const known = programs[kind] ?? { name: kind, company: '' };
           const own = chosen[kind]?.id === id ? chosen[kind] : undefined;
           const { state, why } = own
-            ? await this.condition(kind, own)
+            ? await this.condition(kind, own, signal)
             : { state: account ? ('found' as const) : reason === 'missing' ? ('missing' as const) : ('signed-out' as const), why: reason };
           return { id, ...known, account, state, chosen: own !== undefined, hint: programHint(state, known.name, account, why) };
         }),
       );
       return { enabled: true, program: list.find((one) => one.id === program && one.state === 'ready')?.id ?? null, programs: list };
     } catch (error) {
+      if (signal.aborted) return off;
       return { enabled: true, program: null, programs: [], unavailable: this.words(error) };
     }
   }
@@ -109,29 +126,36 @@ export class AssistantService implements OnModuleDestroy {
     return 'The AI tools on this server could not be read. Try again.';
   }
 
-  private async condition(kind: string, chosen: ChosenProgram) {
+  private async condition(kind: string, chosen: ChosenProgram, signal: AbortSignal) {
     try {
-      const { state, reason } = await checkProgram(chosen.id, await this.approved(kind, chosen));
+      const { state, reason } = await checkProgram(chosen.id, await this.approved(kind, chosen, signal), signal);
       return { state, why: reason };
     } catch (error) {
+      signal.throwIfAborted();
       return { state: 'blocked' as const, why: this.words(error) };
     }
   }
 
   /** The file that may answer. An update of its maker is taken over by itself, anything else in its place is not. */
-  private async approved(kind: string, chosen: ChosenProgram) {
-    const found = await identifyProgram(chosen.id);
+  private async approved(kind: string, chosen: ChosenProgram, signal: AbortSignal) {
+    const found = await identifyProgram(chosen.id, signal);
     if (found.sha256 === chosen.sha256) return found.sha256;
-    await requireOrigin(kind, found);
-    await this.store.change(({ chosen: all }) =>
-      all[kind]?.id === chosen.id ? { chosen: { ...all, [kind]: { id: chosen.id, sha256: found.sha256 } } } : null,
-    );
+    await requireOrigin(kind, found, signal);
+    signal.throwIfAborted();
+    // Without it the same check is simply made again next time.
+    const release = enterBackupMutation('assistant settings');
+    if (release)
+      await this.store
+        .change(({ chosen: all }) => (all[kind]?.id === chosen.id ? { chosen: { ...all, [kind]: { id: chosen.id, sha256: found.sha256 } } } : null))
+        .finally(release);
     return found.sha256;
   }
 
   async enable(enabled: boolean) {
     await this.store.change(({ era }) => (enabled === (era !== null) ? null : { era: enabled ? randomUUID() : null }));
-    if (!enabled) await this.stopAll();
+    if (enabled) return;
+    await this.end();
+    this.freeSpace();
   }
 
   /** A person allows the installation of one account. Orbis never picks one by itself. */
@@ -139,18 +163,26 @@ export class AssistantService implements OnModuleDestroy {
     await this.requireEnabled();
     const kind = id.split(':')[0] ?? '';
     if (!Object.hasOwn(programs, kind) || !id.includes(':')) throw new BadRequestException('Choose one of the AI tools on this server.');
+    const { signal } = this.life;
     try {
-      const found = use ? await identifyProgram(id) : undefined;
-      if (found) await requireOrigin(kind, found);
-      await this.store.change(({ chosen: { [kind]: current, ...rest } }) => {
-        if (found) return { chosen: { ...rest, [kind]: { id, sha256: found.sha256 } } };
-        return current?.id === id ? { chosen: rest } : null;
-      });
+      const found = use ? await identifyProgram(id, signal) : undefined;
+      if (found) await requireOrigin(kind, found, signal);
+      signal.throwIfAborted();
+      const release = enterBackupMutation('assistant settings');
+      if (!release) throw new ConflictException('Orbis is finishing something. Try again shortly.');
+      await this.store
+        .change(({ chosen: { [kind]: current, ...rest } }) => {
+          if (found) return { chosen: { ...rest, [kind]: { id, sha256: found.sha256 } } };
+          return current?.id === id ? { chosen: rest } : null;
+        })
+        .finally(release);
     } catch (error) {
+      if (signal.aborted) throw new ConflictException('This changed meanwhile. Try again.');
       if (error instanceof HostProblem) throw new ConflictException(error.message);
       throw error;
     }
     await this.stopAll(({ program }) => program.startsWith(`${kind}:`) && (program !== id || !use));
+    if (!use) this.freeSpace();
   }
 
   private async requireEnabled() {
@@ -292,7 +324,7 @@ export class AssistantService implements OnModuleDestroy {
     try {
       await this.save(conversation);
       if (conversation.messages.length === 2) await this.forgetOldest(conversation.userId);
-      const sha256 = await this.approved(kind, chosen);
+      const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
       for await (const event of askHost({ program: chosen.id, sha256, key: grant.key, rules, question: asked }, stop.signal)) {
         if (event.failed) {

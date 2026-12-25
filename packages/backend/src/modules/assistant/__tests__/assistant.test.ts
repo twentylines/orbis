@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
+import { BackupMaintenanceInterceptor, acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/backup-maintenance';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -99,6 +100,7 @@ let installed: Record<string, unknown> | null;
 let fields: unknown[];
 let hash: string;
 let everyone: boolean;
+let hangs: boolean;
 let published: string[];
 let asked: string[];
 let operator: boolean;
@@ -112,6 +114,7 @@ beforeEach(async () => {
   fields = [];
   hash = 'a'.repeat(64);
   everyone = false;
+  hangs = false;
   published = [hash];
   asked = [];
   operator = true;
@@ -130,7 +133,12 @@ beforeEach(async () => {
     let body = '';
     for await (const chunk of request) body += chunk;
     asked.push(String(request.url));
+    if (request.url === '/v1/assistant/clear') {
+      response.end('{}');
+      return;
+    }
     if (request.url === '/v1/assistant/identify') {
+      if (hangs) return;
       response.end(JSON.stringify({ account: 'anna', sha256: hash, version: '2.1.9', everyone }));
       return;
     }
@@ -186,6 +194,8 @@ beforeEach(async () => {
   app = module.createNestApplication();
   app.setGlobalPrefix('/api');
   app.use(cookieParser());
+  app.use(backupMaintenanceMiddleware);
+  app.useGlobalInterceptors(new BackupMaintenanceInterceptor());
   const middleware = new AuthMiddleware(cache, config, users);
   app.use(async (request: Request, response: Response, next: NextFunction) => {
     if (request.cookies.session) {
@@ -544,6 +554,49 @@ it('ends answers and keys before accounts are deleted, and writes nothing afterw
   await new Promise((resolve) => setTimeout(resolve, 100));
   expect(await fs.readdir(state)).toEqual([]);
 });
+
+it('can be forgotten and switched on again when its settings cannot be read', async () => {
+  await enable();
+  let key = '';
+  program = async (question, _say, gone) => {
+    key = question.key;
+    await gone;
+  };
+  await ask('Wait');
+  await vi.waitFor(() => expect(key).not.toBe(''));
+  const file = path.join(folder, 'state/assistant.json');
+  for (const damaged of ['{ "era": ', 'x'.repeat(5000)]) {
+    await fs.writeFile(file, damaged);
+    await app.get(AssistantService).forget();
+    expect(await (await send('GET', '/enabled')).json()).toEqual({ enabled: false });
+  }
+  expect((await use(key, 'get_app_logs')).status).toBe(401);
+  await fs.writeFile(file, '{ "era": ');
+  expect((await send('PUT', '', { enabled: true })).status).toBe(200);
+  expect(await (await send('GET', '/enabled')).json()).toEqual({ enabled: true });
+});
+
+it('waits for no program when it is switched off, for maintenance or for a shutdown', async () => {
+  await enable();
+  hangs = true;
+  const looked = () => vi.waitFor(() => expect(asked).toContain('/v1/assistant/identify'));
+  asked.length = 0;
+  const [status, chosen] = [send('GET', ''), choose('claude:ben')];
+  await vi.waitFor(() => expect(asked.filter((one) => one === '/v1/assistant/identify')).toHaveLength(2));
+  (await acquireBackupMaintenance(AbortSignal.timeout(1000)))();
+  await send('PUT', '', { enabled: false });
+  expect(await (await status).json()).toEqual({ enabled: false, program: null, programs: [] });
+  expect((await chosen).status).toBe(409);
+  hangs = false;
+  await enable();
+  hangs = true;
+  asked.length = 0;
+  const { id } = await ask('Hello');
+  await looked();
+  await app.get(AssistantService).onModuleDestroy();
+  expect((await read(id)).messages.at(-1)).toMatchObject({ state: 'stopped' });
+  expect(questions).toHaveLength(0);
+}, 10_000);
 
 it('switching off ends answers, keys and suggestions at once and keeps the text', async () => {
   await enable();

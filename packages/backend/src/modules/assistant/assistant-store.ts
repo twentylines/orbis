@@ -34,6 +34,15 @@ const isConversation = (value: unknown): value is SavedConversation =>
   Array.isArray(value.messages) &&
   isRecord(value.suggestions);
 
+/** Settings that cannot be read count as off, so they can be made again. */
+const parsed = (text: string): unknown => {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+};
+
 export class AssistantStore {
   private readonly writes = new KeyedQueue();
 
@@ -47,7 +56,7 @@ export class AssistantStore {
 
   private async load(): Promise<Settings> {
     const file = await readPrivateFile(path.join(this.state(), 'assistant.json'), { maximum: 4096 }).catch(absent);
-    const saved: unknown = file ? JSON.parse(file.bytes.toString()) : null;
+    const saved = file ? parsed(file.bytes.toString()) : null;
     const { era, program, chosen } = isRecord(saved) ? saved : {};
     return {
       version: 1,
@@ -69,6 +78,12 @@ export class AssistantStore {
       const next = edit(saved);
       if (next) await writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify({ ...saved, ...next }));
     });
+  }
+
+  /** Off with nothing chosen, whatever is in the file now. */
+  reset() {
+    const empty: Settings = { version: 1, era: null, program: null, chosen: {} };
+    return this.writes.run('settings', () => writePrivateFile(path.join(this.state(), 'assistant.json'), JSON.stringify(empty)));
   }
 
   read(id: string, userId: number): Promise<SavedConversation | null> {

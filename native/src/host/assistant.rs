@@ -668,8 +668,8 @@ impl Assistant {
         Ok(found)
     }
 
-    /// Asks the program itself whether it is signed in, behind the same lock as later.
-    pub fn signed_in(&self, body: &Value) -> io::Result<Value> {
+    /// Asks the program itself whether it is signed in, behind the same lock as later. It ends with the connection too.
+    pub fn signed_in(&self, body: &Value, stream: &UnixStream) -> io::Result<Value> {
         let id = body["program"].text();
         let (program, account, file) = self.approved(body)?;
         let key = format!("{id} {}", body["sha256"].text());
@@ -677,13 +677,12 @@ impl Assistant {
         let (state, reason) = match known {
             Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
             _ => {
-                let answer = self.check(program, &account, file).unwrap_or_else(|error| {
-                    if error.kind() == io::ErrorKind::NotFound {
-                        ("signed-out", String::new())
-                    } else {
-                        ("blocked", error.to_string())
-                    }
-                });
+                let answer = match self.check(program, &account, file, stream) {
+                    Ok(answer) => answer,
+                    Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => return Err(error),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => ("signed-out", String::new()),
+                    Err(error) => ("blocked", error.to_string()),
+                };
                 files::locked(&self.known).insert(key, (Instant::now(), answer.0, answer.1.clone()));
                 answer
             }
@@ -691,7 +690,13 @@ impl Assistant {
         Ok(json!({ "state": state, "reason": reason }))
     }
 
-    fn check(&self, program: &Program, account: &Account, file: PathBuf) -> io::Result<(&'static str, String)> {
+    fn check(
+        &self,
+        program: &Program,
+        account: &Account,
+        file: PathBuf,
+        stream: &UnixStream,
+    ) -> io::Result<(&'static str, String)> {
         let mut running = self.start(
             program,
             account,
@@ -708,13 +713,16 @@ impl Assistant {
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let deadline = Instant::now() + Duration::from_secs(20);
         let (mut rest, mut said, mut locked) = (Vec::new(), Vec::new(), false);
-        let mut open = [out.as_raw_fd(), errors.as_raw_fd(), -1];
+        let mut open = [out.as_raw_fd(), errors.as_raw_fd(), stream.as_raw_fd()];
         while open[0] >= 0 {
             let left = deadline.saturating_duration_since(Instant::now());
             if left.is_zero() {
                 return Err(refuse("The program did not answer."));
             }
-            let [answers, complaints, _] = ready(open, left);
+            let [answers, complaints, gone] = ready(open, left);
+            if gone {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
             if answers {
                 let (lines, over) = lines(&mut out, &mut rest)?;
                 locked |= lines.iter().any(|line| line.contains(LOCKED));
@@ -1290,10 +1298,15 @@ mod tests {
         });
         let found = assistant.identify(&json!({ "program": "claude:anna" })).unwrap();
         let whole = json!({ "program": "claude:anna", "sha256": found["sha256"] });
+        let (ours, theirs) = UnixStream::pair().unwrap();
         assert_eq!(
-            assistant.signed_in(&whole).unwrap(),
+            assistant.signed_in(&whole, &theirs).unwrap(),
             json!({ "state": "ready", "reason": "" })
         );
+        files::locked(&assistant.known).clear();
+        drop(ours);
+        assert!(assistant.signed_in(&whole, &theirs).is_err());
+        assert!(files::locked(&assistant.known).is_empty());
 
         let assistant = Arc::new(assistant);
         let text: String = ask(&assistant, &format!("look {port}"))
@@ -1431,7 +1444,7 @@ mod tests {
             "program": chosen, "sha256": found["sha256"], "key": value("KEY"), "rules": value("RULES"),
             "question": value("QUESTION"),
         });
-        println!("{}", assistant.signed_in(&body).unwrap());
+        println!("{}", assistant.signed_in(&body, &theirs).unwrap());
         std::thread::spawn(move || assistant.answer(&body, &mut theirs).unwrap());
         for line in BufReader::new(ours).lines() {
             println!("{}", line.unwrap());

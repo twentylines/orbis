@@ -46,28 +46,34 @@ async function whole(response: http.IncomingMessage) {
   throw new HostProblem(isRecord(answer) && typeof answer.error === 'string' ? answer.error : 'The Orbis host service refused this.');
 }
 
-export async function readHostPrograms(): Promise<HostProgram[]> {
-  const answer = await whole(await open('/v1/assistant', undefined, AbortSignal.timeout(45_000)));
+const within = (milliseconds: number, signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(milliseconds)]);
+
+export async function readHostPrograms(signal: AbortSignal): Promise<HostProgram[]> {
+  const answer = await whole(await open('/v1/assistant', undefined, within(45_000, signal)));
   return isRecord(answer) && Array.isArray(answer.programs) ? (answer.programs as HostProgram[]) : [];
 }
 
-export async function identifyProgram(program: string): Promise<FoundProgram> {
-  const { account, sha256, version, everyone } = (await whole(
-    await open('/v1/assistant/identify', { program }, AbortSignal.timeout(45_000)),
-  )) as Record<string, unknown>;
+export async function identifyProgram(program: string, signal: AbortSignal): Promise<FoundProgram> {
+  const { account, sha256, version, everyone } = (await whole(await open('/v1/assistant/identify', { program }, within(45_000, signal)))) as Record<
+    string,
+    unknown
+  >;
   if (typeof account !== 'string' || typeof sha256 !== 'string') throw new HostProblem('Update the Orbis host service to use the assistant.');
   return { account, sha256, version: typeof version === 'string' ? version : null, everyone: everyone === true };
 }
 
 /** Starts the program locked in, without a question, to see whether it is signed in and stays locked in. */
-export async function checkProgram(program: string, sha256: string) {
-  const answer = await whole(await open('/v1/assistant/check', { program, sha256 }, AbortSignal.timeout(60_000)));
+export async function checkProgram(program: string, sha256: string, signal: AbortSignal) {
+  const answer = await whole(await open('/v1/assistant/check', { program, sha256 }, within(60_000, signal)));
   const { state, reason } = isRecord(answer) ? answer : {};
   return {
     state: (['ready', 'signed-out'] as const).find((one) => one === state) ?? ('blocked' as const),
     reason: typeof reason === 'string' ? reason : '',
   };
 }
+
+/** Frees the space that the copies of the programs take on this server. The next use makes them again. */
+export const clearPrograms = async () => void (await whole(await open('/v1/assistant/clear', {}, AbortSignal.timeout(5_000))));
 
 /** The program lives as long as this connection, so whoever stops reading also stops the program. */
 export async function* askHost(question: HostQuestion, signal: AbortSignal): AsyncGenerator<HostEvent> {

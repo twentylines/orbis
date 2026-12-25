@@ -161,6 +161,8 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     /^\/api\/system\/(?:build|load|telemetry|host-telemetry|containers|host-processes|host-sensors|platform-access(?:\/apps)?)\/?$/.test(pathname)
   )
     return next();
+  // They wait for the AI tools and their makers, and pass this gate themselves for the moment in which they save.
+  if (!held && /^(?:GET \/api\/assistant|PUT \/api\/assistant\/programs)\/?$/.test(`${request.method} ${pathname}`)) return next();
   const release = enterBackupMutation('HTTP authentication or guards');
   if (!release) {
     response.setHeader('Cache-Control', 'no-store');
