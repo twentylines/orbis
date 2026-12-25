@@ -1,0 +1,7 @@
+{
+  "api": 1,
+  "id": "five-lines",
+  "name": "Five lines",
+  "version": "1.0.0",
+  "tokens": { "accent": "#7a3fb8", "surface": "#fbf7ff", "background": "#e9ddf7" }
+}

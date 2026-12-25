@@ -32,7 +32,7 @@ export function revealPageFocus(element: HTMLElement) {
     return;
   }
   element.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
-  const themeFrame = element.closest<HTMLElement>('[data-page-frame], .framework-workspace-projection [data-framework-component="shell.workspace"]');
+  const themeFrame = element.closest<HTMLElement>('[data-page-frame]');
   const frame = themeFrame?.getBoundingClientRect();
   const systemBarBottom = document.querySelector('.desktop-system-bar')?.getBoundingClientRect().bottom ?? 0;
   const heading = element.closest('.desktop-route-page')?.querySelector<HTMLElement>('.desktop-page-heading');

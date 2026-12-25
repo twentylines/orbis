@@ -8,6 +8,7 @@ type OpenPages = {
   leave: (from: string, to: string) => void;
   /** Asks about unsaved work before the session or the whole look goes away. */
   mayLeave: () => Promise<boolean>;
+  unsaved: () => boolean;
   /** The unsaved work of something that is no page window, such as the settings of an app window. */
   drafts: (owner: string, title: string) => Drafts;
 };

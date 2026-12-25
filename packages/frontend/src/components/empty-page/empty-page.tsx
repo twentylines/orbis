@@ -18,7 +18,7 @@ export const EmptyPage: React.FC<IProps> = ({ title, subtitle, redirectPath, act
   const navigate = useNavigate();
 
   return (
-    <div className="card empty orbis-empty-page">
+    <div part="card empty" className="card empty orbis-empty-page">
       <span className="empty-page-glyph" aria-hidden="true">
         <IconInbox size={38} stroke={1.5} />
       </span>

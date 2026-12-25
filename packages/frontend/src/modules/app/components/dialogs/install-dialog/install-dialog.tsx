@@ -126,6 +126,7 @@ const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, o
         }}
       >
         <AnchoredDialogContent
+          kind="dialog"
           topLayer={false}
           action
           alignChoices

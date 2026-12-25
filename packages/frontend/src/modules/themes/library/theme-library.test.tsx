@@ -1,0 +1,110 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter } from 'react-router';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { setLook, type Look } from '../active-look';
+import type { InstalledTheme } from './themes-api';
+import { ThemeSetting } from './theme-setting';
+import { ThemeStore } from './theme-store';
+
+const { answers, asked, user, tryLook, returnToOrbis } = vi.hoisted(() => ({
+  answers: new Map<string, () => Response>(),
+  asked: [] as string[],
+  user: { id: 7, operator: true },
+  tryLook: vi.fn(async (_choice: unknown) => true),
+  returnToOrbis: vi.fn(async () => true),
+}));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user }) }));
+vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
+vi.mock('../loader/theme-loader', () => ({ tryLook, returnToOrbis, followChoice: async () => undefined }));
+vi.mock('@/lib/dashboard-session-transport', () => ({
+  dashboardFetch: async (url: string, init?: RequestInit) => {
+    const call = `${init?.method ?? 'GET'} ${url}`;
+    asked.push(call);
+    return answers.get(call)?.() ?? Response.json({});
+  },
+}));
+
+const hills: InstalledTheme = {
+  id: 'hills',
+  name: 'Hills',
+  version: '1.0.0',
+  schemes: [],
+  screenshots: [],
+  bytes: 1,
+  source: 'file',
+  withdrawn: null,
+  problem: null,
+  look: { id: 'hills', name: 'Hills', version: '1.0.0', api: 1, url: '/look.json' },
+  update: null,
+};
+const installed = (...themes: InstalledTheme[]) =>
+  answers.set('GET /api/themes', () => Response.json({ manage: user.operator, problem: null, themes }));
+const show = (page: React.ReactNode) =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <MemoryRouter>{page}</MemoryRouter>
+    </QueryClientProvider>,
+  );
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+
+beforeEach(() => {
+  answers.set('GET /api/themes/catalogue', () => Response.json({ available: false, problem: null, themes: [] }));
+  answers.set('GET /api/themes/sign-in', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
+});
+afterEach(() => {
+  cleanup();
+  act(() => setLook(null));
+  answers.clear();
+  asked.length = 0;
+  user.operator = true;
+  tryLook.mockReset().mockResolvedValue(true);
+  returnToOrbis.mockReset().mockResolvedValue(true);
+});
+
+test('a theme that cannot be shown leaves everything as it is and says why', async () => {
+  installed(hills);
+  tryLook.mockRejectedValue(new Error('Its files could not be read.'));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  press('Use');
+  expect(await screen.findByText('Its files could not be read.')).toBeTruthy();
+  expect(screen.getByText('Using Default.')).toBeTruthy();
+});
+
+test('a member chooses, and changes nothing for others', async () => {
+  user.operator = false;
+  installed(hills);
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Use']);
+  expect(asked).toEqual(['GET /api/themes']);
+});
+
+test('a theme with a problem gives its reason and cannot be used', async () => {
+  installed({ ...hills, look: null, problem: 'Its files are damaged.' }, { ...hills, id: 'lake', name: 'Lake', withdrawn: 'Too slow.' });
+  show(<ThemeStore />);
+  expect(await screen.findByText('Its files are damaged.')).toBeTruthy();
+  expect(screen.getByText('Switched off: Too slow.')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: 'Use' })).toBeNull();
+  expect(screen.getAllByRole('button', { name: 'Allow again' })).toHaveLength(1);
+});
+
+test('removing the theme on the screen waits for unsaved work', async () => {
+  installed(hills);
+  returnToOrbis.mockResolvedValue(false);
+  setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null } } as Look);
+  show(<ThemeStore />);
+  await screen.findByText('In use');
+  press('Remove');
+  fireEvent.click((await screen.findAllByRole('button', { name: 'Remove' })).at(-1) as HTMLElement);
+  await waitFor(() => expect(returnToOrbis).toHaveBeenCalledOnce());
+  expect(asked.some((call) => call.startsWith('DELETE'))).toBe(false);
+});
+
+test('without a list Settings still offers Default and says what is wrong', async () => {
+  answers.set('GET /api/themes', () => Response.json({ message: 'The list is damaged.' }, { status: 503 }));
+  show(<ThemeSetting />);
+  expect(await screen.findByText('The installed themes could not be read.')).toBeTruthy();
+  expect(screen.getByRole('button', { name: /Theme/ }).textContent).toContain('Default');
+});

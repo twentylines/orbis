@@ -142,7 +142,7 @@ export function SmartToolsInstaller({
           if (!waiting) setOpen(value);
         }}
       >
-        <DialogContent size="sm" closeDisabled={waiting} className="drive-health-confirmation-dialog">
+        <DialogContent kind="question" size="sm" closeDisabled={waiting} className="drive-health-confirmation-dialog">
           <DialogHeader>
             <DialogTitle>Install SMART tools?</DialogTitle>
           </DialogHeader>

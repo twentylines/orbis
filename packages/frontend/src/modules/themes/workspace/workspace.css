@@ -16,6 +16,7 @@
   min-height: 0;
 }
 .page-window {
+  container: orbis-window / size;
   position: fixed;
   display: flex;
   flex-direction: column;

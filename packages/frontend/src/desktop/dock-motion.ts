@@ -403,7 +403,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const frames = new MutationObserver(() => {
     if (corners() !== radius) refresh();
   });
-  frames.observe(document.documentElement, { attributes: true, attributeFilter: ['data-framework-variants', 'style'] });
+  frames.observe(document.documentElement, { attributes: true, attributeFilter: ['style'] });
 
   return {
     update,

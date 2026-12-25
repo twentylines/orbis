@@ -47,7 +47,6 @@ import { SystemBackupsModule } from './modules/system-backups/system-backups.mod
 import { HostTransferModule } from './modules/host-transfer/host-transfer.module';
 import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './common/backup-maintenance';
 import { ResetModule } from './modules/system-reset/reset.module';
-import { ThemeFrameworkCatalogueModule } from './modules/theme-framework-catalogue/theme-framework-catalogue.module';
 import { ThemesModule } from './modules/themes/themes.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
 import { WidgetsModule } from './modules/widgets/widgets.module';
@@ -93,7 +92,6 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   ClusterModule,
   SystemBackupsModule,
   HostTransferModule,
-  ThemeFrameworkCatalogueModule,
   ThemesModule,
   NearbyDiscoveryModule,
   ResetModule,

@@ -27,7 +27,7 @@ const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter
 
 /** Everything a person or an AI needs to write a theme or a widget, made from the registry so that it is never out of date. */
 export function referenceText() {
-  return `# Orbis themes and widgets, api ${contractVersion}
+  return `# Daymoon Engine — Orbis themes and widgets, API ${contractVersion}
 
 A theme is a folder. Only theme.json is required, with api, id, name and version. Orbis finds the rest by name:
 theme.css, templates/<name>.html and files in assets. A widget is a folder with widget.json, template.html, and widget.css if it needs one.

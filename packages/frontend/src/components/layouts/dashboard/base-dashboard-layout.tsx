@@ -22,6 +22,7 @@ export const BaseDashboardLayout = ({
   const { preferences, resolvedMode } = useDesktopDisplay();
   return (
     <div
+      part="desktop"
       className="desktop desktop-guest orbis-theme"
       data-startup-ready={startupReady}
       data-desktop-mode={resolvedMode}
