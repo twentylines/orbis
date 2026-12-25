@@ -17,6 +17,7 @@ mod fake;
 pub mod files;
 pub mod fresh;
 pub mod guard;
+pub mod history;
 pub mod hold;
 pub mod host;
 pub mod http;

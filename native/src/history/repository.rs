@@ -1,0 +1,674 @@
+//! What a history consists of on the disk: packs with encrypted pieces, lists of where each piece is, and snapshots.
+//!
+//! Everything is first written under another name and gets its own once it is safe. The order is packs, lists,
+//! snapshots, so whatever a cut leaves behind is never missing something.
+
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use aes::cipher::{BlockEncrypt, KeyInit, KeyIvInit, StreamCipher};
+use poly1305::Poly1305;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+
+use super::chunks::Chunker;
+use super::moment;
+use crate::auth::random;
+use crate::base64;
+use crate::files;
+use crate::http::{invalid, refuse};
+use crate::json::Json;
+use crate::package::{hex, unhex};
+use crate::tls::unbase64;
+
+pub type Id = [u8; 32];
+
+pub const DAMAGED: &str = "A part of this history is damaged.";
+pub const WRONG: &str = "This recovery key does not open this history.";
+pub const ABSENT: &str = "There is no history here.";
+const PLACES: [&str; 5] = ["data", "index", "keys", "locks", "snapshots"];
+/// Files that are not complete yet.
+const DRAFTS: &str = "unfinished";
+const PACK: usize = 16 << 20;
+/// Nothing in a history is larger than this.
+const LIMIT: u64 = 1 << 30;
+/// Only restic itself cuts with this, and it refuses a history without such a number.
+const POLYNOMIAL: &str = "3da3358b4dc173";
+/// Locks older than this belong to programs that are gone.
+const STALE: u64 = 1800;
+const REFRESH: Duration = Duration::from_secs(300);
+/// After this many packs their list is saved, so that a cut does not cost the whole work.
+const LISTED: usize = 32;
+/// How long it takes to try a key, as a power of two. Restic reads it from the key file.
+const COST: u8 = if cfg!(test) { 4 } else { 15 };
+
+fn sha(data: &[u8]) -> Id {
+    Sha256::digest(data).into()
+}
+
+pub fn id(text: &str) -> io::Result<Id> {
+    let bytes = unhex(text).and_then(|bytes| bytes.try_into().ok());
+    bytes.ok_or_else(|| invalid(DAMAGED))
+}
+
+fn now() -> String {
+    let time = files::clock();
+    moment::write(time.as_secs() as i64, time.subsec_nanos())
+}
+
+struct Master([u8; 64]);
+
+impl Master {
+    fn new() -> io::Result<Self> {
+        let mut key: [u8; 64] = random()?;
+        for at in [51, 55, 59, 63] {
+            key[at] &= 15;
+        }
+        for at in [52, 56, 60] {
+            key[at] &= 252;
+        }
+        Ok(Self(key))
+    }
+
+    fn of(secret: &str, salt: &[u8], costs: scrypt::Params) -> io::Result<Self> {
+        let mut key = [0; 64];
+        scrypt::scrypt(secret.as_bytes(), salt, &costs, &mut key).map_err(|_| invalid(WRONG))?;
+        Ok(Self(key))
+    }
+
+    fn save(&self) -> Value {
+        let text = |from: usize, to: usize| base64::encode(&self.0[from..to], base64::LETTERS, "=");
+        json!({ "mac": { "k": text(32, 48), "r": text(48, 64) }, "encrypt": text(0, 32) })
+    }
+
+    fn load(value: &Value) -> Option<Self> {
+        let part = |value: &Value| value.as_str().and_then(unbase64);
+        let parts = [
+            part(&value["encrypt"])?,
+            part(&value["mac"]["k"])?,
+            part(&value["mac"]["r"])?,
+        ];
+        (parts[0].len() == 32 && parts[1].len() == 16)
+            .then(|| parts.concat().try_into().ok().map(Self))
+            .flatten()
+    }
+
+    fn stream(&self, start: &[u8], data: &mut [u8]) {
+        ctr::Ctr128BE::<aes::Aes256>::new(self.0[..32].into(), start.into()).apply_keystream(data);
+    }
+
+    fn tag(&self, start: &[u8], sealed: &[u8]) -> [u8; 16] {
+        let mut mask = aes::Block::clone_from_slice(start);
+        aes::Aes128::new(self.0[32..48].into()).encrypt_block(&mut mask);
+        let mut key = [0; 32];
+        key[..16].copy_from_slice(&self.0[48..]);
+        key[16..].copy_from_slice(&mask);
+        Poly1305::new(&key.into()).compute_unpadded(sealed).into()
+    }
+
+    fn seal(&self, plain: &[u8]) -> io::Result<Vec<u8>> {
+        let start: [u8; 16] = random()?;
+        let mut out = Vec::with_capacity(plain.len() + 32);
+        out.extend(start);
+        out.extend(plain);
+        self.stream(&start, &mut out[16..]);
+        let tag = self.tag(&start, &out[16..]);
+        out.extend(tag);
+        Ok(out)
+    }
+
+    fn open(&self, mut sealed: Vec<u8>) -> Option<Vec<u8>> {
+        let length = sealed.len().checked_sub(32)?;
+        let tag = sealed.split_off(length + 16);
+        let mut data = sealed.split_off(16);
+        if !bool::from(self.tag(&sealed, &data).ct_eq(&tag)) {
+            return None;
+        }
+        self.stream(&sealed, &mut data);
+        Some(data)
+    }
+}
+
+/// Where a piece is.
+#[derive(Clone, Copy, Debug)]
+struct Spot {
+    pack: u32,
+    offset: u32,
+    length: u32,
+    /// Its real size, if it is compressed.
+    raw: Option<std::num::NonZero<u32>>,
+}
+
+/// The pack that is still being filled.
+const FILLING: u32 = u32::MAX;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    Data,
+    Tree,
+}
+
+#[derive(Default)]
+struct Pack {
+    data: Vec<u8>,
+    pieces: Vec<(Id, Spot)>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Piece {
+    id: String,
+    #[serde(rename = "type")]
+    kind: String,
+    offset: u32,
+    length: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    uncompressed_length: Option<std::num::NonZero<u32>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Listed {
+    id: String,
+    blobs: Vec<Piece>,
+}
+
+#[derive(Default, Deserialize, Serialize)]
+struct Index {
+    packs: Vec<Listed>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+pub struct Snapshot {
+    pub time: String,
+    pub tree: String,
+    pub paths: Vec<String>,
+    pub hostname: String,
+    pub username: String,
+    #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default)]
+    pub program_version: String,
+}
+
+impl Snapshot {
+    /// The rest of the first tag that starts like this.
+    pub fn tag(&self, start: &str) -> Option<&str> {
+        self.tags.iter().find_map(|tag| tag.strip_prefix(start))
+    }
+
+    pub fn seconds(&self) -> i64 {
+        moment::read(&self.time).unwrap_or_default().0
+    }
+}
+
+struct Lock {
+    path: PathBuf,
+    since: Instant,
+}
+
+pub struct Repository {
+    at: PathBuf,
+    pub id: String,
+    master: Master,
+    packs: Vec<Id>,
+    known: [HashMap<Id, Spot>; 2],
+    filling: [Pack; 2],
+    waiting: Vec<Listed>,
+    squeeze: zstd::bulk::Compressor<'static>,
+    lock: Option<Lock>,
+    /// How much this run added.
+    pub stored: u64,
+}
+
+/// Some network drives cannot do this for a directory, and have nothing to do then.
+fn settle(directory: &Path) -> io::Result<()> {
+    match File::open(directory).and_then(|directory| directory.sync_all()) {
+        Err(error) if matches!(error.raw_os_error(), Some(libc::EINVAL | libc::ENOTSUP | libc::ENOSYS)) => Ok(()),
+        result => result,
+    }
+}
+
+fn names(directory: &Path) -> io::Result<Vec<String>> {
+    let mut names = Vec::new();
+    for item in fs::read_dir(directory)? {
+        if let Ok(name) = item?.file_name().into_string()
+            && name.len() == 64
+        {
+            names.push(name);
+        }
+    }
+    names.sort();
+    Ok(names)
+}
+
+fn write(at: &Path, place: &str, name: &str, data: &[u8]) -> io::Result<()> {
+    let directory = at.join(place);
+    fs::create_dir_all(&directory)?;
+    fs::create_dir_all(at.join(DRAFTS))?;
+    let draft = at.join(DRAFTS).join(name);
+    files::point()?;
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&draft)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    files::point()?;
+    fs::rename(&draft, directory.join(name))?;
+    files::point()?;
+    settle(&directory)?;
+    if place.starts_with("data/") {
+        settle(&at.join("data"))?;
+    }
+    Ok(())
+}
+
+fn read_small(path: &Path) -> io::Result<Vec<u8>> {
+    if fs::metadata(path)?.len() > LIMIT {
+        return Err(invalid(DAMAGED));
+    }
+    fs::read(path)
+}
+
+/// A new key file for the same history.
+fn key_file(at: &Path, master: &Master, secret: &str) -> io::Result<()> {
+    let salt: [u8; 64] = random()?;
+    let costs = scrypt::Params::new(COST, 8, 1, 32).map_err(|_| invalid(WRONG))?;
+    let data = Master::of(secret, &salt, costs)?.seal(master.save().to_string().as_bytes())?;
+    let text = json!({
+        "created": now(),
+        "username": "orbis",
+        "hostname": "orbis",
+        "kdf": "scrypt",
+        "N": 1 << COST,
+        "r": 8,
+        "p": 1,
+        "salt": base64::encode(&salt, base64::LETTERS, "="),
+        "data": base64::encode(&data, base64::LETTERS, "="),
+    })
+    .to_string();
+    write(at, "keys", &hex(sha(text.as_bytes())), text.as_bytes())
+}
+
+fn unlock(at: &Path, secret: &str) -> io::Result<Master> {
+    let keys = match names(&at.join("keys")) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(refuse(ABSENT)),
+        keys => keys?,
+    };
+    let open = |name: &String| -> Option<Master> {
+        let file: Value = serde_json::from_slice(&read_small(&at.join("keys").join(name)).ok()?).ok()?;
+        let cost = file["N"]
+            .as_u64()
+            .filter(|cost| cost.is_power_of_two() && *cost <= 1 << 20)?;
+        let small = |key: &str| file[key].as_u64().filter(|value| (1..=16).contains(value));
+        let costs = scrypt::Params::new(cost.ilog2() as u8, small("r")? as u32, small("p")? as u32, 32).ok()?;
+        let key = Master::of(secret, &unbase64(file["salt"].as_str()?)?, costs).ok()?;
+        Master::load(&serde_json::from_slice(&key.open(unbase64(file["data"].as_str()?)?)?).ok()?)
+    };
+    keys.iter().find_map(open).ok_or_else(|| invalid(WRONG))
+}
+
+fn squeezer() -> io::Result<zstd::bulk::Compressor<'static>> {
+    zstd::bulk::Compressor::new(3)
+}
+
+impl Repository {
+    pub fn exists(at: &Path) -> bool {
+        at.join("config").is_file()
+    }
+
+    /// Only in an empty directory, or in one where this was cut short before.
+    pub fn create(at: &Path, secret: &str) -> io::Result<Self> {
+        fs::create_dir_all(at)?;
+        for item in fs::read_dir(at)? {
+            let name = item?.file_name();
+            let own = name
+                .to_str()
+                .is_some_and(|name| PLACES.contains(&name) || name == DRAFTS);
+            let begun = matches!(name.to_str(), Some("keys" | DRAFTS));
+            if !own || !begun && fs::read_dir(at.join(&name))?.next().is_some() {
+                return Err(refuse("Choose an empty directory for the history."));
+            }
+        }
+        for name in names(&at.join("keys")).unwrap_or_default() {
+            fs::remove_file(at.join("keys").join(name))?;
+        }
+        for place in PLACES {
+            fs::create_dir_all(at.join(place))?;
+        }
+        let master = Master::new()?;
+        key_file(at, &master, secret)?;
+        let id = hex(random::<32>()?);
+        let config = json!({ "version": 2, "id": id, "chunker_polynomial": POLYNOMIAL });
+        let sealed = master.seal(config.to_string().as_bytes())?;
+        write(at, "", "config", &sealed)?;
+        Self::open(at, secret)
+    }
+
+    pub fn open(at: &Path, secret: &str) -> io::Result<Self> {
+        let master = unlock(at, secret)?;
+        let mut repository = Self {
+            at: at.to_owned(),
+            id: String::new(),
+            master,
+            packs: Vec::new(),
+            known: Default::default(),
+            filling: Default::default(),
+            waiting: Vec::new(),
+            squeeze: squeezer()?,
+            lock: None,
+            stored: 0,
+        };
+        let config: Value = repository.document(&read_small(&at.join("config"))?)?;
+        if config["version"] != 2 {
+            return Err(refuse("This history was made by a newer or much older program."));
+        }
+        repository.id = config["id"].as_str().ok_or_else(|| invalid(DAMAGED))?.to_owned();
+        repository.refresh()?;
+        Ok(repository)
+    }
+
+    /// Another key for people, or for another server.
+    pub fn add_key(&self, secret: &str) -> io::Result<()> {
+        key_file(&self.at, &self.master, secret)
+    }
+
+    pub fn chunker(&self) -> Chunker {
+        Chunker::new(&self.master.0)
+    }
+
+    /// Reads where everything is.
+    fn refresh(&mut self) -> io::Result<()> {
+        self.packs.clear();
+        self.known = Default::default();
+        let mut numbers: HashMap<Id, u32> = HashMap::new();
+        for name in names(&self.at.join("index"))? {
+            let index: Index = self.read("index", &name)?;
+            for pack in index.packs {
+                let pack_id = id(&pack.id)?;
+                let number = *numbers.entry(pack_id).or_insert_with(|| {
+                    self.packs.push(pack_id);
+                    self.packs.len() as u32 - 1
+                });
+                for piece in pack.blobs {
+                    let spot = Spot {
+                        pack: number,
+                        offset: piece.offset,
+                        length: piece.length,
+                        raw: piece.uncompressed_length,
+                    };
+                    self.known[usize::from(piece.kind == "tree")].insert(id(&piece.id)?, spot);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// From now on nobody else may clean up here.
+    pub fn claim(&mut self) -> io::Result<()> {
+        for name in names(&self.at.join("locks"))? {
+            let lock: io::Result<Value> = self.read("locks", &name);
+            let Ok(lock) = lock else { continue };
+            let since = moment::read(lock["time"].text()).unwrap_or_default().0;
+            let old = files::clock().as_secs().saturating_sub(since.max(0) as u64) > STALE;
+            if lock["exclusive"] == true && !old {
+                return Err(refuse("Another program is cleaning up this history. Try again later."));
+            }
+            if old {
+                let _ = fs::remove_file(self.at.join("locks").join(name));
+            }
+        }
+        for item in files::items(self.at.join(DRAFTS)) {
+            let _ = fs::remove_file(item.path());
+        }
+        self.renew()
+    }
+
+    fn renew(&mut self) -> io::Result<()> {
+        let lock = json!({
+            "time": now(),
+            "exclusive": false,
+            "hostname": "orbis",
+            "username": "orbis",
+            "pid": std::process::id(),
+            "uid": 0,
+            "gid": 0,
+        });
+        let name = self.write("locks", &lock)?;
+        let path = self.at.join("locks").join(name);
+        let since = Instant::now();
+        if let Some(old) = self.lock.replace(Lock { path, since }) {
+            let _ = fs::remove_file(old.path);
+        }
+        Ok(())
+    }
+
+    /// Called now and then during long work.
+    pub fn alive(&mut self) -> io::Result<()> {
+        match &self.lock {
+            Some(lock) if lock.since.elapsed() > REFRESH => self.renew(),
+            _ => Ok(()),
+        }
+    }
+
+    fn document<T: DeserializeOwned>(&self, sealed: &[u8]) -> io::Result<T> {
+        let plain = self.master.open(sealed.to_vec()).ok_or_else(|| invalid(DAMAGED))?;
+        let plain = match plain.first() {
+            Some(2) => {
+                let mut text = Vec::new();
+                let source = zstd::stream::read::Decoder::new(&plain[1..])?;
+                io::copy(&mut io::Read::take(source, LIMIT), &mut text)?;
+                text
+            }
+            _ => plain,
+        };
+        serde_json::from_slice(&plain).map_err(|_| invalid(DAMAGED))
+    }
+
+    fn read<T: DeserializeOwned>(&self, place: &str, name: &str) -> io::Result<T> {
+        let sealed = read_small(&self.at.join(place).join(name))?;
+        if hex(sha(&sealed)) != name {
+            return Err(invalid(DAMAGED));
+        }
+        self.document(&sealed)
+    }
+
+    fn write(&mut self, place: &str, value: &impl Serialize) -> io::Result<String> {
+        let mut plain = vec![2];
+        plain.extend(self.squeeze.compress(&serde_json::to_vec(value)?)?);
+        let sealed = self.master.seal(&plain)?;
+        let name = hex(sha(&sealed));
+        write(&self.at, place, &name, &sealed)?;
+        Ok(name)
+    }
+
+    pub fn has(&self, kind: Kind, id: &Id) -> bool {
+        self.known[kind as usize].contains_key(id)
+    }
+
+    /// Keeps this piece, unless it is there already.
+    pub fn add(&mut self, kind: Kind, data: &[u8]) -> io::Result<Id> {
+        let id = sha(data);
+        if self.has(kind, &id) {
+            return Ok(id);
+        }
+        let small = self.squeeze.compress(data)?;
+        let small = Some(small).filter(|small| small.len() < data.len());
+        let sealed = self.master.seal(small.as_deref().unwrap_or(data))?;
+        let pack = &mut self.filling[kind as usize];
+        let spot = Spot {
+            pack: FILLING,
+            offset: pack.data.len() as u32,
+            length: sealed.len() as u32,
+            raw: small.and_then(|_| std::num::NonZero::new(data.len() as u32)),
+        };
+        pack.data.extend(sealed);
+        pack.pieces.push((id, spot));
+        self.known[kind as usize].insert(id, spot);
+        if pack.data.len() >= PACK {
+            self.close(kind)?;
+        }
+        Ok(id)
+    }
+
+    fn close(&mut self, kind: Kind) -> io::Result<()> {
+        let Pack { mut data, pieces } = std::mem::take(&mut self.filling[kind as usize]);
+        if pieces.is_empty() {
+            return Ok(());
+        }
+        let mut head = Vec::new();
+        for (id, spot) in &pieces {
+            head.push(kind as u8 | u8::from(spot.raw.is_some()) << 1);
+            head.extend(spot.length.to_le_bytes());
+            head.extend(spot.raw.iter().flat_map(|raw| raw.get().to_le_bytes()));
+            head.extend(id);
+        }
+        let head = self.master.seal(&head)?;
+        data.extend(&head);
+        data.extend((head.len() as u32).to_le_bytes());
+        let id = sha(&data);
+        let name = hex(id);
+        write(&self.at, &format!("data/{}", &name[..2]), &name, &data)?;
+        self.stored += data.len() as u64;
+        let number = self.packs.len() as u32;
+        self.packs.push(id);
+        for (id, spot) in &pieces {
+            self.known[kind as usize].insert(*id, Spot { pack: number, ..*spot });
+        }
+        let piece = |(id, spot): &(Id, Spot)| Piece {
+            id: hex(id),
+            kind: if kind == Kind::Tree { "tree" } else { "data" }.to_owned(),
+            offset: spot.offset,
+            length: spot.length,
+            uncompressed_length: spot.raw,
+        };
+        self.waiting.push(Listed {
+            id: name,
+            blobs: pieces.iter().map(piece).collect(),
+        });
+        if self.waiting.len() >= LISTED {
+            self.note()?;
+        }
+        self.alive()
+    }
+
+    fn note(&mut self) -> io::Result<()> {
+        if self.waiting.is_empty() {
+            return Ok(());
+        }
+        let index = Index {
+            packs: std::mem::take(&mut self.waiting),
+        };
+        let written = self.write("index", &index);
+        if written.is_err() {
+            self.waiting = index.packs;
+        }
+        written.map(|_| ())
+    }
+
+    /// Everything added so far can be found again after this.
+    pub fn flush(&mut self) -> io::Result<()> {
+        self.close(Kind::Data)?;
+        self.close(Kind::Tree)?;
+        self.note()
+    }
+
+    pub fn piece(&self, kind: Kind, id: &Id) -> io::Result<Vec<u8>> {
+        let spot = self.known[kind as usize].get(id).ok_or_else(|| invalid(DAMAGED))?;
+        let mut sealed = vec![0; spot.length as usize];
+        if spot.pack == FILLING {
+            let from = spot.offset as usize;
+            sealed.copy_from_slice(&self.filling[kind as usize].data[from..from + spot.length as usize]);
+        } else {
+            let read = File::open(self.pack(spot.pack))
+                .and_then(|file| file.read_exact_at(&mut sealed, u64::from(spot.offset)));
+            read.map_err(|error| match error.kind() {
+                io::ErrorKind::UnexpectedEof | io::ErrorKind::NotFound => invalid(DAMAGED),
+                _ => error,
+            })?;
+        }
+        let plain = self.master.open(sealed).ok_or_else(|| invalid(DAMAGED))?;
+        let plain = match spot.raw {
+            Some(raw) => zstd::bulk::decompress(&plain, raw.get() as usize).map_err(|_| invalid(DAMAGED))?,
+            None => plain,
+        };
+        if sha(&plain) != *id {
+            return Err(invalid(DAMAGED));
+        }
+        Ok(plain)
+    }
+
+    fn pack(&self, number: u32) -> PathBuf {
+        let name = hex(self.packs[number as usize]);
+        self.at.join("data").join(&name[..2]).join(name)
+    }
+
+    /// Makes a tree one of the states this server can go back to.
+    pub fn keep(&mut self, snapshot: &Snapshot) -> io::Result<String> {
+        self.flush()?;
+        self.write("snapshots", snapshot)
+    }
+
+    /// All snapshots, and the names of those that cannot be read.
+    pub fn snapshots(&self) -> io::Result<(BTreeMap<String, Snapshot>, Vec<String>)> {
+        let (mut found, mut damaged) = (BTreeMap::new(), Vec::new());
+        for name in names(&self.at.join("snapshots"))? {
+            match self.read("snapshots", &name) {
+                Ok(snapshot) => {
+                    found.insert(name, snapshot);
+                }
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => damaged.push(name),
+                Err(error) => return Err(error),
+            }
+        }
+        Ok((found, damaged))
+    }
+
+    /// Finds packs that are gone or too short. `part` of `parts` is read completely.
+    pub fn check(&self, part: usize, parts: usize) -> io::Result<Vec<String>> {
+        let mut ends = vec![0; self.packs.len()];
+        for spot in self.known.iter().flat_map(HashMap::values) {
+            if spot.pack != FILLING {
+                let end = u64::from(spot.offset) + u64::from(spot.length);
+                ends[spot.pack as usize] = end.max(ends[spot.pack as usize]);
+            }
+        }
+        let mut damaged = Vec::new();
+        for (number, end) in ends.into_iter().enumerate() {
+            let path = self.pack(number as u32);
+            let whole = match fs::metadata(&path) {
+                Ok(info) if info.len() <= end => false,
+                Ok(_) if usize::from(self.packs[number][0]) % parts != part => true,
+                Ok(_) => {
+                    let mut hash = Sha256::new();
+                    io::copy(&mut File::open(&path)?, &mut hash)? > end
+                        && <Id>::from(hash.finalize()) == self.packs[number]
+                }
+                Err(error) if error.kind() == io::ErrorKind::NotFound => false,
+                Err(error) => return Err(error),
+            };
+            if !whole {
+                damaged.push(hex(self.packs[number]));
+            }
+        }
+        Ok(damaged)
+    }
+}
+
+impl Drop for Repository {
+    fn drop(&mut self) {
+        if let Some(lock) = &self.lock {
+            let _ = fs::remove_file(&lock.path);
+        }
+    }
+}
