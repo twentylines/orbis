@@ -1,40 +1,41 @@
-.app-source {
-  display: inline-block;
+.app-source-place {
+  min-width: 0;
   max-width: 100%;
-  vertical-align: top;
+  margin-inline-start: auto;
 }
-.app-source.app-source .orbis-select-trigger.form-select {
-  gap: 4px;
+.app-source.orbis-selection-group {
+  --orbis-selection-radius: 7px;
   width: max-content;
-  max-width: calc(100% + 16px);
-  min-height: 0;
-  padding: 6px;
-  margin: -8px;
-  border: 2px solid transparent;
-  background-color: transparent;
-  box-shadow: none;
-  color: inherit;
-  font: inherit;
-  letter-spacing: inherit;
-}
-.app-source.app-source .orbis-select-value {
-  text-box: normal;
-}
-.app-source .orbis-menu-chevron {
-  width: 16px;
-  height: 16px;
-  color: var(--desktop-muted);
-}
-.app-source-menu.orbis-select-content {
-  max-width: min(22rem, var(--radix-select-content-available-width), calc(100vw - 32px));
-}
-.app-source-option {
-  display: grid;
+  max-width: 100%;
   gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 4%, var(--desktop-surface));
 }
-.app-source-option small {
+.app-source > button {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--desktop-muted);
-  font-size: 0.75rem;
-  line-height: 1.5;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
   overflow-wrap: anywhere;
+}
+.app-source > button[aria-pressed="true"] {
+  color: var(--desktop-ink);
+}
+@media (pointer: coarse) {
+  .app-source > button {
+    min-height: 38px;
+  }
 }

@@ -12,7 +12,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { InstallForm, type FormValues, type InstallSettings } from '@/modules/app/components/install-form/install-form';
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
-import { AppSourceSelect, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
+import { AppSourceSwitch, sourceChoices, storeLabel, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
 import { clusterRequest, useCluster } from './cluster';
 import { ServerSelector } from './cluster-rack';
 import { useDesktopDisplay } from './preferences';
@@ -50,6 +50,7 @@ export function ClusterInstallDialog({
   const queryClient = useQueryClient();
   const [chosenUrn, setChosenUrn] = useState<string>();
   const urn = chosenUrn ?? listedUrn;
+  const choices = sourceChoices(sources, urn);
   const [choice, setChoice] = useState(serverId);
   const [selecting, setSelecting] = useState(false);
   const opener = useRef<HTMLButtonElement>(null);
@@ -145,25 +146,24 @@ export function ClusterInstallDialog({
                   </Button>
                 ) : null}
               </div>
-              {sources.length > 1 ? (
+              {choices.length ? (
                 <div className="cluster-install-target">
                   <div>
                     <IconBuildingStore size={22} aria-hidden="true" />
                     <span>
                       <small>From the store</small>
-                      <strong>
-                        <AppSourceSelect
-                          sources={sources}
-                          urn={urn}
-                          disabled={install.isPending}
-                          onChoose={(next) => {
-                            setChosenUrn(next);
-                            install.reset();
-                          }}
-                        />
-                      </strong>
+                      <strong>{storeLabel(choices.find((source) => source.urn === urn)?.store)}</strong>
                     </span>
                   </div>
+                  <AppSourceSwitch
+                    sources={choices}
+                    urn={urn}
+                    disabled={install.isPending}
+                    onChoose={(next) => {
+                      setChosenUrn(next);
+                      install.reset();
+                    }}
+                  />
                 </div>
               ) : null}
               {context && !context.installed && user.operator && context.info.force_pull ? (
