@@ -77,11 +77,19 @@ export class AppLifecycleController {
   @Post(':urn/install')
   @ApiResponse({ type: LifecycleRequestDto })
   @ApiQuery({ name: 'requireNew', required: false, type: Boolean })
-  async installApp(@Req() request: Request, @Param('urn') urn: string, @Body() body: AppFormBody, @Query('requireNew') requireNew?: string) {
+  @ApiQuery({ name: 'repository', required: false, type: String })
+  async installApp(
+    @Req() request: Request,
+    @Param('urn') urn: string,
+    @Body() body: AppFormBody,
+    @Query('requireNew') requireNew?: string,
+    @Query('repository') repository?: string,
+  ) {
     const res = await this.appLifecycleService.installApp({
       appUrn: castAppUrn(urn),
       form: body,
       requireNew: requireNew === 'true',
+      ...(repository && { repository }),
       userId: request.user?.id,
     });
     return LifecycleRequestDto.parse(res, { reportOnly: true });

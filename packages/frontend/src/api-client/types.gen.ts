@@ -218,6 +218,7 @@ export type MyAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -306,6 +307,7 @@ export type GuestAppsDto = {
             hasCustomConfig?: boolean;
             latestDockerVersion?: string;
             minTipiVersion?: string | null;
+            repository?: string;
         };
     }>;
 };
@@ -379,6 +381,7 @@ export type GetAppDto = {
         hasCustomConfig?: boolean;
         latestDockerVersion?: string;
         minTipiVersion?: string | null;
+        repository?: string;
     };
     app?: {
         createdAt: number;
@@ -431,9 +434,27 @@ export type SearchAppsDto = {
             requires_auth: boolean;
             supported: boolean;
         };
+        installed?: boolean;
+        sources?: Array<{
+            store: string;
+            urn: string;
+            installed?: boolean;
+            refusal?: string;
+        }>;
+        store?: string;
     }>;
     total: number;
     nextCursor?: string | null;
+};
+
+export type AppSourcesDto = {
+    sources: Array<{
+        installed: boolean;
+        store: string;
+        urn: string;
+        version: string;
+        refusal?: string;
+    }>;
 };
 
 export type PullDto = {
@@ -1426,6 +1447,21 @@ export type SearchAppsResponses = {
 
 export type SearchAppsResponse = SearchAppsResponses[keyof SearchAppsResponses];
 
+export type GetAppSourcesData = {
+    body?: never;
+    path: {
+        urn: string;
+    };
+    query?: never;
+    url: '/api/marketplace/apps/{urn}/sources';
+};
+
+export type GetAppSourcesResponses = {
+    default: AppSourcesDto;
+};
+
+export type GetAppSourcesResponse = GetAppSourcesResponses[keyof GetAppSourcesResponses];
+
 export type GetImageData = {
     body?: never;
     path: {
@@ -2034,6 +2070,7 @@ export type InstallAppData = {
     };
     query?: {
         requireNew?: boolean;
+        repository?: string;
     };
     url: '/api/app-lifecycle/{urn}/install';
 };

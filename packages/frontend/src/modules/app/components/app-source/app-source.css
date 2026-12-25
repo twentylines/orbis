@@ -1,0 +1,47 @@
+.app-source-place {
+  min-width: 0;
+  max-width: 100%;
+  margin-inline-start: auto;
+}
+.app-source.orbis-selection-group {
+  --orbis-selection-radius: 7px;
+  width: max-content;
+  max-width: 100%;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 4%, var(--desktop-surface));
+}
+.app-source > button {
+  display: inline-flex;
+  flex: 1 1 auto;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 30px;
+  padding: 4px 14px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.app-source > button[aria-pressed="true"] {
+  color: var(--desktop-ink);
+}
+a.app-source-offer {
+  margin-block: -10px;
+  padding-block: 10px;
+  color: var(--desktop-accent);
+  font-weight: 600;
+}
+@media (pointer: coarse) {
+  .app-source > button {
+    min-height: 38px;
+  }
+}

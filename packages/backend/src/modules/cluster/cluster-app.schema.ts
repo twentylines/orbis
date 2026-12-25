@@ -20,7 +20,7 @@ const urn = type('string <= 256').narrow((value) => {
 const installation = type({ '+': 'reject', id: 'number.integer', createdAt: 'number' });
 const commandSchema = type.or(
   { '+': 'reject', action: "'start' | 'stop' | 'restart' | 'update'", urn: urn.as<AppUrn>(), installation },
-  { '+': 'reject', action: "'install'", urn: urn.as<AppUrn>(), form: 'object' },
+  { '+': 'reject', action: "'install'", urn: urn.as<AppUrn>(), form: 'object', 'repository?': 'string <= 512' },
   { '+': 'reject', action: "'uninstall'", urn: urn.as<AppUrn>(), installation, removeBackups: 'boolean' },
 );
 export type ClusterAppCommand = typeof commandSchema.infer;
