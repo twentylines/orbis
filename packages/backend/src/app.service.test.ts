@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import * as permissions from './modules/apps/app-data-permissions';
 import { AppService } from '@/app.service';
 import { LocalTlsService } from '@/core/local-tls/local-tls.service';
 import { APP_DATA_DIR, APP_DIR, DATA_DIR } from '@/common/constants';
@@ -52,6 +53,7 @@ describe('AppService', () => {
   let repoQueue = mock<RepoEventsQueue>();
 
   afterEach(() => {
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
@@ -186,7 +188,20 @@ describe('AppService', () => {
   });
 
   describe('copyAssets', () => {
+    it('never retries a rejected media path with an unchecked directory creation', async () => {
+      configurationService.getConfig.mockReturnValueOnce(
+        fromPartial({ directories: { appDir: APP_DIR, dataDir: DATA_DIR, appDataDir: APP_DATA_DIR }, userSettings: { persistTraefikConfig: true } }),
+      );
+      vi.spyOn(permissions, 'createOpenFolder').mockRejectedValue(new Error('Linked folder'));
+      await appService.copyAssets();
+      expect(fs.existsSync(path.join(DATA_DIR, 'media/downloads/watch'))).toBe(false);
+      expect(loggerService.warn).toHaveBeenCalledWith('Could not prepare media/downloads/watch.', expect.any(Error));
+    });
+
     it('should create base folder structure', async () => {
+      vi.spyOn(permissions, 'createOpenFolder').mockImplementation(async (root, relative) => {
+        await fs.promises.mkdir(path.join(root, relative), { recursive: true });
+      });
       // arrange
       const appDir = APP_DIR;
       const dataDir = DATA_DIR;

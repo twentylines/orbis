@@ -2,7 +2,14 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { addPackagedFiles, createOpenFolder, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
+import {
+  addPackagedFiles,
+  checkAppMounts,
+  createOpenFolder,
+  makeAppDataWritable,
+  prepareAppDataOwners,
+  prepareSharedFolders,
+} from '../app-data-permissions';
 import { AppFilesManager } from '../app-files-manager';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -119,9 +126,6 @@ it.skipIf(process.platform !== 'linux')('keeps Linux traversal on the opened dir
   expect((await fs.stat(path.join(external, 'kept'))).mode & 0o777).toBe(0o600);
 });
 
-const failed = (error: Error) => {
-  throw error;
-};
 async function ownerChanges() {
   const handle = await fs.open(directory);
   const changes = new Map<number, [number, number]>();
@@ -152,7 +156,7 @@ it('gives a folder to the user of its container only if it is new or empty', asy
     web: { user: 'node', volumes: ['${APP_DATA_DIR}/web:/web'] },
   };
   const undo: (() => Promise<unknown>)[] = [];
-  await prepareAppDataOwners(root, { services }, failed, undo);
+  await prepareAppDataOwners(root, { services }, undo);
   expect(await change('data/db/files')).toEqual([1000, 1001]);
   expect(await change('data/empty')).toEqual([1000, 1001]);
   expect(await change('data/closed')).toBeUndefined();
@@ -162,13 +166,32 @@ it('gives a folder to the user of its container only if it is new or empty', asy
   expect((await fs.stat(path.join(root, 'db'))).mode & 0o777).toBe(0o777);
   expect((await fs.readdir(root)).sort()).toEqual(['closed', 'db', 'empty', 'link', 'used']);
 
-  const report = vi.fn();
-  await prepareAppDataOwners(root, { services: { db: { user: '1000', volumes: ['${APP_DATA_DIR}/link/new:/x'] } } }, report, undo);
-  expect(report).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ message: expect.stringContaining('is not a normal folder') }));
+  await expect(prepareAppDataOwners(root, { services: { db: { user: '1000', volumes: ['${APP_DATA_DIR}/link/new:/x'] } } }, undo)).rejects.toThrow(
+    'is not a normal folder',
+  );
   expect(await fs.readdir(other)).toEqual([]);
 
   for (const step of undo.reverse()) await step();
   expect((await fs.readdir(root)).sort()).toEqual(['closed', 'empty', 'link', 'used']);
+});
+
+it('rejects redirected mounts before starting Docker, including read-only and root-owned mounts', async () => {
+  const other = path.join(directory, 'outside');
+  const media = path.join(directory, 'downloads');
+  await fs.mkdir(other);
+  await fs.mkdir(media);
+  await fs.symlink(other, path.join(media, 'link'));
+  await fs.writeFile(path.join(directory, 'config'), 'known');
+  const check = (volume: string) => checkAppMounts(directory, directory, { services: { app: { volumes: [volume] } } });
+  for (const base of ['${APP_DATA_DIR}', '${ROOT_FOLDER_HOST}/media']) {
+    await expect(check(`${base}/downloads/link:/data:ro`)).rejects.toThrow('not a normal file or folder');
+    await expect(check(`${base}/downloads/link/child:/data`)).rejects.toThrow('not a normal folder');
+    await expect(check(`${base}/downloads/new:/data`)).resolves.toBeUndefined();
+  }
+  await expect(check('${APP_DATA_DIR}/config:/config:ro')).resolves.toBeUndefined();
+  await fs.link(path.join(directory, 'config'), path.join(directory, 'alias'));
+  await expect(check('${APP_DATA_DIR}/alias:/config')).rejects.toThrow('not a normal file or folder');
+  expect(await fs.readdir(other)).toEqual([]);
 });
 
 it('creates shared folders without following links, opening existing ones or serving read-only mounts', async () => {
@@ -178,8 +201,9 @@ it('creates shared folders without following links, opening existing ones or ser
   await fs.mkdir(path.join(other, 'inner'), { recursive: true, mode: 0o700 });
   await fs.symlink(other, path.join(media, 'downloads', 'link'));
   const volumes = ['downloads/new/music:/a', 'downloads/private:/b', 'downloads/link/made:/c', 'downloads/link/inner:/d', 'downloads/read:/e:ro'];
-  const report = vi.fn();
-  await prepareSharedFolders(media, { services: { app: { volumes: volumes.map((item) => `\${ROOT_FOLDER_HOST}/media/${item}`) } } }, report);
+  await expect(
+    prepareSharedFolders(media, { services: { app: { volumes: volumes.map((item) => `\${ROOT_FOLDER_HOST}/media/${item}`) } } }),
+  ).rejects.toThrow('is not a normal folder');
   const mode = async (name: string) => (await fs.stat(path.join(directory, name))).mode & 0o777;
   expect(await mode('media/downloads/new')).toBe(0o777);
   expect(await mode('media/downloads/new/music')).toBe(0o777);
@@ -188,7 +212,6 @@ it('creates shared folders without following links, opening existing ones or ser
   expect(await mode('other/inner')).toBe(0o700);
   expect(await fs.readdir(other)).toEqual(['inner']);
   expect((await fs.readdir(path.join(media, 'downloads'))).sort()).toEqual(['link', 'new', 'private']);
-  expect(report).toHaveBeenCalledTimes(2);
 });
 
 it('opens a media folder only when Orbis makes it, and never what is already there or behind a link', async () => {
@@ -207,6 +230,19 @@ it('opens a media folder only when Orbis makes it, and never what is already the
   await fs.chmod(path.join(media, 'downloads'), 0o755);
   await createOpenFolder(media, 'downloads/complete');
   expect(await rights('downloads')).toBe(0o755);
+});
+
+it('does not publish partial settings after a failed write', async () => {
+  const source = path.join(directory, 'package');
+  await fs.mkdir(path.join(source, 'files'), { recursive: true });
+  await fs.writeFile(path.join(source, 'files/settings'), 'complete');
+  const handle = await fs.open(directory);
+  vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'sync').mockRejectedValueOnce(new Error('Disk full'));
+  await handle.close();
+  await expect(addPackagedFiles(source, directory, 'files', [])).rejects.toThrow('Disk full');
+  expect(await fs.readdir(path.join(directory, 'files'))).toEqual([]);
+  await addPackagedFiles(source, directory, 'files', []);
+  expect(await fs.readFile(path.join(directory, 'files/settings'), 'utf8')).toBe('complete');
 });
 
 it('adds packaged files and takes them back only inside the folder it opened', async () => {

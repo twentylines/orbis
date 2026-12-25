@@ -22,6 +22,8 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
 
       const down = () => docker.composeApp(appUrn, 'down --remove-orphans');
       await this.ensureAppDir(appUrn, form);
+      const compose = this.action !== 'stop' && config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
+      if (compose) await files.prepareSharedFolders(appUrn, undefined, compose.content);
       if (this.action === 'restart') {
         await down().catch((error) => logger.error(`Failed to stop app ${appUrn}:`, error));
         await this.ensureAppDir(appUrn, form);
@@ -32,7 +34,6 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
         await down();
       } else {
         const forcePull = !form.skipPull && (form.forcePull ?? config?.force_pull);
-        const compose = config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
         // Compose waits for a helper as long as it takes, and nothing else can be done with the app meanwhile, not even removing it.
         // This ends well before the request itself does, which may have waited for its turn, so the reason is still told.
         const minutes = () => this.moduleRef.get(ConfigurationService, { strict: false }).get('userSettings').eventsTimeout;

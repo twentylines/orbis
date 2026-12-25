@@ -3,7 +3,7 @@ import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
 import path from 'node:path';
-import { addPackagedFiles, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from './app-data-permissions';
+import { addPackagedFiles, checkAppMounts, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from './app-data-permissions';
 import { UMBREL_FILES } from '../app-stores/umbrel-catalog';
 import { APP_GENERATED_COMPOSE_FILENAME, APP_REL_COMPOSE_FILENAME } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
@@ -200,10 +200,10 @@ export class AppFilesManager {
     };
     const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
     if (!isUmbrel(content)) return undo;
-    await this.prepareSharedFolders(appUrn, directory);
+    await this.prepareSharedFolders(appUrn, directory, content);
     try {
       await addPackagedFiles(this.filesystem.getSafeFilePath(directory), root, UMBREL_FILES, added);
-      await prepareAppDataOwners(root, content, this.unprepared(appUrn), added);
+      await prepareAppDataOwners(root, content, added);
     } catch (error) {
       await undo();
       throw error;
@@ -211,14 +211,12 @@ export class AppFilesManager {
     return undo;
   }
 
-  public async prepareSharedFolders(appUrn: AppUrn, directory: string) {
-    const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
+  public async prepareSharedFolders(appUrn: AppUrn, directory = this.getAppPaths(appUrn).appInstalledDir, compose?: unknown) {
+    const content = compose ?? (await this.getSourceDockerComposeYaml(appUrn, directory)).content;
     if (!isUmbrel(content)) return;
-    await prepareSharedFolders(path.join(this.configuration.getConfig().directories.dataDir, 'media'), content, this.unprepared(appUrn));
-  }
-
-  private unprepared(appUrn: AppUrn) {
-    return (error: Error) => this.logger.warn(`A folder of ${appUrn} could not be prepared: ${error.message}`);
+    const media = path.join(this.configuration.getConfig().directories.dataDir, 'media');
+    await checkAppMounts(this.getAppPaths(appUrn).appDataDir, media, content);
+    await prepareSharedFolders(media, content);
   }
 
   public async getAppEnv(appUrn: AppUrn) {
