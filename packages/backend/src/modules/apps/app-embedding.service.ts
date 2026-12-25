@@ -6,6 +6,7 @@ import { isIP } from 'node:net';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
+import { AppFrames } from './app-frames';
 import { AppFilesManager } from './app-files-manager';
 import { AppsRepository } from './apps.repository';
 
@@ -13,6 +14,7 @@ export type EmbeddingCompatibility = {
   status: 'blocked' | 'not-blocked-by-headers' | 'unknown';
   reason: string;
   targetUrl: string;
+  probePath?: string;
   checkedAt: number;
   expiresAt: number;
 };
@@ -184,11 +186,15 @@ export class AppEmbeddingService {
   private readonly cache = new Map<string, EmbeddingCompatibility>();
   private readonly pending = new Map<string, Promise<EmbeddingCompatibility>>();
 
+  readonly frames: AppFrames;
+
   constructor(
     private readonly repository: AppsRepository,
     private readonly files: AppFilesManager,
     private readonly configuration: ConfigurationService,
-  ) {}
+  ) {
+    this.frames = new AppFrames(configuration, repository);
+  }
 
   public async check(urn: AppUrn, target: URL, parent: URL, refresh = false): Promise<EmbeddingCompatibility> {
     const app = await this.repository.getAppByUrn(urn);
@@ -222,6 +228,8 @@ export class AppEmbeddingService {
     if (!allowed.includes(target.href)) return result('unknown', 'unverified-destination');
     if (parent.protocol === 'https:' && target.protocol === 'http:') return result('blocked', 'mixed-content');
     if (target.origin === parent.origin) return result('blocked', 'same-origin');
+    const probePath = await this.frames.prepare(urn, app, target, parent).catch(() => undefined);
+    if (probePath) return { ...result('unknown', 'check-window'), probePath };
     const key = JSON.stringify([urn, target.href, parent.origin]);
     const cached = this.cache.get(key);
     if (!refresh && cached && cached.expiresAt > Date.now()) return cached;
