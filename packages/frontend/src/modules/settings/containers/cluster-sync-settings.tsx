@@ -314,8 +314,8 @@ export function ClusterSyncSettings() {
         <h2 id="cluster-sync-heading">Settings sync</h2>
         <p>
           {status.data?.role === 'member'
-            ? 'Receive selected settings from your primary admin.'
-            : 'Choose settings and paired hosts from this primary dashboard. Pairing never enables sync automatically.'}
+            ? 'Choose what the admin server may set here.'
+            : 'Copy chosen settings to paired servers. Addresses, accounts, app data and security settings stay local.'}
         </p>
       </div>
       <div className="cluster-sync-content">
@@ -346,8 +346,7 @@ export function ClusterSyncSettings() {
               <p>
                 Source: Orbis updates{' '}
                 {status.data.source.orbis.enabled ? (status.data.source.orbis.mode === 'idle' ? 'when idle' : 'scheduled') : 'off'} ·{' '}
-                {status.data.source.appCount} installed store apps · daily time {status.data.source.time}. Hostnames, addresses, accounts, app data
-                and security settings stay local.
+                {status.data.source.appCount} store apps · daily at {status.data.source.time}
               </p>
             ) : null}
             {status.data.hosts.length ? null : <p>Pair a server first. Then enable receiving categories on it before choosing settings here.</p>}

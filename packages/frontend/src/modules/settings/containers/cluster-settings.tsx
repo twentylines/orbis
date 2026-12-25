@@ -8,7 +8,9 @@ import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
-import { clusterRequest, useCluster } from '@/desktop/cluster';
+import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
+import { pairedServers } from '@/desktop/cluster-data';
+import { ServerStateLabel, useServerStates } from '@/desktop/server-state';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
@@ -186,15 +188,17 @@ export function ClusterSettings() {
   const { user, sessionIdentity } = useAppContext();
   const cluster = useCluster();
   const { preferences } = useDesktopDisplay();
+  const [pairingOpen, setPairingOpen] = useState(false);
   const pairingAccess = useQuery({
     queryKey: ['cluster-pairing-access', user.id, user.username, cluster.data?.localId],
     queryFn: clusterPairingAccess,
-    enabled: visible && user.operator && cluster.data?.role === 'admin',
+    enabled: visible && user.operator && pairingOpen && cluster.data?.role === 'admin',
     staleTime: 0,
     retry: false,
   });
   const [clusterName, setClusterName] = useState(cluster.data?.name ?? '');
   const [pairing, setPairing] = useState(emptyPairing);
+  const pairTrigger = useRef<HTMLButtonElement>(null);
   const editPairing = (values: Partial<Pairing>) => setPairing((previous) => ({ ...previous, ...values }));
   const certificateReads = useRef(certificateReadGate());
   const authorityRequests = useRef(authorityRequestGate());
@@ -338,13 +342,21 @@ export function ClusterSettings() {
       invitationField.current?.select();
     }
   };
+  const standalone = cluster.data?.role === 'standalone';
   const canManage = cluster.data?.role === 'admin';
   const member = cluster.data?.role === 'member';
+  const rows: ClusterServer[] = [...(cluster.data?.servers ?? []), ...(member ? pairedServers(cluster.data) : [])];
+  const states = useServerStates(rows);
+  const closePairing = () => {
+    clearPairingTrust({ url: '', code: '', name: '' });
+    setPairingOpen(false);
+    requestAnimationFrame(() => pairTrigger.current?.focus({ preventScroll: true }));
+  };
   const serverToRemove = cluster.data?.servers.find((server) => server.id === removal?.id);
   const leaving = removal?.id === 'membership';
   const askRemoval = (id: string) => setRemoval({ id, failed: false });
   const leaveButton = (
-    <Button type="button" disabled={busy} intent="danger" onClick={() => askRemoval('membership')}>
+    <Button type="button" variant="outline" disabled={busy} intent="danger" onClick={() => askRemoval('membership')}>
       Leave cluster
     </Button>
   );
@@ -371,51 +383,59 @@ export function ClusterSettings() {
           {message.text}
         </p>
       ) : null}
-      <ClusterSection
-        id="group"
-        title="Cluster group"
-        description={
-          member
-            ? `${cluster.data?.admin?.name ?? 'The admin server'} manages this cluster.`
-            : 'Manage paired servers from one admin server. Apps keep running on the server where they are installed.'
-        }
-      >
-        {member ? (
-          <div className="cluster-settings-membership">
-            <strong>{cluster.data?.name}</strong>
-            <span>Member server</span>
-            {leaveButton}
-          </div>
-        ) : (
-          <form className="cluster-settings-form" onSubmit={saveCluster}>
-            <label htmlFor="cluster-name">Cluster name</label>
-            <div className="cluster-settings-input-action">
-              <input
-                id="cluster-name"
-                disabled={busy}
-                value={clusterName}
-                onChange={(event) => setClusterName(event.target.value)}
-                maxLength={60}
-                required
-                autoComplete="off"
-                placeholder="My homelab"
-              />
-              <Button type="submit" disabled={busy || !clusterName.trim()} intent="primary">
-                {canManage ? 'Rename cluster' : 'Create cluster'}
-              </Button>
-            </div>
-            {canManage && cluster.data?.servers.length === 1 ? leaveButton : null}
-          </form>
-        )}
-      </ClusterSection>
-      {canManage ? (
+      {standalone ? null : (
         <ClusterSection
-          id="pair"
-          title="Pair a server"
-          description="Create a code on the other server while it is standalone. Connect using its private HTTPS address, then authorize with that server’s account. Settings sync needs separate approval."
+          id="servers"
+          title="Servers"
+          description={member ? `${cluster.data?.admin?.name ?? 'The admin server'} manages this server.` : 'This server manages the others.'}
         >
+          <div className="cluster-settings-paired">
+            <ul className="cluster-settings-servers">
+              {rows.map((server, index) => (
+                <li key={server.id}>
+                  <IconServer size={22} aria-hidden="true" />
+                  <div>
+                    <strong>{server.local ? preferences.serverName : server.name}</strong>
+                    {server.local || !states[index] ? <span>This server</span> : <ServerStateLabel state={states[index]} />}
+                    {server.local || !server.url ? null : <span>{server.url.replace(/^https:\/\//i, '')}</span>}
+                    {server.url.toLowerCase().startsWith('http://') ? (
+                      <span className="cluster-server-http">HTTP · Unencrypted private LAN</span>
+                    ) : null}
+                    {isSha256(server.certificateSha256) ? (
+                      <span className="cluster-server-certificate">
+                        Approved certificate · <code>{displayCertificateFingerprint(server.certificateSha256)}</code>
+                      </span>
+                    ) : null}
+                  </div>
+                  {canManage && !server.local ? (
+                    <Button
+                      variant="outline"
+                      intent="danger"
+                      disabled={busy}
+                      onClick={() => askRemoval(server.id)}
+                      aria-label={`Remove ${server.name}`}
+                    >
+                      <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
+                      Remove
+                    </Button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+            {canManage && !pairingOpen ? (
+              <Button type="button" intent="primary" ref={pairTrigger} disabled={busy} onClick={() => setPairingOpen(true)}>
+                <IconPlus size={18} aria-hidden="true" />
+                Pair a server
+              </Button>
+            ) : null}
+            {member ? leaveButton : null}
+          </div>
+        </ClusterSection>
+      )}
+      {canManage && pairingOpen ? (
+        <ClusterSection id="pair" title="Pair a server" description="Pairing lets this server see the other one, manage its apps and update it.">
           <form className="cluster-settings-form cluster-pair-form" onSubmit={pair}>
-            <p>Confirm your account here to connect. The other server’s password is requested after the connection succeeds.</p>
+            <p>On the other server, open Settings, Cluster and create a pairing code. Then enter its address and the code here.</p>
             {pairingAccess.data?.available ? null : (
               <div className="cluster-pair-access">
                 <output>
@@ -513,8 +533,8 @@ export function ClusterSettings() {
             />
             {pairing.error ? <InlineFeedback className="cluster-pair-error">{pairing.error}</InlineFeedback> : null}
             <div className="cluster-pair-actions">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => clearPairingTrust({ url: '', code: '', name: '' })}>
-                Clear
+              <Button type="button" variant="outline" disabled={busy} onClick={closePairing}>
+                Cancel
               </Button>
               <Button
                 type="submit"
@@ -528,14 +548,42 @@ export function ClusterSettings() {
           </form>
         </ClusterSection>
       ) : null}
-      {canManage ? (
-        <p className="cluster-settings-state">This is an admin server. Generate joining codes on the other server before it belongs to a cluster.</p>
-      ) : null}
+      {member ? null : (
+        <ClusterSection
+          id="group"
+          title={canManage ? 'Cluster name' : 'Create a cluster'}
+          description={canManage ? 'Shown when all servers are selected.' : 'Manage several servers from this one. Apps stay on their own server.'}
+        >
+          <form className="cluster-settings-form" onSubmit={saveCluster}>
+            <label htmlFor="cluster-name">Name</label>
+            <div className="cluster-settings-input-action">
+              <input
+                id="cluster-name"
+                disabled={busy}
+                value={clusterName}
+                onChange={(event) => setClusterName(event.target.value)}
+                maxLength={60}
+                required
+                autoComplete="off"
+                placeholder="My homelab"
+              />
+              <Button
+                type="submit"
+                disabled={busy || !clusterName.trim() || clusterName.trim() === cluster.data?.name}
+                intent={canManage ? 'default' : 'primary'}
+              >
+                {canManage ? 'Rename' : 'Create cluster'}
+              </Button>
+            </div>
+            {canManage && cluster.data?.servers.length === 1 ? leaveButton : null}
+          </form>
+        </ClusterSection>
+      )}
       {cluster.data?.role === 'standalone' ? (
         <ClusterSection
           id="invite"
           title="Join another cluster"
-          description="Create a one-use code for the admin server. Pairing needs this server’s account approval before it grants access to apps, status and updates."
+          description="Create a code here and enter it on the server that will manage this one."
         >
           <div className="cluster-settings-form">
             <Button
@@ -587,48 +635,7 @@ export function ClusterSettings() {
           </div>
         </ClusterSection>
       ) : null}
-      <ClusterSection
-        id="servers"
-        title="Servers"
-        description={
-          member
-            ? 'The admin server controls cluster membership.'
-            : 'Removing a server revokes cluster access. Its apps and data stay on that server.'
-        }
-      >
-        <ul className="cluster-settings-servers">
-          {cluster.data?.servers.map((server) => (
-            <li key={server.id}>
-              <IconServer size={22} aria-hidden="true" />
-              <div>
-                <strong>{server.local ? preferences.serverName : server.name}</strong>
-                <span>
-                  {server.role === 'admin' ? 'Admin server' : 'Member server'}
-                  {server.local ? ' · This server' : ''}
-                </span>
-                <span>{server.url}</span>
-                {server.url.toLowerCase().startsWith('http://') ? <span className="cluster-server-http">HTTP · Unencrypted private LAN</span> : null}
-                {isSha256(server.certificateSha256) ? (
-                  <span className="cluster-server-certificate">
-                    Approved HTTPS certificate · <code>{displayCertificateFingerprint(server.certificateSha256)}</code>
-                  </span>
-                ) : null}
-              </div>
-              {canManage && !server.local ? (
-                <Button intent="danger" disabled={busy} onClick={() => askRemoval(server.id)}>
-                  <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                  Remove
-                </Button>
-              ) : null}
-            </li>
-          ))}
-        </ul>
-      </ClusterSection>
-      <ClusterSection
-        id="nearby"
-        title="Nearby servers"
-        description="Control whether nearby Orbis servers can find this server’s private HTTPS address."
-      >
+      <ClusterSection id="nearby" title="Nearby servers" description="Let other Orbis servers on this network find this one.">
         <NearbyVisibility disabled={busy} />
       </ClusterSection>
       <ClusterInvitationDialog
@@ -648,7 +655,8 @@ export function ClusterSettings() {
           onPaired={() =>
             pairing.connection?.scope.commit(() => {
               clearPairingTrust({ url: '', code: '', name: '' });
-              setMessage({ text: 'Server paired. It is now available in the server selector.', failed: false });
+              setPairingOpen(false);
+              setMessage({ text: 'Server paired. Switch to it with the button next to log out.', failed: false });
               void cluster.refetch();
             })
           }
