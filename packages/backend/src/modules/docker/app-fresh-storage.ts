@@ -410,6 +410,7 @@ export class FreshAppStorage {
       const ids = new Set<string>();
       const rows: FreshInstallState['containers'] = [];
       const ownVolumes = new Set(Object.keys(fresh.allocations));
+      const umbrel = Boolean(effective['x-orbis-umbrel']);
       const writableBinds: { relative: string; createHostPath: boolean; owner: ReturnType<typeof containerOwner> }[] = [];
       for (const value of owned) {
         if (
@@ -463,7 +464,7 @@ export class FreshAppStorage {
             if (mount.writable && within(observed.hostPath, mount.source))
               writableBinds.push({
                 relative: mount.source.slice(observed.hostPath.length),
-                owner: containerOwner(value.Config.User),
+                owner: umbrel ? containerOwner(value.Config.User) : undefined,
                 // Compose keeps the bind object when omitting the default true value.
                 createHostPath:
                   isRecord(configured.bind) && (configured.bind.create_host_path === undefined || configured.bind.create_host_path === true),

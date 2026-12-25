@@ -82,6 +82,8 @@ async function fixture(
     profiles?: boolean;
     /** The exit code of a helper beside the app. */
     helper?: number;
+    /** The user of the container, which only matters to apps from Umbrel. */
+    user?: 'umbrel' | 'runtipi';
     links?: boolean;
     unseededBind?: { createHostPath?: unknown; bind?: unknown };
   } = {},
@@ -240,6 +242,7 @@ async function fixture(
   if (options.shared) mountDefinitions.push({ type: 'bind', source: '/fixture/media', target: '/media' });
   const effective = {
     name: 'demo_store',
+    ...(options.user === 'umbrel' && { 'x-orbis-umbrel': {} }),
     'x-orbis-fresh-active-services': options.helper === undefined ? ['web'] : ['setup', 'web'],
     services: {
       web: { image: imageId, volumes: mountDefinitions },
@@ -303,6 +306,7 @@ async function fixture(
         State: never(),
         Mounts: mounts,
       };
+      if (options.user) Object.assign(value.Config, { User: '4321:4321' });
       if (options.fault === 'already-started') value.State = { ...never(), StartedAt: '2026-11-22T00:00:01Z' };
       children.set(newId, value);
       if (options.profiles)
@@ -732,6 +736,15 @@ it.each(['create-partial', 'start-partial'])('keeps the operation and all possib
     expect(f.sql.row().migrations_baselined).toBe(true);
     expect(await fs.readFile(path.join(f.data, 'accepted-after-start'), 'utf8')).toBe('keep-new-data');
   }
+});
+
+it.each(['umbrel', 'runtipi'] as const)('gives new data folders to the user of a container only for Umbrel: %s', async (user) => {
+  const handle = await fs.open(os.tmpdir());
+  const chown = vi.spyOn(Object.getPrototypeOf(handle) as typeof handle, 'chown').mockResolvedValue();
+  await handle.close();
+  const f = await fixture({ user });
+  expect((await f.execute()).success).toBe(true);
+  expect(chown.mock.calls.filter(([uid]) => uid === 4321)).toHaveLength(user === 'umbrel' ? 1 : 0);
 });
 
 it.each([
