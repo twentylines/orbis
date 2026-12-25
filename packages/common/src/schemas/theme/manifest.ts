@@ -5,7 +5,7 @@ import {
   contractVersion,
   currentName,
   iconNames,
-  data as knownData,
+  limits,
   lists as knownLists,
   modules,
   pages,
@@ -13,6 +13,7 @@ import {
   sounds as knownSounds,
   suggest,
   tokens as knownTokens,
+  widgetData,
   widgetSizes,
   type DataName,
   type ListName,
@@ -50,13 +51,18 @@ export type ThemeManifest = Description & {
   phone: Presentation;
   tablet: Presentation;
   sounds: Partial<Record<SoundName, string>>;
-  icons: Record<string, string>;
+  icons: Record<string, Icon>;
+  wallpaper?: string;
+  /** Colour variants a person can choose. Each changes only what it names. */
+  schemes: Scheme[];
 };
+export type Icon = { small: string; large: string };
+export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
 export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[] };
 
 const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
-  theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons'],
+  theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
   widget: [...describing, 'sizes', 'data', 'source'],
 };
 export const placeOfStart: Place = { line: 1, column: 1 };
@@ -151,9 +157,18 @@ function readManifest(
       presentation: readPresentation(node('presentation'), report),
       phone: readPresentation(node('phone'), report),
       tablet: readPresentation(node('tablet'), report),
-      sounds: Object.fromEntries(readNames(node('sounds'), 'sound', Object.keys(knownSounds), api, report, ['mp3', 'ogg', 'wav'])),
-      icons: Object.fromEntries(readNames(node('icons'), 'icon', iconNames, api, report, ['png', 'webp'])),
+      sounds: Object.fromEntries(
+        readNames(node('sounds'), 'sound', Object.keys(knownSounds), api, report, (item) => readAsset(item, ['mp3', 'ogg', 'wav'], report)),
+      ),
+      icons: Object.fromEntries(readNames(node('icons'), 'icon', iconNames, api, report, (item) => readIcon(item, report))),
+      ...optional('wallpaper', readPicture(node('wallpaper'), report)),
+      schemes: readSchemes(node('schemes'), api, report),
     };
+    for (const [index, scheme] of manifest.schemes.entries()) {
+      const place = readList(node('schemes'), 'schemes', limits.schemes, () => undefined)[index] ?? root;
+      checkContrast({ ...manifest.tokens, ...scheme.tokens }, place, 'light', report);
+      checkContrast({ ...manifest.tokens, ...manifest.dark, ...scheme.tokens, ...scheme.dark }, place, 'dark', report);
+    }
     checkContrast(manifest.tokens, node('tokens') ?? root, 'light', report);
     checkContrast({ ...manifest.tokens, ...manifest.dark }, node('dark') ?? node('tokens') ?? root, 'dark', report);
   } else {
@@ -164,7 +179,7 @@ function readManifest(
       data: readChoices(
         node('data'),
         'data',
-        [...Object.keys(knownData), ...Object.keys(knownLists)] as (DataName | ListName)[],
+        [...widgetData, ...Object.keys(knownLists)] as (DataName | ListName)[],
         (name) => currentName('data', name, api),
         report,
       ),
@@ -287,15 +302,65 @@ function readAsset(entry: JsonNode, types: readonly string[], report: Report) {
   return undefined;
 }
 
-function readNames(
+const pictures = ['webp', 'png', 'jpg', 'jpeg'];
+const readPicture = (entry: JsonNode | undefined, report: Report) => entry && readAsset(entry, pictures, report);
+
+function readIcon(entry: JsonNode, report: Report): Icon | undefined {
+  if (entry.type !== 'object') {
+    const path = readAsset(entry, ['png', 'webp'], report);
+    return path ? { small: path, large: path } : undefined;
+  }
+  const small = entry.entries.get('small')?.node;
+  const large = entry.entries.get('large')?.node;
+  if (!small || !large) {
+    report(entry, 'An icon in two sizes has "small" and "large".', 'Write { "small": "assets/a-16.png", "large": "assets/a-48.png" }.');
+    return undefined;
+  }
+  const paths = [small, large].map((item) => readAsset(item, ['png', 'webp'], report));
+  return paths[0] && paths[1] ? { small: paths[0], large: paths[1] } : undefined;
+}
+
+function readSchemes(entry: JsonNode | undefined, api: number, report: Report): Scheme[] {
+  const found: Scheme[] = [];
+  for (const item of readList(entry, 'schemes', limits.schemes, report)) {
+    const fields = readObject(item, 'schemes', report);
+    if (item.type !== 'object') continue;
+    for (const [name, { key }] of fields)
+      if (!['id', 'name', 'tokens', 'dark', 'wallpaper'].includes(name))
+        report(key, `"${name}" is not known in a scheme.`, 'It can hold id, name, tokens, dark and wallpaper.', 'warning');
+    const read = (name: string) => {
+      const written = fields.get(name)?.node;
+      if (!written) report(item, `This scheme has no "${name}".`, 'Write { "id": "sage", "name": "Sage", "tokens": { ... } }.');
+      return written && readText(written, name, 60, report);
+    };
+    const id = read('id');
+    const name = read('name');
+    if (id && (!isId(id) || found.some((scheme) => scheme.id === id))) {
+      report(fields.get('id')?.node ?? item, `"${id}" cannot be used as id here.`, 'Use small letters, digits and hyphens, each id once.');
+      continue;
+    }
+    const wallpaper = readPicture(fields.get('wallpaper')?.node, report);
+    if (id && name)
+      found.push({
+        id,
+        name,
+        tokens: readTokens(fields.get('tokens')?.node, api, report),
+        dark: readTokens(fields.get('dark')?.node, api, report),
+        ...optional('wallpaper', wallpaper),
+      });
+  }
+  return found;
+}
+
+function readNames<Value>(
   entry: JsonNode | undefined,
   kind: 'sound' | 'icon',
   allowed: readonly string[],
   api: number,
   report: Report,
-  types: readonly string[],
+  read: (entry: JsonNode) => Value | undefined,
 ) {
-  const found: [string, string][] = [];
+  const found: [string, Value][] = [];
   for (const [written, { key, node }] of readObject(entry, `${kind}s`, report)) {
     const name = currentName(kind, written, api);
     if (!allowed.includes(name)) {
@@ -303,8 +368,8 @@ function readNames(
       report(key, `There is no ${kind} called "${written}".`, near ? `Did you mean "${near}"?` : `Use ${allowed.slice(0, 20).join(', ')}.`);
       continue;
     }
-    const path = readAsset(node, types, report);
-    if (path) found.push([name, path]);
+    const value = read(node);
+    if (value !== undefined) found.push([name, value]);
   }
   return found;
 }

@@ -1,7 +1,17 @@
 import { checkCss, type CheckedCss } from './css.js';
 import { checkManifest, folderFile, isId, placeOfStart, type FolderKind, type ThemeManifest, type WidgetManifest } from './manifest.js';
 import { assetPath, createReport, type Message } from './messages.js';
-import { assetTypes, data as knownData, limits, lists as knownLists, suggest, templateNames, type TemplateName, type ValueType } from './registry.js';
+import {
+  assetTypes,
+  belongsTo,
+  data as knownData,
+  limits,
+  lists as knownLists,
+  suggest,
+  templateNames,
+  type TemplateName,
+  type ValueType,
+} from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
 
 export type Files = ReadonlyMap<string, Uint8Array>;
@@ -107,8 +117,11 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   if (manifest) {
     manifest.screenshots.forEach(missing);
     if ('sounds' in manifest) {
-      for (const path of [...Object.values(manifest.sounds), ...Object.values(manifest.icons)]) missing(path);
-      for (const font of [manifest.tokens.font, manifest.dark.font]) if (typeof font === 'string' && assetPath(font)) missing(font);
+      for (const path of Object.values(manifest.sounds)) missing(path);
+      for (const path of new Set(Object.values(manifest.icons).flatMap(({ small, large }) => [small, large]))) missing(path);
+      for (const path of [manifest.wallpaper, ...manifest.schemes.map(({ wallpaper }) => wallpaper)]) if (path) missing(path);
+      for (const { font } of [manifest, ...manifest.schemes].flatMap(({ tokens, dark }) => [tokens, dark]))
+        if (typeof font === 'string' && assetPath(font)) missing(font);
     }
   }
 
@@ -117,8 +130,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   const asked = manifest && 'sizes' in manifest ? new Set<string>(manifest.data) : null;
   const offered = <Entry>(all: Readonly<Record<string, Entry>>, more?: Readonly<Record<string, Entry>>) =>
     asked ? { ...Object.fromEntries(Object.entries(all).filter(([name]) => asked.has(name))), ...more } : { ...all };
-  const data = offered<{ type: ValueType }>(knownData, options.data);
-  const lists = offered<{ fields: Record<string, ValueType> }>(knownLists, options.lists);
+  const within = <Entry extends object>(all: Readonly<Record<string, Entry>>, name: TemplateName) =>
+    Object.fromEntries(Object.entries(all).filter(([, entry]) => belongsTo(entry, name)));
   for (const name of kind === 'widget' ? (['widget'] as const) : templateNames) {
     const path = name === 'widget' ? 'template.html' : `templates/${name}.html`;
     const text = kind === 'theme' && name === 'widget' ? null : read(path);
@@ -130,8 +143,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       file: path,
       assets,
       ...(api && { api }),
-      data,
-      lists,
+      data: offered<{ type: ValueType }>(within(knownData, name), options.data),
+      lists: offered<{ fields: Record<string, ValueType> }>(within(knownLists, name), options.lists),
     });
     messages.push(...template.messages);
     templates[name] = template.nodes;
@@ -146,6 +159,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       file: `${kind}.css`,
       classes,
       assets,
+      ...(manifest && 'schemes' in manifest && { schemes: manifest.schemes.map(({ id }) => id) }),
       ...(api && { api }),
       ...(manifest && isId(manifest.id) && { id: manifest.id }),
       ...(kind === 'widget' && { scope: `[data-widget="${manifest && isId(manifest.id) ? manifest.id : 'invalid'}"]` }),

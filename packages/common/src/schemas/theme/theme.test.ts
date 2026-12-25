@@ -205,6 +205,53 @@ describe('templates', () => {
     ]);
   });
 
+  it('lets a theme be something else than a desktop', () => {
+    const console = `<div class="screen">
+      <slot name="windows"/><slot name="messages"/><slot name="questions"/>
+      <repeat items="results" limit="9"><part name="start.item">{title} {detail}</part></repeat>
+      <span>{server.name}$</span><part name="search.field"/>
+      <part name="button" action="orbis-look">exit</part>
+    </div>`;
+    expect(checkTemplate(console, 'shell').messages.filter(({ level }) => level === 'error')).toEqual([]);
+    expect(checkTemplate('<slot name="windows"/><part name="button" action="open-page" target="store">Store</part>', 'shell').messages).toMatchObject(
+      [{ level: 'warning' }],
+    );
+  });
+
+  it.each([
+    ['window', '<part name="window.title"><part name="window.label">{window.title}</part><part name="window.controls"/></part><slot name="page"/>'],
+    ['login', '<h2>{server.name}</h2><slot name="form"/>'],
+    ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.consequence}</p></if><slot name="answers"/>'],
+    ['startup', '<if data="session.reason" is="logon"><scene seconds="2">Hello</scene><scene>{user.name}</scene></if>'],
+    ['shutdown', '<p>{session.step}</p><if data="session.progress"><part name="progress" value="{session.progress}"/></if>'],
+    ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
+  ] as const)('accepts a %s template', (name, source) => {
+    expect(checkTemplate(source, name).messages).toEqual([]);
+  });
+
+  it.each([
+    ['window', '<slot name="page"/>', 'This window has no "window.title".'],
+    ['window', '<part name="window.title"/>', 'The slot "page" is missing.'],
+    ['login', '<p>{user.name}</p><slot name="form"/>', 'There is no value called "user.name" here.'],
+    ['login', '<p>{server.version}</p><slot name="form"/>', 'There is no value called "server.version" here.'],
+    ['login', '<part name="button" action="stop-app" target="x">x</part><slot name="form"/>', '"button" does not belong in login.html.'],
+    ['login', '<repeat items="apps">{title}</repeat><slot name="form"/>', '"apps" is not known here.'],
+    ['question', '<p>{question.title}</p>', 'The slot "answers" is missing.'],
+    ['question', '<if data="question.danger"><slot name="answers"/></if>', 'The slot "answers" always has to be there.'],
+    ['shutdown', '<scene seconds="8">a</scene><scene seconds="8">b</scene>', 'These scenes last longer than 12 seconds together.'],
+    ['shutdown', '<scene seconds="900">a</scene>', 'seconds is a number from 0.2 to 12.'],
+    ['shutdown', '<scene><scene>a</scene></scene>', 'A scene cannot stand inside another scene.'],
+    ['shutdown', '<if data="session.reason" is="updat">x</if>', '"session.reason" is never "updat".'],
+    ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],
+    ['start', '<repeat items="apps" limit="900">{title}</repeat>', 'limit is a whole number from 1 to 60.'],
+    ['start', '<part name="start.item">x</part>', '<part> needs action="...".'],
+    ['start', '<repeat items="apps"><part name="start.item" action="power">x</part></repeat>', 'Here "start.item" opens its entry of the list.'],
+  ] as const)('explains %s %s', (name, source, message) => {
+    const { messages } = checkTemplate(source, name);
+    expect(messages.map((entry) => entry.message)).toContain(message);
+    expect(messages.every(({ fix }) => fix)).toBe(true);
+  });
+
   it('never offers markup as text', () => {
     expect(checkTemplate('<p>&lt;b&gt; {server.name}</p>', 'page.home').nodes).toEqual([
       { type: 'element', tag: 'p', children: [{ type: 'text', text: ['<b> ', { value: 'server.name' }] }] },
@@ -246,6 +293,39 @@ describe('theme.json', () => {
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "sounds": { "navigation": "http://x/a.mp3" } }', 'This is not a file in assets.'],
   ])('explains %s', (source, message) => {
     expect(checkManifest(source, 'theme').messages.map((entry) => entry.message)).toContain(message);
+  });
+
+  it('reads colour schemes, wallpapers and icons in two sizes', () => {
+    const sage = { id: 'sage', name: 'Sage', tokens: { accent: '#75854a' }, wallpaper: 'assets/sage.webp' };
+    const source = {
+      ...JSON.parse(minimal),
+      wallpaper: 'assets/a.jpg',
+      schemes: [sage],
+      icons: { app: { small: 'assets/s.png', large: 'assets/l.png' } },
+    };
+    const read = (value: object) => checkManifest(JSON.stringify(value), 'theme');
+    expect(read(source)).toMatchObject({
+      messages: [],
+      manifest: { wallpaper: 'assets/a.jpg', schemes: [{ ...sage, dark: {} }], icons: { app: { small: 'assets/s.png', large: 'assets/l.png' } } },
+    });
+    expect(read({ ...source, schemes: [sage, sage] }).messages).toMatchObject([{ message: '"sage" cannot be used as id here.' }]);
+    expect(read({ ...source, schemes: ['sage'] }).messages).toMatchObject([{ message: '"schemes" is a group of names and values.' }]);
+    expect(read({ ...source, icons: { app: { small: 'assets/s.png' } } }).messages).toMatchObject([
+      { message: 'An icon in two sizes has "small" and "large".' },
+    ]);
+    expect(css(':root[scheme="sage"] { --bar: #000 }', { schemes: ['sage'] })).toMatchObject({
+      messages: [],
+      css: ':root[data-theme-scheme="sage"]{--t-bar:#000}',
+    });
+    expect(problems(':root[scheme="sge"] { --bar: #000 }', { schemes: ['sage'] })).toEqual(['1 theme.json has no scheme called "sge".']);
+  });
+
+  it('leaves the values of the screen to Orbis', () => {
+    expect(css('[part="window"] { border-width: var(--hairline); padding-top: var(--safe-top) }')).toMatchObject({
+      messages: [],
+      css: expect.stringContaining('border-width:var(--orbis-hairline);padding-top:var(--orbis-safe-top)'),
+    });
+    expect(problems(':root { --hairline: 9px }')).toEqual(['1 "--hairline" is set by Orbis.']);
   });
 
   it('accepts one choice per page', () => {

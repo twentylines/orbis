@@ -1,6 +1,7 @@
 import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
   actions,
+  belongsTo,
   contractVersion,
   currentName,
   data as knownData,
@@ -19,6 +20,7 @@ import {
   type PartName,
   type SlotName,
   type TemplateName,
+  valueInfo,
   type ValueType,
   type WidgetSize,
 } from './registry.js';
@@ -34,7 +36,9 @@ export type TemplateNode =
   | ({ type: 'part'; name: PartName; action?: ActionName; target?: Text; value?: string } & Common)
   | { type: 'module'; name: ModuleName | (string & {}); as?: (typeof moduleViews)[number]; size?: WidgetSize; classes?: string[] }
   | { type: 'slot'; name: SlotName; classes?: string[] }
-  | ({ type: 'repeat'; items: ListName | (string & {}) } & Common)
+  | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number } & Common)
+  /** Scenes beside each other play in order. The last one stays until Orbis is ready. */
+  | ({ type: 'scene'; seconds?: number } & Common)
   | ({ type: 'if'; data: string; test: 'exists' | 'is' | 'above' | 'below'; than?: string; not: boolean } & Common);
 
 export type TemplateOptions = {
@@ -55,6 +59,7 @@ type Open = {
   finish: (children: TemplateNode[]) => TemplateNode | null;
   control: boolean;
   repeat?: string;
+  seconds?: number;
   nodes: number;
 };
 
@@ -76,10 +81,12 @@ const allowedAttributes: Record<string, readonly string[]> = {
   part: ['name', 'class'],
   module: ['name', 'as', 'size', 'class'],
   slot: ['name', 'class'],
-  repeat: ['items', 'class'],
+  repeat: ['items', 'limit', 'class'],
+  scene: ['seconds', 'class'],
   if: ['data', 'is', 'above', 'below', 'not'],
 };
-const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'if'];
+const known = [...plainTags, 'part', 'module', 'slot', 'repeat', 'scene', 'if'];
+const openable = ['pages', 'apps', 'pinned', 'results'];
 const replacements: Record<string, string> = {
   script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
   style: 'Put the rules into the css file.',
@@ -178,8 +185,9 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
 function readTemplate(source: string, name: TemplateName, options: TemplateOptions, messages: Message[]): CheckedTemplate {
   const report = createReport(options.file ?? `templates/${name}.html`, messages);
   const api = options.api ?? contractVersion;
-  const values: Record<string, { type: ValueType }> = options.data ?? knownData;
-  const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> = options.lists ?? knownLists;
+  const values: Record<string, { type: ValueType }> =
+    options.data ?? Object.fromEntries(Object.entries(knownData).filter(([, entry]) => belongsTo(entry, name)));
+  const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> = options.lists ?? (belongsTo({}, name) ? knownLists : {});
   const assets = options.assets ? new Set(options.assets) : null;
   const classes = new Set<string>();
   const usedAssets = new Set<string>();
@@ -190,6 +198,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const stack: Open[] = [];
   const page = name.startsWith('page.') ? name.slice(5) : null;
   let count = 0;
+  let opensPages = false;
+  let seconds = 0;
   const result = (): CheckedTemplate => ({ messages, nodes: top, classes: [...classes], assets: [...usedAssets], modules: [...usedModules] });
 
   if (source.length > limits.textBytes) {
@@ -209,7 +219,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     report(
       place,
       `There is no value called "${value}" here.`,
-      list ? `{${value}} works inside <repeat items="${list}">.` : near ? `Did you mean {${near}}?` : 'See the list of values in the reference.',
+      list
+        ? `{${value}} works inside <repeat items="${list}">.`
+        : valueInfo(value)?.in
+          ? `It works in ${valueInfo(value)
+              ?.in?.map((entry) => `${entry}.html`)
+              .join(', ')}.`
+          : near
+            ? `Did you mean {${near}}?`
+            : 'See the list of values in the reference.',
     );
     return null;
   };
@@ -348,7 +366,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       usedParts.add(part);
       let action: ActionName | undefined;
       let target: Text | undefined;
-      if (partRules.attributes?.includes('action')) {
+      const entry = part !== 'button' && openable.includes(inside ?? '');
+      if (entry && (given.has('action') || given.has('target'))) {
+        report(given.get('action') ?? given.get('target') ?? tag, `Here "${part}" opens its entry of the list.`, 'Remove action and target.');
+        return null;
+      }
+      if (partRules.attributes?.includes('action') && !entry) {
         const written = given.get('action');
         if (written?.value) written.value = currentName('action', written.value, api);
         const chosen = choice('action', Object.keys(actions) as ActionName[]);
@@ -356,7 +379,9 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        if (kind && !to?.value && !(kind === 'app' && inside === 'apps')) {
+        const app = kind === 'app' && (inside === 'apps' || inside === 'pinned');
+        if (chosen === 'open-page') opensPages = true;
+        if (kind && !to?.value && !app) {
           report(
             written ?? tag,
             `"${chosen}" needs target="...".`,
@@ -499,7 +524,40 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const written = given.get('items');
       if (written?.value && !Object.hasOwn(lists, written.value)) written.value = currentName('list', written.value, api);
       const items = choice('items', Object.keys(lists));
-      return items ? { control: false, repeat: items, finish: (children) => ({ type: 'repeat', items, ...common, children }) } : null;
+      if (!items) return null;
+      const most = given.get('limit');
+      const limit = most ? Number(most.value) : undefined;
+      if (limit !== undefined && !(Number.isInteger(limit) && limit > 0 && limit <= limits.listEntries)) {
+        report(most ?? tag, `limit is a whole number from 1 to ${limits.listEntries}.`, 'Write for example limit="6".');
+        return null;
+      }
+      return { control: false, repeat: items, finish: (children) => ({ type: 'repeat', items, ...(limit && { limit }), ...common, children }) };
+    }
+
+    if (tag.name === 'scene') {
+      if (name !== 'startup' && name !== 'shutdown') {
+        report(tag, '<scene> belongs in startup.html and shutdown.html.', 'Remove it.');
+        return null;
+      }
+      if (stack.some(({ tag: around }) => around.name === 'scene')) {
+        report(tag, 'A scene cannot stand inside another scene.', 'Put them next to each other. They play in order.');
+        return null;
+      }
+      const written = given.get('seconds');
+      const time = written ? Number(written.value) : undefined;
+      if (time !== undefined && !(time >= 0.2 && time <= limits.sceneSeconds)) {
+        report(written ?? tag, `seconds is a number from 0.2 to ${limits.sceneSeconds}.`, 'Write for example seconds="2".');
+        return null;
+      }
+      const around = stack.at(-1);
+      const total = (around ? (around.seconds ?? 0) : seconds) + (time ?? 0);
+      if (total > limits.sceneSeconds) {
+        report(tag, `These scenes last longer than ${limits.sceneSeconds} seconds together.`, 'Shorten them. People are waiting.');
+        return null;
+      }
+      if (around) around.seconds = total;
+      else seconds = total;
+      return { control: false, finish: (children) => ({ type: 'scene', ...(time && { seconds: time }), ...common, children }) };
     }
 
     if (tag.name === 'if') {
@@ -515,6 +573,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       if (tests.length > 1) report(tag, '<if> compares one thing.', 'Use one of is, above and below. Put a second <if> inside for more.');
       if (test && test !== 'is' && !/^-?\d+(?:\.\d+)?$/.test(than?.value ?? '')) {
         report(than ?? tag, `${test} needs a number.`, `Write for example ${test}="20".`);
+        return null;
+      }
+      const possible = valueInfo(value ?? '')?.values;
+      if (test === 'is' && possible && !possible.includes(than?.value ?? '')) {
+        const near = suggest(than?.value ?? '', possible);
+        report(than ?? tag, `"${value}" is never "${than?.value ?? ''}".`, near ? `Did you mean "${near}"?` : `It can be ${possible.join(', ')}.`);
         return null;
       }
       const not = given.get('not');
@@ -539,7 +603,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       report(
         tag,
         `<${tag.name}> is not allowed.`,
-        own(replacements, tag.name) ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat or if.`),
+        own(replacements, tag.name) ?? (near ? `Did you mean <${near}>?` : `Use ${plainTags.join(', ')}, part, module, slot, repeat, scene or if.`),
       );
       return null;
     }
@@ -634,12 +698,18 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         `The slot "${slot}" is missing.`,
         `Add <slot name="${slot}"/> where ${slot === 'windows' ? 'pages and windows' : 'it'} should appear.`,
       );
+  if (name === 'window')
+    for (const [part, fix] of [
+      ['window.title', 'Add <part name="window.title">{window.title}</part>. It moves the window.'],
+      ['window.controls', 'Add <part name="window.controls"/>. Orbis puts the buttons there.'],
+    ] as const)
+      if (!usedParts.has(part)) report(end, `This window has no "${part}".`, fix);
   if (name === 'shell') {
-    if (!usedParts.has('taskbar.start') && !usedParts.has('start.item') && !usedParts.has('desktop.icon'))
+    if (!opensPages && !['taskbar.start', 'start.item', 'desktop.icon', 'search.field'].some((part) => usedParts.has(part)))
       report(
         end,
         'This shell has no way to open the pages of Orbis.',
-        'Add <part name="taskbar.start"/>, or list the pages with <repeat items="pages">.',
+        'Add <part name="taskbar.start"/>, <part name="search.field"/>, or list the pages with <repeat items="pages">.',
       );
     if (!usedParts.has('taskbar.task'))
       report(

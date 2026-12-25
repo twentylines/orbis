@@ -9,10 +9,12 @@ import {
   partInfo,
   parts,
   presentation,
+  shellValues,
   slots,
   sounds,
   templateNames,
   tokens,
+  valueInfo,
   widgetSizes,
   type ModuleName,
 } from './registry.js';
@@ -45,6 +47,14 @@ theme.css
 ## Tokens (theme.json "tokens", and "dark" for dark mode; in theme.css as var(--accent))
 ${table(Object.entries(tokens).map(([name, { type, about }]) => [name, `${type}. ${about}`]))}
 
+More for theme.css, set by Orbis: ${Object.entries(shellValues)
+    .map(([name, about]) => `var(--${name}) ${about}`)
+    .join(' ')}
+
+## Colour schemes (theme.json "schemes")
+[{ "id": "sage", "name": "Sage", "tokens": { "accent": "#75854a" }, "dark": {}, "wallpaper": "assets/sage.webp" }]
+Each changes only what it names. In theme.css: :root[scheme="sage"] { --own-name: value }. "wallpaper" also exists for the whole theme.
+
 ## Choices (theme.json "presentation", with "phone" and "tablet" for what differs there)
 ${table(Object.entries(presentation).map(([name, { about, values }]) => [name, `${values.join(' | ')}. ${about}`]))}
 categories also takes one value per page: { "settings": "windows", "home": "icons" }.
@@ -57,6 +67,8 @@ ${table(
     return [name, `${info?.about ?? ''}${states ? ` States: ${states}.` : ''}${info?.essential ? ' Cannot be hidden.' : ''}`];
   }),
 )}
+A theme does not have to look like a desktop. Place, order and form are free; the names say what something is and does.
+@media sizes are those of the window for everything inside a window, and those of the screen for the rest.
 Every part also has :hover, :active, :focus-visible, :first-child, :last-child, :nth-child() and :not([state]).
 A space means "inside": [part="dialog"] [part="button"]. [page="settings"] picks one page: [part="page"][page="settings"].
 ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses var(--own-name).']])}
@@ -69,9 +81,14 @@ Files: ${templateNames
     .map((name) => `templates/${name}.html`)
     .join(', ')}. A widget has template.html.
 Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file.
-{value} shows a value. <repeat items="windows">...</repeat> repeats for each entry of a list.
+{value} shows a value. <repeat items="windows">...</repeat> repeats for each entry of a list, <repeat items="pinned" limit="6"> for the first six.
+In a list of pages, apps, pinned or results, start.item and desktop.icon open their entry. Anywhere else they take action and target like a button.
 <if data="battery.percent" below="20">...</if> with is, above, below or not.
 <module name="settings.security" as="${moduleViews.join('|')}" size="${widgetSizes.join('|')}"/> puts a piece of a page. What a page template leaves out appears under More.
+startup.html and shutdown.html show scenes: <scene seconds="2">...</scene> <scene>...</scene>. They play in order, the last one stays until Orbis is
+ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when Orbis is ready they end within ${limits.sceneOvertime} seconds, a person can always skip them,
+and an update or power action never waits for them. <if data="session.reason" is="update"> chooses between them.
+question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
 <part name="..."> places a control that Orbis operates:
 ${table(
   Object.keys(parts).flatMap((name) => {
@@ -94,7 +111,13 @@ ${table(Object.entries(slots).map(([name, { about, required, in: where }]) => [n
 ${table(Object.entries(actions).map(([name, { about, target }]) => [name, `${about}${target ? ` target: ${target}.` : ''}`]))}
 
 ## Values
-${table(Object.entries(data).map(([name, { type, about }]) => [name, `${type}. ${about}`]))}
+${table(
+  Object.keys(data).map((name) => {
+    const info = valueInfo(name);
+    const where = info?.in && info.in.length < 6 ? ` Only in ${info.in.map((entry) => `${entry}.html`).join(', ')}.` : '';
+    return [name, `${info?.type}. ${info?.about}${info?.values ? ` One of ${info.values.join(', ')}.` : ''}${where}`];
+  }),
+)}
 
 ## Lists
 ${table(
@@ -112,7 +135,7 @@ ${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, 
 ## Sounds (theme.json "sounds", mp3, ogg or wav)
 ${table(Object.entries(sounds))}
 
-## Icons (theme.json "icons", png or webp)
+## Icons (theme.json "icons", png or webp, or { "small": "...", "large": "..." })
 ${iconNames.join(', ')}
 `;
 }

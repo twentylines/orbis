@@ -1,6 +1,18 @@
 import { balanced, is, tokenize, writeTokens, type Token } from './css-tokens.js';
 import { assetPath, createReport, own, untilTooMany, type Message, type Place, type Report } from './messages.js';
-import { contractVersion, currentName, limits, modules, pages, partInfo, parts, states, suggest, tokens as themeTokens } from './registry.js';
+import {
+  contractVersion,
+  currentName,
+  limits,
+  modules,
+  pages,
+  partInfo,
+  parts,
+  shellValues,
+  states,
+  suggest,
+  tokens as themeTokens,
+} from './registry.js';
 
 export type CssOptions = {
   file?: string;
@@ -13,6 +25,8 @@ export type CssOptions = {
   scope?: string;
   /** The folder's id. Names that are shared by the whole document, such as @keyframes, get it in front. */
   id?: string;
+  /** Colour schemes of theme.json, for :root[scheme="name"]. */
+  schemes?: Iterable<string>;
 };
 export type CheckedCss = { messages: Message[]; css: string; assets: string[]; parts: string[] };
 
@@ -125,6 +139,7 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     report,
     api,
     classes: new Set(options.classes),
+    schemes: new Set(options.schemes),
     assets: options.assets ? new Set(options.assets) : null,
     scope: options.scope,
     used,
@@ -180,6 +195,7 @@ type Context = {
   report: Report;
   api: number;
   classes: Set<string>;
+  schemes: Set<string>;
   assets: Set<string> | null;
   scope?: string;
   used: Set<string>;
@@ -530,8 +546,17 @@ function checkCompound(
   for (const { name, value } of attributes) {
     if (name.value === 'part') continue;
     if (root) {
+      if (name.value === 'scheme' && value) {
+        if (!context.schemes.has(value.value)) {
+          const near = suggest(value.value, context.schemes);
+          report(value, `theme.json has no scheme called "${value.value}".`, near ? `Did you mean "${near}"?` : 'Add it to "schemes" in theme.json.');
+          return null;
+        }
+        later.push(`[data-theme-scheme="${value.value}"]`);
+        continue;
+      }
       if (name.value !== 'dark' || value) {
-        report(name, `:root has no state "${name.value}".`, 'Only :root[dark] exists.');
+        report(name, `:root has no state "${name.value}".`, 'Use :root[dark] or :root[scheme="name"].');
         return null;
       }
       later.unshift('[data-desktop-mode="dark"]');
@@ -641,6 +666,7 @@ function checkDeclarations(list: Token[], context: Context, target: Target) {
 
 function customName(name: string, { api, prefix }: Context) {
   const short = currentName('token', name.slice(2), api);
+  if (Object.hasOwn(shellValues, name.slice(2))) return `--orbis-${name.slice(2)}`;
   return Object.hasOwn(themeTokens, short) ? `--theme-${short}` : `--${prefix}${name.slice(2)}`;
 }
 
@@ -650,6 +676,10 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
   const name = custom ? property.value : property.value.toLowerCase();
   if (target.rootOnly && !custom) {
     report(property, `:root only holds own variables, not "${name}".`, 'Write --name: value here, and the property on a part.');
+    return null;
+  }
+  if (custom && Object.hasOwn(shellValues, name.slice(2))) {
+    report(property, `"${name}" is set by Orbis.`, `Use it as var(${name}), and choose another name for your own.`);
     return null;
   }
   const refused = own(refusedProperties, name);
