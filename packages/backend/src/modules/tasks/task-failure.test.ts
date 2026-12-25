@@ -25,8 +25,58 @@ it.each([
   ['Authorization: Bearer abcdefghijkl', 'Authorization: Bearer [hidden]'],
   ['-----BEGIN PRIVATE KEY-----\nMIIE\n-----END PRIVATE KEY-----\nnext', '[hidden]\nnext'],
   ['password authentication failed for user "bob"', 'password authentication failed for user "bob"'],
+  ['PIN=4821', 'PIN=[hidden]'],
+  ['ADMIN_PIN: "4821", port 80', 'ADMIN_PIN: [hidden], port 80'],
+  ['Your pairing PIN is 4821', 'Your pairing PIN is [hidden]'],
+  ['PASSWORD=not-so-secret', 'PASSWORD=[hidden]'],
+  ['Password is now set to Winter24', 'Password is now set to [hidden]'],
+  ['the password is hunter2', 'the password is [hidden]'],
+  // qBittorrent
+  [
+    'The WebUI administrator password was not set. A temporary password is provided for this session: 3yvLvF3CS',
+    'The WebUI administrator password was not set. A temporary password is provided for this session: [hidden]',
+  ],
+  ['temporary password is provided: xyz', 'temporary password is provided: [hidden]'],
+  // File Browser
+  ["User 'admin' initialized with randomly generated password: _aB3xyz", "User 'admin' initialized with randomly generated password: [hidden]"],
+  ["Randomly generated password for user 'admin': 8f3Kd", "Randomly generated password for user 'admin': [hidden]"],
+  // Pi-hole
+  ['Assigning random password: k2Jd9s', 'Assigning random password: [hidden]'],
+  // Jenkins
+  [
+    'jenkins  | Please use the following password to proceed to installation:\njenkins  | \njenkins  | 2f064d3663814887964b682940572567\njenkins  | \n',
+    'jenkins  | Please use the following password to proceed to installation:\njenkins  | \njenkins  | [hidden]\njenkins  | \n',
+  ],
+  // Elasticsearch
+  [
+    'Password for the elastic user (reset with `bin/reset -u elastic`):\n  L*z+p3',
+    'Password for the elastic user (reset with `bin/reset -u elastic`):\n  [hidden]',
+  ],
 ])('hides what an app calls a secret by itself: %s', (text, shown) => {
   expect(hideSecrets(text)).toBe(shown);
+});
+
+it.each([
+  'password is incorrect',
+  'The password is required.',
+  'password: must be at least 8 characters',
+  'API key is missing, set one in the settings',
+  'invalid token: expired at 10:30',
+  'FATAL:  password authentication failed for user "postgres"',
+  'secret key was not found: check the config file',
+  'pinned version: 5',
+  'shipping: 4821',
+  'GPIO pins: 4',
+  'web  | password:\nweb  | Listening on port 80',
+])('leaves a sentence about a secret readable: %s', (text) => {
+  expect(hideSecrets(text)).toBe(text);
+});
+
+it('stays fast on a long line without a secret', () => {
+  const started = performance.now();
+  hideSecrets('password for '.repeat(20_000));
+  hideSecrets('x'.repeat(256 * 1024));
+  expect(performance.now() - started).toBeLessThan(2000);
 });
 
 it('keeps a reason short, plain and free of secrets', () => {
