@@ -131,11 +131,12 @@ export function AppWindowLayer({
           onRemoved={() => remove(item.request.urn, true)}
           onAddressChange={(url) => dispatch({ type: 'address', urn: item.request.urn, previous: item.request.launchUrl, url })}
           onTab={() => {
-            if (!permitsFrame(item.request)) {
+            const launchUrl = item.request.tabUrl ?? item.request.launchUrl;
+            if (!permitsFrame({ ...item.request, launchUrl })) {
               reportPrivateAccess(item.request.urn);
               return;
             }
-            window.open(item.request.launchUrl, '_blank', 'noopener,noreferrer');
+            window.open(launchUrl, '_blank', 'noopener,noreferrer');
             remove(item.request.urn);
           }}
           onSave={(bounds) => saveBounds(item.request.urn, bounds)}

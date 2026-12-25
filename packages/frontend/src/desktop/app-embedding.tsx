@@ -1,3 +1,5 @@
+import { checkAppEntrance, checkBrowserConnection } from './app-frame-check';
+import { usePlatformAccess } from './platform-access-context';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { queryOptions, useQueries, useQuery } from '@tanstack/react-query';
@@ -32,23 +34,26 @@ export function AppEmbeddingProvider({ children }: PropsWithChildren) {
 
 export const useBlockedAppEmbeds = () => useContext(EmbeddingContext).blocked;
 
-function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: () => boolean) {
+function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: () => boolean, privateAddress = false) {
   const origin = window.location.origin;
   return queryOptions({
-    queryKey: ['app-embedding', urn, url, origin],
+    queryKey: ['app-embedding', urn, url, origin, privateAddress],
     enabled,
     staleTime: 30_000,
+    networkMode: 'always',
     gcTime: 5 * 60_000,
     retry: false,
     refetchOnWindowFocus: false,
     queryFn: async ({ signal }): Promise<AppEmbeddingCheck> => {
-      if (!url || urn.includes('/')) return { status: 'unknown', reason: 'unverified-destination' };
+      const deadline = AbortSignal.any([signal, AbortSignal.timeout(8000)]);
+      if (!url) return { status: 'blocked', reason: 'invalid-address' };
+      if (privateAddress || urn.includes('/')) return checkBrowserConnection(url, deadline);
       const params = new URLSearchParams({ destination: url, parentOrigin: origin });
       if (refresh?.()) params.set('refresh', 'true');
       try {
-        const response = await dashboardFetch(`/api/apps/${encodeURIComponent(urn)}/embedding-compatibility?${params}`, {
-          signal: AbortSignal.any([signal, AbortSignal.timeout(8000)]),
-        });
+        const docker = /^docker:([a-f0-9]{64}):\d+$/.exec(urn);
+        const route = docker ? `docker-apps/${docker[1]}` : `apps/${encodeURIComponent(urn)}`;
+        const response = await dashboardFetch(`/api/${route}/embedding-compatibility?${params}`, { signal: deadline });
         if (!response.ok) return { status: 'unknown', reason: 'check-unavailable' };
         const value: unknown = await response.json();
         if (value && typeof value === 'object' && 'status' in value && 'reason' in value && 'targetUrl' in value) {
@@ -57,8 +62,15 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
             targetUrl === new URL(url).href &&
             ['blocked', 'not-blocked-by-headers', 'unknown'].includes(String(status)) &&
             typeof reason === 'string'
-          )
+          ) {
+            if (reason === 'check-window') return checkAppEntrance(url, 'probePath' in value ? value.probePath : null, deadline);
+            if (reason === 'unverified-destination') return { status: 'blocked', reason: 'external-address' };
+            if (status === 'not-blocked-by-headers' || reason === 'head-unsupported') {
+              const browser = await checkBrowserConnection(url, deadline);
+              if (browser.reason === 'window-unavailable') return browser;
+            }
             return { status: status as AppEmbeddingCheck['status'], reason };
+          }
         }
       } catch {
         if (signal.aborted) throw new Error('Window compatibility check canceled.');
@@ -76,12 +88,19 @@ export function useAppEmbedding(request: AppLaunchRequest, enabled: boolean) {
   const { report } = useContext(EmbeddingContext);
   const url = request.launchUrl ?? '';
   const refreshNext = useRef(false);
+  const access = usePlatformAccess();
   const check = useQuery(
-    embeddingOptions(request.urn, url, enabled, () => {
-      const refresh = refreshNext.current;
-      refreshNext.current = false;
-      return refresh;
-    }),
+    embeddingOptions(
+      request.urn,
+      url,
+      enabled,
+      () => {
+        const refresh = refreshNext.current;
+        refreshNext.current = false;
+        return refresh;
+      },
+      access.restricted,
+    ),
   );
   useEffect(() => {
     report(request.urn, url);

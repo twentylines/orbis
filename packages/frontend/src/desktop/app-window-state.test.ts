@@ -36,6 +36,7 @@ test('switching to another managed address changes only the selected window docu
   expect(next.windows.find(({ request }) => request.urn === first.urn)?.request).toMatchObject({
     launchUrl: 'https://alternate.local/',
     preferredUrl: 'https://alternate.local/',
+    tabUrl: first.launchUrl,
   });
   expect(next.windows.find(({ request }) => request.urn === second.urn)).toBe(paired.windows.find(({ request }) => request.urn === second.urn));
   expect(reduce(next, { type: 'address', urn: first.urn, previous: first.launchUrl, url: 'https://stale.local/' })).toBe(next);
