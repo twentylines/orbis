@@ -88,12 +88,14 @@ type AppLogoProps = {
   url?: string;
   size?: number;
   className?: string;
+  /** Class names out of a template of a widget or theme. */
+  own?: string;
   alt?: string;
   placeholder?: boolean;
   loading?: 'eager' | 'lazy';
   startupOptional?: boolean;
 };
-export const AppLogo = memo(function AppLogo({ urn, url, size = 80, className = '', alt = '', loading, startupOptional = false }: AppLogoProps) {
+export const AppLogo = memo(function AppLogo({ urn, url, size = 80, className = '', own, alt = '', loading, startupOptional = false }: AppLogoProps) {
   const logoUrl = url || appLogoSource(urn);
   const [failed, setFailed] = useState<string | null>(() => (failedRecently(logoUrl) ? logoUrl : null));
 
@@ -102,6 +104,7 @@ export const AppLogo = memo(function AppLogo({ urn, url, size = 80, className = 
   return (
     <img
       className={clsx('app-logo', 'drop-shadow', className)}
+      data-own={own || undefined}
       src={source}
       width={size}
       height={size}

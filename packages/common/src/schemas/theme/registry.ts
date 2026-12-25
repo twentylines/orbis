@@ -45,6 +45,7 @@ export const templateNames = [
 
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
+const themeOnly = signedIn.filter((name) => name !== 'widget');
 
 export const pieces = {
   icon: 'Its picture.',
@@ -379,10 +380,10 @@ type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; val
 /** Values for {braces}, if and progress. A theme gets the ones marked for its template, a widget asks for them in widget.json. */
 export const data = {
   'server.name': { type: 'text', in: templateNames, about: 'The name of this server.' },
-  'server.address': { type: 'text', about: 'The address this server is opened with.' },
-  'server.version': { type: 'text', about: 'The version of Orbis.' },
+  'server.address': { type: 'text', in: themeOnly, about: 'The address this server is opened with.' },
+  'server.version': { type: 'text', in: themeOnly, about: 'The version of Orbis.' },
   'user.name': { type: 'text', in: templateNames.filter((name) => name !== 'login'), about: 'The signed-in account.' },
-  'user.picture': { type: 'image', in: templateNames.filter((name) => name !== 'login'), about: 'The picture of the account.' },
+  'user.picture': { type: 'image', in: templateNames.filter((name) => name !== 'login' && name !== 'widget'), about: 'The picture of the account.' },
   'clock.time': { type: 'time', in: templateNames, about: 'The time, in the format of the viewer.' },
   'clock.date': { type: 'date', in: templateNames, about: 'The date, in the format of the viewer.' },
   'window.title': { type: 'text', in: frame, about: 'The name of the page or app in the window.' },
@@ -410,6 +411,7 @@ export const data = {
   'memory.total': { type: 'bytes', about: 'Memory installed.' },
   'storage.percent': { type: 'percent', about: 'Use of the main disk.' },
   'storage.used': { type: 'bytes', about: 'Space used on the main disk.' },
+  'storage.free': { type: 'bytes', about: 'Space left on the main disk.' },
   'storage.total': { type: 'bytes', about: 'Size of the main disk.' },
   'network.download': { type: 'rate', about: 'Incoming traffic now.' },
   'network.upload': { type: 'rate', about: 'Outgoing traffic now.' },
@@ -418,8 +420,19 @@ export const data = {
   'uptime.seconds': { type: 'duration', about: 'Time since the server started.' },
   'apps.running': { type: 'number', about: 'Apps running now.' },
   'apps.installed': { type: 'number', about: 'Installed apps.' },
+  'apps.attention': { type: 'number', about: 'Apps that are stopped, not healthy or have an update.' },
   'updates.available': { type: 'number', about: 'Apps and Orbis with an update.' },
+  'updates.orbis': { type: 'flag', about: 'Orbis itself has an update.' },
+  'updates.system': { type: 'number', about: 'System packages with an update. Absent when it is not known.' },
   'tasks.running': { type: 'number', about: 'Operations in progress.' },
+  'tasks.failed': { type: 'number', about: 'Operations of the last day that failed.' },
+  'ai.today': {
+    type: 'number',
+    about: 'Tokens Claude Code and Codex used on this server today. What they read again from their cache is not counted.',
+  },
+  'ai.week': { type: 'number', about: 'Tokens they used in the last 7 days, counted the same way.' },
+  'ai.left': { type: 'percent', about: 'What is left of the limit that runs out first. Absent when no limit is known.' },
+  'ai.resets': { type: 'duration', about: 'Time until that limit starts again.' },
 } as const satisfies Record<string, Value>;
 export type DataName = keyof typeof data;
 /** Without `in` a value belongs to everything that shows after signing in. */
@@ -436,8 +449,33 @@ export const lists = {
   apps: { about: 'Installed apps that can be opened.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
   results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
   pinned: { about: 'Apps the account has pinned.', limit: 60, fields: { title: 'text', icon: 'image', status: 'text', detail: 'text' } },
+  attention: { about: 'Apps that need attention, and why.', limit: 20, fields: { title: 'text', icon: 'image', reason: 'text' } },
+  updates: { about: 'What can be updated.', limit: 30, fields: { title: 'text', icon: 'image', version: 'text' } },
+  tasks: { about: 'The latest operations, newest first.', limit: 20, fields: { title: 'text', status: 'text', level: 'level', time: 'time' } },
+  disks: {
+    about: 'Disks of the server, the main one first.',
+    limit: 16,
+    fields: { title: 'text', percent: 'percent', used: 'bytes', free: 'bytes', total: 'bytes' },
+  },
+  'ai-tools': {
+    about: 'Claude Code and Codex. A limit that is not known is absent.',
+    limit: 8,
+    fields: {
+      title: 'text',
+      today: 'number',
+      week: 'number',
+      sessionLeft: 'percent',
+      sessionResets: 'duration',
+      weekLeft: 'percent',
+      weekResets: 'duration',
+      note: 'text',
+    },
+  },
 } as const satisfies Record<string, { about: string; limit: number; fields: Record<string, ValueType> }>;
 export type ListName = keyof typeof lists;
+
+/** Lists only a theme can show. A widget can stand where there are no windows and no search. */
+export const shellLists: readonly ListName[] = ['windows', 'pages', 'results', 'pinned'];
 
 /** Everything a click may do. Orbis asks for confirmation wherever a person would be asked too. */
 export const actions = {

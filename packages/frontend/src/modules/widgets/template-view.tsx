@@ -1,0 +1,96 @@
+import type { ViewAction, ViewNode } from '@runtipi/common/schemas/template-view';
+import { createElement, Fragment, type ReactNode } from 'react';
+import { AppLogo } from '@/components/app-logo/app-logo';
+import { Button } from '@/components/ui/Button';
+
+type Part = Extract<ViewNode, { type: 'part' }>;
+export type Scene = Extract<ViewNode, { type: 'scene' }>;
+/** What stands behind a template. A widget knows its assets and actions, a theme adds the modules, slots and parts of its pages. */
+export type TemplateHost = {
+  /** The address of a file in the folder. */
+  asset: (path: string) => string | undefined;
+  /** Answers what a click does, or nothing when the action cannot be done here. Its button is then left out. */
+  press: (action: ViewAction) => (() => void) | undefined;
+  module?: (node: Extract<ViewNode, { type: 'module' }>) => ReactNode;
+  slot?: (node: Extract<ViewNode, { type: 'slot' }>) => ReactNode;
+  /** Scenes beside each other play one after the other. */
+  scenes?: (scenes: Scene[]) => ReactNode;
+  /** Draws parts that need more than their place, for example a window button of the taskbar. */
+  part?: (node: Part, children: ReactNode) => ReactNode | undefined;
+};
+
+/** The checker turns the class names of a template into this attribute, so they never meet the classes of Orbis. */
+export const own = (classes: readonly string[] = []): Record<`data-${string}`, string> => (classes.length ? { 'data-own': classes.join(' ') } : {});
+
+function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
+  const drawn = host.part?.(node, children);
+  if (drawn !== undefined) return drawn;
+  if (node.press) {
+    const press = host.press(node.press);
+    return press ? (
+      <Button type="button" part={node.name} {...own(node.classes)} onClick={press}>
+        {children}
+      </Button>
+    ) : null;
+  }
+  if (node.name === 'progress') {
+    const percent = node.percent ?? null;
+    return (
+      <div
+        part="progress"
+        className="template-progress"
+        {...own(node.classes)}
+        role="progressbar"
+        aria-label={percent === null ? 'Not known' : `${Math.round(percent)}%`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={percent === null ? undefined : Math.round(percent)}
+      >
+        <span part="progress.bar" style={{ inlineSize: `${percent ?? 0}%` }} />
+      </div>
+    );
+  }
+  return (
+    <div part={node.name} {...own(node.classes)}>
+      {children}
+    </div>
+  );
+}
+
+function draw(node: ViewNode, host: TemplateHost): ReactNode {
+  switch (node.type) {
+    case 'text':
+      return node.text;
+    case 'module':
+      return host.module?.(node);
+    case 'slot':
+      return host.slot?.(node);
+    case 'scene':
+      return (
+        <div {...own(node.classes)}>
+          <TemplateView nodes={node.children} host={host} />
+        </div>
+      );
+    case 'part':
+      return drawPart(node, <TemplateView nodes={node.children} host={host} />, host);
+    default: {
+      if (!node.image) return createElement(node.tag, own(node.classes), <TemplateView nodes={node.children} host={host} />);
+      const { src, alt } = node.image;
+      if (!src.startsWith('assets/')) return <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;
+      const address = host.asset(src);
+      return address ? <img src={address} alt={alt} {...own(node.classes)} draggable={false} /> : null;
+    }
+  }
+}
+
+/** Draws a template that was checked and filled in before. It adds no markup of its own and never sees the author's text as HTML. */
+export function TemplateView({ nodes, host }: { nodes: readonly ViewNode[]; host: TemplateHost }) {
+  const scenes = host.scenes ? nodes.filter((node) => node.type === 'scene') : [];
+  return nodes.map((node, index) => {
+    if (scenes.length && node.type === 'scene') return node === scenes[0] ? <Fragment key="scenes">{host.scenes?.(scenes)}</Fragment> : null;
+    return (
+      // biome-ignore lint/suspicious/noArrayIndexKey: A template keeps its shape, and its entries have no identity.
+      <Fragment key={index}>{draw(node, host)}</Fragment>
+    );
+  });
+}

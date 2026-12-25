@@ -11,6 +11,7 @@ import {
   pages,
   partInfo,
   parts,
+  shellLists,
   slots,
   suggest,
   widgetSizes,
@@ -214,6 +215,10 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const checkValue = (value: string, place: Place): string | null => {
     const current = Object.hasOwn(values, value) ? value : currentName('data', value, api);
     if (Object.hasOwn(fields(), current) || Object.hasOwn(values, current)) return current;
+    if (name === 'widget' && Object.hasOwn(knownData, value)) {
+      report(place, `This widget does not ask for "${value}".`, `Add "${value}" to "data" in widget.json.`);
+      return null;
+    }
     const near = suggest(value, [...Object.keys(fields()), ...Object.keys(values)]);
     const list = Object.entries(lists).find(([, entry]) => Object.hasOwn(entry.fields, value))?.[0];
     report(
@@ -523,6 +528,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       }
       const written = given.get('items');
       if (written?.value && !Object.hasOwn(lists, written.value)) written.value = currentName('list', written.value, api);
+      if (name === 'widget' && written?.value && !Object.hasOwn(lists, written.value) && Object.hasOwn(knownLists, written.value)) {
+        const shell = (shellLists as readonly string[]).includes(written.value);
+        report(
+          written,
+          `This widget does not ask for the list "${written.value}".`,
+          shell ? 'It belongs to the shell of a theme. Remove it.' : `Add "${written.value}" to "data" in widget.json.`,
+        );
+        return null;
+      }
       const items = choice('items', Object.keys(lists));
       if (!items) return null;
       const most = given.get('limit');

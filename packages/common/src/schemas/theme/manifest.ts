@@ -10,6 +10,7 @@ import {
   modules,
   pages,
   presentation as choices,
+  shellLists,
   sounds as knownSounds,
   suggest,
   tokens as knownTokens,
@@ -23,6 +24,7 @@ import {
   type TokenName,
   type WidgetSize,
 } from './registry.js';
+import { readWidgetSource, type WidgetSource } from './widget-source.js';
 
 export type FolderKind = 'theme' | 'widget';
 export type Tokens = Partial<Record<TokenName, string | number | boolean>>;
@@ -58,13 +60,14 @@ export type ThemeManifest = Description & {
 };
 export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
-export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[] };
+export type WidgetManifest = Description & { sizes: WidgetSize[]; data: (DataName | ListName)[]; source?: WidgetSource };
 
 const describing = ['$schema', 'api', 'id', 'name', 'version', 'author', 'licence', 'description', 'website', 'screenshots', 'changes'];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
   widget: [...describing, 'sizes', 'data', 'source'],
 };
+const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
 export const placeOfStart: Place = { line: 1, column: 1 };
 
 export const isId = (id: string) => id.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
@@ -172,17 +175,13 @@ function readManifest(
     checkContrast(manifest.tokens, node('tokens') ?? root, 'light', report);
     checkContrast({ ...manifest.tokens, ...manifest.dark }, node('dark') ?? node('tokens') ?? root, 'dark', report);
   } else {
+    const source = node('source');
     if (!node('sizes')) report(root, '"sizes" is missing.', 'Add "sizes": ["small"].');
     manifest = {
       ...description,
       sizes: readChoices(node('sizes'), 'sizes', widgetSizes, (name) => name, report),
-      data: readChoices(
-        node('data'),
-        'data',
-        [...widgetData, ...Object.keys(knownLists)] as (DataName | ListName)[],
-        (name) => currentName('data', name, api),
-        report,
-      ),
+      data: readChoices(node('data'), 'data', askable, (name) => currentName('list', currentName('data', name, api), api), report),
+      ...optional('source', source && readWidgetSource(source, report)),
     };
     if (node('sizes') && !manifest.sizes.length) report(node('sizes') ?? root, 'A widget needs at least one size.', `Use ${widgetSizes.join(', ')}.`);
   }
@@ -257,7 +256,7 @@ function readChoices<Name extends string>(
       report(
         item,
         `"${item.type === 'string' ? item.value : 'This'}" is not known in "${name}".`,
-        near ? `Did you mean "${near}"?` : `Use ${allowed.slice(0, 20).join(', ')}.`,
+        near ? `Did you mean "${near}"?` : `Use ${allowed.join(', ')}.`,
       );
     }
   }
@@ -365,7 +364,7 @@ function readNames<Value>(
     const name = currentName(kind, written, api);
     if (!allowed.includes(name)) {
       const near = suggest(name, allowed);
-      report(key, `There is no ${kind} called "${written}".`, near ? `Did you mean "${near}"?` : `Use ${allowed.slice(0, 20).join(', ')}.`);
+      report(key, `There is no ${kind} called "${written}".`, near ? `Did you mean "${near}"?` : `Use ${allowed.join(', ')}.`);
       continue;
     }
     const value = read(node);

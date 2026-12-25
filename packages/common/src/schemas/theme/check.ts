@@ -13,6 +13,7 @@ import {
   type ValueType,
 } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
+import { ownPrefix } from './widget-source.js';
 
 export type Files = ReadonlyMap<string, Uint8Array>;
 export type CheckedFolder = {
@@ -127,9 +128,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
 
   const classes = new Set<string>();
   const templates: Partial<Record<TemplateName, TemplateNode[]>> = {};
-  const asked = manifest && 'sizes' in manifest ? new Set<string>(manifest.data) : null;
-  const offered = <Entry>(all: Readonly<Record<string, Entry>>, more?: Readonly<Record<string, Entry>>) =>
-    asked ? { ...Object.fromEntries(Object.entries(all).filter(([name]) => asked.has(name))), ...more } : { ...all };
+  const names = manifest && 'sizes' in manifest ? widgetNames(manifest) : null;
   const within = <Entry extends object>(all: Readonly<Record<string, Entry>>, name: TemplateName) =>
     Object.fromEntries(Object.entries(all).filter(([, entry]) => belongsTo(entry, name)));
   for (const name of kind === 'widget' ? (['widget'] as const) : templateNames) {
@@ -143,8 +142,8 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       file: path,
       assets,
       ...(api && { api }),
-      data: offered<{ type: ValueType }>(within(knownData, name), options.data),
-      lists: offered<{ fields: Record<string, ValueType> }>(within(knownLists, name), options.lists),
+      data: { ...(names?.data ?? within<{ type: ValueType }>(knownData, name)), ...options.data },
+      lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
     messages.push(...template.messages);
     templates[name] = template.nodes;
@@ -169,6 +168,26 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   }
   for (const path of assets) if (!used.has(path)) note(path, 'Nothing uses this file.', 'Remove it to keep the folder small.', 'warning');
   return result({ manifest, css: css?.css ?? '', templates, assets: [...used].sort() });
+}
+
+/** What the template of a widget may name: what it asks Orbis for in "data", and what it reads from its own source. */
+export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data' | 'source'>): Required<FolderOptions> {
+  const names = new Set<string>(wanted);
+  const own = <Value>(entries: Record<string, Value> = {}) => Object.entries(entries).map(([name, value]) => [ownPrefix + name, value] as const);
+  return {
+    data: Object.fromEntries([
+      ['widget.size', { type: 'text' as const }],
+      ...Object.entries(knownData).filter(([name]) => names.has(name)),
+      ...own(source?.values),
+    ]),
+    lists: Object.fromEntries([
+      ...Object.entries(knownLists).filter(([name]) => names.has(name)),
+      ...own(source?.lists).map(
+        ([name, { limit, fields }]) =>
+          [name, { limit, fields: Object.fromEntries(Object.entries(fields).map(([field, { type }]) => [field, type])) }] as const,
+      ),
+    ]),
+  };
 }
 
 const ascii = (bytes: Uint8Array, from: number, length: number) => String.fromCharCode(...bytes.subarray(from, from + length));

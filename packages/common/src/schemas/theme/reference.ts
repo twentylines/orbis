@@ -10,6 +10,7 @@ import {
   parts,
   presentation,
   shellValues,
+  shellLists,
   slots,
   sounds,
   templateNames,
@@ -19,6 +20,7 @@ import {
   type ModuleName,
 } from './registry.js';
 import { moduleViews, plainTags } from './template.js';
+import { sourceLimits, sourceTypes } from './widget-source.js';
 
 const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter(Boolean).join(': ')}`).join('\n');
 
@@ -128,6 +130,29 @@ ${table(
       .join(' ')}.`,
   ]),
 )}
+
+## A widget
+widget.json
+{
+  "api": ${contractVersion},
+  "id": "disk-space",
+  "name": "Disk space",
+  "version": "1.0.0",
+  "sizes": ["bar", "small"],
+  "data": ["storage.percent", "storage.free"]
+}
+"data" names every value and list above that template.html uses, except the lists ${shellLists.join(', ')}. "sizes" are the places it fits: bar is one line in a bar,
+small, medium and large are cards. In one template <if data="widget.size" is="bar"> tells them apart. "source" reads one address besides:
+{
+  "address": "https://api.example.com/v1/rate",
+  "every": 3600,
+  "secret": { "label": "API key", "header": "Authorization", "before": "Bearer " },
+  "values": { "price": { "type": "number", "from": "data.price" } },
+  "lists": { "items": { "from": "data.items", "limit": 10, "fields": { "title": { "type": "text", "from": "name" } } } }
+}
+The template uses {own.price} and <repeat items="own.items">{title}</repeat>. For an app on this server write "app": "jellyfin" and "path": "/api/status"
+instead of "address". The answer has to be JSON of at most ${sourceLimits.bytes / 1024} KB. "every" is ${sourceLimits.fastest} to ${sourceLimits.slowest} seconds, and nothing is asked while nobody looks.
+Types: ${sourceTypes.join(', ')}. Only what is named reaches the template. The person has to approve the address, and enters the secret in Orbis.
 
 ## Modules
 ${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}
