@@ -7,6 +7,7 @@ import { backupMaintenanceActive, setResetRecoveryRequired } from '@/common/back
 import { backupDiskActive } from '@/common/backup-disk';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { ThemeStoreService } from '../themes/theme-store.service';
 import { SettingsBackupSourceService, type SettingsBackupSourceProgress } from './settings-backup-source.service';
 import { openSettingsBackupReview } from './settings-backup-review';
 import { readSettingsAssetPart } from './settings-backup-assets';
@@ -48,7 +49,7 @@ beforeEach(async () => {
   const config = { get: configuration } as never;
   desktop = new DesktopPreferencesService(config);
   wallpaper = new DesktopWallpaperService(config, desktop);
-  source = new SettingsBackupSourceService(config, desktop, wallpaper);
+  source = new SettingsBackupSourceService(config, desktop, wallpaper, new ThemeStoreService(config, {} as never));
 });
 afterEach(async () => {
   expect(backupDiskActive()).toBe(false);

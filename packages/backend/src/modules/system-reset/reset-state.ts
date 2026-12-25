@@ -60,6 +60,7 @@ export class ResetState {
         path.join(state, 'wallpapers', `${id}.image`),
         path.join(state, 'wallpapers', `${id}.image.saved`),
       ]),
+      path.join(state, 'themes'),
       path.join(this.dataDir, '.orbis-onboarding-origin.json'),
       ...(accounts === 'remove' ? [path.join(state, 'password-change-request'), path.join(state, 'agent-keys.json')] : []),
     ];

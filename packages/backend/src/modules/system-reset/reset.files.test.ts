@@ -144,6 +144,9 @@ it('keeps account security, installed app data, app configs and host trust while
     'theme-packs/7/registry.json',
     'theme-packs/7/alpine/1.0.0/image',
     'theme-packs/7/.framework/registry.json',
+    'themes/installed.json',
+    'themes/sign-in.json',
+    'themes/accounts/7.json',
   ];
   for (const name of erased) await file(`state/${name}`, 'old preference');
   await file(

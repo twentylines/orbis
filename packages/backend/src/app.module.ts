@@ -48,6 +48,7 @@ import { HostTransferModule } from './modules/host-transfer/host-transfer.module
 import { BackupMaintenanceInterceptor, backupMaintenanceMiddleware } from './common/backup-maintenance';
 import { ResetModule } from './modules/system-reset/reset.module';
 import { ThemeFrameworkCatalogueModule } from './modules/theme-framework-catalogue/theme-framework-catalogue.module';
+import { ThemesModule } from './modules/themes/themes.module';
 import { SettingsBackupsModule } from './modules/system-backups/settings-backups.module';
 import { AgentAccessModule } from './modules/agent-access/agent-access.module';
 
@@ -92,6 +93,7 @@ const imports: NonNullable<ModuleMetadata['imports']> = [
   SystemBackupsModule,
   HostTransferModule,
   ThemeFrameworkCatalogueModule,
+  ThemesModule,
   NearbyDiscoveryModule,
   ResetModule,
   SettingsBackupsModule,

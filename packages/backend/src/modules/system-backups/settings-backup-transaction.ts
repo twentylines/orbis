@@ -47,6 +47,10 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === `wallpapers/${ownerId}.image` ||
     relative === `wallpapers/${ownerId}.image.saved` ||
     relative === `theme-packs/${ownerId}/registry.json` ||
+    relative === 'themes/installed.json' ||
+    relative === 'themes/sign-in.json' ||
+    relative === `themes/accounts/${ownerId}.json` ||
+    /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
     new RegExp(`^theme-packs/${ownerId}/[a-z][a-z0-9-]{2,47}/(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})/[a-f0-9]{64}$`).test(
       relative,
     )
