@@ -201,7 +201,12 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
     const prepared = this.prepare(server, command, name);
     const { requestId } = prepared.event;
     try {
-      if ((await this.open()).some((task) => task.appUrn === appUrn)) throw this.busy(name, server);
+      if (
+        (await this.open()).some(
+          (task) => task.appUrn === appUrn && !(task.status === 'interrupted' && ['stop', 'uninstall'].includes(command.action)),
+        )
+      )
+        throw this.busy(name, server);
       if (!(await this.save(prepared))) return { accepted: false as const, message: UNSAVED };
       const error = await this.send(prepared);
       const task = (await this.tasks.read()).tasks.find(({ id }) => id === requestId);
@@ -251,14 +256,16 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
       });
     const { status, phase, settled } = report;
     const reason =
-      report.reason ??
-      (!settled || status === 'succeeded'
-        ? undefined
-        : status === 'cancelled'
-          ? `This was cancelled on ${name}.`
-          : status === 'interrupted'
-            ? `This was interrupted on ${name}, so the result is not certain. Check the app before trying again.`
-            : `This failed on ${name}, which gave no reason. Its Task centre has the details.`);
+      !settled && status === 'interrupted'
+        ? `Open the app on ${name} to choose how to go on. ${report.reason ?? ''}`.trim()
+        : (report.reason ??
+          (!settled || status === 'succeeded'
+            ? undefined
+            : status === 'cancelled'
+              ? `This was cancelled on ${name}.`
+              : status === 'interrupted'
+                ? `This was interrupted on ${name}, so the result is not certain. Check the app before trying again.`
+                : `This failed on ${name}, which gave no reason. Its Task centre has the details.`));
     const current = (await this.tasks.read()).tasks.find(({ id }) => id === event.requestId);
     if (!settled && current?.status === status && current.phase === phase && current.error === reason) return;
     return this.tasks.follow(event, { status, phase, settled, reason });

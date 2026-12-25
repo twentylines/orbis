@@ -105,7 +105,7 @@ export function clusterAppReport(value: unknown): ClusterAppReport {
   if (!known) return { id, known, ...(report.unsure ? { unsure: true as const } : {}) };
   const status = settled
     ? (['succeeded', 'failed', 'cancelled'] as const).find((state) => state === named)
-    : (['queued', 'running', 'cancelling'] as const).find((state) => state === named);
+    : (['queued', 'running', 'cancelling', 'interrupted'] as const).find((state) => state === named);
   const phase = taskPhaseSchema(report.phase);
   return {
     id,
