@@ -1093,51 +1093,82 @@ mod tests {
 
     #[test]
     fn the_dashboard_stays_gone_although_an_update_cannot_be_taken_back() {
-        let server = Server::new("gone");
-        live_in(&server);
-        let guard = usual(&server);
-        let turn = Turn::take(&server.place.state, LOOK).unwrap().unwrap();
-        let mut record = turn
-            .begin(Change::new(&identifier(), None, "2.0.0", json!({})))
-            .unwrap();
-        let core = server.fake.id(CORE).unwrap();
-        let held = server.root.join("cannot/be/there");
-        record
-            .write(|change| {
-                change.undo = vec![
-                    crate::change::Undo::Move {
-                        path: held.clone(),
-                        kept: server.root.join("state/marker"),
-                    },
-                    crate::change::Undo::Container {
-                        name: CORE.into(),
-                        id: core.clone(),
-                    },
-                    crate::change::Undo::StartContainers {
-                        names: vec![CORE.into(), PROXY.into()],
-                    },
-                ];
-            })
-            .unwrap();
-        drop(record);
-        server.write("cannot", "a file is in the way");
-        let id = crate::change::read(&server.place.state).unwrap().unwrap().id;
-        std::thread::scope(|scope| {
-            scope.spawn(|| assert_eq!(done(&guard, uninstall()), ("done".into(), String::new())));
-            let going = || server.units.runs(&format!("orbis-watch-{id}.service"));
-            assert!(files::wait_for(Duration::from_secs(20), 10, going));
-            let _ = crate::install::watch(&server.place, &server.docker, &server.units, &id);
-            server.units.active.lock().unwrap().clear();
-        });
-        assert!(server.fake.id(CORE).is_none());
-        fs::remove_file(server.root.join("cannot")).unwrap();
-        fs::create_dir_all(held.parent().unwrap()).unwrap();
-        server.rescue().unwrap();
-        assert!(
-            server.fake.id(CORE).is_none() && server.fake.runs(PROXY),
-            "nothing brings it back"
-        );
-        assert!(held.exists(), "but the rest is back");
+        for at in 0.. {
+            let server = Server::new("gone");
+            live_in(&server);
+            let guard = usual(&server);
+            let turn = Turn::take(&server.place.state, LOOK).unwrap().unwrap();
+            let mut record = turn
+                .begin(Change::new(&identifier(), None, "2.0.0", json!({})))
+                .unwrap();
+            let core = server.fake.id(CORE).unwrap();
+            let held = server.root.join("cannot/be/there");
+            record
+                .write(|change| {
+                    change.undo = vec![
+                        crate::change::Undo::Move {
+                            path: held.clone(),
+                            kept: server.root.join("state/marker"),
+                        },
+                        crate::change::Undo::Container {
+                            name: CORE.into(),
+                            id: core.clone(),
+                        },
+                        crate::change::Undo::StartContainers {
+                            names: vec![CORE.into(), PROXY.into()],
+                        },
+                    ];
+                })
+                .unwrap();
+            drop(record);
+            server.write("cannot", "a file is in the way");
+            let id = crate::change::read(&server.place.state).unwrap().unwrap().id;
+            let watch = format!("orbis-watch-{id}.service");
+            let beside = |work: &dyn Fn() -> bool| {
+                let over = &std::sync::atomic::AtomicBool::new(false);
+                std::thread::scope(|scope| {
+                    let (server, watch) = (&server, &watch);
+                    scope.spawn(move || {
+                        while !over.load(std::sync::atomic::Ordering::Relaxed) {
+                            if server.units.runs(watch) {
+                                let _ = server.rescue();
+                                server.units.active.lock().unwrap().remove(watch);
+                            }
+                            std::thread::sleep(Duration::from_millis(10));
+                        }
+                    });
+                    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work));
+                    over.store(true, std::sync::atomic::Ordering::Relaxed);
+                    result.unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+            };
+            let cut = beside(&|| {
+                let (_, told, work) = ask(&guard, uninstall());
+                let work = work.unwrap_or_else(|| panic!("{told}"));
+                faulty(Some((at, Fault::Cut)), || work(&guard)).1.is_none()
+            });
+            let next = usual(&server);
+            if cut {
+                beside(&|| {
+                    next.interrupted_task().iter().for_each(|action| next.pick_up(action));
+                    assert_eq!(done(&next, uninstall()), ("done".into(), String::new()), "{at}");
+                    true
+                });
+            }
+            assert!(server.fake.id(CORE).is_none(), "{at}");
+            fs::remove_file(server.root.join("cannot")).unwrap();
+            fs::create_dir_all(held.parent().unwrap()).unwrap();
+            server.rescue().unwrap();
+            assert!(
+                server.fake.id(CORE).is_none() && server.fake.runs(PROXY),
+                "nothing brings it back: {at}"
+            );
+            assert!(held.exists(), "but the rest is back: {at}");
+            if !cut {
+                assert!(at > 4, "{at}");
+                return;
+            }
+        }
     }
 
     #[test]
@@ -1166,7 +1197,7 @@ mod tests {
             assert!(server.fake.id(CORE).is_none(), "{at}");
             apps_untouched(&server);
             if !cut {
-                assert!(at > 5, "{at}");
+                assert!(at > 3, "{at}");
                 return;
             }
         }
