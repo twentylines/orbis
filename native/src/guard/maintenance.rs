@@ -175,7 +175,7 @@ impl Guard {
     pub(super) fn updating(&self, restart: bool) -> Option<Response> {
         let setup = &self.setup;
         let change = crate::change::read(&setup.place.state).ok().flatten()?;
-        if restart && crate::network::is_network(&change) {
+        if restart && (crate::network::is_network(&change) || crate::relocate::is_move(&change)) {
             return None;
         }
         launch::at_work(&*setup.units, &change).unwrap_or(false).then(|| {

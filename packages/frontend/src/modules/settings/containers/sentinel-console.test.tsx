@@ -133,6 +133,23 @@ test('suspend goes directly from the confirmation to the power screen only after
   client.clear();
 });
 
+test('a missing disk with the app data is named, and nothing is blocked by it', async () => {
+  const client = new QueryClient();
+  const problem = 'The disk at /mnt/disk is not there.';
+  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', coreState: 'running', job: null, problem });
+  const view = render(
+    <QueryClientProvider client={client}>
+      <SentinelConsole />
+    </QueryClientProvider>,
+  );
+  await unlock(view);
+  await view.findByText(problem);
+  fireEvent.click(view.getByRole('button', { name: /Restart Orbis/ }));
+  expect(view.getByRole('button', { name: 'Restart Orbis' })).toHaveProperty('disabled', false);
+  view.unmount();
+  client.clear();
+});
+
 test.each([null, { state: 'interrupted', id: '332e7f58-d7a9-459a-aecb-4b5cce086d3a', targetTag: 'v0.9.14-rc.2' }])(
   'shutdown sends one acknowledgement only after the warning is confirmed with job %j',
   async (job) => {

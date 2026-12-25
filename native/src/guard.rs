@@ -300,6 +300,8 @@ impl Guard {
             "stop-orbis" if confirmed("SHUT DOWN ORBIS") => {
                 let work: Work = Box::new(|guard| {
                     let orbis = guard.orbis();
+                    // Apps that it stopped have to run again first.
+                    guard.make_way(true);
                     // Its worker would otherwise be waited for.
                     orbis.stop_update();
                     let _working = crate::files::locked(&guard.working);
@@ -314,6 +316,7 @@ impl Guard {
                     return (busy, None);
                 }
                 let work: Work = Box::new(|guard| {
+                    guard.make_way(true);
                     guard.bring_back(None, |orbis| orbis.restart(|_| ()));
                 });
                 (accept("accepted", &job), Some(work))
@@ -359,6 +362,19 @@ impl Guard {
                     Err(error) => refused(error),
                 }
             }
+            "suspend" if self.orbis().moving().is_some() => {
+                let work: Work = Box::new(|guard| {
+                    if !guard.make_way(false) {
+                        return;
+                    }
+                    guard.exclusive(|orbis| {
+                        if let Err(error) = orbis.suspend(|_| ()) {
+                            eprintln!("Orbis was not suspended: {error}");
+                        }
+                    });
+                });
+                (accept("accepted", &job), Some(work))
+            }
             "suspend" => {
                 let mut outcome = launch::end_network_change(&self.setup.place, &self.setup.docker, &*self.setup.units)
                     .and_then(|()| self.orbis().can_suspend());
@@ -380,6 +396,15 @@ impl Guard {
             }
             _ => (problem(400, "Confirm one recovery action."), None),
         }
+    }
+
+    /// Power actions win over a move of the app data.
+    fn make_way(&self, cut: bool) -> bool {
+        let result = launch::make_way(&self.setup.place, &*self.setup.units, launch::WAY, cut);
+        if let Err(error) = &result {
+            eprintln!("{error}");
+        }
+        result.is_ok()
     }
 
     /// One action at a time. A second press waits for the first instead of being lost.
@@ -427,9 +452,10 @@ impl Guard {
         let Ok(_working) = self.working.try_lock() else {
             return closed();
         };
-        // A command at the terminal takes the proxy down on purpose.
+        // A command at the terminal takes the proxy down on purpose. A move of the app data never touches it.
+        let moving = self.orbis().moving().is_some();
         let _held = match hold::attempt(&self.setup.state, Duration::ZERO) {
-            Ok(None) if !self.kept.over(hold::LONGEST) => return closed(),
+            Ok(None) if !moving && !self.kept.over(hold::LONGEST) => return closed(),
             held => held,
         };
         let orbis = self.orbis();
@@ -438,7 +464,7 @@ impl Guard {
             .proxy_down()
             .unwrap_or_else(|_| self.lost.over(Duration::from_secs(20)));
         // An update or start replaces the proxy on purpose and needs its ports free.
-        if !orbis.update_workers().is_ok_and(|workers| workers.is_empty()) || !(hung || down) {
+        if !orbis.proxy_workers().is_ok_and(|workers| workers.is_empty()) || !(hung || down) {
             return closed();
         }
         let proxies: Vec<_> = orbis
@@ -599,6 +625,59 @@ mod tests {
         assert!(power::is_update_worker(&format!("orbis-upgrade-{id}.service")));
         assert_eq!((&id[14..15], id.len()), ("4", 36));
         assert_ne!(id, identifier());
+    }
+
+    #[test]
+    fn a_move_of_the_app_data_never_keeps_sentinel_from_anything() {
+        for (action, confirmation, core_runs) in [
+            ("suspend", "", false),
+            ("restart-orbis", "", true),
+            ("stop-orbis", "SHUT DOWN ORBIS", false),
+        ] {
+            let server = crate::whole::Server::new("sentinel");
+            let disk = crate::moving::drive(&server, "disk");
+            let guard = Guard::new(Setup {
+                releases: Releases::new(None),
+                root: server.root.clone(),
+                state: server.place.state.clone(),
+                docker: server.fake.docker(),
+                units: Box::new(server.units.clone()),
+                grace: 1,
+                certificates: server.folder.join("certificates"),
+                place: Place::under(&server.folder),
+            });
+            let send = |unit: &str, _: &str| server.units.detach(unit, &[]);
+            let status = crate::moving::mover(&server)
+                .begin(disk.to_str().unwrap(), send)
+                .unwrap();
+            let id = status["move"]["id"].text().to_owned();
+
+            // The proxy dies while the move has the power lock, and does not start again.
+            let held = hold::attempt(&server.place.state, Duration::ZERO).unwrap().unwrap();
+            let proxy = server.fake.id(power::PROXY).unwrap();
+            server.fake.running.lock().unwrap().retain(|one| *one != proxy);
+            server.fake.refuse(&proxy, "it is broken");
+            let told: Value = serde_json::from_slice(&guard.door(false).body).unwrap();
+            assert_eq!(told, json!({ "open": true }));
+            assert!(server.units.runs(power::DOOR[0]));
+            server.fake.refused.lock().unwrap().clear();
+            drop(held);
+
+            let body = json!({ "action": action, "confirmation": confirmation });
+            let (response, work) = guard.control(body.as_object().unwrap());
+            assert_eq!(response.status, 202, "{action}");
+            std::thread::scope(|scope| {
+                let (place, units, docker) = (&server.place, &server.units, &server.docker);
+                scope.spawn(|| {
+                    crate::install::watch(place, docker, units, &id).unwrap();
+                    units.active.lock().unwrap().retain(|unit| !unit.contains(&id));
+                });
+                work.unwrap()(&guard);
+            });
+            assert!(guard.orbis().moving().is_none(), "{action}");
+            assert_eq!(server.fake.runs(power::CORE), core_runs, "{action}");
+            assert!(server.fake.runs("photos"), "{action}");
+        }
     }
 
     #[test]

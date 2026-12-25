@@ -3399,6 +3399,104 @@
         ]
       }
     },
+    "/api/host-updates/app-data": {
+      "get": {
+        "operationId": "hostUpdatesAppData",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/check": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/move": {
+      "post": {
+        "operationId": "hostUpdatesAppDataMove",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/cancel": {
+      "post": {
+        "operationId": "hostUpdatesAppDataCancel",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/old/remove": {
+      "post": {
+        "operationId": "hostUpdatesAppDataRemoveOld",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/go-on": {
+      "post": {
+        "operationId": "hostUpdatesAppDataGoOn",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
+    "/api/host-updates/app-data/settle": {
+      "post": {
+        "operationId": "hostUpdatesAppDataSettle",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "HostUpdates"
+        ]
+      }
+    },
     "/api/host-updates/restart": {
       "get": {
         "operationId": "hostUpdatesRestartStatus",

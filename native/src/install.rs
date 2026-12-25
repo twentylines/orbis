@@ -1157,6 +1157,8 @@ pub fn rescue(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -
             record.certain()?;
             if crate::restore::is_restore(&record.change) {
                 crate::restore::finish(docker, &mut record)
+            } else if crate::relocate::is_move(&record.change) {
+                crate::relocate::finish(&place.state, &mut record)
             } else {
                 for id in &record.change.retired {
                     let _ = docker.force_remove(id);

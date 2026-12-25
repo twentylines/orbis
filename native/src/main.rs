@@ -15,6 +15,7 @@ use orbis::host::restart::Restart;
 use orbis::network::Network;
 use orbis::observer::Observer;
 use orbis::place::Place;
+use orbis::relocate::Mover;
 use orbis::restore::Restorer;
 use orbis::seal::Key;
 use orbis::sentinel::{Entrance, Sentinel};
@@ -97,6 +98,30 @@ fn run_backup(arguments: &[String]) -> Outcome {
     Ok(restorer.run(&Store::new(&root).read(id)?, &key)?)
 }
 
+fn run_app_data(arguments: &[String]) -> Outcome {
+    let [action, what] = arguments else {
+        return Err("Unexpected argument. Run orbis help.".into());
+    };
+    let config = Config::load();
+    let docker = Docker::context(&config.context);
+    let place = Place {
+        state: config.state,
+        ..Place::default()
+    };
+    let mover = Mover {
+        place: &place,
+        docker: &docker,
+        units: &systemd::Systemd,
+        root: config.root.ok_or("Orbis is not configured on this server.")?,
+        patience: Duration::from_secs(300),
+    };
+    Ok(match action.as_str() {
+        "clear" => orbis::partial::clear(&place.state),
+        "remove" => mover.remove_now(what),
+        _ => mover.run(what),
+    }?)
+}
+
 fn run_network(id: &str) -> Outcome {
     let config = Config::load();
     let docker = Docker::context(&config.context);
@@ -165,6 +190,7 @@ fn main() -> ExitCode {
         Some("ai-usage") => orbis::host::ai_usage::work().map_err(Into::into),
         Some("assistant-work") => Err(orbis::host::assistant::work().into()),
         Some("network-work") => run_network(arguments.get(1).map_or("", String::as_str)),
+        Some("app-data-work") => run_app_data(&arguments[1..]),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
         _ => return ExitCode::from(cli::main(&arguments) as u8),
     };

@@ -34,6 +34,7 @@ use crate::http::{Request, Response, refuse};
 use crate::json::Json;
 use crate::network::{self, Network};
 use crate::place::Place;
+use crate::relocate::Desk;
 use crate::systemd::Systemd;
 use ai_usage::AiUsage;
 use assistant::Assistant;
@@ -62,6 +63,7 @@ pub struct Host {
     tailscale: Arc<Tailscale>,
     updates: Updates,
     backups: Option<Backups>,
+    app_data: Option<Desk>,
     config: Config,
 }
 
@@ -96,6 +98,10 @@ impl Host {
             Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
         });
         let restart = Restart::new(state, Box::new(Systemd));
+        let app_data = config.root.as_deref().map(|root| {
+            let docker = Docker::context(&config.context);
+            Desk::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
+        });
         Arc::new(Self {
             assistant: Assistant::new(&config, &program),
             ai_usage: AiUsage::new(program.clone()),
@@ -108,6 +114,7 @@ impl Host {
             packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
             restart,
             backups,
+            app_data,
             tailscale: Tailscale::new(&config, Box::new(Systemd)),
             config,
         })
@@ -188,6 +195,12 @@ impl Host {
             (method, path) if path.starts_with("/v1/backups") => {
                 let good = if method == "GET" { 200 } else { 202 };
                 answered(good, self.backup(method, path, &body))
+            }
+            (method, path) if path.starts_with("/v1/app-data") => {
+                let unknown =
+                    || packages::refuse("Orbis does not know where its data is. Run the Orbis install command.");
+                let desk = self.app_data.as_ref().ok_or_else(unknown);
+                answered(200, desk.and_then(|desk| desk.answer(method, path, &body)))
             }
             _ => Response::json(404, &json!({ "error": "This server cannot do that." })),
         }
@@ -278,6 +291,12 @@ impl Host {
         std::thread::Builder::new().spawn(move || {
             if let Some(backups) = &own.backups {
                 backups.keep();
+            }
+        })?;
+        let own = Arc::clone(self);
+        std::thread::Builder::new().spawn(move || {
+            if let Some(app_data) = &own.app_data {
+                app_data.keep();
             }
         })?;
         let tailscale = Arc::clone(&self.tailscale);
