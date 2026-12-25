@@ -1,7 +1,7 @@
 //! Changing where Orbis listens and which names it has.
 //!
 //! The proxy is made again with the new ports and address, and it has to lead to the dashboard and to Sentinel before the
-//! old one goes. Otherwise the old proxy and the old settings come back. Nothing else is restarted.
+//! old one goes. Otherwise the old proxy and the old settings come back. Nothing else is restarted, and Tailscale follows.
 
 use std::io;
 use std::net::{IpAddr, SocketAddr, TcpListener};
@@ -13,7 +13,7 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, SignatureScheme, StreamOwned};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::change::{self, Change, Record, State, Undo};
 use crate::containers::{Definition, renew};
@@ -22,6 +22,7 @@ use crate::entrance::{is_host, is_placeholder, read_by_proxy, routes_file, write
 use crate::files;
 use crate::fresh::published;
 use crate::guard::identifier;
+use crate::host::tailscale;
 use crate::http::refuse;
 use crate::install::{self, FORWARD_AUTH, LISTEN, Page, answers, connect, own, ports, running, said, set_all};
 use crate::json::Json;
@@ -29,9 +30,14 @@ use crate::launch;
 use crate::place::Place;
 use crate::power::{DOOR, PROXY};
 use crate::systemd::Units;
+use crate::tailnet::{self, Names};
 use crate::units::{self, Ports};
 
 const SENTINEL: &str = "orbis-sentinel.service";
+/// Names of the dashboard that its owner replaced. Whatever else leads to it was never given up.
+pub const FORMER: &str = "ORBIS_FORMER_NAMES";
+/// A port that Tailscale passes on only since this change.
+const FORWARD: &str = "forward";
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -49,10 +55,32 @@ pub struct Settings {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Order {
-    pub settings: Settings,
+    /// What whoever asks for this has seen.
+    pub before: Settings,
+    /// Only what they want to be different.
+    pub changes: Map<String, Value>,
     /// The proxy's own settings file, which only the dashboard can write.
     #[serde(default)]
     pub proxy_file: Option<String>,
+}
+
+impl Order {
+    /// Everything else stays as it is. Nobody decides about settings that somebody else has just changed.
+    fn wanted(&self, now: &Settings) -> io::Result<Settings> {
+        if self.before != *now {
+            return Err(refuse(
+                "Somebody else changed the network settings in the meantime. Look at them again and repeat your change.",
+            ));
+        }
+        let mut all = json!(now);
+        for (key, value) in &self.changes {
+            let setting = all
+                .get_mut(key)
+                .ok_or_else(|| refuse(format!("There is no setting {key}.")))?;
+            setting.clone_from(value);
+        }
+        serde_json::from_value(all).map_err(|error| refuse(format!("These network settings are not usable: {error}")))
+    }
 }
 
 pub fn is_network(change: &Change) -> bool {
@@ -286,6 +314,7 @@ struct Plan {
     /// What answered before the change has to answer afterwards.
     dashboard: bool,
     sentinel: bool,
+    tailnet: bool,
     names: Vec<String>,
 }
 
@@ -303,8 +332,9 @@ impl Network<'_> {
     pub fn start(&self, order: &Order, program: &Path) -> io::Result<String> {
         let old = self.old()?;
         let before = Settings::now(&self.root, Some(&old));
-        order.settings.check(&before)?;
-        let new = proxy(self.docker, &old, &before, &order.settings)?;
+        let wanted = order.wanted(&before)?;
+        wanted.check(&before)?;
+        let new = proxy(self.docker, &old, &before, &wanted)?;
         check_free(
             self.docker,
             &ports(&self.root, Some(&old)),
@@ -314,7 +344,7 @@ impl Network<'_> {
             return Err(refuse("Wait for the current backup to finish."));
         }
         let version = crate::cli::installed(Path::new("/"));
-        let extra = json!({ "kind": "network", "order": order });
+        let extra = json!({ "kind": "network", "order": order, "root": self.root });
         let change = Change::new(&identifier(), Some(version.clone()), &version, extra);
         let id = change.id.clone();
         launch::start(self.place, self.docker, self.units, change, |unit| {
@@ -327,7 +357,7 @@ impl Network<'_> {
         let mut record = Record::claim(&self.place.state, id)?;
         let order = record.change.extra.get("order").cloned().unwrap_or_default();
         let prepare = |record: &mut Record| self.prepare(record, serde_json::from_value(order)?);
-        let (_, _held) = record.carry_out(self.docker, self.units, prepare, |record, (plan, file)| {
+        let done = record.carry_out(self.docker, self.units, prepare, |record, (plan, file)| {
             self.change(record, plan, file.as_deref())?;
             let changed = [
                 self.root.clone(),
@@ -336,7 +366,8 @@ impl Network<'_> {
                 read_by_proxy(&plan.old, &self.root, "traefik.yml"),
             ];
             record.complete(&changed.each_ref().map(PathBuf::as_path))
-        })?;
+        });
+        let (_, _held) = done.inspect_err(|_| taken_back(self.docker, &record.change))?;
         for id in &record.change.retired {
             let _ = files::retry(Duration::from_secs(5), 500, || self.docker.force_remove(id));
         }
@@ -347,7 +378,7 @@ impl Network<'_> {
         record.step("prepare", Duration::from_secs(300))?;
         let old = self.old()?;
         let before = Settings::now(&self.root, Some(&old));
-        let wanted = order.settings;
+        let wanted = order.wanted(&before)?;
         let new = proxy(self.docker, &old, &before, &wanted)?;
         let (from, to) = (ports(&self.root, Some(&old)), ports(&self.root, Some(&new.body)));
         let renewed = from.listen != to.listen || wanted.trusted_proxy_ips != before.trusted_proxy_ips;
@@ -363,6 +394,7 @@ impl Network<'_> {
             names: names.map(|(_, new)| new.clone()).collect(),
             dashboard: answers(&from, Page::Dashboard),
             sentinel: answers(&from, Page::Sentinel),
+            tailnet: tailscale::leads_here(self.docker, &self.root),
             before,
             wanted,
             old,
@@ -401,6 +433,7 @@ impl Network<'_> {
         let settings = self.root.join(".env");
         record.keep(&settings)?;
         let mut values = plan.wanted.values().to_vec();
+        values.extend(former(&settings, &plan.before, &plan.wanted).map(|names| (FORMER, names)));
         values.retain(|(key, value)| files::setting(&settings, key).as_ref() != Some(value));
         set_all(&settings, &values)?;
         write_routes(&plan.old, &self.root)?;
@@ -413,7 +446,29 @@ impl Network<'_> {
                 self.units.manage("restart", &sentinel)?;
             }
         }
-        self.look(record, plan)
+        self.look(record, plan)?;
+        self.follow(record, plan)
+    }
+
+    /// Tailscale may pass connections on to the port that is gone now.
+    fn follow(&self, record: &mut Record, plan: &Plan) -> io::Result<()> {
+        if Names::read(&self.root).is_none() {
+            return Ok(());
+        }
+        record.keep(&self.root.join(tailnet::FILE))?;
+        let begins = |port: u16| {
+            record.write(|change| {
+                change.extra.insert(FORWARD.to_owned(), port.into());
+            })
+        };
+        let result = tailscale::follow_proxy(self.docker, &self.root, begins);
+        if plan.tailnet && !tailscale::leads_here(self.docker, &self.root) {
+            let why = result.err().map(|error| format!(" {error}")).unwrap_or_default();
+            return Err(refuse(format!(
+                "Orbis could no longer be opened through Tailscale with these settings.{why}"
+            )));
+        }
+        Ok(())
     }
 
     fn write_units(&self, record: &mut Record, ports: &Ports) -> io::Result<()> {
@@ -466,6 +521,38 @@ impl Network<'_> {
             install::sentinel_answers(self.docker, self.units, &plan.to, self.patience)?;
         }
         Ok(())
+    }
+}
+
+/// The names that no longer lead to the dashboard, with those that are replaced now.
+fn former(settings: &Path, before: &Settings, wanted: &Settings) -> Option<String> {
+    let known = files::setting(settings, FORMER).unwrap_or_default();
+    let mut names: Vec<&str> = known.split(',').filter(|name| !name.is_empty()).collect();
+    for (old, new) in [
+        (&before.domain, &wanted.domain),
+        (&before.local_domain, &wanted.local_domain),
+    ] {
+        if old != new && is_host(old) && !names.contains(&old.as_str()) {
+            names.push(old);
+        }
+    }
+    names.retain(|name| *name != wanted.domain && *name != wanted.local_domain);
+    let names = names.join(",");
+    (names != known).then_some(names)
+}
+
+/// Once the old proxy is back, Tailscale leads to it again.
+pub fn taken_back(docker: &Docker, change: &Change) {
+    if change.state != State::Undone {
+        return;
+    }
+    let Some(root) = change.extra.get("root").and_then(Value::as_str) else {
+        return;
+    };
+    let added = change.extra.get(FORWARD).and_then(Value::as_u64);
+    let added = added.and_then(|port| u16::try_from(port).ok());
+    if let Err(error) = tailscale::follow_back(docker, Path::new(root), added) {
+        eprintln!("Tailscale does not lead to Orbis yet: {error}");
     }
 }
 
@@ -539,6 +626,37 @@ mod tests {
             let said = refused(edit).unwrap_or_default();
             assert!(said.contains(reason), "{said}");
         }
+    }
+
+    #[test]
+    fn only_what_was_changed_changes_and_a_replaced_name_is_remembered() {
+        let before = settings();
+        let order = Order {
+            before: before.clone(),
+            changes: Map::from_iter([("domain".to_owned(), json!("orbis.family.net"))]),
+            proxy_file: None,
+        };
+        let wanted = order.wanted(&before).unwrap();
+        assert_eq!((wanted.domain.as_str(), wanted.port), ("orbis.family.net", 80));
+
+        let root = Folder::new("former");
+        let file = root.join(".env");
+        std::fs::write(&file, "").unwrap();
+        let mut now = settings();
+        now.domain = "a.example.net".into();
+        let mut go = |domain: &str, local: &str| {
+            let mut next = now.clone();
+            (next.domain, next.local_domain) = (domain.into(), local.into());
+            if let Some(names) = former(&file, &now, &next) {
+                set_all(&file, &[(FORMER, names)]).unwrap();
+            }
+            now = next;
+            files::setting(&file, FORMER).unwrap_or_default()
+        };
+        assert_eq!(go("a.example.net", "orbis.lan"), "");
+        assert_eq!(go("b.example.net", "orbis.lan"), "a.example.net");
+        assert_eq!(go("b.example.net", "home.lan"), "a.example.net,orbis.lan");
+        assert_eq!(go("a.example.net", "home.lan"), "orbis.lan,b.example.net");
     }
 
     #[test]
@@ -623,17 +741,24 @@ mod tests {
             root: server.root.clone(),
             patience: Duration::ZERO,
         };
-        let mut order = Order {
-            settings: network.now().unwrap(),
+        let order = Order {
+            before: network.now().unwrap(),
+            changes: Map::from_iter([("domain".to_owned(), json!("orbis.family.net"))]),
             proxy_file: None,
         };
-        order.settings.domain = "orbis.family.net".into();
         let program = Path::new("/bin/true");
         let backup = "orbis-backup-1.service".to_owned();
         server.units.active.lock().unwrap().insert(backup.clone());
         let said = network.start(&order, program).unwrap_err().to_string();
         assert!(said.contains("current backup"), "{said}");
         server.units.active.lock().unwrap().remove(&backup);
+        let mut stale = order.clone();
+        stale.before.trusted_proxy_ips = "10.0.0.1".into();
+        let said = network.start(&stale, program).unwrap_err().to_string();
+        assert!(said.contains("Somebody else changed"), "{said}");
+        stale = order.clone();
+        stale.changes = Map::from_iter([("gateway".to_owned(), json!(1))]);
+        assert!(network.start(&stale, program).is_err());
         let id = network.start(&order, program).unwrap();
         assert_eq!(status(&server.place.state, &id).unwrap()["state"], "running");
         assert!(launch::job(&server.place.state, &server.units, u64::MAX).is_none());

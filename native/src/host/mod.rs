@@ -13,7 +13,7 @@ pub mod processes;
 pub mod restart;
 pub mod sample;
 pub mod sensors;
-mod tailscale;
+pub mod tailscale;
 mod updates;
 
 use std::io;
@@ -153,10 +153,10 @@ impl Host {
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),
             ("POST", "/v1/network") => answered(202, self.change_network(body)),
-            ("GET", "/v1/network") => {
-                let id = request.query.strip_prefix("id=").unwrap_or_default();
-                answered(200, network::status(&self.config.state, id))
-            }
+            ("GET", "/v1/network") => match request.query.strip_prefix("id=") {
+                Some(id) => answered(200, network::status(&self.config.state, id)),
+                None => answered(200, self.network(|network| Ok(json!(network.now()?)))),
+            },
             ("POST", "/v1/tailscale/apps") => answered(200, self.tailscale.open(&body)),
             ("GET", "/v1/packages") => answer(self.packages.inventory()),
             ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
@@ -186,21 +186,23 @@ impl Host {
 
     fn change_network(&self, order: Value) -> io::Result<Value> {
         let order = serde_json::from_value(order).map_err(|_| refuse("These network settings are not complete."))?;
+        let program = std::env::current_exe()?;
+        self.network(|network| Ok(json!({ "id": network.start(&order, &program)? })))
+    }
+
+    fn network(&self, work: impl FnOnce(&Network) -> io::Result<Value>) -> io::Result<Value> {
         let docker = Docker::context(&self.config.context);
         let place = Place {
             state: self.config.state.clone(),
             ..Place::default()
         };
-        let network = Network {
+        work(&Network {
             place: &place,
             docker: &docker,
             units: &Systemd,
             root: self.config.installed()?.to_owned(),
             patience: Duration::ZERO,
-        };
-        network
-            .start(&order, &std::env::current_exe()?)
-            .map(|id| json!({ "id": id }))
+        })
     }
 
     fn backup(&self, method: &str, path: &str, body: &Value) -> io::Result<Value> {

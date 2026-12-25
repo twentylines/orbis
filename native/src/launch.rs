@@ -92,8 +92,32 @@ fn leave_starts(place: &Place) -> io::Result<bool> {
     }
 }
 
+/// Network settings are quickly chosen again, so changing them never stands in the way of somebody who needs Orbis now.
+/// Its old settings come back first.
+pub fn end_network_change(place: &Place, units: &dyn Units) -> io::Result<()> {
+    let mut failures = 0;
+    while let Some(change) = change::read(&place.state)?.filter(crate::network::is_network) {
+        let ended = match change.state {
+            State::Changing if at_work(units, &change)? => interrupt(place, units, &change.id),
+            // It is almost over.
+            _ if at_work(units, &change)? => Ok(()),
+            _ => recovered(place, units),
+        };
+        if let Err(error) = ended {
+            failures += 1;
+            if failures == 3 {
+                return Err(error);
+            }
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    Ok(())
+}
+
 /// The same for whoever cannot go on during a change.
 pub fn finish(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -> io::Result<()> {
+    // Whatever is left of it is taken back below.
+    let _ = end_network_change(place, units);
     match settled(place, docker, units, reason)? {
         None => Ok(()),
         Some(_) => Err(refuse(
@@ -274,7 +298,7 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
                 return Err(refuse("This update is over."));
             }
             // Should anything of the worker be left, it finds this and does not begin.
-            record.stop("The update was stopped.")?;
+            record.stop(&format!("The {} was stopped.", change.kind()))?;
         }
         State::Undoing if at_work(units, &change)? => return Ok(()),
         State::Undoing => {}
@@ -580,6 +604,30 @@ mod tests {
         assert!(lab.is_free() && !lab.units.runs("orbis-update-a.service"));
         assert_eq!(lab.reason("a"), "late");
         finish(&lab.place, &lab.docker, &lab.units, "late").unwrap();
+    }
+
+    #[test]
+    fn a_network_change_gives_way_to_whoever_starts_orbis() {
+        let lab = Lab::new("gives-way");
+        lab.start("a", "network").unwrap();
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                assert!(files::wait_for(Duration::from_secs(5), 5, || !lab
+                    .units
+                    .runs("orbis-update-a.service")));
+                crate::install::watch(&lab.place, &lab.docker, &lab.units, "a").unwrap();
+            });
+            drop(quiet(&lab.place, &lab.docker, &lab.units, || {}).unwrap());
+        });
+        assert!(lab.is_free());
+        assert_eq!(lab.reason("a"), "The change of the network settings was stopped.");
+        lab.start("b", "update").unwrap();
+        assert!(
+            quiet(&lab.place, &lab.docker, &lab.units, || {}).is_err(),
+            "an update goes on"
+        );
+        end_network_change(&lab.place, &lab.units).unwrap();
+        assert!(lab.units.runs("orbis-update-b.service"));
     }
 
     #[test]

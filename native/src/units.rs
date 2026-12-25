@@ -206,10 +206,15 @@ impl Ports {
         SocketAddr::new(self.address().ip(), self.https)
     }
 
-    /// The one address the proxy listens on, or `0.0.0.0` for all of them.
+    /// The address the proxy listens on, or `0.0.0.0` for all of them. Of several, one that other devices reach.
     pub fn listens_on(&self) -> IpAddr {
-        let address = self.listen.first().and_then(|one| one.parse::<SocketAddr>().ok());
-        address.map_or(IpAddr::from([0, 0, 0, 0]), |address| address.ip())
+        let addresses = self
+            .listen
+            .iter()
+            .map(|one| one.parse().map(|one: SocketAddr| one.ip()));
+        let addresses: Vec<IpAddr> = addresses.collect::<Result<_, _>>().unwrap_or_default();
+        let others = addresses.iter().find(|address| !address.is_loopback());
+        *others.or(addresses.first()).unwrap_or(&IpAddr::from([0, 0, 0, 0]))
     }
 
     /// The same ports on one address, or on all of them.

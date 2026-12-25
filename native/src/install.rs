@@ -349,10 +349,12 @@ fn network_settings(root: &Path, ports: &Ports, core: Option<&Value>) -> Vec<(&'
     values
 }
 
-/// Labels of a dashboard that Runtipi made keep the names and the sign-in service it had then.
+/// Labels of a dashboard that Runtipi made keep the names and the sign-in service it had then. Only a name that its owner
+/// replaced goes. Those in the settings have routes of their own.
 fn name_dashboard(labels: &mut Value, root: &Path) {
     let Some(labels) = labels.as_object_mut() else { return };
     let settings = root.join(".env");
+    let former = files::setting(&settings, crate::network::FORMER).unwrap_or_default();
     for (key, value) in labels.iter_mut() {
         if key == FORWARD_AUTH_LABEL {
             *value = FORWARD_AUTH.into();
@@ -368,13 +370,11 @@ fn name_dashboard(labels: &mut Value, root: &Path) {
         } else {
             "DOMAIN"
         };
-        let name = files::setting(&settings, setting).filter(|name| is_host(name));
-        let rule = value.text();
-        if let Some(name) = name
-            && let Some((start, rest)) = rule.split_once("Host(`")
-            && let Some((_, end)) = rest.split_once('`')
-        {
-            *value = format!("{start}Host(`{name}`{end}").into();
+        let Some(name) = files::setting(&settings, setting).filter(|name| is_host(name)) else {
+            continue;
+        };
+        for old in former.split(',').filter(|old| !old.is_empty()) {
+            *value = value.text().replace(&format!("`{old}`"), &format!("`{name}`")).into();
         }
     }
 }
@@ -1142,6 +1142,7 @@ pub fn rescue(place: &Place, docker: &Docker, units: &dyn Units, reason: &str) -
     match record.change.state {
         State::Changing | State::Undoing => {
             record.undo(docker, units, reason)?;
+            crate::network::taken_back(docker, &record.change);
             // It may have started in between, with the settings that are gone again.
             if crate::network::is_network(&record.change)
                 && docker.inspect(CORE).is_ok_and(|core| core["State"]["Running"] == true)
@@ -1304,16 +1305,22 @@ mod tests {
             rule("dashboard-secure"): "Host(`example.com`) && PathPrefix(`/`)",
             rule("dashboard-local-insecure"): "Host(`tipi.lan`) && PathPrefix(`/`)",
         });
+        let before = labels.clone();
         name_dashboard(&mut labels, &root);
         assert_eq!(labels[FORWARD_AUTH_LABEL], FORWARD_AUTH);
-        assert_eq!(labels[rule("dashboard")], "PathPrefix(`/`)");
+        for name in ["dashboard", "dashboard-secure", "dashboard-local-insecure"] {
+            assert_eq!(labels[rule(name)], before[rule(name)], "it may work only there");
+        }
+        set(&root.join(".env"), crate::network::FORMER, "example.com,other.lan").unwrap();
+        name_dashboard(&mut labels, &root);
+        assert_eq!(labels[rule("dashboard")], before[rule("dashboard")]);
         assert_eq!(
             labels[rule("dashboard-secure")],
             "Host(`old.example.dev`) && PathPrefix(`/`)"
         );
         assert_eq!(
             labels[rule("dashboard-local-insecure")],
-            "Host(`home.lan`) && PathPrefix(`/`)"
+            "Host(`tipi.lan`) && PathPrefix(`/`)"
         );
     }
 

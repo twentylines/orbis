@@ -548,13 +548,11 @@ fn network_at(server: &Server, port: u16) -> Work<'_> {
         root: server.root.clone(),
         patience: Duration::from_millis(300),
     };
-    let mut settings = network.now().unwrap();
-    settings.port = port;
-    fs::write(server.folder.join(MOVED), settings.port.to_string()).unwrap();
-    settings.domain = "orbis.family.net".into();
-    settings.trusted_proxy_ips = "10.0.0.1".into();
+    fs::write(server.folder.join(MOVED), port.to_string()).unwrap();
+    let changes = json!({ "port": port, "domain": "orbis.family.net", "trustedProxyIps": "10.0.0.1" });
     let order = NetworkOrder {
-        settings,
+        before: network.now().unwrap(),
+        changes: serde_json::from_value(changes).unwrap(),
         proxy_file: Some("trusted".into()),
     };
     Box::new(move || {

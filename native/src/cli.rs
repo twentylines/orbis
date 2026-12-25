@@ -1,7 +1,10 @@
 use std::fs::File;
 use std::io::{self, IsTerminal, Write};
+use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
+
+use serde_json::{Map, Value, json};
 
 use crate::change::{self, State};
 use crate::config::Config;
@@ -10,7 +13,7 @@ use crate::files;
 use crate::hold;
 use crate::http::refuse;
 use crate::install;
-use crate::launch::{at_work, explain, follow, mend, quiet, silence};
+use crate::launch::{at_work, end_network_change, explain, follow, mend, quiet, silence};
 use crate::network::{Network, Order};
 use crate::package::Package;
 use crate::place::Place;
@@ -176,20 +179,24 @@ fn network(words: &[String], config: &Config) -> io::Result<i32> {
         patience: Duration::ZERO,
     };
     let mut settings = network.now()?;
+    let mut changes = Map::new();
     for word in words {
         let unknown = || refuse(format!("Unexpected argument: {word}. Run orbis help."));
         let (name, value) = word.split_once('=').ok_or_else(unknown)?;
-        match name {
-            "port" => settings.port = value.parse().map_err(|_| unknown())?,
-            "https" => settings.ssl_port = value.parse().map_err(|_| unknown())?,
-            "listen" => settings.listen_ip = value.parse().map_err(|_| unknown())?,
+        let port = || value.parse::<u16>().map(Value::from).map_err(|_| unknown());
+        let (key, value) = match name {
+            "port" => ("port", port()?),
+            "https" => ("sslPort", port()?),
+            "listen" => ("listenIp", json!(value.parse::<IpAddr>().map_err(|_| unknown())?)),
             _ => return Err(unknown()),
-        }
+        };
+        changes.insert(key.to_owned(), value);
     }
     if !words.is_empty() {
         require_root()?;
         let order = Order {
-            settings: settings.clone(),
+            before: settings,
+            changes,
             proxy_file: None,
         };
         let id = network.start(&order, &std::env::current_exe()?)?;
@@ -203,6 +210,7 @@ fn network(words: &[String], config: &Config) -> io::Result<i32> {
         let orbis = Orbis::here(config, &docker, 60);
         orbis.restart(progress)?;
         drop(held);
+        settings = network.now()?;
     }
     println!("  HTTP port    {}", settings.port);
     println!("  HTTPS port   {}", settings.ssl_port);
@@ -217,6 +225,7 @@ fn begin(docker: &Docker) -> io::Result<File> {
     if let Some(change) = change::read(&place.state)?
         && !at_work(&Systemd, &change)?
         && !change.over()
+        && !crate::network::is_network(&change)
     {
         progress("Going back to the version you had");
     }
@@ -285,6 +294,7 @@ fn run(command: &str, config: &Config) -> io::Result<i32> {
             return ready(result, &orbis);
         }
         "suspend" => {
+            end_network_change(&Place::default(), &Systemd)?;
             orbis.can_suspend()?;
             let _held = hold::wait(&config.state, waiting)?;
             orbis.suspend(progress)?;

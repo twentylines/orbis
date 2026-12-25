@@ -20,8 +20,10 @@ use crate::json::Json;
 use crate::power::PROXY;
 use crate::systemd::Units;
 use crate::tailnet::{FILE, Names};
+use crate::units::Ports;
 use crate::web::Web;
 
+#[cfg(not(test))]
 const SOCKET: &str = "/var/run/tailscale/tailscaled.sock";
 const UNIT: &str = "tailscaled.service";
 const INSTALLER: &str = "https://tailscale.com/install.sh";
@@ -54,13 +56,23 @@ fn program() -> Option<&'static str> {
         .find(|path| Path::new(path).exists())
 }
 
+#[cfg(not(test))]
+fn socket() -> PathBuf {
+    SOCKET.into()
+}
+
+#[cfg(test)]
+fn socket() -> PathBuf {
+    tests::SOCKET.with_borrow(Clone::clone)
+}
+
 fn call(path: &str, change: Option<(&str, &Value)>, limit: Duration) -> io::Result<Reply> {
     let mut headers = vec![("Host", "local-tailscaled.sock")];
     headers.extend(change.map(|(version, _)| ("If-Match", version)));
     let method = if change.is_some() { "POST" } else { "GET" };
     let path = format!("/localapi/v0/{path}");
     let body = change.map(|(_, body)| body);
-    let reply = http::call(Path::new(SOCKET), method, &path, &headers, body, 1 << 20, limit)?;
+    let reply = http::call(&socket(), method, &path, &headers, body, 1 << 20, limit)?;
     match reply.status {
         200 => Ok(reply),
         _ => Err(io::Error::other(format!(
@@ -123,6 +135,10 @@ impl Node {
         read("status?peers=false").map(Self::new)
     }
 
+    fn addresses(&self) -> Vec<&str> {
+        self.status["Self"]["TailscaleIPs"].texts().collect()
+    }
+
     fn ready(&self) -> Option<&str> {
         self.name
             .as_deref()
@@ -174,15 +190,31 @@ fn with_forward(serve: &Value, port: u16, target: &str) -> Value {
     serve
 }
 
-fn change_serve(change: impl FnOnce(&Value) -> Value) -> io::Result<()> {
-    let reply = call("serve-config", None, Duration::from_secs(4))?;
-    let version = reply.header("etag").unwrap_or_default().to_owned();
-    let serve = reply.json()?;
-    let wanted = change(&serve);
-    if wanted != serve {
-        call("serve-config", Some((&version, &wanted)), Duration::from_secs(10))?;
-    }
-    Ok(())
+/// Tailscale refuses a change if somebody else was faster. Then this looks again.
+fn change_serve(change: impl Fn(&Value) -> Value) -> io::Result<()> {
+    files::retry(Duration::from_secs(3), 300, || {
+        let reply = call("serve-config", None, Duration::from_secs(4))?;
+        let version = reply.header("etag").unwrap_or_default().to_owned();
+        let serve = reply.json()?;
+        let wanted = change(&serve);
+        if wanted != serve {
+            call("serve-config", Some((&version, &wanted)), Duration::from_secs(10))?;
+        }
+        Ok(())
+    })
+}
+
+/// Lets Tailscale pass one port of this name on to the proxy.
+fn pass_on(name: &str, port: u16, target: &str) -> io::Result<()> {
+    // Tailscale refuses to turn one kind of address into another.
+    change_serve(|serve| {
+        if is_forward(serve, port) {
+            serve.clone()
+        } else {
+            without(serve, name, port)
+        }
+    })?;
+    change_serve(|serve| with_forward(serve, port, target))
 }
 
 /// Whether other devices reach the proxy by themselves, and where this server does.
@@ -199,6 +231,104 @@ fn reach(listen: &[String], port: u16, addresses: &[&str]) -> Option<(bool, Stri
     let local = hosts.iter().any(|host| host.is_empty() || *host == "127.0.0.1");
     let host = if local { "127.0.0.1" } else { first };
     Some((hosts.iter().any(own), format!("{host}:{port}")))
+}
+
+/// Whether other devices reach the proxy that runs now, by themselves or through the port Tailscale passes on.
+fn is_open(serve: &Value, forward: Option<u16>, ports: &Ports, addresses: &[&str]) -> bool {
+    let Some((direct, target)) = reach(&ports.listen, ports.https, addresses) else {
+        return false;
+    };
+    match forward {
+        Some(port) => serve["TCP"][port.to_string()]["TCPForward"] == target.as_str(),
+        None => direct && !is_taken(serve, ports.https),
+    }
+}
+
+/// The port Tailscale has to pass on so that other devices reach the proxy, and where to.
+fn detour(docker: &Docker, root: &Path, node: &Node, name: &str) -> io::Result<Option<(u16, String)>> {
+    let ports = install::ports(root, Some(&docker.inspect(PROXY)?));
+    let addresses = node.addresses();
+    let (direct, target) =
+        reach(&ports.listen, ports.https, &addresses).ok_or_else(|| refuse("The proxy has no HTTPS port."))?;
+
+    let serve = read("serve-config")?;
+    let saved = Names::read(root).filter(|names| names.host == name);
+    let current = saved
+        .and_then(|names| names.forward)
+        .filter(|port| is_forward(&serve, *port) || !is_taken(&serve, *port));
+    let old = old_address(&serve, name).filter(|(_, behind)| !answers(*behind));
+    let known = current.or(old.map(|(port, _)| port));
+    if known.is_none() && direct && !is_taken(&serve, ports.https) {
+        return Ok(None);
+    }
+    let used = |port: u16| {
+        let mut own = addresses.iter().filter_map(|address| address.parse::<IpAddr>().ok());
+        own.any(|address| {
+            TcpListener::bind((address, port)).is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+        })
+    };
+    let port = known.or_else(|| {
+        FORWARDS
+            .into_iter()
+            .find(|port| !is_taken(&serve, *port) && !used(*port))
+    });
+    let port = port.ok_or_else(|| refuse(TAKEN))?;
+    Ok(Some((port, target)))
+}
+
+/// Whether this server's private name leads to the dashboard.
+pub fn leads_here(docker: &Docker, root: &Path) -> bool {
+    let look = || -> io::Result<bool> {
+        let names = Names::read(root).ok_or(io::ErrorKind::NotFound)?;
+        let node = Node::read()?;
+        if node.ready() != Some(&names.host) {
+            return Ok(false);
+        }
+        let ports = install::ports(root, Some(&docker.inspect(PROXY)?));
+        Ok(is_open(
+            &read("serve-config")?,
+            names.forward,
+            &ports,
+            &node.addresses(),
+        ))
+    };
+    look().unwrap_or(false)
+}
+
+/// Lets Tailscale lead to the proxy wherever it listens now. `begins` hears of a port that was not passed on before.
+/// Certificates and everything else that Tailscale serves stay as they are.
+pub fn follow_proxy(docker: &Docker, root: &Path, begins: impl FnOnce(u16) -> io::Result<()>) -> io::Result<()> {
+    let Some(mut names) = Names::read(root) else {
+        return Ok(());
+    };
+    let node = Node::read()?;
+    let name = node.ready().filter(|name| *name == names.host);
+    let name = name.ok_or(io::ErrorKind::NotConnected)?;
+    let detour = detour(docker, root, &node, name)?;
+    let forward = detour.as_ref().map(|(port, _)| *port);
+    if forward != names.forward {
+        forward.map_or(Ok(()), begins)?;
+        names.forward = forward;
+        files::replace(&root.join(FILE), names.text().as_bytes(), 0o600)?;
+    }
+    detour.map_or(Ok(()), |(port, target)| pass_on(name, port, &target))
+}
+
+/// The same after a change was taken back, without the port that was only passed on for it.
+pub fn follow_back(docker: &Docker, root: &Path, added: Option<u16>) -> io::Result<()> {
+    let Some(names) = Names::read(root) else {
+        return Ok(());
+    };
+    if let Some(port) = added.filter(|port| names.forward != Some(*port)) {
+        change_serve(|serve| {
+            if is_forward(serve, port) {
+                without(serve, &names.host, port)
+            } else {
+                serve.clone()
+            }
+        })?;
+    }
+    follow_proxy(docker, root, |_| Ok(()))
 }
 
 fn pair(domain: &str) -> io::Result<(String, String)> {
@@ -224,10 +354,10 @@ impl Tailscale {
         })
     }
 
-    fn port(&self) -> u16 {
-        let root = self.root.as_deref();
-        let port = root.and_then(|root| files::setting(&root.join(".env"), "NGINX_PORT_SSL"));
-        port.and_then(|port| port.parse().ok()).unwrap_or(443)
+    /// Where the proxy listens, or should while it is away.
+    fn ports(&self) -> Ports {
+        let proxy = Docker::context(&self.context).inspect(PROXY).ok();
+        install::ports(self.root.as_deref().unwrap_or(Path::new("/")), proxy.as_ref())
     }
 
     pub fn status(self: &Arc<Self>) -> Value {
@@ -261,11 +391,12 @@ impl Tailscale {
             value["dashboardSetup"] = "enable-https".into();
             return value;
         };
-        let port = self.port();
+        let ports = self.ports();
+        let port = ports.https;
         let serve = read("serve-config").unwrap_or_default();
         let free = |port: u16| !is_taken(&serve, port);
         let forward = saved.as_ref().and_then(|saved| saved.forward);
-        let open = forward.map_or_else(|| free(port), |port| is_forward(&serve, port));
+        let open = is_open(&serve, forward, &ports, &node.addresses());
         if !open && !FORWARDS.into_iter().any(free) {
             value["dashboard"] = "conflict".into();
             return value;
@@ -273,7 +404,7 @@ impl Tailscale {
         let Some(saved) = saved else {
             return value;
         };
-        if saved.host != name || saved.apps != node.names || !open {
+        if (saved.host != name || saved.apps != node.names || !open) && !self.changes() {
             let own = Arc::clone(self);
             std::thread::spawn(move || own.renew(AGAIN));
         }
@@ -289,39 +420,6 @@ impl Tailscale {
         value
     }
 
-    /// The port Tailscale has to pass on so that other devices reach the proxy, and where to.
-    fn detour(&self, root: &Path, node: &Node, name: &str) -> io::Result<Option<(u16, String)>> {
-        let proxy = Docker::context(&self.context).inspect(PROXY)?;
-        let ports = install::ports(root, Some(&proxy));
-        let addresses: Vec<&str> = node.status["Self"]["TailscaleIPs"].texts().collect();
-        let (direct, target) =
-            reach(&ports.listen, ports.https, &addresses).ok_or_else(|| refuse("The proxy has no HTTPS port."))?;
-
-        let serve = read("serve-config")?;
-        let saved = Names::read(root).filter(|names| names.host == name);
-        let current = saved
-            .and_then(|names| names.forward)
-            .filter(|port| is_forward(&serve, *port) || !is_taken(&serve, *port));
-        let old = old_address(&serve, name).filter(|(_, behind)| !answers(*behind));
-        let known = current.or(old.map(|(port, _)| port));
-        if known.is_none() && direct && !is_taken(&serve, ports.https) {
-            return Ok(None);
-        }
-        let used = |port: u16| {
-            let mut own = addresses.iter().filter_map(|address| address.parse::<IpAddr>().ok());
-            own.any(|address| {
-                TcpListener::bind((address, port)).is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
-            })
-        };
-        let port = known.or_else(|| {
-            FORWARDS
-                .into_iter()
-                .find(|port| !is_taken(&serve, *port) && !used(*port))
-        });
-        let port = port.ok_or_else(|| refuse(TAKEN))?;
-        Ok(Some((port, target)))
-    }
-
     /// Gets the current certificate and hands it to the proxy.
     fn certify(&self) -> io::Result<()> {
         let root = self.root.as_deref().ok_or(io::ErrorKind::NotFound)?;
@@ -333,7 +431,7 @@ impl Tailscale {
         });
         let apps = every.is_some();
         let (cert, key) = every.map_or_else(|| pair(name), Ok)?;
-        let detour = self.detour(root, &node, name)?;
+        let detour = detour(&Docker::context(&self.context), root, &node, name)?;
         let names = Names {
             host: name.to_owned(),
             apps,
@@ -346,15 +444,25 @@ impl Tailscale {
             files::replace(&file, text.as_bytes(), 0o600)?;
         }
         let Some((port, target)) = detour else { return Ok(()) };
-        // Tailscale refuses to turn one kind of address into another. The file above remembers what is still missing.
-        change_serve(|serve| {
-            if is_forward(serve, port) {
-                serve.clone()
-            } else {
-                without(serve, name, port)
-            }
-        })?;
-        change_serve(|serve| with_forward(serve, port, &target))
+        // The file above remembers what is still missing.
+        pass_on(name, port, &target)
+    }
+
+    /// Orbis is being changed, and whoever does that takes care of Tailscale.
+    fn changes(&self) -> bool {
+        self.state.join(change::FILE).exists()
+    }
+
+    /// After anything else gave the proxy another port or address.
+    fn keep_forward(&self) -> io::Result<()> {
+        let (Some(root), Ok(_last), false) = (&self.root, self.certificates.try_lock(), self.changes()) else {
+            return Ok(());
+        };
+        let docker = Docker::context(&self.context);
+        if Names::read(root).is_none() || leads_here(&docker, root) {
+            return Ok(());
+        }
+        follow_proxy(&docker, root, |_| Ok(()))
     }
 
     fn renew(&self, pause: Duration) -> bool {
@@ -386,7 +494,7 @@ impl Tailscale {
         let Some((_, behind)) = old_address(&read("serve-config")?, name) else {
             return Ok(false);
         };
-        match self.state.join(change::FILE).exists() || answers(behind) {
+        match self.changes() || answers(behind) {
             true => Err(io::ErrorKind::ResourceBusy.into()),
             false => Ok(true),
         }
@@ -446,6 +554,7 @@ impl Tailscale {
             while let Some(left) = next.checked_sub(start.elapsed()).filter(|left| !left.is_zero()) {
                 std::thread::sleep(left.min(LOOK));
                 let _ = self.keep_doors();
+                let _ = self.keep_forward();
             }
         }
     }
@@ -550,6 +659,11 @@ impl Tailscale {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+
+    thread_local! {
+        pub static SOCKET: RefCell<PathBuf> = RefCell::new("/nonexistent".into());
+    }
 
     fn node(change: impl FnOnce(&mut Value)) -> Node {
         let mut status = json!({
@@ -628,6 +742,131 @@ mod tests {
             with_forward(&without(&Value::Null, name, 8443), 8443, "127.0.0.1:443"),
             json!({ "TCP": { "8443": { "TCPForward": "127.0.0.1:443" } } })
         );
+    }
+
+    /// Answers like Tailscale. The first change meets one that somebody else made meanwhile.
+    fn tailscaled(path: &Path, serve: Value) -> Arc<Mutex<(u64, Value)>> {
+        use std::io::{Read, Write};
+        let listener = std::os::unix::net::UnixListener::bind(path).unwrap();
+        let kept = Arc::new(Mutex::new((1, serve)));
+        let all = Arc::clone(&kept);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let (mut bytes, mut piece) = (Vec::new(), [0; 4096]);
+                let (head, body) = loop {
+                    let count = stream.read(&mut piece).unwrap();
+                    bytes.extend_from_slice(&piece[..count]);
+                    let text = String::from_utf8_lossy(&bytes).into_owned();
+                    let Some((head, body)) = text.split_once("\r\n\r\n") else {
+                        continue;
+                    };
+                    let length = head.lines().find_map(|line| {
+                        let (name, value) = line.split_once(": ")?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.parse::<usize>().unwrap())
+                    });
+                    if body.len() >= length.unwrap_or(0) {
+                        break (head.to_owned(), body.to_owned());
+                    }
+                };
+                let mut kept = all.lock().unwrap();
+                let (mut status, mut answer) = ("200 OK", kept.1.to_string());
+                if head.contains("/status") {
+                    answer = node(|status| status["Self"]["TailscaleIPs"] = json!(["100.64.0.7"]))
+                        .status
+                        .to_string();
+                } else if head.starts_with("POST") {
+                    if kept.0 == 1 {
+                        kept.0 = 2;
+                        kept.1["TCP"]["21002"] = json!({ "HTTPS": true });
+                    }
+                    if head.contains(&format!("If-Match: {}\r\n", kept.0))
+                        || head.ends_with(&format!("If-Match: {}", kept.0))
+                    {
+                        *kept = (kept.0 + 1, serde_json::from_str(&body).unwrap());
+                    } else {
+                        (status, answer) = ("412 Precondition Failed", "etag mismatch".to_owned());
+                    }
+                }
+                let head = format!(
+                    "HTTP/1.1 {status}\r\nEtag: {}\r\nContent-Length: {}\r\n\r\n",
+                    kept.0,
+                    answer.len()
+                );
+                stream.write_all((head + &answer).as_bytes()).unwrap();
+            }
+        });
+        kept
+    }
+
+    #[test]
+    fn follows_the_proxy_and_back_and_leaves_everything_else() {
+        let root = crate::fake::Folder::new("follow");
+        std::fs::create_dir_all(root.join("traefik/dynamic")).unwrap();
+        let fake = crate::fake::Fake::whole(&root);
+        let docker = fake.docker();
+        let listens = |port: u16, address: &str| {
+            let bound = json!([{ "HostIp": address, "HostPort": port.to_string() }]);
+            let _ = docker.force_remove(PROXY);
+            fake.add(
+                PROXY,
+                &json!({ "HostConfig": { "PortBindings": { "443/tcp": bound } } }),
+            );
+        };
+        let names = |forward| Names {
+            host: "home.tail1234.ts.net".into(),
+            apps: false,
+            forward,
+            cert: "-----BEGIN CERTIFICATE-----\nA\n".into(),
+            key: "K\n".into(),
+        };
+        let save = |forward| std::fs::write(root.join(FILE), names(forward).text()).unwrap();
+        let others = json!({
+            "TCP": { "9000": { "TCPForward": "127.0.0.1:22" }, "21001": { "HTTPS": true } },
+            "Web": { "home.tail1234.ts.net:21001": { "Handlers": { "/": { "Proxy": "http://127.0.0.1:989/orbis-1" } } } },
+            "AllowFunnel": { "home.tail1234.ts.net:9000": true },
+        });
+        let kept = tailscaled(&root.join("tailscaled"), with_forward(&others, 8443, "127.0.0.1:443"));
+        SOCKET.set(root.join("tailscaled"));
+        let mut expected = others.clone();
+        expected["TCP"]["21002"] = json!({ "HTTPS": true });
+        let serves = |forward: Option<&str>| {
+            let wanted = forward.map_or_else(|| expected.clone(), |target| with_forward(&expected, 8443, target));
+            assert_eq!(kept.lock().unwrap().1, wanted);
+        };
+
+        listens(443, "");
+        save(Some(8443));
+        assert!(leads_here(&docker, &root));
+        listens(4443, "");
+        assert!(!leads_here(&docker, &root), "it still leads to the old port");
+        follow_proxy(&docker, &root, |_| panic!("it was there before")).unwrap();
+        assert!(leads_here(&docker, &root));
+        serves(Some("127.0.0.1:4443"));
+        listens(443, "192.168.0.9");
+        follow_back(&docker, &root, None).unwrap();
+        serves(Some("192.168.0.9:443"));
+
+        change_serve(|_| expected.clone()).unwrap();
+        listens(443, "");
+        save(None);
+        assert!(leads_here(&docker, &root), "it needs no help");
+        listens(443, "192.168.0.9");
+        assert!(!leads_here(&docker, &root));
+        let mut added = None;
+        follow_proxy(&docker, &root, |port| {
+            added = Some(port);
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!((added, Names::read(&root).unwrap().forward), (Some(8443), Some(8443)));
+        serves(Some("192.168.0.9:443"));
+        listens(443, "");
+        save(None);
+        follow_back(&docker, &root, added).unwrap();
+        serves(None);
+        assert_eq!(Names::read(&root).unwrap().forward, None);
     }
 
     #[test]
