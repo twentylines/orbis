@@ -81,7 +81,8 @@ class DashboardRoutes {
 
   @Get('apps/:urn/compose-diff')
   compose() {
-    return { new: JSON.stringify({ services: { web: { ports: ['8080:80'], volumes: ['/data:/data:ro'] } } }) };
+    const compose = JSON.stringify({ services: { web: { ports: ['8080:80'], volumes: ['/data:/data:ro'] } } });
+    return { current: compose, new: compose };
   }
 
   @Get('app-context')
@@ -190,6 +191,22 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v1/orbis/power') {
+      if (!body) {
+        response.end(JSON.stringify({ job: { id: 'power-1', action: 'suspend', state: phase === 'running' ? 'accepted' : 'complete' } }));
+        return;
+      }
+      const input = JSON.parse(body);
+      received(input);
+      response
+        .writeHead(202)
+        .end(
+          JSON.stringify(
+            input.action === 'reboot' ? { state: 'restarting', jobId: input.planId } : { state: 'accepted', action: input.action, jobId: 'power-1' },
+          ),
+        );
+      return;
+    }
     const said = hostSays[route];
     const sent = body ? Object.keys(JSON.parse(body) as object) : undefined;
     if (!said || String(sent) !== String(said.body && Object.keys(said.body))) misunderstood.push(`${route} ${sent}`);
@@ -564,7 +581,7 @@ it('carries out exactly what the person confirms, once', async () => {
   expect(both.map(({ status }) => status).sort()).toEqual([201, 409]);
   expect(received).toHaveBeenCalledExactlyOnceWith(3, { urn: 'photos:store', action: 'restart' });
   await decide(id, String(second?.id), true);
-  expect(received).toHaveBeenLastCalledWith({ planId: 'plan-1' });
+  expect(received).toHaveBeenLastCalledWith({ action: 'reboot', planId: 'plan-1' });
   expect((await decide(id, String(first?.id), true)).status).toBe(409);
   expect(actions(await ended(id))).toMatchObject([{ state: 'done', result: expect.stringContaining('task-1') }, { state: 'done' }]);
 });
@@ -1005,7 +1022,7 @@ it('derives update access, revision and downtime from the package', async () => 
     access: { network: ['8080:80'], folders: ['/data:/data:ro'], complete: true },
     revision: expect.any(String),
   });
-  expect(card?.approval?.changes).toContainEqual({ label: 'Version', before: '2.1', after: '2.4.0' });
+  expect(card?.approval?.changes).toEqual([{ label: 'Version', before: '2.1', after: '2.4.0' }]);
 });
 
 it('runs a second step only after a second yes', async () => {
@@ -1026,4 +1043,27 @@ it('runs a second step only after a second yes', async () => {
   expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done' }]);
   expect(received).toHaveBeenCalledTimes(2);
   expect(questions).toHaveLength(3);
+});
+
+it('keeps a power receipt pending and never grants the program power itself', async () => {
+  await enable();
+  phase = 'running';
+  program = async ({ key }, say) => {
+    expect((await use(key, 'suspend_orbis', { action: 'poweroff' })).error).toBe(true);
+    await use(key, 'suspend_orbis');
+    say({ done: true });
+  };
+  const { id } = await ask('Suspend Orbis');
+  const first = actions(await ended(id))[0] as AssistantAction;
+  expect(first.approval).toMatchObject({ tool: 'suspend_orbis', effects: { disconnect: true, downtime: true } });
+  expect(first.details[0]?.value).toContain('Apps keep running');
+  expect(received).not.toHaveBeenCalled();
+  await decide(id, first.id, true);
+  expect(received).toHaveBeenCalledExactlyOnceWith({ action: 'suspend' });
+  expect(actions((await read(id)).messages[1] as AssistantMessage)[0]).toMatchObject({ state: 'running', progress: { status: 'accepted' } });
+  expect((await decide(id, first.id, true)).status).toBe(409);
+  expect(questions).toHaveLength(1);
+  phase = 'succeeded';
+  await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
+  expect(actions(await ended(id))[0]?.state).toBe('done');
 });

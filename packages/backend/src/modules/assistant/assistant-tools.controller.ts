@@ -1,3 +1,4 @@
+import { isPower, powerActions, powerPlan } from './assistant-power';
 import { isRecord } from '@/common/values';
 import { BadRequestException, Body, Controller, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
@@ -36,11 +37,12 @@ export class AssistantToolsController {
       isRecord(body.params)
     ) {
       const { name, arguments: args } = body.params;
-      if (typeof name === 'string' && (isReview(name) || name === 'save_theme_draft')) {
+      if (typeof name === 'string' && (isReview(name) || name === 'save_theme_draft' || (isPower(name) && name !== 'restart_server'))) {
         const api = new AgentApi(port, agent.userId, { name: 'Assistant', rights: [] }, (message) => message);
         const send = (text: string, isError = false) =>
           response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
         try {
+          if (isPower(name)) return send(await agent.person.suggest(name, checkInput(args ?? {}, {}), powerPlan()));
           if (isReview(name)) {
             const input = checkInput(args, target, ['id']);
             return send(await agent.person.suggest(name, input, { effects: [], targets: [] }));
@@ -70,6 +72,14 @@ export class AssistantToolsController {
         description: 'Save a theme for preview. Only replace your own draft using its last digest as replaces.',
         inputSchema: objectSchema(save?.input ?? {}, ['files']),
       });
+      for (const [name, power] of Object.entries(powerActions))
+        if (name !== 'restart_server')
+          reply.result.tools.push({
+            name,
+            title: power.title,
+            description: `Ask for a separate confirmation. ${power.effect} ${power.resume} Wait for Orbis to report the outcome.`,
+            inputSchema: objectSchema({}),
+          });
       for (const [name, title] of Object.entries(reviews))
         reply.result.tools.push({
           name,

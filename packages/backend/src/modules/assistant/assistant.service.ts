@@ -1,3 +1,4 @@
+import { isPower, powerPlan, sendPower } from './assistant-power';
 import { hostJob, jobStatus } from './assistant-jobs';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { appearance, applied, isReview } from './assistant-appearance';
@@ -863,7 +864,7 @@ ${JSON.stringify({ requested, outcomes })}`,
       while (!signal.aborted) {
         const host = hostJob(suggestion.tool);
         const task = host
-          ? await jobStatus(this.api(port, conversation.userId), suggestion.tool, taskId)
+          ? await jobStatus(this.api(port, conversation.userId), suggestion.tool, taskId, signal)
           : (await this.tasks.read()).tasks.find((t) => t.id === taskId);
         if (signal.aborted) return;
         if (task && 'appUrn' in task && task.appUrn !== suggestion.input.app) throw new Error('The task belongs to a different app.');
@@ -915,7 +916,7 @@ ${JSON.stringify({ requested, outcomes })}`,
     try {
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
-      const current = look?.plan ?? (await planOf(tool, input, api));
+      const current = isPower(tool) && tool !== 'restart_server' ? powerPlan() : (look?.plan ?? (await planOf(tool, input, api)));
       const next = { ...suggestion, plan: current, stage: undefined };
       const card = await approval(randomUUID(), next, this.marketplace, api, look?.subject ?? (await subjectOf(input, api).catch(() => undefined)));
       if (look) card.appearance = look.appearance;
@@ -947,7 +948,9 @@ ${JSON.stringify({ requested, outcomes })}`,
       suggestion.stage = 'dispatching';
       await this.save(conversation);
       if (suggestion.stop) throw new ToolError('This request was stopped.');
-      const answer = await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
+      const answer = isPower(tool)
+        ? await sendPower(tool, input.plan, this.life.signal)
+        : await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
       action.state = answer.isError ? 'failed' : 'done';
       action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
       const value = parsed(action.result);
@@ -959,6 +962,10 @@ ${JSON.stringify({ requested, outcomes })}`,
         action.state = 'running';
         action.isTask = true;
         suggestion.task = taskId;
+        if (isPower(tool)) {
+          action.progress = { id: taskId, status: 'accepted' };
+          action.result = 'The Host accepted the request. Waiting for confirmation.';
+        }
         if (suggestion.stop) throw new ToolError('Stopped following this job. It may still be running.');
         suggestion.stage = 'task';
         await this.save(conversation);
@@ -968,7 +975,9 @@ ${JSON.stringify({ requested, outcomes })}`,
     } catch (error) {
       action.state = suggestion.stage === 'dispatching' ? 'unsure' : 'failed';
       action.result =
-        error instanceof ToolError ? hideSecretLines(error.message) : 'Orbis could not verify the result. Check the target before trying again.';
+        error instanceof ToolError || error instanceof HostProblem
+          ? hideSecretLines(error.message)
+          : 'Orbis could not verify the result. Check the target before trying again.';
     } finally {
       this.deciding.delete(action.id);
     }

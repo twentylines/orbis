@@ -35,14 +35,14 @@ function open(endpoint: string, body: unknown, signal: AbortSignal) {
   });
 }
 
-async function whole(response: http.IncomingMessage) {
+async function whole(response: http.IncomingMessage, expected = 200) {
   let text = '';
   for await (const chunk of response.setEncoding('utf8')) {
     text += chunk;
     if (text.length > maximumLine) throw new HostProblem('The Orbis host service sent more than Orbis accepts.');
   }
   const answer: unknown = JSON.parse(text);
-  if (response.statusCode === 200) return answer;
+  if (response.statusCode === expected) return answer;
   if (response.statusCode === 404) throw new HostProblem('Update the Orbis host service to use the assistant.');
   throw new HostProblem(isRecord(answer) && typeof answer.error === 'string' ? answer.error : 'The Orbis host service refused this.');
 }
@@ -103,4 +103,8 @@ async function* events<T>(endpoint: string, question: unknown, signal: AbortSign
     if (rest.length > maximumLine) throw new HostProblem('The Orbis host service sent more than Orbis accepts.');
     for (const line of lines) if (line) yield JSON.parse(line) as T;
   }
+}
+
+export async function powerRequest(body: { action: string; planId?: unknown } | undefined, signal: AbortSignal) {
+  return whole(await open('/v1/orbis/power', body, within(15000, signal)), body ? 202 : 200);
 }
