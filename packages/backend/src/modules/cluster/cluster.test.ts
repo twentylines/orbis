@@ -95,7 +95,7 @@ describe('cluster network target restrictions', () => {
   ])('refuses non-private or ambiguous target %s', (address) => expect(privateAddress(address)).toBe(false));
   it('requires deliberate LAN HTTP consent and rejects URL credentials, queries, fragments and paths', () => {
     expect(clusterOrigin('http://192.168.0.2', true).origin).toBe('http://192.168.0.2');
-    expect(() => clusterOrigin('http://192.168.0.2')).toThrow('HTTPS');
+    expect(() => clusterOrigin('http://192.168.0.2')).toThrow('https://');
     for (const url of [
       'https://user:pass@192.168.0.2',
       'https://192.168.0.2/api',
