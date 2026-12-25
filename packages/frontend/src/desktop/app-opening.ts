@@ -115,6 +115,12 @@ export function appEmbeddingBoundary(url: string | undefined, origin: string): A
 
 export function appEmbeddingWarning(check?: AppEmbeddingCheck, urn?: string) {
   if (check?.status === 'blocked') {
+    if (check.reason === 'local-operator')
+      return {
+        blocked: true,
+        title: 'This window needs local access',
+        description: 'Only an operator on the server’s local network can use this window. You can open the app directly in a tab.',
+      };
     if (check.reason === 'secure-context')
       return {
         blocked: true,

@@ -42,6 +42,7 @@ use assistant::Assistant;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
+pub(crate) use nearby::on_lan;
 use packages::Packages;
 use processes::Processes;
 use restart::Restart;
