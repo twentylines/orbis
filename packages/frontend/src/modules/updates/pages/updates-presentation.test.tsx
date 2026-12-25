@@ -28,8 +28,8 @@ function renderVersions(blocked = false, failed = false) {
     client.setQueryData(versionQueryKey, {
       installed: 'v0.9.14-beta.3',
       channel: 'nightly',
-      minimum: '0.9.14',
       complete: true,
+      offline: null,
       versions: [
         { tag: 'v0.9.14-beta.2', operation: 'downgrade' },
         { tag: 'v0.9.13-beta.1', operation: 'downgrade' },
@@ -38,7 +38,7 @@ function renderVersions(blocked = false, failed = false) {
     });
   const markup = renderToStaticMarkup(
     <QueryClientProvider client={client}>
-      <SentinelVersions token="fixture" blocked={blocked} onSubmitting={() => {}} />
+      <SentinelVersions token="fixture" blocked={blocked} dashboard starting={false} onSubmitting={() => {}} onInstall={() => {}} />
     </QueryClientProvider>,
   );
   expect(client.getMutationCache().getAll()).toHaveLength(0);
@@ -56,9 +56,9 @@ test('Sentinel offers only eligible versions and requires an explicit review', (
   expect(markup).not.toContain('Cancel');
   expect(markup).not.toContain('Force downgrade');
 });
-test('interrupted hosts can browse eligible downgrades but cannot review or install until recovered', () => {
+test('a running update leaves the versions readable but installs none', () => {
   const markup = renderVersions(true);
-  expect(markup).toContain('Finish recovery');
+  expect(markup).toContain('Wait for the update to finish, or stop it');
   expect(markup).toContain('Choose a version');
   expect(markup).not.toContain('0.9.13');
   expect(markup).not.toContain('Review version');

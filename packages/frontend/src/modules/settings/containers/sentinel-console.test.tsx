@@ -331,17 +331,31 @@ test.each([
   client.clear();
 });
 
-test.each([
-  [undefined, /Restart Orbis first/],
-  [401, /Sign in to Orbis first/],
-])('recovery works without the dashboard after status %s', async (status, reason) => {
-  const client = new QueryClient();
-  vi.mocked(hostRequest).mockRejectedValue(Object.assign(new Error('private diagnostic'), { status }));
+type Answers = Record<string, object | undefined>;
+const down = { available: true, coreState: 'exited', coreHealth: 'unknown', job: null };
+/** Answers for each action of Sentinel, and for the task that an action started. */
+function sentinelAnswers(answers: Answers, task: object = { state: 'done', step: 'removing', reason: null }) {
   vi.mocked(dashboardFetch).mockImplementation(async (url, init) => {
-    if (String(url).endsWith('/status')) return Response.json({ available: true, coreState: 'exited', coreHealth: 'unknown', job: null });
-    if (String(url).endsWith('/control')) return Response.json({ state: 'accepted', jobId: 'test' }, { status: 202 });
+    const body = init?.body ? JSON.parse(String(init.body)) : {};
+    if (String(url).endsWith('/lock')) return new Response(null, { status: 204 });
+    if (String(url).endsWith('/status')) return Response.json(body.taskId ? task : down);
+    if (String(url).endsWith('/control')) {
+      const answer = answers[body.action];
+      return answer instanceof Response ? answer : Response.json(answer ?? { state: 'accepted', jobId: 'task' });
+    }
+    if (String(url).startsWith('/api/')) return Response.json({ message: 'The dashboard is busy.' }, { status: 503 });
     return Response.json(init?.method === 'POST' ? { recoveryToken: token, lifetime: 600000 } : { requiresTotp: false });
   });
+}
+const sent = (action: string) =>
+  vi
+    .mocked(dashboardFetch)
+    .mock.calls.filter(([url]) => url === '/recovery/api/control')
+    .map(([, init]) => JSON.parse(String(init?.body)))
+    .filter((body) => body.action === action);
+async function withoutDashboard(status?: number) {
+  const client = new QueryClient();
+  vi.mocked(hostRequest).mockRejectedValue(Object.assign(new Error('private diagnostic'), { status }));
   const view = render(
     <QueryClientProvider client={client}>
       <SentinelConsole />
@@ -349,17 +363,103 @@ test.each([
   );
   await unlock(view);
   expect(view.queryByText(/private diagnostic/)).toBeNull();
-  fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
-  await view.findByText(reason);
-  fireEvent.click(view.getByRole('button', { name: /Cancel|Close/ }));
+  return { view, close: () => [view.unmount(), client.clear()] };
+}
+async function pick(view: ReturnType<typeof render>, menu: string, option: string) {
+  fireEvent.keyDown(await view.findByRole('button', { name: menu }), { key: 'ArrowDown' });
+  fireEvent.click(await view.findByRole('menuitemradio', { name: option }));
+}
+function confirmWith(view: ReturnType<typeof render>, phrase: string) {
+  const input = view.getByLabelText(`Type ${phrase} to confirm`) as HTMLInputElement;
+  fireEvent.change(input, { target: { value: phrase } });
+  if (!input.form) throw new Error('Missing form');
+  fireEvent.submit(input.form);
+}
+
+test.each([undefined, 401])('every recovery control works without the dashboard after status %s', async (status) => {
+  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null } });
+  const { view, close } = await withoutDashboard(status);
+  for (const name of ['Reset Orbis', 'Uninstall dashboard']) {
+    fireEvent.click(view.getByRole('button', { name: new RegExp(name) }));
+    expect(view.queryByText(/Restart Orbis first|Sign in to Orbis first/)).toBeNull();
+    fireEvent.click(view.getByRole('button', { name: 'Cancel' }));
+  }
   fireEvent.click(view.getByRole('button', { name: /Restart Orbis/ }));
   fireEvent.click(view.getByRole('button', { name: 'Restart Orbis' }));
-  await waitFor(() => {
-    const call = vi.mocked(dashboardFetch).mock.calls.find(([url]) => url === '/recovery/api/control');
-    expect(JSON.parse(String(call?.[1]?.body))).toEqual({ action: 'restart-orbis', recoveryToken: token });
+  await waitFor(() => expect(sent('restart-orbis')).toEqual([{ action: 'restart-orbis', recoveryToken: token }]));
+  close();
+});
+
+test.each([
+  ['done', { state: 'done', step: 'removing', reason: null }, /The dashboard was removed/],
+  [
+    'failed',
+    { state: 'failed', step: 'removing', reason: 'Docker does not answer. Restart the server.' },
+    'Docker does not answer. Restart the server.',
+  ],
+])('an uninstall without the dashboard tells when it %s', async (_, task, result) => {
+  sentinelAnswers({}, task);
+  const { view, close } = await withoutDashboard();
+  fireEvent.click(view.getByRole('button', { name: /Uninstall dashboard/ }));
+  confirmWith(view, 'UNINSTALL ORBIS');
+  expect(await view.findByText(result)).toBeTruthy();
+  expect(sent('uninstall')).toEqual([{ action: 'uninstall', recoveryToken: token, confirmation: 'UNINSTALL ORBIS' }]);
+  close();
+});
+
+test('a lost database says what is lost before a reset can be confirmed', async () => {
+  sentinelAnswers(
+    { 'review-reset': { databaseLost: true, reason: 'The database folder is missing.', keep: 'Accounts cannot be kept.' } },
+    { state: 'failed', step: 'accounts', reason: 'The disk is full. Nothing was changed.' },
+  );
+  const { view, close } = await withoutDashboard();
+  fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
+  expect((await view.findByRole('alert')).textContent).toContain('You will lose all accounts, links, added app stores');
+  expect(view.getByText('The database folder is missing.')).toBeTruthy();
+  fireEvent.keyDown(view.getByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
+  expect((await view.findAllByRole('menuitemradio')).map((entry) => entry.textContent)).toEqual(['Remove all accounts']);
+  fireEvent.click(view.getByRole('menuitemradio', { name: 'Remove all accounts' }));
+  fireEvent.change(view.getByLabelText('Current account password'), { target: { value: 'fixture' } });
+  confirmWith(view, 'REMOVE ACCOUNTS');
+  expect(await view.findByText('The disk is full. Nothing was changed.')).toBeTruthy();
+  expect(sent('reset')).toEqual([
+    { action: 'reset', recoveryToken: token, confirmation: 'REMOVE ACCOUNTS', accounts: 'remove', databaseLost: true, password: 'fixture' },
+  ]);
+  expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => url === '/api/system-reset')).toBe(false);
+  close();
+});
+
+test('versions stay available without internet and an installation goes through Sentinel', async () => {
+  const id = '332e7f58-d7a9-459a-aecb-4b5cce086d3a';
+  sentinelAnswers({
+    versions: {
+      installed: 'v0.9.16-beta.5',
+      channel: 'nightly',
+      complete: false,
+      offline: 'This server cannot reach GitHub.',
+      versions: [{ tag: 'v0.9.16-beta.4', operation: 'downgrade' }],
+    },
+    'review-version': {
+      currentTag: 'v0.9.16-beta.5',
+      targetTag: 'v0.9.16-beta.4',
+      operation: 'downgrade',
+      identity: 'sha256:fixture',
+      warnings: ['This version cannot read the current database.'],
+    },
+    'install-version': { state: 'accepted', jobId: id },
   });
-  view.unmount();
-  client.clear();
+  window.location.hash = '#versions';
+  const { view, close } = await withoutDashboard();
+  window.location.hash = '';
+  expect(await view.findByText(/This server cannot reach GitHub.*already on this server/)).toBeTruthy();
+  await pick(view, 'Choose a version', '0.9.16 beta 4 · Downgrade');
+  fireEvent.click(view.getByRole('button', { name: 'Review version' }));
+  expect(await view.findByText('This version cannot read the current database.')).toBeTruthy();
+  expect(sent('install-version')).toEqual([]);
+  fireEvent.click(view.getByRole('button', { name: 'Downgrade' }));
+  expect(await view.findByText(/The installation has started/)).toBeTruthy();
+  expect(sent('install-version')).toEqual([{ action: 'install-version', tag: 'v0.9.16-beta.4', identity: 'sha256:fixture', recoveryToken: token }]);
+  close();
 });
 
 test('the console separates power and dashboard actions, and cancel restores the selected control', async () => {
@@ -439,35 +539,24 @@ test('Return to Orbis shows the workspace loader while revoking the grant and st
   }
 });
 
-test('Sentinel covers a pending reset and restores the form if the server rejects it', async () => {
-  const client = new QueryClient();
-  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
-  const view = render(
-    <QueryClientProvider client={client}>
-      <SentinelConsole />
-    </QueryClientProvider>,
-  );
-  try {
-    await unlock(view);
-    fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
-    fireEvent.keyDown(view.getByRole('button', { name: 'Reset options' }), { key: 'ArrowDown' });
-    fireEvent.click(await view.findByRole('menuitemradio', { name: 'Keep all accounts' }));
-    const input = view.getByLabelText('Type RESET ORBIS to confirm');
-    fireEvent.change(input, { target: { value: 'RESET ORBIS' } });
-    const request = Promise.withResolvers<Response>();
-    vi.mocked(dashboardFetch).mockReturnValueOnce(request.promise);
-    const form = input.closest('form');
-    if (!form) throw new Error('Missing reset form');
-    fireEvent.submit(form);
-    expect(view.getByRole('dialog', { name: 'Requesting reset' })).toBeTruthy();
-    request.resolve(Response.json({}, { status: 409 }));
-    await waitFor(() => expect(view.queryByLabelText('Requesting reset')).toBeNull());
-    expect(view.getByLabelText('Type RESET ORBIS to confirm')).toBeTruthy();
-    expect(document.documentElement.dataset.orbisResetStartup).toBeUndefined();
-  } finally {
-    view.unmount();
-    client.clear();
-  }
+test('Sentinel covers a pending reset and takes over if the dashboard cannot do it', async () => {
+  const { view, close } = await unlockedWith({ job: null });
+  sentinelAnswers({ 'review-reset': { databaseLost: false, reason: null, keep: null } }, { state: 'failed', step: 'accounts', reason: 'Not done.' });
+  fireEvent.click(view.getByRole('button', { name: /Reset Orbis/ }));
+  await pick(view, 'Reset options', 'Keep all accounts');
+  const request = Promise.withResolvers<Response>();
+  vi.mocked(dashboardFetch).mockReturnValueOnce(request.promise);
+  confirmWith(view, 'RESET ORBIS');
+  expect(view.getByRole('dialog', { name: 'Requesting reset' })).toBeTruthy();
+  request.resolve(Response.json({}, { status: 409 }));
+  await waitFor(() => expect(view.queryByLabelText('Requesting reset')).toBeNull());
+  expect(view.getByText(/Sentinel can do it instead/)).toBeTruthy();
+  expect(document.documentElement.dataset.orbisResetStartup).toBeUndefined();
+  await pick(view, 'Reset options', 'Keep all accounts');
+  confirmWith(view, 'RESET ORBIS');
+  expect(await view.findByText('Not done.')).toBeTruthy();
+  expect(sent('reset')).toEqual([{ action: 'reset', recoveryToken: token, confirmation: 'RESET ORBIS', accounts: 'keep', databaseLost: false }]);
+  close();
 });
 
 test('leaving recovery discards the unlock and any pending confirmations', async () => {
@@ -513,20 +602,19 @@ test('returning to a tab with a different session locks the console', async () =
 
 test('Switch version uses the Orbis menu and waits for review before requesting a change', async () => {
   const client = new QueryClient();
-  vi.mocked(hostRequest).mockImplementation(async (path) =>
-    path === 'versions'
-      ? {
-          installed: 'v0.9.16-beta.5',
-          channel: 'nightly',
-          versions: [
-            { tag: 'v0.9.16-beta.4', operation: 'downgrade' },
-            { tag: 'v0.9.16', operation: 'update' },
-          ],
-          minimum: '0.9.15-beta.2',
-          complete: true,
-        }
-      : { available: true, coreHealth: 'healthy', job: null },
-  );
+  vi.mocked(hostRequest).mockResolvedValue({ available: true, coreHealth: 'healthy', job: null });
+  sentinelAnswers({
+    versions: {
+      installed: 'v0.9.16-beta.5',
+      channel: 'nightly',
+      versions: [
+        { tag: 'v0.9.16-beta.4', operation: 'downgrade' },
+        { tag: 'v0.9.16', operation: 'update' },
+      ],
+      complete: true,
+      offline: null,
+    },
+  });
   const view = render(
     <QueryClientProvider client={client}>
       <SentinelConsole />
@@ -547,7 +635,7 @@ test('Switch version uses the Orbis menu and waits for review before requesting 
     fireEvent.click(await view.findByRole('menuitemradio', { name: /Update/ }));
     expect(trigger.textContent).toContain('Update');
     expect(view.queryByText(/A downgrade removes/)).toBeNull();
-    expect(vi.mocked(hostRequest).mock.calls.some(([path]) => path.startsWith('versions/'))).toBe(false);
+    expect(sent('review-version')).toEqual([]);
   } finally {
     view.unmount();
     client.clear();
@@ -556,11 +644,13 @@ test('Switch version uses the Orbis menu and waits for review before requesting 
 
 test('the controls prioritise power choices and leave completed updates in the version view', async () => {
   const client = new QueryClient();
-  vi.mocked(hostRequest).mockImplementation(async (path) =>
-    path === 'versions'
-      ? { installed: 'v0.9.14-beta.5', channel: 'nightly', versions: [], minimum: '0.9.14', complete: true }
-      : { available: true, coreHealth: 'healthy', currentTag: 'v0.9.14-beta.5', job: { state: 'complete', targetTag: 'v0.9.14-beta.5' } },
-  );
+  vi.mocked(hostRequest).mockResolvedValue({
+    available: true,
+    coreHealth: 'healthy',
+    currentTag: 'v0.9.14-beta.5',
+    job: { state: 'complete', targetTag: 'v0.9.14-beta.5' },
+  });
+  sentinelAnswers({ versions: { installed: 'v0.9.14-beta.5', channel: 'nightly', versions: [], complete: true, offline: null } });
   const view = render(
     <QueryClientProvider client={client}>
       <SentinelConsole />

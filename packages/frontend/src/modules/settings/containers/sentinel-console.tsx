@@ -3,7 +3,7 @@ import { StartupSurface } from '@/components/startup/startup-surface';
 import { SentinelShutdown } from './sentinel-shutdown';
 import { SentinelControls } from './sentinel-controls';
 import { UpdateStages } from '@/components/recovery-progress/update-stages';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SentinelUnlock, sentinelReason, sentinelRequest, type RecoveryGrant } from './sentinel-access';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -90,7 +90,11 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
   const [grant, setGrant] = useState<RecoveryGrant>();
   const [returning, setReturning] = useState(false);
   const [review, setReview] = useState<string>();
+  const working = useRef(false);
+  const [awaited, setAwaited] = useState<string>();
   const lock = useCallback(() => {
+    // A reset can remove the account this was unlocked with. How it went still has to be told.
+    if (working.current) return;
     setReview(undefined);
     setGrant(undefined);
     if (grant) void sentinelRequest('lock', { recoveryToken: grant.recoveryToken }).catch(() => undefined);
@@ -146,13 +150,16 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         return { ...(await hostRequest<CoreUpdateStatus>('status', undefined, signal)), dashboard: 'ready' };
       } catch (error) {
         const { status } = error as { status?: number };
-        const value = await sentinelRequest<CoreUpdateStatus>('status', grant && { recoveryToken: grant.recoveryToken }, signal);
+        const value = await sentinelRequest<CoreUpdateStatus>('status', grant && { recoveryToken: grant.recoveryToken }, signal).catch((refused) => {
+          if (!grant || (refused.status !== 401 && refused.status !== 403)) throw refused;
+          return sentinelRequest<CoreUpdateStatus>('status', undefined, signal);
+        });
         return { ...value, dashboard: status === 401 || status === 403 ? 'signed-out' : 'down' };
       }
     },
     enabled: active,
     retry: false,
-    refetchInterval: ({ state }) => (state.error || coreJobIsActive(state.data?.job) ? 2000 : 10000),
+    refetchInterval: ({ state }) => (state.error || coreJobIsActive(state.data?.job) || (awaited && state.data?.job?.id !== awaited) ? 2000 : 10000),
   });
   const authorized = active && host.isSuccess && unlocked;
   const connected = authorized && host.data.dashboard === 'ready';
@@ -263,10 +270,17 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
         onShutdown={onShutdown}
         token={grant.recoveryToken}
         onLock={lock}
-        blocked={powerBlocked || !connected || current?.coreHealth !== 'healthy'}
-        unavailable={host.data.dashboard === 'signed-out' ? 'Sign in to Orbis first. This action needs the dashboard.' : undefined}
+        onWorking={(value) => {
+          working.current = value;
+        }}
+        onInstall={(jobId) => {
+          setAwaited(jobId);
+          void host.refetch();
+        }}
+        installing={!!awaited && job?.id !== awaited}
+        dashboard={connected && current?.coreHealth === 'healthy'}
         suspendBlocked={powerBlocked}
-        recoveryRequired={busy || interrupted}
+        recoveryRequired={busy}
         services={
           <div className="components">
             <ComponentStatus
