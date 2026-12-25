@@ -25,6 +25,9 @@
   color: var(--desktop-status-muted);
   font-size: 0.8125rem;
 }
+.monitor-gpu-card .monitor-resource-note {
+  margin-bottom: 0;
+}
 .monitor-gpu-card meter {
   display: block;
   width: 100%;
