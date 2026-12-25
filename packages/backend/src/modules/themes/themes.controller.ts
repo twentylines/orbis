@@ -1,4 +1,4 @@
-import { isRecord, sameJson } from '@/common/values';
+import { isRecord, sameJson, SHA256 } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthService } from '@/modules/auth/auth.service';
 import {
@@ -90,6 +90,7 @@ export class ThemesController {
         changes: about?.changes ?? [],
         bytes,
         addedAt,
+        digest,
         source,
         withdrawn: theme.withdrawn?.reason ?? null,
         problem: 'reason' in loaded ? loaded.reason : null,
@@ -136,11 +137,12 @@ export class ThemesController {
   @Post()
   @UseGuards(AuthGuard, ThemeManagerGuard)
   @UseInterceptors(ThemeUpload)
-  async install(@Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
+  async install(@Body() body: unknown, @UploadedFiles() uploads?: Upload[], @Query('replace') replace?: string) {
+    if (replace !== undefined && !type(SHA256).allows(replace)) throw new BadRequestException('Review the installed theme before replacing it.');
     const files = await sentFiles(body, uploads).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
-    return this.store.install(files, 'file');
+    return this.store.install(files, 'file', { replace });
   }
 
   @Post('check')

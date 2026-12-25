@@ -160,11 +160,16 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (kept) for (const digest of this.loaded.keys()) if (!kept.has(digest)) this.loaded.delete(digest);
   }
 
-  async install(files: Map<string, Uint8Array>, source: InstalledTheme['source'], expected?: { id: string; version: string }) {
+  async install(
+    files: Map<string, Uint8Array>,
+    source: InstalledTheme['source'],
+    options: { replace?: string | undefined; expected?: { id: string; version: string } } = {},
+  ) {
     const checked = checkTheme(files);
     if (checked.kind === 'widget') throw new RefusedTheme([{ ...start, file: 'widget.json', message: 'This is a widget.', fix: 'Add it on Home.' }]);
     const manifest = themeOf(checked);
     if (!checked.ok || !manifest) throw new RefusedTheme(checked.messages);
+    const { expected, replace } = options;
     if (expected && (manifest.id !== expected.id || manifest.version !== expected.version))
       throw new ConflictException('The store offered another theme than it announced. Nothing was installed.');
     const { bytes } = writePackage(files);
@@ -174,12 +179,21 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     const { id, name, version, api } = manifest;
     const theme: InstalledTheme = { id, name, version, api, digest, bytes: bytes.length, addedAt: Date.now(), source };
     const withdrawn = await this.change(async ({ themes, record }) => {
+      const current = themes.find((entry) => entry.id === id);
+      if (source === 'file' && current?.digest !== replace) {
+        if (!current) throw new ConflictException('The installed theme was removed. Add this theme again.');
+        throw new ConflictException({
+          statusCode: 409,
+          message: `${current.name} ${current.version} is installed. Review it before replacing it with ${name} ${version}.`,
+          installed: { id, name: current.name, version: current.version, source: current.source, digest: current.digest },
+        });
+      }
       const stopped = withdrawalOf(record, theme);
       if (stopped?.by === 'catalogue') throw new ConflictException(`${name} cannot be installed. It was withdrawn: ${stopped.reason}`);
       if (source === 'catalogue' && themes.some((entry) => entry.id === id && entry.source === 'file' && entry.digest !== digest))
         throw new ConflictException(`Your own copy of ${name} is installed here. Remove it first, then install the one from the store.`);
       const others = themes.filter((entry) => entry.id !== id);
-      const known = others.length !== themes.length;
+
       if (others.length >= maximumThemes) throw new ConflictException(`This server already has ${maximumThemes} themes. Remove one, then try again.`);
       if (others.reduce((sum, entry) => sum + entry.bytes, bytes.length) > maximumStored)
         throw new ConflictException(`All themes together may take ${maximumStored / 1024 / 1024} MB. Remove one, then try again.`);
@@ -192,7 +206,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       if (source === 'catalogue' && !record.fromStore.includes(digest))
         await this.list.writeRecord({ ...record, fromStore: [...record.fromStore, digest] });
       // Left over from a removal that a power cut interrupted. Nobody chose the theme that is installed now.
-      if (!known) await this.forgetChoices((chosen) => chosen === id);
+      if (!current) await this.forgetChoices((chosen) => chosen === id);
       await this.list.writeList([...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)));
       this.loaded.delete(digest);
       return stopped;

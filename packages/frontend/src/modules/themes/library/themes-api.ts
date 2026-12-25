@@ -13,6 +13,7 @@ export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
   name: string;
   version: string;
   description?: string;
+  digest: string;
   schemes: { id: string; name: string }[];
   licence?: string;
   website?: string;
@@ -38,10 +39,12 @@ type Installed = { manage: boolean; problem: string | null; themes: InstalledThe
 type Store = { available: boolean; problem: string | null; themes: StoreTheme[] };
 
 /** What the checker found is kept beside the first sentence of it. */
+type Replacement = Pick<InstalledTheme, 'id' | 'name' | 'version' | 'source' | 'digest'>;
 export class ThemeRefused extends Error {
   constructor(
     message: string,
     readonly messages: Message[],
+    readonly installed?: Replacement,
   ) {
     super(message);
   }
@@ -50,9 +53,9 @@ export class ThemeRefused extends Error {
 async function ask<Answer>(path: string, init: RequestInit = {}): Promise<Answer> {
   const response = await dashboardFetch(`/api/themes${path}`, { credentials: 'same-origin', cache: 'no-store', ...init });
   if (response.ok) return (await response.json()) as Answer;
-  const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown } | null;
+  const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown; installed?: Replacement } | null;
   const message = typeof problem?.message === 'string' ? problem.message : 'The server did not answer. Try again.';
-  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : []);
+  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : [], problem?.installed);
 }
 
 const all = ['themes'];
@@ -86,11 +89,16 @@ const send = (method: string, body?: unknown): RequestInit => ({
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 });
 export const themeRequests = {
-  add: (file: File) => {
+  add: (file: File, replace?: string) => {
     const body = new FormData();
     body.append('package', file);
-    return ask<{ theme: { name: string; version: string }; withdrawn?: string }>('', { method: 'POST', body });
+    return ask<{ theme: { name: string; version: string }; withdrawn?: string }>(replace ? `?replace=${encodeURIComponent(replace)}` : '', {
+      method: 'POST',
+      body,
+    });
   },
+  approve: (id: string, digest: string, replace?: string) =>
+    ask<unknown>(`/drafts/${encodeURIComponent(id)}/approve`, send('POST', { digest, replace })),
   install: (id: string) => ask<unknown>(`/catalogue/${encodeURIComponent(id)}`, send('POST')),
   allow: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}/withdrawn`, send('PUT', { reason: null })),
   repair: () => ask<unknown>('/repair', send('POST')),

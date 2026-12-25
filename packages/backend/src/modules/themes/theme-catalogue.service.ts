@@ -309,7 +309,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       if (backupMaintenanceCount() !== begun)
         throw new ConflictException(`Orbis was reset or restored meanwhile, so ${entry.name} was not installed.`);
       await confirm();
-      return this.store.install(files, 'catalogue', { id, version: newest.version });
+      return this.store.install(files, 'catalogue', { expected: { id, version: newest.version } });
     };
     return this.changing('theme from the store', store).catch((error) => {
       throw error instanceof Busy ? new ServiceUnavailableException(error.message) : error;

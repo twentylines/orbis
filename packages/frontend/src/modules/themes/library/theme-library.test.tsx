@@ -27,6 +27,7 @@ vi.mock('@/lib/dashboard-session-transport', () => ({
 
 const hills: InstalledTheme = {
   id: 'hills',
+  digest: 'a'.repeat(64),
   name: 'Hills',
   version: '1.0.0',
   schemes: [],

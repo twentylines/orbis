@@ -5,7 +5,7 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ThemeStoreService } from '../theme-store.service';
-import { folder } from './theme-package.fixture';
+import { folder, replacing } from './theme-package.fixture';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -28,11 +28,11 @@ afterEach(async () => {
 it.each(['install', 'update', 'remove'] as const)(
   'leaves the state before or after when an %s is cut off anywhere',
   async (action) => {
-    const act = (store: ThemeStoreService) =>
+    const act = async (store: ThemeStoreService) =>
       action === 'install'
-        ? store.install(folder('lake'), 'file')
+        ? store.install(folder('lake'), 'file', await replacing(store, 'lake'))
         : action === 'update'
-          ? store.install(folder('hills', '2.0.0'), 'file')
+          ? store.install(folder('hills', '2.0.0'), 'file', await replacing(store))
           : store.remove('hills');
     const methods = ['open', 'rename', 'mkdir', 'rm', 'readdir'] as const;
     const seen = new Set<string>();

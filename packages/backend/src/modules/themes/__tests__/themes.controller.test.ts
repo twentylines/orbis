@@ -141,6 +141,7 @@ it('installs sent text that still has the list of an older package', async () =>
     .expect(201);
   await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
   await call('post', '/api/themes', 'operator')
+    .query({ replace: (await call('get', '/api/themes', 'operator')).body.themes[0].digest })
     .send({ files: text('1.1.0') })
     .expect(201);
   const { body } = await call('get', '/api/themes/mine', 'operator').expect(200);
@@ -222,7 +223,9 @@ describe('files', () => {
   it('get a new address when the theme changes', async () => {
     await install('hills');
     const before = await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
-    await install('hills', '1.0.1');
+    const replacement = () => call('post', '/api/themes', 'operator').attach('package', orbisPackage('hills', '1.0.1'), 'hills.orbis');
+    const conflict = await replacement().expect(409);
+    await replacement().query({ replace: conflict.body.installed.digest }).expect(201);
     const after = await call('get', '/api/themes/mine', 'operator').expect(200);
     expect(after.body.look.url).not.toBe(before.body.look.url);
     await call('get', before.body.look.url, 'operator').expect(404);
@@ -316,6 +319,22 @@ describe('drafts', () => {
     expect((await call('get', '/api/themes', 'operator')).body.themes).toMatchObject([{ id: 'hills', version: '1.0.1', source: 'file' }]);
     expect((await call('get', '/api/themes/drafts', 'operator')).body.drafts).toEqual([]);
     await call('get', '/api/themes/drafts/hills', 'operator').expect(404);
+  });
+
+  it('requires the reviewed installed copy for a replacement by file or draft', async () => {
+    await install('hills');
+    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills' }).expect(200);
+    await send('/api/themes/drafts', 'operator', folder('hills', '1.1.0')).expect(200);
+    const review = async () => (await call('get', '/api/themes/drafts/hills', 'operator')).body;
+    const { digest, installed } = await review();
+    const approve = (replace?: string) => call('post', '/api/themes/drafts/hills/approve', 'operator').send({ digest, replace });
+    await approve().expect(409);
+    const file = () => send('/api/themes', 'operator', folder('hills', '2.0.0')).query({ replace: installed.digest });
+    await file().expect(201);
+    await file().expect(409);
+    await approve(installed.digest).expect(409);
+    expect((await call('get', '/api/themes/sign-in')).body.look.version).toBe('2.0.0');
+    await approve((await review()).installed.digest).expect(201);
   });
 
   it('can be written by an AI as text, which keeps the pictures and never writes over what a person did', async () => {

@@ -30,7 +30,7 @@ import { themeIdSchema } from './theme-schemas';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
 const digest = type(SHA256);
-const approval = type({ digest }).onUndeclaredKey('reject');
+const approval = type({ digest, 'replace?': digest }).onUndeclaredKey('reject');
 const base = type({ id: themeIdSchema, version: "'draft' | 'installed'" }).onUndeclaredKey('reject');
 /** The theme that a few changed files belong to. */
 export function baseOf(onto: unknown) {
@@ -90,7 +90,7 @@ export class ThemeDraftsController {
   approve(@Param('id') id: string, @Body() body: unknown) {
     const given = approval(body);
     if (given instanceof type.errors) throw new BadRequestException('Look at the draft again, then install it.');
-    return this.drafts.approve(id, given.digest);
+    return this.drafts.approve(id, given.digest, given.replace);
   }
 
   @Delete('drafts/:id')

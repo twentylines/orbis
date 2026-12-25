@@ -155,16 +155,18 @@ export class ThemeDraftsService {
       ok,
       messages,
       manifest,
-      installed: installed ? { version: installed.version, source: installed.source, same: installed.digest === draft.digest } : null,
+      installed: installed
+        ? { digest: installed.digest, version: installed.version, source: installed.source, same: installed.digest === draft.digest }
+        : null,
       look: ok ? lookAddress(draft, await this.load(draft)) : null,
     };
   }
 
   /** Installs exactly what `digest` names, so a draft that was changed meanwhile does not slip through. */
-  async approve(id: string, digest: string) {
+  async approve(id: string, digest: string, replace?: string) {
     const draft = await this.find(id);
     if (draft.digest !== digest) throw new ConflictException('This draft was changed meanwhile. Look at it again before you install it.');
-    const result = await this.store.install(await readPackage(await this.bytes(draft)), 'file');
+    const result = await this.store.install(await readPackage(await this.bytes(draft)), 'file', { replace });
     await this.writes.run('drafts', async () => {
       const drafts = await this.list();
       await this.write(drafts.filter((entry) => entry.id !== id || entry.digest !== digest));

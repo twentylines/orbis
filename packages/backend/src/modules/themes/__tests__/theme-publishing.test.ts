@@ -19,7 +19,7 @@ import { readPackage, writePackage } from '../theme-files';
 import { publicKeyText, writeLetter } from '../theme-publication';
 import { ThemePublishingService } from '../theme-publishing.service';
 import { ThemeStoreService } from '../theme-store.service';
-import { asZip, folder, png } from './theme-package.fixture';
+import { asZip, folder, png, replacing } from './theme-package.fixture';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -77,7 +77,7 @@ const theme = (version = '1.0.0', more: object = {}, files: Record<string, strin
 
 type Server = ReturnType<typeof server>;
 async function publish({ store, publishing }: Server, files = theme()) {
-  await store.install(files, 'file');
+  await store.install(files, 'file', await replacing(store));
   const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
   const sent = await publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
   await accept();
@@ -138,7 +138,7 @@ describe('before a theme goes public', () => {
     expect(bare.problems).toEqual([expect.stringContaining('Say who made it.'), expect.stringContaining('Say what others may do with it.')]);
     const go = (digest: string) => publishing.publish('hills', { version: 'installed' }, { digest }, 'olivia');
     await expect(go(bare.digest)).rejects.toThrow('Theme hills cannot be published yet. Say who made it.');
-    await store.install(theme(), 'file');
+    await store.install(theme(), 'file', await replacing(store));
     await expect(go(bare.digest)).rejects.toThrow('changed meanwhile');
     const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
     await expect(publishing.publish('hills', { version: 'installed', notes: 'Other' }, { digest }, 'olivia')).rejects.toThrow('changed meanwhile');
@@ -170,7 +170,7 @@ describe('an AI app that asks', () => {
     await expect(publishing.ask('hills', undefined, 'olivia', 'Claude')).rejects.toThrow('This theme is not installed.');
     await store.install(folder(), 'file');
     await expect(publishing.ask('hills', undefined, 'olivia', 'Claude')).rejects.toThrow('cannot be published yet. Say who made it.');
-    await store.install(theme(), 'file');
+    await store.install(theme(), 'file', await replacing(store));
     expect(await publishing.ask('hills', 'First one', 'olivia', 'Claude')).toMatchObject({ waiting: true, version: '1.0.0', notes: 'First one' });
     expect((await readList()).themes).toEqual([]);
     expect((await publishing.list()).waiting).toEqual([
@@ -178,7 +178,7 @@ describe('an AI app that asks', () => {
     ]);
     expect(await publishing.asked('hills', 'olivia')).toMatchObject({ by: 'Claude', changed: false, notes: 'First one', files: expect.any(Array) });
 
-    await store.install(theme('1.0.1'), 'file');
+    await store.install(theme('1.0.1'), 'file', await replacing(store));
     const now = await publishing.asked('hills', 'olivia');
     expect(now).toMatchObject({ changed: true, version: '1.0.1' });
     await publishing.publish('hills', { version: 'installed', notes: now.notes }, { digest: now.digest }, 'olivia');
@@ -186,7 +186,7 @@ describe('an AI app that asks', () => {
     expect((await publishing.list()).waiting).toEqual([]);
     expect((await readList()).themes[0]?.versions).toMatchObject([{ version: '1.0.1', notes: 'First one' }]);
 
-    await store.install(theme('1.1.0'), 'file');
+    await store.install(theme('1.1.0'), 'file', await replacing(store));
     await publishing.ask('hills', undefined, 'olivia', 'Claude');
     await publishing.decline('hills');
     await expect(publishing.asked('hills', 'olivia')).rejects.toThrow('Nobody asks to publish this theme any more.');
@@ -438,7 +438,7 @@ describe('the whole way', () => {
       const draft = await maker.drafts.save(files, 'ai');
       if (!draft.saved) throw new Error('not saved');
       await expect(maker.publishing.ask('paper-boat', undefined, 'olivia', 'Claude')).rejects.toThrow();
-      await maker.drafts.approve('paper-boat', draft.digest);
+      await maker.drafts.approve('paper-boat', draft.digest, (await replacing(maker.store, 'paper-boat')).replace);
       await maker.publishing.ask('paper-boat', undefined, 'olivia', 'Claude');
       expect((await maker.publishing.list()).sent).toEqual([]);
       const { digest, notes } = await maker.publishing.asked('paper-boat', 'olivia');
