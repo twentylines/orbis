@@ -7,7 +7,7 @@
   <if data="ai.left">
     <p class="figure">{ai.left} left</p>
     <part name="progress" value="{ai.left}"></part>
-    <if data="ai.resets"><small>Starts again in {ai.resets}</small></if>
+    <if data="ai.resets"><p><small>Starts again in {ai.resets}</small></p></if>
   </if>
   <if data="ai.left" not><p class="figure">{ai.today} tokens today</p></if>
   <p>{ai.week} tokens in 7 days</p>
