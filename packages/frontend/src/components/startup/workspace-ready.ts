@@ -41,7 +41,7 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
       essentialsReady = false;
       return;
     }
-    const home = guest ? document.querySelector('.desktop-guest') : (current.querySelector('.workspace') ?? current.querySelector('.cluster-home'));
+    const home = guest ? document.querySelector('.desktop-guest') : current.querySelector('.workspace');
     if (!home && (current.classList.contains('desktop-fallback') || current.querySelector('.desktop-view-home .desktop-section-unavailable'))) {
       stop();
       ready();

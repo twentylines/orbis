@@ -24,6 +24,11 @@ const clusterApps = createLazy(
   (module) => module.ClusterApps,
 );
 const ClusterApps = clusterApps.Component;
+const pairedServerApps = createLazy(
+  () => import('@/desktop/cluster-views'),
+  (module) => module.PairedServerApps,
+);
+const PairedServerApps = pairedServerApps.Component;
 const appClientConnection = createLazy(
   () => import('../components/app-client-connection/app-client-connection'),
   (module) => module.AppClientConnection,
@@ -39,7 +44,8 @@ import { useOpenedApps } from '@/desktop/app-launcher';
 import { selectLibraryApps } from '@/desktop/app-library';
 import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-controls';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { useCluster } from '@/desktop/cluster';
+import { useCluster, type ClusterServer } from '@/desktop/cluster';
+import { usePairedServers } from '@/desktop/paired-apps';
 import { useStorePreview } from './store-preview-context';
 import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
@@ -51,16 +57,18 @@ import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 export default () => {
   const cluster = useCluster();
   useIdlePreload(clusterApps.preload, (cluster.data?.servers.length ?? 0) > 1);
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local))
+  const paired = usePairedServers();
+  if (cluster.selectedServer && !cluster.selectedServer.local)
     return (
       <Suspense fallback={null}>
         <ClusterApps />
       </Suspense>
     );
-  return <LocalApps />;
+  // A member has no server switcher, so the apps of its admin server are always below its own.
+  return <LocalApps paired={cluster.merged || cluster.data?.role === 'member' ? paired : []} />;
 };
 
-function LocalApps() {
+function LocalApps({ paired }: { paired: ClusterServer[] }) {
   const { preferences } = useDesktopDisplay();
   const blockedEmbeds = useBlockedAppEmbeds();
   const { filters, change } = useLibraryFilters();
@@ -243,6 +251,11 @@ function LocalApps() {
   return (
     <div className={clsx('orbis-app-library', { 'is-empty': installed.length === 0 })}>
       {installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
+      {paired.length ? (
+        <Suspense fallback={null}>
+          <PairedServerApps servers={paired} filters={filters} />
+        </Suspense>
+      ) : null}
       {addLinkOpened ? (
         <Suspense fallback={null}>
           <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />

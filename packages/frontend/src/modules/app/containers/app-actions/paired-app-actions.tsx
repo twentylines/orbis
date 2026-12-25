@@ -1,13 +1,13 @@
 import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from 'react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { IconDots, IconDownload, IconPlayerPause, IconPlayerPlay, IconRotateClockwise, IconTrash } from '@tabler/icons-react';
+import { IconDots, IconDownload, IconExternalLink, IconPlayerPause, IconPlayerPlay, IconRotateClockwise, IconTrash } from '@tabler/icons-react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/Button';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { clusterRequest, type ClusterServer } from '@/desktop/cluster';
-import type { ClusterManagedApp } from '@/desktop/cluster-views';
+import type { ClusterManagedApp } from '@/desktop/paired-apps';
 import { useTasks } from '@/desktop/tasks';
 import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialog';
 import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/uninstall-dialog';
@@ -39,12 +39,15 @@ export function PairedAppActions({
   entry,
   offered,
   busy,
+  settingsUrl,
   children,
 }: {
   server: ClusterServer;
   entry: ClusterManagedApp;
   offered: readonly string[];
   busy: boolean;
+  /** Settings and backups stay on the server itself. */
+  settingsUrl?: string;
   children: ReactNode;
 }) {
   const { t } = useTranslation();
@@ -98,6 +101,13 @@ export function PairedAppActions({
             </div>,
             confirm('update'),
           ),
+        ]
+      : []),
+    ...(settingsUrl
+      ? [
+          menuItem('settings', IconExternalLink, `Settings on ${server.name}`, {
+            onSelect: () => void window.open(settingsUrl, '_blank', 'noopener,noreferrer'),
+          }),
         ]
       : []),
     ...(can('uninstall')

@@ -37,6 +37,7 @@ import { commandSearchEvent, commandSearchScope } from './command-search-event';
 import { SearchSettingChoices } from './command-search-setting-choices';
 import { useAppLauncher } from './app-launcher';
 import { appDestinations } from './app-destinations';
+import { useClusterApps, usePairedServers } from './paired-apps';
 import { usePlatformAccess } from './platform-access-context';
 import { privateAppAccessMessage } from './platform-access';
 import { primaryAppAddress } from './app-opening';
@@ -213,6 +214,7 @@ export function CommandSearchDialog({
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open && !closing, staleTime: 15000 });
   const searchApps = scope === 'all' || scope === 'apps';
   const includeDocker = open && searchApps && !utilityQuery;
+  const pairedLists = useClusterApps(usePairedServers(), open && !closing && searchApps && !utilityQuery);
   const docker = useQuery({ ...dockerInventory, enabled: includeDocker && !closing, retry: false });
   const catalogue = useQuery({
     ...searchAppsOptions({ query: { search: debounced, pageSize: 24 } }),
@@ -506,6 +508,20 @@ export function CommandSearchDialog({
           : undefined,
     };
   });
+  const pairedResults: SearchResult[] = pairedLists
+    .flatMap(({ apps }) => apps)
+    .filter(({ entry, server }) => entry.info.available && appMatch(entry.info.name, `${server.name} ${entry.info.urn}`) > 0)
+    .sort((a, b) => appMatch(b.entry.info.name) - appMatch(a.entry.info.name) || a.entry.info.name.localeCompare(b.entry.info.name))
+    .slice(0, query || scope === 'apps' ? 24 : 0)
+    .map(({ key, entry, server, logoUrl, path, request, reason, stale }) => ({
+      id: key,
+      path,
+      managePath: path,
+      label: entry.info.name,
+      detail: (intent?.action !== 'manage' && reason) || `On ${server.name}${stale ? ', which is offline' : ''}`,
+      icon: <AppLogo urn={entry.info.urn} url={logoUrl} size={32} alt="" />,
+      launch: intent?.action === 'manage' ? undefined : request,
+    }));
   const storeResults: SearchResult[] =
     query && !utilityQuery && debounced === query
       ? (catalogue.data?.data ?? [])
@@ -550,7 +566,7 @@ export function CommandSearchDialog({
         }))
     : [];
   const appGroups = [
-    { name: 'Installed apps', items: searchApps ? installedResults : [] },
+    { name: 'Installed apps', items: searchApps ? [...installedResults, ...pairedResults] : [] },
     { name: 'Docker apps', items: dockerResults },
   ];
   const groups = [

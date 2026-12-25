@@ -27,7 +27,8 @@ export type Cluster = {
   role: 'standalone' | 'admin' | 'member';
   localId: string;
   servers: ClusterServer[];
-  admin?: { id: string; name: string };
+  /** On a member. `apps` is set when the admin server lets this one open its apps. */
+  admin?: { id: string; name: string; apps?: boolean };
 };
 export type ServerReading = { cpu: number | null; memory: number | null; online?: boolean };
 export type ClusterContextValue = {

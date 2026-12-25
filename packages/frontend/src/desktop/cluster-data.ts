@@ -1,5 +1,13 @@
 import { useContext } from 'react';
 import { ClusterContext } from './cluster-context';
+import type { Cluster, ClusterServer } from './cluster';
+
+/** The servers whose apps can be opened from this one. A member knows only its admin server, and only by what that one sent. */
+export function pairedServers(cluster: Cluster | undefined): ClusterServer[] {
+  if (cluster?.role === 'admin') return cluster.servers.filter((server) => !server.local);
+  const admin = cluster?.role === 'member' && cluster.admin?.apps ? cluster.admin : undefined;
+  return admin ? [{ id: admin.id, name: admin.name, url: '', role: 'admin', local: false }] : [];
+}
 
 export function useServerPath() {
   const selectedServer = useContext(ClusterContext)?.selectedServer;
