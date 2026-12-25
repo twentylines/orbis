@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import type { TranslatableError } from '@/types/error.types';
+import { TranslatableError } from '@/types/error.types';
 import { useMutation } from '@tanstack/react-query';
 import { lazy, Suspense, useEffect, useState, type RefObject } from 'react';
 import toast from 'react-hot-toast';
@@ -43,9 +43,9 @@ export const TemplateSyncDialog = ({ appUrn, anchor, isOpen, onClose }: Template
         toast.success(t('APP_SYNC_NO_CHANGES'), { id: toastId });
         onClose();
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         if (signal.aborted) return;
-        toast.error(t('APP_SYNC_CHECK_ERROR'), { id: toastId });
+        toast.error(error instanceof TranslatableError ? t(error.message, error.intlParams) : t('APP_SYNC_CHECK_ERROR'), { id: toastId });
         onClose();
       });
     return () => controller.abort();

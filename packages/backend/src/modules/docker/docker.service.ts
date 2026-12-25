@@ -209,13 +209,16 @@ function composeFailure(output: string) {
   return (lines.some((line) => line.trim()) ? lines.join('\n') : output).trim();
 }
 
-function dockerRefusal(output: string) {
-  const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim().slice(0, 400);
+export function portInUse(reason: string) {
   const port =
-    reason &&
     /(?:address already in use|port is already allocated)/.test(reason) &&
     /(?:listen tcp[46]? |Bind for |host port for )(?:\[[^\]]*\]|[\d.]+):(\d+)/.exec(reason)?.[1];
-  return port ? `Port ${port} is already in use.` : reason;
+  return port ? `Port ${port} is already in use.` : undefined;
+}
+
+function dockerRefusal(output: string) {
+  const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim().slice(0, 400);
+  return (reason && portInUse(reason)) || reason;
 }
 
 @Injectable()

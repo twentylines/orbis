@@ -39,6 +39,7 @@ describe('detected Docker apps', () => {
   let service: DockerAppsService;
   let changes: string[];
   let beforeRemove: (() => void) | undefined;
+  let failStart: string | undefined;
   let failRemove = false;
 
   beforeEach(async () => {
@@ -82,6 +83,7 @@ describe('detected Docker apps', () => {
             return Buffer.concat([header, data]);
           }),
           start: vi.fn(async () => {
+            if (failStart) throw new Error(failStart);
             changes.push(`start:${identifier}`);
             const item = instances.get(identifier);
             if (item) item.State = { ...item.State, Status: 'running', Running: true };
@@ -173,6 +175,17 @@ describe('detected Docker apps', () => {
     if (!app?.powerKey) throw new Error('Missing app');
     await expect(service.logs(app.id, app.powerKey, id(2))).rejects.toThrow('no longer part');
     expect(await service.logs(app.id, app.powerKey, id(1))).toEqual({ text: 'ready\n[Sensitive line hidden]\n' });
+  });
+
+  it('names a port that is taken and keeps any other Docker error private', async () => {
+    add(inspection(1, 'app'));
+    const [app] = (await service.read()).apps;
+    if (!app?.powerKey) throw new Error('Missing app');
+    await service.power(app.id, app.powerKey, 'stop');
+    failStart = 'driver failed (private-name): Bind for 0.0.0.0:8080 failed: port is already allocated';
+    await expect(service.power(app.id, app.powerKey, 'start')).rejects.toThrow('Docker could not start the whole app. Port 8080 is already in use.');
+    failStart = 'excluded-private-value';
+    await expect(service.power(app.id, app.powerKey, 'start')).rejects.toThrow('Docker could not start the whole app. Check its status and retry.');
   });
 
   it('restarts running projects and never starts a stopped service on restart', async () => {

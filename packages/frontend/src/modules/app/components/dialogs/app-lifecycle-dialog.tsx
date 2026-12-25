@@ -36,7 +36,7 @@ export const AppLifecycleDialog = ({ action, requestId, anchor, point, menuItem,
       await (stopping ? stopApp : restartApp)({ path: { urn: info.urn }, throwOnError: true });
     },
     onError: (error: TranslatableError) => {
-      toast.error(action === 'cancel-download' ? 'Could not stop the download. Check Task centre.' : t(error.message, error.intlParams));
+      toast.error(t(error.message, error.intlParams));
     },
     onMutate: () => {
       if (action !== 'cancel-download') setOptimisticStatus(stopping ? 'stopping' : 'restarting', info.urn);
