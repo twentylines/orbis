@@ -174,6 +174,12 @@ export class AppLifecycleService {
       }
       if (!install) {
         const completed = await this.reconcileInstall(data);
+        if (!completed && redelivered && typeof data.form.umbrelRevision === 'string') {
+          const reason = await this.installAppHandler
+            .undoInterrupted(data.appUrn, data.requestId, data.form, () => this.undoInstall(data))
+            .catch(() => undefined);
+          if (reason) return this.refuse(data, reason, { statePreserved: true });
+        }
         if (completed) await this.tasks.finish(data, true);
         else await this.tasks.interrupt(data, { error: NO_RESERVATION });
         return completed ?? refused(NO_RESERVATION);

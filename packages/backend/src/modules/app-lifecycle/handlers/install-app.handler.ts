@@ -16,7 +16,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
-import { AppEventsQueue, type appEventResultSchema } from '../../queue/entities/app-events';
+import { AppEventsQueue, type AppEventFormInput, type appEventResultSchema } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 import {
   forgetInstallRequests,
@@ -24,6 +24,7 @@ import {
   installRequestDirectory,
   onlySpentInstallRequests,
   readUnclaimedInstallRequests,
+  reopenSpentInstallRequest,
   reserveInstallRequest,
   takeInstallRequestReceipt,
 } from '../install-request-receipt';
@@ -213,6 +214,23 @@ export class InstallAppHandler {
         },
       };
     }
+  }
+
+  async undoInterrupted(appUrn: AppUrn, requestId: string, form: AppEventFormInput, undo: () => Promise<boolean>) {
+    const dataDir = this.config.get('directories').dataDir;
+    const custody = await reopenSpentInstallRequest(dataDir, appUrn, requestId);
+    const row = custody?.reservation;
+    const skipRun = form.skipRun === true;
+    if (!row || row.preserveExisting || custody.skipRun !== skipRun || (await readFreshInstallResult(dataDir, appUrn, requestId))) return;
+    const app = await this.appRepository.getAppByUrn(appUrn);
+    if (app?.status !== 'installing' || !sameReservation(row, app) || requestInputHash({ ...app.config, skipRun }) !== requestInputHash(form)) return;
+    await custody.verify();
+    if (!(await undo())) return;
+    await custody.verify();
+    const message = 'Installation was interrupted before the app started. The unfinished installation was removed. Try installing it again.';
+    await this.settle(row, appUrn, skipRun, { success: false, statePreserved: true, message }, requestId);
+    await this.removeSpentReceipt(custody.retire);
+    return message;
   }
 
   private async removeSpentReceipt(cleanup: () => Promise<void>) {

@@ -704,6 +704,7 @@ export class DockerService {
     const active = fresh ? effective['x-orbis-fresh-active-services'] : undefined;
     const activation = activationArgs(plan.args, imageIds, helpers, fresh ? { active } : undefined);
     return this.starting(appUrn, async () => {
+      if (effective['x-orbis-umbrel']) await this.appFilesManager.prepareSharedFolders(appUrn);
       const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket }).then(
         () => undefined,
         (error: Error) => error,

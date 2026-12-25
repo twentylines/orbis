@@ -872,6 +872,19 @@ describe('exact activation reconstruction after a restart', () => {
     expect(spawn).not.toHaveBeenCalled();
     await plan.release();
   });
+  it('checks Umbrel mounts again before a resumed start', async () => {
+    const { local } = await prepared(urn, false, true);
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    files.prepareSharedFolders.mockRejectedValueOnce(new Error('The downloads path is a link.'));
+    spawn.mockClear();
+    await expect(plan.activate()).rejects.toThrow('downloads path is a link');
+    expect(spawn).not.toHaveBeenCalled();
+    await plan.release();
+  });
+
   it.each([
     [true, 'did its work', undefined, '600'],
     [true, 'failed', { reason: 'setup stopped with an error (exit code 1).', text: 'no database' }, '600'],
