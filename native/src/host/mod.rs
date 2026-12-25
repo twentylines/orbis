@@ -1,5 +1,6 @@
 //! What the dashboard may ask of the server itself.
 
+pub mod ai_usage;
 mod battery;
 pub mod counters;
 mod dbus;
@@ -28,6 +29,7 @@ use crate::docker::Docker;
 use crate::http::{Request, Response};
 use crate::json::Json;
 use crate::systemd::Systemd;
+use ai_usage::AiUsage;
 use counters::Counters;
 use drives::Drives;
 use nearby::Nearby;
@@ -41,6 +43,7 @@ use updates::Updates;
 const BODY: usize = 1 << 20;
 
 pub struct Host {
+    ai_usage: AiUsage,
     counters: Arc<Counters>,
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
@@ -86,6 +89,7 @@ impl Host {
         });
         let restart = Restart::new(state, Box::new(Systemd));
         Arc::new(Self {
+            ai_usage: AiUsage::new(program.clone()),
             counters: Counters::new("/proc", "/sys"),
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
@@ -125,6 +129,7 @@ impl Host {
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
+            ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
             ("POST", "/v1/drives/test") => answered(202, self.drives.test(field("id"), field("kind"))),
             ("POST", "/v1/drives/tools/plan") => answered(200, self.packages.review_smart()),
