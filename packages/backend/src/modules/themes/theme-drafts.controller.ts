@@ -16,6 +16,7 @@ import {
   Res,
   UploadedFiles,
   UseGuards,
+  UseFilters,
   UseInterceptors,
 } from '@nestjs/common';
 import { SHA256 } from '@/common/values';
@@ -25,7 +26,7 @@ import { harmless } from './harmless';
 import { ThemeDraftsService, type Version } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
 import { RefusedTheme } from './theme-store.service';
-import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
+import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { themeIdSchema } from './theme-schemas';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
@@ -45,6 +46,7 @@ function versionOf(version = 'installed'): Version {
   return version;
 }
 
+@UseFilters(ThemeUploadProblems)
 @Controller('themes')
 @UseGuards(AuthGuard, ThemeAuthorGuard)
 export class ThemeDraftsController {

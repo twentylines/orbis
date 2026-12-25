@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { MainExceptionFilter } from '@/common/error/exception.filter';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import type { NestExpressApplication } from '@nestjs/platform-express';
@@ -41,6 +42,7 @@ beforeEach(async () => {
     .useMocker((token) => (token === ConfigurationService ? { get: () => ({ dataDir }) } : token === LoggerService ? logger : undefined))
     .compile();
   app = module.createNestApplication<NestExpressApplication>();
+  app.useGlobalFilters(new MainExceptionFilter(app.get(LoggerService)));
   app.setGlobalPrefix('/api');
   app.use((request: Request, _response: Response, next: NextFunction) => {
     Object.assign(request, people[request.headers['x-person'] as Person]);

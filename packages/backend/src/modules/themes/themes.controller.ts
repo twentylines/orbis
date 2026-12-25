@@ -21,6 +21,7 @@ import {
   UnauthorizedException,
   UploadedFiles,
   UseGuards,
+  UseFilters,
   UseInterceptors,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
@@ -36,7 +37,7 @@ import { PackageProblem } from './theme-files';
 import { versionSchema, withdrawnSchema } from './theme-schemas';
 import { themeGuide } from './theme-guide';
 import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
-import { sentFiles, ThemeUpload, type Upload } from './theme-upload';
+import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard } from './themes.guard';
 
 function person(request: Request) {
@@ -57,6 +58,7 @@ function verdict(messages: Message[], ok: boolean) {
   return [hints ? `${first} ${plural(hints, 'hint')}.` : first, ...sorted.map(formatMessage)].join('\n');
 }
 
+@UseFilters(ThemeUploadProblems)
 @Controller('themes')
 export class ThemesController {
   constructor(
