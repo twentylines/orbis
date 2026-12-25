@@ -1,0 +1,10 @@
+.app-data-folder {
+  display: grid;
+  gap: 12px;
+}
+.app-data-folder > :is(p, .alert) {
+  margin: 0;
+}
+.app-data-folder > .btn {
+  justify-self: start;
+}

@@ -2929,6 +2929,83 @@ export type HostUpdatesDriveTestResponses = {
     202: unknown;
 };
 
+export type HostUpdatesAppDataData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data';
+};
+
+export type HostUpdatesAppDataResponses = {
+    200: unknown;
+};
+
+export type HostUpdatesAppDataCheckData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/check';
+};
+
+export type HostUpdatesAppDataCheckResponses = {
+    200: unknown;
+};
+
+export type HostUpdatesAppDataMoveData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/move';
+};
+
+export type HostUpdatesAppDataMoveResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataCancelData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/cancel';
+};
+
+export type HostUpdatesAppDataCancelResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataRemoveOldData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/old/remove';
+};
+
+export type HostUpdatesAppDataRemoveOldResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataGoOnData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/go-on';
+};
+
+export type HostUpdatesAppDataGoOnResponses = {
+    202: unknown;
+};
+
+export type HostUpdatesAppDataSettleData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/host-updates/app-data/settle';
+};
+
+export type HostUpdatesAppDataSettleResponses = {
+    202: unknown;
+};
+
 export type HostUpdatesRestartStatusData = {
     body?: never;
     path?: never;

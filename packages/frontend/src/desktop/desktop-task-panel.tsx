@@ -177,7 +177,7 @@ export function TaskDetails({
         <p className="task-centre-notice">Current status could not be refreshed. Progress and elapsed time are not being estimated.</p>
       ) : null}
       {progress ? <progress aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} /> : null}
-      {record.system?.feed !== 'drives' && record.progress && record.progress.completed > 0 ? (
+      {!['drives', 'data'].includes(record.system?.feed ?? '') && record.progress && record.progress.completed > 0 ? (
         <p className="task-centre-detail-bytes">
           {formatBackupBytes(record.progress.completed)}
           {record.progress.total && record.progress.total >= record.progress.completed
