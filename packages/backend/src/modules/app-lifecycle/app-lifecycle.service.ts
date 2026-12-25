@@ -254,8 +254,8 @@ export class AppLifecycleService {
   /** The history, the queue reply and the live events all repeat this message, so what is private leaves it here, before any of them. */
   private async withoutSecrets(data: AppEvent, result: AppResult): Promise<AppResult> {
     if (result.success) return result;
-    const app = await this.appRepository.getAppByUrn(data.appUrn).catch(() => undefined);
-    return { ...result, message: failureReason(result.message, data.form, app?.config ?? {}) ?? 'The app operation failed.' };
+    const settings = await (async () => (await this.appRepository.getAppByUrn(data.appUrn))?.config)().catch(() => undefined);
+    return { ...result, message: failureReason(result.message, data.form, settings ?? {}) ?? 'The app operation failed.' };
   }
 
   private failure({ appUrn }: Pick<AppEvent, 'appUrn'>, error?: string): TaskFailure {
