@@ -1,9 +1,10 @@
-import { useEffect, useRef } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import { IconPin } from '@tabler/icons-react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { WorkspacePreferences, WidgetId } from '@/desktop/preferences';
-import type { ClusterServerApps } from '@/desktop/paired-apps';
+import { ClusterContext } from '@/desktop/cluster-context';
+import { pairedPinIsGone, type ClusterServerApps } from '@/desktop/paired-apps';
 import { maximumHomePins } from '@/desktop/workspace-apps';
 
 const labels: Record<WidgetId, string> = {
@@ -84,6 +85,7 @@ export function ApplicationEditing({
   chooserOpen: boolean;
   setChooserOpen: (open: boolean) => void;
 }) {
+  const cluster = useContext(ClusterContext);
   const searchInput = useRef<HTMLInputElement>(null);
   const chooser = useRef<HTMLDetailsElement>(null);
   const query = search.trim().toLocaleLowerCase();
@@ -99,9 +101,10 @@ export function ApplicationEditing({
     ({ urn, name, server }) => !workspace.pinnedApps.includes(urn) && `${name} ${server ?? ''}`.toLocaleLowerCase().includes(query),
   );
   const known = new Set(available.map(({ urn }) => urn));
-  // The list of a paired server that is away or still loading says nothing about its pins.
-  const unsure = paired.filter(({ inventory, stale }) => !inventory || stale).map(({ server }) => `${server.id}/`);
-  const missingPins = appsReady ? workspace.pinnedApps.filter((urn) => !known.has(urn) && !unsure.some((server) => urn.startsWith(server))) : [];
+  const membership = cluster?.isError ? undefined : cluster?.data;
+  const missingPins = appsReady
+    ? workspace.pinnedApps.filter((urn) => !known.has(urn) && (!urn.includes('/') || pairedPinIsGone(urn, membership, paired)))
+    : [];
   return (
     <div className="workspace-app-editing workspace-editor-options">
       <details ref={chooser} className="workspace-app-chooser" open={chooserOpen} onToggle={(event) => setChooserOpen(event.currentTarget.open)}>

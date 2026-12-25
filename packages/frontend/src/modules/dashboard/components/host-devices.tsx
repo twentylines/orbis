@@ -1,6 +1,6 @@
 import { useReadingRetry } from './use-reading-retry';
 import { readJson } from '@/lib/dashboard-json';
-import { readingSchedule } from '@/desktop/telemetry';
+import { pairedHomeSchedule, readingSchedule } from '@/desktop/telemetry';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useServerPath } from '@/desktop/cluster-data';
 import { useQuery } from '@tanstack/react-query';
@@ -101,7 +101,7 @@ function MountPath({ mount }: { mount: string }) {
   );
 }
 
-export function useHostReadings(active = true) {
+export function useHostReadings(active = true, home = false) {
   const visible = useWindowVisible();
   const streamFresh = useConnectionStore((state) => state.hostTelemetryFresh);
   const path = useServerPath()('/api/system/host-telemetry');
@@ -111,6 +111,7 @@ export function useHostReadings(active = true) {
     queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host devices'),
     enabled: visible && active,
     ...readingSchedule(isLocal && streamFresh),
+    ...(home && !isLocal ? pairedHomeSchedule : {}),
   });
 }
 

@@ -1,6 +1,6 @@
 import { Suspense, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, type UseQueryResult } from '@tanstack/react-query';
 import { IconBrandDocker, IconServer } from '@tabler/icons-react';
 import type { DockerApp, DockerApps } from '@runtipi/common/schemas';
 import { Button } from '@/components/ui/Button';
@@ -321,7 +321,7 @@ function DockerTile({ app, server, stale, dashboard }: { app: DockerApp; server:
   );
 }
 
-function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps; filters: LibraryFilters; docker?: DockerApps }) {
+function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps; filters: LibraryFilters; docker?: UseQueryResult<DockerApps> }) {
   const { server, query, inventory, apps, dashboard } = list;
   const opened = useOpenedApps();
   const opensInTab = useOpensInTab();
@@ -339,11 +339,13 @@ function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps;
     opened,
   );
   const dockerApps = selectLibraryApps(
-    (docker?.apps ?? []).map((app) => ({ key: app.id, name: app.name, searchText: server.name, app })),
+    (docker?.data?.apps ?? []).map((app) => ({ key: app.id, name: app.name, searchText: server.name, app })),
     filters,
     opened,
   );
-  const known = apps.length + (docker?.apps.length ?? 0);
+  const known = apps.length + (docker?.data?.apps.length ?? 0);
+  // When nothing answers, the message about the server itself is enough.
+  const dockerFailed = Boolean(docker?.isError) && !list.stale;
   return (
     <section className="cluster-server-apps orbis-managed-apps" aria-label={`Apps on ${server.name}`}>
       <ServerHeading name={server.name} state={state ?? { kind: 'checking', label: 'Checking' }}>
@@ -361,18 +363,26 @@ function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps;
           <Button onClick={() => void query.refetch()}>Retry</Button>
         </div>
       ) : null}
+      {dockerFailed ? (
+        <div className="workspace-message" role="alert">
+          <p>
+            Docker apps on {server.name}: {docker?.error?.message}
+          </p>
+          <Button onClick={() => void docker?.refetch()}>Retry</Button>
+        </div>
+      ) : null}
       {matching.length || dockerApps.length ? (
         <div className="row row-cards desktop-installed-grid">
           {matching.map(({ app }) => (
             <ClusterAppTile key={app.key} app={app} paired={list.paired} opensInTab={opensInTab(app)} />
           ))}
           {dockerApps.map(({ app }) => (
-            <DockerTile key={app.id} app={app} server={server} stale={list.stale} dashboard={dashboard} />
+            <DockerTile key={app.id} app={app} server={server} stale={list.stale || dockerFailed} dashboard={dashboard} />
           ))}
         </div>
-      ) : query?.isPending ? (
+      ) : query?.isPending || docker?.isLoading ? (
         <output className="cluster-view-loading">Loading apps…</output>
-      ) : query?.isError ? null : (
+      ) : query?.isError || (dockerFailed && !known) ? null : (
         <p className="cluster-view-empty">
           {known ? 'No apps match these filters.' : inventory?.offline ? 'Apps appear here when the server is back online.' : 'No apps installed.'}
         </p>
@@ -402,7 +412,7 @@ export function PairedServerApps({ servers, filters }: { servers: ClusterServer[
       retry: false,
     })),
   });
-  return lists.map((list, index) => <ServerAppsSection key={list.server.id} list={list} filters={filters} docker={docker[index]?.data} />);
+  return lists.map((list, index) => <ServerAppsSection key={list.server.id} list={list} filters={filters} docker={docker[index]} />);
 }
 
 /** Apps of the chosen paired server. */

@@ -5,7 +5,7 @@ import { IconArrowsDownUp, IconClock, IconDeviceDesktopAnalytics } from '@tabler
 import { ContainerResources } from '@/components/container-resources/container-resources';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { useServerPath } from '@/desktop/cluster-data';
-import { telemetryOptions } from '@/desktop/telemetry';
+import { pairedHomeSchedule, telemetryOptions } from '@/desktop/telemetry';
 import { formatUptime } from '@/desktop/uptime';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useConnectionStore } from '@/stores/connection-store';
@@ -51,13 +51,14 @@ export function HomeSystemStatus() {
   const serverId = useContext(ClusterContext)?.selectedServer?.id;
   const path = useServerPath();
   const telemetryPath = path('/api/system/telemetry');
-  const system = useQuery(telemetryOptions(visible, telemetryPath, serverId, streamFresh));
+  const remote = telemetryPath !== '/api/system/telemetry';
+  const system = useQuery({ ...telemetryOptions(visible, telemetryPath, serverId, streamFresh), ...(remote ? pairedHomeSchedule : {}) });
   const sensors = useQuery(sensorOptions(visible, path('/api/system/host-sensors')));
   useObserveSystemHealth(
     { telemetry: system.data, sensors: sensors.data, telemetryError: system.isError, sensorsError: sensors.isError },
     telemetryPath,
   );
-  const host = useHostReadings();
+  const host = useHostReadings(true, true);
   const currentHost = host.data?.available && !host.data.stale && !host.isError ? host.data : null;
   const hostDisk = currentHost?.filesystems.find((filesystem) => filesystem.mount === '/');
   const disk = hostDisk ?? system.data?.filesystems.find((filesystem) => filesystem.mount === '/') ?? system.data?.filesystems[0];

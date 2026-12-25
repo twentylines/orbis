@@ -8,7 +8,25 @@ import '@/modules/app/components/app-status/app-status.css';
 import './server-state.css';
 
 export type ServerState = { kind: 'online' | 'updating' | 'offline' | 'checking'; label: string };
-type UpdateStatus = { job?: { state: string } };
+export type UpdateStatus = {
+  available: boolean;
+  enrolled?: boolean;
+  currentTag?: string;
+  imageMatches?: boolean;
+  coreState?: string;
+  coreHealth?: string;
+  reason?: string;
+  job?: { state: string; targetTag: string; message?: string };
+};
+
+export const updateStatusQuery = (serverId: string) => ({
+  queryKey: ['cluster-server', serverId, 'update-status'],
+  queryFn: () => clusterRequest<UpdateStatus>(`/servers/${encodeURIComponent(serverId)}/read/update-status`),
+  refetchIntervalInBackground: false,
+  staleTime: 29_000,
+  retry: false,
+});
+export const isUpdatingOrbis = (status?: { job?: { state: string } }) => ['running', 'recovering'].includes(status?.job?.state ?? '');
 
 /** An update restarts Orbis, so the server is quiet for some minutes. */
 const updateSilence = 15 * 60_000;
@@ -24,13 +42,12 @@ export function serverState({
   pending?: boolean;
   failed?: boolean;
   offline?: { since?: number };
-  update?: UpdateStatus;
+  update?: { job?: { state: string } };
   updateReadAt?: number;
   now?: number;
 }): ServerState {
   const away = Boolean(offline || failed);
-  if (['running', 'recovering'].includes(update?.job?.state ?? '') && (!away || now - updateReadAt < updateSilence))
-    return { kind: 'updating', label: 'Updating' };
+  if (isUpdatingOrbis(update) && (!away || now - updateReadAt < updateSilence)) return { kind: 'updating', label: 'Updating' };
   if (offline?.since) {
     const since = new Date(offline.since);
     const today = new Date(now).toDateString() === since.toDateString();
@@ -51,13 +68,9 @@ export function useServerStates(servers: ClusterServer[]) {
   });
   const updates = useQueries({
     queries: servers.map((server) => ({
-      queryKey: ['cluster-server', server.id, 'update-status'],
-      queryFn: () => clusterRequest<UpdateStatus>(`/servers/${encodeURIComponent(server.id)}/read/update-status`),
+      ...updateStatusQuery(server.id),
       enabled: visible && admin && !server.local,
       refetchInterval: 30_000,
-      refetchIntervalInBackground: false,
-      staleTime: 29_000,
-      retry: false,
     })),
   });
   return servers.map((server, index) =>

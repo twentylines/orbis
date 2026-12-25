@@ -5,13 +5,14 @@ import { appDestinations, type AppDestinationData } from './app-destinations';
 import { useBlockedAppEmbeds } from './app-embedding';
 import { appOpeningMode, appUrl, primaryAppAddress } from './app-opening';
 import type { AppLaunchRequest } from './app-window-state';
-import { clusterRequest, type ClusterServer } from './cluster';
+import { clusterRequest, type Cluster, type ClusterServer } from './cluster';
 import { ClusterContext } from './cluster-context';
 import { pairedServers } from './cluster-data';
 import { pairedPrivateAccessMessage, usePairedPlatformAccess } from './cluster-platform-access';
 import { isTailscaleAddress, privateAppAccessMessage } from './platform-access';
 import { usePlatformAccess } from './platform-access-context';
 import { useDesktopDisplay } from './preferences';
+import { publicSecureAccessOrigin } from './secure-access';
 import { useWindowVisible } from './window-visibility';
 
 export type ClusterManagedApp = AppDestinationData & {
@@ -21,7 +22,7 @@ export type ClusterManagedApp = AppDestinationData & {
 };
 export type ServerApps = {
   installed: ClusterManagedApp[];
-  addresses: { internalIp?: string; port?: number; localDomain?: string; sslPort?: number };
+  addresses: { internalIp?: string; port?: number; localDomain?: string; domain?: string; sslPort?: number };
   /** What this server lets its admin server do with an app. An older Orbis names nothing. */
   actions?: string[];
   omitted?: number;
@@ -54,18 +55,24 @@ export const serverAppsQuery = (serverId: string) => ({
   staleTime: 29_000,
 });
 
-const pairedHost = (server: ClusterServer, addresses: ServerApps['addresses'] = {}) => {
+/** On a public domain, nobody knows which network the browser is in. A private address can belong to another device there. */
+const fromOutside = ({ access, location }: Pick<Browser, 'access' | 'location'>) =>
+  access.status?.mode === 'custom-domain' && Boolean(publicSecureAccessOrigin(location.hostname));
+const isBareAddress = (hostname: string) => /^[\d.]+$/.test(hostname) || hostname.startsWith('[');
+
+const pairedHost = (server: ClusterServer, addresses: ServerApps['addresses'] = {}, outside = false) => {
   const paired = appUrl(server.url);
   // Only a browser on the tailnet can use a Tailscale address.
-  if (paired && !isTailscaleAddress(paired.hostname)) return paired;
+  if (paired && !isTailscaleAddress(paired.hostname) && !(outside && isBareAddress(paired.hostname))) return paired;
   const { internalIp, port } = addresses;
-  return internalIp ? appUrl(`http://${internalIp.includes(':') ? `[${internalIp}]` : internalIp}:${port ?? 80}`) : undefined;
+  return internalIp && !outside ? appUrl(`http://${internalIp.includes(':') ? `[${internalIp}]` : internalIp}:${port ?? 80}`) : undefined;
 };
 
 /** The dashboard of a paired server, at the address that works from this browser. */
-export function pairedDashboard(server: ClusterServer, addresses: ServerApps['addresses'] | undefined, { access, paired }: Browser) {
-  const url = access.restricted ? appUrl(paired.dashboards.get(server.id)) : pairedHost(server, addresses);
-  return url?.origin;
+export function pairedDashboard(server: ClusterServer, addresses: ServerApps['addresses'] | undefined, browser: Browser) {
+  if (browser.access.restricted) return appUrl(browser.paired.dashboards.get(server.id))?.origin;
+  const outside = fromOutside(browser);
+  return (outside && publicSecureAccessOrigin(addresses?.domain, addresses?.sslPort)) || pairedHost(server, addresses, outside)?.origin;
 }
 
 export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inventory: ServerApps, stale: boolean, browser: Browser): ClusterApp {
@@ -90,12 +97,14 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
     updateAvailable: app.version < metadata.latestVersion && app.ignoredVersion !== metadata.latestVersion,
   };
   if (stale || !info.available || app.status !== 'running' || info.no_gui) return result;
-  const hostname = (server.local ? location : pairedHost(server, inventory.addresses))?.hostname;
+  const outside = !server.local && fromOutside(browser);
+  const hostname = (server.local ? location : pairedHost(server, inventory.addresses, outside))?.hostname;
+  const addresses = outside ? { ...inventory.addresses, internalIp: undefined } : inventory.addresses;
   const privateApp = paired.apps.get(key);
   const launchUrl =
     access.restricted && !server.local
       ? (privateApp?.url ?? undefined)
-      : hostname && primaryAppAddress(appDestinations(entry, inventory.addresses, hostname, access), location.origin);
+      : primaryAppAddress(appDestinations(entry, addresses, hostname, access), location.origin);
   if (launchUrl) {
     const dashboard = server.local ? '' : pairedDashboard(server, inventory.addresses, browser);
     const request = { urn: key, name: info.name, categories: info.categories, recentKey: key, launchUrl, status: app.status };
@@ -110,6 +119,8 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
     result.reason = server.local
       ? privateAppAccessMessage(access.apps?.get(info.urn), access.appsPending, access.appsFailed, access.status)
       : pairedPrivateAccessMessage(privateApp, paired.pending, paired.failed, access.status);
+  else if (outside)
+    result.reason = `${info.name} has no address for this connection. Give it a domain in its settings on ${server.name}, or open Orbis at its local address.`;
   else if (hostname)
     result.reason = `${info.name} has no address outside its server. Open its port or give it a domain in its settings on ${server.name}.`;
   else result.reason = `Update Orbis on ${server.name} to open its apps from here.`;
@@ -132,6 +143,19 @@ export const usePairedServers = () => {
   const cluster = useContext(ClusterContext)?.data;
   return useMemo(() => pairedServers(cluster), [cluster]);
 };
+
+/** Whether a pinned app of a paired server is certainly gone. A server that is away, still loading or not shown to this account says nothing. */
+export function pairedPinIsGone(
+  pin: string,
+  cluster: Cluster | undefined,
+  lists: Pick<ClusterServerApps, 'server' | 'inventory' | 'stale'>[],
+): boolean {
+  if (!cluster) return false;
+  const [serverId, urn] = pin.split('/');
+  if (cluster.admin?.id !== serverId && !cluster.servers.some((server) => !server.local && server.id === serverId)) return true;
+  const list = lists.find(({ server }) => server.id === serverId);
+  return Boolean(list?.inventory && !list.stale && !list.inventory.omitted && !list.inventory.installed.some(({ info }) => info.urn === urn));
+}
 
 /** The apps of several servers, each with the way to open it from here. */
 export function useClusterApps(servers: ClusterServer[], needed = true) {

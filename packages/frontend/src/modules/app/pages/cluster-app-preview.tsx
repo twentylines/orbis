@@ -31,7 +31,9 @@ export default function ClusterAppPreview() {
   if (serverId && serverId === cluster.data?.localId && appId) return storeId === '_user' ? <CustomAppDetailsPage /> : <AppDetailsPage />;
   const server = paired.find((entry) => entry.id === serverId);
   if (!server || !appId || !storeId) return <UnavailablePreview>This server is no longer paired.</UnavailablePreview>;
-  return <PairedAppPreview server={server} urn={`${appId}:${storeId}`} />;
+  const urn = `${appId}:${storeId}`;
+  // Going from one app to another must not carry over an open question.
+  return <PairedAppPreview key={`${server.id}/${urn}`} server={server} urn={urn} />;
 }
 
 function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string }) {
