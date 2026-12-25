@@ -1,12 +1,17 @@
 import { PassThrough, type Readable } from 'node:stream';
 import Dockerode from 'dockerode';
+import type { AppUrn } from '@runtipi/common/types';
+import { appContainers } from './app-containers';
+
+const LOG_BYTES = 256 * 1024;
 
 /** Docker puts an eight-byte header before each piece of output unless the container has a terminal. */
-export function joinLogFrames(raw: Buffer) {
+export function joinLogFrames(raw: Buffer, cut = false) {
   const frames: Buffer[] = [];
   for (let offset = 0; offset < raw.length; ) {
+    if (cut && offset + 8 > raw.length) break;
     const end = offset + 8 + raw.readUInt32BE(offset + 4);
-    if (end > raw.length) throw new Error('Incomplete output');
+    if (end > raw.length && !cut) throw new Error('Incomplete output');
     frames.push(raw.subarray(offset + 8, end));
     offset = end;
   }
@@ -22,12 +27,41 @@ async function orbisContainers(docker: Dockerode) {
   }));
 }
 
-/** Which containers keep an app from running, and what they printed since then. */
-export async function readFailedContainers(project: string, since: number, docker = new Dockerode()) {
-  const abortSignal = AbortSignal.timeout(10_000);
-  const listed = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`] }, abortSignal });
+/** Docker limits a log only by its lines, and a line can be as long as an app likes. Whatever came in time is used. */
+async function readBoundedLog(docker: Dockerode, id: string, since: number, abortSignal: AbortSignal) {
+  const source = await new Promise<Readable>((resolve, reject) =>
+    docker.modem.dial(
+      {
+        path: `/containers/${id}/logs?`,
+        method: 'GET',
+        isStream: true,
+        abortSignal,
+        options: { stdout: true, stderr: true, tail: 60, since },
+        statusCodes: { 200: true, 404: 'no such container', 500: 'server error' },
+      },
+      (error, value) => (error ? reject(error) : resolve(value as Readable)),
+    ),
+  );
+  const chunks: Buffer[] = [];
+  let size = 0;
+  try {
+    for await (const chunk of source) {
+      chunks.push(chunk);
+      size += chunk.length;
+      if (size >= LOG_BYTES) break;
+    }
+  } catch (error) {
+    if (!size) throw error;
+  }
+  return Buffer.concat(chunks).subarray(0, LOG_BYTES);
+}
+
+/** Which containers keep an app from running, and what they printed since then. The undo of the start waits for this, so it has to be quick. */
+export async function readFailedContainers(appUrn: AppUrn, since: number, docker = new Dockerode(), limit = 3000) {
+  const abortSignal = AbortSignal.timeout(limit);
+  const { own } = await appContainers(docker, appUrn, abortSignal);
   const failed = await Promise.all(
-    listed.map(async ({ Id, Labels }) => {
+    own.map(async ({ Id, Labels }) => {
       const container = docker.getContainer(Id);
       const { State, Config } = await container.inspect({ abortSignal });
       const name = Labels['com.docker.compose.service'] ?? Id.slice(0, 12);
@@ -41,8 +75,8 @@ export async function readFailedContainers(project: string, since: number, docke
             ? `${name} stopped with exit code ${State.ExitCode}.`
             : undefined;
       if (!reason) return;
-      const raw = await container.logs({ stdout: true, stderr: true, follow: false, tail: 60, since, abortSignal });
-      const lines = (Config.Tty ? raw : joinLogFrames(raw)).toString('utf8').split('\n').filter(Boolean);
+      const raw = await readBoundedLog(docker, Id, since, abortSignal).catch(() => Buffer.alloc(0));
+      const lines = (Config.Tty ? raw : joinLogFrames(raw, true)).toString('utf8').split('\n').filter(Boolean);
       return { reason, lines: lines.map((line) => `${name}  | ${line}`) };
     }),
   );

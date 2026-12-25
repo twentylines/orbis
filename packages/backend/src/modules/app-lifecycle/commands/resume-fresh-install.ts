@@ -1,4 +1,4 @@
-import { appContainers, appResourceFilters } from './app-containers';
+import { appContainers, appResourceFilters } from '../../docker/app-containers';
 import { resumeFreshPreparation } from './resume-fresh-preparation';
 import fs from 'node:fs/promises';
 import { absent } from '@/common/read-private-file';

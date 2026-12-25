@@ -716,7 +716,7 @@ export class DockerService {
   }
 
   private async explainFailedStart(appUrn: AppUrn, since: number) {
-    const { reason, text } = await readFailedContainers(appUrn.replace(':', '_'), since);
+    const { reason, text } = await readFailedContainers(appUrn, since);
     const [app, user] = await Promise.all([this.appFilesManager.getAppEnv(appUrn), this.appFilesManager.getUserEnv(appUrn)]);
     const log = failureLog(text, dotenv.parse(app.content), dotenv.parse(user.content ?? ''));
     if (log) this.failureLogs.set(appUrn, log);

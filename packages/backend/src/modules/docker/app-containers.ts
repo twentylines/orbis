@@ -5,8 +5,8 @@ export const appResourceFilters = (appUrn: AppUrn) => ({ label: [`com.docker.com
 
 /** A Compose project of the user can have the same name as an app, so containers have to prove whose they are.
  * Services that the user added to an app carry no label of Orbis, but they share the folder of the app. */
-export async function appContainers(docker: Dockerode, appUrn: AppUrn) {
-  const all = await docker.listContainers({ all: true, filters: appResourceFilters(appUrn) });
+export async function appContainers(docker: Dockerode, appUrn: AppUrn, abortSignal?: AbortSignal) {
+  const all = await docker.listContainers({ all: true, filters: appResourceFilters(appUrn), ...(abortSignal && { abortSignal }) });
   if (!Array.isArray(all)) throw new Error('App containers could not be read.');
   const [name, store] = appUrn.split(':');
   const folder = ({ Labels }: Dockerode.ContainerInfo) => Labels?.['com.docker.compose.project.working_dir'] ?? '';
