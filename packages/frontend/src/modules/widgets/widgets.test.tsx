@@ -3,7 +3,7 @@ import { checkFolder } from '@runtipi/common/schemas/theme/check';
 import type { WidgetReading } from '@runtipi/common/schemas/widgets';
 import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, renderHook, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
@@ -11,6 +11,7 @@ import { homeOrder } from './home-cards';
 import { TemplateView } from './template-view';
 import { cachedPlaces, combineReadings, useWidgetPlace } from './widget-data';
 import { readFolder } from './widget-files';
+import { WidgetLibrary } from './widget-library';
 import { sharedFields, sourceSentence, WidgetReview } from './widget-review';
 import { Widget, widgetStyle } from './widget-view';
 
@@ -261,6 +262,26 @@ test('only the version somebody looked at can be approved, and a change meanwhil
   await pass(50);
   expect(screen.getByText(/reads https:\/\/two\.example\.com/)).toBeTruthy();
   expect((screen.getByLabelText('API key') as HTMLInputElement).value).toBe('');
+});
+
+test('the library says what its buttons do, and keeps drafts apart from what can be added', async () => {
+  const version = { manifest: { ...manifest, name: 'AI usage', sizes: ['small', 'medium'] }, digest: 'a', ok: true };
+  const active = { id: 'ai-usage', builtin: true, active: version };
+  const library = async (widgets: unknown[], canAdd = true) => {
+    answer = () => Response.json({ widgets, manage: true });
+    render(page(true, <WidgetLibrary open place="home" canAdd={canAdd} onAdd={onAdd} onClose={() => undefined} />, new QueryClient()));
+    await pass(50);
+  };
+  const onAdd = vi.fn();
+  await library([active, { id: 'price', draft: { ...version, from: 'person', at: 1 } }]);
+  expect(screen.getByRole('dialog', { name: 'Add widget', description: 'Choose a size to add it to Home.' })).toBeTruthy();
+  expect(screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent)).toEqual(['Drafts', 'Widgets']);
+  fireEvent.click(within(screen.getByRole('region', { name: 'Widgets' })).getByRole('button', { name: 'Add AI usage, small' }));
+  expect(onAdd).toHaveBeenCalledWith('ai-usage', 'small');
+  cleanup();
+  await library([active], false);
+  expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
+  expect(screen.queryByText('Choose a size to add it to Home.')).toBeNull();
 });
 
 test('damaged entries in the storage of the browser are left out', () => {
