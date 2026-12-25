@@ -28,7 +28,7 @@ export const themeGuide = () => ({
     rules: [
       'Every published version needs a higher version number than the one before.',
       'An id belongs to whoever published it first.',
-      'Files that nothing in the theme uses are left out, and notes inside pictures and sounds are removed.',
+      'Unused files stay private. Orbis removes notes from pictures, WAV and MP3 files. Ogg comments stay in the sound and need your approval.',
     ],
   },
 });

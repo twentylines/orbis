@@ -16,6 +16,7 @@ import { checkTemplate, type TemplateNode, type TemplateOptions } from './templa
 import { usedSource, widgetNames } from './widget-names.js';
 
 export { widgetNames };
+export const isDocumentation = (path: string) => /^(?:README|LICEN[CS]E)(?:\.(?:md|txt))?$/i.test(path);
 
 export type Files = ReadonlyMap<string, Uint8Array>;
 export type CheckedFolder = {
@@ -70,7 +71,11 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       else assets.add(path);
       continue;
     }
-    if (path === folderFile(kind) || path === `${kind}.css` || /^(?:README|LICEN[CS]E)(?:\.(?:md|txt))?$/i.test(path)) continue;
+    if (isDocumentation(path)) {
+      if (contents.byteLength > limits.textBytes) note(path, `This file is larger than ${limits.textBytes / 1024} KB.`, 'Shorten it.');
+      continue;
+    }
+    if (path === folderFile(kind) || path === `${kind}.css`) continue;
     const template = /^templates\/(.+)\.html$/.exec(path)?.[1];
     const allowed = kind === 'widget' ? ['widget'] : templateNames.filter((name) => name !== 'widget');
     if (kind === 'widget' && path === 'template.html') continue;

@@ -19,6 +19,7 @@ import { readPackage, writePackage } from '../theme-files';
 import { publicKeyText, writeLetter } from '../theme-publication';
 import { ThemePublishingService } from '../theme-publishing.service';
 import { ThemeStoreService } from '../theme-store.service';
+import { ogg } from './sound.fixture';
 import { asZip, folder, png, replacing } from './theme-package.fixture';
 
 vi.unmock('node:fs');
@@ -148,6 +149,44 @@ describe('before a theme goes public', () => {
     const { digest } = await publishing.prepare('hills', { version: 'installed' }, 'olivia');
     await expect(publishing.publish('hills', { version: 'installed', notes: 'Other' }, { digest }, 'olivia')).rejects.toThrow('changed meanwhile');
     expect((await readList()).themes).toEqual([]);
+  });
+
+  it('keeps private notes out and asks before sharing Ogg comments', async () => {
+    const { store, publishing } = server('one');
+    const file = 'assets/login.ogg';
+    const sound = ogg();
+    sound.write('COMMENT=private', sound.length - 20);
+    await store.install(
+      theme(
+        '1.0.0',
+        { sounds: { 'session.login': file } },
+        {
+          'README.private.txt': 'private',
+          'LICENSE.local': 'private',
+          'README.txt': 'public',
+          [file]: sound,
+        },
+      ),
+      'file',
+    );
+    const wish = { version: 'installed' } as const;
+    const { digest, found, left, files } = await publishing.prepare('hills', wish, '');
+    expect(left).toEqual(['LICENSE.local', 'README.private.txt']);
+    expect(files.map(({ name }) => name)).toContain('README.txt');
+    expect(found).toMatchObject([{ file, what: 'possible private comments' }]);
+    await expect(publishing.publish('hills', wish, { digest }, '')).rejects.toThrow('Ogg sounds');
+    expect((await publishing.publish('hills', wish, { digest, personal: true }, '')).sent).toBe(true);
+  });
+
+  it('bounds documentation and stops after twenty privacy findings across the package and notes', async () => {
+    const { store, publishing } = server('one');
+    const limit = 256 * 1024;
+    const long = 'x'.repeat(limit);
+    await expect(store.install(theme('1.0.0', {}, { 'README.md': long + 'x' }), 'file')).rejects.toThrow('256 KB');
+    await store.install(theme('1.0.0', {}, { LICENSE: long, 'README.md': 'private '.repeat(30000), 'README.txt': 'private' }), 'file');
+    const { found } = await publishing.ask('hills', 'private', 'private', 'agent');
+    expect(found).toHaveLength(20);
+    expect(found.every(({ file }) => file === 'README.md')).toBe(true);
   });
 
   it('finds names and addresses of the person, who has to confirm them', async () => {

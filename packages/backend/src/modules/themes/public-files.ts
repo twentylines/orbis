@@ -1,4 +1,4 @@
-import { type CheckedFolder, type Files } from '@runtipi/common/schemas/theme/check';
+import { type CheckedFolder, type Files, isDocumentation } from '@runtipi/common/schemas/theme/check';
 import { folderFile } from '@runtipi/common/schemas/theme/manifest';
 
 /** What cameras and programs write into a file about the person who made it: place, device, name, time. */
@@ -122,12 +122,13 @@ const atHome = [
   /\b192\.168(?:\.\d{1,3}){2}\b/g,
   /\b172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}\b/g,
   /\b100\.(?:6[4-9]|[7-9]\d|1[01]\d|12[0-7])(?:\.\d{1,3}){2}\b/g,
-  /\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:local|lan|internal|ts\.net)\b/gi,
+  /(?<![\w.-])(?:[a-z0-9-]{1,63}\.){1,127}(?:local|lan|internal|ts\.net)\b/gi,
 ];
-const mail = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g;
+const mail = /(?<![\w.+-])[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,127}/g;
 const escaped = (text: string) => text.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&');
 
-export function findPersonal(file: string, contents: Uint8Array, personal: Personal[]): Finding[] {
+export function findPersonal(file: string, contents: Uint8Array, personal: Personal[], found: Finding[] = []): Finding[] {
+  if (found.length >= 20) return found;
   const known = [
     ...atHome.map((pattern) => ({ what: 'an address at home', pattern })),
     { what: 'an e-mail address', pattern: mail },
@@ -135,13 +136,21 @@ export function findPersonal(file: string, contents: Uint8Array, personal: Perso
       .filter(({ text }) => text.trim().length > 2)
       .map(({ what, text }) => ({ what, pattern: new RegExp(`(?<![\\p{L}\\p{N}])${escaped(text.trim())}(?![\\p{L}\\p{N}])`, 'giu') })),
   ];
-  return Buffer.from(contents)
-    .toString()
-    .split('\n')
-    .flatMap((line, index) =>
-      known.flatMap(({ what, pattern }) => [...line.matchAll(pattern)].map(([text]) => ({ file, line: index + 1, text: text.slice(0, 100), what }))),
-    )
-    .slice(0, 20);
+  const source = Buffer.from(contents).toString();
+  for (let start = 0, line = 1; start < source.length; line++) {
+    const end = source.indexOf('\n', start);
+    const text = source.slice(start, end < 0 ? source.length : end);
+    if (text)
+      for (const { what, pattern } of known) {
+        for (const [value] of text.matchAll(pattern)) {
+          found.push({ file, line, text: value.slice(0, 100), what });
+          if (found.length === 20) return found;
+        }
+      }
+    if (end < 0) break;
+    start = end + 1;
+  }
+  return found;
 }
 
 export type PublicFiles = {
@@ -158,16 +167,17 @@ export type PublicFiles = {
 export function publicFiles(sent: Files, { kind, assets }: Pick<CheckedFolder, 'kind' | 'assets'>, personal: Personal[]): PublicFiles {
   const files = new Map<string, Uint8Array>();
   const [left, cleaned, found]: [string[], string[], Finding[]] = [[], [], []];
+  const ogg = assets.find((name) => name.toLowerCase().endsWith('.ogg'));
+  if (ogg) found.push({ file: ogg, line: 1, text: 'Ogg comments are shared with the sound.', what: 'possible private comments' });
   for (const [name, contents] of [...sent].sort(([one], [other]) => (one < other ? -1 : 1))) {
-    const isText =
-      name === folderFile(kind) || name === `${kind}.css` || /^templates\/[\w.-]+\.html$/.test(name) || /^(?:README|LICEN[CS]E)/i.test(name);
+    const isText = name === folderFile(kind) || name === `${kind}.css` || /^templates\/[\w.-]+\.html$/.test(name) || isDocumentation(name);
     if (!isText && !assets.includes(name)) {
       left.push(name);
       continue;
     }
     if (isText) {
       files.set(name, contents);
-      found.push(...findPersonal(name, contents, personal));
+      findPersonal(name, contents, personal, found);
       continue;
     }
     const clean = cleaners[name.split('.').at(-1)?.toLowerCase() ?? '']?.(Buffer.from(contents)) ?? contents;

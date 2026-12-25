@@ -188,7 +188,7 @@ export class ThemePublishingService {
       left,
       cleaned,
       stays,
-      found: [...found, ...findPersonal('notes', Buffer.from(news), personal)],
+      found: findPersonal('notes', Buffer.from(news), personal, found),
       problems,
       hints,
       digest: sha256Hex(canonicalJson({ package: sha256Hex(bytes), notes: news, store: this.catalogue.source?.keyText })),
@@ -204,6 +204,8 @@ export class ThemePublishingService {
       const [problem] = prepared.problems;
       if (problem) throw new ConflictException(`${prepared.name} cannot be published yet. ${problem}`);
       const [first] = prepared.found;
+      if (first && !personal && first.file.toLowerCase().endsWith('.ogg'))
+        throw new ConflictException('Ogg sounds may contain private comments. Remove them or confirm they may be public.');
       if (first && !personal)
         throw new ConflictException(
           `${prepared.name} holds ${first.what} in ${first.file}, line ${first.line}. Take it out, or confirm that it may be public.`,
