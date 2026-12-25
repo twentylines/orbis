@@ -237,6 +237,7 @@ function StaticNotificationCard({
 }) {
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
+  const message = item.type === 'prompt' ? item.message : resolveValue(item.message, item);
   useEffect(() => {
     if (kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');
@@ -246,6 +247,8 @@ function StaticNotificationCard({
   const Icon = item.type === 'error' ? IconAlertCircle : alert ? IconAlertTriangle : item.type === 'loading' ? IconLoader2 : OrbisLogo;
   return (
     <div
+      part="notification"
+      data-level={alert ? (kind === 'error' ? 'error' : 'warning') : kind === 'success' ? 'success' : undefined}
       className="orbis-notification"
       data-notification-type={item.type}
       data-notification-alert={alert || undefined}
@@ -259,7 +262,7 @@ function StaticNotificationCard({
       onPointerMove={() => onHoverStart(item.id)}
       onPointerLeave={() => onHoverEnd(item.id)}
     >
-      <span className="orbis-notification-icon" aria-hidden="true">
+      <span part="notification.icon" className="orbis-notification-icon" aria-hidden="true">
         {(!alert && item.type !== 'prompt' && item.icon) || <Icon size={alert || kind === 'loading' ? 24 : 34} />}
         {kind === 'success' && !alert && (
           <span className="orbis-notification-check">
@@ -267,24 +270,28 @@ function StaticNotificationCard({
           </span>
         )}
       </span>
-      <div className="orbis-notification-message">{item.type === 'prompt' ? item.message : resolveValue(item.message, item)}</div>
+      <div {...(typeof message === 'string' ? { part: 'notification.text' } : undefined)} className="orbis-notification-message">
+        {message}
+      </div>
       {item.type === 'prompt' ? (
-        <div className="orbis-notification-choices">
-          <button type="button" className="orbis-notification-dismiss" aria-label={item.cancelLabel} onClick={() => onDismiss(item.id)}>
-            <IconX size={20} aria-hidden="true" />
+        <div part="notification.actions" className="orbis-notification-choices">
+          <button part="button" type="button" className="orbis-notification-dismiss" aria-label={item.cancelLabel} onClick={() => onDismiss(item.id)}>
+            <IconX part="button.icon" size={20} aria-hidden="true" />
           </button>
           <button
+            part="button"
             type="button"
             className="orbis-notification-action"
             disabled={item.disabled}
             aria-label={item.confirmLabel}
             onClick={item.onConfirm}
           >
-            <IconCheck size={20} aria-hidden="true" />
+            <IconCheck part="button.icon" size={20} aria-hidden="true" />
           </button>
         </div>
       ) : (
         <button
+          part="notification.close"
           type="button"
           className="orbis-notification-dismiss"
           aria-label={alert ? 'Dismiss alert' : 'Dismiss notification'}

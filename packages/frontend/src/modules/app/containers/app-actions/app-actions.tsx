@@ -74,7 +74,13 @@ const ActionButton = ({ IconComponent, loading, title, className, ...rest }: But
   </Button>
 );
 
-const menuItem = (key: string, Icon: typeof IconDownload, label: ReactNode, props: ComponentProps<typeof DropdownMenuItem>, extra?: ReactNode) => (
+const menuItem = (
+  key: string,
+  Icon: typeof IconDownload,
+  label: ReactNode,
+  props: ComponentProps<typeof DropdownMenuItem> & { 'data-destructive'?: boolean },
+  extra?: ReactNode,
+) => (
   <DropdownMenuItem key={key} {...props}>
     <Icon className="me-2" size={16} />
     {label}
@@ -195,6 +201,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const RemoveListItem = menuItem('remove', IconTrash, t('APP_ACTION_REMOVE'), {
     ...confirming(uninstallDisclosure.open),
     className: 'app-uninstall-item',
+    'data-destructive': true,
   });
   const RestartListItem = menuItem(
     'restart',
@@ -249,6 +256,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const ResetListItem = menuItem('reset', IconEraser, t('APP_INSTALL_FORM_RESET'), {
     ...confirming(resetAppDisclosure.open, (event) => captureConfirmationOpener(event.currentTarget)),
     className: 'text-danger',
+    'data-destructive': true,
   });
 
   const isCustomApp = storeId === '_user';

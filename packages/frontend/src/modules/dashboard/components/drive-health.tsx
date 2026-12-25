@@ -475,7 +475,7 @@ export function DriveHealthView() {
             if (!open && !test.isPending) setConfirmation(null);
           }}
         >
-          <DialogContent closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
+          <DialogContent kind="question" closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
             <DialogHeader>
               <DialogTitle>
                 {confirmation?.kind === 'abort'

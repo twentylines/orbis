@@ -3,7 +3,8 @@ import { Slot } from '@radix-ui/react-slot';
 import { type VariantProps, cva } from 'class-variance-authority';
 import clsx from 'clsx';
 import type * as React from 'react';
-import { Children } from 'react';
+import { Children, cloneElement, isValidElement } from 'react';
+import { nameChildren } from '../parts';
 
 const buttonVariants = cva('', {
   variants: {
@@ -84,19 +85,28 @@ function buttonLabel(children: React.ReactNode) {
   return Children.map(children, (child) => (child === captions[0] ? <span className="orbis-control-label">{child}</span> : child));
 }
 
+const nameContents = (children: React.ReactNode) => nameChildren(children, { part: 'button.icon' }, { part: 'button.label' });
+
+function buttonContents(children: React.ReactNode, asChild: boolean) {
+  if (!asChild) return nameContents(buttonLabel(children));
+  if (!isValidElement<{ children?: React.ReactNode }>(children)) return children;
+  return cloneElement(children, undefined, nameContents(children.props.children));
+}
+
 const Button = ({ className, variant, size, intent, asChild = false, disabled, loading, children, ...props }: ButtonProps) => {
   const Comp = asChild ? Slot : 'button';
   const isDisabled = disabled || loading;
 
   return (
     <Comp
+      {...(variant === 'link' ? { part: 'link' } : { part: 'button' })}
       disabled={isDisabled}
       aria-disabled={isDisabled}
       aria-busy={loading}
       className={clsx(buttonVariants({ variant, size, intent, className }), { disabled: isDisabled, 'btn-loading': loading }, className)}
       {...props}
     >
-      {asChild || variant === 'link' ? children : buttonLabel(children)}
+      {variant === 'link' ? children : buttonContents(children, asChild)}
     </Comp>
   );
 };

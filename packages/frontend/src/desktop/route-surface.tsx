@@ -223,17 +223,17 @@ export function RouteSurface({ label, icon, section, children }: PropsWithChildr
         >
           <div className="desktop-route-surface" aria-hidden="true" />
           <div className="desktop-route-foreground" inert={changingForm}>
-            <header ref={heading} className="desktop-page-heading">
+            <header ref={heading} part="page.header" className="desktop-page-heading">
               <div className="desktop-page-label">
                 <div className="desktop-page-title">
-                  <span className="desktop-window-icon" aria-hidden="true">
+                  <span part="page.header.icon" className="desktop-window-icon" aria-hidden="true">
                     {icon}
                   </span>
-                  <h1>{label}</h1>
+                  <h1 part="page.header.label">{label}</h1>
                 </div>
-                <div className="desktop-page-status" ref={setStatus} />
+                <div part="page.header.detail" className="desktop-page-status" ref={setStatus} />
               </div>
-              <div className="desktop-page-toolbar" ref={setToolbar} />
+              <div part="page.actions" className="desktop-page-toolbar" ref={setToolbar} />
             </header>
             <div
               ref={contentPane}

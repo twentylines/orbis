@@ -16,9 +16,9 @@ describe('Markdown', () => {
 
     const html = renderToStaticMarkup(React.createElement(Markdown, { content, className: 'markdown' }));
 
-    expect(html).toContain('<table>');
+    expect(html).toContain('<table part="table">');
     expect(html).toContain('<strong>Ready</strong>');
-    expect(html).toContain('<p>Visit <a href="https://runtipi.io">Runtipi</a></p>');
+    expect(html).toContain('<p>Visit <a href="https://runtipi.io" part="link">Runtipi</a></p>');
     expect(html).toContain('<img src="https://example.com/logo.png" alt="Logo"/>');
   });
 
@@ -38,7 +38,7 @@ describe('Markdown', () => {
     expect(html).not.toContain('onerror');
     expect(html).not.toContain('javascript:');
     expect(html).toContain('<img src="https://example.com/logo.png"/>');
-    expect(html).toContain('<a>Bad link</a>');
+    expect(html).toContain('<a part="link">Bad link</a>');
   });
 
   it('keeps fenced html literal inside keyboard-accessible code while inline code stays inline', () => {

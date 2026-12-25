@@ -26,7 +26,7 @@ test('indeterminate glint is omitted from measured progress and receives a pause
   const indeterminate = renderToStaticMarkup(<RecoveryProgressBar label="Checking restore" />);
   expect(indeterminate).toContain('data-known="false"');
   expect(indeterminate).toContain('data-motion="true"');
-  expect(indeterminate).toContain('<span class="recovery-progress-scan" aria-hidden="true"></span>');
+  expect(indeterminate).toContain('<span part="progress.bar" class="recovery-progress-scan" aria-hidden="true"></span>');
   const scanning = renderToStaticMarkup(<RecoveryProgressBar label="Waiting for server" variant="scan" />);
   expect(scanning).toContain('data-variant="scan"');
   expect(scanning).not.toContain('value=');

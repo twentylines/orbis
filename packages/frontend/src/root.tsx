@@ -177,7 +177,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Meta />
         <Links />
       </head>
-      <body>
+      <body part="session">
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
         <script data-orbis-startup-viewport dangerouslySetInnerHTML={{ __html: startupViewportBootstrap }} />
         <main id="root" tabIndex={-1}>
@@ -223,7 +223,7 @@ function PageError({ error }: { error: unknown }) {
     <FallbackSurface>
       <h1>{message}</h1>
       <p>{details}</p>
-      <a href="/dashboard" className="btn btn-primary">
+      <a part="button" href="/dashboard" className="btn btn-primary">
         Open workspace
       </a>
       {stack && (

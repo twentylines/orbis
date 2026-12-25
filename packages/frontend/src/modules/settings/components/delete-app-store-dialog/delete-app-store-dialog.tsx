@@ -59,6 +59,8 @@ export const DeleteAppStoreDialog = ({ appStore }: Props) => {
         }}
       >
         <DialogContent
+          kind="question"
+          busy={deleteAppStore.isPending}
           type="danger"
           size="sm"
           className="app-store-dialog"
