@@ -6,7 +6,6 @@ import validator from 'validator';
 import { isPublishedOrbisReleaseTag, isStableOrbisReleaseTag } from '@runtipi/common/schemas/orbis-release-channel';
 import { DatabaseService } from '@/core/database/database.service';
 import { HostUpdatesService, type HostUpdatePlan } from './host-updates.service';
-import { AutomaticUpdatesService } from './automatic-updates.service';
 import { fetchPublishedReleaseManifest, type PublishedReleaseManifest } from './published-release-manifest';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
@@ -80,7 +79,6 @@ export class OrbisDowngradeService {
   constructor(
     private readonly host: HostUpdatesService,
     private readonly database: DatabaseService,
-    private readonly automaticUpdates: AutomaticUpdatesService,
     private readonly channels: OrbisReleaseChannelsService,
     private readonly releases: OrbisReleaseService,
   ) {}
@@ -208,7 +206,6 @@ export class OrbisDowngradeService {
     }
     if (this.reviews.get(review.planId) !== review || review.expiresAt <= Date.now()) throw new BadRequestException('Review this version again.');
     this.reviews.delete(review.planId);
-    if (review.operation === 'downgrade') await this.automaticUpdates.pauseForDowngrade();
     return this.host.apply(review.planId, review.operation === 'downgrade', true);
   }
 }

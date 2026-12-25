@@ -82,6 +82,21 @@ describe('server automatic update scheduling', () => {
     await automatic.onModuleInit();
   };
 
+  const pausedByHost = async () => {
+    const state = await stored();
+    const next = {
+      ...state,
+      revision: state.revision + 1,
+      settings: { ...state.settings, orbis: { ...state.settings.orbis, enabled: false } },
+      pauseReason: 'Automatic Orbis updates were paused for a downgrade. Enable them again when you are ready.',
+    };
+    expect(automaticUpdateStateSchema.allows(next)).toBe(true);
+    await fs.writeFile(path.join(directory, 'state', 'automatic-updates', 'settings.json'), JSON.stringify(next));
+    automatic.onModuleDestroy();
+    automatic = create();
+    await automatic.onModuleInit();
+  };
+
   beforeEach(async () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-10-24T03:20:00Z'));
@@ -311,7 +326,7 @@ describe('server automatic update scheduling', () => {
     expect((await automatic.read()).lastAttempt?.state).toBe('no-update');
   });
 
-  it('persists downgrade pause and prevents an already-planning automatic update from applying', async () => {
+  it('switching updates off stops one that is being planned, and a pause for a downgrade ends when they are switched on', async () => {
     let resolvePlan!: (value: typeof plan) => void;
     host.plan.mockImplementationOnce(
       () =>
@@ -323,21 +338,18 @@ describe('server automatic update scheduling', () => {
     quiet();
     const running = automatic.tick();
     await vi.waitFor(() => expect(host.plan).toHaveBeenCalledTimes(1));
-    await automatic.pauseForDowngrade();
+    await automatic.update(settings(false));
     resolvePlan(plan);
     await running;
     expect(host.apply).not.toHaveBeenCalled();
+    await pausedByHost();
     expect((await automatic.read()).settings.orbis.enabled).toBe(false);
     expect((await automatic.read()).pauseReason).toContain('downgrade');
-    automatic.onModuleDestroy();
-    automatic = create();
-    await automatic.onModuleInit();
-    expect((await automatic.read()).settings.orbis.enabled).toBe(false);
     await automatic.update(settings());
     expect((await automatic.read()).pauseReason).toBeNull();
   });
 
-  it('does not overwrite a newer downgrade pause when an older automatic plan later fails', async () => {
+  it('does not overwrite newer settings when an older automatic plan later fails', async () => {
     let rejectPlan!: (reason: Error) => void;
     host.plan.mockImplementationOnce(
       () =>
@@ -349,11 +361,10 @@ describe('server automatic update scheduling', () => {
     quiet();
     const running = automatic.tick();
     await vi.waitFor(() => expect(host.plan).toHaveBeenCalledTimes(1));
-    await automatic.pauseForDowngrade();
+    await automatic.update(settings(false));
     rejectPlan(new Error('old plan failed'));
     await running;
     expect((await automatic.read()).settings.orbis.enabled).toBe(false);
-    expect((await automatic.read()).pauseReason).toContain('downgrade');
     expect(host.apply).not.toHaveBeenCalled();
   });
 
@@ -536,7 +547,7 @@ describe('server automatic update scheduling', () => {
   });
   it('preserves the existing Orbis pause explanation and the app warning across older settings payloads', async () => {
     await automatic.update({ ...settings(false), apps: { enabled: true } });
-    await automatic.pauseForDowngrade();
+    await pausedByHost();
     apps.getApps.mockResolvedValue(installedApps(257));
     quiet();
     await automatic.tick();

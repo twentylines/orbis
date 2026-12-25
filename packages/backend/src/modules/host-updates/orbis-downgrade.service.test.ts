@@ -4,7 +4,6 @@ import { mock } from 'vitest-mock-extended';
 import { DatabaseService } from '@/core/database/database.service';
 import { HostUpdatesService } from './host-updates.service';
 import { migrationFingerprint, OrbisDowngradeService } from './orbis-downgrade.service';
-import { AutomaticUpdatesService } from './automatic-updates.service';
 import { publishedReleaseManifest } from './published-release-manifest';
 
 const row = { created_at: '1234567890000', hash: 'a'.repeat(64) };
@@ -43,7 +42,6 @@ describe('published release manifest channel and update priority', () => {
 
 describe('reviewed Orbis downgrades', () => {
   const host = mock<HostUpdatesService>();
-  const automaticUpdates = mock<AutomaticUpdatesService>();
   const channels = {
     read: vi.fn(async () => ({ version: 1 as const, channel: 'nightly' as const, revision: 'initial' })),
     status: vi.fn(),
@@ -60,8 +58,6 @@ describe('reviewed Orbis downgrades', () => {
     host.plan.mockReset();
     host.apply.mockReset();
     execute.mockReset();
-    automaticUpdates.pauseForDowngrade.mockReset();
-    automaticUpdates.pauseForDowngrade.mockResolvedValue(undefined);
     channels.read.mockReset().mockResolvedValue({ version: 1, channel: 'nightly', revision: 'initial' });
     releases.latest.mockReset().mockResolvedValue({ tag: target, imageManifestUrl: 'manifest' });
     host.status.mockResolvedValue(status);
@@ -79,7 +75,7 @@ describe('reviewed Orbis downgrades', () => {
       'fetch',
       vi.fn().mockImplementation(async () => Response.json(manifest)),
     );
-    service = new OrbisDowngradeService(host, database, automaticUpdates, channels as never, releases as never);
+    service = new OrbisDowngradeService(host, database, channels as never, releases as never);
   });
 
   afterEach(() => {
@@ -104,7 +100,6 @@ describe('reviewed Orbis downgrades', () => {
     expect(execute).toHaveBeenCalledTimes(2);
     expect(host.apply).toHaveBeenCalledTimes(1);
     expect(host.apply).toHaveBeenCalledWith(id, true, true);
-    expect(automaticUpdates.pauseForDowngrade).toHaveBeenCalledTimes(1);
     await expect(service.apply(id)).rejects.toThrow('new downgrade review');
   });
   it('rejects changed database state before contacting host apply', async () => {
@@ -112,7 +107,6 @@ describe('reviewed Orbis downgrades', () => {
     execute.mockResolvedValue({ rows: [{ ...row, hash: 'e'.repeat(64) }] });
     await expect(service.apply(id)).rejects.toThrow('database schema');
     expect(host.apply).not.toHaveBeenCalled();
-    expect(automaticUpdates.pauseForDowngrade).not.toHaveBeenCalled();
   });
   it('rejects an email-only target when a current account uses a bare username', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(Response.json({ ...manifest, accountIdentifierCompatibility: undefined }));
@@ -131,14 +125,6 @@ describe('reviewed Orbis downgrades', () => {
     await service.planStable();
     await expect(service.apply(id)).rejects.toThrow('requires email sign-in');
     expect(host.apply).not.toHaveBeenCalled();
-    expect(automaticUpdates.pauseForDowngrade).not.toHaveBeenCalled();
-  });
-  it('does not start a downgrade if automatic updates could not be paused safely', async () => {
-    await service.planStable();
-    automaticUpdates.pauseForDowngrade.mockRejectedValueOnce(new Error('Storage is unavailable'));
-    await expect(service.apply(id)).rejects.toThrow('Storage is unavailable');
-    expect(host.apply).not.toHaveBeenCalled();
-    await expect(service.apply(id)).rejects.toThrow('new downgrade review');
   });
   it('rejects a changed published digest or installed version on confirmation', async () => {
     await service.planStable();
@@ -203,10 +189,8 @@ describe('reviewed Orbis downgrades', () => {
     expect(review.snapshotBytes).toBe(1024);
     await expect(service.apply(id)).rejects.toThrow('same force choice');
     await expect(service.apply(id, false)).rejects.toThrow('same force choice');
-    expect(automaticUpdates.pauseForDowngrade).not.toHaveBeenCalled();
     expect(host.apply).not.toHaveBeenCalled();
     await expect(service.apply(id, true)).resolves.toEqual({ jobId: id, state: 'running' });
-    expect(automaticUpdates.pauseForDowngrade).toHaveBeenCalledTimes(1);
     expect(host.plan).toHaveBeenCalledWith(tag, true, true);
     expect(host.apply).toHaveBeenCalledWith(id, true, true);
     await expect(service.apply(id, true)).rejects.toThrow('new downgrade review');
@@ -233,7 +217,6 @@ describe('reviewed Orbis downgrades', () => {
     host.status.mockResolvedValueOnce({ ...status, currentDigest: `sha256:${'e'.repeat(64)}` });
     await expect(service.apply(id, true)).rejects.toThrow('installation changed');
     expect(host.apply).not.toHaveBeenCalled();
-    expect(automaticUpdates.pauseForDowngrade).not.toHaveBeenCalled();
   });
 
   it('does not escalate a normal review at confirmation or accept a truthy force flag', async () => {
@@ -268,14 +251,10 @@ describe('reviewed Orbis downgrades', () => {
     expect(host.apply).not.toHaveBeenCalled();
   });
 
-  it('keeps backup planning and automatic-update pausing failures as hard stops when forced', async () => {
+  it('keeps a failed backup plan as a hard stop when forced', async () => {
     host.plan.mockRejectedValueOnce(new Error('Snapshot unavailable'));
     await expect(service.planStable(true)).rejects.toThrow('Snapshot unavailable');
-    await service.planStable(true);
-    automaticUpdates.pauseForDowngrade.mockRejectedValueOnce(new Error('Pause unavailable'));
-    await expect(service.apply(id, true)).rejects.toThrow('Pause unavailable');
     expect(host.apply).not.toHaveBeenCalled();
-    await expect(service.apply(id, true)).rejects.toThrow('new downgrade review');
   });
 
   it('replaces an unhealthy Orbis with a working version', async () => {
