@@ -59,6 +59,7 @@ export async function enterLocalWindow(parent: string, grant: unknown, signal: A
     const confirmed = await fetch(endpoint, { ...options, method: 'HEAD' });
     if ([403, 421].includes(confirmed.status))
       return { status: 'blocked', reason: confirmed.status === 421 ? 'address-rejected' : 'access-rejected' };
+    if (confirmed.status === 422) return { status: 'blocked', reason: 'mixed-content' };
     if (confirmed.status === 502) return { status: 'unknown', reason: 'unreachable' };
     if (confirmed.status !== 204) return unavailable;
     entrance.pathname = '/.well-known/orbis-window/open';

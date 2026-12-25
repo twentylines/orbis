@@ -106,3 +106,15 @@ it('explains why a ticket cannot be redeemed outside the local network', async (
   });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it('keeps an insecure redirect out of an HTTPS frame', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(reply('ready'))
+    .mockResolvedValueOnce(new Response(null, { status: 422 }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await enterLocalWindow('https://10.1.2.3', { port: 21998, ticket: 'c'.repeat(64) }, signal)).toEqual({
+    status: 'blocked',
+    reason: 'mixed-content',
+  });
+});

@@ -138,9 +138,9 @@ impl Door {
     fn cookie(&self) -> String {
         format!("orbis-window-{}", self.port)
     }
-    fn probe(&self, mut check: impl FnMut(Mode) -> io::Result<Head>) -> io::Result<&'static str> {
+    fn probe(&self, mut check: impl FnMut(Mode) -> io::Result<&'static str>) -> io::Result<&'static str> {
         let current = *locked(&self.mode);
-        let mut status = probe_status(&check(current)?);
+        let mut status = check(current)?;
         if !matches!(status, "403 Forbidden" | "421 Misdirected Request") {
             return Ok(status);
         }
@@ -148,7 +148,7 @@ impl Door {
             if mode == current || (mode == Mode::PublishedHttps && (!self.target.https || self.target.secure)) {
                 continue;
             }
-            status = probe_status(&check(mode)?);
+            status = check(mode)?;
             if status == "204 No Content" {
                 *locked(&self.mode) = mode;
                 break;
@@ -534,7 +534,7 @@ impl Windows {
                     let mut app = App::connect(&way, &self.tls)?;
                     app.write_all(&trial.bytes())?;
                     let (answer, _) = read_head(&mut app)?;
-                    Ok(answer)
+                    Ok(local.status(&answer))
                 })
                 .unwrap_or("502 Bad Gateway");
             reply(browser, status, &cors)?;
@@ -648,28 +648,26 @@ impl Local {
         });
     }
 
-    pub fn redirect(&self, line: Vec<u8>) -> Vec<u8> {
-        let mut url = value(&line);
+    fn destination(line: &[u8]) -> Option<(&[u8], bool)> {
+        let mut url = value(line);
         let mut quoted = false;
-        if is(&line, "refresh") {
-            let Some(separator) = url.iter().position(|b| *b == b';') else {
-                return line;
-            };
+        if is(line, "refresh") {
+            let separator = url.iter().position(|b| *b == b';')?;
             url = url[separator + 1..].trim_ascii_start();
             if starts(url, "url") {
-                let Some(after) = url[3..].trim_ascii_start().strip_prefix(b"=") else {
-                    return line;
-                };
-                url = after.trim_ascii_start();
+                url = url[3..].trim_ascii_start().strip_prefix(b"=")?.trim_ascii_start();
             }
             if matches!(url.first(), Some(b'\'' | b'"')) {
                 quoted = url.len() > 1 && url.first() == url.last();
                 url = &url[1..];
             }
-        } else if !is(&line, "location") && !is(&line, "content-location") {
-            return line;
+        } else if !is(line, "location") && !is(line, "content-location") {
+            return None;
         }
-        let offset = line.trim_ascii_end().len() - url.len();
+        Some((url, quoted))
+    }
+
+    fn mapped_path<'a>(&self, url: &'a [u8], quoted: bool) -> Option<&'a [u8]> {
         let host = self.origin.split_once("://").unwrap().1;
         let name = host.split_once(':').unwrap().0;
         let source = self.source.split_once("://").unwrap().1;
@@ -677,17 +675,15 @@ impl Local {
             &url[7..]
         } else if starts(url, "https://") {
             &url[8..]
-        } else if let Some(rest) = url.strip_prefix(b"//") {
-            rest
         } else {
-            return line;
+            url.strip_prefix(b"//")?
         };
         let end = authority
             .iter()
             .position(|b| b"/?#".contains(b))
             .unwrap_or(authority.len() - usize::from(quoted));
         let address = &authority[..end];
-        if [
+        [
             host,
             source,
             &format!("{}:{}", self.ip, self.port),
@@ -695,8 +691,30 @@ impl Local {
         ]
         .iter()
         .any(|candidate| address.eq_ignore_ascii_case(candidate.as_bytes()))
+        .then_some(&authority[end..])
+    }
+
+    fn status(&self, answer: &Head) -> &'static str {
+        let status = probe_status(answer);
+        if status == "204 No Content"
+            && self.origin.starts_with("https://")
+            && answer.lines.iter().any(|line| {
+                !is(line, "content-location")
+                    && Self::destination(line)
+                        .is_some_and(|(url, quoted)| starts(url, "http:") && self.mapped_path(url, quoted).is_none())
+            })
         {
-            return [&line[..offset], self.origin.as_bytes(), &authority[end..]].concat();
+            return "422 Unprocessable Content";
+        }
+        status
+    }
+
+    pub fn redirect(&self, line: Vec<u8>) -> Vec<u8> {
+        if let Some((url, quoted)) = Self::destination(&line)
+            && let Some(rest) = self.mapped_path(url, quoted)
+        {
+            let offset = line.trim_ascii_end().len() - url.len();
+            return [&line[..offset], self.origin.as_bytes(), rest].concat();
         }
         line
     }
@@ -707,6 +725,47 @@ mod tests {
     use super::*;
     use crate::fake::{Fake, Folder};
     use std::thread;
+
+    #[test]
+    fn never_send_an_unverified_origin_in_a_host_header() {
+        let mut target = door(21001, 8080).target;
+        assert!(target.valid_source());
+        for wrong in [
+            "https://127.0.0.1:8080",
+            "http://127.0.0.1:8090",
+            "http://other.test:8080",
+            "http://127.0.0.1:8080\r\nHost: other.test",
+        ] {
+            target.source = wrong.into();
+            assert!(!target.valid_source());
+        }
+    }
+
+    #[test]
+    fn send_only_the_accepted_scheme_hint_and_reject_unmapped_http_redirects() {
+        let local = Local {
+            remaining: 0,
+            source: "http://10.1.2.3:8080".into(),
+            origin: "https://home.lan:21000".into(),
+            ip: "10.1.2.3".parse().unwrap(),
+            port: 8080,
+        };
+        let mut head = Head::parse(b"GET / HTTP/1.1\r\nHost: home.lan:21000\r\nReferer: https://home.lan/\r\nX-Forwarded-For: forged\r\nX-Forwarded-Proto: http\r\nX-Real-IP: forged\r\n").unwrap();
+        local.request(&mut head, Mode::PublishedHttps);
+        assert_eq!(head.find("host"), Some(&b"10.1.2.3:8080"[..]));
+        assert_eq!(head.find("x-forwarded-proto"), Some(&b"https"[..]));
+        assert_eq!(head.lines.len(), 2);
+        for (line, status) in [
+            ("Location: http://10.1.2.3:8080/home", "204"),
+            ("Location: https://login.test/home", "204"),
+            ("Location: http://login.test/home", "422"),
+            ("Refresh: 0; URL='http://other.test/'", "422"),
+        ] {
+            let response = Head::parse(format!("HTTP/1.1 302 Found\r\n{line}\r\n\r\n").as_bytes()).unwrap();
+            assert!(local.status(&response).starts_with(status));
+        }
+    }
+
     #[test]
     fn retry_only_a_refused_address_and_remember_only_an_accepted_mode() {
         let mut door = door(21001, 8080);
@@ -717,7 +776,7 @@ mod tests {
                 .probe(|mode| {
                     let code = codes[seen.len()];
                     seen.push(mode);
-                    Head::parse(format!("HTTP/1.1 {code} Response\r\n\r\n").as_bytes())
+                    Head::parse(format!("HTTP/1.1 {code} Response\r\n\r\n").as_bytes()).map(|head| probe_status(&head))
                 })
                 .unwrap();
             assert!(status.starts_with(result));
