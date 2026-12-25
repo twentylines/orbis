@@ -43,7 +43,11 @@ fn reset_directory(state: &Path, root: &Path) -> std::path::PathBuf {
 }
 
 pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()> {
-    let folder = |path: &Path| DirBuilder::new().recursive(true).mode(0o700).create(path);
+    let folder = |path: &Path| {
+        // Apps run as other users and mount the media folder itself.
+        let mode = if path.ends_with("media") { 0o755 } else { 0o700 };
+        DirBuilder::new().recursive(true).mode(mode).create(path)
+    };
     folder(root)?;
     // Where SELinux is on, containers may only use folders with this label. Everything created inside inherits it.
     if Path::new("/sys/fs/selinux/enforce").exists() {
@@ -258,4 +262,24 @@ pub fn networks(docker: &Docker) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn only_the_media_folder_is_open_to_other_users() {
+        let place = std::env::temp_dir().join(format!("orbis-fresh-{}", std::process::id()));
+        let wanted = Wanted {
+            address: "192.0.2.1".to_owned(),
+            http: 80,
+            https: 443,
+        };
+        create_root(&place, "v1", &wanted).unwrap();
+        let mode = |name: &str| fs::metadata(place.join(name)).unwrap().permissions().mode() & 0o777;
+        assert_eq!((mode("media"), mode("data"), mode("")), (0o755, 0o700, 0o700));
+        fs::remove_dir_all(&place).unwrap();
+    }
 }

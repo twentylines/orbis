@@ -1,8 +1,8 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeAppDataWritable, openMediaFolders, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { addPackagedFiles, createOpenFolder, makeAppDataWritable, prepareAppDataOwners, prepareSharedFolders } from '../app-data-permissions';
 import { AppFilesManager } from '../app-files-manager';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import type { ConfigurationService } from '@/core/config/configuration.service';
@@ -132,7 +132,7 @@ async function ownerChanges() {
   return async (name: string) => changes.get((await fs.stat(path.join(directory, name))).ino);
 }
 
-it('gives a folder to the user of its container only if it is new, empty or closed to that user', async () => {
+it('gives a folder to the user of its container only if it is new or empty', async () => {
   const change = await ownerChanges();
   const root = path.join(directory, 'data');
   const other = path.join(directory, 'other');
@@ -146,7 +146,6 @@ it('gives a folder to the user of its container only if it is new, empty or clos
   }
   await fs.mkdir(other);
   await fs.symlink(other, path.join(root, 'link'));
-  const group = (await fs.stat(root)).gid;
   const volumes = ['db/files:/db', 'empty:/empty:rw', 'used:/used', 'closed:/closed', 'read:/read:ro'].map((item) => `\${APP_DATA_DIR}/${item}`);
   const services = {
     db: { user: '1000:1001', volumes: [...volumes, '/etc:/etc'] },
@@ -155,8 +154,8 @@ it('gives a folder to the user of its container only if it is new, empty or clos
   const undo: (() => Promise<unknown>)[] = [];
   await prepareAppDataOwners(root, { services }, failed, undo);
   expect(await change('data/db/files')).toEqual([1000, 1001]);
-  expect(await change('data/empty')).toEqual([1000, group]);
-  expect(await change('data/closed')).toEqual([1000, group]);
+  expect(await change('data/empty')).toEqual([1000, 1001]);
+  expect(await change('data/closed')).toBeUndefined();
   expect(await change('data/used')).toBeUndefined();
   expect((await fs.stat(path.join(root, 'closed'))).mode & 0o777).toBe(0o755);
   expect((await fs.stat(path.join(root, 'closed', 'kept'))).mode & 0o777).toBe(0o600);
@@ -192,69 +191,46 @@ it('creates shared folders without following links, opening existing ones or ser
   expect(report).toHaveBeenCalledTimes(2);
 });
 
-describe('shared media folders', () => {
-  const rights = async (file: string) => ((await fs.stat(file)).mode & 0o7777).toString(8);
-  const make = async (relative: string, mode: number) => {
-    const folder = path.join(directory, relative);
-    await fs.mkdir(folder, { recursive: true });
-    await fs.chmod(folder, mode);
-    return folder;
-  };
-  const report = vi.fn();
-  beforeEach(() => report.mockReset());
+it('opens a media folder only when Orbis makes it, and never what is already there or behind a link', async () => {
+  const media = path.join(directory, 'media');
+  const other = path.join(directory, 'other');
+  const rights = async (file: string) => (await fs.stat(path.join(media, file))).mode & 0o777;
+  await fs.mkdir(path.join(media, 'usenet'), { recursive: true, mode: 0o755 });
+  await fs.mkdir(other);
+  await fs.symlink(other, path.join(media, 'torrents'));
+  await createOpenFolder(media, 'downloads/complete');
+  await createOpenFolder(media, 'usenet/watch');
+  await expect(createOpenFolder(media, 'torrents/watch')).rejects.toThrow('is not a normal folder');
+  expect(await Promise.all(['downloads', 'downloads/complete', 'usenet', 'usenet/watch'].map(rights))).toEqual([0o777, 0o777, 0o755, 0o777]);
+  expect(await fs.readdir(other)).toEqual([]);
+  // Somebody closes it again.
+  await fs.chmod(path.join(media, 'downloads'), 0o755);
+  await createOpenFolder(media, 'downloads/complete');
+  expect(await rights('downloads')).toBe(0o755);
+});
 
-  it('opens the folders that Orbis made, also on a server that already has files', async () => {
-    const downloads = await make('media/downloads', 0o755);
-    const complete = await make('media/downloads/complete', 0o755);
-    const books = await make('media/data/books', 0o755);
-    await make('media/data', 0o755);
-    const own = await make('media/downloads/complete/series', 0o755);
-    const other = await make('media/photos', 0o755);
-    const file = path.join(complete, 'film.mkv');
-    await fs.writeFile(file, 'kept', { mode: 0o600 });
-    const media = await make('media', 0o700);
-    await openMediaFolders(media, report);
-    expect(await Promise.all([media, downloads, complete, books, path.dirname(books)].map(rights))).toEqual(['755', '777', '777', '777', '777']);
-    expect(await Promise.all([own, other, file].map(rights))).toEqual(['755', '755', '600']);
-    expect(await fs.readFile(file, 'utf8')).toBe('kept');
-    expect(report).not.toHaveBeenCalled();
-  });
-
-  it('leaves folders alone that somebody arranged differently', async () => {
-    const modes = { 'media/downloads': 0o2775, 'media/usenet': 0o700, 'media/torrents': 0o750, media: 0o750 };
-    for (const [folder, mode] of Object.entries(modes)) await make(folder, mode);
-    await openMediaFolders(path.join(directory, 'media'), report);
-    for (const [folder, mode] of Object.entries(modes)) expect(await rights(path.join(directory, folder))).toBe(mode.toString(8));
-    vi.spyOn(process, 'geteuid').mockReturnValue(12345);
-    const foreign = await make('media/data', 0o755);
-    await openMediaFolders(path.join(directory, 'media'), report);
-    expect(await rights(foreign)).toBe('755');
-  });
-
-  it('never opens a folder behind a link, but works when all media is on another disk', async () => {
-    const hidden = await make('private', 0o755);
-    const complete = await make('private/complete', 0o755);
-    const disk = await make('disk/downloads', 0o755);
-    await make('disk', 0o700);
-    await fs.symlink(hidden, path.join(directory, 'disk/usenet'));
-    const media = path.join(directory, 'media');
-    await fs.symlink(path.join(directory, 'disk'), media);
-    await openMediaFolders(media, report);
-    expect(await Promise.all([hidden, complete, path.join(directory, 'disk'), disk].map(rights))).toEqual(['755', '755', '700', '777']);
-    expect(report).not.toHaveBeenCalled();
-  });
-
-  it('goes on after a folder that cannot be changed', async () => {
-    await make('media/torrents', 0o755);
-    const data = await make('media/data', 0o755);
-    const open = fs.open.bind(fs);
-    vi.spyOn(fs, 'open').mockImplementation(async (...args: Parameters<typeof fs.open>) => {
-      const handle = await open(...args);
-      if (String(args[0]).endsWith('torrents')) vi.spyOn(handle, 'chmod').mockRejectedValue(new Error('Read-only file system'));
-      return handle;
-    });
-    await openMediaFolders(path.join(directory, 'media'), report);
-    expect(report).toHaveBeenCalledExactlyOnceWith(new Error('Read-only file system'));
-    expect(await rights(data)).toBe('777');
-  });
+it('adds packaged files and takes them back only inside the folder it opened', async () => {
+  const root = path.join(directory, 'data');
+  const source = path.join(directory, 'package');
+  const other = path.join(directory, 'other');
+  await fs.mkdir(path.join(source, 'files/sub'), { recursive: true });
+  await fs.writeFile(path.join(source, 'files/own.conf'), 'new');
+  await fs.writeFile(path.join(source, 'files/sub/added.conf'), 'new');
+  await fs.writeFile(path.join(source, 'files/link.conf'), 'new');
+  await fs.mkdir(path.join(root, 'files'), { recursive: true });
+  await fs.mkdir(other);
+  await fs.writeFile(path.join(root, 'files/own.conf'), 'mine');
+  await fs.symlink(path.join(other, 'absent'), path.join(root, 'files/link.conf'));
+  const undo: (() => Promise<unknown>)[] = [];
+  await addPackagedFiles(source, root, 'files', undo);
+  expect(await fs.readFile(path.join(root, 'files/own.conf'), 'utf8')).toBe('mine');
+  expect(await fs.readFile(path.join(root, 'files/sub/added.conf'), 'utf8')).toBe('new');
+  expect(await fs.readdir(other)).toEqual([]);
+  // The folder is swapped for a link before the change is taken back.
+  await fs.rename(path.join(root, 'files/sub'), path.join(root, 'files/moved'));
+  await fs.symlink(other, path.join(root, 'files/sub'));
+  await fs.writeFile(path.join(other, 'added.conf'), 'of the server');
+  const results = await Promise.allSettled(undo.reverse().map((step) => step()));
+  expect(results.some(({ status }) => status === 'rejected')).toBe(true);
+  expect(await fs.readFile(path.join(other, 'added.conf'), 'utf8')).toBe('of the server');
 });

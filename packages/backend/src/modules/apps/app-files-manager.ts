@@ -1,3 +1,4 @@
+import { isRecord } from '@/common/values';
 import { readOptional, readPackageInfo } from './installed-package';
 import { readAppMigrationIds, readAppMigrationSources } from './app-migrations';
 import fs from 'node:fs';
@@ -13,6 +14,8 @@ import { Injectable } from '@nestjs/common';
 import { convertLegacyToYaml, dynamicComposeSchemaYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
+
+const isUmbrel = (compose: unknown) => isRecord(compose) && Boolean(compose['x-orbis-umbrel']);
 
 @Injectable()
 export class AppFilesManager {
@@ -188,28 +191,30 @@ export class AppFilesManager {
     await this.prepareAppData(appUrn);
   }
 
-  /** Adds the files and folders that this version of an app needs and does not have yet. Returns how to take them back. */
+  /** Umbrel apps: adds the files and folders that this version of an app needs and does not have yet. Returns how to take them back. */
   public async prepareAppData(appUrn: AppUrn, directory = this.getAppPaths(appUrn).appInstalledDir) {
     const root = this.filesystem.getSafeFilePath(this.getAppPaths(appUrn).appDataDir);
     const added: (() => Promise<unknown>)[] = [];
     const undo = async () => {
       for (const step of added.reverse()) await step().catch((error) => this.logger.warn(`An added file of ${appUrn} could not be removed.`, error));
     };
+    const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
+    if (!isUmbrel(content)) return undo;
+    await this.prepareSharedFolders(appUrn, directory);
     try {
       await addPackagedFiles(this.filesystem.getSafeFilePath(directory), root, UMBREL_FILES, added);
-      const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
       await prepareAppDataOwners(root, content, this.unprepared(appUrn), added);
     } catch (error) {
       await undo();
       throw error;
     }
-    await this.prepareSharedFolders(appUrn, directory);
     return undo;
   }
 
   public async prepareSharedFolders(appUrn: AppUrn, directory: string) {
-    const media = path.join(this.configuration.getConfig().directories.dataDir, 'media');
-    await prepareSharedFolders(media, (await this.getSourceDockerComposeYaml(appUrn, directory)).content, this.unprepared(appUrn));
+    const { content } = await this.getSourceDockerComposeYaml(appUrn, directory);
+    if (!isUmbrel(content)) return;
+    await prepareSharedFolders(path.join(this.configuration.getConfig().directories.dataDir, 'media'), content, this.unprepared(appUrn));
   }
 
   private unprepared(appUrn: AppUrn) {
