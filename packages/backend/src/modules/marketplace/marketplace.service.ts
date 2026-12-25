@@ -14,6 +14,8 @@ import { AppStoreService, RESERVED_APP_STORE_SLUGS } from '../app-stores/app-sto
 type AppList = Awaited<ReturnType<InstanceType<typeof MarketplaceService>['getAllAppFromStores']>>;
 
 const sortApps = (a: AppList[number], b: AppList[number]) => a.urn.localeCompare(b.urn);
+/** An app that cannot run here is only listed when someone looks for it, with the reason in its details. */
+const installable = (app: AppList[number]) => app.compatibility?.supported !== false;
 const filterApp =
   (architecture: Architecture) =>
   (app: AppList[number]): boolean => {
@@ -210,9 +212,9 @@ export class MarketplaceService {
       filteredApps = filteredApps
         .map((app) => ({ app, score: match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`) }))
         .filter(({ score }) => score > 0)
-        .sort((a, b) => b.score - a.score || sortApps(a.app, b.app))
+        .sort((a, b) => Number(installable(b.app)) - Number(installable(a.app)) || b.score - a.score || sortApps(a.app, b.app))
         .map(({ app }) => app);
-    }
+    } else filteredApps = filteredApps.filter(installable);
 
     const start = cursor ? filteredApps.findIndex((app) => app.urn === cursor) : 0;
     const end = start + (pageSize ?? 24);
