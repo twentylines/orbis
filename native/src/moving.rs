@@ -776,3 +776,52 @@ fn backups_from_before_and_after_a_move_can_be_made_and_restored() {
         assert_eq!(mover(&server).status().unwrap()["missing"], Value::Null);
     }
 }
+
+#[test]
+fn a_returning_disk_waits_for_changes_and_only_retries_unfinished_apps() {
+    let server = Server::new("returned");
+    let (new, away) = (drive(&server, "new"), server.folder.join("away"));
+    relocate(&server, &new).unwrap();
+    let state = &server.place.state;
+    let mover = mover(&server);
+    let disk = Disk::read(state).unwrap();
+    let look = || mover.bring_back(disk.as_ref());
+    mover.remember(&mut Default::default()).unwrap();
+    fs::rename(&new, &away).unwrap();
+    boot(&server, &AtomicUsize::new(0));
+    assert!(!look().unwrap());
+    fs::rename(&away, &new).unwrap();
+    let turn = Turn::take(state, Duration::ZERO).unwrap().unwrap();
+    let mut record = turn
+        .begin(Change::new("moving", None, "1", json!({"kind":"move"})))
+        .unwrap();
+    assert!(!look().unwrap());
+    assert!(disk::is_closed(&home(&server)));
+    record.complete(&[]).unwrap();
+    record.settle().unwrap();
+    drop(record);
+    server
+        .units
+        .active
+        .lock()
+        .unwrap()
+        .insert("orbis-backup-test.service".into());
+    assert!(!look().unwrap());
+    assert!(disk::is_closed(&home(&server)));
+    server.units.active.lock().unwrap().clear();
+    let photos = server.fake.id("photos").unwrap();
+    server
+        .fake
+        .refused
+        .lock()
+        .unwrap()
+        .insert(photos.clone(), "busy".into());
+    assert!(look().is_err());
+    assert!(disk.as_ref().unwrap().is_shown());
+    assert!(!server.fake.runs("photos") && !server.fake.runs("notes"));
+    server.fake.refused.lock().unwrap().clear();
+    server.fake.took();
+    assert!(look().unwrap());
+    assert!(server.fake.runs("photos") && !server.fake.runs("notes"));
+    assert_eq!(server.fake.took(), [format!("start {photos}")]);
+}
