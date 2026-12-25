@@ -1,3 +1,5 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -7,7 +9,7 @@ import { Test } from '@nestjs/testing';
 import { type INestApplication, type NestMiddleware } from '@nestjs/common';
 import { ArkValidationPipe } from 'nestjs-arktype';
 import request from 'supertest';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AuthController } from '../auth.controller';
 import { AuthGuard } from '../auth.guard';
@@ -431,5 +433,27 @@ describe('AuthController reset-password security', () => {
     route.requiresSignIn = true;
     const response = await verify('/albums').expect(302);
     expect(response.headers.location).toContain(`${dashboardOrigin}/login?`);
+  });
+
+  it('asks the service that decides about visitors on every address of a protected app', async () => {
+    const decide = vi.fn<http.RequestListener>((_, res) => void res.writeHead(403).end());
+    const service = http.createServer(decide);
+    await new Promise<void>((resolve) => service.listen(0, '127.0.0.1', resolve));
+    config.get.mockReturnValue({ forwardAuthUrl: `http://127.0.0.1:${(service.address() as AddressInfo).port}/verify` } as never);
+    const route = { appOrigin: '', dashboardOrigin: 'https://orbis.example-tailnet.ts.net', urn: 'photos:store', requiresSignIn: true };
+    platformAccess.privateAppRoute.mockImplementation(async (origin) => (origin.includes('unknown') ? null : { ...route, appOrigin: origin }));
+    const verify = (host: string) =>
+      request(app.getHttpServer())
+        .get('/auth/traefik')
+        .set({ 'X-Forwarded-Uri': '/', 'X-Forwarded-Proto': 'https', 'X-Forwarded-Host': host })
+        .set('Cookie', `${FORWARD_AUTH_COOKIE_NAME}=forward-session-id`);
+    const tailnet = ['photos.example-tailnet.ts.net', 'orbis.example-tailnet.ts.net:21001'];
+    for (const host of ['photos.example.com', 'photos.orbis.lan', ...tailnet]) await verify(host).expect(403);
+    expect(decide.mock.calls.map(([asked]) => asked.headers['x-forwarded-host'])).toEqual(['photos.example.com', 'photos.orbis.lan', ...tailnet]);
+    await verify('unknown.example-tailnet.ts.net').expect(401);
+    route.requiresSignIn = false;
+    await verify('photos.example-tailnet.ts.net').expect(200);
+    expect(decide).toHaveBeenCalledTimes(4);
+    service.close();
   });
 });

@@ -31,7 +31,7 @@ import {
   BROWSER_SESSION_TRANSPORT_HEADER,
   readForwardAuthAccount,
 } from './browser-session';
-import { askForwardAuth, isExternalForwardAuth } from './external-forward-auth';
+import { askForwardAuth, isBeingChecked, isExternalForwardAuth } from './external-forward-auth';
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
 import {
@@ -435,8 +435,6 @@ export class AuthController {
     }
     const redirectUrl = new URL(uri, target);
     const tailnet = isTailnetHost(target.hostname);
-    const { forwardAuthUrl } = this.config.get('userSettings');
-    if (!tailnet && isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
     const privateRoute = tailnet ? await this.platformAccess?.privateAppRoute(target.origin) : null;
     if (tailnet && !privateRoute) throw new UnauthorizedException();
     if (tailnet) {
@@ -448,6 +446,8 @@ export class AuthController {
       redirectUrl.searchParams.delete(FORWARD_AUTH_GRANT_PARAM);
       return res.status(302).redirect(redirectUrl.toString());
     }
+    const { forwardAuthUrl } = this.config.get('userSettings');
+    if (isBeingChecked(target.host) || isExternalForwardAuth(forwardAuthUrl)) return askForwardAuth(forwardAuthUrl, req, res);
     if (req.user && req.authMethod === 'forward-auth') {
       if (!privateRoute) return res.status(200).send();
       const cookie = req.cookies[FORWARD_AUTH_COOKIE_NAME];

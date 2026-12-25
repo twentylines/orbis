@@ -4,7 +4,7 @@ import { ExpressAdapter } from '@nestjs/platform-express';
 import type { Express, Request, Response } from 'express';
 import request from 'supertest';
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { askForwardAuth, forwardAuthProblem, isExternalForwardAuth } from '../external-forward-auth';
+import { askForwardAuth, forwardAuthProblem, isBeingChecked, isExternalForwardAuth, refuseOwnQuestions } from '../external-forward-auth';
 
 const decide = vi.fn<http.RequestListener>();
 const service = http.createServer((req, res) => decide(req, res));
@@ -23,6 +23,7 @@ beforeEach(() => void decide.mockReset());
 
 const orbis = (url: string) => {
   const app: Express = new ExpressAdapter().getInstance();
+  app.use(refuseOwnQuestions);
   return app.get('/traefik', (req: Request, res: Response) => void askForwardAuth(url, req, res));
 };
 const visit = (url: string) =>
@@ -47,7 +48,7 @@ it('asks the service about the visitor and passes its answer on', async () => {
   const asked = decide.mock.calls[0]?.[0];
   expect(asked?.url).toBe('/verify');
   expect(asked?.headers).toMatchObject({
-    cookie: 'authelia_session=abc',
+    cookie: expect.stringMatching(/^authelia_session=abc; orbis-forward-auth=[\w-]+$/),
     'x-forwarded-host': 'photos.example.com',
     'x-forwarded-proto': 'https',
     'x-forwarded-uri': '/album',
@@ -60,10 +61,35 @@ it('asks the service about the visitor and passes its answer on', async () => {
   expect(refused.headers['set-cookie']).toEqual(['a=1', 'b=2']);
 });
 
-it('lets nobody in without an answer or in a circle', async () => {
+it('lets nobody in without an answer or when it is asked about the service itself', async () => {
   expect((await visit(nobody)).status).toBe(503);
-  expect((await visit(`${address}/verify`).set('x-orbis-forward-auth', '1')).status).toBe(508);
-  expect(decide).not.toHaveBeenCalled();
+  const itself = await visit(`${address}/verify`).set('x-forwarded-host', address.slice('http://'.length));
+  expect([itself.status, decide.mock.calls.length]).toEqual([508, 0]);
+});
+
+it('recognises itself under any name and behind any path, but not another Orbis', async () => {
+  const itself = orbis('https://auth.example.com/verify').listen(0, '127.0.0.1');
+  await new Promise((resolve) => itself.once('listening', resolve));
+  const { port } = itself.address() as AddressInfo;
+  for (const alias of [`127.0.0.1:${port}`, `localhost:${port}`])
+    for (const path of ['', '/login', '/traefik']) {
+      expect(await forwardAuthProblem(`http://${alias}${path}`, 'example.com')).toMatch(/leads back to Orbis/);
+      expect((await visit(`http://${alias}${path}`)).status).toBe(508);
+    }
+  itself.close();
+  decide.mockImplementation((_, res) => res.writeHead(302, { Location: '/login' }).end());
+  expect((await visit(address).set('cookie', 'orbis-forward-auth=of-another-one')).status).toBe(302);
+});
+
+it('knows which address it is just checking', async () => {
+  const host = address.slice('http://'.length);
+  let during = false;
+  decide.mockImplementation((_, res) => {
+    during = isBeingChecked(host);
+    res.writeHead(401).end();
+  });
+  await forwardAuthProblem(address, 'example.com');
+  expect([during, isBeingChecked(host)]).toEqual([true, false]);
 });
 
 it('refuses an address that cannot decide', async () => {
