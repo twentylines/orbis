@@ -166,7 +166,7 @@ describe('the look of a widget', () => {
   });
 
   it('lets a theme choose another form, but never other contents', () => {
-    const themed = (inside: string) => `${good}<if data="theme" is="orbis-xp">${inside}</if>`;
+    const themed = (inside: string) => `${good}<if data="theme" is="daymoon">${inside}</if>`;
     expect(tile(themed('<part name="gauge" kind="bar" value="{cpu.percent}"/>'))).toEqual([]);
     expect(tile(themed('<part name="gauge" kind="bar" value="{memory.percent}"/>'))).toEqual(['Only one theme would show "memory.percent".']);
     expect(tile(themed('<part name="button" action="open-page" target="monitor">Open</part>'))).toEqual(['Only one theme would offer "open-page".']);

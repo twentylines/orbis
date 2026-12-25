@@ -21,6 +21,9 @@ import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choic
 const patience = 2500;
 const readAgain = 30_000;
 const none = {};
+/** Somebody is signing in already. Another look would take away what they wrote. */
+const begun = () =>
+  [...document.querySelectorAll<HTMLInputElement>('input:not([type="checkbox"], [type="hidden"])')].some(({ value }) => value !== '');
 const loader = () => import('./loader/theme-loader');
 
 /** Decides which look is shown. Without a theme it asks one small question and loads nothing else. */
@@ -74,7 +77,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
         const choice = await firstChoice(who, signal);
         if (choice.look || choice.problem || currentLook()?.theme) {
           const { startTheme } = await loader();
-          await startTheme(choice, { who, signal, late: () => late || (!expected.value && startedNow.current) });
+          await startTheme(choice, { who, signal, late: () => late || (!expected.value && startedNow.current && (who === 'mine' || begun())) });
         }
       } catch (error) {
         if (!signal.aborted && expected.value) (await loader().catch(() => null))?.reportFailedStart(error);

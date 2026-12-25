@@ -69,6 +69,7 @@ export function AppearanceRange({
         <span className="appearance-range-thumb" aria-hidden="true" />
         <input
           id={id}
+          part="slider"
           type="range"
           min={min}
           max={max}

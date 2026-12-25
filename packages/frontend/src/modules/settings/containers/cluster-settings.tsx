@@ -536,7 +536,7 @@ export function ClusterSettings() {
               maxLength={6}
             />
             {pairing.error ? <InlineFeedback className="cluster-pair-error">{pairing.error}</InlineFeedback> : null}
-            <div className="cluster-pair-actions">
+            <div part="form.actions" className="cluster-pair-actions">
               <Button type="button" variant="outline" disabled={busy} onClick={closePairing}>
                 Cancel
               </Button>

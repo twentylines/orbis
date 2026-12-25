@@ -222,6 +222,7 @@ export function ReleaseChannelSettings() {
           <fieldset className="release-channel-switch" aria-labelledby={`${id}-title`} aria-busy={busy} data-channel={current}>
             {(['stable', 'nightly'] as const).map((channel) => (
               <button
+                part="button"
                 key={channel}
                 type="button"
                 aria-pressed={current === channel}

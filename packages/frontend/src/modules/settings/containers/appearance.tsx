@@ -184,6 +184,7 @@ export const Appearance = () => {
           <div>
             <input
               id="desktop-server-name"
+              part="field"
               aria-labelledby="appearance-server-name"
               aria-invalid={nameInvalid || undefined}
               aria-describedby={nameInvalid ? 'appearance-server-name-error' : undefined}
@@ -237,6 +238,7 @@ export const Appearance = () => {
               <button
                 key={value}
                 type="button"
+                part="list.item"
                 className={`appearance-preset appearance-preset-${value}`}
                 aria-pressed={
                   preferences.preset === value &&
@@ -251,8 +253,8 @@ export const Appearance = () => {
                   <span className="appearance-swatch-light" />
                   <span className="appearance-swatch-dark" />
                 </span>
-                <strong>{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
-                <small>{presetDescriptions[value]}</small>
+                <strong part="list.item.label">{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
+                <small part="list.item.detail">{presetDescriptions[value]}</small>
               </button>
             ))}
           </div>
@@ -289,7 +291,7 @@ export const Appearance = () => {
             onChange={(textScale) => updateAppearance({ textScale })}
           />
           <div className="appearance-actions">
-            <button type="button" onClick={() => updateAppearance({ textScale: 100 })}>
+            <button part="button" type="button" onClick={() => updateAppearance({ textScale: 100 })}>
               <span className="orbis-control-label">Reset text size</span>
             </button>
           </div>
@@ -303,10 +305,10 @@ export const Appearance = () => {
           <p>Compact fits more cards and rows by reducing spacing across Home, Apps, Store, Monitor and Settings. Text size stays the same.</p>
         </div>
         <SelectionGroup className="appearance-choice">
-          <button type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
+          <button part="button" type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
             <span className="orbis-control-label">Comfortable</span>
           </button>
-          <button type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
+          <button part="button" type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
             <span className="orbis-control-label">Compact</span>
           </button>
         </SelectionGroup>
@@ -317,10 +319,10 @@ export const Appearance = () => {
           <p>Export or import theme and workspace settings. Credentials and uploaded images are excluded.</p>
         </div>
         <div className="appearance-actions">
-          <button type="button" onClick={exportSettings}>
+          <button part="button" type="button" onClick={exportSettings}>
             <span className="orbis-control-label">Export settings</span>
           </button>
-          <button type="button" onClick={() => inputRef.current?.click()}>
+          <button part="button" type="button" onClick={() => inputRef.current?.click()}>
             <span className="orbis-control-label">Import settings</span>
           </button>
           <input

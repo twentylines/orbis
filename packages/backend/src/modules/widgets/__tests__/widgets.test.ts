@@ -508,10 +508,11 @@ it('offers the widgets of Orbis, all without a mistake, in every size', async ()
     });
     expect(checked.body.messages).toEqual([]);
     expect(checked.body.looks.messages).toEqual([]);
-    const [outline, ...others] = checked.body.looks.outlines;
-    expect(others).toEqual([]);
-    expect(Object.keys(outline?.sizes ?? {})).toEqual(active?.manifest?.sizes);
-    for (const text of Object.values(outline?.sizes ?? {})) expect(text).toMatch(/\w/);
+    expect(checked.body.looks.outlines.length).toBe(id === 'system-load' ? 2 : 1);
+    for (const { sizes } of checked.body.looks.outlines) {
+      expect(Object.keys(sizes)).toEqual(active?.manifest?.sizes);
+      for (const text of Object.values(sizes)) expect(text).toMatch(/\w/);
+    }
   }
   expect((await call('person', 'GET', '/own/clock/data')).body).toEqual({ reading: null });
 });

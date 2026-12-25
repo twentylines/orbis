@@ -46,7 +46,7 @@ export function SystemUpdatesSettings() {
       {status.isError ? (
         <p role="alert">
           System update settings could not be read.{' '}
-          <button type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
+          <button part="button" type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
             Try again
           </button>
         </p>
@@ -70,7 +70,7 @@ export function SystemUpdatesSettings() {
           {timeSave.error ? (
             <InlineFeedback>
               {timeSave.error}{' '}
-              <button type="button" className="btn btn-outline-primary" onClick={timeSave.retry}>
+              <button part="button" type="button" className="btn btn-outline-primary" onClick={timeSave.retry}>
                 Retry
               </button>
             </InlineFeedback>

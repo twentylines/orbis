@@ -103,7 +103,7 @@ function Receiving({ value, busy, run }: { value: ClusterSyncSnapshot['receiving
         </p>
       ) : null}
       <Categories id={id} selected={selected} onChange={setSelected} disabled={busy} />
-      <div className="cluster-sync-actions">
+      <div part="form.actions" className="cluster-sync-actions">
         <Button type="submit" intent="primary" disabled={busy}>
           Confirm receiving
         </Button>
@@ -216,7 +216,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
             ) : null}
           </>
         ) : null}
-        <div className="cluster-sync-actions">
+        <div part="form.actions" className="cluster-sync-actions">
           <Button type="submit" intent="primary" disabled={busy || autoSync.pending || (enabled && !selected.length)}>
             Confirm sync choices
           </Button>
@@ -319,7 +319,7 @@ export function ClusterSyncSettings() {
         </p>
       </div>
       <div className="cluster-sync-content">
-        <div className="cluster-sync-actions">
+        <div part="form.actions" className="cluster-sync-actions">
           <Button
             type="button"
             variant="outline"

@@ -33,7 +33,7 @@ export function AutosavedSettingSwitch({
         <p role="alert">
           {toggle.error}{' '}
           {toggle.retry ? (
-            <button type="button" className="btn btn-outline-primary" onClick={toggle.retry}>
+            <button part="button" type="button" className="btn btn-outline-primary" onClick={toggle.retry}>
               Try again
             </button>
           ) : null}

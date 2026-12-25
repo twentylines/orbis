@@ -297,6 +297,7 @@ export const states = {
   grid: ':is([data-kind="grid"])',
   stack: ':is([data-kind="stack"])',
   round: ':is([data-kind="round"])',
+  wordless: ':is(.btn-icon)',
   dial: ':is([data-kind="dial"])',
   digits: ':is([data-kind="digits"])',
   used: ':is([data-kind="used"])',
@@ -507,8 +508,8 @@ const named = {
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
-    about: 'Every ordinary button. Round ones only show an icon and have their words in label.',
-    states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected', 'round'],
+    about: 'Every ordinary button. Round ones only show an icon and have their words in label. [wordless] are those of Orbis with an icon alone.',
+    states: ['primary', 'danger', 'busy', 'disabled', 'open', 'selected', 'round', 'wordless'],
     kinds: ['round'],
     plain: true,
     pieces: ['icon', 'label'],

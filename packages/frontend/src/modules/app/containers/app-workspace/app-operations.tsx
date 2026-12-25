@@ -78,7 +78,7 @@ export function AppOperations({ appUrn }: { appUrn: string }) {
       {history.isError ? (
         <p role="alert">
           Operation history could not be refreshed. Previous records may be stale.{' '}
-          <button type="button" onClick={() => history.refetch()}>
+          <button part="button" type="button" onClick={() => history.refetch()}>
             Retry
           </button>
         </p>

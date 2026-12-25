@@ -73,7 +73,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
       {status.isError ? (
         <p role="alert">
           Automatic update settings could not be read.{' '}
-          <button type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
+          <button part="button" type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
             Try again
           </button>
         </p>
@@ -120,7 +120,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
             result.error ? (
               <InlineFeedback key={index === 0 ? 'mode' : 'time'}>
                 {result.error}{' '}
-                <button type="button" className="btn btn-outline-primary" onClick={result.retry}>
+                <button part="button" type="button" className="btn btn-outline-primary" onClick={result.retry}>
                   Retry
                 </button>
               </InlineFeedback>

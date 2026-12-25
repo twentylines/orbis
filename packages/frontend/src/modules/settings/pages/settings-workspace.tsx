@@ -121,7 +121,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
         }
       }}
     >
-      <label data-pointer-focus={pointerFocus} className="settings-search-field" htmlFor={`${id}-search`}>
+      <label part="field" data-pointer-focus={pointerFocus} className="settings-search-field" htmlFor={`${id}-search`}>
         <IconSearch size={20} aria-hidden="true" />
         <input
           ref={search}
@@ -154,6 +154,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
         />
         {query ? (
           <button
+            part="button"
             type="button"
             aria-label="Clear settings search"
             onClick={() => {
@@ -181,6 +182,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
             {results.map((entry) => (
               <li key={entry.id}>
                 <button
+                  part="list.item"
                   type="button"
                   onClick={() => choose(entry)}
                   onKeyDown={(event) => {
@@ -201,8 +203,8 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
                   }}
                 >
                   <span>
-                    <strong>{entry.label}</strong>
-                    <small>{settingsSections.find((item) => item.id === entry.section)?.label}</small>
+                    <strong part="list.item.label">{entry.label}</strong>
+                    <small part="list.item.detail">{settingsSections.find((item) => item.id === entry.section)?.label}</small>
                   </span>
                 </button>
               </li>
@@ -318,7 +320,7 @@ export function SettingsWorkspace({
                 <ActiveIcon size={19} stroke={1.8} />
               </span>
             ) : (
-              <button type="button" aria-label="All settings" onClick={onBrowse}>
+              <button part="button" type="button" aria-label="All settings" onClick={onBrowse}>
                 <IconChevronLeft size={22} aria-hidden="true" />
               </button>
             )}
@@ -335,9 +337,9 @@ export function SettingsWorkspace({
           <nav className="settings-sidebar" aria-label="Settings categories">
             <SelectionGroup className="settings-category-list">
               {sections.map(({ id, label, disabled, Icon = IconSettings }) => (
-                <button key={id} type="button" disabled={disabled} aria-pressed={active === id} onClick={() => onSection(id)}>
-                  <Icon size={20} stroke={1.75} aria-hidden="true" />
-                  <strong>{label}</strong>
+                <button part="category" key={id} type="button" disabled={disabled} aria-pressed={active === id} onClick={() => onSection(id)}>
+                  <Icon part="category.icon" size={20} stroke={1.75} aria-hidden="true" />
+                  <strong part="category.label">{label}</strong>
                 </button>
               ))}
             </SelectionGroup>
@@ -359,6 +361,7 @@ export function SettingsWorkspace({
             ) : (
               sections.map(({ id, label, description, disabled, Icon = IconSettings }) => (
                 <button
+                  part="category"
                   key={id}
                   type="button"
                   className="settings-index-card"
@@ -366,12 +369,12 @@ export function SettingsWorkspace({
                   disabled={disabled}
                   onClick={() => onSection(id)}
                 >
-                  <span className="settings-index-icon">
+                  <span part="category.icon" className="settings-index-icon">
                     <Icon size={20} stroke={1.75} aria-hidden="true" />
                   </span>
                   <span>
-                    <strong>{label}</strong>
-                    <small>{description}</small>
+                    <strong part="category.label">{label}</strong>
+                    <small part="category.detail">{description}</small>
                   </span>
                 </button>
               ))

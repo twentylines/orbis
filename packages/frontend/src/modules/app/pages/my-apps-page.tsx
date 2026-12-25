@@ -198,11 +198,18 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
       {empty ? null : (
         <RouteHeaderToolbar>
           <section className="app-library-add-actions" aria-label="Add to your library">
-            <button type="button" className="btn" onClick={() => navigate('/apps/create')}>
+            <button part="button" type="button" className="btn" onClick={() => navigate('/apps/create')}>
               <IconLayoutGridAdd size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add custom app</span>
             </button>
-            <button type="button" className="btn" onPointerEnter={addLinkDialog.preload} onFocus={addLinkDialog.preload} onClick={openLink}>
+            <button
+              part="button"
+              type="button"
+              className="btn"
+              onPointerEnter={addLinkDialog.preload}
+              onFocus={addLinkDialog.preload}
+              onClick={openLink}
+            >
               <IconLinkPlus size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add external link</span>
             </button>

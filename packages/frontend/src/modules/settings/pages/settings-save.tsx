@@ -70,7 +70,7 @@ export function SettingsSaveProvider({
 
 export function SettingsSaveActions() {
   const context = useContext(SettingsSaveContext);
-  return <div className="settings-save-secondary-actions" ref={context?.setHeaderTarget} />;
+  return <div part="form.actions" className="settings-save-secondary-actions" ref={context?.setHeaderTarget} />;
 }
 
 export function settingsHeaderActionPortal(children: ReactNode, target: HTMLElement | null, visible: boolean) {

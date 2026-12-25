@@ -339,3 +339,11 @@ body:has(.theme-shell) .desktop-search-query {
   color: var(--desktop-accent-ink, #fff);
   background: var(--desktop-accent);
 }
+/* A theme cuts off what does not fit, and trimmed text does not fit. */
+.start-menu-place [part~="start.item.label"] {
+  text-box: normal;
+}
+/* The room for the buttons of a page is always there, also without one. */
+:root[data-orbis-theme]:not(#o#o#o) [part~="form.actions"]:empty {
+  display: none;
+}

@@ -13,7 +13,7 @@ const { loader, state, session } = vi.hoisted(() => ({
     finishStart: vi.fn(),
   },
   session: { isLoggedIn: true, sessionEpoch: {} },
-  state: { answer: async (): Promise<Response> => new Response(), asked: [] as string[], ready: [] as boolean[] },
+  state: { answer: async (): Promise<Response> => new Response(), asked: [] as string[], ready: [] as boolean[], started: false },
 }));
 vi.mock('./loader/theme-loader', () => loader);
 vi.mock('@/context/user-context', () => {
@@ -21,7 +21,7 @@ vi.mock('@/context/user-context', () => {
 });
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { mode: 'dark' } }) }));
 vi.mock('@/components/startup/startup-boundary', () => ({
-  useStartupComplete: () => false,
+  useStartupComplete: () => state.started,
   useStartupAppearanceReady: (ready: boolean) => state.ready.push(ready),
 }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
@@ -38,6 +38,7 @@ beforeEach(() => {
   session.isLoggedIn = true;
   state.asked = [];
   state.ready = [];
+  state.started = false;
 });
 afterEach(async () => {
   cleanup();
@@ -150,4 +151,21 @@ test('a sign-in page that gets no answer does not keep the look of the account',
   await pass(2600);
   expect(loader.hideTheme).toHaveBeenCalledOnce();
   expect(screen.getByText('Sign in')).toBeTruthy();
+});
+
+test('the first visit of a browser takes the theme of the sign-in page until somebody types', async () => {
+  session.isLoggedIn = false;
+  state.started = true;
+  state.answer = async () => Response.json(themed);
+  render(
+    <ThemeHost>
+      <input type="checkbox" />
+      <input aria-label="Name" />
+    </ThemeHost>,
+  );
+  await pass();
+  const [, { late }] = loader.startTheme.mock.calls[0] as unknown as [unknown, { late: () => boolean }];
+  expect(late()).toBe(false);
+  (screen.getByLabelText('Name') as HTMLInputElement).value = 'ada';
+  expect(late()).toBe(true);
 });
