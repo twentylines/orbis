@@ -29,7 +29,9 @@ if [[ "$case" == update ]]; then
   done
   # Test servers of GitHub let everyone write here, which this version refuses.
   chmod go-w /opt
-  python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color
+  old() { python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color; }
+  # It gives up on its first failed download, before it changes anything.
+  old || { sleep 20; old; } || { sleep 60; old; }
   up
 fi
 if [[ "$case" == update ]]; then sql 'create table rehearsal (word text); insert into rehearsal values ($$kept$$)' > /dev/null; fi
