@@ -72,7 +72,7 @@ impl Schedule {
             parts.tm_mday += offset * days;
             (parts.tm_hour, parts.tm_min, parts.tm_sec) = (i32::from(self.hour), i32::from(self.minute), 0);
             parts.tm_isdst = -1;
-            i64::from(unsafe { libc::mktime(&mut parts) })
+            unsafe { libc::mktime(&mut parts) }
         };
         let last = (-1..=1).rev().map(at).find(|at| *at <= now)?;
         let next = (0..=2).map(at).find(|at| *at > now)?;

@@ -958,7 +958,9 @@ impl Backups {
     }
 
     fn free(&self) -> io::Result<()> {
-        if self.store.list().iter().any(|backup| backup.state == State::Working) {
+        let active = self.units.active(UNITS)?;
+        let works = |backup: &Backup| backup.state == State::Working && active.contains(&unit(&backup.id));
+        if self.store.list().iter().any(works) {
             return Err(refuse("Wait for the current backup to finish."));
         }
         if crate::change::read(&self.state)?.is_some() {
@@ -1137,6 +1139,10 @@ impl Backups {
     /// Only what is said here once admitted is certain.
     fn alone(&self) -> io::Result<()> {
         self.free()?;
+        settle(&self.store, &self.docker, &self.units.active(UNITS)?);
+        if self.store.list().iter().any(|backup| backup.state == State::Working) {
+            return Err(refuse("Wait for the current backup to finish."));
+        }
         self.finish_tidying()?;
         Ok(())
     }
