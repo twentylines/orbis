@@ -119,6 +119,24 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
   }
 }
 
+/** The name of what a change is about, so that a person never has to recognise an id. */
+export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: string; app?: string } | undefined> {
+  const named = (name: unknown, app?: string) => {
+    const text = String(name ?? '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 60);
+    return text ? { name: text, ...(app ? { app } : {}) } : undefined;
+  };
+  if (typeof input.app === 'string') return named((await readApp(api, input.app)).info.name, input.app);
+  if (typeof input.id === 'number') {
+    const { links } = (await api.get('/links')) as { links: { id: number; title: string }[] };
+    return named(links.find((link) => link.id === input.id)?.title);
+  }
+  if (typeof input.id === 'string') return named((await readDockerApp(api, input.id)).name);
+  return undefined;
+}
+
 export const startedAsTask = 'Started as a task.';
 const started = (answer: unknown) => ({
   ...(isRecord(answer) ? { task: answer.requestId } : {}),

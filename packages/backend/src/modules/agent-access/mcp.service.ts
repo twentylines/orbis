@@ -8,7 +8,7 @@ import { I18nService } from '../i18n/i18n.service';
 import { AgentApi } from './agent-api';
 import { checkInput, objectSchema, ToolError } from './agent-input';
 import { hideSecretsDeep } from './agent-secrets';
-import { type AgentAccess, agentTools, allows } from './agent-tools';
+import { type AgentAccess, agentTools, allows, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const maximumAnswer = 60_000;
@@ -26,7 +26,7 @@ export type Agent = {
   port: number;
   /** Set for the assistant in Orbis: it only suggests changes, and a person decides about each one. */
   person?: {
-    suggest: (name: string, input: Record<string, unknown>) => Promise<string>;
+    suggest: (name: string, input: Record<string, unknown>, subject?: { name: string; app?: string }) => Promise<string>;
     /** Told about everything it reads, and about plans that a later suggestion may refer to. */
     used: (name: string, input: Record<string, unknown>, value: unknown) => void;
   };
@@ -113,16 +113,18 @@ export class McpService {
       );
     try {
       const values = checkInput(input, tool.input ?? {}, tool.required);
-      if (agent.person && tool.access !== 'view' && !tool.prepares) return answer(await agent.person.suggest(name, values));
-      if (tool.access !== 'view')
-        this.logger.info(`AI app "${agent.name}" runs ${name}${typeof values.app === 'string' ? ` for ${values.app}` : ''}`);
       const messages = ((await this.i18n.getTranslation('en', 'translation')) ?? {}) as Record<string, unknown>;
       const translate = (key: string, parameters: Record<string, string> = {}) => {
         const text = Object.hasOwn(messages, key) ? messages[key] : key;
         return String(text).replace(/{{(\w+)}}/g, (_match, parameter: string) => parameters[parameter] ?? '');
       };
+      const api = new AgentApi(agent.port, agent.userId, translate);
+      if (agent.person && tool.access !== 'view' && !tool.prepares)
+        return answer(await agent.person.suggest(name, values, await subjectOf(values, api).catch(() => undefined)));
+      if (tool.access !== 'view')
+        this.logger.info(`AI app "${agent.name}" runs ${name}${typeof values.app === 'string' ? ` for ${values.app}` : ''}`);
       const value = await tool.run(values, {
-        api: new AgentApi(agent.port, agent.userId, translate),
+        api,
         logs: (lines: number, app?: AppUrn) => this.docker.getLogsSnapshot(lines, app),
         wait: (milliseconds) => delay(milliseconds),
       });

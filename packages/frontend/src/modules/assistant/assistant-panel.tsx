@@ -293,7 +293,7 @@ export function AssistantPanel({ open, request, onClose }: { open: boolean; requ
                   className="form-control"
                   aria-label="Your question"
                   placeholder="Ask a question"
-                  rows={2}
+                  rows={1}
                   maxLength={8000}
                   value={draft}
                   onChange={(event) => setDraft(event.target.value)}

@@ -268,7 +268,7 @@ export class AssistantService implements OnModuleDestroy {
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
         changed.next();
       },
-      suggest: async (tool: string, input: Record<string, unknown>) => {
+      suggest: async (tool: string, input: Record<string, unknown>, subject?: AssistantAction['subject']) => {
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
         const plan = input.plan ?? input.review;
         const review = typeof plan === 'string' ? reviews.get(plan) : [];
@@ -278,13 +278,14 @@ export class AssistantService implements OnModuleDestroy {
           return 'The user already sees this suggestion and has not decided yet.';
         if (message.parts.filter((part) => part.type === 'action').length >= maximumSuggestions)
           throw new ToolError(`Suggest at most ${maximumSuggestions} changes in one answer. Wait for the user.`);
-        const { title, details } = describeAction(tool, input);
+        const { title, details } = describeAction(tool, input, subject?.name);
         const id = randomUUID();
         conversation.suggestions[id] = { tool, input };
         message.parts.push({
           type: 'action',
           id,
           title,
+          subject,
           details: review.length ? review : details,
           destructive: agentTools[tool]?.destructive === true,
           state: 'waiting',

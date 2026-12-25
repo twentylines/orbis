@@ -4,6 +4,8 @@ export type AssistantAction = {
   type: 'action';
   id: string;
   title: string;
+  /** What it is about, by name. The address belongs to an app of Orbis, which has a picture. */
+  subject?: { name: string; app?: string };
   details: { label: string; value: string }[];
   destructive: boolean;
   state: AssistantActionState;

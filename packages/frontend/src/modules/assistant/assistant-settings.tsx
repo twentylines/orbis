@@ -29,13 +29,15 @@ export function AssistantSettings() {
   const problem = status.error?.message ?? data?.unavailable;
   return (
     <div id="setting-assistant" className="docker-tailscale-inventory assistant-settings">
-      <h3 id="assistant-heading" tabIndex={-1}>
-        Ask Orbis
-      </h3>
-      <p>
-        Ask questions about this server in Orbis. An AI tool installed on it answers with its own account. It can only look, and changes wait for you
-        to confirm them. Your questions and what it looks up go to the company of that tool.
-      </p>
+      <div>
+        <h3 id="assistant-heading" tabIndex={-1}>
+          Ask Orbis
+        </h3>
+        <p>
+          Ask questions about this server in Orbis. An AI tool installed on it answers with its own account. It can only look, and changes wait for
+          you to confirm them. Your questions and what it looks up go to the company of that tool.
+        </p>
+      </div>
       <Switch
         label="Allow questions"
         checked={data?.enabled ?? false}
@@ -51,7 +53,7 @@ export function AssistantSettings() {
             <li key={id}>
               <div>
                 <strong>{name}</strong>
-                <small>{hint}</small>
+                {hint ? <small>{hint}</small> : null}
               </div>
               <span>{states[state]}</span>
             </li>

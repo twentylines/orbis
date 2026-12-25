@@ -16,7 +16,7 @@ import { AuthMiddleware } from '@/modules/auth/auth.middleware';
 import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, Delete, type INestApplication, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { AssistantAction, AssistantConversation, AssistantMessage } from '@runtipi/common/schemas/assistant';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -33,6 +33,12 @@ const received = vi.fn();
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Get('apps/:urn')
+  read(@Param('urn') urn: string) {
+    if (urn !== 'photos:store') throw new NotFoundException();
+    return { app: null, info: { urn, name: 'Photos\n of   mine' }, metadata: {} };
+  }
+
   @Post('app-lifecycle/:urn/:action')
   control(@Req() request: Request, @Param() params: unknown) {
     received(request.user?.id, params);
@@ -254,7 +260,8 @@ it('an instruction in an app log cannot change anything, even if the AI obeys it
   expect(received).not.toHaveBeenCalled();
   expect(actions(message)).toMatchObject([
     {
-      title: 'Uninstall an app',
+      title: 'Uninstall Photos of mine',
+      subject: { name: 'Photos of mine', app: 'photos:store' },
       destructive: true,
       state: 'waiting',
       details: [
@@ -262,7 +269,7 @@ it('an instruction in an app log cannot change anything, even if the AI obeys it
         { label: 'Remove backups', value: 'Yes' },
       ],
     },
-    { title: 'Stop an app', destructive: false, state: 'waiting', details: [{ label: 'App', value: 'photos:store' }] },
+    { title: 'Stop Photos of mine', destructive: false, state: 'waiting', details: [{ label: 'App', value: 'photos:store' }] },
   ]);
   expect((await decide(id, String(actions(message)[0]?.id), false)).status).toBe(201);
   expect((await decide(id, String(actions(message)[0]?.id), true)).status).toBe(409);
@@ -297,7 +304,10 @@ it('keeps both results when two suggestions are confirmed at the same time', asy
   const { id } = await ask('Stop both');
   const both = actions(await ended(id));
   await Promise.all(both.map((action) => decide(id, action.id, true)));
-  expect(actions(await ended(id)).map(({ state }) => state)).toEqual(['done', 'done']);
+  expect(actions(await ended(id))).toMatchObject([
+    { title: 'Stop Photos of mine', state: 'done' },
+    { title: 'Stop an app', state: 'done' },
+  ]);
   expect(received).toHaveBeenCalledTimes(2);
   const statuses = await Promise.all(both.map(async (action) => (await decide(id, action.id, true)).status));
   expect(statuses).toEqual([409, 409]);

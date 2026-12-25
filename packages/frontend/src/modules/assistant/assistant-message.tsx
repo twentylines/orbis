@@ -1,5 +1,6 @@
 import type { AssistantAction, AssistantMessage as Message } from '@runtipi/common/schemas/assistant';
 import { Link } from 'react-router';
+import { AppLogo } from '@/components/app-logo/app-logo';
 import { Markdown } from '@/components/markdown/markdown';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
@@ -15,10 +16,13 @@ const outcome: Record<Exclude<AssistantAction['state'], 'waiting' | 'done'>, str
 };
 
 function Action({ action, pending, onDecide, onLeave }: { action: AssistantAction; pending: boolean; onDecide: Decide; onLeave: () => void }) {
-  const { title, details, destructive, state } = action;
+  const { title, subject, details, destructive, state } = action;
   return (
     <section className="assistant-action" aria-label={title}>
-      <strong>{title}</strong>
+      <div className="assistant-action-title">
+        {subject?.app ? <AppLogo urn={subject.app} size={32} alt="" /> : null}
+        <strong>{title}</strong>
+      </div>
       {details.length ? (
         <dl>
           {details.map(({ label, value }) => (

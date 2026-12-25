@@ -57,16 +57,40 @@ body:has(.orbis-theme) .assistant-panel .orbis-dialog-header[data-header-actions
   font-size: 0.9em;
 }
 .assistant-text {
+  display: grid;
+  gap: 12px;
+  line-height: inherit;
   overflow-wrap: anywhere;
 }
-.assistant-text > :first-child {
-  margin-top: 0;
+.assistant-text > *,
+.assistant-text > :is(h1, h2, h3, h4, h5, h6) {
+  min-width: 0;
+  margin: 0;
 }
-.assistant-text > :last-child {
-  margin-bottom: 0;
+.assistant-text > :is(h1, h2, h3, h4, h5, h6) {
+  font-size: 1em;
 }
-.assistant-text :is(th, td):not(:last-child) {
-  padding-inline-end: 16px;
+.assistant-text :is(ul, ol) {
+  padding-inline-start: 20px;
+}
+.assistant-text :is(ul, ol) {
+  display: grid;
+  gap: 4px;
+}
+.assistant-text li > :is(ul, ol) {
+  margin-top: 4px;
+}
+.assistant-text table {
+  border-spacing: 0;
+}
+.assistant-text :is(th, td) {
+  padding: 4px 16px 4px 0;
+}
+.assistant-text thead th {
+  padding-top: 0;
+}
+.assistant-text tbody tr:last-child td {
+  padding-bottom: 0;
 }
 .assistant-action {
   display: grid;
@@ -75,12 +99,27 @@ body:has(.orbis-theme) .assistant-panel .orbis-dialog-header[data-header-actions
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
 }
+.assistant-action-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.assistant-action-title > strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .assistant-action dl {
   display: grid;
-  gap: 8px;
+  grid-template-columns: fit-content(40%) minmax(0, 1fr);
+  gap: 4px 12px;
+  color: var(--desktop-muted);
+  font-size: 0.85em;
+}
+.assistant-action dl > div {
+  display: contents;
 }
 .assistant-action dt {
-  font-size: 0.85em;
+  font-weight: inherit;
 }
 .assistant-action dd {
   max-height: 12em;
@@ -122,7 +161,7 @@ body:has(.orbis-theme) .assistant-panel .orbis-dialog-header[data-header-actions
 }
 .assistant-compose > textarea {
   field-sizing: content;
-  min-height: 64px;
+  min-height: 44px;
   max-height: 180px;
   resize: none;
 }
@@ -154,7 +193,7 @@ body:has(.orbis-theme) .assistant-panel .orbis-dialog-header[data-header-actions
   padding: 0;
   list-style: none;
 }
-.assistant-conversations > li {
+.assistant-conversations > :where(li) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;

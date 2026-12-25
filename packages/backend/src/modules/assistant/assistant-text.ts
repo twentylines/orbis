@@ -24,7 +24,7 @@ export const programHint = (state: AssistantProgram['state'], name: string, acco
     case 'ready':
       return `Uses the account of ${account}.`;
     case 'missing':
-      return 'Not installed on this server.';
+      return '';
     case 'blocked':
       return reason || `Orbis cannot lock ${name} in on this server, so it is not offered.`;
     default:
@@ -79,12 +79,22 @@ export function describeInput(input: Record<string, unknown>, fields: ToolInput 
   });
 }
 
-export function describeAction(tool: string, input: Record<string, unknown>) {
+/** Names what it is about: "Restart an app" becomes "Restart Jellyfin". */
+const about = (title: string, name?: string) => {
+  if (!name) return title;
+  const one = / an? (Docker app|app|link)$/;
+  return one.test(title) ? title.replace(one, () => ` ${name}`) : `${title}: ${name}`;
+};
+
+export function describeAction(tool: string, input: Record<string, unknown>, name?: string) {
   const { title = tool, input: fields } = agentTools[tool] ?? {};
   const action = typeof input.action === 'string' ? input.action : undefined;
-  if (!action || !title.startsWith('Start, stop or restart ')) return { title, details: describeInput(input, fields) };
+  if (!action || !title.startsWith('Start, stop or restart ')) return { title: about(title, name), details: describeInput(input, fields) };
   const { action: _, ...rest } = input;
-  return { title: title.replace('Start, stop or restart', action[0]?.toUpperCase() + action.slice(1)), details: describeInput(rest, fields) };
+  return {
+    title: about(title.replace('Start, stop or restart', action[0]?.toUpperCase() + action.slice(1)), name),
+    details: describeInput(rest, fields),
+  };
 }
 
 /** What a review found. The confirmation shows it, because the plan itself is only a number. */
