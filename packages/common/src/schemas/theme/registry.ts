@@ -4,6 +4,19 @@
  * A name keeps its meaning for good. To rename one, change it here and add a line to `renamed`.
  */
 export const contractVersion = 1;
+/**
+ * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
+ * A name that is removed or means something else raises `contractVersion`, the main number.
+ */
+export const engineVersion = `${contractVersion}.0`;
+
+export type Engine = { main: number; minor: number };
+export function readEngine(written: string | number): Engine | null {
+  const [, main, minor] = /^([1-9]\d{0,3})(?:\.(0|[1-9]\d{0,3}))?$/.exec(String(written)) ?? [];
+  return main ? { main: Number(main), minor: Number(minor ?? 0) } : null;
+}
+export const engineHere = readEngine(engineVersion) as Engine;
+export const isNewer = (left: Engine, right: Engine = engineHere) => left.main > right.main || (left.main === right.main && left.minor > right.minor);
 
 export type ValueType = 'text' | 'number' | 'percent' | 'bytes' | 'rate' | 'duration' | 'temperature' | 'date' | 'time' | 'flag' | 'image' | 'level';
 export type StateName = keyof typeof states;

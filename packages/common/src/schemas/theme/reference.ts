@@ -1,6 +1,7 @@
 import {
   actions,
   contractVersion,
+  engineVersion,
   data,
   iconNames,
   limits,
@@ -26,11 +27,13 @@ const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter
 
 /** Everything a person or an AI needs to write a theme or a widget, made from the registry so that it is never out of date. */
 export function referenceText() {
-  return `# Daymoon Engine — Orbis themes and widgets, API ${contractVersion}
+  return `# Daymoon Engine — Orbis themes and widgets, version ${engineVersion}
 
 A theme is a folder. Only theme.json is required, with api, id, name and version. Orbis finds the rest by name:
 theme.css, templates/<name>.html and files in assets. A widget is a folder with widget.json, template.html, and widget.css if it needs one.
 No scripts, no addresses outside the folder.
+"api" is the Daymoon Engine the folder was made for: ${contractVersion}, or a version such as "1.2" in quotes when it uses names added in 1.2. Orbis with a
+newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
 
 ## Smallest theme
 

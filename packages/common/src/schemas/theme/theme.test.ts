@@ -293,7 +293,9 @@ describe('theme.json', () => {
 
   it.each([
     ['{ "api": 1 "id": "x" }', 'A comma is missing before this.'],
-    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for a newer Orbis (api 2, here 1).'],
+    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.0.'],
+    ['{ "api": "1.1", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.1. This Orbis has 1.0.'],
+    ['{ "api": 1.1, "id": "x", "name": "X", "version": "1.0.0" }', '"api" is the number of the Daymoon Engine.'],
     ['{ "api": 1, "id": "default", "name": "X", "version": "1.0.0" }', '"default" is a name Orbis uses itself.'],
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "website": "javascript:alert(1)" }', 'This is not a web address.'],
@@ -450,6 +452,51 @@ describe('the contract', () => {
     expect(currentName('part', 'bar', 1, table)).toBe('dock');
     expect(currentName('part', 'taskbar', 2, table)).toBe('dock');
     expect(currentName('part', 'taskbar', 3, table)).toBe('taskbar');
+  });
+
+  it.each([
+    ['works', '1', '[part="button"] { color: red }', []],
+    ['works', '"1.4"', '[part="button"] { color: red }', []],
+    ['newer', '"2.5"', '[part="stardust"] { color: red }', ['This was made for Daymoon Engine 2.5. This Orbis has 2.4.']],
+    ['newer', '3', '', ['This was made for Daymoon Engine 3.0. This Orbis has 2.4.']],
+    ['blocked', '2', '[part="wobble"] { color: red }', ['There is no part called "wobble".']],
+    ['different', '1', '[part="wobble"] { color: red } [part="button"] { color: red }', ['There is no part called "wobble".']],
+  ])('%s when made for engine %s', (state, api, css, reasons) => {
+    const checked = checkFolder(
+      new Map([
+        ['theme.json', bytes(minimal.replace('"api":1', `"api":${api}`))],
+        ['theme.css', bytes(css)],
+      ]),
+      { here: { main: 2, minor: 4 } },
+    );
+    expect(checked.fit).toEqual({ state: state as 'works', reasons });
+    expect(checked.ok).toBe(state === 'works' || state === 'different');
+    if (state === 'newer') expect(checked.messages).toHaveLength(1);
+    if (state === 'different') {
+      expect(checked.css).toContain('color:red');
+      expect(checked.css).not.toContain('wobble');
+    }
+  });
+
+  it('leaves out a whole template of an older folder that has a part this engine does not know', () => {
+    const checked = checkFolder(
+      new Map([
+        ['theme.json', bytes(minimal)],
+        ['templates/page.tasks.html', bytes('<module name="tasks.running"/><module name="tasks.gone"/>')],
+        ['templates/page.updates.html', bytes('<module name="updates.orbis"/>')],
+      ]),
+      { here: { main: 2, minor: 0 } },
+    );
+    expect(checked.fit.state).toBe('different');
+    expect(Object.keys(checked.templates)).toEqual(['page.updates']);
+  });
+
+  it('refuses a dangerous file however old the folder says it is', () => {
+    const files = new Map([
+      ['theme.json', bytes(minimal)],
+      ['run.js', bytes('alert(1)')],
+    ]);
+    expect(checkFolder(files, { here: { main: 2, minor: 0 } }).fit).toEqual({ state: 'blocked', reasons: ['Orbis does not use this file.'] });
   });
 
   it('judges a scheme in dark mode by the colours that are really shown', () => {

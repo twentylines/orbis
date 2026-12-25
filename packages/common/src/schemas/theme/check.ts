@@ -5,11 +5,13 @@ import {
   assetTypes,
   belongsTo,
   data as knownData,
+  engineHere,
   limits,
   lists as knownLists,
   suggest,
   templateNames,
   templatesToCome,
+  type Engine,
   type TemplateName,
   type ValueType,
 } from './registry.js';
@@ -17,8 +19,14 @@ import { checkTemplate, type TemplateNode, type TemplateOptions } from './templa
 import { ownPrefix } from './widget-source.js';
 
 export type Files = ReadonlyMap<string, Uint8Array>;
+/**
+ * What this Orbis makes of a folder. `different`: made for an older engine, and what that knew and this one does not is left out.
+ * Leaving out is always safe, because only checked rules and whole checked templates are passed on.
+ */
+export type Fit = { state: 'works' | 'different' | 'blocked' | 'newer'; reasons: string[] };
 export type CheckedFolder = {
   ok: boolean;
+  fit: Fit;
   messages: Message[];
   kind: FolderKind;
   manifest: ThemeManifest | WidgetManifest | null;
@@ -28,7 +36,7 @@ export type CheckedFolder = {
   assets: string[];
 };
 /** What a widget's own source offers, beside what its manifest asks Orbis for. */
-export type FolderOptions = Pick<TemplateOptions, 'data' | 'lists'>;
+export type FolderOptions = Pick<TemplateOptions, 'data' | 'lists'> & { here?: Engine };
 
 /** Checks a whole theme or widget. Plain data in, plain data out: the installer, the live preview, tests and agents all call this. */
 export function checkFolder(files: Files, options: FolderOptions = {}): CheckedFolder {
@@ -36,16 +44,27 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   const kind: FolderKind = files.has('widget.json') && !files.has('theme.json') ? 'widget' : 'theme';
   const note = (file: string, message: string, fix: string, level: 'error' | 'warning' = 'error') =>
     createReport(file, messages)(placeOfStart, message, fix, level);
-  const result = (values: Partial<CheckedFolder> = {}): CheckedFolder => ({
-    kind,
-    manifest: null,
-    css: '',
-    templates: {},
-    assets: [],
-    ...values,
-    messages: messages.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column),
-    ok: messages.every(({ level }) => level !== 'error') && Boolean(values.manifest),
-  });
+  const here = options.here ?? engineHere;
+  const leftOut: string[] = [];
+  let newer = false;
+  const result = (values: Partial<CheckedFolder> = {}): CheckedFolder => {
+    const errors = messages.filter(({ level }) => level === 'error');
+    const ok = !errors.length && Boolean(values.manifest);
+    return {
+      kind,
+      manifest: null,
+      css: '',
+      templates: {},
+      assets: [],
+      ...values,
+      messages: messages.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line || a.column - b.column),
+      ok,
+      fit: {
+        state: newer ? 'newer' : ok ? (leftOut.length ? 'different' : 'works') : 'blocked',
+        reasons: [...new Set(ok ? leftOut : errors.map(({ message }) => message))].slice(0, 5),
+      },
+    };
+  };
   const main = files.get(folderFile(kind));
   if (!main) {
     note('theme.json', 'The folder has no theme.json.', 'Add one with api, id, name and version. A widget has widget.json instead.');
@@ -105,9 +124,21 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   };
   const source = read(folderFile(kind));
   if (source === null) return result();
-  const checked = kind === 'theme' ? checkManifest(source, 'theme') : checkManifest(source, 'widget');
-  messages.push(...checked.messages);
+  const checked = kind === 'theme' ? checkManifest(source, 'theme', here) : checkManifest(source, 'widget', here);
   const { manifest } = checked;
+  if (checked.newer) {
+    newer = true;
+    messages.splice(0, Number.POSITIVE_INFINITY, ...checked.messages);
+    return result();
+  }
+  const older = manifest !== null && manifest.api < here.main;
+  const add = (found: readonly Message[]) => {
+    const errors = found.filter(({ level }) => level === 'error');
+    if (older) leftOut.push(...errors.map(({ message }) => message));
+    messages.push(...(older ? found.map((message) => ({ ...message, level: 'warning' as const })) : found));
+    return older && errors.length > 0;
+  };
+  add(checked.messages);
   const api = manifest?.api;
   const used = new Set<string>();
   const missing = (path: string) => {
@@ -146,7 +177,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       data: { ...(names?.data ?? within<{ type: ValueType }>(knownData, name)), ...options.data },
       lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
-    messages.push(...template.messages);
+    if (add(template.messages)) continue;
     if (templatesToCome.includes(name))
       note(path, 'This Orbis does not show this template yet.', 'The look of Orbis stays there. The rest of the theme works.', 'warning');
     templates[name] = template.nodes;
@@ -166,7 +197,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       ...(manifest && isId(manifest.id) && { id: manifest.id }),
       ...(kind === 'widget' && { scope: `[data-widget="${manifest && isId(manifest.id) ? manifest.id : 'invalid'}"]` }),
     });
-    messages.push(...css.messages);
+    add(css.messages);
     for (const entry of css.assets) used.add(entry);
   }
   for (const path of assets) if (!used.has(path)) note(path, 'Nothing uses this file.', 'Remove it to keep the folder small.', 'warning');
@@ -174,7 +205,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
 }
 
 /** What the template of a widget may name: what it asks Orbis for in "data", and what it reads from its own source. */
-export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data' | 'source'>): Required<FolderOptions> {
+export function widgetNames({ data: wanted, source }: Pick<WidgetManifest, 'data' | 'source'>): Required<Pick<FolderOptions, 'data' | 'lists'>> {
   const names = new Set<string>(wanted);
   const own = <Value>(entries: Record<string, Value> = {}) => Object.entries(entries).map(([name, value]) => [ownPrefix + name, value] as const);
   return {

@@ -27,6 +27,7 @@ vi.mock('@/lib/dashboard-session-transport', () => ({
 
 const manifest = (id: string, changes: Partial<ThemeManifest> = {}): ThemeManifest => ({
   api: 1,
+  engine: '1.0',
   id,
   name: `Theme ${id}`,
   version: '1.0.0',
