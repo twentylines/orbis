@@ -98,6 +98,7 @@ export function AppUpdateSchedule({ schedule, pending }: { schedule: ReturnType<
       )}
       {shared && rule.mode === 'custom' && <TimeField control={time} label="Update time" id={`${id}-time`} disabled={pending} />}
       {status.data?.reason && <p>{status.data.reason}</p>}
+      {status.data?.lastAttempt?.state === 'deferred' && <p>{status.data.lastAttempt.message}</p>}
       {save.isError && <p role="alert">{save.error.message}</p>}
     </section>
   );

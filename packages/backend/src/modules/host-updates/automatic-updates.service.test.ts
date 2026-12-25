@@ -705,7 +705,7 @@ describe('server automatic update scheduling', () => {
     quiet();
     await automatic.tick();
     expect((await automatic.readApp('adguard:tipi')).lastAttempt).toMatchObject({
-      state: 'no-update',
+      state: 'deferred',
       message: expect.stringContaining('Open the app page'),
     });
     expect((await automatic.readApp('crafty:tipi')).lastAttempt).toMatchObject({ state: 'accepted' });

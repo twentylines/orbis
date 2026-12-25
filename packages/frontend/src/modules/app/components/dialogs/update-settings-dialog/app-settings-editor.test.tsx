@@ -63,6 +63,13 @@ async function editor(title = 'Speed') {
   return { save, change, input: screen.getByLabelText(/Title/) };
 }
 
+it('explains why the last automatic update needs a decision', async () => {
+  const message = 'This update requests new access. Open the app page and review the update before continuing.';
+  api.read.mockResolvedValue({ ...data, rule: { mode: 'global' }, lastAttempt: { state: 'deferred', message } });
+  await editor();
+  expect(screen.getByText(message)).toBeVisible();
+});
+
 it('saves only a changed schedule, even when an untouched required app field is blank', async () => {
   const { save, change } = await editor('');
   await change('Shared schedule');

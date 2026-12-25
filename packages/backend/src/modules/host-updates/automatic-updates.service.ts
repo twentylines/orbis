@@ -578,7 +578,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         attempt.targetVersion === undefined &&
         attempt.targetTag === undefined &&
         attempt.jobId === undefined &&
-        (attempt.state === 'no-update' || attempt.state === 'failed')
+        (attempt.state === 'no-update' || attempt.state === 'failed' || attempt.state === 'deferred')
       )
         delete next.apps[urn];
   }
@@ -1103,7 +1103,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       } catch (error) {
         if (error instanceof AppAccessRequired) {
           await this.change((next) => {
-            next.apps[urn] = { slot, state: 'no-update', at: Date.now(), message: error.message };
+            next.apps[urn] = { slot, state: 'deferred', at: Date.now(), message: error.message };
           });
           continue;
         }
