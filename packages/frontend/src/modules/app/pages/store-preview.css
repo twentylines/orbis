@@ -137,8 +137,7 @@
   padding-top: 2px;
 }
 .store-catalogue-pane .app-tile[aria-expanded="true"],
-.store-catalogue-pane .app-link[aria-expanded="true"] .app-tile,
-.store-catalogue-pane .cluster-app-card[data-preview-selected="true"] {
+.store-catalogue-pane .app-link[aria-expanded="true"] .app-tile {
   border-color: color-mix(in srgb, var(--desktop-accent) 30%, var(--desktop-line));
   background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
 }
