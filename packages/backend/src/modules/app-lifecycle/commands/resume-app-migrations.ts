@@ -15,7 +15,14 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import { DockerService } from '../../docker/docker.service';
 import type { appEventResultSchema } from '../../queue/entities/app-events';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
-import { currentContainers, originalStopped, stopOriginalUpdateRuntime, targetNeverStarted, verifyAppUpdateRuntime } from './app-update-runtime';
+import {
+  currentContainers,
+  originalStopped,
+  stopOriginalUpdateRuntime,
+  targetNeverStarted,
+  UnhealthyApp,
+  verifyAppUpdateRuntime,
+} from './app-update-runtime';
 
 const recovery = () => new Error('The interrupted app migration needs verified recovery. Its data and saved operation records were kept.');
 export async function resumeMigratingAppUpdate(input: {
@@ -139,6 +146,7 @@ export async function resumeMigratingAppUpdate(input: {
     await input.report('verifying');
     const images = state.pulledImages.imageIds;
     await verifyAppUpdateRuntime(input.docker, input.appUrn, context, input.stage.id, images).catch(async (error) => {
+      if (error instanceof UnhealthyApp) throw error;
       if (prepared !== 'activation-attempted' || !plan || !(await targetNeverStarted(input.docker, input.appUrn, context))) throw error;
       await input.report('starting');
       await input.activate(plan).catch(() => undefined);

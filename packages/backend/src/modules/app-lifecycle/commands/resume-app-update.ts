@@ -15,7 +15,14 @@ import type { AppUpdateStage } from '../../docker/app-update-stage';
 import type { AppEventFormInput, appEventResultSchema } from '../../queue/entities/app-events';
 import { resumeMigratingAppUpdate } from './resume-app-migrations';
 import { requestInputHash } from './update-app-command';
-import { currentContainers, originalStopped, stopOriginalUpdateRuntime, targetNeverStarted, verifyAppUpdateRuntime } from './app-update-runtime';
+import {
+  currentContainers,
+  originalStopped,
+  stopOriginalUpdateRuntime,
+  targetNeverStarted,
+  UnhealthyApp,
+  verifyAppUpdateRuntime,
+} from './app-update-runtime';
 
 const recovery = () => new Error('The update was cut off, and Orbis could not continue it.');
 
@@ -124,6 +131,7 @@ export async function resumeAppUpdate(input: {
     await input.report('verifying');
     const images = state.pulledImages.imageIds;
     await verifyAppUpdateRuntime(input.docker, input.appUrn, context, stageId, images).catch(async (error) => {
+      if (error instanceof UnhealthyApp) throw error;
       // People may already use what is there. Only a start that never happened is repeated.
       if (state.phase !== 'activation-attempted' || !plan || !(await targetNeverStarted(input.docker, input.appUrn, context))) throw error;
       await input.report('starting');
@@ -134,7 +142,8 @@ export async function resumeAppUpdate(input: {
     await input.report('committing');
     await stage.commitOrdinary(repository, context.updateStatus === 'running' ? false : null);
     return { success: true, message: `App ${input.appUrn} update resumed successfully`, updateStatus: context.updateStatus };
-  } catch {
+  } catch (error) {
+    if (error instanceof UnhealthyApp) return { success: false, message: refusal ? `${refusal} ${error.message}` : error.message };
     await stage?.close().catch(() => undefined);
     stage = undefined;
     return (

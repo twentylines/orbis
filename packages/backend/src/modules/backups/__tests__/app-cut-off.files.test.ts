@@ -692,6 +692,7 @@ describe('an update whose new version does not run', () => {
         await deliverAgain(job);
         await world.settle();
         expect(containers).toEqual(before);
+        if (why === 'unhealthy') expect((await task(job))?.error).toContain('Docker reports that the new version is unhealthy.');
         expect(await read('app-data/store/demo/record')).toBe('written by the new version');
         expect(await version()).toBe(2);
         expect(activate).not.toHaveBeenCalled();

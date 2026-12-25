@@ -596,6 +596,16 @@ describe('staged app update', () => {
     expect(f.current()).toMatchObject({ version: 1, status: 'updating' });
   });
 
+  it('reports unhealthy without authorizing an automatic return', async () => {
+    const f = fixture();
+    f.plan.activate.mockImplementationOnce(async () => {
+      for (const { state } of f.activateTarget()) Object.assign(state, { Health: { Status: 'unhealthy' } });
+    });
+    expect(await f.command.execute(appUrn, {})).toEqual({ success: false, message: 'Docker reports that the new version is unhealthy.' });
+    expect(f.transaction.restoreMetadata).not.toHaveBeenCalled();
+    expect(f.transaction.commitOrdinary).not.toHaveBeenCalled();
+  });
+
   it('holds recovery when the ready container reports a different immutable image', async () => {
     const f = fixture();
     f.plan.activate.mockImplementationOnce(async () => {

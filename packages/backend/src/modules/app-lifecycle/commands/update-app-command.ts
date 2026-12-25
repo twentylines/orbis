@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
-import { verifyAppUpdateRuntime } from './app-update-runtime';
+import { UnhealthyApp, verifyAppUpdateRuntime } from './app-update-runtime';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { appUpdateInputHash, appUpdateSettings } from '../../apps/app-update-settings';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -267,6 +267,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       return { success: true, message: `App ${appUrn} updated successfully`, updateStatus };
     } catch (error) {
+      if (error instanceof UnhealthyApp) return this.handleAppError(new Error(`${refused ?? ''}${error.message}`));
       if (recoveryRequired) return { ...(await this.handleAppError(recovery(refused))), ...(activated && { startFailed: true }) };
       try {
         await this.reportProgress('recovering');

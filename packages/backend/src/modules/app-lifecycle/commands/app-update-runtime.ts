@@ -75,6 +75,12 @@ function requireOriginals(values: Container[], context: AppUpdateContext, valid:
   }
 }
 export const originalStopped = (values: Container[], context: AppUpdateContext) => requireOriginals(values, context, stopped);
+export class UnhealthyApp extends Error {
+  constructor() {
+    super('Docker reports that the new version is unhealthy.');
+  }
+}
+
 function targetHealthy(values: Container[], context: AppUpdateContext, stageId: string, images: Record<string, string>) {
   const covered = new Set<string>();
   for (const value of values) {
@@ -89,10 +95,11 @@ function targetHealthy(values: Container[], context: AppUpdateContext, stageId: 
       value.State.Paused ||
       value.State.Restarting ||
       value.State.Dead ||
-      value.State.Pid <= 0 ||
-      (value.State.Health && value.State.Health.Status !== 'healthy')
+      value.State.Pid <= 0
     )
       throw recovery();
+    if (value.State.Health?.Status === 'unhealthy') throw new UnhealthyApp();
+    if (value.State.Health && value.State.Health.Status !== 'healthy') throw recovery();
     covered.add(service);
   }
   if (!sameJson([...covered].sort(), Object.keys(images).sort())) throw recovery();
@@ -125,7 +132,7 @@ export async function targetFailed(docker: Dockerode, appUrn: AppUrn, context: A
       ({ Config, Image, State }) =>
         Config.Labels?.['io.orbis.app-update.stage'] !== stage ||
         images[Config.Labels?.['com.docker.compose.service'] ?? ''] !== Image ||
-        (State.Running && !State.Restarting && State.Health?.Status !== undefined && State.Health.Status !== 'healthy'),
+        (State.Running && State.Health?.Status !== undefined && State.Health.Status !== 'healthy'),
     )
   )
     return false;
