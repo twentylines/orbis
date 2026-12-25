@@ -1,6 +1,6 @@
 import { sha256Hex, SHA256, UUID_V4 } from '@/common/values';
 import { createPrivateFile, writePrivateFile, allowExisting } from '@/common/write-private-file';
-import { absent, readPrivateFile, requirePrivateDirectory, isMissing } from '@/common/read-private-file';
+import { absent, exists, readPrivateFile, requirePrivateDirectory, isMissing } from '@/common/read-private-file';
 import { randomBytes, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -31,13 +31,19 @@ const stateSchema = type({
   archiveSha256: hash,
   createdAt: '0 < number.integer <= 9007199254740991',
   phase: "'preparing' | 'prepared' | 'applying' | 'complete' | 'rolling-back' | 'rolled-back' | 'recovery'",
-  files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(40),
+  files: type({ relative: 'string', before: savedFile, after: savedFile }).onUndeclaredKey('reject').array().atMostLength(128),
   captures: capture.array().atMostLength(16),
+  /** The looks somebody had chosen when the restore began. */
+  'looks?': type('string').array().atMostLength(2),
+  /** What was left out, in words for the person who asked for the restore. */
+  'notes?': type('string <= 400').array().atMostLength(30),
   'runtimeBefore?': type({ bytes: '1 <= number.integer <= 1048576', sha256: hash }).onUndeclaredKey('reject'),
 }).onDeepUndeclaredKey('reject');
 export type SettingsTransactionState = typeof stateSchema.infer;
 const fail = () => new Error('The settings restore needs recovery. Saved backups and Docker apps were kept.');
 const terminal = (phase: SettingsTransactionState['phase']) => phase === 'complete' || phase === 'rolled-back';
+
+const isLook = (relative: string) => relative === 'themes/sign-in.json' || /^themes\/accounts\/[1-9]\d*\.json$/.test(relative);
 
 function targetAllowed(relative: string, ownerId: number) {
   return (
@@ -48,9 +54,11 @@ function targetAllowed(relative: string, ownerId: number) {
     relative === `wallpapers/${ownerId}.image.saved` ||
     relative === `theme-packs/${ownerId}/registry.json` ||
     relative === 'themes/installed.json' ||
+    relative === 'themes/withdrawals.json' ||
     relative === 'themes/sign-in.json' ||
     relative === `themes/accounts/${ownerId}.json` ||
     /^themes\/packs\/[a-f0-9]{64}\.orbis$/.test(relative) ||
+    new RegExp(`^themes/sounds/${ownerId}/(?:list\\.json|[a-f0-9]{64})$`).test(relative) ||
     new RegExp(`^theme-packs/${ownerId}/[a-z][a-z0-9-]{2,47}/(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})\\.(?:0|[1-9]\\d{0,3})/[a-f0-9]{64}$`).test(
       relative,
     )
@@ -124,7 +132,7 @@ export class SettingsBackupTransaction {
     const parsed = type({ version: '1', id }).onUndeclaredKey('reject').assert(pointer);
     const directory = path.join(store, parsed.id);
     await privateBackupDirectory(directory);
-    const state = validate(JSON.parse((await readPrivate(path.join(directory, 'journal.json'), 64 * 1024)).toString('utf8')));
+    const state = validate(JSON.parse((await readPrivate(path.join(directory, 'journal.json'), 256 * 1024)).toString('utf8')));
     if (state.id !== parsed.id) throw fail();
     return new SettingsBackupTransaction(dataDir, directory, state);
   }
@@ -132,7 +140,10 @@ export class SettingsBackupTransaction {
     const { dataDir, ...selection } = options;
     const previous = await SettingsBackupTransaction.active(dataDir);
     if (previous && !terminal(previous.state.phase)) throw fail();
-    const state = validate({ version: 1, id: randomUUID(), ...selection, createdAt: Date.now(), phase: 'preparing', files: [], captures: [] });
+    const looks: string[] = [];
+    for (const name of ['themes/sign-in.json', `themes/accounts/${options.ownerId}.json`])
+      if (await exists(path.join(dataDir, 'state', name))) looks.push(name);
+    const state = validate({ version: 1, id: randomUUID(), ...selection, createdAt: Date.now(), phase: 'preparing', files: [], captures: [], looks });
     const store = storeOf(dataDir);
     await privateBackupDirectory(store);
     const directory = path.join(store, state.id);
@@ -143,7 +154,7 @@ export class SettingsBackupTransaction {
     return transaction;
   }
   /** Captures what each file holds now and is going to hold. Nothing outside the transaction changes. */
-  async prepare(files: { relative: string; data: Buffer | null }[], signal: AbortSignal, runtimeBefore?: Buffer) {
+  async prepare(files: { relative: string; data: Buffer | null }[], signal: AbortSignal, runtimeBefore?: Buffer, notes: string[] = []) {
     if (this.current.phase !== 'preparing') throw fail();
     const describe = (data: Buffer) => ({ bytes: data.length, sha256: sha256Hex(data) });
     const state = validate({
@@ -152,6 +163,7 @@ export class SettingsBackupTransaction {
       phase: 'prepared',
       files: files.map(({ relative, data }) => ({ relative, before: null, after: data && { ...describe(data), mode: 0o600 } })),
       ...(runtimeBefore ? { runtimeBefore: describe(runtimeBefore) } : {}),
+      ...(notes.length ? { notes } : {}),
     });
     signal.throwIfAborted();
     await privateBackupDirectory(this.directory);
@@ -168,6 +180,10 @@ export class SettingsBackupTransaction {
           if (before) {
             record.before = { ...describe(before.data), mode: before.mode };
             await capture(`before-${index}`, before.data, maximumFile);
+          } else if (this.current.looks?.includes(record.relative)) {
+            // Sentinel reset this look since the restore began, and that is newer.
+            record.after = null;
+            continue;
           }
           const after = files[index]?.data;
           if (after) await capture(`after-${index}`, after, maximumFile);
@@ -245,6 +261,14 @@ export class SettingsBackupTransaction {
       current.data.fill(0);
     }
   }
+  /**
+   * Sentinel can reset a look at any time, and somebody can choose another one while a restore waits to be taken back.
+   * Both are newer than what this restore knows.
+   */
+  private async lookIsNewer({ relative, before, after }: SettingsTransactionState['files'][number]) {
+    if (!isLook(relative) || (await this.holds(relative, after))) return false;
+    return !(await this.holds(relative, before));
+  }
   private async restoreFile(index: number, direction: 'before' | 'after', signal: AbortSignal) {
     signal.throwIfAborted();
     const entry = this.current.files[index];
@@ -252,6 +276,7 @@ export class SettingsBackupTransaction {
     await this.clearTemporary(index);
     const other = entry[direction === 'after' ? 'before' : 'after'];
     if (await this.holds(entry.relative, entry[direction])) return;
+    if (await this.lookIsNewer(entry)) return;
     const assertUnchanged = async () => {
       if (!(await this.holds(entry.relative, other))) throw fail();
     };

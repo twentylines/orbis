@@ -12,6 +12,7 @@ const drained = new Set<() => void>();
 const available = new Set<() => void>();
 const requests = new WeakMap<Request, { release: () => void; entered: boolean; disconnected: boolean }>();
 let held = false;
+let count = 0;
 let acquiring = false;
 let resetActive = false;
 let resetStep: ResetStep | undefined;
@@ -32,6 +33,8 @@ export const setResetOperationActive = (value: boolean) => {
   resetActive = value;
   resetStep = undefined;
 };
+/** How often a reset, backup or restore had Orbis to itself since it started. */
+export const backupMaintenanceCount = () => count;
 export const backupMaintenanceLeaseHeld = () => held;
 export const backupMaintenanceActive = () => held || acquiring || resetRecoveryRequired || settingsRestoreRecoveryRequired;
 export const setSettingsRestoreRecoveryRequired = (required: boolean) => {
@@ -119,6 +122,7 @@ export async function acquireBackupMaintenance(signal: AbortSignal = new AbortCo
     }
     signal.throwIfAborted();
     held = true;
+    count++;
     let released = false;
     return () => {
       if (released) return;
@@ -151,6 +155,11 @@ export function backupMaintenanceMiddleware(request: Request, response: Response
     (['GET', 'HEAD'].includes(request.method) || /^\/api\/auth\/(?:login|logout|verify-totp|passkeys\/login\/(?:options|verify))\/?$/.test(pathname))
   )
     return next();
+  // The theme store may answer slowly. What changes because of it passes this gate on its own.
+  const asksStore =
+    (request.method === 'GET' && /^\/api\/themes\/catalogue\/?$/.test(pathname)) ||
+    (request.method === 'POST' && /^\/api\/themes\/catalogue\/[a-z0-9-]+\/?$/.test(pathname));
+  if (asksStore && !backupMaintenanceActive()) return next();
   // An AI request makes its own requests, and each of those passes this gate.
   if (/^\/api\/mcp\/?$/.test(pathname)) return next();
   // Monitor and access checks only read, and can outlive a browser request.

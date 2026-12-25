@@ -132,7 +132,7 @@ export type Place = { at: number; bytes: number };
 
 /** Writes an .orbis file. The same files always make the same bytes, and nothing is compressed, so one file can be read without the others. */
 export function writePackage(files: Files): { bytes: Buffer; places: Map<string, Place> } {
-  const listed = [...files].sort(([left], [right]) => (left < right ? -1 : 1));
+  const listed = [...files].filter(([path]) => path !== LIST).sort(([left], [right]) => (left < right ? -1 : 1));
   const list = {
     version: 1,
     files: Object.fromEntries(listed.map(([path, contents]) => [path, { bytes: contents.byteLength, sha256: sha256Hex(contents) }])),

@@ -57,6 +57,15 @@ describe('installed themes', () => {
       expect((await fs.stat(themes(file))).mode & 0o777).toBe(0o600);
   });
 
+  it('does not let the store replace a copy that was installed from a file', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await expect(store.install(folder('hills', '2.0.0'), 'catalogue')).rejects.toThrow('Your own copy of Theme hills is installed here.');
+    await store.remove('hills');
+    await store.install(folder('hills', '2.0.0'), 'catalogue');
+    expect(await list(store)).toEqual(['hills 2.0.0']);
+  });
+
   it('updates without changing who uses it, and forgets the old files', async () => {
     const store = start();
     await store.install(folder(), 'file');
@@ -104,6 +113,7 @@ describe('installed themes', () => {
     await expect(store.install(folder('hills', '1.0.0', { 'assets/run.js': 'alert(1)' }), 'file')).rejects.toMatchObject({ status: 422 });
     const widget = new Map([['widget.json', Buffer.from('{ "api": 1, "id": "w", "name": "W", "version": "1.0.0", "sizes": ["small"] }')]]);
     await expect(store.install(widget, 'file')).rejects.toThrow('This is a widget.');
+    await expect(store.install(folder('catalogue'), 'file')).rejects.toThrow('Orbis uses the id "catalogue" itself. Choose another id.');
     expect(await list(store)).toEqual([]);
     for (let at = 0; at < 24; at++) await store.install(folder(`theme-${at}`), 'file');
     await expect(store.install(folder('one-more'), 'file')).rejects.toThrow('This server already has 24 themes.');
@@ -146,16 +156,121 @@ describe('damaged files', () => {
     expect((await start().current(7)).look).toBeNull();
   });
 
-  it('makes a damaged list again from the packages', async () => {
+  it.each(['damaged', 'missing'])('makes a %s list again without forgetting where themes came from and what was withdrawn', async (how) => {
+    const store = start();
+    await store.install(folder('hills'), 'catalogue');
+    await store.install(folder('lake', '2.0.0'), 'file');
+    await store.install(folder('sea'), 'catalogue');
+    await store.choose(7, { theme: 'lake' });
+    await store.withdraw('hills', 'It hides a button.');
+    await store.heed({ key: 'k', issue: 1, withdrawn: [{ id: 'sea', reason: 'Harmful.' }] });
+    const before = (await store.installed()).themes.map(({ id, source, withdrawn }) => ({ id, source, withdrawn }));
+    if (how === 'missing') await fs.rm(themes('installed.json'));
+    else await fs.writeFile(themes('installed.json'), '{"version":');
+    const after = start();
+    const known = await after.installed();
+    expect(known.state).toBe('repaired');
+    expect(known.themes.map(({ id, source, withdrawn }) => ({ id, source, withdrawn }))).toEqual(before);
+    expect(before.map(({ withdrawn }) => withdrawn?.reason)).toEqual(['It hides a button.', undefined, 'Harmful.']);
+    expect((await after.current(7)).look?.version).toBe('2.0.0');
+    await after.install(folder('extra'), 'file');
+    expect(await list(after)).toEqual(['extra 1.0.0', 'hills 1.0.0', 'lake 2.0.0', 'sea 1.0.0']);
+    expect((await after.installed()).state).toBe('healthy');
+  });
+
+  it.each(['damaged', 'missing'])(
+    'uses, changes and deletes nothing while the record of withdrawals is %s, until an operator repairs it',
+    async (how) => {
+      const store = start();
+      await store.install(folder('hills'), 'file');
+      await store.withdraw('hills', 'It hides a button.');
+      await store.install(folder('lake'), 'file');
+      await store.choose(7, { theme: 'lake' });
+      if (how === 'missing') await fs.rm(themes('withdrawals.json'));
+      else await fs.writeFile(themes('withdrawals.json'), 'damaged');
+      const files = async () => (await fs.readdir(themes(), { recursive: true })).sort();
+      const before = await files();
+      const after = start();
+      await after.onApplicationBootstrap();
+      expect(await after.installed()).toMatchObject({ state: 'unknown', themes: [] });
+      expect(await after.current(7)).toMatchObject({
+        theme: 'lake',
+        look: null,
+        problem: { reason: expect.stringContaining('an operator can repair') },
+      });
+      for (const change of [
+        () => after.install(folder('extra'), 'file'),
+        () => after.remove('lake'),
+        () => after.withdraw('lake', null),
+        () => after.heed({ key: 'k', issue: 1, withdrawn: [] }),
+      ])
+        await expect(change()).rejects.toThrow('changes nothing');
+      expect(await files()).toEqual(before);
+
+      expect((await after.repair()).state).toBe('repaired');
+      expect((await after.installed()).themes.map(({ id, withdrawn }) => [id, withdrawn?.reason])).toEqual([
+        ['hills', expect.stringContaining('Allow this theme again')],
+        ['lake', expect.stringContaining('Allow this theme again')],
+      ]);
+      await after.withdraw('lake', null);
+      expect((await after.current(7)).look?.id).toBe('lake');
+    },
+  );
+
+  it('stays careful with themes that were removed before the record of withdrawals was lost', async () => {
     const store = start();
     await store.install(folder('hills'), 'file');
-    await store.install(folder('lake', '2.0.0'), 'file');
-    await store.choose(7, { theme: 'lake' });
-    await fs.writeFile(themes('installed.json'), '{"version":');
+    await store.withdraw('hills', 'It hides a button.');
+    await store.remove('hills');
+    await store.install(folder('lake'), 'file');
+    await fs.writeFile(themes('withdrawals.json'), 'damaged');
     const after = start();
-    expect((await after.current(7)).look).toBeNull();
-    await after.onApplicationBootstrap();
-    expect((await list(after)).sort()).toEqual(['hills 1.0.0', 'lake 2.0.0']);
-    expect((await after.current(7)).look?.version).toBe('2.0.0');
+    await after.repair();
+    expect(await after.install(folder('hills'), 'file')).toMatchObject({ withdrawn: expect.stringContaining('Allow this theme again') });
+    await after.withdraw('hills', null);
+    await after.install(folder('hills', '2.0.0'), 'file');
+    expect((await after.choose(7, { theme: 'hills' })).look?.version).toBe('2.0.0');
+  });
+
+  it('does not use a package that is not what the list says', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'catalogue');
+    await store.choose(7, { theme: 'hills' });
+    await store.heed({ key: 'k', issue: 1, withdrawn: [{ id: 'hills', versions: ['1.0.0'], reason: 'Harmful.' }] });
+    const list = await fs.readFile(themes('installed.json'), 'utf8');
+    await fs.writeFile(themes('installed.json'), list.replace('"version":"1.0.0"', '"version":"1.0.1"'));
+    expect(await start().current(7)).toMatchObject({ look: null, problem: { reason: /damaged/ } });
+  });
+
+  it('puts a package that cannot be read aside instead of deleting it', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    const [name = ''] = await fs.readdir(themes('packs'));
+    await fs.appendFile(themes('packs', name), 'x');
+    await fs.rm(themes('installed.json'));
+    const after = start();
+    await after.install(folder('lake'), 'file');
+    await after.install(folder('sea'), 'file');
+    expect(await fs.readdir(themes('packs'))).toContain(`${name}.aside`);
+  });
+
+  it('keeps a withdrawal through removing, installing again and updating', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.withdraw('hills', 'It hides a button.');
+    await store.remove('hills');
+    expect(await store.install(folder('hills', '2.0.0'), 'file')).toMatchObject({ withdrawn: 'It hides a button.' });
+    await expect(store.choose(7, { theme: 'hills' })).rejects.toThrow('It was withdrawn: It hides a button.');
+    await store.withdraw('hills', null);
+    expect((await store.choose(7, { theme: 'hills' })).look?.version).toBe('2.0.0');
+  });
+
+  it('keeps the working version when the new package cannot be read back', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.choose(7, { theme: 'hills' });
+    vi.spyOn(store, 'readPackageFile').mockRejectedValueOnce(new Error('The disk lies.'));
+    await expect(store.install(folder('hills', '2.0.0'), 'file')).rejects.toThrow('could not be stored correctly. Nothing was changed.');
+    expect((await start().current(7)).look?.version).toBe('1.0.0');
   });
 });

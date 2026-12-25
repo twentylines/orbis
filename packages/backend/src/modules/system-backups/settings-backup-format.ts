@@ -10,7 +10,8 @@ import { backupMetadataBytes } from './backup-crypto';
 import { archiveBackup } from './backup-files';
 import { fullBackupLimits } from './backup-limits';
 
-type Kind = 'settings' | 'dashboard' | 'wallpapers' | 'themes' | 'time-machine';
+/** Own sounds belong to the themes. They are a part of their own only because of their size. */
+type Kind = 'settings' | 'dashboard' | 'wallpapers' | 'themes' | 'sounds' | 'time-machine';
 type Part = { name: string; kind: Kind; id: string | null; bytes: number; sha256: string };
 type Manifest = {
   format: 'orbis-settings-backup';
@@ -94,7 +95,7 @@ const validateManifest = (v: unknown, index: Index): Manifest => {
       p.name !== ref.name ||
       p.bytes !== ref.bytes ||
       p.sha256 !== ref.sha256 ||
-      !['settings', 'dashboard', 'wallpapers', 'themes', 'time-machine'].includes(p.kind as string)
+      !['settings', 'dashboard', 'wallpapers', 'themes', 'sounds', 'time-machine'].includes(p.kind as string)
     )
       throw invalid();
     if (p.kind === 'time-machine' ? !uuid(p.id) : p.id !== null || !bytes(p.bytes, GIB)) throw invalid();

@@ -126,3 +126,16 @@ it('shows a backup that was cut short and frees its place', async () => {
   await service.remove(id, 7, req, credentials);
   expect((await service.list()).jobs).toEqual([]);
 });
+
+it.each(['ready', 'failed'])('keeps what was left out with a %s backup', async (status) => {
+  const write = source.write.getMockImplementation();
+  source.write.mockImplementation(async (options) => {
+    options.leftOut(['Themes are not in this backup.']);
+    if (status === 'failed') throw new Error('Nothing else was chosen.');
+    return write?.(options);
+  });
+  const id = await readyBackup();
+  const saved = await fs.readFile(path.join(directory(id), 'job.json'), 'utf8');
+  expect(JSON.parse(saved)).toMatchObject({ status, notes: ['Themes are not in this backup.'] });
+  expect((await service.list()).jobs[0]?.notes).toEqual(['Themes are not in this backup.']);
+});

@@ -1,4 +1,5 @@
 import { SHA256 } from '@/common/values';
+import { parseVersion } from '@runtipi/common/schemas/theme/version';
 import { type } from 'arktype';
 
 /** Everything fits into a settings export, and restoring one stays within a single undoable change. */
@@ -9,6 +10,7 @@ const digest = type(SHA256);
 export const themeIdSchema = type(/^[a-z0-9]+(?:-[a-z0-9]+)*$/).and('string <= 60');
 const time = type('0 < number.integer <= 9007199254740991');
 export const withdrawnSchema = type({ reason: '0 < string <= 500', by: "'operator' | 'catalogue'" }).onUndeclaredKey('reject');
+export type Withdrawn = typeof withdrawnSchema.infer;
 
 export const installedThemeSchema = type({
   id: themeIdSchema,
@@ -19,18 +21,36 @@ export const installedThemeSchema = type({
   bytes: '0 < number.integer <= 33554432',
   addedAt: time,
   source: "'file' | 'catalogue'",
-  'withdrawn?': withdrawnSchema,
 }).onUndeclaredKey('reject');
 export type InstalledTheme = typeof installedThemeSchema.infer;
 
 export const installedSchema = type({
   version: '1',
   themes: installedThemeSchema.array().atMostLength(maximumThemes),
-  'catalogue?': type({ key: 'string <= 200', issue: 'number.integer >= 0' }).onUndeclaredKey('reject'),
 })
   .onUndeclaredKey('reject')
   .narrow(({ themes }) => new Set(themes.map(({ id }) => id)).size === themes.length);
-export type Installed = typeof installedSchema.infer;
+
+export const versionSchema = type('string').narrow((value) => parseVersion(value) !== null);
+/** Without versions the whole theme is withdrawn. */
+export const storeWithdrawalSchema = type({ id: themeIdSchema, 'versions?': versionSchema.array(), reason: '0 < string <= 500' });
+
+export const maximumRecord = 16 * 1024 * 1024;
+/**
+ * What was ever withdrawn, whether the theme is installed or not. Entries are never taken out: whoever allows a theme again
+ * says so with an empty reason, and a store only replaces its own part with a newer signed one.
+ */
+export const themeRecordSchema = type({
+  version: '1',
+  own: type({ id: themeIdSchema, 'version?': '0 < string <= 60', reason: type('0 < string <= 500').or('null') }).array(),
+  stores: type({ key: 'string <= 200', issue: 'number.integer >= 0', withdrawn: storeWithdrawalSchema.array() }).array(),
+  /** Set once a record was lost. What it withdrew is not known any more, so every theme stays off until somebody allows it. */
+  'lost?': 'true',
+  /** Packages that came from a store, so its withdrawals count for them. */
+  fromStore: digest.array(),
+}).onUndeclaredKey('reject');
+export type ThemeRecord = typeof themeRecordSchema.infer;
+export const emptyRecord: ThemeRecord = { version: 1, own: [], stores: [], fromStore: [] };
 
 export const choiceSchema = type({
   theme: themeIdSchema.or('null'),

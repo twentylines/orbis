@@ -13,8 +13,12 @@ import { AuthGuard } from '../auth/auth.guard';
 import { backupMaintenanceActive, setResetRecoveryRequired, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
+import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
+import { sha256Hex } from '@/common/values';
+import { ogg, wav } from '../themes/__tests__/sound.fixture';
 import { folder } from '../themes/__tests__/theme-package.fixture';
+import { writePackage } from '../themes/theme-files';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { exportSettingsBundle } from './settings-backup-format';
 import { writeSettingsJsonPart } from './settings-backup-json-parts';
@@ -22,9 +26,13 @@ import { SettingsBackupSourceService } from './settings-backup-source.service';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { SettingsBackupApplyService } from './settings-backup-apply.service';
 import { SettingsBackupTransaction } from './settings-backup-transaction';
+import { finishSettingsRestore } from './settings-restore-startup';
 import { SettingsBackupImportsController } from './settings-backup-imports.controller';
 import { SettingsBackupApplyController } from './settings-backup-apply.controller';
 import { stabilizeDarwinFixtureCreation, stabilizeExistingDarwinFixtures } from './darwin-files.fixture';
+
+// Each of these encrypts, writes and syncs a whole restore.
+vi.setConfig({ testTimeout: 30_000 });
 
 let root: string;
 let restore: () => void;
@@ -35,6 +43,7 @@ let source: SettingsBackupSourceService;
 let imports: SettingsBackupImportsService;
 let apply: SettingsBackupApplyService;
 let themes: ThemeStoreService;
+let sounds: ThemeSoundsService;
 let app: INestApplication | undefined;
 const request = {} as never;
 const credentials = { password: 'fixture account proof' };
@@ -43,7 +52,7 @@ const actor = { userId: 7, sessionBinding: 'a'.repeat(64), securityBinding: 'b'.
 const auth = { operatorActionContext: async () => actor, verifySensitiveAction: async () => undefined };
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=', 'base64');
 const signal = new AbortController().signal;
-const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes);
+const build = () => new SettingsBackupApplyService(config, auth as never, imports, desktop, themes, sounds);
 const runtime = () => ({
   advancedSettings: false,
   allowAutoThemes: true,
@@ -82,7 +91,8 @@ beforeEach(async () => {
   desktop = new DesktopPreferencesService(config);
   wallpapers = new DesktopWallpaperService(config, desktop);
   themes = new ThemeStoreService(config, { warn: vi.fn(), error: vi.fn() } as never);
-  source = new SettingsBackupSourceService(config, desktop, wallpapers, themes);
+  sounds = new ThemeSoundsService(config, { error: vi.fn() } as never);
+  source = new SettingsBackupSourceService(config, desktop, wallpapers, themes, sounds);
   imports = new SettingsBackupImportsService(config, auth as never, source);
   apply = build();
   setResetRecoveryRequired(false);
@@ -361,6 +371,148 @@ it('restores installed themes with the choices of this account and the sign-in s
   expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
   expect((await themes.current(9)).theme).toBe('sea');
   expect((await themes.current('sign-in')).look?.id).toBe('hills');
+});
+
+async function restoreThemes() {
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  const job = await terminal(accepted.job.id);
+  expect(job?.status).toBe('succeeded');
+  return job;
+}
+
+it('keeps the look that Sentinel reset while a restore without a theme was cut short', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  await themes.choose(7, { theme: 'hills' });
+  await themes.choose('sign-in', { theme: 'hills' });
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockImplementation(async () => {
+    for (const name of ['accounts/7.json', 'sign-in.json']) await fs.rm(path.join(root, 'state/themes', name), { force: true });
+    throw new Error('The power is gone.');
+  });
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect((await terminal(accepted.job.id))?.status).toBe('rolled-back');
+  for (const who of [7, 'sign-in'] as const) expect(await themes.current(who)).toEqual({ theme: null, mode: null, scheme: null, look: null });
+});
+
+it('restores a list that got damaged meanwhile without losing the themes of this server', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  await themes.install(folder('own'), 'file');
+  await fs.writeFile(path.join(root, 'state/themes/installed.json'), 'damaged');
+  expect((await restoreThemes())?.notes).toBeUndefined();
+  expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['hills', 'own']);
+});
+
+it('never replaces a theme that was worked on here, and says so', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  const own = folder('hills', '1.0.0', { 'theme.css': '[part="wallpaper"] { opacity: 0.5 }' });
+  await themes.install(own, 'file');
+  expect((await restoreThemes())?.notes).toEqual([
+    'Theme hills 1.0.0 was left out. Version 1.0.0, which was installed here from a file, stays. Remove it and restore again to get the one from the backup.',
+  ]);
+  await themes.install(folder('lake'), 'file');
+  const digest = sha256Hex(writePackage(own).bytes);
+  expect((await themes.installed()).themes[0]?.digest).toBe(digest);
+  expect((await themes.current(7)).look?.url).toContain(digest);
+});
+
+it('changes and clears no themes while a restore still has to be taken back', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  const state = path.join(root, 'state/themes');
+  const identity = { importId: '00000000-0000-4000-8000-000000000001', reviewId: '00000000-0000-4000-8000-000000000002' };
+  const transaction = await SettingsBackupTransaction.reserve({ dataDir: root, ownerId: 7, ...identity, archiveSha256: 'a'.repeat(64) });
+  await transaction.prepare([{ relative: 'themes/installed.json', data: Buffer.from('{"version":1,"themes":[]}') }], signal);
+  await transaction.applyFiles(signal);
+  const packs = await fs.readdir(path.join(state, 'packs'));
+  const started = new ThemeStoreService(config, { warn: vi.fn(), error: vi.fn() } as never);
+  await started.onApplicationBootstrap();
+  await expect(started.heed({ key: 'k', issue: 1, withdrawn: [] })).rejects.toThrow('still has to be taken back');
+  await expect(started.install(folder('lake'), 'file')).rejects.toThrow('choose Roll back');
+  expect(await fs.readdir(path.join(state, 'packs'))).toEqual(packs);
+  await finishSettingsRestore(root);
+  await started.heed({ key: 'k', issue: 1, withdrawn: [] });
+  expect((await started.current(7)).look?.id).toBe('hills');
+});
+
+it('restores the own sounds of this account and nobody else, beside those that were chosen since', async () => {
+  const large = Buffer.concat([wav(1), Buffer.alloc(5 * 1024 ** 2 - wav(1).length)]);
+  await sounds.put(7, 'window.open', 'Open.wav', large);
+  await sounds.put(7, 'window.close', 'Close.ogg', ogg(1));
+  await sounds.put(9, 'window.open', 'Private.wav', wav(2));
+  await backup();
+  await fs.rm(path.join(root, 'state/themes/sounds'), { recursive: true });
+  await sounds.put(7, 'window.close', 'Later.wav', wav(3));
+  await sounds.put(7, 'control', 'Click.wav', wav(0.1));
+  expect((await restoreThemes())?.notes).toBeUndefined();
+  const mine = await sounds.list(7);
+  expect(Object.fromEntries(Object.entries(mine).map(([event, { name }]) => [event, name]))).toEqual({
+    control: 'Click.wav',
+    'window.close': 'Close.ogg',
+    'window.open': 'Open.wav',
+  });
+  expect((await sounds.read(7, mine['window.open']?.digest ?? '')).bytes.equals(large)).toBe(true);
+  expect(await sounds.list(9)).toEqual({});
+});
+
+it('restores no themes while it is unknown what was withdrawn, and says so', async () => {
+  await themes.install(folder('hills'), 'file');
+  await backup();
+  const record = path.join(root, 'state/themes/withdrawals.json');
+  await fs.writeFile(record, 'damaged');
+  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Themes were not restored\. Orbis cannot read/)]);
+  expect(await fs.readFile(record, 'utf8')).toBe('damaged');
+});
+
+it('asks what the store withdrew, also for a theme that was removed since', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.remove('hills');
+  await themes.heed({ key: 'k', issue: 2, withdrawn: [{ id: 'hills', reason: 'Harmful.' }] });
+  await restoreThemes();
+  expect(await themes.current(7)).toMatchObject({ look: null, problem: { reason: 'It was withdrawn: Harmful.' } });
+});
+
+it('keeps a theme withdrawn that was withdrawn after the backup', async () => {
+  await themes.install(folder('hills'), 'catalogue');
+  await themes.choose(7, { theme: 'hills' });
+  await backup();
+  await themes.withdraw('hills', 'It hides a button.');
+  await restoreThemes();
+  expect(await themes.current(7)).toMatchObject({ look: null, problem: { reason: 'It was withdrawn: It hides a button.' } });
+});
+
+it('leaves out a theme that this Orbis would not install, and restores the rest', async () => {
+  await themes.install(folder('hills'), 'file');
+  await themes.install(folder('lake'), 'file');
+  await themes.choose(7, { theme: 'lake' });
+  await themes.choose('sign-in', { theme: 'hills' });
+  const [hills] = (await themes.installed()).themes;
+  const refused = writePackage(folder('hills', '1.0.0', { 'theme.css': '@import "https://example.com/a.css";' })).bytes;
+  const digest = sha256Hex(refused);
+  const list = path.join(root, 'state/themes/installed.json');
+  await fs.writeFile(path.join(root, `state/themes/packs/${digest}.orbis`), refused, { mode: 0o600 });
+  await fs.writeFile(
+    list,
+    (await fs.readFile(list, 'utf8')).replace(String(hills?.digest), digest).replace(`"bytes":${hills?.bytes}`, `"bytes":${refused.length}`),
+  );
+  expect(await themes.current('sign-in')).toMatchObject({ look: null, problem: { reason: expect.stringContaining('does not pass the check') } });
+  await backup();
+  await themes.remove('hills');
+  await themes.remove('lake');
+  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./)]);
+  expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['lake']);
+  expect((await themes.current(7)).look?.id).toBe('lake');
+  expect(await themes.current('sign-in')).toMatchObject({ theme: null, look: null });
 });
 
 it('takes the themes back together with everything else when a restore cannot finish', async () => {

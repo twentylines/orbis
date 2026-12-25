@@ -5,6 +5,8 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import type { Request, Response } from 'express';
+import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/backup-maintenance';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -53,8 +55,8 @@ afterEach(async () => {
 });
 
 it('is not there unless one is configured', async () => {
-  vi.stubEnv('ORBIS_THEME_CATALOGUE', '');
   const { store } = start('');
+  vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
   const service = new ThemeCatalogueService(store, logger);
   expect(await service.list()).toEqual({ available: false, problem: null, themes: [] });
   await expect(service.install('hills')).rejects.toThrow('There is no theme store.');
@@ -183,5 +185,119 @@ it('works the same over the network, and never leads from there to the disk', as
   } finally {
     server.close();
   }
-  expect(() => start('http://example.com/catalogue.json')).toThrow('https://');
+});
+
+it.each([
+  ['not an address', undefined, 'https:// or file://'],
+  ['http://example.com/catalogue.json', undefined, 'https:// or file://'],
+  [undefined, 'bm90IGEga2V5', 'ORBIS_THEME_CATALOGUE_KEY is not a public key.'],
+  [undefined, '', 'only used together'],
+])('stays off and says why when its settings are wrong: %s %s', async (address, publicKey, reason) => {
+  const { store } = start(address);
+  if (publicKey !== undefined) vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', publicKey);
+  const service = new ThemeCatalogueService(store, logger);
+  service.onApplicationBootstrap();
+  expect(await service.list()).toEqual({ available: false, problem: expect.stringContaining(reason), themes: [] });
+  await expect(service.install('hills')).rejects.toThrow('The theme store is off.');
+});
+
+it.each(['catalogue.json', '.orbis'])('never keeps a reset waiting for a slow download of %s, and stores nothing meanwhile', async (slow) => {
+  let answer: () => void = () => undefined;
+  let asked: () => void = () => undefined;
+  const stalled = new Promise<void>((resolve) => {
+    asked = resolve;
+  });
+  const server = http.createServer((request, response) => {
+    void fs.readFile(path.join(shop, path.basename(request.url ?? ''))).then((bytes) => {
+      if (!request.url?.endsWith(slow)) return void response.end(bytes);
+      answer = () => void response.end(bytes);
+      asked();
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { service, store } = start(`http://127.0.0.1:${(server.address() as AddressInfo).port}/catalogue.json`);
+  try {
+    const installing = service.install('hills').then(
+      () => 'installed',
+      (error: Error) => error.message,
+    );
+    await stalled;
+    const release = await acquireBackupMaintenance(AbortSignal.timeout(1000));
+    try {
+      answer();
+      expect(await installing).toBe('Orbis is finishing something. Nothing was changed. Try again shortly.');
+      expect((await store.installed()).themes).toEqual([]);
+    } finally {
+      release();
+    }
+    const again = service.install('hills');
+    await vi.waitFor(async () => {
+      answer();
+      expect((await store.installed()).themes).toHaveLength(1);
+    });
+    await again;
+  } finally {
+    server.closeAllConnections();
+    server.close();
+  }
+});
+
+it('passes the maintenance gate only on the two addresses that ask the store', async () => {
+  const held: string[] = [];
+  for (const [method, address] of [
+    ['GET', 'catalogue'],
+    ['POST', 'catalogue/hills'],
+    ['DELETE', 'catalogue'],
+    ['PUT', 'catalogue/withdrawn'],
+    ['POST', 'catalogue'],
+    ['GET', 'catalogue/hills'],
+  ] as const) {
+    let finish = () => undefined as unknown;
+    const response = {
+      setHeader: vi.fn(),
+      once: (event: string, run: () => unknown) => {
+        if (event === 'finish') finish = run;
+      },
+    } as unknown as Response;
+    backupMaintenanceMiddleware({ method, originalUrl: `/api/themes/${address}` } as Request, response, vi.fn());
+    const waiting = new AbortController();
+    const lease = acquireBackupMaintenance(waiting.signal);
+    waiting.abort();
+    await lease.then(
+      (release) => release(),
+      () => held.push(`${method} ${address}`),
+    );
+    finish();
+  }
+  expect(held).toEqual(['DELETE catalogue', 'PUT catalogue/withdrawn', 'POST catalogue', 'GET catalogue/hills']);
+});
+
+it('installs nothing after a reset or with another sign-in than the download began with', async () => {
+  const { service, store } = start();
+  await service.list();
+  const readFile = fs.readFile;
+  const spy = vi.spyOn(fs, 'readFile').mockImplementation((async (...values: Parameters<typeof fs.readFile>) => {
+    if (String(values[0]).endsWith('.orbis')) (await acquireBackupMaintenance())();
+    return readFile(...values);
+  }) as never);
+  await expect(service.install('hills')).rejects.toThrow('Orbis was reset or restored meanwhile, so Theme hills was not installed.');
+  spy.mockRestore();
+  await expect(service.install('hills', () => Promise.reject(new Error('Your sign-in changed.')))).rejects.toThrow('Your sign-in changed.');
+  expect((await store.installed()).themes).toEqual([]);
+});
+
+it('knows what the store withdrew for themes that arrive later', async () => {
+  await publish((value) => {
+    value.withdrawn = [{ id: 'hills', versions: ['1.0.0'], reason: 'Harmful.' }];
+  });
+  const { service, store } = start();
+  await service.list();
+  await expect(store.install(folder('hills'), 'catalogue')).rejects.toThrow('It was withdrawn: Harmful.');
+  await store.install(folder('hills', '1.0.1'), 'catalogue');
+  expect((await store.installed()).themes[0]?.withdrawn).toBeUndefined();
+  await publish((value) => {
+    value.withdrawn = [{ id: 'hills', reason: 'Harmful.' }];
+  });
+  await start().service.list();
+  await expect(store.withdraw('hills', null)).rejects.toThrow('only the store can allow it again');
 });
