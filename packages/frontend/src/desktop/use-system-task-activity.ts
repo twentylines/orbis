@@ -90,7 +90,7 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
   }
   if (data.data?.missing)
     notices.push({
-      message: `The disk with the data of your apps is not there. It belongs at ${data.data.missing.path}. Connect it again, and your apps start by themselves.`,
+      message: data.data.missing.reason ?? `The app data at ${data.data.missing.path} is unavailable. Check that the disk is connected and mounted.`,
     });
   const updateStatusUnavailable = host.unavailable || host.core?.available === false;
   if (updateStatusUnavailable) {

@@ -40,12 +40,19 @@ pub fn last_words(said: &[u8]) -> String {
     last[last.len().saturating_sub(400)..].iter().collect()
 }
 
-struct Running(Child);
+struct Running(Child, bool);
 
 impl Drop for Running {
     fn drop(&mut self) {
         let _ = self.0.kill();
-        let _ = self.0.wait();
+        if self.1 && matches!(self.0.try_wait(), Ok(None)) {
+            let pid = self.0.id() as libc::pid_t;
+            let _ = std::thread::Builder::new().spawn(move || unsafe {
+                libc::waitpid(pid, std::ptr::null_mut(), 0);
+            });
+        } else {
+            let _ = self.0.wait();
+        }
     }
 }
 
@@ -64,6 +71,20 @@ fn take(pipe: &mut impl Read, into: &mut Vec<u8>) -> io::Result<bool> {
 
 /// Runs a system tool with a limit on time and output. The caller judges the exit status.
 pub fn output(program: &str, arguments: &[&str], most: usize, limit: Duration) -> io::Result<Output> {
+    collect(program, arguments, most, limit, false)
+}
+
+pub fn probe(arguments: &[&str], limit: Duration) -> io::Result<Vec<u8>> {
+    collect("/proc/self/exe", arguments, 1 << 20, limit, true)?.good("Orbis")
+}
+
+fn collect(
+    program: &str,
+    arguments: &[&str],
+    most: usize,
+    limit: Duration,
+    background_reap: bool,
+) -> io::Result<Output> {
     let deadline = Instant::now() + limit;
     let mut command = Command::new(program);
     // Nothing may go on copying after the program that wanted it was ended.
@@ -84,6 +105,7 @@ pub fn output(program: &str, arguments: &[&str], most: usize, limit: Duration) -
             .stderr(Stdio::piped())
             .spawn()
             .map_err(|error| io::Error::new(error.kind(), format!("{program} could not be started: {error}")))?,
+        background_reap,
     );
     let mut answers = child.0.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let mut complaints = child.0.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;

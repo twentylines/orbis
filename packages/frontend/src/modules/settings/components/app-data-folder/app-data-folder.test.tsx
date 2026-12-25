@@ -154,6 +154,13 @@ test.each([
   expect(sent).toEqual(['/go-on {"copy":false}']);
 });
 
+test('a disk that needs attention shows the reason from Host', async () => {
+  const reason = 'The app data disk is locked. Unlock it on the server.';
+  show({ '': { ...still, missing: { ...missing, reason } } });
+  await screen.findByText(reason);
+  expect(screen.queryByText('MISSING /mnt/disk/app-data')).toBeNull();
+});
+
 test('a copy on another disk is used only when that is confirmed', async () => {
   const sent = show({ '': { ...still, missing: { ...missing, replaced: true } }, '/go-on': still });
   await screen.findByText('MISSING /mnt/disk/app-data MISSING_REPLACED /mnt/disk/app-data');
