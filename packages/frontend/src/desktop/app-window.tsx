@@ -773,7 +773,7 @@ const AppFrame = memo(function AppFrame({
         title: 'The app is taking longer to open',
         description: 'You can keep waiting, reload the app, or open it in a browser tab.',
       }
-    : appEmbeddingWarning(boundary ?? check.data)) ?? {
+    : appEmbeddingWarning(boundary ?? check.data, request.urn)) ?? {
     blocked: false,
     title: 'Connection options',
     description:
@@ -835,7 +835,7 @@ const AppFrame = memo(function AppFrame({
         <div className="app-window-compatibility-actions">
           {boundary || check.data?.reason === 'external-address' ? null : (
             <>
-              {needsInitialRecovery && mixed ? null : needsInitialRecovery ? (
+              {needsInitialRecovery && (mixed || ('blocked' in notice && notice.blocked)) ? null : needsInitialRecovery ? (
                 <Button
                   onClick={() => {
                     setAddressWasChanged(true);

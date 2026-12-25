@@ -90,6 +90,7 @@ describe('embedding policy observations', () => {
 
   it('honors enforced frame-ancestors over XFO and intersects multiple policies', () => {
     expect(policy(['frame-ancestors *'], ['DENY']).status).toBe('not-blocked-by-headers');
+    expect(policy(["frame-ancestors 'self' chrome-extension://abc moz-extension://*"]).status).toBe('blocked');
     expect(policy(["frame-ancestors 'none'"]).status).toBe('blocked');
     expect(policy(["frame-ancestors 'self'"]).status).toBe('blocked');
     expect(policy(['frame-ancestors http://10.0.0.2', "frame-ancestors 'self'"]).status).toBe('blocked');
@@ -381,6 +382,22 @@ describe('installed app authorization and bounded caching', () => {
     expect(network.http).toHaveBeenCalledTimes(2);
     expect((await service.check(urn, new URL('http://169.254.169.254/'), parent, true)).reason).toBe('unverified-destination');
     expect(network.http).toHaveBeenCalledTimes(2);
+  });
+
+  it('allows a local self-signed app to request a verified Host route while retaining TLS verification in Core', async () => {
+    files.getInstalledAppInfo.mockResolvedValue(createMockAppInfo({ port: 8090, https: true }));
+    network.https.mockImplementation(() => {
+      throw Object.assign(new Error('untrusted certificate'), { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' });
+    });
+    const result = await service.check(urn, new URL('https://10.0.0.2:8090/'), new URL('https://10.0.0.2'));
+    expect(result).toMatchObject({ status: 'blocked', reason: 'local-certificate' });
+    expect(network.https.mock.calls[0]?.[0].rejectUnauthorized).not.toBe(false);
+  });
+
+  it('requires a secure browser context for the Vaultwarden web vault', async () => {
+    const result = await service.check(createAppUrn('vaultwarden', 'store'), target, parent);
+    expect(result).toMatchObject({ status: 'blocked', reason: 'secure-context' });
+    expect(network.http).not.toHaveBeenCalled();
   });
 
   it('evicts old results after 128 entries and sanitizes transport failures', async () => {

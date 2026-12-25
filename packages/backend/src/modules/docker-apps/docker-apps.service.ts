@@ -13,7 +13,7 @@ import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
 import { portInUse } from '../docker/docker.service';
 import { TasksService } from '../tasks/tasks.service';
-import { embeddingHeaders, embeddingPolicy, embeddingUrl } from '../apps/app-embedding.service';
+import { embeddingHeaders, embeddingPolicy, embeddingUrl, localCertificateFailure } from '../apps/app-embedding.service';
 import {
   dockerWebUrls,
   dockerAppGroup,
@@ -101,7 +101,9 @@ export class DockerAppsService {
     if (parent.protocol === 'https:' && target.protocol !== 'https:') return { targetUrl, status: 'blocked', reason: 'mixed-content' };
     try {
       return { targetUrl, ...embeddingPolicy(await embeddingHeaders(target), parent, target) };
-    } catch {
+    } catch (error) {
+      if (localCertificateFailure(error, target, parent, this.configuration.get('internalIp')))
+        return { targetUrl, status: 'blocked', reason: 'local-certificate' };
       return { targetUrl, status: 'unknown', reason: 'unreachable' };
     }
   }
