@@ -69,6 +69,8 @@ export type Agent = TicketAgent & {
   person?: {
     paired?: (name: string, input: Record<string, unknown>, server?: string) => Promise<string>;
     countRead?: () => void;
+    /** Told when something starts to be read. What it returns ends that. */
+    begins?: (name: string, input: Record<string, unknown>) => (() => void) | undefined;
     interact?: (name: string, input: Record<string, unknown>) => Promise<string>;
     suggest: (name: string, input: Record<string, unknown>, plan: Plan, subject?: { name: string; app?: string }) => Promise<string>;
     /** Told about everything it reads, and about plans that a later suggestion may refer to. */

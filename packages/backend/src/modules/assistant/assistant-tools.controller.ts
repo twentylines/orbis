@@ -64,6 +64,8 @@ export class AssistantToolsController {
         body.params.arguments = request.arguments;
       }
       const { name, arguments: args } = body.params;
+      const over = typeof name === 'string' ? agent.person.begins?.(name, isRecord(args) ? args : {}) : undefined;
+      if (over) response.once('close', over);
       if (
         typeof name === 'string' &&
         (name === 'list_servers' ||

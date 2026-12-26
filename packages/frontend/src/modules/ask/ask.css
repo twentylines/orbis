@@ -52,6 +52,7 @@ button.ask-row[data-side] {
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
+.ask-now .orbis-logo,
 .ask-icon[data-fill] .orbis-logo {
   --orbis-logo-colour: currentColor;
   --orbis-logo-light: currentColor;
@@ -233,10 +234,10 @@ button.ask-row[data-side] {
   transition: opacity 300ms ease;
 }
 .ask-mark > svg:last-child g {
-  stroke: #f6fff8;
+  stroke: currentColor;
 }
 .ask-mark > svg:last-child circle {
-  fill: #f6fff8;
+  fill: currentColor;
   transform-origin: 32px 32px;
 }
 .ask-mark > svg:last-child path {
@@ -426,8 +427,10 @@ output.ask-compaction::after,
 .ask-view {
   display: grid;
   gap: 8px;
-  max-width: 560px;
   animation: ask-card 520ms var(--ask-bounce) backwards;
+}
+form.ask-view {
+  max-width: 560px;
 }
 .ask-view > .widget-card {
   --orbis-tile: 230px;
@@ -586,7 +589,7 @@ output.ask-compaction::after,
   flex-wrap: wrap;
   gap: 6px;
 }
-.ask-looks button {
+.ask-looks > div > button {
   display: flex;
   align-items: center;
   gap: 8px;
@@ -603,35 +606,131 @@ output.ask-compaction::after,
   font-weight: 600;
   animation: ask-tile 480ms var(--ask-bounce) backwards;
 }
-.ask-looks button:enabled:hover,
-.ask-looks button[aria-expanded="true"] {
+.ask-looks > div > button:enabled:hover,
+.ask-looks > div > button[aria-expanded="true"] {
   background: var(--ask-mark-fill);
 }
-.ask-looks button > svg {
+:is(.ask-looks > div > button, .ask-step) > svg {
   flex: none;
   color: var(--desktop-muted);
 }
 .ask-looks section {
-  max-height: 240px;
-  overflow: auto;
+  max-height: min(420px, 60vh);
+  overflow: hidden auto;
   overscroll-behavior: contain;
-  padding: 10px 12px;
-  border-radius: 12px;
+  scrollbar-width: thin;
+  border-radius: 14px;
   background: var(--ask-fill);
+  animation: ask-card 420ms var(--ask-bounce) backwards;
 }
-.ask-looks pre {
+.ask-looks ul {
   margin: 0;
-  padding: 0;
+  padding: 4px;
+  list-style: none;
+}
+.ask-view [part~="gauge"] + ul {
+  margin-block-start: 12px;
+}
+.ask-looks .ask-step {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  min-height: 36px;
+  padding: 8px 18px;
+  border: 0;
+  border-radius: 10px;
   background: none;
   color: var(--desktop-ink);
+  font: inherit;
+  font-size: 0.875rem;
+  line-height: 20px;
+  text-align: start;
+}
+.ask-looks button.ask-step:is(:hover, [aria-expanded="true"]) {
+  background: var(--ask-fill);
+}
+.ask-step > svg {
+  align-self: flex-start;
+  margin-block: 1px;
+}
+.ask-step > svg:last-child:not(:first-child) {
+  margin-block: 3px;
+  transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ask-looks > div > button > svg:last-child:not(:first-child) {
+  margin-inline-start: -2px;
+  transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+:is(.ask-looks > div > button, .ask-step)[aria-expanded="true"] > svg:last-child:not(:first-child) {
+  rotate: 180deg;
+}
+.ask-step > div:first-child {
+  margin-block: 1px;
+}
+.ask-looks .ask-step > .ask-step-text {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  line-height: 20px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.ask-step-text > b {
+  font-weight: 600;
+}
+.ask-step-text > code {
+  overflow: hidden;
+  padding: 0;
+  background: none;
+  color: var(--desktop-muted);
   font-size: 0.8125rem;
+  font-weight: 400;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ask-looks .ask-step > small {
+  flex: none;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ask-step-more {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  gap: 6px 10px;
+  padding: 2px 18px 8px;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+}
+.ask-step-more > * {
+  grid-column: 2;
+}
+.ask-step-more > pre {
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 0;
+  border-radius: 10px;
+  background: var(--ask-fill);
+  color: var(--desktop-ink);
+  font-size: 0.8125rem;
+  line-height: 1.45;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.ask-step-more > pre[data-result] {
+  color: var(--desktop-muted);
 }
 .ask-text.markdown {
   display: grid;
   gap: 12px;
-  max-width: 62ch;
   font-size: 1rem;
   line-height: 1.5;
   overflow-wrap: anywhere;
@@ -643,10 +742,79 @@ output.ask-compaction::after,
 .ask-text > :is(h1, h2, h3, h4, h5, h6) {
   font-size: 1em;
 }
+.ask-text > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 84ch;
+}
 .ask-text :is(ul, ol) {
   display: grid;
-  gap: 4px;
+  gap: 6px;
   padding-inline-start: 20px;
+}
+.ask-text li::marker {
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ask-text strong {
+  font-weight: 650;
+}
+.ask-text :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  color: inherit;
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+.ask-text .orbis-markdown-code {
+  margin: 0;
+  border-radius: 12px;
+  background: var(--ask-fill);
+}
+.ask-text .orbis-markdown-code > pre {
+  padding: 10px 12px;
+  background: none;
+  color: var(--desktop-ink);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.ask-text .orbis-markdown-table {
+  margin: 0;
+  scrollbar-width: thin;
+}
+.ask-text table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--desktop-ink);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+:root:not([data-orbis-theme]) .ask-text .orbis-markdown-table {
+  border-radius: 14px;
+  background: var(--ask-fill);
+}
+:root:not([data-orbis-theme]) .ask-text :is(th, td) {
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+:root:not([data-orbis-theme]) .ask-text th {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.ask-text :is(th, td) code,
+.ask-text td[style*="right"] {
+  white-space: nowrap;
+}
+:root:not([data-orbis-theme]) .ask-text tbody > tr > td {
+  border-top: 1px solid var(--desktop-line);
 }
 .ask-text .orbis-markdown-word {
   animation: ask-word 520ms cubic-bezier(0.2, 0.8, 0.3, 1);
@@ -785,15 +953,100 @@ output.ask-compaction::after,
 .ask-plan > li[data-state="doing"] {
   font-weight: 650;
 }
-.ask-thinking {
+.ask-now {
+  --ask-now-light: color-mix(in oklab, var(--desktop-accent) 45%, var(--desktop-ink));
+  position: relative;
   display: flex;
   justify-self: start;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
   margin: 0;
-  color: var(--desktop-muted);
+  padding: 4px 12px 4px 8px;
+  border-radius: 10px;
+  background: var(--ask-fill);
+  color: var(--desktop-ink);
   font-size: 0.875rem;
-  animation: ask-tile 480ms var(--ask-bounce) 260ms backwards;
+  font-weight: 600;
+  animation: ask-tile 480ms var(--ask-bounce) backwards;
+}
+.ask-now > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ask-now > svg {
+  position: absolute;
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  overflow: visible;
+  pointer-events: none;
+}
+.ask-now rect {
+  fill: none;
+  stroke: var(--ask-now-light);
+  stroke-width: 2;
+  rx: 9px;
+}
+.ask-now rect[data-layer="groove"] {
+  stroke: color-mix(in srgb, var(--desktop-ink) 20%, transparent);
+}
+.ask-now rect:not([data-layer="groove"]) {
+  stroke-linecap: round;
+  animation: ask-now-round 3.4s linear infinite;
+}
+.ask-now rect[data-layer="glow"] {
+  stroke-width: 7;
+  stroke-opacity: 0.2;
+  stroke-dasharray: 18 32;
+  stroke-dashoffset: var(--ask-now-at);
+}
+.ask-now rect[data-layer="light"] {
+  stroke-dasharray: 18 32;
+  stroke-dashoffset: var(--ask-now-at);
+}
+.ask-now rect[data-layer="head"] {
+  stroke: var(--desktop-ink);
+  stroke-width: 2.5;
+  stroke-dasharray: 7 43;
+  stroke-dashoffset: calc(var(--ask-now-at) - 9);
+}
+@property --ask-now-at {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+@keyframes ask-now-round {
+  from {
+    --ask-now-at: 100;
+  }
+}
+:root[data-orbis-motion="reduced"] .ask-now rect:not([data-layer="groove"]) {
+  animation: none;
+  stroke-dasharray: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-now rect:not([data-layer="groove"]) {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+:root[data-orbis-theme] .ask-now {
+  min-height: 0;
+  padding: 3px 9px 3px 6px;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+}
+:root[data-orbis-theme] .ask-now rect {
+  stroke-width: 1;
+  rx: 0;
+}
+:root[data-orbis-theme] .ask-now rect[data-layer="glow"] {
+  display: none;
 }
 .ask-code {
   max-height: 12em;
@@ -917,20 +1170,20 @@ output.ask-compaction::after,
 .ask-secret > button:hover {
   background: var(--ask-mark-fill);
 }
-.ask-looks button > svg[data-good] {
+:is(.ask-looks > div > button, .ask-step) > svg[data-good] {
   color: var(--desktop-positive);
 }
-.ask-looks button > svg[data-bad] {
+:is(.ask-looks > div > button, .ask-step) > svg[data-bad] {
   color: var(--desktop-warning);
 }
-.ask-looks button > span {
+.ask-looks > div > button > span {
   text-box: normal;
   line-height: 1.4;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.ask-looks button > small {
+.ask-looks > div > button > small {
   color: var(--desktop-muted);
   font-size: inherit;
   font-weight: 500;

@@ -58,7 +58,7 @@ import type {
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
 import { type Plan, planOf } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
-import { subjectOf } from '../agent-access/agent-tools';
+import { agentTools, subjectOf } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
 import {
@@ -83,7 +83,7 @@ import {
   maximumConversation,
   maximumConversations,
 } from './assistant-store';
-import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
+import { describeReview, draftOf, lookOf, titleOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
@@ -1172,6 +1172,7 @@ export class AssistantService implements OnModuleDestroy {
       stop.abort();
       if (finished) message.problem = undefined;
       message.state = finished ? 'done' : message.problem ? 'failed' : 'stopped';
+      delete message.now;
       conversation.context = nextContext(conversation);
       conversation.updatedAt = Date.now();
       await this.save(conversation).catch((error) => {
@@ -1219,8 +1220,26 @@ export class AssistantService implements OnModuleDestroy {
       if (stop.signal.aborted) throw new ToolError('The answer has ended.');
       if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
     };
+    let measured: unknown;
+    const began = new Map<string, number>();
+    const placeOf = (tool: string, input: Record<string, unknown>) => `${tool} ${input.app ?? ''}`;
     const person = {
       countRead,
+      begins: (tool: string, input: Record<string, unknown>) => {
+        const known = agentTools[tool];
+        const reads = known ? known.access === 'view' : tool === 'disk_overview' || (isAppTool(tool) && isRead(tool, input));
+        if (!reads || input.server !== undefined) return;
+        const { title, subject } = lookOf(tool, input, undefined);
+        const now = { tool, title, subject };
+        began.set(placeOf(tool, input), Date.now());
+        message.now = now;
+        changed.next();
+        return () => {
+          if (message.now !== now) return;
+          delete message.now;
+          changed.next();
+        };
+      },
       paired: async (tool: string, input: Record<string, unknown>, server?: string) => {
         countRead();
         const cluster = this.cluster;
@@ -1265,7 +1284,7 @@ export class AssistantService implements OnModuleDestroy {
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
           const read = secrets.mask(response.read, true);
-          message.parts.push({ type: 'tool', tool, title: `On ${peer.name} · ${tool}`, read: previewResult(read, 4000) });
+          message.parts.push({ type: 'tool', tool, title: titleOf(tool), server: { id: peer.id, name: peer.name }, read: previewResult(read, 4000) });
           await this.save(conversation);
           return read;
         }
@@ -1337,7 +1356,7 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
-          const result = showView(message, input, conversation.secrets);
+          const result = showView(message, input, conversation.secrets, measured);
           run.meter?.add(JSON.stringify(input));
           await this.save(conversation);
           return result;
@@ -1402,6 +1421,7 @@ export class AssistantService implements OnModuleDestroy {
           changed.next();
           return;
         }
+        if (tool === 'disk_use') measured = value;
         if (tool === 'open_app' && isRecord(value) && value.requested === true && typeof value.app === 'string') {
           message.parts.push({
             type: 'tool',
@@ -1413,6 +1433,8 @@ export class AssistantService implements OnModuleDestroy {
           return;
         }
         const look = lookOf(tool, input, value);
+        const start = began.get(placeOf(tool, input));
+        if (start !== undefined) look.took = Date.now() - start;
         const seen = isAppTool(tool)
           ? -1
           : message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
@@ -1806,6 +1828,7 @@ ${JSON.stringify({ requested, outcomes })}`;
     const { userId } = conversation;
     const { input, tool, plan } = suggestion;
     let dispatched = false;
+    let start: number | undefined;
     if (this.deciding.has(action.id) || suggestion.stage !== 'approved') return;
     this.deciding.add(action.id);
     const stop = new AbortController();
@@ -1927,6 +1950,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (root) await this.checkRoot(conversation);
       signal.throwIfAborted();
       dispatched = true;
+      start = Date.now();
       conversation.secrets ??= new Secrets();
       if (publication) {
         action.result = await publication.send();
@@ -1963,6 +1987,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           ? hideSecretLines(conversation.secrets?.capture(error.message) ?? error.message)
           : 'Orbis could not verify the result. Check the target before trying again.';
     } finally {
+      if (start !== undefined && !suggestion.task) action.took = Date.now() - start;
       if (this.watching.get(action.id) === stop) this.watching.delete(action.id);
       this.deciding.delete(action.id);
     }
