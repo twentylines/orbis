@@ -1,3 +1,4 @@
+import { resultText } from './result-text';
 import { matchesAction } from './action-search';
 import { interruptible } from '@/common/interruptible';
 import type { Secrets } from '../assistant/assistant-secrets';
@@ -18,10 +19,9 @@ import { checkInput, objectSchema, ToolError } from './agent-input';
 import { type Plan, planOf } from './agent-effects';
 import { HIDDEN, hidesSetting, hidePaths, hideSecretLines, hideSecretsDeep } from './agent-secrets';
 import type { TicketAgent } from './agent-tickets';
-import { type AgentAccess, agentTools, allows, readApp, subjectOf } from './agent-tools';
+import { type AgentAccess, agentTools, allows, installedId, readApp, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-import { resultText } from './result-text';
 const maximumBatch = 20;
 
 const coreTools = new Set([
@@ -195,7 +195,7 @@ export class McpService {
     if (tool.right && !agent.rights.includes(tool.right))
       return answer(`"${agent.name}" may not use ${name} yet. A person has to allow it for this app in Orbis, under Settings, Integrations.`, true);
     try {
-      const values = checkInput(input, tool.input ?? {}, tool.required);
+      let values = checkInput(input, tool.input ?? {}, tool.required);
       if (name === 'run_orbis_action') {
         const action = String(values.action);
         if (action.startsWith('tool.')) {
@@ -215,7 +215,7 @@ export class McpService {
         }
         if (agent.access !== 'full') throw new ToolError('This action needs Full Control.');
       }
-      if (catalogue && name === 'list_orbis_actions' && agent.access !== 'full') return answer(JSON.stringify(this.discover(agent, values.search)));
+      if (catalogue && name === 'list_orbis_actions' && agent.access !== 'full') return answer(resultText(this.discover(agent, values.search)));
       const prepares = typeof tool.prepares === 'function' ? tool.prepares(values) : tool.prepares;
       if (tool.access === 'view' || prepares) agent.person?.countRead?.();
       const messages = ((await this.i18n.getTranslation('en', 'translation')) ?? {}) as Record<string, unknown>;
@@ -235,6 +235,7 @@ export class McpService {
         if (!(await agent.fullControl?.('app-operations'))) throw new ToolError(appPermission);
       };
       const api = new AgentApi(agent.port, agent.userId, ticket, translate, protectedWrite ? checkPermission : undefined, agent.signal, !outside);
+      if (name === 'control_app') values = { ...values, app: await installedId(api, values.app) };
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
       if (agent.person && agent.secrets && isRecord(values.settings) && ['install_app', 'change_app_settings'].includes(name)) {

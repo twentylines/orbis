@@ -94,10 +94,10 @@ const starters = ['/app-store', '/monitor', '/settings'];
 export type AskScope = 'all' | 'apps';
 
 /** The rows for what was typed, best first. Whether an AI is asked is decided by `asks` and never in here. */
-export function useAskRows(text: string, scope: AskScope, open: boolean) {
+export function useAskRows(text: string, scope: AskScope, open: boolean, chat = false) {
   const { user, userSettings } = useAppContext();
   const { preferences, resolvedMode, update } = useDesktopPreferences();
-  const { world, known, settings, sections, pending, failed } = useAskWorld(open);
+  const { world, known, settings, sections, pending, failed } = useAskWorld(open, chat);
   const opened = useOpenedApps();
   const query = text.trim();
   const said = understand(query, scope === 'apps' ? { ...world, places: [], values: [] } : world);
@@ -334,6 +334,7 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
     asks: !sum && (said.asks || !rows.length),
     pending: pending || searching,
     nameOf: (app: string) => known.get(app)?.name,
+    appPath: (app: string) => known.get(app)?.path,
     launchOf: (app: string) => known.get(app)?.request,
   };
 }

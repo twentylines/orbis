@@ -19,14 +19,14 @@ import type { AskApp, AskWorld, Verb } from './understand';
 const settled = ['running', 'stopped'];
 
 /** Everything the bar can name, from what Orbis already has. */
-export function useAskWorld(open: boolean) {
+export function useAskWorld(open: boolean, chat = false) {
   const { user, userSettings } = useAppContext();
   const { t } = useTranslation();
   const access = usePlatformAccess();
   const decided = useDecided();
   const operator = user.operator === true;
   const advanced = userSettings.advancedSettings === true;
-  const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open, staleTime: 15_000 });
+  const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open || chat, staleTime: 15_000 });
   const docker = useQuery({ ...dockerInventory, enabled: open, retry: false });
   const links = useQuery({ ...getLinksOptions(), enabled: open, staleTime: 15_000, retry: false });
   const servers = usePairedServers();

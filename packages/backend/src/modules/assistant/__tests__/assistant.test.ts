@@ -136,6 +136,10 @@ class DashboardRoutes {
     return { themes: [{ id: 'night', name: 'Night', look: {}, digest: themeDigest, version: '1.1' }] };
   }
 
+  @Get('apps/installed')
+  inventory() {
+    return { installed: [this.read('photos:store')] };
+  }
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
     if (lab) return lab.read(urn);
@@ -2295,4 +2299,18 @@ it('binds an AdGuard approval to a checked action, refusing free-standing permis
   await decide(id, String(cards[0]?.id), true);
   await ended(id);
   expect(received).toHaveBeenCalled();
+});
+
+it('opens an installed app by name without asking for an id or accepting a URL', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    const answer = await use(key, 'open_app', { app: 'Photos' });
+    expect(answer.text).toContain('photos:store');
+    say({ done: true });
+  };
+  const { id } = await ask('Open Photos');
+  const message = await ended(id);
+  expect(message.parts).toContainEqual(
+    expect.objectContaining({ tool: 'open_app', pageRequest: { id: expect.any(String), page: { app: 'photos:store' } } }),
+  );
 });

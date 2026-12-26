@@ -26,7 +26,7 @@ import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, rest
 import type { AgentRight } from './agent-tickets';
 import { orbisActions } from './orbis-actions';
 import { fullTools } from './full-tools';
-import { desktopTools } from './desktop-tools';
+import { desktopTools, findApp } from './desktop-tools';
 import { memoryLaneTools } from './memory-lane-tools';
 import { searchTools } from './search-tool';
 import { themeTools } from './theme-tools';
@@ -75,6 +75,19 @@ const app = {
   pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$',
   description: 'App id as name:store, from list_apps or search_apps',
 } as const;
+
+const byName = { type: 'string', pattern: '\\S', maxLength: 200, description: 'Installed app name or name:store. Use the name directly.' } as const;
+export async function installedId(api: AgentApi, wanted: unknown) {
+  if (typeof wanted === 'string' && wanted.includes(':')) {
+    if (new RegExp(app.pattern).test(wanted)) return wanted;
+    throw new ToolError('Use an installed app name or a name:store id from list_apps.');
+  }
+  const { installed } = (await api.get('/apps/installed')) as { installed: InstalledApp[] };
+  return findApp(
+    wanted,
+    installed.map(({ info }) => ({ id: String(info.urn), name: String(info.name) })),
+  ).id;
+}
 const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id from list_docker_apps' } as const;
 const plan = { type: 'string', maxLength: 128, description: 'planId from the review' } as const;
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Daily time as HH:MM in the server time zone' } as const;
@@ -786,11 +799,28 @@ export const agentTools: Record<string, Tool> = {
       return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), {}, query));
     },
   },
+  open_app: {
+    access: 'view',
+    title: 'Open an app',
+    description:
+      'Open one running app by name in the Orbis dashboard. Outside Orbis open a returned address in the browser. To start a stopped app use control_app.',
+    input: { app: byName },
+    required: ['app'],
+    run: async ({ app }, { api, inside }) => {
+      const urn = await installedId(api, app);
+      const [found, context] = await Promise.all([readApp(api, urn), appContext(api)]);
+      if (found.app?.status !== 'running') throw new ToolError('This app is not running. Use control_app with action start first.');
+      if (found.info.no_gui) throw new ToolError('This app has no web interface.');
+      const state = appStatus(found, context);
+      if (!state.addresses.length && !inside) throw new ToolError('No active address is known. Read get_app to check the port and restart status.');
+      return { app: urn, name: found.info.name, ...state, ...(inside && { requested: true }) };
+    },
+  },
   control_app: {
     access: 'manage',
     title: 'Start, stop or restart an app',
-    description: 'Start, stop or restart one installed app.',
-    input: { app, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
+    description: 'Start, stop or restart one installed app by name directly. Example {app:"Jellyfin",action:"start"}.',
+    input: { app: byName, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['app', 'action'],
     run: async (input, { api, targets }) =>
       started(await api.post('/app-lifecycle/:urn/:action', { urn: input.app, action: input.action }, {}, only(input, targets))),

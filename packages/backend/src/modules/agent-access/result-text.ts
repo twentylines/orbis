@@ -1,7 +1,7 @@
 import { isRecord } from '@/common/values';
 
 export function resultText(value: unknown, limit = 60_000) {
-  const full = JSON.stringify(value);
+  const full = JSON.stringify(value ?? null);
   if (Buffer.byteLength(full) <= limit) return full;
   const result: Record<string, unknown> = { truncated: true };
   const entries = Object.entries(isRecord(value) ? value : { items: value }).filter(([, item]) => item !== undefined);

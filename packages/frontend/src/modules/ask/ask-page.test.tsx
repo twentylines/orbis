@@ -13,7 +13,20 @@ type Handlers = { event: (event: MessageEvent<string>) => void; error: (event: E
 const request = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<Response>>());
 const streams = vi.hoisted(() => [] as { url: string; handlers: Handlers; closed: boolean }[]);
 const state = vi.hoisted(() => ({ ready: true }));
-vi.mock('./use-ask-rows', () => ({ useAskRows: () => ({ rows: [], asks: true, pending: false, nameOf: () => undefined }) }));
+const launch = vi.hoisted(() => vi.fn(() => true));
+vi.mock('@/desktop/app-launcher', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/desktop/app-launcher')>()),
+  useAppLauncher: () => launch,
+}));
+vi.mock('./use-ask-rows', () => ({
+  useAskRows: () => ({
+    rows: [],
+    asks: true,
+    pending: false,
+    nameOf: () => undefined,
+    launchOf: (urn: string) => (urn === 'jellyfin:store' ? { urn, name: 'Jellyfin' } : undefined),
+  }),
+}));
 vi.mock('@/context/user-context', () => ({ useUserContext: () => ({ sessionAbortSignal: new AbortController().signal }) }));
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: request }));
 vi.mock('@/lib/dashboard-event-stream', () => ({
@@ -437,4 +450,16 @@ it('says what is missing when no AI tool is connected', async () => {
   expect(screen.queryByRole('textbox')).toBeNull();
   await userEvent.click(await screen.findByRole('button', { name: 'Open settings' }));
   expect(router.state.location.pathname + router.state.location.search).toBe('/settings?tab=integrations&setting=assistant');
+});
+
+it('opens an app once using its dashboard launch request', async () => {
+  show('Open Jellyfin');
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  const parts = [{ type: 'tool' as const, title: 'Open Jellyfin', pageRequest: { id: 'open-1', page: { app: 'jellyfin:store' } } }];
+  live({ parts });
+  await waitFor(() => expect(launch).toHaveBeenCalledExactlyOnceWith({ urn: 'jellyfin:store', name: 'Jellyfin' }));
+  live({ parts, state: 'done' }, false);
+  expect(launch).toHaveBeenCalledTimes(1);
 });

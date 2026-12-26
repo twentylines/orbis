@@ -255,8 +255,8 @@ function thing(wanted: unknown, state: State, desk: Desk, instance = false): Thi
   const known = [...cardNames, ...desk.widgets, ...desk.apps].filter(({ id }) => id !== '');
   const fits = (list: readonly Named[]) =>
     list.filter(({ id, name }) => [id, name, id.split(':')[0] ?? ''].some((one) => plainName(one) === plainName(word)));
-  const [first] = fits(known);
-  const found = first ?? find(word, known);
+  const exact = fits(known);
+  const found = exact.length === 1 ? exact[0] : find(word, known);
   if (!found)
     throw new ToolError(
       `Orbis has nothing called "${text}" for Home. On Home now: ${here.map(({ name }) => name).join(', ') || 'nothing'}. Widgets: ${listed(desk.widgets)}. Cards: ${listed(cardNames)}. Or name an installed app, see list_apps. A new widget starts with get_widget_guide.`,
@@ -379,7 +379,12 @@ async function choicesOf(api: AgentApi, widget: string | undefined, desk: Desk):
 async function changeHome(desk: Desk, input: Input, api: AgentApi): Promise<Planned> {
   const next = edit(desk);
   const { workspace } = next.preferences;
-  const changes = (input.changes ?? []) as Input[];
+  const changes = [...((input.changes ?? []) as Input[])];
+  if (input.pin !== undefined && input.unpin !== undefined) throw new ToolError('Use pin or unpin in one call.');
+  if (input.pin !== undefined || input.unpin !== undefined) {
+    const target = findApp(input.pin ?? input.unpin, desk.apps);
+    changes.push({ item: target.id, do: input.pin !== undefined ? 'put' : 'remove' });
+  }
   if (!changes.length && input.show_all_apps === undefined && !input.reset)
     throw new ToolError('Say what to change: changes, show_all_apps or reset.');
   const notes = new Set<string>();
@@ -592,10 +597,12 @@ const changing: Record<string, Look> = {
     plan: changeWindows,
   },
   change_home: {
-    title: 'Change Home',
+    title: 'Pin or unpin apps and change Home',
     description:
-      'Several changes of Home at once, done in order: put, move, resize or remove widgets, cards and pinned apps. put adds what is missing and moves or resizes what is there, and a widget keeps its size unless size is given. {changes:[{item:"ai-usage", size:"small", after:"disks"}, {item:"jellyfin", after:"immich"}, {do:"remove", item:"clock"}]}. Names are in get_home.',
+      'Pin an installed app to Home with {pin:"Jellyfin"} or unpin with {unpin:"Jellyfin"}. Use its name directly. For several changes use changes in order. Example {changes:[{item:"ai-usage", size:"small", after:"disks"}, {item:"jellyfin", after:"immich"}, {do:"remove", item:"clock"}]}.',
     input: {
+      pin: { ...item, description: 'App name or name:store to pin to Home' },
+      unpin: { ...item, description: 'App name or name:store to unpin from Home' },
       changes: {
         type: 'array',
         maxItems: 40,

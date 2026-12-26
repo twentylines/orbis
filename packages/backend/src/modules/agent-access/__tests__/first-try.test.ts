@@ -1,3 +1,4 @@
+import { deskWorld, app as exampleApp } from './desk-world';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentApi } from '../agent-api';
@@ -261,5 +262,33 @@ it('returns an undo for a verified store change and keeps hidden values out of o
     expect(JSON.parse(edited).verified).toBe(true);
   } finally {
     agent.rights = [];
+  }
+});
+
+it.each([
+  ['start Paperless', 'start', 'Paperless'],
+  ['stop Jellyfin', 'stop', 'Jellyfin'],
+] as const)('%s', async (_, action, app) => {
+  const { ask, writes } = conversation();
+  expect(await ask('control_app', { action, app })).toContain('task-532');
+  expect(writes).toHaveBeenCalledExactlyOnceWith('POST', `/api/app-lifecycle/${app.toLowerCase()}:store/${action}`, {});
+});
+it('open Jellyfin', async () => {
+  const { ask } = conversation();
+  expect(await ask('open_app', { app: 'Jellyfin' })).toContain('http://10.0.0.8:8096/web');
+});
+it('pin Jellyfin to Home, then unpin Jellyfin from Home', async () => {
+  const desk = await deskWorld();
+  try {
+    for (const action of ['pin', 'unpin']) {
+      const result = await desk.use('change_home', { [action]: 'Jellyfin' });
+      expect(result).toMatchObject({ verified: true, changed: true });
+      expect(JSON.stringify(result.now)).toContain(action === 'pin' ? 'Jellyfin' : 'Apps on Home: None');
+      expect((await desk.preferences.read(1)).workspace?.pinnedApps ?? []).toEqual(action === 'pin' ? ['jellyfin:orbis'] : []);
+    }
+    desk.world.installed.push(exampleApp('jellyfin:second', 'Jellyfin', 95));
+    await expect(desk.use('change_home', { pin: 'Jellyfin' })).rejects.toThrow('can mean');
+  } finally {
+    await desk.clean();
   }
 });

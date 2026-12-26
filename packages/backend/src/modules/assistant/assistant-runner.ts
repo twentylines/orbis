@@ -27,6 +27,10 @@ export function parsed(text: string): unknown {
   }
 }
 
+export function previewResult(text: string, limit: number) {
+  const value = parsed(text);
+  return value === undefined ? text.slice(0, limit) : resultText(value, limit);
+}
 export class AssistantRunner {
   constructor(
     private readonly mcp: McpService,
