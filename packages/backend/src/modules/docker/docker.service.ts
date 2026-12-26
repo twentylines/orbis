@@ -10,6 +10,7 @@ import { supportsPublicCertificate } from './builders/traefik-labels.builder';
 import { appComposeEnvironment } from './app-compose-environment';
 import { failureLog, failureReason, hideSecrets } from '../tasks/task-failure';
 import { hasHelpers, helpersSettled } from './finished-containers';
+import { settles } from './restart-loops';
 import { followOrbisLogs, readFailedContainers, readOrbisLogs, redactLogStream } from './container-logs';
 import { spawn, type SpawnOptions } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -796,12 +797,23 @@ export class DockerService {
     return this.starting(appUrn, async () => {
       await this.checkPorts(appUrn, effective);
       if (effective['x-orbis-umbrel']) await this.appFilesManager.prepareSharedFolders(appUrn);
-      const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket, redact }).then(
-        () => undefined,
-        (error: Error) => error,
-      );
+      const run = (args: string[]) =>
+        this.runCompose(args, { fd: plan.fd, privateOperation: 'activate', localSocket, redact }).then(
+          () => undefined,
+          (error: Error) => error,
+        );
+      let failure = await run(activation);
       if (helpers && (await helpersSettled(appUrn, { active, composeFailed: Boolean(failure) }))) return;
-      if (failure || helpers) throw failure ?? new Error(CANNOT_START);
+      if (!failure && !helpers) return;
+      if (!failure || failure.message === CANNOT_START) {
+        const settled = await settles(appUrn).catch(() => false);
+        if (settled === 'running') return;
+        if (settled) {
+          failure = await run(activation.map((arg) => (arg === '--force-recreate' ? '--no-recreate' : arg)));
+          if (!failure || (await settles(appUrn).catch(() => false)) === 'running') return;
+        }
+      }
+      throw failure ?? new Error(CANNOT_START);
     });
   }
 

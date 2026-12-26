@@ -226,7 +226,7 @@ export async function deskWorld() {
     use,
     /** Runs the call that an answer offers to take it back, as it came out of the text of the answer. */
     /** A small theme with one mode and one more colour scheme. */
-    installTheme: () =>
+    installTheme: (more: object = {}, files: Record<string, Uint8Array> = {}) =>
       themes.install(
         folder('orbis-xp', '1.0.0', {
           'theme.json': JSON.stringify({
@@ -244,8 +244,10 @@ export async function deskWorld() {
               line: '#aca899',
             },
             schemes: [{ id: 'olive', name: 'Olive green', tokens: { accent: '#667440' } }],
+            ...more,
           }),
           'theme.css': '[part="button"] { background: #316ac5 }',
+          ...files,
         }),
         'file',
       ),

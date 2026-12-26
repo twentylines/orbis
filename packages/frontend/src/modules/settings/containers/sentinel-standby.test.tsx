@@ -14,12 +14,12 @@ afterEach(() => {
 });
 
 const down = () => Response.json({}, { status: 503, headers: { 'X-Orbis-Console': 'sentinel' } });
-function open(status: object, reload = vi.fn()) {
+function open(status: object, reload = vi.fn(), undress?: () => void) {
   vi.mocked(dashboardFetch).mockImplementation(async () => Response.json(status));
   const client = new QueryClient();
   const view = render(
     <QueryClientProvider client={client}>
-      <SentinelStandby reload={reload} />
+      <SentinelStandby reload={reload} undress={undress} />
     </QueryClientProvider>,
   );
   return { view, client, reload };
@@ -103,6 +103,7 @@ test('an accepted wake that leaves Orbis asleep can be tried again or taken to S
     await act(() => vi.advanceTimersByTimeAsync(21_000));
     expect(view.getByRole('link', { name: 'Open Sentinel' }).getAttribute('href')).toBe('/recovery/');
     expect(view.getByRole('button', { name: 'Wake Orbis' })).toBe(button);
+    expect(view.getByRole('heading', { name: 'Orbis is suspended' })).toBeTruthy();
     act(() => button.click());
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(wakes()).toHaveLength(2);
@@ -159,4 +160,28 @@ test('a theme draws every state itself, and Orbis nothing below it', async () =>
   stopped.view.unmount();
   stopped.client.clear();
   expect(currentCover()).toBeNull();
+});
+
+test('a press from before the page was ready wakes Orbis, and a theme whose button nobody can see gives way', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => down()),
+  );
+  const kept = document.createElement('div');
+  kept.setAttribute('data-orbis-saved-screen', '');
+  kept.dataset.pressed = '';
+  document.body.append(kept);
+  const Screen = () => null;
+  const look = { id: 'hills', windows: false, categories: 'cards' as const, theme: { screens: { shutdown: Screen } } as unknown as ThemeOfLook };
+  setLook(look);
+  vi.mocked(dashboardFetch).mockClear();
+  const undress = vi.fn(() => setLook(null));
+  const { view, client } = open({ available: true, coreState: 'exited', suspended: true, job: null }, undefined, undress);
+  await waitFor(() => expect(vi.mocked(dashboardFetch)).toHaveBeenCalledWith('/recovery/api/wake', expect.objectContaining({ method: 'POST' })));
+  kept.remove();
+  await waitFor(() => expect(undress).toHaveBeenCalledOnce(), { timeout: 4000 });
+  expect(await view.findByRole('button', { name: 'Waking Orbis' })).toBeTruthy();
+  expect(currentCover()).toBeNull();
+  view.unmount();
+  client.clear();
 });

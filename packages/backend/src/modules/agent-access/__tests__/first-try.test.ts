@@ -96,6 +96,11 @@ it.each([
   const answer = await ask(tool, input);
   for (const text of expected) expect(answer).toContain(text);
 });
+it('is Tailscale on', async () => {
+  const { ask } = conversation();
+  const answer = await ask('get_server', {});
+  for (const text of ['"tailscale":', 'Installed and connected.', '"dashboard":"https://studio.lab.ts.net/"']) expect(answer).toContain(text);
+});
 it('is there an update', async () => {
   const { action } = conversation();
   const answer = await action('is there an update', 'tool.get_updates');

@@ -226,12 +226,19 @@ describe('diagnose_app', () => {
       },
     ];
     const result = await runDiagnosis({ app: 'demo:runtipi' }, { app, tasks });
-    expect(result).toMatchObject({ intentional: true, causes: [], healthy: null });
+    expect(result).toMatchObject({
+      intentional: true,
+      causes: [],
+      healthy: null,
+      stoppedAt: '2026-12-26T10:00:00Z',
+      summary: 'It was stopped on request. It did not crash.',
+    });
+    expect(JSON.stringify(result)).not.toMatch(/unknown/i);
     expect(result.next).toBeUndefined();
     expect(await runDiagnosis({}, { installed: [{ app, info: { urn: 'demo:runtipi' }, metadata: {} }], tasks })).toMatchObject({
       unhealthyCount: 0,
       stoppedCount: 1,
-      stopped: [{ app: 'demo:runtipi' }],
+      stopped: [{ app: 'demo:runtipi', summary: 'It was stopped on request. It did not crash.' }],
     });
   });
 

@@ -2,7 +2,7 @@ import { privateName } from '../assistant/assistant-secrets';
 import { interruptible } from '@/common/interruptible';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { containerReadiness } from '../system/container-telemetry.service';
-import { appNetwork, appStatus as destinations } from './addresses';
+import { appNetwork, appStatus, stoppedOnRequest } from './addresses';
 import { ToolError } from './agent-input';
 import { stripVTControlCharacters } from 'node:util';
 import type Dockerode from 'dockerode';
@@ -457,11 +457,21 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
     const readings = telemetry?.available ? telemetry.containers.filter((c) => c.appUrn === app) : [];
     const status = found.app?.status;
     const intentional = status === 'stopped' && latest?.action === 'stop' && latest.status === 'succeeded';
-    const data = { app, name: found.info.name ?? app, status, ...destinations(found, { ...network, tasks: new Map() }) };
+    const { reason: _, ...where } = appStatus(found, { ...network, tasks: new Map() });
+    const data = { app, name: found.info.name ?? app, status, ...where };
     return { found, readings, latest, intentional, data };
   });
   async function check({ found, readings, latest, intentional, data }: (typeof rows)[number]) {
-    if (intentional) return { ...data, intentional, healthy: null, summary: 'The last stop request succeeded.', containers: [], causes: [] };
+    if (intentional)
+      return {
+        ...data,
+        intentional,
+        stoppedAt: latest?.finishedAt ?? latest?.updatedAt,
+        healthy: null,
+        summary: stoppedOnRequest,
+        containers: [],
+        causes: [],
+      };
     const present = found.app && data.status !== 'missing';
     const { containers, partial, clean } = await inspect(
       data.app,
@@ -530,7 +540,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
   }
   if (urn && rows[0]) return check(rows[0]);
   const stops = rows.filter((row) => row.intentional);
-  const stopped = stops.slice(0, MAX_OVERVIEW_APPS).map(({ data }) => ({ ...data, intentional: true }));
+  const stopped = stops.slice(0, MAX_OVERVIEW_APPS).map(({ data }) => ({ ...data, summary: stoppedOnRequest, intentional: true }));
   const concerns = rows.filter(
     ({ data, readings, intentional }) =>
       !intentional &&

@@ -44,6 +44,11 @@ const surfaces: Record<string, Surface> = {
   'components/providers/providers.tsx': { inside: 'components/error/error-page.tsx' },
   'components/recovery-progress/operation-boundary.tsx': { inside: 'components/recovery-progress/recovery-scene.tsx' },
   'components/recovery-progress/recovery-scene.tsx': { parts: ['shutdown.text', 'shutdown.icon'], template: 'question' },
+  'components/recovery-progress/use-wake-space.ts': reads,
+  'components/recovery-progress/wake-button.tsx': {
+    unseen: 'The space of Orbis while it wakes. A theme gets the button in its own colours without it.',
+  },
+  'components/recovery-progress/wake-space.ts': { inside: 'components/recovery-progress/wake-button.tsx' },
   'components/routes/authenticated-route.tsx': { inside: 'components/error/error-page.tsx' },
   'components/startup/refractive-scene.tsx': { unseen: 'The glass of the sign-in card of Orbis. A theme has its own card.' },
   'components/startup/reset-sky.tsx': { unseen: 'The sky of Orbis while it is reset. The start screen of a theme stands there.' },

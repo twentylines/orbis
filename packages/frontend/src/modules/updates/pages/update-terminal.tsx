@@ -3,18 +3,20 @@ import { IconDownload } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
 import { downloadLog } from '@/components/logs-terminal/download-log';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { Follow } from '@/desktop/ask-follow';
 import './update-terminal.css';
 
 type Output = { text: string; bytes: number; truncated: boolean; updatedAt: number | null };
 
 export function UpdateTerminal({ output, state }: { output?: Output; state: string }) {
   const terminal = useRef<HTMLPreElement>(null);
+  const [end] = useState(() => new Follow());
   const [following, setFollowing] = useState(true);
   const live = state === 'queued' || state === 'running';
   const text = output?.text ?? '';
   useLayoutEffect(() => {
-    if (text && following && terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
-  }, [text, following]);
+    if (text && terminal.current) end.toEnd(terminal.current);
+  }, [text, end]);
   return (
     <section part="section" className="desktop-update-terminal" aria-label="System update output" data-state={state} data-dock-scroll-ignore>
       <header>
@@ -39,8 +41,8 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
         aria-live="off"
         tabIndex={0}
         onScroll={(event) => {
-          const element = event.currentTarget;
-          setFollowing(element.scrollHeight - element.scrollTop - element.clientHeight < 32);
+          end.moved(event.currentTarget);
+          setFollowing(end.on);
         }}
       >
         {text || (live ? 'Waiting for package output…' : 'No package output was recorded.')}
@@ -60,8 +62,9 @@ export function UpdateTerminal({ output, state }: { output?: Output; state: stri
             part="button"
             type="button"
             onClick={() => {
+              end.on = true;
               setFollowing(true);
-              if (terminal.current) terminal.current.scrollTop = terminal.current.scrollHeight;
+              if (terminal.current) end.toEnd(terminal.current);
             }}
           >
             Follow output

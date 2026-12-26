@@ -12,6 +12,7 @@ export function pressOf({ press, row }: Pick<Part, 'press' | 'row'>, host: Pick<
   const id = typeof row?.id === 'string' ? row.id : '';
   const target = id.slice(id.indexOf(':') + 1);
   if (id.startsWith('page:')) return host.press({ action: 'open-page', target });
+  if (id.startsWith('ask:')) return host.press({ action: 'open-assistant', target });
   if (id.startsWith('link:')) return host.press({ action: 'open-link', target });
   return id.startsWith('app:') ? host.press({ action: 'open-app', target }) : undefined;
 }

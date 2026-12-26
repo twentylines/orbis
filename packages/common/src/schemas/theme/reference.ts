@@ -109,7 +109,7 @@ and table.cell. A click on a head sorts. action="open-app" is what a double clic
 times. <part name="search.field" for="apps"/> and <part name="select" for="apps" by="category|sort"/> change what the list shows.
 {memory.used as ${writings.join('|')}} writes a number another way, also <column as="...">.
 startup.html and shutdown.html show scenes: <scene seconds="2">...</scene> <scene>...</scene>. They play in order, the last one stays until Orbis is
-ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when Orbis is ready they end within ${limits.sceneOvertime} seconds, a person can always skip them,
+ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when Orbis is ready they end within ${limits.sceneOvertime} seconds, Escape always ends them,
 and an update or power action never waits for them. <if data="session.reason" is="update"> chooses between them.
 shutdown.html stays while session.over holds. After suspend it needs <part name="power.wake">, which gets [busy] at the click; after off there is nothing to press.
 Both may offer <part name="button" action="open-sentinel">, no other action. <part name="progress"/> without a value is [busy] until Orbis goes on.

@@ -62,18 +62,10 @@
   text-align: center;
   text-wrap: balance;
 }
-.session-screen-ways {
+.session-screen-skip {
   position: absolute;
   inset-inline-end: max(16px, env(safe-area-inset-right));
   inset-block-end: max(16px, env(safe-area-inset-bottom));
-  display: flex;
-  gap: 8px;
-  animation: session-screen-skip 0.3s 1s backwards;
-}
-.session-screen-ways:focus-within {
-  animation: none;
-}
-.session-screen-skip {
   min-block-size: 40px;
   padding: 0 16px;
   border: 1px solid var(--desktop-line, #5d6f6a);
@@ -83,8 +75,10 @@
   font: inherit;
   font-weight: 500;
   cursor: pointer;
+  animation: session-screen-skip 0.3s;
 }
 .session-screen-skip:focus-visible {
+  animation: none;
   outline: 3px solid var(--desktop-base-ink, #7fd6c2);
   outline-offset: 2px;
 }

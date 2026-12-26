@@ -98,6 +98,7 @@ export function ThemeFrame({ name, look, children }: Props) {
       limited = loaded?.limit(target);
       await limited?.ready;
       if (running.signal.aborted) return loaded?.dispose();
+      limited?.apply();
       loaded?.dress(target);
       // Orbis takes another font for good when its own is not there at the first drawing.
       await atMost(Promise.allSettled([...target.fonts].filter(({ display }) => display === 'optional').map((font) => font.load())));

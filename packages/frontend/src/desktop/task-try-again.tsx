@@ -50,7 +50,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
   if (!app.data || (!canTryAgain(action, app.data) && !dialog)) return null;
   return (
     <>
-      <button ref={button} type="button" aria-busy={retry.isPending || undefined} onClick={() => !retry.isPending && retry.mutate()}>
+      <button ref={button} part="button" type="button" aria-busy={retry.isPending || undefined} onClick={() => !retry.isPending && retry.mutate()}>
         Try again
       </button>
       {action === 'install' ? (

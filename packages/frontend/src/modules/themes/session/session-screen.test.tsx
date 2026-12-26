@@ -111,15 +111,23 @@ test('a look that arrives after the screen went dark draws it as well', () => {
   expect(document.querySelector('dialog')).not.toBeNull();
 });
 
-test('Skip and Escape end it at once and tell whoever covers the screen', () => {
+test('signing in and out never has a button, gives way when it takes too long, and Escape ends it at once', async () => {
   const skipped = vi.fn();
   act(() => void openCover(logout, skipped));
-  fireEvent.click(screen.getByText('Skip'));
-  expect(document.querySelector('dialog')).toBeNull();
-  act(() => void openCover(logout, skipped));
+  expect(screen.queryByRole('button')).toBeNull();
   fireEvent(document.querySelector('dialog') as Element, new Event('cancel', { cancelable: true }));
   expect(document.querySelector('dialog')).toBeNull();
+  act(() => void openCover(logout, skipped));
+  await pass(14_800);
+  expect(document.querySelector('dialog')).not.toBeNull();
+  expect(screen.queryByRole('button')).toBeNull();
+  await pass(300);
+  expect(document.querySelector('dialog')).toBeNull();
   expect(skipped).toHaveBeenCalledTimes(2);
+  act(() => void openCover(logon, skipped));
+  await pass(15_100);
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(skipped).toHaveBeenCalledTimes(3);
 });
 
 test('a lost connection stays below the restart that explains it', () => {
@@ -154,6 +162,54 @@ test('only a suspended Orbis can be woken, and the button answers the click itse
   act(() => void openCover({ template: 'shutdown', reason: 'off', step: 'Orbis is offline', over: true }));
   await pass(5000);
   expect(screen.queryByLabelText('Wake Orbis')).toBeNull();
+});
+
+test('a restart, an update and a shutdown lead to Sentinel only after a minute in which nothing changed', async () => {
+  let cover!: ReturnType<typeof openCover>;
+  const reasons = ['restart', 'update', 'off', 'reconnect'] as const;
+  for (const reason of reasons) {
+    act(() => {
+      cover = openCover({ template: 'shutdown', reason, step: 'Preparing' });
+    });
+    await pass(59_000);
+    expect(screen.queryByRole('button')).toBeNull();
+    act(() => cover.update({ progress: 10 }));
+    await pass(59_000);
+    expect(screen.queryByRole('button')).toBeNull();
+    act(() => cover.update({ step: 'Installing' }));
+    await pass(59_000);
+    expect(screen.queryByRole('button')).toBeNull();
+    await pass(1200);
+    expect(screen.getAllByRole('button')).toEqual([screen.getByText('Open Sentinel')]);
+    act(() => cover.update({ progress: 20 }));
+    expect(screen.queryByRole('button')).toBeNull();
+    act(() => cover.end());
+  }
+  act(() => void openCover({ template: 'shutdown', reason: 'off', target: 'server', step: 'Server offline', over: true }, undefined, true));
+  await pass(120_000);
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
+test('a start with a problem stays with its reason and the way to Sentinel', async () => {
+  act(() => void openCover({ ...logon, problem: 'The update was undone.' }));
+  await pass(20_000);
+  expect(document.querySelector('.session-screen-problem')?.textContent).toBe('The update was undone.');
+  expect(screen.getAllByRole('button')).toEqual([screen.getByText('Open Sentinel')]);
+});
+
+test('a sleeping Orbis has only its own button, until waking failed or takes too long', async () => {
+  const skipped = vi.fn();
+  const state: CoverState = { template: 'shutdown', reason: 'suspend', step: 'Orbis is suspended', over: true, wake: vi.fn() };
+  let cover!: ReturnType<typeof openCover>;
+  act(() => {
+    cover = openCover(state, skipped, true);
+  });
+  await pass(120_000);
+  expect(screen.getAllByRole('button')).toEqual([screen.getByLabelText('Wake Orbis')]);
+  act(() => cover.update({ problem: 'The disk is full.', failed: true }));
+  expect(screen.getAllByRole('button')).toEqual([screen.getByLabelText('Wake Orbis'), screen.getByText('Open Sentinel')]);
+  fireEvent(document.querySelector('dialog') as Element, new Event('cancel', { cancelable: true }));
+  expect(skipped).toHaveBeenCalledOnce();
 });
 
 test('a theme says that Orbis is waking up, and that it sleeps again when that did not work', async () => {

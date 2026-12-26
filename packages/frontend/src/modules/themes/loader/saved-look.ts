@@ -1,10 +1,8 @@
 import type { Tokens } from '@runtipi/common/schemas/theme/manifest';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { ColourMode } from '@/desktop/colour-mode';
-import { staysPlain, type Who } from '../active-look';
-import { coverPerson } from '../session/session-cover';
-import { lastSeen } from '../expected-theme';
-import { paint, valueSheet } from './paint';
+import { firstScreenLimit, forgetSavedLook, savedLookKey } from '../first-screen/first-screen';
+import { paint } from './paint';
 import { namesOf, usedCss } from './used-css';
 
 /** Everything the suspended screen of a theme needs. Sentinel serves its page then, and has no themes. */
@@ -45,56 +43,65 @@ export function cssOfSuspended(css: string, shutdown: readonly TemplateNode[] | 
   return usedCss(css, parts, classes);
 }
 
-type Mark = { who: Who; key: string; ground: string };
-
-/** The page of Sentinel reads this before its first frame, in recovery/index.html. */
-const markKey = 'orbis-saved-look';
-const readMark = (): Mark | null => {
+/** What stands on the page of Sentinel before any of its programs ran. The script in recovery/index.html checks it and puts it on. */
+export type SavedScreen = {
+  v: 2;
+  /** Another one is made when the theme, its colours, the language or the name of the server change. */
+  key: string;
+  /** Behind it, also while nobody knows yet whether Orbis sleeps. */
+  ground: string;
+  shade: 'light' | 'dark';
+  look: SavedLook;
+  /** The values of the theme and its colours, before its own styles. */
+  values: string;
+  /** Letters in both, so that a damaged one is noticed. */
+  size: number;
+  palette: Record<string, string>;
+  /** Written out only when the theme draws the button itself. */
+  asleep?: string | undefined;
+  waking?: string | undefined;
+};
+const read = (): SavedScreen | null => {
   try {
-    return JSON.parse(localStorage.getItem(markKey) ?? 'null');
+    const screen = JSON.parse(localStorage.getItem(savedLookKey) ?? 'null') as SavedScreen | null;
+    return screen?.v === 2 ? screen : null;
   } catch {
     return null;
   }
 };
 
-function access(mode: IDBTransactionMode, operation: (store: IDBObjectStore) => IDBRequest): Promise<unknown> {
-  return new Promise((resolve, reject) => {
-    const open = indexedDB.open('orbis-saved-look', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('looks');
-    open.onerror = open.onblocked = () => reject(open.error);
-    open.onsuccess = () => {
-      const database = open.result;
-      const transaction = database.transaction('looks', mode);
-      const request = operation(transaction.objectStore('looks'));
-      transaction.oncomplete = () => {
-        database.close();
-        resolve(request.result);
-      };
-      transaction.onerror = transaction.onabort = () => {
-        database.close();
-        reject(transaction.error);
-      };
-    };
-  });
+const written = (screen: SavedScreen) => {
+  const text = JSON.stringify(screen);
+  if (text.length <= firstScreenLimit) return text;
+  const pictures = Object.fromEntries(Object.entries(screen.look.pictures).filter(([, data]) => !data.startsWith('data:font/')));
+  return JSON.stringify({ ...screen, look: { ...screen.look, pictures } });
+};
+/** Failing leaves the screen of Orbis, which needs nothing. */
+export async function saveLook(key: string, make: () => Promise<Omit<SavedScreen, 'v' | 'key'>>, isWanted = () => true) {
+  try {
+    if (read()?.key === key) return;
+    // Until 26122605 it was kept there.
+    if (localStorage.getItem(savedLookKey) !== null) globalThis.indexedDB?.deleteDatabase('orbis-saved-look');
+    const text = written({ ...(await make()), v: 2, key });
+    if (!isWanted()) return;
+    if (text.length > firstScreenLimit) throw new Error('It is too large.');
+    localStorage.setItem(savedLookKey, text);
+  } catch (error) {
+    if (!isWanted()) return;
+    // The look before would be the wrong one.
+    forgetSavedLook();
+    console.error('The suspended screen of this theme could not be kept.', error);
+  }
 }
 
-/** `background` stands before the first frame where the theme has no screen of its own. Failing leaves the screen of Orbis, which needs nothing. */
-export async function saveLook(who: Who, key: string, background: string, make: () => Promise<SavedLook>) {
+const asleepKey = 'orbis-asleep';
+/** Orbis sleeps as far as this browser knows, so the next page starts with that screen instead of the empty ground. */
+export function noteAsleep(value: boolean) {
   try {
-    let mark = readMark();
-    if (mark?.key !== key) {
-      const look = { ...(await make()), server: coverPerson().server };
-      await access('readwrite', (store) => store.put({ key, look }, 'last'));
-      mark = { who, key, ground: (!look.shutdown && background) || '#000' };
-    }
-    localStorage.setItem(markKey, JSON.stringify({ ...mark, who } satisfies Mark));
+    if (value) localStorage.setItem(asleepKey, '1');
+    else localStorage.removeItem(asleepKey);
   } catch {
-    // Private windows and full disks have no room for it. The look before would be the wrong one.
-    try {
-      if (readMark()?.key !== key) localStorage.removeItem(markKey);
-    } catch {
-      // Then there was none either.
-    }
+    // Then the ground of the theme stands until Sentinel answers.
   }
 }
 
@@ -108,18 +115,16 @@ export function showOrbisOnce() {
   }
 }
 
-export async function readSavedLook(): Promise<SavedLook | null> {
+const styleMark = 'data-orbis-saved-look';
+const screenMark = 'data-orbis-saved-screen';
+/** The look that is on this page already. What the script refused is not used here either. */
+export function readSavedLook(): SavedLook | null {
   try {
-    const isPlain = sessionStorage.getItem(onceKey) !== null;
     sessionStorage.removeItem(onceKey);
-    if (isPlain) return null;
   } catch {
     // Nothing was remembered.
   }
-  const mark = readMark();
-  if (!mark || staysPlain(mark.who) || lastSeen() !== mark.who) return null;
-  const saved = (await access('readonly', (store) => store.get('last')).catch(() => null)) as { key: string; look: SavedLook } | null | undefined;
-  return saved?.key === mark.key ? saved.look : null;
+  return document.querySelector(`style[${styleMark}]`) ? (read()?.look ?? null) : null;
 }
 
 export const asData = (blob: Blob) =>
@@ -130,19 +135,31 @@ export const asData = (blob: Blob) =>
     reader.readAsDataURL(blob);
   });
 
-const styleMark = 'data-orbis-saved-look';
-/** Puts the colours and styles of a saved look on this page. */
-export function wearSavedLook({ id, glass, scheme, tokens, css, pictures }: SavedLook, mode: 'light' | 'dark') {
+/** The script wore the colours of the last visit. The device may have changed between light and dark since. */
+export function wearSavedLook({ id, glass, mode }: SavedLook) {
   const root = document.documentElement;
-  const asset = (path: string) => pictures[path];
-  root.dataset.desktopMode = mode;
-  document.body.setAttribute('part', 'session');
-  if (scheme) root.dataset.themeScheme = scheme;
-  for (const text of [valueSheet(tokens, asset), withPictures(css, asset)]) {
-    const sheet = document.createElement('style');
-    sheet.setAttribute(styleMark, '');
-    sheet.textContent = text;
-    document.head.append(sheet);
-  }
+  if (mode === 'light' || mode === 'dark') root.dataset.desktopMode = mode;
   paint(root, { id, glass, wallpaper: null });
+}
+const savedScreen = () => document.querySelector<HTMLElement>(`[${screenMark}]`);
+/** Somebody pressed the button before the page could answer. */
+export const wasPressed = () => savedScreen()?.dataset.pressed !== undefined;
+/** The page draws the same thing itself now. Its letters are there first, so that nothing jumps. */
+export async function endSavedScreen() {
+  if (!savedScreen()) return;
+  await Promise.race([document.fonts?.ready, new Promise((done) => setTimeout(done, 400))]);
+  requestAnimationFrame(() => requestAnimationFrame(() => savedScreen()?.remove()));
+}
+/** Leaves nothing of the theme on the page of Sentinel. False when there was nothing. */
+export function takeOffSavedLook() {
+  const root = document.documentElement;
+  const sheet = document.querySelector(`style[${styleMark}]`);
+  savedScreen()?.remove();
+  if (!sheet) return false;
+  sheet.remove();
+  document.body.removeAttribute('part');
+  for (const name of ['orbisTheme', 'orbisThemeHeading', 'themeScheme']) delete root.dataset[name];
+  root.removeAttribute('style');
+  root.style.backgroundColor = '#000';
+  return true;
 }

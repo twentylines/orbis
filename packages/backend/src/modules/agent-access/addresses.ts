@@ -50,6 +50,36 @@ export async function desktopContext(api: AgentApi) {
   return context as { userSettings: Settings & Record<string, unknown>; user: Record<string, unknown> };
 }
 
+const tailscaleStates: Record<string, string> = {
+  connected: 'Installed and connected.',
+  'not-installed': 'Not installed. tailscale_setup installs it.',
+  disconnected: 'Installed, but switched off.',
+  'needs-login': 'Installed, but nobody signed in yet.',
+  'needs-approval': 'Installed. The tailnet still has to approve this server.',
+  'key-expired': 'Installed, but the sign-in has expired.',
+  connecting: 'Installed and connecting.',
+};
+
+function tailscaleStatus(access: unknown) {
+  const value = isRecord(access) ? access : {};
+  const known = typeof value.state === 'string' ? tailscaleStates[value.state] : undefined;
+  if (!known)
+    return { summary: value.nativeInstalled === true ? 'Installed, but it does not answer.' : 'Orbis could not read the state of Tailscale.' };
+  const connected = value.state === 'connected';
+  const node = isRecord(value.nativeNode) ? value.nativeNode : {};
+  return {
+    summary: known,
+    installed: value.state !== 'not-installed',
+    connected,
+    ...(connected && {
+      device: node.hostname,
+      ips: node.addresses,
+      dashboard: value.dashboardUrl ?? value.dashboard,
+      signInExpires: value.keyExpiresAt,
+    }),
+  };
+}
+
 export async function serverNetwork(api: AgentApi) {
   const [{ userSettings }, platform] = await Promise.all([desktopContext(api), api.get('/system/platform-access').catch(() => null)]);
   const addresses = serverAddresses(userSettings, platform);
@@ -58,7 +88,7 @@ export async function serverNetwork(api: AgentApi) {
     internalIp: userSettings.internalIp,
     listenIp: userSettings.listenIp,
     addresses,
-    platform,
+    tailscale: tailscaleStatus(platform),
     https: local
       ? {
           address: local.url,
@@ -85,6 +115,8 @@ export async function appContext(api: AgentApi) {
   return { ...network, tasks };
 }
 
+export const stoppedOnRequest = 'It was stopped on request. It did not crash.';
+
 export function appStatus({ app, info, metadata }: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {
   if (!app) return { addresses: [] };
   const urn = String(info.urn);
@@ -109,7 +141,7 @@ export function appStatus({ app, info, metadata }: InstalledApp, context: Awaite
     ...(!running && {
       reason:
         current && task?.action === 'stop' && task.status === 'succeeded'
-          ? 'The last stop request succeeded.'
+          ? stoppedOnRequest
           : 'The cause is unknown. The last task, if shown, is evidence only.',
     }),
   };
