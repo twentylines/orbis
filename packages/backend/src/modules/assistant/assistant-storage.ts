@@ -3,8 +3,8 @@ import { isRecord } from '@/common/values';
 import { diskStatus } from '../agent-access/disk-use';
 import { ToolError } from '../agent-access/agent-input';
 
-type Folder = { folder: string; bytes: number };
-const shownFolders = 5;
+type Entry = { title: string; bytes: number; remainder?: boolean };
+const sumOf = (entries: Entry[]) => entries.reduce((sum, entry) => sum + entry.bytes, 0);
 const bytesOf = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
 const recordsOf = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
 const sentence = (words: string) => {
@@ -13,27 +13,26 @@ const sentence = (words: string) => {
 };
 
 /** Every name and block here is fixed, so an app or a folder can only ever be text in it. */
-const template = (rows: number, kinds: number, reasons: number, disks: number) => `<part name="widget.header" icon="disk" detail="{own.free} free"/>
+const template = (rows: number, reasons: number, disks: number) => `<part name="widget.header" icon="disk" detail="{own.free} free"/>
 <part name="value" value="{own.used}" detail="used of {own.total}"/>
 <if data="own.note"><part name="line">{own.note}</part></if>
-<part name="gauge" kind="bar" value="{own.full}" label="Used" warning="above 85" error="above 95"/>
+<if data="own.full" below="0.5" not><part name="gauge" kind="bar" value="{own.full}" label="Used" warning="above 85" error="above 95"/></if>
 <ul>
 ${
   rows
     ? `<repeat items="own.rows"><li>
 <part name="group" kind="apart"><part name="name">{title}</part><part name="line">{used}</part></part>
-<part name="gauge" kind="bar" value="{share}" label="{title}"/>
+<if data="share" below="0.5" not><part name="gauge" kind="bar" value="{share}" label="{title}"/></if>
 <if data="inside"><part name="line">{insideUsed} of it in {inside}</part></if>
 </li></repeat>`
     : ''
 }
-<if data="own.missing" above="0"><li>
+<if data="own.missingShare" above="1"><li>
 <part name="group" kind="apart"><part name="name">Not accounted for</part><part name="line">{own.missing}</part></part>
 <part name="gauge" kind="bar" value="{own.missingShare}" label="Not accounted for" warning="above 0"/>
 ${reasons ? `<repeat items="own.reasons"><part name="line">{text}</part></repeat>` : ''}
 </li></if>
 </ul>
-${kinds ? `<repeat items="own.kinds"><part name="fact" label="{title}">{used}</part></repeat>` : ''}
 ${disks ? `<repeat items="own.disks"><part name="fact" label="{title}">{used} of {total}</part></repeat>` : ''}`;
 
 export class DiskMeasurements {
@@ -63,29 +62,41 @@ export class DiskMeasurements {
 }
 
 function rankedFolders(input: unknown, root: string, used: number) {
-  const distinct = new Map<string, Folder>();
+  const distinct = new Map<string, Entry>();
   for (const one of recordsOf(input)) {
     const bytes = bytesOf(one.bytes);
     if (typeof one.folder !== 'string' || !bytes) continue;
     const folder = one.folder.replace(/\/+$/, '');
-    if (folder && folder !== root.replace(/\/+$/, '')) distinct.set(folder, { folder, bytes });
+    if (folder && folder !== root.replace(/\/+$/, '')) distinct.set(folder, { title: folder, bytes });
   }
   const folders = [...distinct.values()].sort((a, b) => b.bytes - a.bytes);
-  function split(entries: Folder[]): Folder[] {
-    const outer = entries.filter(({ folder }) => !entries.some((parent) => folder.startsWith(`${parent.folder}/`)));
+  function split(entries: Entry[]): Entry[] {
+    const outer = entries.filter(({ title }) => !entries.some((parent) => title.startsWith(`${parent.title}/`)));
     return outer.flatMap((parent) => {
       if (parent.bytes <= used / 2) return [parent];
-      const children = entries.filter((one) => one.folder.startsWith(`${parent.folder}/`));
+      const children = entries.filter((one) => one.title.startsWith(`${parent.title}/`));
       if (!children.length) return [parent];
       const ranked = split(children);
-      const rest = parent.bytes - ranked.reduce((sum, child) => sum + child.bytes, 0);
+      const rest = parent.bytes - sumOf(ranked);
       if (rest < 0) return [parent];
-      if (rest) ranked.push({ folder: `Other in ${parent.folder}`, bytes: rest });
+      if (rest) ranked.push({ title: `Other in ${parent.title}`, bytes: rest, remainder: true });
       return ranked;
     });
   }
-  const top = split(folders).sort((a, b) => b.bytes - a.bytes);
-  return { top, folders };
+  return { top: split(folders), folders };
+}
+
+function compact(entries: Entry[], threshold: number, categories: boolean) {
+  entries.sort((a, b) => b.bytes - a.bytes);
+  const large = entries.filter((one) => one.bytes >= threshold);
+  const visible = large.some((one) => !one.remainder) ? large.length : large.length + 3;
+  const limit = Math.min(visible, entries.length === 6 ? 6 : 5);
+  const rest = entries.slice(limit);
+  if (!rest.length || (rest.length === 1 && rest[0]?.remainder)) return entries;
+  const count = rest.length;
+  const what = categories ? (count === 1 ? 'category' : 'categories') : count === 1 ? 'folder' : 'folders';
+  const title = rest.some((one) => one.remainder) ? 'Other measured data' : `${count} smaller ${what}`;
+  return [...entries.slice(0, limit), { title, bytes: sumOf(rest) }];
 }
 
 export function mainMount(measured: unknown) {
@@ -114,26 +125,21 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
     if (other === disk || typeof other.mount !== 'string' || !size || taken === undefined) return [];
     return [{ title: other.mount === '/' ? 'Main disk' : other.mount, used: taken, total: size }];
   });
-  const kinds = recordsOf(disk.categories).flatMap((one) => {
+  const kinds: Entry[] = recordsOf(disk.categories).flatMap((one) => {
     const bytes = bytesOf(one.bytes);
-    return typeof one.name === 'string' && bytes ? [{ title: sentence(one.name), used: bytes, share: share(bytes) }] : [];
+    return typeof one.name === 'string' && bytes ? [{ title: sentence(one.name), bytes }] : [];
   });
-  kinds.sort((one, other) => other.used - one.used);
-  const sum = top.reduce((total, one) => total + one.bytes, 0);
+  const categories = sumOf(kinds) > sumOf(top);
+  const entries = categories ? kinds : top;
+  const sum = sumOf(entries);
   if (accounted !== undefined && accounted > sum && (focus || accounted - sum > used / 100)) {
-    top.push({ folder: focus ? `Other in ${focus}` : 'Other measured data', bytes: accounted - sum });
-    top.sort((a, b) => b.bytes - a.bytes);
+    entries.push({ title: focus ? `Other in ${focus}` : 'Other measured data', bytes: accounted - sum, remainder: true });
   }
-  const limit = top.length === shownFolders + 1 ? top.length : shownFolders;
-  const rest = top.slice(limit);
-  const restBytes = rest.reduce((sum, { bytes }) => sum + bytes, 0);
-  const rows = [
-    ...top.slice(0, limit).map(({ folder, bytes }) => {
-      const inside = folders.find((one) => one.folder.startsWith(`${folder}/`) && one.bytes >= bytes / 4);
-      return { title: folder, used: bytes, share: share(bytes), inside: inside?.folder ?? '', insideUsed: inside?.bytes ?? 0 };
-    }),
-    ...(rest.length ? [{ title: `${rest.length} others`, used: restBytes, share: share(restBytes) }] : []),
-  ];
+  const threshold = (focus ? (accounted ?? used) : total) / 100;
+  const rows = compact(entries, threshold, categories).map(({ title, bytes }) => {
+    const inside = categories ? undefined : folders.find((one) => one.title.startsWith(`${title}/`) && one.bytes >= bytes / 4 && one.bytes < bytes);
+    return { title, used: bytes, share: share(bytes), inside: inside?.title ?? '', insideUsed: inside?.bytes ?? 0 };
+  });
   const missing = focus ? 0 : (bytesOf(disk.unaccounted) ?? Math.max(0, used - (accounted ?? sum)));
   const reasons = Array.isArray(disk.reasons) ? disk.reasons.filter((one) => typeof one === 'string') : [];
   const partial = disk.measuring !== true && (disk.partial === true || (disk.measuredAt === undefined && measured.partial === true));
@@ -142,11 +148,11 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
     focus && `Only ${focus} was measured. Space used and free is for the whole disk.`,
     diskStatus(disk),
     partial && (typeof measured.reason === 'string' ? measured.reason : 'Measuring stopped early.'),
-    !folders.length && !focus && disk.measuring !== true && !measured.reason && used && 'No folder breakdown is available.',
+    !sum && !focus && disk.measuring !== true && !measured.reason && used && 'No folder breakdown is available.',
     overlap &&
       (disk.measuredAt && Number(disk.usedChangeBytes) < 0
-        ? 'Disk use has fallen since these folders were measured.'
-        : 'Some folders share data, so together they show more than the disk uses.'),
+        ? 'Disk use has fallen since this measurement.'
+        : 'Some files share data, so together they show more than the disk uses.'),
     !focus && missing > 0 && missing <= used / 100 && 'At most 1% of used space is unaccounted for.',
     (Number(measured.omittedMounts) > 0 || measured.truncated === true) && 'Some mounts were left out.',
   ]
@@ -154,14 +160,13 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
     .join(' ');
   return {
     icon: 'disk',
-    template: template(rows.length, kinds.length, reasons.length, others.length),
+    template: template(rows.length, reasons.length, others.length),
     data: {
       used,
       total,
       free: bytesOf(disk.availableBytes) ?? bytesOf(disk.freeBytes) ?? Math.max(0, total - used),
       full: total ? (used / total) * 100 : 0,
       rows,
-      kinds,
       missing,
       missingShare: share(missing),
       reasons: reasons.slice(0, 4).map((text) => ({ text: sentence(text) })),
@@ -180,8 +185,6 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
       'rows.used': 'bytes',
       'rows.share': 'percent',
       'rows.insideUsed': 'bytes',
-      'kinds.used': 'bytes',
-      'kinds.share': 'percent',
     },
   };
 }

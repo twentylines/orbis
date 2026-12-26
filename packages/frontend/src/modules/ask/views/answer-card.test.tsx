@@ -93,3 +93,30 @@ test('leaves none of its empty rows behind, and shows two rows of the same name'
   view.rerender(<AnswerCard part={part('changes', { rows: [again, { ...again, after: '9090' }] })} onReply={vi.fn()} />);
   expect(screen.getAllByRole('listitem')).toHaveLength(2);
 });
+
+test('keeps the size of tiny storage rows without drawing a zero bar or rounding a nearly empty disk to zero', () => {
+  const { container } = show({
+    type: 'view',
+    id: 'one',
+    title: 'Main disk',
+    at: 1,
+    view: {
+      kind: 'storage',
+      nodes: [],
+      data: [],
+      types: { values: {}, lists: {} },
+      values: { 'own.total': 100 * GB, 'own.used': 40 * GB, 'own.free': 60 * GB },
+      lists: {
+        'own.rows': [
+          { title: 'Docker images', used: 40 * GB - 24576 },
+          { title: '3 smaller categories', used: 24576 },
+        ],
+        'own.disks': [{ title: '/media', used: 1024, total: 50 * GB }],
+      },
+    },
+  });
+  expect(screen.getByText('Docker images')).toBeTruthy();
+  expect(screen.getByText('3 smaller categories').closest('li')?.textContent).toContain('<1 GB');
+  expect(container.querySelectorAll('.view-track')).toHaveLength(1);
+  expect(screen.getByRole('img', { name: '<1% used' })).toBeTruthy();
+});

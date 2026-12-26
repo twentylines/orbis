@@ -68,17 +68,18 @@ it('draws what fills a disk only from the measurement, with what is missing as i
     ['/var', 25 * GB, '/var/lib'],
     ['/usr', 14 * GB, ''],
   ]);
-  for (const words of ['786 GB', 'used of 1.3 TB', '481 GB free', 'Not accounted for', '746 GB', 'Snapshots are not counted', 'Docker images'])
+  for (const words of ['786 GB', 'used of 1,300 GB', '481 GB free', 'Not accounted for', '746 GB', 'Snapshots are not counted'])
     expect(shown).toContain(words);
   expect(shown).not.toContain('Measuring stopped early');
-  expect(shown).toBe(viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' }))).replaceAll('\u00a0', ' '));
+  expect(shown).not.toContain('Docker images');
+  expect(view.lists['own.kinds']).toBeUndefined();
 });
 
 it('says when measuring stopped early, sums up small folders and hides a row for nothing missing', () => {
   const folders = Array.from({ length: 11 }, (_, at) => ({ folder: `/f${at}`, depth: 1, bytes: (20 - at) * GB }));
   const { view, shown } = show({ partial: true, disks: [{ ...disk, folders, unaccounted: 0 }] });
   expect(view.lists['own.rows']).toHaveLength(6);
-  expect(view.lists['own.rows']?.at(-1)).toMatchObject({ title: '6 others', used: 75 * GB });
+  expect(view.lists['own.rows']?.at(-1)).toMatchObject({ title: '6 smaller folders', used: 75 * GB });
   expect(shown).toContain('Measuring stopped early');
   expect(shown).not.toContain('Not accounted for');
 });
@@ -141,4 +142,68 @@ it('reports shared blocks and a missing breakdown in the visible note', () => {
   const { view } = show({ disks: [{ mount: '/', usedBytes: 10, sizeBytes: 20, partial: true }] });
   expect(view.values['own.note']).toContain('No folder breakdown');
   expect(view.values['own.missing']).toBe(10);
+});
+
+it('folds even a handful of tiny folders into one exact sum without a zero bar in either rendering', () => {
+  const folders = [
+    { folder: '/home', bytes: 60 * GB },
+    { folder: '/srv', bytes: 4096 },
+    { folder: '/lost+found', bytes: 16384 },
+    { folder: '/opt', bytes: 4096 },
+  ];
+  const usedBytes = 60 * GB + 24576;
+  const { view, shown } = show({ disks: [{ mount: '/', sizeBytes: 100 * GB, usedBytes, folders }] });
+  expect(view.lists['own.rows']).toMatchObject([
+    { title: '/home', used: 60 * GB },
+    { title: '3 smaller folders', used: 24576 },
+  ]);
+  const themed = viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' })));
+  for (const text of [shown, themed]) {
+    expect(text).toContain('3 smaller folders');
+    expect(text).not.toMatch(/lost\+found|\/srv|\/opt|\b0%/);
+  }
+  expect(shown).toContain('<1 GB');
+  expect(themed).toMatch(/24\sKB/);
+});
+
+it('keeps the largest few when even the largest is under one percent of capacity', () => {
+  const folders = Array.from({ length: 9 }, (_, i) => ({ folder: `/f${i}`, bytes: (i + 1) * 1024 }));
+  const { view, shown } = show({ disks: [{ mount: '/', sizeBytes: 100 * GB, usedBytes: 45 * 1024, folders }] });
+  expect(view.lists['own.rows']?.map((row) => [row.title, row.used])).toEqual([
+    ['/f8', 9 * 1024],
+    ['/f7', 8 * 1024],
+    ['/f6', 7 * 1024],
+    ['6 smaller folders', 21 * 1024],
+  ]);
+  expect(shown).toContain('<1% used');
+  expect(shown).not.toMatch(/\b0%|\b0 GB/);
+});
+
+it.each([35, 40, 55])('uses only the more complete breakdown with %i GB of categories including Docker under /var', (categorized) => {
+  const selected = {
+    mount: '/media',
+    sizeBytes: 120 * GB,
+    usedBytes: 90 * GB,
+    accountedBytes: 85 * GB,
+    folders: [
+      { folder: '/media/var', bytes: 40 * GB },
+      { folder: '/media/var/lib/docker', bytes: 30 * GB },
+    ],
+    categories: [
+      { name: 'Docker images', bytes: 30 * GB },
+      { name: 'App data', bytes: (categorized - 30) * GB },
+    ],
+  };
+  const { view, shown } = show({ disks: [disk, selected] }, '/media');
+  const rows = view.lists['own.rows'] ?? [];
+  expect(rows.reduce((sum, row) => sum + Number(row.used), 0)).toBe(85 * GB);
+  expect(view.lists['own.disks']).toEqual([{ title: 'Main disk', used: 786 * GB, total: 1300 * GB }]);
+  expect(view.values['own.missing']).toBe(5 * GB);
+  expect(view.lists['own.kinds']).toBeUndefined();
+  const themed = viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' })));
+  for (const text of [shown, themed]) {
+    expect(text.includes('Docker images')).toBe(categorized > 40);
+    expect(text.includes('/media/var')).toBe(categorized <= 40);
+    expect(text).not.toContain('/usr');
+  }
 });

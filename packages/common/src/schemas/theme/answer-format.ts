@@ -10,8 +10,14 @@ export function sizesIn(values: readonly number[], suffix = ''): Write {
   let step = 0;
   while (step < units.length - 1 && largest / 1024 ** step >= 1000) step += 1;
   if (step > 1 && smallest / 1024 ** step < 0.1 && largest / 1024 ** (step - 1) < 10_000) step -= 1;
-  const written = digits(step && largest / 1024 ** step < 100 && smallest / 1024 ** step < 10 ? 1 : 0);
-  return (value) => ({ number: written.format(value / 1024 ** step), unit: `${units[step]}${suffix}` });
+  const precision = step && largest / 1024 ** step < 100 && smallest / 1024 ** step < 10 ? 1 : 0;
+  const written = digits(precision);
+  const smallestShown = 10 ** -precision;
+  return (value) => {
+    const amount = value / 1024 ** step;
+    const number = amount > 0 && amount < smallestShown / 2 ? `<${written.format(smallestShown)}` : written.format(amount);
+    return { number, unit: `${units[step]}${suffix}` };
+  };
 }
 
 export function figuresIn(type: string | undefined, values: readonly number[]): Write {

@@ -189,6 +189,7 @@
   min-height: 28px;
 }
 .view-bars > li > .view-amount {
+  grid-column: -2;
   text-align: end;
 }
 .view-track {

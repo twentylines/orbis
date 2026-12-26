@@ -19,6 +19,8 @@ export type KindProps = {
 };
 
 const shownFolders = 5;
+const percentUsed = figuresIn('percent', []);
+const usageLabel = (percent: number) => (percent ? `${percentUsed(percent).number}% used` : 'Empty');
 export function Storage({ title, data: { number, text, rows } }: KindProps) {
   const [used, total, free, missing] = [number('used') ?? 0, number('total') ?? 0, number('free') ?? 0, number('missing') ?? 0];
   const others = rows('disks');
@@ -33,7 +35,11 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
   const restUsed = rest.reduce((sum, row) => sum + row.used, 0);
   const sum = all.reduce((whole, row) => whole + row.used, 0);
   const size = sizesIn([total, free, ...top.map((row) => row.used), ...others.map((disk) => numberOf(disk.used) ?? 0)]);
-  const share = (bytes: number) => (used ? Math.min(100, (bytes / used) * 100) : 0);
+  const share = (bytes: number) => {
+    if (!used) return 0;
+    const percent = Math.min(100, (bytes / used) * 100);
+    return percent < 0.5 ? null : percent;
+  };
   const full = total ? (used / total) * 100 : 0;
   const written = (bytes: number) => Object.values(size(bytes)).join(' ');
   const bars = [
@@ -53,9 +59,15 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
   return (
     <div className="view-card view-storage">
       <div className="view-disk">
-        <Ring share={full} size={132} width={14} label={`${Math.round(full)}% used`}>
-          <Amount figure={{ number: String(Math.round(full)), unit: '%' }} />
-          <small>used</small>
+        <Ring share={full} size={132} width={14} label={usageLabel(full)}>
+          {full ? (
+            <>
+              <Amount figure={percentUsed(full)} />
+              <small>used</small>
+            </>
+          ) : (
+            <small>Empty</small>
+          )}
         </Ring>
         <p>
           <b>{title}</b>
@@ -74,7 +86,7 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
             const percent = whole ? (taken / whole) * 100 : 0;
             return (
               <li key={name}>
-                <Ring share={percent} size={40} width={6} label={`${Math.round(percent)}% used`} />
+                <Ring share={percent} size={40} width={6} label={usageLabel(percent)} />
                 <span className="view-name">
                   <b>{name}</b>
                   <small>

@@ -99,7 +99,7 @@ export function Ring({ share, size, width, label, children }: { share: number; s
 export type Bar = {
   title: string;
   icon: string;
-  share: number;
+  share: number | null;
   figure: Figure;
   inner?: { share: number; words: string };
   isMissing?: boolean;
@@ -116,11 +116,17 @@ export function Bars({ bars }: { bars: readonly Bar[] }) {
             <b>{title}</b>
             {inner ? <small>{inner.words}</small> : null}
           </span>
-          <span className="view-track" aria-hidden="true">
-            <i data-missing={isMissing || undefined} data-rest={/^\d+ others$/.test(title) || undefined} style={vars({ '--share': share })}>
-              {inner ? <i style={vars({ '--share': inner.share })} /> : null}
-            </i>
-          </span>
+          {share !== null ? (
+            <span className="view-track" aria-hidden="true">
+              <i
+                data-missing={isMissing || undefined}
+                data-rest={/^\d+ (others|smaller (folders?|categor(y|ies)))$/.test(title) || undefined}
+                style={vars({ '--share': share })}
+              >
+                {inner ? <i style={vars({ '--share': inner.share })} /> : null}
+              </i>
+            </span>
+          ) : null}
           <Amount figure={figure} />
         </li>
       ))}

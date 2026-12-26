@@ -2793,7 +2793,19 @@ it('reserves a storage view immediately, then fills the same view with one read'
   scan.resolve({
     disks: [
       { mount: '/media', usedBytes: 40, sizeBytes: 100 },
-      { mount: '/', usedBytes: 20, sizeBytes: 100 },
+      {
+        mount: '/',
+        usedBytes: 20,
+        sizeBytes: 100,
+        folders: [
+          { folder: '/var', bytes: 12 },
+          { folder: '/var/lib/docker', bytes: 12 },
+        ],
+        categories: [
+          { name: 'Docker images', bytes: 12 },
+          { name: 'App data', bytes: 8 },
+        ],
+      },
     ],
   });
   const { parts } = await ended(id);
@@ -2802,7 +2814,19 @@ it('reserves a storage view immediately, then fills the same view with one read'
     { id: pending?.type === 'view' ? pending.id : '', view: { values: { 'own.used': 20 }, lists: { 'own.disks': [{ title: '/media' }] } } },
   ]);
   expect(result).toContain('/media');
-  expect(JSON.parse(result).shown).not.toContain('999');
+  expect(parts[0]).toMatchObject({
+    view: {
+      lists: {
+        'own.rows': [
+          { title: 'Docker images', used: 12 },
+          { title: 'App data', used: 8 },
+        ],
+      },
+    },
+  });
+  expect(result).toContain('Docker images');
+  expect(result).toContain('App data');
+  expect(JSON.parse(result).shown).not.toMatch(/999|\/var/);
 });
 
 it('reads a folder on a paired server without measuring this server', async () => {

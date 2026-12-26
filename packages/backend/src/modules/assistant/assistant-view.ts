@@ -87,15 +87,17 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
             rows.map((row) => Number(row.value)),
           )
         : undefined;
+  const plain = !!filled || view.kind === 'storage';
   const write: FormatValue = (value, unit, as) => {
-    if (filled && figure && typeof value === 'number' && unit === (view.kind === 'storage' ? 'bytes' : type)) {
+    if (plain && figure && typeof value === 'number' && unit === (view.kind === 'storage' ? 'bytes' : type)) {
       const amount = figure(value);
       return amount.unit === '%' ? `${amount.number}%` : [amount.number, amount.unit].filter(Boolean).join(' ');
     }
     return format(value, unit, as);
   };
-  const summary = viewText(resolveTemplate(view.nodes, view, write), !!filled);
+  const summary = viewText(resolveTemplate(view.nodes, view, write), plain);
   const full = view.values['own.full'];
-  const shown = filled && view.kind === 'storage' && typeof full === 'number' ? `${format(full, 'percent')} used\n${summary}` : summary;
+  const shown =
+    view.kind === 'storage' && typeof full === 'number' && full > 0 ? `${figuresIn('percent', [])(full).number}% used\n${summary}` : summary;
   return JSON.stringify({ id: part.id, shown });
 }
