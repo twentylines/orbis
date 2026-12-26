@@ -35,7 +35,7 @@ import { getAppJob } from '@/api-client/sdk.gen';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useQuery, useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { InstallDialog } from '../../components/dialogs/install-dialog/install-dialog';
+import { LateInstallDialog } from '../../components/dialogs/install-dialog/late-install-dialog';
 import { ResetDialog } from '../../components/dialogs/reset-dialog/reset-dialog';
 import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialog';
 import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/uninstall-dialog';
@@ -54,7 +54,8 @@ import { useLocation, useNavigate } from 'react-router';
 import { useAppLauncher } from '@/desktop/app-launcher';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
-import { AppSettingsEditor } from '../../components/dialogs/update-settings-dialog/app-settings-editor';
+import { LateAppSettingsEditor, preloadAppSettingsEditor } from '../../components/dialogs/update-settings-dialog/late-app-settings-editor';
+import { useIdlePreload } from '@/lib/idle-preload';
 import { AppUpdateReview } from '../../components/app-update-review/app-update-review';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
@@ -91,6 +92,7 @@ export const menuItem = (
 export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps) => {
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
+  useIdlePreload(preloadAppSettingsEditor);
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
   const [cancelRequest, setCancelRequest] = useState<string>();
@@ -138,7 +140,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       openingInlineSettings.current = true;
       preview.openPanel(
         `${info.name} settings`,
-        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
+        <LateAppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
       );
     } else updateSettingsDisclosure.open();
   };
@@ -398,7 +400,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   return (
     <>
-      <InstallDialog
+      <LateInstallDialog
         isOpen={installDisclosure.isOpen}
         onClose={installDisclosure.close}
         info={info}

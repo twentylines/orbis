@@ -1,3 +1,4 @@
+import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { AnimatePresence, motion } from 'framer-motion';
 import { OrbisMotionConfig } from '@/desktop/motion-config';
@@ -122,6 +123,7 @@ export async function checkUpdateSources(
 }
 
 function LocalUpdates() {
+  usePreloadedMarkdown();
   const tabsId = useId();
   const location = useLocation();
   const navigate = useNavigate();

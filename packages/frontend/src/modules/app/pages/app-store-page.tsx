@@ -1,3 +1,5 @@
+import { preloadMarkdown } from '@/components/markdown/late-markdown';
+import { useIdlePreload } from '@/lib/idle-preload';
 import { useAppContext } from '@/context/app-context';
 import { useTasks } from '@/desktop/tasks';
 import {
@@ -36,7 +38,7 @@ import { ShownModules, useShownModules } from '@/desktop/shown-modules';
 import { storeCategory, storeSection, storeSections, type StoreSection } from './store-sections';
 import './app-store-page.css';
 import { ThemeStore } from '@/modules/themes/library/theme-store';
-import { InstallDialog } from '../components/dialogs/install-dialog/install-dialog';
+import { LateInstallDialog } from '../components/dialogs/install-dialog/late-install-dialog';
 import toast from 'react-hot-toast';
 import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';
 
@@ -82,6 +84,7 @@ const OneView = ({ active, apps, themes }: { active: 'apps' | 'themes'; apps: Re
 
 /** With a module it is one part of the Store with a search of its own, as a theme may show several at once. */
 function LocalStore({ module }: { module?: StoreSection }) {
+  useIdlePreload(preloadMarkdown);
   const ownCategory = storeCategory(module);
   const params = useParams<{ storeId: string; appId: string }>();
   const preview = useStorePreview();
@@ -497,7 +500,7 @@ function LocalStore({ module }: { module?: StoreSection }) {
         }
       />
       {install ? (
-        <InstallDialog
+        <LateInstallDialog
           key={install.request}
           preview={install.app}
           anchor={installAnchor}

@@ -2,7 +2,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import type { AppInfo, AppStatus } from '@/types/app.types';
 import { useTranslation } from 'react-i18next';
 import { useDrafts } from '@/desktop/page-frame';
-import { AppSettingsEditor } from './app-settings-editor';
+import { LateAppSettingsEditor } from './late-app-settings-editor';
 
 interface IProps {
   info: AppInfo;
@@ -29,7 +29,7 @@ export function UpdateSettingsDialog({ info, config, revision, isOpen, onClose }
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_SETTINGS_FORM_TITLE', { name: info.id })}</DialogTitle>
         </DialogHeader>
-        {isOpen ? <AppSettingsEditor key={info.urn} info={info} config={config} revision={revision} onSaved={onClose} /> : null}
+        {isOpen ? <LateAppSettingsEditor key={info.urn} info={info} config={config} revision={revision} onSaved={onClose} /> : null}
       </DialogContent>
     </Dialog>
   );

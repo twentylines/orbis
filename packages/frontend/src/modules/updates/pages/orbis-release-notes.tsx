@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
-import { Markdown } from '@/components/markdown/markdown';
+import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { includedOrbisReleases, groupOrbisReleaseNotes, orbisReleaseHistoryOptions, type OrbisRelease } from '@/desktop/orbis-release';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import type { OrbisReleaseChannel } from '@runtipi/common/schemas/orbis-release-channel';
@@ -39,7 +39,7 @@ function ReleaseNote({ release, children, scrollable }: { release: OrbisRelease;
         {...(scrollable ? { role: 'region', 'aria-label': 'Release notes', tabIndex: 0 } : {})}
       >
         {release.body ? (
-          <Markdown
+          <LateMarkdown
             content={release.body.trimStart().replace(/^#\s+Orbis[^\n]*\r?\n(?:\r?\n)*/i, '')}
             className="desktop-update-markdown"
             label={`${formatOrbisVersion(release.tag)} changelog`}
