@@ -952,92 +952,123 @@ form.ask-view {
   font-weight: 650;
 }
 .ask-now {
-  --ask-now-light: color-mix(in oklab, var(--desktop-accent) 45%, var(--desktop-ink));
-  position: relative;
+  --ask-now-time: 2.4s;
   display: flex;
   justify-self: start;
   align-items: center;
   gap: 8px;
-  box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
-  min-height: 32px;
+  height: 24px;
   margin: 0;
-  padding: 4px 12px 4px 8px;
-  border-radius: 10px;
-  background: var(--ask-fill);
+  color: var(--desktop-muted);
+  font-size: 1rem;
+  line-height: 24px;
+  animation:
+    ask-tile 480ms var(--ask-bounce) backwards,
+    ask-now-pass var(--ask-now-time) linear infinite;
+  transform-origin: 0 50%;
+}
+.ask-now > .ask-mark {
+  flex: none;
+}
+.ask-now > .ask-mark .orbis-logo-galaxy {
+  opacity: 0.85;
+}
+.ask-now > .ask-mark > svg:last-child {
   color: var(--desktop-ink);
-  font-size: 0.875rem;
-  font-weight: 600;
-  animation: ask-tile 480ms var(--ask-bounce) backwards;
+}
+.ask-now > .ask-mark > svg:last-child path {
+  stroke-dasharray: 34 166;
+  animation: ask-now-flow var(--ask-now-time) cubic-bezier(0.4, 0, 0.5, 1) infinite;
+}
+.ask-now > .ask-mark > svg:last-child circle {
+  animation: ask-now-beat var(--ask-now-time) ease-in-out infinite;
 }
 .ask-now > span:last-child {
   min-width: 0;
-  overflow-wrap: anywhere;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: ask-now-words 420ms var(--ask-bounce);
 }
-.ask-now > svg {
-  position: absolute;
-  inset: 1px;
-  width: calc(100% - 2px);
-  height: calc(100% - 2px);
-  overflow: visible;
-  pointer-events: none;
+:root:not([data-orbis-theme], [data-orbis-motion="reduced"], [data-orbis-effects="low"]) .ask-now > span:last-child {
+  background:
+    linear-gradient(100deg, transparent, var(--desktop-ink) 40% 60%, transparent) calc(var(--ask-now-at) * (100% + 12em) - 6em) 0 / 6em 100% no-repeat
+    var(--desktop-muted);
+  background-clip: text;
+  color: transparent;
 }
-.ask-now rect {
-  fill: none;
-  stroke: var(--ask-now-light);
-  stroke-width: 2;
-  rx: 9px;
+@property --ask-now-at {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
 }
-.ask-now rect[data-layer="groove"] {
-  stroke: color-mix(in srgb, var(--desktop-ink) 20%, transparent);
-}
-.ask-now rect:not([data-layer="groove"]) {
-  stroke-linecap: round;
-  animation: ask-now-round 3.4s linear infinite;
-}
-.ask-now rect[data-layer="glow"] {
-  stroke-width: 7;
-  stroke-opacity: 0.2;
-  stroke-dasharray: 18 32;
-}
-.ask-now rect[data-layer="light"] {
-  stroke-dasharray: 18 32;
-}
-.ask-now rect[data-layer="head"] {
-  stroke: var(--desktop-ink);
-  stroke-width: 2.5;
-  stroke-dasharray: 7 43;
-  animation-delay: -306ms;
-}
-@keyframes ask-now-round {
-  from {
-    stroke-dashoffset: 100;
+@keyframes ask-now-pass {
+  0%,
+  20% {
+    --ask-now-at: 0;
+    animation-timing-function: cubic-bezier(0.4, 0, 0.6, 1);
+  }
+  96%,
+  100% {
+    --ask-now-at: 1;
   }
 }
-:root[data-orbis-motion="reduced"] .ask-now rect:not([data-layer="groove"]) {
-  animation: none;
-  stroke-dasharray: none;
+@keyframes ask-now-flow {
+  0% {
+    stroke-dashoffset: 34;
+    opacity: 0;
+  }
+  8% {
+    opacity: 1;
+  }
+  42% {
+    opacity: 1;
+  }
+  56%,
+  100% {
+    stroke-dashoffset: -100;
+    opacity: 0;
+  }
+}
+@keyframes ask-now-beat {
+  0%,
+  36%,
+  100% {
+    scale: 1;
+  }
+  10% {
+    scale: 1.25;
+  }
+}
+@keyframes ask-now-words {
+  from {
+    opacity: 0.4;
+    translate: 0 5px;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
-  .ask-now rect:not([data-layer="groove"]) {
+  .ask-now,
+  .ask-now > .ask-mark > svg:last-child :is(path, circle),
+  .ask-now > span:last-child {
     animation: none;
-    stroke-dasharray: none;
+  }
+  .ask-now > .ask-mark > svg:last-child path {
+    opacity: 0;
   }
 }
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+  :is(.ask-now, .ask-now > .ask-mark > svg:last-child :is(path, circle), .ask-now > span:last-child) {
+  animation: none;
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .ask-now > .ask-mark > svg:last-child path {
+  opacity: 0;
+}
 :root[data-orbis-theme] .ask-now {
-  min-height: 0;
-  padding: 3px 9px 3px 6px;
-  border-radius: 0;
-  background: none;
+  height: auto;
   font: inherit;
-}
-:root[data-orbis-theme] .ask-now rect {
-  stroke-width: 1;
-  rx: 0;
-}
-:root[data-orbis-theme] .ask-now rect[data-layer="glow"] {
-  display: none;
+  line-height: 18px;
 }
 .ask-code {
   max-height: 12em;

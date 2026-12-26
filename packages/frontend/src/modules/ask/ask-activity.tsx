@@ -211,17 +211,12 @@ export function currentStep({ parts, now }: AssistantMessage, nameOf?: NameOf) {
   return `Reading ${now.subject ? words : words.charAt(0).toLowerCase() + words.slice(1)}`;
 }
 
-/** What happens at this moment, in a small copy of the bar with the same light running round it. */
+/** What happens at this moment, as a line of the answer: light leaves the still mark along its arms and passes over the words. */
 export function Now({ step }: { step?: string }) {
   const words = useSteady(step ?? 'Thinking');
   return (
     <p part="chat.note" className="ask-now">
-      <svg aria-hidden="true" focusable="false">
-        {['groove', 'glow', 'light', 'head'].map((layer) => (
-          <rect key={layer} data-layer={layer} width="100%" height="100%" pathLength={100} />
-        ))}
-      </svg>
-      <AskMark size={18} lit={false} />
+      <AskMark size={18} lit />
       <span key={words}>{words}</span>
     </p>
   );
