@@ -2,7 +2,7 @@ import type { Icon } from '@runtipi/common/schemas/theme/manifest';
 import { createContext, useContext, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { own } from '@/modules/widgets/template-view';
-import { IconAlertTriangle, IconFolder, IconHelpCircle, IconInfoCircle, IconMessageCircle } from '@tabler/icons-react';
+import { IconAlertTriangle, IconFolder, IconHelpCircle, IconInfoCircle, IconMessageCircle, IconSearch } from '@tabler/icons-react';
 import { pageDetails, pageIds } from '../workspace/page-registry';
 
 export type Icons = Record<string, Icon>;
@@ -24,6 +24,7 @@ function Named({ name, alt, classes, icons, asset }: { name: string; alt: string
 
 const signs = {
   'page.assistant': IconMessageCircle,
+  'page.search': IconSearch,
   folder: IconFolder,
   'message.question': IconHelpCircle,
   'message.warning': IconAlertTriangle,

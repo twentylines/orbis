@@ -219,7 +219,7 @@ export function createPageArrangement(
     );
     return place ? createPortal(contents, place) : contents;
   }
-  return { View, shows, covers: (id) => tabbed.has(`${page}.${id}`) };
+  return { View, shows, covers: (id) => tabbed.has(`${page}.${id}`), ...(picture && { picture }) };
 }
 
 function Entry({

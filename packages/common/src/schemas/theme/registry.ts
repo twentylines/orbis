@@ -66,7 +66,7 @@ export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
 export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
 export type WidgetSize = (typeof widgetSizes)[number];
 
-export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant'] as const;
+export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant', 'search'] as const;
 export type PageName = (typeof pages)[number];
 
 type Module = { kind: ModuleKind; page?: PageName | 'app'; label: string; about: string };
@@ -80,6 +80,8 @@ const updates = (label: string, about: string) => ({ kind: 'collection', page: '
 const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'tasks', label, about }) as const;
 
 const assistant = (label: string, about: string) => ({ kind: 'collection', page: 'assistant', label, about }) as const;
+
+const search = (label: string, about: string) => ({ kind: 'collection', page: 'search', label, about }) as const;
 
 /** The pieces pages are made of. Each page lists the same names with what they render. */
 export const modules = {
@@ -155,12 +157,19 @@ export const modules = {
   'assistant.model': assistant('Model', 'A list of the AI models this server can use.'),
   'assistant.effort': assistant('Effort', 'A list of how long the model may think. Only there when the model has a choice.'),
   'assistant.history': assistant('Earlier questions', 'The conversations of this account, to go on with or delete.'),
+  'search.question': search('Words', 'The line to type in. Enter takes the marked result.'),
+  'search.results': search(
+    'Results',
+    'Apps, pages, settings, commands and calculations that fit, as list.item with icon, label and detail. One click does it.',
+  ),
 } as const satisfies Record<string, Module>;
 export type ModuleName = keyof typeof modules;
 
 /** The pages with every category that can open as a window of its own, and the page of one app. */
-type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}` | `assistant.${string}`>;
-export const categoryNames = (Object.keys(modules) as ModuleName[]).filter((name): name is CategoryName => !/^(?:home|apps?|assistant)\./.test(name));
+type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}` | `assistant.${string}` | `search.${string}`>;
+export const categoryNames = (Object.keys(modules) as ModuleName[]).filter(
+  (name): name is CategoryName => !/^(?:home|apps?|assistant|search)\./.test(name),
+);
 export type PageTemplate = `page.${PageName | CategoryName | 'app'}`;
 export const pageTemplates: readonly PageTemplate[] = [...pages, 'app' as const, ...categoryNames].map((name) => `page.${name}` as const);
 
@@ -852,6 +861,8 @@ export const data = {
   'assistant.working': { type: 'flag', in: ['page.assistant'], about: 'An answer is being written, or Orbis is doing something for it.' },
   'assistant.model': { type: 'text', in: ['page.assistant'], about: 'The model that answers.' },
   'assistant.company': { type: 'text', in: ['page.assistant'], about: 'The company the questions and what is looked up go to.' },
+  'search.text': { type: 'text', in: ['page.search'], about: 'What was typed. Absent while the line is empty.' },
+  'search.count': { type: 'number', in: ['page.search'], about: 'How many results there are.' },
   'page.view': { type: 'text', in: inPages, about: 'The view chosen with set-view, kept in this browser. "default" until somebody chooses.' },
   'cpu.live': { type: 'series', in: inPages, about: 'Processor use in percent, one number per second, up to the last 4 minutes.' },
   'memory.live': { type: 'series', in: inPages, about: 'Memory use in percent, the same way.' },
@@ -1071,7 +1082,7 @@ export const actions = {
   'add-app': { target: null, about: 'Adds an app that is in no store.' },
   'add-link': { target: null, about: 'Adds an external link.' },
   'open-link': { target: 'link', about: 'Opens an external link in a new tab. Only inside <repeat items="links">.' },
-  search: { target: null, about: 'Opens the search.' },
+  search: { target: null, about: 'Opens the search: the window of page.search.html, or without that file a panel over everything.' },
   'open-assistant': { target: null, about: 'Opens Ask Orbis. The control is not there while no AI tool is connected.' },
   'new-conversation': { target: null, in: ['page.assistant'], about: 'Starts again with an empty conversation. [disabled] while it is empty.' },
   'stop-answer': { target: null, in: ['page.assistant'], about: 'Stops the answer. [disabled] while none is written.' },

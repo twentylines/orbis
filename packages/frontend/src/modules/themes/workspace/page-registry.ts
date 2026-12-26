@@ -6,7 +6,7 @@ import { updateSections } from '@/modules/updates/pages/update-sections';
 import { taskSections } from '@/desktop/task-sections';
 
 export type PageLocation = { pathname: string; search: string; hash: string };
-export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks' | 'assistant';
+export type PageId = 'home' | 'apps' | 'store' | 'monitor' | 'updates' | 'settings' | 'tasks' | 'assistant' | 'search';
 /** `app` is the address of the one app this window is about, "store/id". */
 export type WindowTarget = { key: string; page: PageId; category?: string; app?: string; title: string };
 /** What a theme says about the window of a page, of "settings.security", or of one app as "app". */
@@ -21,6 +21,7 @@ const pagePaths: Record<PageId, string> = {
   settings: '/settings',
   tasks: '/tasks',
   assistant: '/ask',
+  search: '/search',
 };
 export const pageIds = Object.keys(pagePaths) as PageId[];
 export const pagePath = (page: PageId) => pagePaths[page];
@@ -28,7 +29,7 @@ export const pagePath = (page: PageId) => pagePaths[page];
 const under = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 export const pageAt = (pathname: string) => (pathname === '/time-machine' ? 'settings' : pageIds.find((page) => under(pathname, pagePaths[page])));
 /** Pages that are in no list of pages, because they are not always there. */
-const otherPages: Partial<Record<PageId, string>> = { assistant: 'Ask Orbis' };
+const otherPages: Partial<Record<PageId, string>> = { assistant: 'Ask Orbis', search: 'Search' };
 export const pageLabel = (page: PageId) => pageDetails(page)?.label ?? otherPages[page] ?? page;
 export const pageDetails = (page: PageId) => desktopNavigation.find(({ path }) => path === pagePaths[page]);
 

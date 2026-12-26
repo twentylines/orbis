@@ -24,7 +24,7 @@ import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
 import { pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
 import { RightClick, type Menus, type MenuWindow } from './right-click';
-import { SearchField, useSearchRows } from './shell-search';
+import { SearchField, SearchKeys, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
 import { useMessagePlace } from './use-message-place';
 import './shell.css';
@@ -194,7 +194,8 @@ export function createThemeShell({
     const messages = useRef<HTMLDivElement>(null);
     useMessagePlace(messages, corner, area);
     const outer = useContext(ShellActionsContext);
-    const looks = useLook()?.theme?.windows ?? {};
+    const look = useLook();
+    const looks = look?.theme?.windows ?? {};
     const client = useQueryClient();
     const search = useSearchRows();
     const given = {
@@ -341,7 +342,7 @@ export function createThemeShell({
         </div>
         {hasStart && open ? <StartMenu nodes={start} trigger={starter} asset={asset} picture={picture} close={() => setOpen(false)} /> : null}
         <div className="shell-search-place" data-search-place inert>
-          <CommandSearch />
+          {look?.theme?.pages.search ? <SearchKeys open={() => workspace.openPage('search')} /> : <CommandSearch />}
         </div>
         <RightClick menus={menus} host={host} windowOf={windowOf} />
         {question}

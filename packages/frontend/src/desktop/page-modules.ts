@@ -46,6 +46,8 @@ export type PageArrangement = {
   shows: (id: string) => boolean;
   /** Whether it has a place of its own for what the address of this module stands for. */
   covers?: (id: string) => boolean;
+  /** Its picture for a page, a category or an app. */
+  picture?: (name: string, alt: string, classes: string[]) => ReactNode;
 };
 
 export const PageArrangementsContext = createContext<Partial<Record<string, PageArrangement>>>({});

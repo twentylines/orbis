@@ -6,3 +6,8 @@ export const askSections = [
   { id: 'effort', label: 'Effort' },
   { id: 'history', label: 'Earlier questions' },
 ] as const;
+/** The parts of the search in a window. */
+export const searchSections = [
+  { id: 'question', label: 'Words' },
+  { id: 'results', label: 'Results' },
+] as const;

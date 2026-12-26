@@ -1,6 +1,5 @@
 import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconTrash } from '@tabler/icons-react';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
@@ -14,6 +13,7 @@ import { AskChat } from './ask-chat';
 import { effortName, modelsOf } from './ask-models';
 import { askSections } from './ask-sections';
 import { onQuestion, takeQuestion } from './ask-window';
+import { Whole } from './ask-whole';
 import { useAsk, type Ask } from './use-ask';
 import './ask.css';
 import './ask-page.css';
@@ -133,20 +133,6 @@ function AskWindow() {
       </div>
     </Whole>
   );
-}
-
-/** Takes the whole inside of the window, so that only the conversation scrolls. */
-function Whole({ children }: { children: ReactNode }) {
-  const place = usePageFrame()?.place;
-  useLayoutEffect(() => {
-    if (!place) return;
-    place.dataset.drawn = '';
-    return () => {
-      delete place.dataset.drawn;
-    };
-  }, [place]);
-  const page = <div className="page-arrangement ask-page">{children}</div>;
-  return place ? createPortal(page, place) : page;
 }
 
 function Unready({ text, openSettings }: { text: string; openSettings: () => void }) {

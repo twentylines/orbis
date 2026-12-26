@@ -2,8 +2,9 @@ import { createSearchMatcher } from '@runtipi/common/search';
 import { limits, lists } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import { commandSearchEvent, openCommandSearch } from '@/desktop/command-search-event';
 import { own } from '@/modules/widgets/template-view';
 import { usePlaceRows } from '../workspace/page-names';
 
@@ -27,6 +28,27 @@ export function useSearchRows(): ShellSearch {
       .slice(0, Math.min(lists.results.limit, limits.listEntries));
   }, [wanted, installed, places]);
   return { text, type, rows };
+}
+
+/** For a theme whose search is a window. */
+export function SearchKeys({ open }: { open: () => void }) {
+  const latest = useRef(open);
+  latest.current = open;
+  useEffect(() => {
+    const asked = () => latest.current();
+    const pressed = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
+      event.preventDefault();
+      openCommandSearch();
+    };
+    window.addEventListener(commandSearchEvent, asked);
+    window.addEventListener('keydown', pressed);
+    return () => {
+      window.removeEventListener(commandSearchEvent, asked);
+      window.removeEventListener('keydown', pressed);
+    };
+  }, []);
+  return null;
 }
 
 export function SearchField({
