@@ -28,7 +28,10 @@ export const HintedLabel = ({ label, hint, anchor }: { label: string; hint: stri
     <Tooltip className="tooltip" anchorSelect={`.${anchor}`}>
       {hint}
     </Tooltip>
-    {label} <span className={`ms-1 form-help ${anchor}`}>?</span>
+    {label}{' '}
+    <span part="form.help" className={`ms-1 form-help ${anchor}`}>
+      ?
+    </span>
   </>
 );
 

@@ -104,7 +104,7 @@ export function useAppPanels({ info, app, metadata }: IProps): { metaTabId: stri
             </AlertDescription>
           </div>
         </Alert>
-        <div className="card">
+        <div part="card" className="card">
           {isUserApp && (
             <div className="card-header d-flex justify-content-between align-items-center">
               <h3 className="mb-0">{t('APP_DETAILS_NOTES')}</h3>

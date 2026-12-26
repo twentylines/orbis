@@ -573,9 +573,12 @@ const named = {
   'form.row': { about: 'One setting with its name, control and help.', states: ['invalid', 'disabled'] },
   'form.label': { about: 'The name of a setting.' },
   'form.hint': { about: 'The help below a setting.' },
+  'form.help': { about: 'The question mark behind a name. What it says opens as a tooltip.' },
   'form.problem': { about: 'What is wrong with a setting.', essential: true },
   'form.actions': { about: 'Save, cancel and apply.', essential: true },
 
+  choices: { about: 'A row of buttons of which one is on, such as Stable and Preview. Each is a button, the one that is on is [selected].' },
+  'choices.mark': { about: 'What slides behind the chosen button or tab. Hide it to paint [selected] yourself.' },
   tab: { about: 'One tab.', states: ['selected', 'disabled'], pieces: ['icon', 'label'], essential: true },
   'tab.list': { about: 'The row of tabs. [side] is a column beside the panel.', states: ['side'], essential: true },
   'tab.panel': { about: 'What the chosen tab shows.', essential: true },

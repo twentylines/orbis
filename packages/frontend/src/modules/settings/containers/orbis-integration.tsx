@@ -214,7 +214,7 @@ export function OrbisIntegration() {
     setSecret(undefined);
   };
   return (
-    <section id="setting-orbis-integration" className="orbis-integration" aria-labelledby="orbis-integration-heading">
+    <section part="section" id="setting-orbis-integration" className="orbis-integration" aria-labelledby="orbis-integration-heading">
       <h2 id="orbis-integration-heading" tabIndex={-1}>
         <OrbisLogo size={26} /> <span className="orbis-control-label">Orbis</span>
       </h2>

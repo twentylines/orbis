@@ -33,7 +33,7 @@ export function PairedAppLogs({ server, urn }: { server: ClusterServer; urn: str
   const logs = log.data?.logs ?? [];
   return (
     <Suspense fallback={<output>Loading container logs…</output>}>
-      <div className="card">
+      <div part="card" className="card">
         <div className="card-body">
           <output className="app-log-connection">
             {log.error

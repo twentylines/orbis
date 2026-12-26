@@ -8,7 +8,7 @@ export const AppLogs = ({ appUrn }: { appUrn: string }) => {
 
   return (
     <Suspense fallback={<output>Loading container logs…</output>}>
-      <div className="card">
+      <div part="card" className="card">
         <div className="card-body">
           <output className="app-log-connection">
             {status === 'connected'

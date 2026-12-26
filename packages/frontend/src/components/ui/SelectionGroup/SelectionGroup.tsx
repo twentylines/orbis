@@ -36,13 +36,17 @@ export function SelectionGroup({ as = 'div', className, children, ...props }: HT
   const contents = (
     <>
       <span className="orbis-selection-layer" aria-hidden="true">
-        <span ref={pill} className="orbis-selection-background" hidden />
+        <span ref={pill} part="choices.mark" className="orbis-selection-background" hidden />
       </span>
       {children}
     </>
   );
   const attributes = {
-    ...(props.role === 'tablist' ? { part: 'tab.list' } : undefined),
+    ...(props.role === 'tablist'
+      ? { part: 'tab.list' }
+      : as === 'fieldset' || props.role === 'group' || props.role === 'radiogroup'
+        ? { part: 'choices' }
+        : undefined),
     ...props,
     className: clsx('orbis-selection-group', className),
     ref: (element: HTMLElement | null) => {

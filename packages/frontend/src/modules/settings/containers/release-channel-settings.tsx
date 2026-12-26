@@ -219,7 +219,7 @@ export function ReleaseChannelSettings() {
           <h2 id={`${id}-title`}>Release channel</h2>
         </div>
         {status.data && !status.isError ? (
-          <fieldset className="release-channel-switch" aria-labelledby={`${id}-title`} aria-busy={busy} data-channel={current}>
+          <fieldset part="choices" className="release-channel-switch" aria-labelledby={`${id}-title`} aria-busy={busy} data-channel={current}>
             {(['stable', 'nightly'] as const).map((channel) => (
               <button
                 part="button"
@@ -231,6 +231,7 @@ export function ReleaseChannelSettings() {
               >
                 {current === channel ? (
                   <motion.span
+                    part="choices.mark"
                     className="release-channel-selection"
                     layout="position"
                     layoutId={`${id}-selection`}

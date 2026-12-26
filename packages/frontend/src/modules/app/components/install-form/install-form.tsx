@@ -169,7 +169,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
                   <Tooltip className="tooltip" id={fieldId(hint.id)}>
                     {hint.text}
                   </Tooltip>
-                  <span className="ms-1 form-help" data-tooltip-id={fieldId(hint.id)}>
+                  <span part="form.help" className="ms-1 form-help" data-tooltip-id={fieldId(hint.id)}>
                     ?
                   </span>
                 </>

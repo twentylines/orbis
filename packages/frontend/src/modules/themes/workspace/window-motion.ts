@@ -118,6 +118,10 @@ export function followWindows({ window: shape, ms }: Motion): () => void {
   };
 }
 
+/** Orbis says something in place of the app, for example that it only opens in a tab. */
+const explains = (app: Element) =>
+  !app.querySelector('iframe:not([hidden])') && app.querySelector('[part~="notice"]:not([aria-busy="true"])') !== null;
+
 /** Marks the desktop from the moment an app window opens until its first page has loaded. */
 export function followStarts(): () => void {
   const mark = (starting: boolean) => {
@@ -133,7 +137,7 @@ export function followStarts(): () => void {
   };
   const known = new WeakSet<Element>();
   const watch = new MutationObserver(() => {
-    for (const element of waiting) if (!element.isConnected) settle(element);
+    for (const element of waiting) if (!element.isConnected || explains(element)) settle(element);
     for (const element of document.querySelectorAll('[data-app-window]')) {
       if (known.has(element)) continue;
       known.add(element);

@@ -88,5 +88,11 @@ test('the desktop waits until the page of an app has loaded, or its window is go
   other.remove();
   await settled();
   expect(desktop.dataset.starting).toBeUndefined();
+  const refused = add('<dialog part="window" data-app-window="photos"></dialog>', box(0, 0, 9, 9));
+  await settled();
+  expect(desktop.dataset.starting).toBe('true');
+  refused.innerHTML = '<section part="notice">Opens in a tab only</section>';
+  await settled();
+  expect(desktop.dataset.starting).toBeUndefined();
   end();
 });

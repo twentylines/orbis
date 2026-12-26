@@ -11,9 +11,9 @@ type Props = {
 };
 
 const EnabledBadge = ({ enabled }: { enabled: boolean }) => (
-  <span className="app-store-state">
-    <span className="app-store-state-dot" data-enabled={enabled} aria-hidden="true" />
-    <span>{enabled ? 'Enabled' : 'Disabled'}</span>
+  <span part="status" data-level={enabled ? 'success' : undefined} className="app-store-state">
+    <span part="status.icon" className="app-store-state-dot" data-enabled={enabled} aria-hidden="true" />
+    <span part="status.label">{enabled ? 'Enabled' : 'Disabled'}</span>
   </span>
 );
 
@@ -30,7 +30,7 @@ export const AppStoresTable = ({ appStores }: Props) => {
     <div ref={list} className="app-stores d-flex flex-column" data-dialog-focus-fallback="" tabIndex={-1}>
       <ul className="app-stores-list" aria-label="App stores">
         {appStores.map((appStore) => (
-          <li className="app-store-card" key={appStore.slug}>
+          <li part="card" className="app-store-card" key={appStore.slug}>
             <div className="app-store-identity">
               <h3 className="app-store-name">
                 <WrapWords text={appStore.name} />
