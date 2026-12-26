@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { dateSpot } from './blocks';
 import { homeOrder } from './home-cards';
 import { TemplateView } from './template-view';
 import { cachedPlaces, combineReadings, useWidgetPlace } from './widget-data';
@@ -574,4 +575,20 @@ test('a draft in a conversation is shown only as the version that was meant', as
 test('a new widget starts without a mistake', () => {
   expect(checkFolder(starter())).toMatchObject({ ok: true, messages: [] });
   expect(decode(starter().get('template.html'))).toContain('widget.header');
+});
+
+test('writes the date of the clock where no hand is', () => {
+  const spots = new Map([
+    ['below', 180],
+    ['above', 0],
+    ['right', 90],
+    ['left', 270],
+  ]);
+  const near = (spot: string, hand: number) => Math.abs(((hand - (spots.get(spot) ?? Number.NaN) + 540) % 360) - 180);
+  for (let time = 0; time < 720; time++) {
+    const [hour, minute] = [time / 2, (time % 60) * 6];
+    const spot = dateSpot(hour, minute);
+    expect(Math.min(near(spot, hour), near(spot, minute))).toBeGreaterThanOrEqual(45);
+  }
+  expect(dateSpot(239, 348)).toBe('below');
 });
