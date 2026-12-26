@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -134,13 +134,15 @@ impl Master {
 
     fn open(&self, mut sealed: Vec<u8>) -> Option<Vec<u8>> {
         let length = sealed.len().checked_sub(32)?;
-        let tag = sealed.split_off(length + 16);
-        let mut data = sealed.split_off(16);
-        if !bool::from(self.tag(&sealed, &data).ct_eq(&tag)) {
+        let (start, rest) = sealed.split_at_mut(16);
+        let (data, tag) = rest.split_at_mut(length);
+        if !bool::from(self.tag(start, data).ct_eq(tag)) {
             return None;
         }
-        self.stream(&sealed, &mut data);
-        Some(data)
+        self.stream(start, data);
+        sealed.copy_within(16..16 + length, 0);
+        sealed.truncate(length);
+        Some(sealed)
     }
 }
 
@@ -336,10 +338,17 @@ fn write(at: &Path, place: &str, name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_small(path: &Path) -> io::Result<Vec<u8>> {
-    if fs::metadata(path)?.len() > LIMIT {
+    let file = File::open(path)?;
+    let size = file.metadata()?.len();
+    if size > LIMIT {
         return Err(invalid(DAMAGED));
     }
-    fs::read(path)
+    let mut data = Vec::with_capacity(size as usize);
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err(invalid(DAMAGED));
+    }
+    Ok(data)
 }
 
 /// A new key file for the same history.
@@ -477,7 +486,7 @@ impl Repository {
             here: here(),
             stored: 0,
         };
-        let config: Value = repository.document(&read_small(&repository.at.join("config"))?)?;
+        let config: Value = repository.document(read_small(&repository.at.join("config"))?)?;
         if config["version"] != 2 {
             return Err(refuse("This history was made by a newer or much older program."));
         }
@@ -659,8 +668,8 @@ impl Repository {
         }
     }
 
-    fn document<T: DeserializeOwned>(&self, sealed: &[u8]) -> io::Result<T> {
-        let plain = self.master.open(sealed.to_vec()).ok_or_else(|| invalid(DAMAGED))?;
+    fn document<T: DeserializeOwned>(&self, sealed: Vec<u8>) -> io::Result<T> {
+        let plain = self.master.open(sealed).ok_or_else(|| invalid(DAMAGED))?;
         let plain = match plain.first() {
             Some(2) => {
                 let mut text = Vec::new();
@@ -678,7 +687,7 @@ impl Repository {
         if hex(sha(&sealed)) != name {
             return Err(invalid(DAMAGED));
         }
-        self.document(&sealed)
+        self.document(sealed)
     }
 
     fn write(&mut self, place: &str, value: &impl Serialize) -> io::Result<String> {
