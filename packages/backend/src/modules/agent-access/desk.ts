@@ -666,9 +666,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   const answer = {
     verified,
     changed,
-    ...(verified && !changed && !note
-      ? { message: 'It was already like this. It was saved again, and open browsers show it anew.' }
-      : message && { message }),
+    ...(verified && !changed ? { message: 'It was already like this. It was saved again, and open browsers show it anew.' } : message && { message }),
     now: lookRows(desk, now, desk).map(({ label, value }) => `${label}: ${value.split(' → ').at(-1)}`),
     ...(fits && { undo }),
     ...(notes && { note: notes }),
