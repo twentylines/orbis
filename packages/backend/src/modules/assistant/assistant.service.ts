@@ -57,7 +57,22 @@ import type {
   AssistantStatus,
   AssistantSteps,
 } from '@runtipi/common/schemas/assistant';
-import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
+import {
+  type Observable,
+  Subject,
+  auditTime,
+  concat,
+  defer,
+  from,
+  map,
+  of,
+  startWith,
+  firstValueFrom,
+  filter,
+  takeUntil,
+  fromEvent,
+  timeout,
+} from 'rxjs';
 import { type Plan, planOf } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
 import { agentTools, subjectOf } from '../agent-access/agent-tools';
@@ -1206,9 +1221,14 @@ export class AssistantService implements OnModuleDestroy {
 
   private async waitForDecision(run: Run, part: AssistantAction | AssistantRequest) {
     const { conversation, stop } = run;
-    const deadline = Date.now() + 15 * 60_000;
-    while (!stop.signal.aborted && ['waiting', 'running'].includes(part.state) && Date.now() < deadline)
-      await delay(150, undefined, { signal: stop.signal }).catch(() => undefined);
+    if (!stop.signal.aborted && ['waiting', 'running'].includes(part.state))
+      await firstValueFrom(
+        run.changed.pipe(
+          filter(() => !['waiting', 'running'].includes(part.state)),
+          takeUntil(fromEvent(stop.signal, 'abort')),
+          timeout({ first: 15 * 60_000 }),
+        ),
+      ).catch(() => undefined);
     if (stop.signal.aborted || ['waiting', 'running'].includes(part.state))
       return 'Still waiting for the person or task. End this answer. Orbis will resume from the result. Do not repeat this call.';
     if (conversation.suggestions[part.id]?.stage === 'resume') {
@@ -1731,14 +1751,18 @@ ${JSON.stringify({ requested, outcomes })}`;
             }
             await this.rollout.finish(action.id);
           }
+          const api = () => this.api(port, conversation.userId);
+          const result = await taskResult(api, followed, taskId, task, conversation.secrets, (app) => this.apps().ready(api(), app, signal));
+          const fresh =
+            task.status === 'succeeded' && suggestion.tool === 'install_app'
+              ? await this.apps()
+                  .freshInstall(suggestion.input.app, taskId)
+                  .catch(() => undefined)
+              : undefined;
+          if (signal.aborted || suggestion.stop) return;
           action.state = task.status === 'succeeded' ? 'done' : task.status === 'unconfirmed' ? 'unsure' : 'failed';
-          action.result = await taskResult(() => this.api(port, conversation.userId), followed, taskId, task, conversation.secrets);
-          if (action.state === 'done' && suggestion.tool === 'install_app') {
-            const fresh = await this.apps()
-              .freshInstall(suggestion.input.app, taskId)
-              .catch(() => undefined);
-            this.setup.record(message, action, suggestion, fresh);
-          }
+          action.result = result;
+          this.setup.record(message, action, suggestion, fresh);
           delete action.isTask;
           suggestion.stage = 'resume';
           await this.save(conversation);
@@ -1751,7 +1775,9 @@ ${JSON.stringify({ requested, outcomes })}`;
           return;
         }
         if (!task && Date.now() - started > (host ? 120000 : 15000)) throw new Error('The task is no longer in the task centre.');
-        await delay(host ? 3000 : 1000, undefined, { signal });
+        const changes = host ? undefined : this.tasks.changesForClient?.();
+        if (changes) await firstValueFrom(changes.pipe(takeUntil(fromEvent(signal, 'abort')), timeout({ first: 1000 }))).catch(() => undefined);
+        else await delay(host ? 3000 : 1000, undefined, { signal });
       }
     })
       .catch(async (error) => {

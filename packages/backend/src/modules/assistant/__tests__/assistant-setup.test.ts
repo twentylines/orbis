@@ -101,3 +101,26 @@ it('keeps temporary session and onboarding credentials out of results', () => {
   const output = JSON.stringify(new Secrets().clean({ session: { sid: 'private-session', csrf: 'private-csrf' }, auth_code: 'private-code' }, app));
   expect(output).not.toContain('private-');
 });
+
+it('keeps the install result pending until its own service has answered', async () => {
+  const { taskResult } = await import('../assistant-jobs');
+  const ready = Promise.withResolvers<boolean>();
+  let done = false;
+  const task = taskResult(
+    () => {
+      throw Error('offline');
+    },
+    'install_app',
+    'abc',
+    fromPartial({ appUrn: 'music:store', status: 'succeeded' }),
+    undefined,
+    () => ready.promise,
+  ).then((result) => {
+    done = true;
+    return result;
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  expect(done).toBe(false);
+  ready.resolve(false);
+  expect(await task).toContain('not ready yet');
+});

@@ -426,6 +426,10 @@ export class AssistantPeer {
             ? 'failed'
             : 'running';
     const phase = task.phase && hideSecretLines(secrets?.mask(task.phase, true) ?? task.phase);
-    return { state, progress: { id, status: task.status, phase }, result: await taskResult(api, tool, id, task, secrets) };
+    return {
+      state,
+      progress: { id, status: task.status, phase },
+      result: await taskResult(api, tool, id, task, secrets, (app) => this.apps().ready(api(), app, AbortSignal.timeout(15000))),
+    };
   }
 }
