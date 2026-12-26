@@ -467,6 +467,13 @@ function translateCompose(
       const translated = attempt(() => rewrite(value));
       if (translated !== undefined) service[key] = translated;
     }
+    if (
+      source.image === 'archivebox/archivebox:0.9.77@sha256:f63170551ec48d7aa087c71e2d093156dbf4b4ed8680e2f97f22483e3bc71e55' &&
+      service.user === undefined
+    )
+      service.user = '911:911';
+    if (source.image === 'guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f' && !service.healthcheck)
+      service.healthcheck = { interval: '10s' };
     // Umbrel ignores a check that never succeeds, but Orbis waits for it. The name can mean IPv6, where many apps do not answer.
     const check = service.healthcheck;
     if (isRecord(check) && check.test)
@@ -500,6 +507,11 @@ function translateCompose(
       if (!Array.isArray(source.volumes) || source.volumes.length > 64) issues.add('Invalid Umbrel volume list.');
       else service.volumes = source.volumes.map((mount) => attempt(() => volume(mount)));
     }
+    const temporary = typeof service.tmpfs === 'string' ? [service.tmpfs] : service.tmpfs;
+    if (Array.isArray(temporary) && temporary.every((target) => typeof target === 'string' && /^\/[\w./-]+$/.test(target))) {
+      service.volumes = [...(Array.isArray(service.volumes) ? service.volumes : []), ...temporary.map((target) => ({ type: 'tmpfs', target }))];
+      delete service.tmpfs;
+    }
     if (source.depends_on !== undefined) {
       const dependencies = Array.isArray(source.depends_on)
         ? Object.fromEntries(source.depends_on.map((name) => [String(name), {}]))
@@ -527,6 +539,19 @@ function translateCompose(
     }
     if (name === main) service['x-runtipi'] = { is_main: true, internal_port: internalPort };
     services[name] = service;
+  }
+  const database = services.db;
+  if (isRecord(database) && String(database.image).startsWith('mariadb:') && isRecord(database.healthcheck)) {
+    const test = database.healthcheck.test;
+    if (Array.isArray(test) && test[0] === 'CMD-SHELL' && test[1] === 'mysqladmin ping -h localhost -u $$MYSQL_USER --password=$$MYSQL_PASSWORD') {
+      test[1] = test[1].replace('localhost', '127.0.0.1');
+      for (const service of Object.values(services)) {
+        if (isRecord(service) && Array.isArray(service.depends_on) && service.depends_on.includes('db'))
+          service.depends_on = Object.fromEntries(
+            service.depends_on.map((name) => [name, { condition: name === 'db' ? 'service_healthy' : 'service_started' }]),
+          );
+      }
+    }
   }
   for (const [name, service] of Object.entries(services) as [string, Record<string, unknown>][]) {
     const restart = String(service.restart);
