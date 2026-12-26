@@ -4343,6 +4343,7 @@ export type ThemesReadCatalogueData = {
     query: {
         search: string;
         category: string;
+        refresh?: string;
     };
     url: '/api/themes/catalogue';
 };
