@@ -2547,20 +2547,18 @@ it('opens an installed app by name without asking for an id or accepting a URL',
   );
 });
 
-it('checks a password separately from Full access and runs only the reviewed command', async () => {
+it.each(['full', 'unattended'])('checks a password separately for root and runs only the reviewed command in %s', async (mode) => {
   await enable();
-  await send('POST', '/full', { allow: true });
+  await send('POST', `/${mode}`, { allow: true });
   const input = { access: 'root', reason: 'Check file permissions', changes: 'Set permissions', command: 'chmod 600 /etc/example' };
   const auth = vi.mocked(app.get(AuthService).verifySensitiveAction);
   auth.mockResolvedValue(fromPartial(user));
-  expect((await send('POST', '/root', { allow: true, password: 'confirm' })).status).toBe(403);
+  expect((await send('POST', '/root', { allow: true })).status).toBe(403);
   program = async ({ key }, say) => {
     await use(key, 'run_on_server', input);
     say({ done: true });
   };
-  const { id } = (await (
-    await send('POST', '/messages', { text: 'Fix permissions', program: 'claude:anna', mode: 'full' })
-  ).json()) as AssistantConversation;
+  const { id } = (await (await send('POST', '/messages', { text: 'Fix permissions', program: 'claude:anna', mode })).json()) as AssistantConversation;
   const [card] = actions(await ended(id));
   expect(card).toMatchObject({ state: 'waiting', code: input.command, rootCommand: true });
   if (!card) throw Error('Missing card');
