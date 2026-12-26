@@ -1,6 +1,6 @@
 import './memory-lane-settings.css';
-import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer } from '@tabler/icons-react';
-import { useId, useState, type FormEvent, type ReactNode } from 'react';
+import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer, IconX } from '@tabler/icons-react';
+import { useId, useReducer, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
@@ -8,6 +8,7 @@ import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogConten
 import { Grow } from '@/components/ui/Grow/Grow';
 import { Input } from '@/components/ui/Input';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import type { BackupCredentials } from '../system-backups/backup-api';
@@ -15,11 +16,12 @@ import { accountProblem, BackupAccountFields, type AccountProblem } from '../sys
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
-import { shapeOf } from './lane-model';
+import { acceptsSameDisk, sameDisk, shapeOf, type SameDisk, type SameDiskEvent } from './lane-model';
 import { ago, dayLabel, nextLabel, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
+import { markRestoreSeen, restoreSeen } from './restore-notice';
 
 type History = Extract<HistorySnapshot, { available: true }>;
 type Fold = 'schedule' | 'place' | 'key';
@@ -75,6 +77,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const { open, lane } = useMemoryLaneOpener(source);
   const [fold, setFold] = useState<Fold | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [seen, setSeen] = useState<string | null>(null);
   const foldId = useId();
   const data = query.data;
   const history = data?.available ? data : undefined;
@@ -93,12 +96,6 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (feedback) return { tone: 'danger', text: feedback };
     const { restore, run, place, moments } = history;
     const subject = restoreSubject(source.appName, restore?.app, restore?.path);
-    if (restore?.status === 'rolled-back')
-      return {
-        tone: 'warning',
-        text: `${subject ?? 'The server'} was not put back. ${restore.message}`,
-        action: { label: 'Choose another', run: () => open(restore.app, null, restore.moment) },
-      };
     if (history.locked)
       return { tone: 'warning', text: 'Locked. It needs its recovery key.', action: { label: 'Unlock', run: () => setFold('key') } };
     if (place.state === 'wrong')
@@ -149,6 +146,8 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     return { tone: undefined, text: `Safe · last moment ${ago(last.at)}`, tail: history.next ? ` · next ${nextLabel(history.next)}` : undefined };
   })();
 
+  const undone =
+    history?.restore?.status === 'rolled-back' && !restoreSeen(history.restore.id) && seen !== history.restore.id ? history.restore : null;
   const busy = history?.run?.status === 'running' || history?.restore?.status === 'running';
   const primary = status.action ? (
     <Button
@@ -200,6 +199,28 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
           </p>
           {primary}
         </div>
+        {undone ? (
+          <div className="mls-row mls-result">
+            <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" />
+            <p>
+              {restoreSubject(source.appName, undone.app, undone.path) ?? 'The server'} was not put back. {undone.message}
+            </p>
+            <button type="button" className="mls-link" onClick={() => open(undone.app, null, undone.moment)}>
+              Choose another
+            </button>
+            <button
+              type="button"
+              className="mls-dismiss"
+              aria-label="Dismiss"
+              onClick={() => {
+                markRestoreSeen(undone.id);
+                setSeen(undone.id);
+              }}
+            >
+              <IconX size={16} aria-hidden="true" />
+            </button>
+          </div>
+        ) : null}
         <div className="mls-row mls-status">
           <Button
             size="sm"
@@ -449,6 +470,7 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
   const [where, setWhere] = useState<'orbis' | 'folder'>(place.folder ? 'folder' : 'orbis');
   const refusal = useRefusal();
   const { problem } = refusal;
+  const [drive, toDrive] = useReducer((state: SameDisk, event: SameDiskEvent) => sameDisk(state, event), { offered: false, accepted: false });
   const id = useId();
   const keyFirst = where === 'folder' && history.keySaved === false;
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -456,7 +478,16 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
     const form = event.currentTarget;
     const folder = where === 'folder' ? String(new FormData(form).get('folder') ?? '').trim() : null;
     refusal.clear();
-    move.mutate({ folder, credentials: credentialsOf(form) }, { onSuccess: onDone, onError: refusal.fail });
+    move.mutate(
+      { folder, credentials: credentialsOf(form), acceptSameDisk: folder !== null && acceptsSameDisk(drive) },
+      {
+        onSuccess: onDone,
+        onError: (error) => {
+          refusal.fail(error);
+          toDrive({ type: 'refused', reason: reason(error) });
+        },
+      },
+    );
   };
   return (
     <>
@@ -476,7 +507,15 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
             <p className="mls-warn">This folder is on the same drive as Orbis. It will not help if that drive fails.</p>
           ) : null}
           <SelectionGroup className="mls-choice" role="group" aria-label="Where to keep moments">
-            <button part="button" type="button" aria-pressed={where === 'orbis'} onClick={() => setWhere('orbis')}>
+            <button
+              part="button"
+              type="button"
+              aria-pressed={where === 'orbis'}
+              onClick={() => {
+                setWhere('orbis');
+                toDrive({ type: 'changed' });
+              }}
+            >
               <span className="orbis-control-label">Next to Orbis</span>
             </button>
             <button part="button" type="button" aria-pressed={where === 'folder'} onClick={() => setWhere('folder')}>
@@ -492,6 +531,7 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
                   label="Folder on another disk"
                   placeholder="/mnt/backup"
                   defaultValue={place.folder ?? ''}
+                  onChange={() => toDrive({ type: 'changed' })}
                   required
                   maxLength={4096}
                   disabled={move.isPending || keyFirst}
@@ -509,9 +549,18 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
             back when you choose that place again.
           </p>
           {problem ? (
-            <p className="mls-problem" role="alert">
+            <p className={drive.offered ? 'mls-warn' : 'mls-problem'} role="alert">
               {problem}
             </p>
+          ) : null}
+          {drive.offered && where === 'folder' ? (
+            <Switch
+              className="mls-switch"
+              checked={drive.accepted}
+              disabled={move.isPending}
+              onCheckedChange={(on) => toDrive({ type: 'accept', on })}
+              label="Keep moments on this drive anyway"
+            />
           ) : null}
         </form>
       </DialogDescription>

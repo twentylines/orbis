@@ -4,6 +4,7 @@ import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import type { HistoryCheck } from '../history/history-api';
 import {
+  backRequest,
   canClose,
   clampStop,
   firstTarget,
@@ -166,6 +167,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       apply({ type: 'check-failed', reason: message(error) });
     }
   }, [apply, source]);
+  const acceptUnsafe = useCallback((on: boolean) => apply({ type: 'accept-unsafe', on }), [apply]);
   const choose = useCallback(
     (target: Target) => {
       apply({ type: 'choose', target });
@@ -178,14 +180,8 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const goBack = useCallback(async () => {
     const state = sheetRef.current;
     if (state?.step !== 'going') return;
-    const { moment, app, path } = state.target;
     try {
-      await source.goBack({
-        moment,
-        ...(app ? { app } : {}),
-        ...(path ? { path } : {}),
-        ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}),
-      });
+      await source.goBack({ ...backRequest(state), ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}) });
       apply({ type: 'started' });
     } catch (error) {
       setAccount(accountProblem(error));
@@ -290,6 +286,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     confirm,
     addFirst,
     setAddFirst,
+    acceptUnsafe,
     /** A wrong password or code, for its field. */
     account,
     setAccount,

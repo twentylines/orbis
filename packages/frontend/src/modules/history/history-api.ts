@@ -77,6 +77,8 @@ const resultsSchema = type({
   more: 'boolean',
 });
 const checkSchema = type({
+  /** Going back names this review, so the server goes back to exactly what was checked. */
+  reviewId: uuid,
   moment: uuid,
   'path?': 'string',
   app: type(urn).or('null'),
@@ -123,15 +125,35 @@ export const chooseSchedule = (schedule: HistorySchedule) => ask(historySchema, 
 export const forgetMoment = (moment: string, credentials?: BackupCredentials) => ask(historySchema, '/forget', { moment, credentials });
 /** What going back would replace, or why it is refused. The server only goes back after this. */
 export const checkMoment = (moment: string, app?: string, path?: string) => ask(checkSchema, '/check', { moment, app, path });
-/** The whole server, or only the data of one app. */
-export const goBack = (moment: string, app?: string, credentials?: BackupCredentials, path?: string) =>
-  ask(historySchema, '/back', { moment, app, path, confirmation: 'replace', credentials });
+export type GoBack = {
+  moment: string;
+  /** Without an app the whole server goes back. */
+  app?: string;
+  /** One file or folder of the app. */
+  path?: string;
+  reviewId: string;
+  /** Only after the person agreed, when the review said there is no safety copy. */
+  acceptWithoutSafety?: true;
+  credentials?: BackupCredentials;
+};
+export const goBack = ({ moment, app, path, reviewId, acceptWithoutSafety, credentials }: GoBack) =>
+  ask(historySchema, '/back', {
+    moment,
+    app,
+    path,
+    reviewId,
+    ...(acceptWithoutSafety ? { acceptWithoutSafety } : {}),
+    confirmation: 'replace',
+    credentials,
+  });
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
 /** `end` is the last group of the key, which shows that it was really written down. */
 export const confirmRecoveryKey = (end: string) => ask(historySchema, '/key/saved', { end });
 export const unlockHistory = (key: string, credentials: BackupCredentials) => ask(historySchema, '/unlock', { key, credentials });
 /** Keeps the history in this folder from now on, or next to Orbis with `null`. The one from before stays where it is. */
-export const moveHistory = (folder: string | null, credentials: BackupCredentials) => ask(historySchema, '/place', { folder, credentials });
+/** `acceptSameDisk` only after the person agreed to keep moments on the drive Orbis runs from. */
+export const moveHistory = (folder: string | null, credentials: BackupCredentials, acceptSameDisk = false) =>
+  ask(historySchema, '/place', { folder, credentials, ...(acceptSameDisk ? { acceptSameDisk: true } : {}) });
 /** Puts a history that nobody can open aside. Nothing is deleted. */
 export const beginNewHistory = (credentials: BackupCredentials) => ask(historySchema, '/new', credentials);
 export const searchMoment = (moment: string, name: string, signal: AbortSignal) =>

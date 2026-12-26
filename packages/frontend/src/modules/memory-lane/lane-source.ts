@@ -1,6 +1,6 @@
 import { createContext, useContext } from 'react';
 import type { BackupCredentials } from '../system-backups/backup-api';
-import type { HistoryCheck, HistoryFolder, HistorySpot, searchMoment, TakenFile } from '../history/history-api';
+import type { GoBack, HistoryCheck, HistoryFolder, HistorySpot, searchMoment, TakenFile } from '../history/history-api';
 import type { History } from './lane-model';
 
 /**
@@ -20,7 +20,7 @@ export type LaneSource = {
   /** The apps installed now, for the present when there is no desktop to show. */
   present: readonly string[];
   check: (target: { moment: string; path?: string; app?: string }) => Promise<HistoryCheck>;
-  goBack: (target: { moment: string; path?: string; app?: string; credentials?: BackupCredentials }) => Promise<unknown>;
+  goBack: (request: GoBack) => Promise<unknown>;
   addMoment: () => Promise<History>;
   /** Stops a run that adds a moment, or a restore while it still can be stopped. */
   cancel: (id: string) => Promise<unknown>;

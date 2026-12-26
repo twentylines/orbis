@@ -49,7 +49,7 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
       appIcon: appIconPath,
       present: [...names.keys()],
       check: (target) => check(target),
-      goBack: (target) => goBack(target),
+      goBack: (request) => goBack(request),
       addMoment: async () => {
         const next = await add();
         if (!next.available) throw new Error('This server runs an older Orbis without Memory Lane.');

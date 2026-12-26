@@ -26,7 +26,7 @@
   top: 0;
   z-index: 4;
   display: grid;
-  grid-template-rows: 40px 40px;
+  grid-auto-rows: minmax(40px, auto);
   row-gap: 8px;
   padding: 11px;
   overflow: hidden;
@@ -48,6 +48,36 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.mls-result {
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-warning) 14%, transparent);
+}
+.mls-result p {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.mls-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--desktop-muted);
+  cursor: pointer;
+}
+.mls-dismiss:hover {
+  background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
+  color: var(--desktop-ink);
 }
 .mls-row > .ml-tile {
   flex: none;
@@ -167,6 +197,7 @@
   margin-bottom: 0;
 }
 .mls-link {
+  flex: none;
   justify-self: start;
   padding: 0;
   border: 0;

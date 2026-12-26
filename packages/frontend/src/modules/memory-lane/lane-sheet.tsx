@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
-import { canClose, canConfirm, replacedApps, safetyOf, targetsOf, type PutBack } from './lane-model';
+import { canClose, needsUnsafe, replacedApps, safetyOf, targetsOf, type PutBack } from './lane-model';
 import { baseName, dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 
@@ -121,7 +121,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
   const restore = lane.restore;
   const keptAt = restore?.safetyMoment ? lane.stops.find((each) => each.kind === 'moment' && each.moment.id === restore.safetyMoment) : undefined;
   const proof = source.proof.restore;
-  const retry = state.step === 'refused' && canConfirm(state, source.operator, Date.now());
+  const retry = state.step === 'refused' && source.operator && state.check !== null && state.check.until > Date.now();
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     lane.setAccount(null);
@@ -317,12 +317,28 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                 </>
               )}
               {check && safetyOf(check).warning ? (
-                <p className="ml-problem ml-no-safety" role="alert">
-                  <IconAlertTriangle size={16} aria-hidden="true" />
-                  <span>
-                    <b>No safety copy.</b> {safetyOf(check).warning}
-                  </span>
-                </p>
+                <>
+                  <p className="ml-problem ml-no-safety" role="alert">
+                    <IconAlertTriangle size={16} aria-hidden="true" />
+                    <span>
+                      <b>No safety copy.</b> {safetyOf(check).warning}
+                    </span>
+                  </p>
+                  {check.withoutSafety ? (
+                    <Switch
+                      className="ml-switch-row ml-unsafe"
+                      checked={'unsafe' in state && state.unsafe === true}
+                      disabled={step !== 'ready' && !retry}
+                      onCheckedChange={(on) => lane.acceptUnsafe(on)}
+                      label={
+                        <span className="ml-switch-text">
+                          <b>Put back without a safety copy</b>
+                          <span>What Orbis cannot keep first is lost.</span>
+                        </span>
+                      }
+                    />
+                  ) : null}
+                </>
               ) : null}
               {proof && (step === 'ready' || step === 'going' || retry) ? (
                 <div className="ml-proof">
@@ -412,7 +428,14 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           <Button
             type="submit"
             intent={step === 'ready' || retry ? 'danger' : 'primary'}
-            disabled={step === 'what' || step === 'checking' || step === 'adding' || step === 'going' || !source.operator}
+            disabled={
+              step === 'what' ||
+              step === 'checking' ||
+              step === 'adding' ||
+              step === 'going' ||
+              !source.operator ||
+              ((step === 'ready' || retry) && needsUnsafe(state))
+            }
           >
             {step === 'what' || step === 'checking'
               ? 'Checking…'

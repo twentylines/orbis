@@ -10,8 +10,26 @@ import { dayLabelLower, restoreSubject, time } from './lane-words';
 
 type Notice = NonNullable<CoreUpdateStatus['restoreNotice']>;
 
-/** Put backs whose end Memory Lane already showed in its sheet. */
+/** Put backs whose end somebody already saw here: in the lane's sheet, as a desktop notice, or dismissed in Settings. */
 const restoresSeen = new Set<string>();
+const SEEN = 'orbis.memory-lane.seen-restores.v1';
+const readSeen = (): string[] => {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(SEEN) ?? '[]');
+    return Array.isArray(saved) ? saved.filter((id): id is string => typeof id === 'string').slice(-20) : [];
+  } catch {
+    return [];
+  }
+};
+const remember = (id: string) => {
+  restoresSeen.add(id);
+  try {
+    localStorage.setItem(SEEN, JSON.stringify([...readSeen().filter((each) => each !== id), id].slice(-20)));
+  } catch {
+    /* The page still remembers it until it reloads. */
+  }
+};
+export const restoreSeen = (id: string) => restoresSeen.has(id) || readSeen().includes(id);
 
 const claim = async (id: string) => {
   const response = await dashboardFetch('/api/host-updates/completion-notice', {
@@ -24,10 +42,10 @@ const claim = async (id: string) => {
   return (await response.json()).show === true;
 };
 
-/** The sheet showed how it ended, so the desktop does not tell it again, also not after a reload. */
+/** Somebody saw how it ended, so neither the desktop nor Settings tell it again, also not after a reload. */
 export function markRestoreSeen(id: string) {
   if (restoresSeen.has(id)) return;
-  restoresSeen.add(id);
+  remember(id);
   void claim(id).catch(() => undefined);
 }
 
@@ -66,7 +84,8 @@ export function useRestoreNotice(notice: Notice | null | undefined, canNotify: b
     claimed.current = id;
     void (async () => {
       try {
-        if (restoresSeen.has(id) || !(await claim(id)) || restoresSeen.has(id)) return;
+        if (restoreSeen(id) || !(await claim(id)) || restoreSeen(id)) return;
+        remember(id);
         const shown = noticeRef.current;
         if (shown?.id !== id) return;
         const history = await readHistory(AbortSignal.timeout(8000)).catch(() => null);

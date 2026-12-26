@@ -9,6 +9,7 @@ import {
   confirmRecoveryKey,
   forgetMoment,
   goBack,
+  type GoBack,
   moveHistory,
   type HistorySchedule,
   type HistorySnapshot,
@@ -56,17 +57,14 @@ export function useHistoryActions() {
       ...settled,
     }),
     move: useMutation({
-      mutationFn: ({ folder, credentials }: { folder: string | null; credentials: BackupCredentials }) => moveHistory(folder, credentials),
+      mutationFn: ({ folder, credentials, acceptSameDisk }: { folder: string | null; credentials: BackupCredentials; acceptSameDisk?: boolean }) =>
+        moveHistory(folder, credentials, acceptSameDisk),
       ...settled,
     }),
     beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),
     /** Its answer says what `goBack` would replace, and until when that may be used. */
     check: useMutation({ mutationFn: ({ moment, app, path }: { moment: string; app?: string; path?: string }) => checkMoment(moment, app, path) }),
-    goBack: useMutation({
-      mutationFn: ({ moment, app, path, credentials }: { moment: string; app?: string; path?: string; credentials?: BackupCredentials }) =>
-        goBack(moment, app, credentials, path),
-      ...settled,
-    }),
+    goBack: useMutation({ mutationFn: (request: GoBack) => goBack(request), ...settled }),
   };
 }
 
