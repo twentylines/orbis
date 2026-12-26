@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { type RefObject, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
@@ -17,6 +17,13 @@ export const ThemeGuideLink = ({ children }: { children: string }) => (
     </a>
   </Button>
 );
+
+/** Focus goes back to its button without scrolling away from what the page has to say. */
+export const focusQuietly = (button: RefObject<HTMLButtonElement | null>) => (event: Event) => {
+  if (!button.current || button.current.disabled) return;
+  event.preventDefault();
+  button.current.focus({ preventScroll: true });
+};
 
 /** Makes a small theme that works, and takes the folder of a theme as it is on this computer. */
 export function OwnTheme({
@@ -78,6 +85,7 @@ export function OwnTheme({
           size="md"
           anchor={button}
           className="app-form-confirm"
+          onCloseAutoFocus={focusQuietly(button)}
           onOpenAutoFocus={(event) => {
             event.preventDefault();
             field.current?.focus({ preventScroll: true });

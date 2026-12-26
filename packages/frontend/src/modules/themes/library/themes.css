@@ -16,6 +16,10 @@
 .theme-packs-content > :not(.btn) {
   width: 100%;
 }
+.theme-packs-news {
+  scroll-margin-block: 5rem;
+}
+.theme-packs-news:not(:has(> :not(:empty))),
 .theme-packs-message:empty {
   display: none;
 }

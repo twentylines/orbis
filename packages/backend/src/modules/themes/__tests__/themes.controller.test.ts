@@ -8,11 +8,13 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { themeTopics } from '@runtipi/common/schemas/theme/guide';
+import { starterTheme } from '@runtipi/common/schemas/theme/starter';
 import type { NextFunction, Request, Response } from 'express';
 import supertest from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { AuthService } from '@/modules/auth/auth.service';
+import { readPackage } from '../theme-files';
 import { ThemesModule } from '../themes.module';
 import { mp3, wav } from './sound.fixture';
 import { asZip, folder, orbisPackage } from './theme-package.fixture';
@@ -86,11 +88,30 @@ describe('installing', () => {
       .expect(201);
     const sent = new Map([...folder('sea')].map(([name, data]) => [`sea/${name}`, data]));
     const { body } = await send('/api/themes', 'operator', sent).expect(201);
-    expect(body).toEqual({ theme: { id: 'sea', name: 'Theme sea', version: '1.0.0' }, messages: [] });
+    expect(body).toEqual({
+      theme: { id: 'sea', name: 'Theme sea', version: '1.0.0', digest: expect.stringMatching(/^[a-f0-9]{64}$/) },
+      messages: [],
+    });
     const list = await call('get', '/api/themes', 'member').expect(200);
     expect(list.body.manage).toBe(false);
     expect(list.body.themes.map((theme: { id: string }) => theme.id)).toEqual(['hills', 'lake', 'sea']);
     expect(list.body.themes[0]).toMatchObject({ source: 'file', withdrawn: null, problem: null, update: null, bytes: expect.any(Number) });
+  });
+
+  it('takes the starter, and its downloaded folder again after a change', async () => {
+    const { body } = await call('post', '/api/themes', 'operator')
+      .send({ files: starterTheme('green-hills', 'Green hills') })
+      .expect(201);
+    expect(body.messages).toEqual([]);
+    const pack = await call('get', '/api/themes/packages/green-hills', 'operator').expect(200);
+    const files = await readPackage(pack.body);
+    files.set('files.json', Buffer.from('{}'));
+    files.set('theme.css', Buffer.from('[part="button"] { font-weight: 700 }'));
+    const refused = await send('/api/themes', 'operator', files).expect(409);
+    expect(refused.body.installed).toMatchObject({ id: 'green-hills', source: 'file', digest: body.theme.digest });
+    const next = await send(`/api/themes?replace=${body.theme.digest}`, 'operator', files).expect(201);
+    expect(next.body.theme.digest).not.toBe(body.theme.digest);
+    await send(`/api/themes?replace=${body.theme.digest}`, 'operator', files).expect(409);
   });
 
   it('says in one sentence and in a list why a theme is refused, and installs nothing of it', async () => {

@@ -1,6 +1,6 @@
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { starterId, starterTheme } from '@runtipi/common/schemas/theme/starter';
-import { useId, useRef, useState, type MouseEvent } from 'react';
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
@@ -9,7 +9,7 @@ import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dia
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { OwnTheme, ThemeGuideLink } from './own-theme';
+import { focusQuietly, OwnTheme, ThemeGuideLink } from './own-theme';
 import { ThemePicture } from './theme-picture';
 import {
   filesOfFolder,
@@ -58,6 +58,11 @@ export function ThemeStore({ search = '' }: { search?: string }) {
     setMessage('');
     if (await run(name, action)) setMessage(done);
   };
+  /** The buttons can be a long way below what they have to say. */
+  const news = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (problem || message) news.current?.scrollIntoView({ block: 'nearest' });
+  }, [problem, message]);
   const close = () => setRemoval((current) => current && { ...current, open: false });
   const add = (read: () => SentTheme, replace?: string) => {
     setMessage('');
@@ -131,17 +136,22 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             }}
           />
         </div>
-        {problem ? (
-          <InlineFeedback>
-            {problem.message}
-            {problem.messages.length > 1 ? (
-              <details className="theme-problems">
-                <summary>All {problem.messages.length} findings</summary>
-                <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
-              </details>
-            ) : null}
-          </InlineFeedback>
-        ) : null}
+        <div ref={news} className="theme-packs-news">
+          {problem ? (
+            <InlineFeedback>
+              {problem.message}
+              {problem.messages.length > 1 ? (
+                <details className="theme-problems">
+                  <summary>All {problem.messages.length} findings</summary>
+                  <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
+                </details>
+              ) : null}
+            </InlineFeedback>
+          ) : null}
+          <output className="theme-packs-message" aria-live="polite">
+            {message}
+          </output>
+        </div>
         {failed ? (
           <InlineFeedback variant="warning" role="status">
             {failed}
@@ -156,9 +166,6 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             ) : null}
           </InlineFeedback>
         ) : null}
-        <output className="theme-packs-message" aria-live="polite">
-          {message}
-        </output>
         {here.length || there.length ? (
           <div className="theme-packs-grid">
             {here.map((theme) => {
@@ -260,7 +267,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       </div>
       <Dialog open={visible && exchange?.open === true} onOpenChange={(open) => (open ? undefined : keep())}>
         {exchange ? (
-          <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning">
+          <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning" onCloseAutoFocus={focusQuietly(anchor)}>
             <DialogHeader>
               <DialogTitle>Replace {exchange.installed.name}?</DialogTitle>
             </DialogHeader>

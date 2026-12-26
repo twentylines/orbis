@@ -51,7 +51,9 @@ const show = (page: React.ReactNode) =>
   );
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
+const scrolled = vi.fn();
 beforeEach(() => {
+  Element.prototype.scrollIntoView = scrolled;
   answers.set('GET /api/themes/catalogue', () => Response.json({ available: false, problem: null, themes: [] }));
   answers.set('GET /api/themes/sign-in', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
 });
@@ -60,6 +62,7 @@ afterEach(() => {
   act(() => setLook(null));
   answers.clear();
   asked.length = 0;
+  scrolled.mockClear();
   user.operator = true;
   tryLook.mockReset().mockResolvedValue(true);
   returnToOrbis.mockReset().mockResolvedValue(true);
@@ -224,6 +227,7 @@ test('a folder that is no theme, or a theme with a mistake, changes nothing and 
   expect(seen).toHaveLength(0);
   chooseFolder('theme.json');
   expect(await screen.findByText('theme.json: "name" is missing.')).toBeTruthy();
+  expect(scrolled).toHaveBeenCalledTimes(2);
 });
 
 test('only a theme from a file can be downloaded, and only operators make themes', async () => {
