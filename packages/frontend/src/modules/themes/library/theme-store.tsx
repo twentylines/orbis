@@ -1,16 +1,17 @@
 import { formatBytes } from '@/lib/format-bytes';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { starterId, starterTheme } from '@runtipi/common/schemas/theme/starter';
-import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
+import { IconDots } from '@tabler/icons-react';
+import { useEffect, useId, useRef, useState, type RefObject } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { focusQuietly, OwnTheme, ThemeGuideLink } from './own-theme';
+import { choosesFolders, focusQuietly, OwnTheme, themeGuide } from './own-theme';
 import { ThemePicture } from './theme-picture';
 import {
   filesOfFolder,
@@ -30,7 +31,8 @@ import './themes.css';
 
 type Author = string | InstalledTheme['author'];
 const nameOf = (author: Author) => (typeof author === 'string' ? author : author?.name);
-type Removal = { theme: InstalledTheme; point?: ConfirmationPoint; open: boolean };
+type Removal = { theme: InstalledTheme; open: boolean };
+type Choice = [label: string, run: () => void];
 type Exchange = { theme: SentTheme; installed: Replacement; open: boolean };
 
 export function ThemeStore({ search = '' }: { search?: string }) {
@@ -46,7 +48,10 @@ export function ThemeStore({ search = '' }: { search?: string }) {
   const [exchange, setExchange] = useState<Exchange | null>(null);
   /** Copies that came from here: the next version of a folder follows without a question. */
   const own = useRef(new Set<string>());
-  const fileButton = useRef<HTMLButtonElement>(null);
+  const [making, setMaking] = useState(false);
+  const mainButton = useRef<HTMLButtonElement>(null);
+  const menuButton = useRef<HTMLButtonElement>(null);
+  const folder = useRef<HTMLInputElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const manage = user.operator && installed.data?.manage === true;
@@ -86,7 +91,60 @@ export function ThemeStore({ search = '' }: { search?: string }) {
     const made = starterId(name, taken);
     add(() => starterTheme(made, name));
   };
+  const startOwn = (from: RefObject<HTMLButtonElement | null>) => {
+    anchor.current = from.current;
+    setMessage('');
+    setMaking(true);
+  };
+  const refresh = () =>
+    void store.refresh().then(({ isError }) => {
+      if (isError) void installed.refetch();
+    });
+  const rest: Choice[] = [
+    ...(manage && shown ? [['Create your own', () => startOwn(menuButton)] as Choice] : []),
+    ...(manage ? [['Add from a file', () => picker.current?.click()] as Choice] : []),
+    ...(manage && choosesFolders ? [['Add a folder', () => folder.current?.click()] as Choice] : []),
+    ...(user.operator ? [['Refresh', refresh] as Choice] : []),
+    ['How themes work', () => window.open(themeGuide, '_blank', 'noopener,noreferrer')],
+  ];
   const keep = () => setExchange((current) => current && { ...current, open: false });
+  const choicesFor =
+    (theme: InstalledTheme, using: boolean) =>
+    (menu: RefObject<HTMLButtonElement | null>): Choice[] => [
+      ...(usable(theme) && !using ? [[busy === theme.id ? 'Loading…' : 'Use', () => void use(theme)] as Choice] : []),
+      ...(theme.update && manage
+        ? [
+            [
+              busy === `update ${theme.id}` ? 'Updating…' : 'Update',
+              () =>
+                void change(
+                  `update ${theme.id}`,
+                  async () => {
+                    await themeRequests.install(theme.id, theme.update);
+                    if (using) await followNow();
+                  },
+                  `${theme.name} was updated.`,
+                ),
+            ] as Choice,
+          ]
+        : []),
+      ...(theme.withdrawn && manage
+        ? [['Allow again', () => void change(`allow ${theme.id}`, () => themeRequests.allow(theme.id), `${theme.name} can be used again.`)] as Choice]
+        : []),
+      ...(manage && theme.source === 'file' ? [['Download', () => void run('download', () => themeRequests.download(theme))] as Choice] : []),
+      ...(manage
+        ? [
+            [
+              'Remove',
+              () => {
+                anchor.current = menu.current;
+                setMessage('');
+                setRemoval({ theme, open: true });
+              },
+            ] as Choice,
+          ]
+        : []),
+    ];
   const failed =
     installed.data?.problem ??
     (installed.error ? 'The installed themes could not be read. Try again.' : null) ??
@@ -101,29 +159,16 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       <div className="theme-packs-content" aria-busy={busy !== null || installed.isPending || undefined}>
         <div className="theme-packs-toolbar">
           <span>{shown ? `Using ${shown.name}.` : 'Using Default.'}</span>
-          {manage ? (
-            <Button ref={fileButton} type="button" disabled={busy !== null} onClick={() => picker.current?.click()}>
-              Add from a file
-            </Button>
-          ) : null}
-          {user.operator ? (
-            <Button
-              type="button"
-              disabled={busy !== null || installed.isFetching || store.isFetching}
-              onClick={() => {
-                void store.refresh().then(({ isError }) => {
-                  if (isError) void installed.refetch();
-                });
-              }}
-            >
-              Refresh
-            </Button>
-          ) : null}
           {shown ? (
-            <Button type="button" disabled={busy !== null} onClick={() => void use(null)}>
+            <Button ref={mainButton} type="button" disabled={busy !== null} onClick={() => void use(null)}>
               Use Default
             </Button>
+          ) : manage ? (
+            <Button ref={mainButton} type="button" disabled={busy !== null} onClick={() => startOwn(mainButton)}>
+              Create your own
+            </Button>
           ) : null}
+          <More name="themes" button={menuButton} disabled={busy !== null} choices={rest} />
           <input
             ref={picker}
             type="file"
@@ -133,8 +178,21 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             onChange={(event) => {
               const file = event.target.files?.[0];
               event.target.value = '';
-              anchor.current = fileButton.current;
+              anchor.current = menuButton.current;
               if (file) add(() => file);
+            }}
+          />
+          <input
+            ref={folder}
+            type="file"
+            aria-label="Theme folder"
+            hidden
+            {...{ webkitdirectory: '' }}
+            onChange={(event) => {
+              const files = [...(event.target.files ?? [])];
+              event.target.value = '';
+              anchor.current = menuButton.current;
+              if (files.length) add(() => filesOfFolder(files));
             }}
           />
         </div>
@@ -181,58 +239,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
                 <Card key={theme.id} theme={theme} state={using ? 'In use' : usable(theme) ? 'Installed' : 'Off'} version={theme.version}>
                   {theme.update ? <p>{`Version ${theme.update.version} is ready. ${theme.update.notes}`.trim()}</p> : null}
                   {reason ? <p>{reason}</p> : null}
-                  <div className="theme-pack-actions">
-                    {usable(theme) && !using ? (
-                      <button type="button" disabled={busy !== null} onClick={() => void use(theme)}>
-                        {busy === theme.id ? 'Loading…' : 'Use'}
-                      </button>
-                    ) : null}
-                    {theme.update && manage ? (
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() =>
-                          void change(
-                            `update ${theme.id}`,
-                            async () => {
-                              await themeRequests.install(theme.id, theme.update);
-                              if (using) await followNow();
-                            },
-                            `${theme.name} was updated.`,
-                          )
-                        }
-                      >
-                        {busy === `update ${theme.id}` ? 'Updating…' : 'Update'}
-                      </button>
-                    ) : null}
-                    {theme.withdrawn && manage ? (
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={() => void change(`allow ${theme.id}`, () => themeRequests.allow(theme.id), `${theme.name} can be used again.`)}
-                      >
-                        Allow again
-                      </button>
-                    ) : null}
-                    {manage && theme.source === 'file' ? (
-                      <button type="button" disabled={busy !== null} onClick={() => void run('download', () => themeRequests.download(theme))}>
-                        Download
-                      </button>
-                    ) : null}
-                    {manage ? (
-                      <button
-                        type="button"
-                        disabled={busy !== null}
-                        onClick={(event: MouseEvent<HTMLButtonElement>) => {
-                          anchor.current = event.currentTarget;
-                          setMessage('');
-                          setRemoval({ theme, open: true, point: confirmationPointer(event, event.currentTarget) });
-                        }}
-                      >
-                        Remove
-                      </button>
-                    ) : null}
-                  </div>
+                  <ThemeActions choices={choicesFor(theme, using)} name={theme.name} disabled={busy !== null} />
                 </Card>
               );
             })}
@@ -271,19 +278,8 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             {wanted ? 'No themes match your search.' : store.data?.available ? 'No themes in the store yet.' : 'No themes are installed.'}
           </p>
         )}
-        {manage ? (
-          <OwnTheme
-            busy={busy !== null}
-            onCreate={create}
-            onFolder={(files, from) => {
-              anchor.current = from;
-              add(() => filesOfFolder(files));
-            }}
-          />
-        ) : (
-          <ThemeGuideLink>Create your own</ThemeGuideLink>
-        )}
       </div>
+      <OwnTheme open={visible && making} setOpen={setMaking} anchor={anchor} onCreate={create} />
       <Dialog open={visible && exchange?.open === true} onOpenChange={(open) => (open ? undefined : keep())}>
         {exchange ? (
           <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning" onCloseAutoFocus={focusQuietly(anchor)}>
@@ -305,7 +301,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       </Dialog>
       <Dialog modal={false} open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
         {removal ? (
-          <AnchoredDialogContent action anchor={anchor} point={removal.point} size="sm" data-action-tint="warning">
+          <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning">
             <DialogHeader>
               <DialogTitle>Remove {removal.theme.name}?</DialogTitle>
             </DialogHeader>
@@ -335,6 +331,62 @@ export function ThemeStore({ search = '' }: { search?: string }) {
       </Dialog>
     </section>
   );
+}
+
+function More({
+  name,
+  button,
+  disabled,
+  choices,
+}: {
+  name: string;
+  button: RefObject<HTMLButtonElement | null>;
+  disabled: boolean;
+  choices: Choice[];
+}) {
+  return choices.length ? (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button ref={button} type="button" className="more-button" aria-label={`More for ${name}`} disabled={disabled}>
+          <IconDots size={16} />
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end">
+        {choices.map(([label, run]) => (
+          <DropdownMenuItem key={label} onSelect={run}>
+            {label}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  ) : null;
+}
+
+const leading = ['Use', 'Loading…', 'Update', 'Updating…', 'Allow again'];
+/** What helps most is a button, and the rest waits behind it. */
+function ThemeActions({
+  choices,
+  name,
+  disabled,
+}: {
+  choices: (menu: RefObject<HTMLButtonElement | null>) => Choice[];
+  name: string;
+  disabled: boolean;
+}) {
+  const menu = useRef<HTMLButtonElement>(null);
+  const all = choices(menu);
+  const [first] = all;
+  const main = first && leading.includes(first[0]) ? first : undefined;
+  return all.length ? (
+    <div className="theme-pack-actions">
+      {main ? (
+        <Button type="button" disabled={disabled} onClick={main[1]}>
+          {main[0]}
+        </Button>
+      ) : null}
+      <More name={name} button={menu} disabled={disabled} choices={main ? all.slice(1) : all} />
+    </div>
+  ) : null;
 }
 
 function Card({

@@ -98,6 +98,12 @@
   white-space: normal;
   cursor: pointer;
 }
+.theme-packs-store .theme-packs-content .more-button {
+  display: inline-grid;
+  place-items: center;
+  width: 2.75rem;
+  padding: 0;
+}
 .theme-packs-store .theme-packs-content button:hover:not(:disabled) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
 }
@@ -135,7 +141,7 @@
   .theme-pack-body {
     padding: 16px;
   }
-  .theme-packs-store .theme-pack-actions > button {
-    flex: 1 1 100%;
+  .theme-packs-store .theme-pack-actions > button:not(.more-button) {
+    flex: 1 1 auto;
   }
 }

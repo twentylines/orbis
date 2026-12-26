@@ -50,6 +50,17 @@ const show = (page: React.ReactNode) =>
     </QueryClientProvider>,
   );
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+const choose = async (menu: string, name: string) => {
+  fireEvent.keyDown(screen.getByRole('button', { name: `More for ${menu}` }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitem', { name }));
+};
+const offered = async (menu: string) => {
+  fireEvent.keyDown(screen.getByRole('button', { name: `More for ${menu}` }), { key: 'ArrowDown' });
+  const labels = (await screen.findAllByRole('menuitem')).map(({ textContent }) => textContent);
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+  return labels;
+};
 
 const scrolled = vi.fn();
 beforeEach(() => {
@@ -79,7 +90,7 @@ test('refresh checks the store again and shows the download requirements', async
   );
   show(<ThemeStore />);
   await screen.findByText('No themes in the store yet.');
-  press('Refresh');
+  await choose('themes', 'Refresh');
   expect(await screen.findByText('2.0 KB · Needs theme engine 1.2 · Orbis 1.0.1')).toBeTruthy();
 });
 
@@ -100,7 +111,11 @@ test.each(['Install', 'Update'])('%s submits the shown package and refreshes a c
     return Response.json({ message: 'The offer changed.' }, { status: 409 });
   });
   show(<ThemeStore />);
-  fireEvent.click(await screen.findByRole('button', { name: action }));
+  if (action === 'Install') fireEvent.click(await screen.findByRole('button', { name: action }));
+  else {
+    await screen.findByText('Hills');
+    await choose('Hills', action);
+  }
   expect(await screen.findByText('The offer changed.')).toBeTruthy();
   expect(submitted).toEqual(offer);
   expect(await screen.findByText(/Version 2\.0\.0/)).toBeTruthy();
@@ -121,7 +136,8 @@ test('a member chooses, and changes nothing for others', async () => {
   installed(hills);
   show(<ThemeStore />);
   await screen.findByText('Hills');
-  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['Use']);
+  expect(screen.getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))).toEqual(['More for themes', 'Use']);
+  expect(await offered('themes')).toEqual(['How themes work']);
   expect(asked).toEqual(['GET /api/themes']);
 });
 
@@ -148,7 +164,7 @@ test('removing the theme on the screen waits for unsaved work', async () => {
   setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null } } as Look);
   show(<ThemeStore />);
   await screen.findByText('In use');
-  press('Remove');
+  await choose('Hills', 'Remove');
   fireEvent.click((await screen.findAllByRole('button', { name: 'Remove' })).at(-1) as HTMLElement);
   await waitFor(() => expect(returnToOrbis).toHaveBeenCalledOnce());
   expect(asked.some((call) => call.startsWith('DELETE'))).toBe(false);
@@ -257,12 +273,13 @@ test('only a theme from a file can be downloaded, and only operators make themes
   installed(hills, { ...hills, id: 'lakes', name: 'Lakes', source: 'catalogue' });
   show(<ThemeStore />);
   await screen.findByText('Lakes');
-  expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+  expect(await offered('Hills')).toEqual(['Download', 'Remove']);
+  expect(await offered('Lakes')).toEqual(['Remove']);
+  expect(await offered('themes')).toEqual(expect.arrayContaining(['Add from a file', 'Refresh', 'How themes work']));
   cleanup();
   user.operator = false;
   installed(hills);
   show(<ThemeStore />);
   await screen.findByText('Hills');
-  expect(screen.getByRole('link', { name: 'Create your own' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: /Create|folder|Download/ })).toBeNull();
 });

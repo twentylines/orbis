@@ -13,6 +13,24 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 
+const readme = `# Orbis themes
+
+Open Store, then Themes in Orbis to install a theme.
+
+## Make your own
+
+1. In Orbis, open Store, then Themes, and select "Create your own". You get a small theme that works.
+2. Download it from the menu of its card and unpack it.
+3. Change its files. \`theme.json\` holds the name and the colours, \`theme.css\` the look, and \`templates\` what stands where, for example the start menu.
+4. Select "Add a folder" to see it. Orbis names the file and the line of every mistake.
+
+An AI that is connected to Orbis can read the whole guide by itself and make a theme for you.
+
+## Submit it
+
+Add its signed letter and .orbis package to \`inbox/\` in a pull request.
+`;
+
 async function source(directory: string) {
   const sent = new Map<string, Buffer>();
   for (const entry of await fs.readdir(directory, { recursive: true, withFileTypes: true })) {
@@ -65,11 +83,7 @@ export async function buildStore(directory: string, key: KeyObject, date: string
       const file = path.join(entry.parentPath, entry.name);
       await put(directory, path.relative(staging, file), await fs.readFile(file));
     }
-    await put(
-      directory,
-      'README.md',
-      '# Orbis themes\n\nOpen Themes in the Orbis store to install a theme.\nTo submit your own, add its signed letter and .orbis package to inbox/ in a pull request.\n',
-    );
+    await put(directory, 'README.md', readme);
     await put(
       directory,
       'LICENSE',

@@ -40,6 +40,12 @@
   font-size: 0.9375rem;
   background: color-mix(in srgb, var(--desktop-preset-tint) 4%, var(--desktop-surface));
 }
+:root[data-orbis-theme] .orbis-store-search > svg {
+  display: none;
+}
+:root[data-orbis-theme] .orbis-store-search input.form-control {
+  padding-inline-start: 13px;
+}
 .orbis-store-clear-search {
   position: absolute;
   inset-inline-end: 0;
