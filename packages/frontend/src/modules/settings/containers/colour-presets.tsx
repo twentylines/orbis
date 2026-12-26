@@ -89,7 +89,7 @@ function Ask({
       {named ? (
         <form
           part="dialog.body"
-          className="orbis-dialog-section"
+          className="orbis-dialog-section colour-preset-name"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
