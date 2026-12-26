@@ -330,8 +330,8 @@ test('only a theme from a file can be downloaded, and only operators make themes
   installed(hills, { ...hills, id: 'lakes', name: 'Lakes', source: 'catalogue' });
   show(<ThemeStore />);
   await screen.findByText('Lakes');
-  expect(await offered('Hills')).toEqual(['Download', 'Remove']);
-  expect(await offered('Lakes')).toEqual(['Remove']);
+  expect(await offered('Hills')).toEqual(['Make an editable copy', 'Download', 'Remove']);
+  expect(await offered('Lakes')).toEqual(['Make an editable copy', 'Remove']);
   expect(await offered('themes')).toEqual(expect.arrayContaining(['Add from a file', 'Refresh', 'How themes work']));
   cleanup();
   user.operator = false;
@@ -459,7 +459,7 @@ test('only what is public can be withdrawn', async () => {
   show(<ThemeStore />);
   await screen.findByText('Hills');
   await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
-  expect(await offered('Hills')).toEqual(['Publish', 'Withdraw', 'Download', 'Remove']);
+  expect(await offered('Hills')).toEqual(['Make an editable copy', 'Publish', 'Withdraw', 'Download', 'Remove']);
   await choose('Hills', 'Withdraw');
   fireEvent.change(await screen.findByLabelText('Why? Everybody can read this.'), { target: { value: 'Broken on phones' } });
   await confirm('Withdraw');

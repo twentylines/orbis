@@ -1,8 +1,9 @@
+import { type ColourPreset, colourPresets, visibleColourPresets } from '@runtipi/common/schemas/colour-palette';
 import type { WallpaperColours } from './wallpaper-palette';
 
-export const themePresets = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush', 'burgundy', 'amber', 'rose', 'orange'] as const;
-export type ThemePreset = (typeof themePresets)[number];
-export const visibleThemePresets = themePresets.filter((preset) => preset !== 'rose');
+export const themePresets = colourPresets;
+export type ThemePreset = ColourPreset;
+export const visibleThemePresets = visibleColourPresets;
 export type WallpaperPresentationColours = WallpaperColours & { preset?: ThemePreset };
 
 export function taggedWallpaperColours(source: string): WallpaperPresentationColours | null {
@@ -22,6 +23,7 @@ export type WallpaperChoice = {
   wallpaperMode?: 'theme' | 'custom';
   wallpaperPreset?: ThemePreset | null;
   appearance?: { wallpaperImage?: string | null };
+  colours?: { chosen: string | null; presets: readonly { id: string; base: ThemePreset; wallpaper: ThemePreset }[] };
 };
 export const presetLabels: Record<ThemePreset, string> = {
   frost: 'Frost',
@@ -78,6 +80,7 @@ export const wallpaperSources: Record<WallpaperKey, string> = {
 export function resolveWallpaperKey(value: WallpaperChoice): WallpaperKey {
   const presets = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush', 'burgundy', 'amber', 'rose', 'orange'];
   const mode = value.wallpaperMode ?? (value.wallpaperPreset || value.appearance?.wallpaperImage ? 'custom' : 'theme');
-  if (mode === 'theme') return `theme-${value.preset}`;
+  const own = value.colours?.presets.find(({ id, base }) => id === value.colours?.chosen && base === value.preset);
+  if (mode === 'theme') return `theme-${own && presets.includes(own.wallpaper) ? own.wallpaper : value.preset}`;
   return value.wallpaperPreset && presets.includes(value.wallpaperPreset) ? `theme-${value.wallpaperPreset}` : value.wallpaper;
 }

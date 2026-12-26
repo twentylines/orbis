@@ -14,6 +14,7 @@ import type { Plan } from '../agent-access/agent-effects';
 import { hideSecretLines, hidesSetting } from '../agent-access/agent-secrets';
 import { agentTools, readApp, customApp } from '../agent-access/agent-tools';
 import { describeAction } from './assistant-text';
+import { lookTitle } from './look-title';
 import type { Suggestion } from './assistant-store';
 
 const words = (value: string) => hideSecretLines(value).slice(0, 4000);
@@ -56,19 +57,21 @@ export async function approval(
   suggestion: Suggestion,
   marketplace: MarketplaceService,
   api: AgentApi,
-  subject?: AssistantAction['subject'],
+  about?: AssistantAction['subject'],
 ): Promise<AssistantAction> {
   const { tool, input, plan, review = [] } = suggestion;
   const power = isPower(tool) ? powerActions[tool] : undefined;
   const server = tool === 'run_on_server';
   const rootCommand = server && input.access === 'root';
+  const drawn = lookTitle(plan.look, input);
+  const subject = drawn.subject ?? about;
   const title = server
     ? rootCommand
       ? 'Run as root on server'
       : input.access === 'repair'
         ? 'Repair server'
         : 'Inspect server'
-    : (power?.title ?? words(isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name)));
+    : (power?.title ?? words(drawn.title ?? (isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name))));
   const manifest = tool === 'save_widget_draft' && isRecord(input.files) ? JSON.parse(String(input.files['widget.json'])) : null;
   const targetId = String(input.app ?? input.id ?? input.store ?? input.drive ?? manifest?.id ?? input.name ?? 'orbis');
   const kind: AssistantApproval['target']['kind'] = tool.includes('theme')
@@ -196,7 +199,7 @@ export async function approval(
     access.network.push('Only the source you approve in the widget review');
   }
   if (typeof input.app === 'string' && tool !== 'uninstall_app' && isRecord(state) && state.custom) access.complete = false;
-  const details = rows.map(({ label, value }) => {
+  const details = rows.map(({ label, value, drawn }) => {
     const hide = hidden.has(label) || secret.test(label);
     const safe = hide && value !== 'Made by Orbis' ? '[hidden]' : words(value);
     const after = safe.split(' → ').at(-1) ?? safe;
@@ -204,7 +207,7 @@ export async function approval(
       if (['Reads from', 'Internet address', 'Local address', 'Address'].includes(label)) access.addresses.push(after);
       if (label === 'Port open on this network') access.network.push(after);
     }
-    return { label: words(label), value: safe };
+    return { label: words(label), value: safe, ...(drawn && { drawn }) };
   });
 
   for (const name of new Set([...JSON.stringify(input).matchAll(/\{\{secret:([\w-]+)\}\}/g)].map((match) => match[1]))) {
@@ -225,9 +228,9 @@ export async function approval(
         !value.endsWith(', as now') &&
         !/^Stay(s)?( |$)/.test(value),
     )
-    .map(({ label, value }) => {
+    .map(({ label, value, drawn }) => {
       const at = value.indexOf(' → ');
-      return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3) };
+      return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3), ...(drawn && { drawn }) };
     })
     .filter((row) => row.before !== row.after);
   if (tool === 'control_app') changes.push({ label: 'Action', before: null, after: String(input.action) });
@@ -255,7 +258,7 @@ export async function approval(
   const irreversible =
     (tool === 'install_theme' && rows.some((r) => r.label === 'Installed version' && !r.value.startsWith('None → '))) ||
     (dataLoss && input.action !== 'restore_settings_backup') ||
-    (!named && !power && agentTools[tool]?.destructive === true);
+    (!named && !power && !plan.look && agentTools[tool]?.destructive === true);
   const downtime =
     Boolean(power) ||
     restart ||

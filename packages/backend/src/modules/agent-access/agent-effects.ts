@@ -1,4 +1,5 @@
 import { schedules } from './update-schedules';
+import { installPorts } from './app-ports';
 import type { LookChange } from '@runtipi/common/schemas/look-change';
 import { readDesk, sentDesk } from './desk';
 import { CreateAppStoreBodyDto, UpdateAppStoreBodyDto } from '../marketplace/dto/marketplace.dto';
@@ -7,7 +8,6 @@ import { serverChanges } from './server-settings';
 import { describeLook, lookEffects, type LookPlan } from './desktop-tools';
 import { requireDrawn } from './full-tools';
 import { memoryLaneEffects } from './memory-lane-tools';
-import { installPorts } from './app-ports';
 import { actionEffects } from './orbis-actions';
 import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
 import { revisionOf } from '@/common/revision';
@@ -33,7 +33,8 @@ import {
 } from './agent-tools';
 
 type Input = Record<string, unknown>;
-export type Effect = { label: string; value: string };
+/** `drawn` is shown as a picture where pictures can be shown. */
+export type Effect = { label: string; value: string; drawn?: true };
 type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
@@ -137,8 +138,8 @@ export const agentEffects: Record<string, Effects> = {
   },
   save_desktop_preferences: async (input, api) => {
     const desk = await readDesk(api);
-    const { next, note } = sentDesk(desk, input);
-    return describeLook(desk, next, note);
+    const { next, note } = await sentDesk(api, desk, input);
+    return describeLook(api, desk, next, note);
   },
   set_widget_layout: (input) => {
     requireDrawn(input.place);

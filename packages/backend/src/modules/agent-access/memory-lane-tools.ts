@@ -100,7 +100,7 @@ function trouble({ locked, problem, place }: Lane): { reason: string; do: string
   if (locked)
     return {
       reason: 'This server lost the recovery key of its Memory Lane.',
-      do: 'Ask the person for the key with ask_person and use run_orbis_action memory_lane_unlock, or start a new one with memory_lane_new. The old moments stay on the disk.',
+      do: 'The person enters the recovery key in Orbis under Memory Lane, or starts a new one there. The old moments stay on the disk. The assistant inside Orbis can take the key with ask_person for memory_lane_unlock.',
     };
   if (place.state === 'away')
     return {
@@ -202,7 +202,7 @@ function overview(lane: Lane, moments: Moment[], names: Map<string, string>) {
         ? 'None yet, it comes with the first moment'
         : lane.keySaved
           ? 'Written down'
-          : 'Nobody has written it down. Show the page with open_page memory-lane.',
+          : 'Nobody has written it down. Orbis shows it on the page Memory Lane.',
     moments_kept: lane.moments.length,
     moments: moments.map((one) => described(one, lane.zone, names)),
   };
@@ -382,7 +382,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
     prepares: true,
     title: 'Look at Memory Lane',
     description:
-      'The backups of this server over time: schedule, next and last one, what is running, problems, folder, free space, recovery key, and the moments with their apps. Filter with app. Then browse_memory_lane or search_memory_lane look inside, and back_up_to_memory_lane, schedule_memory_lane and run_orbis_action memory_lane_restore_app change things.',
+      'The backups of this server over time: schedule, next and last one, what is running, problems, folder, free space, recovery key, and the moments with their apps. Filter with app. Then browse_memory_lane or search_memory_lane look inside, and back_up_to_memory_lane and schedule_memory_lane change things.',
     input: { app, limit: { type: 'integer', minimum: 1, maximum: 60, description: 'How many moments, 10 if left out' } },
     run: async (input, { api }) => {
       const [lane, installed] = await Promise.all([readLane(api), appsOf(api)]);

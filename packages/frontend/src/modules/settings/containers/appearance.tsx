@@ -1,15 +1,11 @@
 import { ThemeSetting } from '@/modules/themes/library/theme-setting';
-import {
-  defaultDesktopPreferences,
-  isPreferences,
-  normalisePreferences,
-  useDesktopPreferences,
-  type DesktopPreferences,
-} from '@/desktop/preferences';
+import { defaultDesktopPreferences, isPreferences, normalisePreferences, useDesktopPreferences } from '@/desktop/preferences';
 import { useRef, useState } from 'react';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { WallpaperSettings } from './wallpaper-settings';
+import { useColourPresets } from '@/desktop/use-colour-presets';
+import { OwnPresetCards } from './colour-presets';
 import { ColourSettings, MaterialSettings } from './material-settings';
 import { preferenceCacheLimit } from '@/desktop/appearance-cache';
 import { AppOpeningSettings } from '@/desktop/app-opening-settings';
@@ -126,11 +122,7 @@ export const Appearance = () => {
   const [resetOpen, setResetOpen] = useState(false);
   const [wallpaperSettingsRevision, setWallpaperSettingsRevision] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
-  const changePreset = (preset: DesktopPreferences['preset']) => {
-    setMessage('');
-    update({ preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } });
-  };
-
+  const presets = useColourPresets();
   const finishName = () => {
     const invalid = !name.trim() || name.trim().length > 40;
     setNameInvalid(invalid);
@@ -243,10 +235,8 @@ export const Appearance = () => {
                   type="button"
                   part="list.item"
                   className={`appearance-preset appearance-preset-${value}`}
-                  aria-pressed={
-                    preferences.preset === value && preferences.appearance.themeColour === null && !preferences.appearance.wallpaperColours
-                  }
-                  onClick={() => changePreset(value)}
+                  aria-pressed={presets.isShown(value)}
+                  onClick={() => presets.choose(value)}
                 >
                   {preferences.wallpaperMode === 'theme' && (
                     <img hidden alt="" fetchPriority="low" decoding="async" src={presetWallpaperPreviews[value]} />
@@ -259,6 +249,7 @@ export const Appearance = () => {
                   <small part="list.item.detail">{presetDescriptions[value]}</small>
                 </button>
               ))}
+              <OwnPresetCards presets={presets} />
             </div>
             <ColourSettings />
           </div>

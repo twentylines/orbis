@@ -3,6 +3,8 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useLook } from '@/modules/themes/active-look';
 import { applyAppearanceRuntime } from './appearance-runtime';
+import { ownColourVariables, paintOwnColours, rememberOwnColours } from './own-colours';
+import { isOwnColours, noOwnColours, type OwnColours } from '@runtipi/common/schemas/colour-presets';
 import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
 import { createContext, useLayoutEffect, useContext, useEffect, useRef, useState, type PropsWithChildren, useMemo, useCallback } from 'react';
@@ -90,6 +92,7 @@ export type DesktopPreferences = {
   /** What Turn off and Restart in the box of a theme act on. Without it, Orbis alone. */
   powerControl?: 'orbis' | 'server';
   appearance: DesktopAppearance;
+  colours: OwnColours;
   showStoreRecommendations: boolean;
   hiddenStoreRecommendationCategories: StoreRecommendationCategory[];
 };
@@ -106,6 +109,7 @@ export const defaultDesktopPreferences: DesktopPreferences = {
   appLaunch: defaultAppLaunch,
   showLogicalProcessors: true,
   appearance: normaliseDesktopAppearance(),
+  colours: noOwnColours,
   showStoreRecommendations: true,
   hiddenStoreRecommendationCategories: [],
   workspace: { order: [...widgetIds], hidden: [], wide: ['applications'], pinnedApps: [], showAllApps: false },
@@ -162,6 +166,7 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
     (candidate.showStoreRecommendations === undefined || typeof candidate.showStoreRecommendations === 'boolean') &&
     (candidate.hiddenStoreRecommendationCategories === undefined ||
       validHiddenRecommendationCategories(candidate.hiddenStoreRecommendationCategories)) &&
+    (candidate.colours === undefined || isOwnColours(candidate.colours)) &&
     (candidate.appearance === undefined || isDesktopAppearance(candidate.appearance))
   );
 };
@@ -196,6 +201,7 @@ export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPr
   showStoreRecommendations: value.showStoreRecommendations ?? true,
   hiddenStoreRecommendationCategories: value.hiddenStoreRecommendationCategories ?? [],
   appearance: normaliseDesktopAppearance(value.appearance),
+  colours: value.colours ?? noOwnColours,
   mode: value.mode ?? (value.preset === 'graphite' ? 'dark' : 'system'),
   workspace: normaliseWorkspace(value.workspace),
 });
@@ -209,7 +215,12 @@ function readPreferenceCache() {
     return {
       preferences: isPreferences(value)
         ? normalisePreferences(value)
-        : { ...defaultDesktopPreferences, ...cachedAppearance, appearance: normaliseDesktopAppearance(cachedAppearance.appearance) },
+        : {
+            ...defaultDesktopPreferences,
+            ...cachedAppearance,
+            colours: noOwnColours,
+            appearance: normaliseDesktopAppearance(cachedAppearance.appearance),
+          },
       available: true,
     };
   } catch {
@@ -517,6 +528,12 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       root.dataset.desktopLocalWallpaper = String(displayed.wallpaperMode === 'custom' && Boolean(displayed.appearance.wallpaperImage));
       root.dataset.orbisAppearanceReady = 'true';
       unpaint.current?.();
+      paintOwnColours(
+        root,
+        automaticColours || theme?.decides.has('palette')
+          ? {}
+          : ownColourVariables({ preset: displayed.preset, colours: displayed.colours })?.[effectiveMode],
+      );
       unpaint.current = theme?.paint(root);
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
@@ -530,6 +547,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       JSON.stringify([
         effectiveMode,
         displayed.preset,
+        displayed.colours,
         displayed.appearance,
         displayedWallpaper,
         displayed.wallpaperMode,
@@ -552,13 +570,24 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     return () => {
       for (const query of queries) query.removeEventListener('change', apply);
     };
-  }, [displayed.appearance, displayed.preset, displayedWallpaper, mode, theme, displayed.wallpaperMode, resolvedMode, automaticColours]);
+  }, [
+    displayed.appearance,
+    displayed.preset,
+    displayed.colours,
+    displayedWallpaper,
+    mode,
+    theme,
+    displayed.wallpaperMode,
+    resolvedMode,
+    automaticColours,
+  ]);
 
   useEffect(() => {
     if (isLoggedIn && (!initialLoadComplete || loadStateSession !== sessionEpoch)) return;
     try {
       const stored = JSON.stringify(preferences);
       localStorage.setItem(STORAGE_KEY, stored);
+      rememberOwnColours(preferences);
       setCacheAvailable(localStorage.getItem(STORAGE_KEY) === stored);
       window.dispatchEvent(new Event(appearanceCacheEvent));
     } catch {
@@ -859,15 +888,18 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     commitPatch((baseline) => ({ ...value, appearance: { ...baseline.appearance, ...appearance } }));
 
   const reset = () => {
+    const clean = ({ colours }: DesktopPreferences) => ({
+      ...defaultDesktopPreferences,
+      workspace: { ...defaultDesktopPreferences.workspace },
+      colours: { chosen: null, presets: colours.presets },
+    });
     if (!canEdit() || completingSetup.current) return;
     if (canSave() && serverReady) {
-      void commitPatch(() => ({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } }), { whole: true }).catch(
-        () => undefined,
-      );
+      void commitPatch(clean, { whole: true }).catch(() => undefined);
       return;
     }
     recordEdits(Object.keys(defaultDesktopPreferences));
-    replacePreferences({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } });
+    replacePreferences(clean);
   };
 
   const updateAppearance = (value: Partial<DesktopAppearance>) => {

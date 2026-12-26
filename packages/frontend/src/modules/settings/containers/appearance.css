@@ -154,20 +154,6 @@
   font-weight: 650;
   cursor: pointer;
 }
-.appearance-custom-colour-controls {
-  display: grid;
-  gap: 18px;
-  padding-block: 8px 4px;
-}
-.appearance-custom-colour {
-  display: grid;
-  min-width: 0;
-  gap: 10px;
-}
-.appearance-custom-colour h3 {
-  margin: 0 0 4px;
-  font-size: 1rem;
-}
 .appearance .appearance-mode {
   display: flex;
   align-items: center;

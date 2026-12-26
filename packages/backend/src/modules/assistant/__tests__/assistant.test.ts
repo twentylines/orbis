@@ -34,9 +34,11 @@ import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { AppsService } from '@/modules/apps/apps.service';
+import { DEFAULT_DESKTOP_PREFERENCES } from '@/modules/desktop-preferences/desktop-preferences.service';
 import { AppPlacesService } from '@/modules/widgets/app-places.service';
 import { OwnSourcesService } from '@/modules/widgets/own-sources.service';
 import { WidgetLibraryService } from '@/modules/widgets/widget-library.service';
+import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
 import { orbisLook } from '@runtipi/common/schemas/widget-looks';
 import { WidgetPlacesService } from '@/modules/widgets/widget-places.service';
 import { WidgetSourcesService } from '@/modules/widgets/widget-sources.service';
@@ -133,7 +135,24 @@ class DashboardRoutes {
   }
   @Get('themes')
   themes() {
-    return { themes: [{ id: 'night', name: 'Night', look: {}, digest: themeDigest, version: '1.1' }] };
+    return { themes: [{ id: 'night', name: 'Night', look: {}, digest: themeDigest, version: '1.1', source: 'zip', schemes: [], problem: null }] };
+  }
+  @Get('themes/night/colours')
+  themeColours() {
+    const palettes = builtInPalettes('graphite');
+    return { id: 'night', name: 'Night', isCopy: false, scheme: null, hasColours: true, modes: ['dark'], palettes, usual: palettes };
+  }
+  @Get('desktop-preferences')
+  desktop() {
+    return DEFAULT_DESKTOP_PREFERENCES;
+  }
+  @Get('desktop-preferences/onboarding')
+  onboarding() {
+    return { complete: true };
+  }
+  @Get('desktop-preferences/wallpaper/info')
+  wallpaper() {
+    return { available: false };
   }
 
   @Get('apps/installed')
@@ -1329,7 +1348,7 @@ it('asks again if somebody changed the theme draft before yes', async () => {
   expect(actions(await ended(id))).toMatchObject([{ state: 'failed' }, { state: 'waiting', appearance: { digest: themeDigest } }]);
 });
 
-it('checks the actual theme after the dashboard review', async () => {
+it('puts on an installed theme after one yes', async () => {
   await enable();
   program = async ({ key }, say) => {
     await use(key, 'activate_theme', { id: 'night' });
@@ -1337,10 +1356,23 @@ it('checks the actual theme after the dashboard review', async () => {
   };
   const { id } = await ask('Use Night');
   const first = actions(await ended(id))[0] as AssistantAction;
-  expect(first.approval).toMatchObject({ target: { kind: 'theme', name: 'Night' }, effects: { disconnect: true } });
+  expect(first).toMatchObject({ state: 'waiting', title: 'Change the look to Night', approval: { tool: 'choose_look' } });
+  expect(mine).toBeNull();
+  await decide(id, first.id, true);
+  expect(actions(await ended(id))).toMatchObject([{ state: 'done' }]);
+  expect(mine).toBe('night');
+});
+
+it('applies a reviewed theme from one window only', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'install_theme', { id: 'night' });
+    say({ done: true });
+  };
+  const { id } = await ask('Install Night');
+  const first = actions(await ended(id))[0] as AssistantAction;
   await decide(id, first.id, true);
   expect(actions((await read(id)).messages[1] as AssistantMessage)[0]?.reviewing).toBe(true);
-  mine = 'night';
   expect((await decide(id, first.id, true)).status).toBe(409);
   const review = (step: string, body: object = {}) => send('POST', `/conversations/${id}/actions/${first.id}/${step}`, body);
   const { claim } = (await (await review('claim')).json()) as { claim: string };

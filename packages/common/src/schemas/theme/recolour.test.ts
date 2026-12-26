@@ -1,0 +1,115 @@
+import { describe, expect, it } from 'bun:test';
+import { contrast, lchOf, rgbOf } from '../colour-maths.js';
+import { builtInPalettes, palettesFrom, readablePalette } from '../colour-palette.js';
+import { checkFolder } from './check.js';
+import { copyTheme, isThemeCopy, nameOfCopy, recolourTheme, themePalettes, themePalettesFrom } from './recolour.js';
+
+const manifest = {
+  api: 1,
+  id: 'hills',
+  name: 'Hills',
+  version: '1.2.0',
+  tokens: { accent: '#316ac5', ink: '#000', muted: '#55534a', surface: '#ece9d8', chrome: '#ece9d8', background: '#4a72cf', line: '#aca899' },
+  dark: { surface: '#202020', ink: '#ffffff' },
+  schemes: [
+    { id: 'sage', name: 'Sage', tokens: { accent: '#667440' } },
+    { id: 'pewter', name: 'Pewter', tokens: { accent: '#5a6fa8' } },
+  ],
+};
+const css = `/* #316ac5 { stays } */
+:root { --face: #ece9d8; --bar: linear-gradient(#0058e6, #3a93ff calc(1px * 2)); --bar-ink: #fff; }
+:root[scheme="sage"] { --face: #eeeedd; }
+:root[scheme="pewter"], :root[dark] { --face: #e6e7ee; }
+@media (min-resolution: 1.5dppx) { :root[scheme="sage"] { --face: white; } :root[scheme="pewter"] { --face: black; } }
+[part="wallpaper"] { background: url("assets/#316ac5.png") }
+:root:not([scheme="sage"]) [part="card"] { color: #000; }
+:root[dark] [part="card"] { background: #202020; }
+[part="button"] { background: #316ac5; border: 1px solid #c4281a; box-shadow: 0 1px 2px rgb(0 0 0 / .4); color: #fff; }
+`;
+const texts = { json: JSON.stringify(manifest), css };
+const usual = builtInPalettes('graphite');
+const copy = (scheme: string | null) => copyTheme(texts, { id: 'hills-copy', name: 'Hills copy', scheme });
+const palettes = (json: string) => themePalettes({ schemes: [], dark: {}, ...JSON.parse(json) }, null, usual);
+const check = ({ json, css }: { json: string; css: string }) => {
+  const files = { 'theme.json': json, 'theme.css': css.replace(/url\([^)]*\)/, 'none') };
+  return checkFolder(new Map(Object.entries(files).map(([name, text]) => [name, new TextEncoder().encode(text)])));
+};
+
+describe('a theme that is copied', () => {
+  it('keeps the colours that are on the screen, without the other schemes', () => {
+    const sage = copy('sage');
+    expect(JSON.parse(sage.json)).toMatchObject({
+      id: 'hills-copy',
+      name: 'Hills copy',
+      version: '1.2.0',
+      tokens: { accent: '#667440', surface: '#ece9d8' },
+    });
+    expect(sage.json).not.toContain('schemes');
+    expect(sage.css).not.toContain('scheme');
+    expect(sage.css).toContain('#eeeedd');
+    expect(sage.css).not.toContain('--face: black');
+    expect(sage.css.indexOf('#eeeedd')).toBeGreaterThan(sage.css.indexOf('box-shadow'));
+    expect(sage.css).not.toContain('color: #000');
+  });
+  it('takes the standard colours as well', () => {
+    const plain = copy(null);
+    expect(plain.css).not.toMatch(/scheme|#eeeedd|white/);
+    expect(plain.css).toContain(':root [part="card"] { color: #000; }');
+    expect(plain.css).toContain(':root[dark] { --face: #e6e7ee; }');
+    expect(check(plain).messages.filter(({ level }) => level === 'error')).toEqual([]);
+  });
+  it('gets a name that is free', () => {
+    expect(nameOfCopy({ id: 'hills', name: 'Hills' }, ['hills'])).toEqual({ id: 'hills-copy', name: 'Hills copy' });
+    expect(nameOfCopy({ id: 'hills-copy', name: 'Hills copy' }, ['hills', 'hills-copy'])).toEqual({ id: 'hills-copy-2', name: 'Hills copy 2' });
+    expect(isThemeCopy({ id: 'hills-copy-2', source: 'file' })).toBe(true);
+    expect(isThemeCopy({ id: 'hills', source: 'file' })).toBe(false);
+  });
+});
+
+describe('a theme that is recoloured', () => {
+  const plain = copy(null);
+  const from = palettes(plain.json);
+  it('stays exactly the same without a change', () => {
+    expect(recolourTheme(plain, from, from)).toEqual(plain);
+  });
+  it('moves the shades of one colour and leaves the others', () => {
+    const next = recolourTheme(plain, from, { ...from, light: { ...from.light, accent: '#8030c0' } });
+    expect(JSON.parse(next.json).tokens).toMatchObject({ accent: '#8030c0', surface: '#ece9d8', background: '#4a72cf' });
+    expect(next.css).toContain('background: #8030c0; border: 1px solid #c4281a; box-shadow: 0 1px 2px rgb(0 0 0 / .4); color: #fff;');
+    expect(next.css).toContain('/* #316ac5 { stays } */');
+    expect(next.css).toContain('url("assets/#316ac5.png")');
+    expect(next.css).toContain('--face: #ece9d8');
+    expect(next.css).not.toMatch(/#0058e6|#3a93ff/);
+  });
+  it('keeps dark as it was when only light changes', () => {
+    const next = recolourTheme(plain, from, { ...from, light: { ...from.light, accent: '#8030c0', surface: '#f0e0ff' } });
+    expect(palettes(next.json).dark).toEqual(from.dark);
+    expect(next.css).toContain(':root[dark] [part="card"] { background: #202020; }');
+  });
+  it('can become dark and still be read', () => {
+    const dark = readablePalette(palettesFrom('#7a3cff').dark).palette;
+    const next = recolourTheme(plain, from, { light: dark, dark });
+    const [face] = /--face: (#\w{6})/.exec(next.css)?.slice(1) ?? [''];
+    expect(contrast(face, dark.text)).toBeGreaterThan(4.5);
+  });
+});
+
+it('one colour tints what a theme has coloured and leaves its greys', () => {
+  const xp = {
+    accent: '#316ac5',
+    background: '#3a6ea5',
+    surface: '#ece9d8',
+    raised: '#245edb',
+    text: '#000000',
+    muted: '#5b5b5b',
+    border: '#aca899',
+  };
+  const { light } = themePalettesFrom({ light: xp, dark: xp }, '#7C3AED');
+  expect(light.accent).toBe('#7c3aed');
+  expect([light.surface, light.text, light.muted]).toEqual([xp.surface, xp.text, xp.muted]);
+  const hue = (hex: string) => lchOf(rgbOf(hex));
+  for (const key of ['background', 'raised'] as const) {
+    expect(Math.abs(hue(light[key])[2] - hue('#7c3aed')[2])).toBeLessThan(0.12);
+    expect(Math.abs(hue(light[key])[0] - hue(xp[key])[0])).toBeLessThan(0.03);
+  }
+});

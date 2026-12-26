@@ -8,6 +8,8 @@ import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
+import { learnColours } from './look-state';
+import { lookChanging, lookReading } from './look-tools';
 import {
   barsView,
   type CardId,
@@ -27,6 +29,7 @@ import {
   pictures,
   readDesk,
   same,
+  stateOf,
   saveDesk,
   screenOf,
   type State,
@@ -38,7 +41,7 @@ import {
 } from './desk';
 
 type Input = Record<string, unknown>;
-type Planned = { next: State; note?: string | undefined };
+export type Planned = { next: State; note?: string | undefined };
 
 const plainName = (text: string) => text.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, '');
 /** One thing by its id or by what people call it. */
@@ -67,7 +70,7 @@ export function findApp(wanted: unknown, apps: readonly Named[]) {
   throw new ToolError(`No installed app is called "${wanted}". Installed: ${listed(apps)}. Use search_apps and install_app for one that is missing.`);
 }
 
-const edit = (desk: Desk): State => structuredClone({ preferences: desk.preferences, home: desk.home });
+const edit = stateOf;
 
 function changeWindows(desk: Desk, input: Input): Planned {
   const next = edit(desk);
@@ -145,7 +148,7 @@ function changeWallpaper(desk: Desk, input: Input): Planned {
   if (!Object.keys(input).length) throw new ToolError('Say what to change: picture, fit, x, y, dim or blur.');
   if (desk.decided.includes('wallpaper'))
     throw new ToolError(
-      `The current theme brings its own background. Choose another theme or the Orbis look with ${desk.themeTool} first, then set the wallpaper.`,
+      'The current theme brings its own background. Choose another theme or the Orbis look with choose_look first, then set the wallpaper.',
     );
   const { preferences } = next;
   preferences.appearance ??= {};
@@ -195,7 +198,7 @@ function changeBars(desk: Desk, input: Input): Planned {
       );
   }
   if (desk.decided.includes('bars'))
-    throw new ToolError(`The current theme brings its own bars. Choose another theme or the Orbis look with ${desk.themeTool} first.`);
+    throw new ToolError('The current theme brings its own bars. Choose another theme or the Orbis look with choose_look first.');
   const { preferences } = next;
   if (Array.isArray(top)) {
     if (new Set(top).size !== top.length) throw new ToolError('Name every item of the top bar once.');
@@ -510,7 +513,7 @@ async function changeHome(desk: Desk, input: Input, api: AgentApi): Promise<Plan
 function changeIcons(desk: Desk, input: Input): Planned {
   if (!desk.classic)
     throw new ToolError(
-      `The look in use has no icons on the desktop. Only classic themes with a Recycle Bin do: list_themes shows them and ${desk.themeTool} chooses one. In this look, pin apps to Home with change_home.`,
+      'The look in use has no icons on the desktop. Only classic themes with a Recycle Bin do: list_themes shows them and choose_look chooses one. In this look, pin apps to Home with change_home.',
     );
   const next = edit(desk);
   const { workspace } = next.preferences;
@@ -570,7 +573,7 @@ function changeIcons(desk: Desk, input: Input): Planned {
   return { next, note: 'Places outside of the screen flow in with the other icons.' };
 }
 
-type Look = {
+export type Look = {
   title: string;
   description: string;
   input: ToolInput;
@@ -581,6 +584,7 @@ const pixels = (what: string, minimum: number, maximum: number) => ({ type: 'int
 const item = { type: 'string', maxLength: 200 } as const;
 
 const changing: Record<string, Look> = {
+  ...lookChanging,
   change_windows: {
     title: 'Change how apps open',
     description:
@@ -716,11 +720,12 @@ const summary = {
 const parts = Object.keys(summary);
 
 const tools: Record<string, Omit<Tool, 'access'>> = {
+  ...lookReading,
   get_desktop: {
     prepares: true,
     title: 'Look at the desktop',
     description:
-      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars and desktop icons. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and the rest in get_desktop_preferences.',
+      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars and desktop icons. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and themes in get_look, the rest in get_desktop_preferences.',
     input: { show: { type: 'array', maxItems: parts.length, items: { type: 'string', enum: parts }, description: 'All if left out' } },
     run: async ({ show }, { api }) => {
       const wanted = (show ?? Object.keys(summary)) as string[];
@@ -773,7 +778,8 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
 };
 
 export type LookPlan = { effects: Effect[]; look?: LookChange };
-export async function describeLook(desk: Desk, next: State, note?: string): Promise<LookPlan> {
+export async function describeLook(api: AgentApi, desk: Desk, next: State, note?: string): Promise<LookPlan> {
+  if (!next.copy) await learnColours(api, desk, next.theme).catch(() => undefined);
   const checked = checkedState(next, desk);
   const effects = lookRows(desk, checked, desk);
   const look = lookChange(desk, checked, desk);
@@ -793,7 +799,7 @@ export const lookEffects: Record<string, (input: Input, api: AgentApi) => Promis
       async (input: Input, api: AgentApi) => {
         const desk = await readDesk(api);
         const { next, note } = await plan(desk, input, api);
-        return describeLook(desk, next, note);
+        return describeLook(api, desk, next, note);
       },
     ]),
   ),

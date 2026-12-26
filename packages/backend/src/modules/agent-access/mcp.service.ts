@@ -39,6 +39,7 @@ const coreTools = new Set([
   'list_orbis_actions',
   'run_orbis_action',
 ]);
+const themeColourTools = new Set(['choose_look', 'change_colours', 'save_desktop_preferences']);
 const appOperations = new Set([
   'set_app_overrides',
   'create_custom_app',
@@ -232,7 +233,11 @@ export class McpService {
         return String(text).replace(/{{(\w+)}}/g, (_match, parameter: string) => parameters[parameter] ?? '');
       };
       const ticket: TicketAgent = { name: agent.name, rights: agent.rights };
-      if (!agent.person && !agent.confirmed && agent.access === 'full' && Object.hasOwn(fullTools, name)) ticket.fullControl = agent.fullControl;
+      const isLook = themeColourTools.has(name);
+      if (!agent.person && !agent.confirmed && agent.access === 'full' && (isLook || Object.hasOwn(fullTools, name)))
+        ticket.fullControl = agent.fullControl;
+      // A copy of a theme with other colours is what the person confirmed.
+      if (agent.confirmed && isLook) ticket.fullControl = async () => true;
       if (name === 'run_orbis_action' && actionFor(values).dashboard) {
         if (!(agent.person || agent.confirmed) || !agent.dashboard) throw new ToolError('Use Ask Orbis in your current dashboard session.');
         ticket.dashboard = agent.dashboard;

@@ -51,6 +51,7 @@ type Context = {
   operate?: (name: string, input: Input) => Promise<unknown>;
   resolveProof?: () => Record<string, string>;
   inside?: boolean;
+  /** What takes back the last change of the look, from whatever conversation. */
   privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
@@ -775,14 +776,14 @@ export const agentTools: Record<string, Tool> = {
     prepares: ({ replaces }) => replaces === undefined,
     title: 'Save a widget as a draft',
     description:
-      'Saves a widget as a draft. It is not shown and reads no address until approved in Orbis or with install_widget. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
+      'Saves a widget as a draft. It is not shown and reads no address until it is approved. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
     input: {
       files: widgetFiles,
       continues: { ...digest, description: 'digest from save_widget_draft or get_widget, for a draft an AI wrote' },
       replaces: { ...digest, description: 'digest from get_widget, for a draft a person wrote' },
     },
     required: ['files'],
-    run: async ({ files, continues, replaces }, { api, targets }) => {
+    run: async ({ files, continues, replaces }, { api, targets, inside }) => {
       const { outlines: _seen, ...saved } = withLooks((await api.post('/widgets/drafts', {}, { files, continues, replaces })) as Input);
       if (!saved.saved) {
         if (targets) throw new ToolError(`This was not saved. ${JSON.stringify(saved.messages)}`);
@@ -791,7 +792,9 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...saved,
         next: saved.ok
-          ? 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.'
+          ? inside
+            ? 'Use approve_widget, so that the person can look at it and say yes.'
+            : 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.'
           : 'Correct what messages says and save it again with this digest as continues. Only then ask the person to look at it.',
       };
     },

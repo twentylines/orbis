@@ -3,6 +3,7 @@ import { isRecord } from '@/common/values';
 import { homeGridSchema } from '@runtipi/common/schemas/workspace-layout';
 import { type } from 'arktype';
 import { desktopIconsSchema } from './desktop-preferences.dto';
+import { usableOwnColours } from './own-colours.schema';
 
 /**
  * Preferences that Orbis 0.9.15 build 261226d does not know. Its backups refuse a preferences file that holds one of them, and saving
@@ -12,6 +13,7 @@ import { desktopIconsSchema } from './desktop-preferences.dto';
 const extras = [
   { within: 'workspace', key: 'grid', section: 'dashboard', schema: homeGridSchema, beside: ['order', 'hidden', 'wide'] },
   { within: 'workspace', key: 'desktopIcons', section: 'dashboard', schema: desktopIconsSchema },
+  { key: 'colours', section: 'themes', schema: usableOwnColours },
 ] as const satisfies readonly Extra[];
 
 type Extra = {

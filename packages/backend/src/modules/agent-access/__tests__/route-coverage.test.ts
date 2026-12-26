@@ -1,5 +1,7 @@
 import { fromPartial } from '@total-typescript/shoehorn';
 import { AssistantToolsController } from '../../assistant/assistant-tools.controller';
+import { rules } from '../../assistant/assistant-text';
+import { operationTools } from '../mcp-operations';
 import { conversationKeys } from '../conversation-keys';
 import { McpService, type Agent } from '../mcp.service';
 import { serverChanges } from '../server-settings';
@@ -41,7 +43,7 @@ const direct: Record<string, string[]> = {
   get_app_overrides: ['GET user-config/:urn'],
   get_desktop_preferences: ['GET desktop-preferences', 'GET desktop-preferences/onboarding'],
   list_themes: ['GET themes', 'GET themes/drafts', 'GET themes/publishing'],
-  get_current_theme: ['GET themes/mine'],
+  get_look: ['GET themes/mine', 'GET themes/:id/colours'],
   get_theme_guide: ['GET themes/guide'],
   get_theme: ['GET themes/packages/:id/files'],
   review_theme_draft: ['GET themes/drafts/:id'],
@@ -72,7 +74,8 @@ const direct: Record<string, string[]> = {
   install_widget: ['POST widgets/drafts/:id/approve'],
   remove_widget: ['DELETE widgets/own/:id'],
   set_app_overrides: ['PUT user-config/:urn', 'POST user-config/:urn/enable', 'POST user-config/:urn/disable'],
-  set_theme: ['PUT themes/mine'],
+  choose_look: ['PUT themes/mine'],
+  change_colours: ['POST themes/:id/copy', 'PUT themes/:id/colours'],
   check_theme: ['POST themes/check'],
   install_store_theme: ['POST themes/catalogue/:id'],
   remove_theme: ['DELETE themes/:id'],
@@ -114,6 +117,7 @@ const excluded: Record<string, string[]> = {
   'Only the browser controls conversations, credentials and consent': [
     'GET assistant/running',
     'GET assistant/conversations',
+    'GET assistant/running',
     'GET assistant/conversations/:id',
     'PUT assistant',
     'PUT assistant/programs',
@@ -316,7 +320,7 @@ const themesAndColours = {
     'theme-colour',
     'accent-colour',
   ],
-  set_theme: ['theme-packs'],
+  choose_look: ['theme-packs'],
 };
 const serverSettings = {
   reset_server: ['system-reset'],
@@ -383,7 +387,8 @@ it('requires a named tool or action for every Settings entry', async () => {
   expect(paths.sort()).toEqual(ids.sort());
 });
 
-it('offers each Settings path to Ask Orbis and validates writes from its advertised fields', async () => {
+type Advertised = { name: string; description: string; inputSchema: { properties: ToolInput } };
+async function askOrbis() {
   const mcp = new McpService(fromPartial({}), fromPartial({ getTranslation: async () => ({}) }), fromPartial({ info: vi.fn(), error: vi.fn() }));
   const agent: Agent = { userId: 1, name: 'Assistant', port: 1, access: 'full', rights: [], person: fromPartial({ used: vi.fn() }) };
   const controller = new AssistantToolsController(
@@ -401,12 +406,49 @@ it('offers each Settings path to Ask Orbis and validates writes from its adverti
   } finally {
     grant.revoke();
   }
-  const tools = new Map<string, ToolInput>(
-    json.mock.calls[0]?.[0].result.tools.map((tool: { name: string; inputSchema: { properties: ToolInput } }) => [
-      tool.name,
-      tool.inputSchema.properties,
-    ]),
-  );
+  return { mcp, agent, tools: json.mock.calls[0]?.[0].result.tools as Advertised[] };
+}
+const outside: Agent = {
+  userId: 1,
+  name: 'MCP',
+  access: 'full',
+  rights: ['app-operations', 'server-commands', 'publish-themes'],
+  port: 1,
+};
+
+it('names only tools that the caller has', async () => {
+  const { mcp, agent, tools } = await askOrbis();
+  const reply = async (method: string) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method }, outside)) as { result: Record<string, unknown> };
+  const found = async (caller: Agent) =>
+    JSON.parse((await mcp.run('list_orbis_actions', {}, caller)).content[0]?.text ?? '') as { action: string; description?: string }[];
+  const retired = ['set_theme', 'get_current_theme', 'activate_theme', 'undo_look_change'];
+  const every = new Set([
+    ...retired,
+    ...tools.map(({ name }) => name),
+    ...Object.keys(agentTools),
+    ...Object.keys(operationTools),
+    ...Object.keys(actions),
+  ]);
+  const { instructions } = (await reply('initialize')).result;
+  const listed = (await reply('tools/list')).result.tools as Advertised[];
+  for (const [caller, own, more, guidance] of [
+    ['Ask Orbis', tools, await found(agent), rules],
+    ['MCP', listed, await found(outside), instructions],
+  ] as const) {
+    const has = new Set([...own.map(({ name }) => name), ...more.map(({ action }) => action.replace(/^tool\./, ''))]);
+    expect(has.has('choose_look') && has.has('get_look') && has.has('change_colours'), caller).toBe(true);
+    const text = JSON.stringify([guidance, own, more]);
+    const named = new Set([...text.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map(([name]) => name));
+    expect(
+      [...named].filter((name) => every.has(name) && !has.has(name)),
+      caller,
+    ).toEqual([]);
+  }
+});
+
+it('offers each Settings path to Ask Orbis and validates writes from its advertised fields', async () => {
+  const { mcp, agent, tools: advertised } = await askOrbis();
+  const tools = new Map(advertised.map((tool) => [tool.name, tool.inputSchema.properties]));
   for (const tool of [
     'list_orbis_actions',
     'run_orbis_action',
@@ -415,13 +457,13 @@ it('offers each Settings path to Ask Orbis and validates writes from its adverti
     if (Object.hasOwn(actions, tool)) {
       const result = await mcp.run('list_orbis_actions', { search: tool }, agent);
       expect(JSON.parse(result.content[0]?.text ?? ''), tool).toContainEqual(expect.objectContaining({ action: tool }));
-    } else expect(tools.has(tool === 'set_theme' ? 'activate_theme' : tool), tool).toBe(true);
+    } else expect(tools.has(tool), tool).toBe(true);
   }
-  expect(checkInput({ id: 'orbis' }, tools.get('activate_theme') ?? {})).toEqual({ id: 'orbis' });
+  expect(checkInput({ look: 'default' }, tools.get('choose_look') ?? {})).toEqual({ look: 'default' });
   const input = { port: 8080, sslPort: 8443, localDomain: 'home.lan', maxBackups: 15, eventsTimeout: 5, persistTraefikConfig: true };
   expect(serverChanges(checkInput(input, tools.get('set_server_settings') ?? {}), {})).toEqual(input);
-  const external = await mcp.run('list_orbis_actions', { search: 'set_theme' }, { userId: 1, name: 'MCP', access: 'full', rights: [], port: 1 });
+  const external = await mcp.run('list_orbis_actions', { search: 'choose_look' }, { userId: 1, name: 'MCP', access: 'full', rights: [], port: 1 });
   expect(JSON.parse(external.content[0]?.text ?? '')).toContainEqual(
-    expect.objectContaining({ action: 'tool.set_theme', bodySchema: expect.objectContaining({ required: ['theme'] }) }),
+    expect.objectContaining({ action: 'tool.choose_look', bodySchema: expect.objectContaining({ type: 'object' }) }),
   );
 });

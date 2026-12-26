@@ -1,0 +1,120 @@
+.palette-editor {
+  display: grid;
+  gap: 16px;
+  padding-block: 8px 4px;
+}
+.palette-editor-modes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  max-width: 28rem;
+}
+.palette-editor-modes[data-count="1"] {
+  grid-template-columns: minmax(0, 14rem);
+}
+.appearance .palette-editor-mode {
+  display: grid;
+  gap: 8px;
+  text-align: center;
+  border-radius: 14px;
+  transition:
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.2s ease;
+}
+.appearance .palette-editor-mode:active,
+.appearance .palette-editor-well:active {
+  transform: scale(0.97);
+}
+.palette-editor-mode strong {
+  font-size: 0.8125rem;
+}
+.palette-editor-wells {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  min-width: 0;
+  max-width: 28rem;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.appearance .palette-editor-well {
+  display: grid;
+  justify-items: center;
+  align-content: start;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.75rem;
+  line-height: 1.3;
+  text-align: center;
+  transition:
+    transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 0.2s ease;
+}
+.appearance .palette-editor-modes button.palette-editor-mode {
+  padding: 8px;
+}
+.appearance .palette-editor-wells button.palette-editor-well {
+  padding: 10px 2px;
+}
+@media (max-width: 379px) {
+  .appearance .palette-editor-wells .palette-editor-well {
+    font-size: 0.6875rem;
+  }
+}
+.palette-editor-colour {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 50%;
+  background: var(--well);
+}
+.palette-editor-colour[data-all] {
+  background: conic-gradient(var(--well) 0 34%, var(--well-second) 0 67%, var(--well-third) 0);
+}
+.palette-editor-picker {
+  display: grid;
+  gap: 12px;
+}
+.palette-editor-picker > p {
+  max-width: none;
+}
+.palette-editor-note {
+  color: var(--desktop-warning);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.palette-editor-note:empty {
+  display: none;
+}
+.orbis-dialog-content[data-action-pill] > .orbis-dialog-section.colour-preset-name {
+  grid-column: 1 / -1;
+  padding: 12px 0 4px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .appearance :is(.palette-editor-mode, .palette-editor-well) {
+    transition: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .appearance :is(.palette-editor-mode, .palette-editor-well) {
+  transition: none;
+}
+:root[data-orbis-theme] .palette-editor-wells {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:root[data-orbis-theme] .appearance .palette-editor-well {
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: start;
+  align-items: center;
+  padding: 4px;
+  text-align: start;
+}
+:root[data-orbis-theme] .palette-editor-colour {
+  width: 18px;
+  height: 18px;
+}
+/* While a colour is dragged the tile keeps up with the hand. */
+.palette-editor .look-tile * {
+  transition-duration: 120ms;
+}

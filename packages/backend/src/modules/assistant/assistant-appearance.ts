@@ -16,7 +16,10 @@ async function theme(api: AgentApi, id: string) {
     themes: { id: string; name: string; digest: string; version: string; look: unknown; withdrawn: unknown }[];
   };
   const item = themes.find((t) => t.id === id);
-  if (!item?.look || item.withdrawn) throw new ToolError('This theme is no longer available.');
+  if (!item?.look || item.withdrawn)
+    throw new ToolError(
+      'No installed theme has this id, or it cannot be used any more. get_look lists every theme and preset, and choose_look chooses one by name.',
+    );
   return item;
 }
 

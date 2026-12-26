@@ -1,3 +1,5 @@
+import { colourPresetLabels } from '@runtipi/common/schemas/colour-palette';
+import type { OwnPreset } from '@runtipi/common/schemas/colour-presets';
 import { presetLabels, visibleThemePresets } from './wallpaper-presets';
 
 export type AppCommand = 'start' | 'stop' | 'restart';
@@ -31,7 +33,9 @@ const paletteAliases: Record<string, string> = {
   amber: 'yellow gold golden',
   orange: 'tangerine',
 };
-export function searchPalettePresets(query: string) {
+export function searchPalettePresets(query: string): (typeof visibleThemePresets)[number][];
+export function searchPalettePresets(query: string, own: readonly OwnPreset[]): ((typeof visibleThemePresets)[number] | OwnPreset)[];
+export function searchPalettePresets(query: string, own: readonly OwnPreset[] = []) {
   const normalized = query.toLowerCase().trim();
   const paletteIntent = /\b(themes?|colou?rs?|palettes?|presets?)\b/.test(normalized);
   const words = normalized
@@ -39,8 +43,11 @@ export function searchPalettePresets(query: string) {
     .trim()
     .split(/\s+/)
     .filter(Boolean);
-  const matches = visibleThemePresets.filter(
-    (preset) => words.length > 0 && words.every((word) => `${presetLabels[preset]} ${paletteAliases[preset] ?? ''}`.toLowerCase().includes(word)),
-  );
-  return paletteIntent ? (words.length ? matches : visibleThemePresets) : matches;
+  const all = [...own, ...visibleThemePresets];
+  const names = (preset: (typeof all)[number]) =>
+    typeof preset === 'string'
+      ? `${presetLabels[preset]} ${colourPresetLabels[preset]} ${paletteAliases[preset] ?? ''}`
+      : `${preset.name} own ${preset.id}`;
+  const matches = all.filter((preset) => words.length > 0 && words.every((word) => names(preset).toLowerCase().includes(word)));
+  return paletteIntent ? (words.length ? matches : all) : matches;
 }

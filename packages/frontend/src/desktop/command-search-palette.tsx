@@ -1,17 +1,17 @@
 import { useState, type CSSProperties } from 'react';
+import type { ColourPreset } from '@runtipi/common/schemas/colour-palette';
+import { choosePreset, type OwnPreset, presetName } from '@runtipi/common/schemas/colour-presets';
 import { useDesktopPreferences } from './preferences';
-import { presetLabels, presetWallpaperColours, type ThemePreset } from './wallpaper-presets';
+import { useColourPresets } from './use-colour-presets';
+import { presetWallpaperColours } from './wallpaper-presets';
 
-export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) {
-  const { preferences, update, commit, syncState } = useDesktopPreferences();
-  const [attempt, setAttempt] = useState<ThemePreset | null>(null);
-  const patch = (preset: ThemePreset) => ({
-    preset,
-    appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false },
-  });
-  const select = (preset: ThemePreset) => {
+export function SearchPalette({ presets }: { presets: readonly (ColourPreset | OwnPreset)[] }) {
+  const { preferences, commit, syncState } = useDesktopPreferences();
+  const { choose, isShown } = useColourPresets();
+  const [attempt, setAttempt] = useState<ColourPreset | OwnPreset | null>(null);
+  const select = (preset: ColourPreset | OwnPreset) => {
     setAttempt(preset);
-    update(patch(preset));
+    choose(preset);
   };
   return (
     <section part="section" className="desktop-search-group" aria-label="Colour presets">
@@ -23,7 +23,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
           <button
             part="button"
             type="button"
-            key={preset}
+            key={typeof preset === 'string' ? preset : `own ${preset.id}`}
             data-search-preset
             data-search-result
             onKeyDown={(event) => {
@@ -37,24 +37,28 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
               if (next < 0) document.getElementById('orbis-command-query')?.focus();
               else results[Math.min(next, results.length - 1)]?.focus();
             }}
-            aria-label={`Use ${presetLabels[preset]} colour preset`}
-            aria-pressed={preferences.preset === preset && !preferences.appearance.themeColour && !preferences.appearance.wallpaperColours}
+            aria-label={`Use ${presetName(preset)} colour preset`}
+            aria-pressed={isShown(preset)}
             disabled={syncState === 'loading'}
             onClick={() => select(preset)}
           >
             <span
               className="desktop-search-palette-swatch"
               aria-hidden="true"
-              style={{ '--search-palette-colour': presetWallpaperColours[preset].themeColour } as CSSProperties}
+              style={
+                {
+                  '--search-palette-colour': typeof preset === 'string' ? presetWallpaperColours[preset].themeColour : preset.light.accent,
+                } as CSSProperties
+              }
             />
-            <strong part="button.label">{preset === 'stone' ? 'Warm stone' : presetLabels[preset]}</strong>
+            <strong part="button.label">{presetName(preset)}</strong>
           </button>
         ))}
       </div>
       {attempt && syncState === 'error' ? (
         <p role="alert">
           This colour could not be saved.{' '}
-          <button part="button" type="button" onClick={() => void commit(patch(attempt)).catch(() => undefined)}>
+          <button part="button" type="button" onClick={() => void commit(choosePreset(preferences, attempt)).catch(() => undefined)}>
             Retry
           </button>
         </p>

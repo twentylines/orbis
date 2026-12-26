@@ -282,6 +282,7 @@ export class DesktopPreferencesService {
     const expectedSelection = client?.expectedSelection;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
     const powerControl = preferences.powerControl ?? previous.powerControl;
+    const { colours = previous.colours, ...others } = preferences;
     const previousSelection = previous.appearance?.wallpaperUnsplash ?? null;
     const requestedSelection = preferences.appearance?.wallpaperUnsplash;
     if (requestedSelection && requestedSelection !== previousSelection) {
@@ -297,7 +298,8 @@ export class DesktopPreferencesService {
     }
     const whole = {
       ...DEFAULT_DESKTOP_PREFERENCES,
-      ...preferences,
+      ...others,
+      ...(colours?.presets.length && { colours }),
       showLogicalProcessors,
       ...(powerControl && { powerControl }),
       wallpaperMode: preferences.wallpaperMode ?? (preferences.wallpaperPreset || preferences.appearance?.wallpaperImage ? 'custom' : 'theme'),

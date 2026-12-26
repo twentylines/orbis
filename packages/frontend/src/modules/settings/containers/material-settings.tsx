@@ -9,7 +9,9 @@ import { AppearanceRange } from './appearance-controls';
 import { applyAppearanceRuntime } from '@/desktop/appearance-runtime';
 import { wallpaperColourOverrides } from '@/desktop/wallpaper-presets';
 import type { DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
-import { ColourPicker } from '@/components/ui/ColourPicker/ColourPicker';
+import { palettesFrom } from '@runtipi/common/schemas/colour-palette';
+import { useColourPresets } from '@/desktop/use-colour-presets';
+import { ColourPresetActions, ColourPresetEditor } from './colour-presets';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 
 function effectiveOpacity(style: CSSStyleDeclaration, property: string) {
@@ -17,69 +19,17 @@ function effectiveOpacity(style: CSSStyleDeclaration, property: string) {
   return rgba ? Math.round(Number(rgba[1]) * 100) : null;
 }
 
-const HEX_COLOUR = /^#[a-f0-9]{6}$/i;
-
-function AppearanceColourSetting({
-  appearanceKey,
-  title,
-  description,
-  presetToken,
-  fallback,
-}: {
-  appearanceKey: 'themeColour' | 'accent';
-  title: string;
-  description: string;
-  presetToken: string;
-  fallback: string;
-}) {
-  const { preferences, resolvedMode, updateAppearance } = useDesktopPreferences();
-  const saved = preferences.appearance[appearanceKey];
-  const section = useRef<HTMLElement>(null);
-  const id = appearanceKey === 'accent' ? 'appearance-accent' : 'appearance-theme-colour';
-  const [presetColour, setPresetColour] = useState(fallback);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Palette and mode set the inherited preset colour.
-  useEffect(() => {
-    const inherited = section.current ? getComputedStyle(section.current).getPropertyValue(presetToken).trim() : '';
-    setPresetColour(HEX_COLOUR.test(inherited) ? inherited : fallback);
-  }, [preferences.preset, resolvedMode, presetToken, fallback]);
-  const save = (next: string | null) => {
-    if (next !== saved) updateAppearance({ [appearanceKey]: next });
-  };
-  return (
-    <section id={id} ref={section} className="appearance-custom-colour" aria-labelledby={`${id}-title`}>
-      <div>
-        <h3 id={`${id}-title`}>{title}</h3>
-        <p>{description}</p>
-      </div>
-      <ColourPicker
-        label={title}
-        value={saved ?? presetColour}
-        sourceKey={JSON.stringify([preferences.preset, resolvedMode, saved])}
-        onChange={save}
-        onReset={() => save(null)}
-      />
-    </section>
-  );
-}
-
 export function ColourSettings() {
   const { preferences, displayedWallpaperColours, updateAppearance } = useDesktopPreferences();
+  const { choose, edit } = useColourPresets();
   const auto = preferences.appearance.wallpaperColours;
-  const disclosure = useRef<HTMLDetailsElement>(null);
   const summary = useRef<HTMLElement>(null);
-
   const takeOver = () => {
-    const style = displayedWallpaperColours?.preset && disclosure.current ? getComputedStyle(disclosure.current) : null;
-    const current = (token: string, extracted?: string) => {
-      const inherited = style?.getPropertyValue(token).trim() ?? '';
-      return HEX_COLOUR.test(inherited) ? inherited : extracted;
-    };
-    const themeColour = current('--desktop-base-preset-tint', displayedWallpaperColours?.themeColour);
-    const accent = current('--desktop-base-accent', displayedWallpaperColours?.accent);
-    updateAppearance({ wallpaperColours: false, ...(themeColour ? { themeColour } : {}), ...(accent ? { accent } : {}) });
+    const colours = displayedWallpaperColours;
+    if (colours?.preset) choose(colours.preset);
+    else edit(colours ? palettesFrom(colours.themeColour) : {});
     summary.current?.focus();
   };
-
   return (
     <>
       <div id="appearance-colours" className="appearance-auto-colours">
@@ -93,35 +43,19 @@ export function ColourSettings() {
           Use the wallpaper’s colours.
         </p>
       </div>
-      <details ref={disclosure} id="appearance-custom-colours" className="appearance-custom-colours">
-        <summary ref={summary}>Custom colours</summary>
-        <div className="appearance-custom-colour-controls">
-          {auto ? (
-            <div className="appearance-actions">
-              <button part="button" type="button" data-colour-takeover onClick={takeOver}>
-                <span className="orbis-control-label">Use manual colours</span>
-              </button>
-            </div>
-          ) : (
-            <>
-              <AppearanceColourSetting
-                appearanceKey="themeColour"
-                title="Theme colour"
-                description="Tint panels, bars and other surfaces."
-                presetToken="--desktop-base-preset-tint"
-                fallback="#597b73"
-              />
-              <AppearanceColourSetting
-                appearanceKey="accent"
-                title="Accent colour"
-                description="Used for buttons and links."
-                presetToken="--desktop-base-accent"
-                fallback="#914725"
-              />
-            </>
-          )}
-        </div>
+      <details id="appearance-custom-colours" className="appearance-custom-colours">
+        <summary ref={summary}>Edit colours</summary>
+        {auto ? (
+          <div className="appearance-actions">
+            <button part="button" type="button" data-colour-takeover onClick={takeOver}>
+              <span className="orbis-control-label">Use manual colours</span>
+            </button>
+          </div>
+        ) : (
+          <ColourPresetEditor />
+        )}
       </details>
+      <ColourPresetActions />
     </>
   );
 }

@@ -37,6 +37,9 @@ it.each([
   ]),
   ['write_app_file', {}, true],
   ['save_link', {}, true],
+  ['choose_look', {}, true],
+  ['change_colours', {}, true],
+  ['change_colour_presets', {}, true],
   ['back_up_app', {}, false],
   ['refresh_app_stores', {}, true],
   ...[

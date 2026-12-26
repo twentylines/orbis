@@ -13,7 +13,11 @@ const home = async () =>
 
 it('opens Jellyfin windows at the size that was asked for, and says what is there now', async () => {
   const plan = await desk.plan('change_windows', { window: 'Jellyfin', width: 1200, height: 800 });
-  expect(plan.effects[0]).toEqual({ label: 'Jellyfin open', value: 'As all apps → Window of 1200 × 800, 360 from the left and 140 from the top' });
+  expect(plan.effects[0]).toEqual({
+    label: 'Jellyfin open',
+    value: 'As all apps → Window of 1200 × 800, 360 from the left and 140 from the top',
+    drawn: true,
+  });
   expect(plan.look?.windows).toMatchObject({
     screen: { width: 1920, height: 1080 },
     after: [{ app: null }, { app: 'jellyfin:orbis', bounds: { width: 1200, height: 800 } }],
@@ -179,9 +183,7 @@ it('tells the truth about the bars', async () => {
     'Bottom bar while you work: Hides by itself',
   ]);
   desk.world.decides = ['bars'];
-  await expect(desk.use('change_bars', { bottom: 'bar' })).rejects.toThrow('set_theme');
-  Object.assign(desk.api, { inside: true });
-  await expect(desk.use('change_bars', { bottom: 'bar' })).rejects.toThrow('activate_theme (id "orbis"');
+  await expect(desk.use('change_bars', { bottom: 'bar' })).rejects.toThrow('choose_look');
 });
 
 it('sets a wallpaper, and refuses one that the theme would hide', async () => {
@@ -276,7 +278,7 @@ const fromPins = (saved: Awaited<ReturnType<typeof desk.preferences.read>>, pinn
 
 it('moves, bins and restores the icons of a classic desktop', async () => {
   await expect(desk.use('change_desktop_icons', { changes: [{ do: 'remove', icon: 'jellyfin' }] })).rejects.toThrow(
-    /no icons on the desktop.*set_theme/,
+    /no icons on the desktop.*choose_look/,
   );
   desk.world.bin = true;
   await desk.use('change_home', { changes: [{ item: 'jellyfin' }] });
