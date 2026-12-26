@@ -260,7 +260,7 @@ export async function loadTheme(
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
-        ...(chrome.shell && { shell: chrome.shell }),
+        ...(chrome.shell && { shell: chrome.shell, leaves: JSON.stringify(menus['menu.desktop'] ?? null).includes('"orbis-look"') }),
         ...(chrome.window && { window: chrome.window }),
         ...(windows && { windows: manifest.windows }),
         ...(manifest.motion && { motion: manifest.motion }),

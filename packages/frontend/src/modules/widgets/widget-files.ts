@@ -1,8 +1,7 @@
 import { assetTypes } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetReview } from '@runtipi/common/schemas/widgets';
-import { requestJson } from '@/lib/dashboard-json';
+import { refusal, requestJson } from '@/lib/dashboard-json';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { refusal } from './widget-data';
 
 export type WidgetFiles = Map<string, Uint8Array<ArrayBuffer>>;
 export const textFiles = ['template.html', 'widget.css', 'widget.json'] as const;

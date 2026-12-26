@@ -59,12 +59,6 @@ export function useEscapeBack(enabled: boolean) {
         return;
       }
       if ([...document.querySelectorAll<HTMLElement>('dialog[open]')].some(visible)) return;
-      const editor = document.querySelector<HTMLButtonElement>('.workspace-edit-toggle[aria-label="Save workspace"]');
-      if (editor) {
-        event.preventDefault();
-        if (!editor.disabled) editor.click();
-        return;
-      }
       const details = [...document.querySelectorAll<HTMLDetailsElement>('details[open]')].at(-1);
       if (details) {
         event.preventDefault();

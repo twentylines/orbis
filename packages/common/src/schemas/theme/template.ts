@@ -699,6 +699,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         const app = Boolean(
           kind &&
             ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) ||
+              (kind === 'icon' && (name === 'menu.app' || name === 'menu.icon')) ||
               (name === 'progress' && (kind === 'app' || kind === 'task')) ||
               targetLists[kind]?.includes(inside ?? '')),
         );
@@ -713,7 +714,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             `"${chosen}" needs target="...".`,
             kind === 'app'
               ? 'Write the id of the app, or use it inside <repeat items="apps">.'
-              : kind === 'link' || kind === 'server' || kind === 'task'
+              : kind === 'link' || kind === 'server' || kind === 'task' || kind === 'icon'
                 ? `Use it inside <repeat items="${targetLists[kind]?.[0]}">.`
                 : kind === 'order'
                   ? `Write target="${iconOrders.join('", "')}".`
@@ -726,7 +727,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           return null;
         }
         if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
-        if ((kind === 'link' || kind === 'server' || kind === 'task') && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
+        if ((kind === 'link' || kind === 'server' || kind === 'task' || kind === 'icon') && to)
+          report(to, `"${chosen}" ${kind === 'icon' ? 'is about' : 'opens'} its entry of the list.`, 'Remove target.');
         else if (kind && to?.value) {
           if (kind === 'app') {
             if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {

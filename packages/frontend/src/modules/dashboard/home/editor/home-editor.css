@@ -1,0 +1,715 @@
+.home-face .workspace-widget-content {
+  display: block;
+}
+/* What moves below glass has it blurred again in every frame. */
+.workspace[data-editing] :is(.workspace-activity, .workspace-activity::before, .workspace-activity::after) {
+  animation-play-state: paused;
+}
+/* While Home is being changed its glass follows the tiles. At rest it is the fixed glass of the page. */
+.workspace[data-editing] [data-home-tile] {
+  border-radius: var(--widget-radius, 24px);
+  outline: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+.workspace[data-editing] [data-home-tile][role="button"] {
+  cursor: grab;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.workspace[data-editing] [data-home-tile] > .workspace-widget-content {
+  position: relative;
+  pointer-events: none;
+}
+/* The frame lies over the tile, so that it never moves what is in it. */
+.workspace[data-editing] [data-home-tile]::after {
+  content: "";
+  position: absolute;
+  z-index: 4;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 34%, transparent);
+  transition:
+    opacity 240ms ease-out,
+    box-shadow 160ms ease-out;
+}
+.workspace[data-editing] [data-home-tile][role="button"]::after {
+  opacity: 1;
+}
+.workspace[data-editing] [data-home-tile]:hover::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+}
+.workspace[data-editing] [data-home-tile]:is([data-chosen], [data-lifted], :focus-visible)::after {
+  box-shadow: inset 0 0 0 2px var(--desktop-accent);
+}
+.workspace[data-editing] [data-home-tile]:focus-visible::after {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 3px;
+}
+/* A filter here would take the blur away from the glass inside, so the shadow belongs to the box. */
+.workspace[data-editing] [data-home-tile][data-lifted] {
+  z-index: 20;
+  cursor: grabbing;
+  box-shadow: 0 18px 40px rgb(0 0 0 / 38%);
+}
+:root[data-home-drag="tile"] .workspace[data-editing] [data-home-tile] {
+  cursor: grabbing;
+}
+:root[data-home-drag="corner"] .workspace[data-editing] [data-home-tile] {
+  cursor: nwse-resize;
+}
+.home-corner {
+  position: absolute;
+  z-index: 5;
+  right: -9px;
+  bottom: -9px;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desktop-accent);
+  cursor: nwse-resize;
+  touch-action: none;
+  opacity: 0;
+  scale: 0.6;
+  transform-origin: 70% 70%;
+  pointer-events: none;
+  transition:
+    opacity 200ms ease-out,
+    scale 340ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+.home-corner svg {
+  display: block;
+  width: 44px;
+  height: 44px;
+  overflow: visible;
+}
+.home-corner path {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 4.5;
+  stroke-linecap: round;
+}
+[data-sizes] > .home-corner {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+}
+[data-lifted] > .home-corner {
+  opacity: 0;
+}
+/* A tile that changes its size shows its new content on a surface that grows by itself. */
+.home-morph {
+  overflow: clip;
+}
+.home-morph:is([data-chosen], [data-sizes]) {
+  overflow: visible;
+}
+.home-skin {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--widget-face, var(--desktop-home-surface));
+  backdrop-filter: var(--desktop-pane-filter);
+  -webkit-backdrop-filter: var(--desktop-pane-filter);
+}
+.home-morph > .workspace-widget-content > section,
+.home-morph > .workspace-widget-content > .workspace-operations::before {
+  background: transparent;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+}
+.workspace[data-editing] .home-old {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+.home-slot {
+  position: absolute;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border: 2px solid color-mix(in srgb, var(--desktop-accent) 70%, transparent);
+  border-radius: var(--widget-radius, 24px);
+  background: color-mix(in srgb, var(--desktop-accent) 12%, transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 160ms ease-out;
+}
+.home-slot[data-on] {
+  opacity: 1;
+}
+
+.workspace[data-editing] .workspace-app-entry:is([data-gap], [data-chosen]) {
+  border-radius: 16px;
+  box-shadow: 0 0 0 2px var(--desktop-accent);
+}
+.workspace[data-editing] .workspace-app-entry[data-gap] {
+  background: color-mix(in srgb, var(--desktop-accent) 14%, transparent);
+}
+.workspace[data-editing] .workspace-app-entry[data-gap] > * {
+  opacity: 0;
+}
+.home-chip {
+  position: fixed;
+  z-index: 60;
+  top: 0;
+  left: 0;
+  width: 62px;
+  height: 62px;
+  pointer-events: none;
+  filter: drop-shadow(0 14px 18px rgb(0 0 0 / 50%));
+}
+.home-chip > .app-logo {
+  --app-logo-size: 62px;
+  width: 62px;
+  height: 62px;
+}
+
+/* What to do stands in the place of the date. */
+.workspace-subline[data-hint] {
+  position: relative;
+}
+.workspace-subline[data-hint] > time {
+  opacity: 0;
+}
+.workspace-subline[data-hint]::after {
+  content: attr(data-hint);
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+  animation: home-hint 240ms ease-out;
+}
+@keyframes home-hint {
+  from {
+    opacity: 0;
+  }
+}
+.workspace .workspace-edit-toggle {
+  transition:
+    opacity 160ms ease-out,
+    scale 420ms cubic-bezier(0.34, 1.5, 0.64, 1),
+    background 200ms ease;
+}
+.workspace .workspace-edit-toggle[inert] {
+  opacity: 0;
+  scale: 0.5;
+}
+
+/* The drawer. Its glass is a layer of its own: glass on the drawer itself would leave the tiles in it nothing to blur. */
+.home-drawer {
+  position: fixed;
+  z-index: 12;
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  border-radius: 24px;
+  overflow: clip;
+  color: var(--desktop-ink);
+  visibility: hidden;
+}
+.page-window > :is(.home-drawer, .home-tools, .home-alert, .home-edit-bar) {
+  position: absolute;
+}
+.home-drawer[data-on] {
+  visibility: visible;
+}
+.home-drawer::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--desktop-home-surface);
+  backdrop-filter: var(--desktop-pane-filter);
+  -webkit-backdrop-filter: var(--desktop-pane-filter);
+}
+.home-drawer > header {
+  display: flex;
+  flex: none;
+  gap: 8px;
+  padding: var(--home-pad) var(--home-pad) 14px;
+}
+.home-search {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  min-width: 0;
+  height: 44px;
+  margin: 0;
+  padding: 0 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-surface) 50%, transparent);
+}
+.home-search:focus-within {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: -1px;
+}
+.home-search > svg {
+  flex: none;
+}
+.home-search > input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.9375rem;
+}
+.home-search > input::placeholder {
+  color: var(--desktop-muted);
+  opacity: 1;
+}
+.home-search > input::-webkit-search-cancel-button {
+  display: none;
+}
+.home-drawer-menu {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-surface) 50%, transparent);
+  color: inherit;
+  cursor: pointer;
+}
+.home-drawer-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 4px var(--home-pad) var(--home-under, 18px);
+  scrollbar-width: none;
+  touch-action: pan-y;
+}
+.home-drawer-list::-webkit-scrollbar {
+  display: none;
+}
+.home-group + .home-group {
+  margin-top: 20px;
+}
+.home-drawer-list h3 {
+  margin: 0 0 12px;
+  color: var(--desktop-ink);
+  font-size: 1rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 20px;
+}
+.home-drawer-list p {
+  margin: 0;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+/* A name stands close under its own tile and clearly away from the next one. */
+.home-pieces {
+  display: grid;
+  grid-auto-flow: dense;
+  grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr));
+  gap: 14px var(--home-gap);
+}
+.home-pieces[data-apps] {
+  grid-template-columns: repeat(auto-fill, 54px);
+  justify-content: space-between;
+  gap: 10px 24px;
+}
+.home-piece {
+  position: relative;
+  display: grid;
+  align-content: start;
+  justify-items: center;
+  min-width: 0;
+  padding-bottom: 8px;
+  text-align: center;
+  transition: scale 340ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+.home-piece:active {
+  scale: 0.97;
+}
+.home-piece > button {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  border: 0;
+  outline: 0;
+  background: none;
+  cursor: grab;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.home-piece[data-wide] {
+  grid-column: span 2;
+}
+.home-face {
+  position: relative;
+  display: block;
+  justify-self: stretch;
+  overflow: clip;
+  border-radius: calc(24px * var(--home-fit));
+  text-align: start;
+}
+.home-face::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 13%, transparent);
+  transition: box-shadow 160ms ease-out;
+}
+.home-piece:hover > .home-face::after {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+}
+.home-piece:has(> :focus-visible) > .home-face::after {
+  box-shadow: inset 0 0 0 3px var(--desktop-focus);
+}
+.home-piece[data-taken] > :is(.home-face, .app-logo) {
+  opacity: 0.25;
+}
+.home-face > .workspace-widget {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: block;
+  animation: none;
+  transform: scale(var(--home-fit));
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.home-piece-name {
+  max-width: 100%;
+  margin-top: 8px;
+  overflow: hidden;
+  color: var(--desktop-ink);
+  font-size: 0.8125rem;
+  font-weight: 550;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-pieces[data-apps] .home-piece-name {
+  max-width: none;
+  margin-inline: calc(-1 * min(14px, var(--home-pad)));
+}
+.home-piece > small {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  line-height: 16px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-pieces[data-apps] .app-logo {
+  --app-logo-size: 54px;
+}
+.home-pieces[data-apps] .home-piece:has(> :focus-visible) > .app-logo {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 2px;
+}
+.home-draft {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 14px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-surface) 50%, transparent);
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 20px;
+  text-align: start;
+  cursor: pointer;
+}
+.home-draft > small {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  font-weight: 450;
+}
+:is(.home-draft, .home-drawer-menu):focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: -1px;
+}
+.home-drawer[data-sheet] {
+  padding-top: 14px;
+  border-radius: 24px 24px 0 0;
+}
+.home-drawer[data-sheet] > header {
+  position: relative;
+  padding: 8px var(--home-pad) 12px;
+  touch-action: none;
+}
+.home-drawer[data-sheet] > header::after {
+  content: "";
+  position: absolute;
+  inset: -14px 0 auto;
+  height: 14px;
+}
+.home-drawer[data-sheet] > header::before {
+  content: "";
+  position: absolute;
+  top: -5px;
+  left: calc(50% - 18px);
+  width: 36px;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--desktop-ink) 32%, transparent);
+}
+
+/* The small bar at a tile */
+.home-tools {
+  position: fixed;
+  z-index: 30;
+  top: 0;
+  left: 0;
+  box-sizing: border-box;
+  border-radius: 18px;
+  overflow: clip;
+  background: var(--desktop-menu-surface);
+  backdrop-filter: var(--desktop-menu-filter);
+  -webkit-backdrop-filter: var(--desktop-menu-filter);
+  box-shadow:
+    inset 0 0 0 1px var(--desktop-line),
+    0 12px 28px rgb(0 0 0 / 28%);
+  color: var(--desktop-ink);
+  opacity: 0;
+  visibility: hidden;
+}
+.home-tools[data-on] {
+  visibility: visible;
+}
+.home-tools-row {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: max-content;
+  padding: 6px;
+}
+.home-tools[data-more] > .home-tools-row {
+  justify-content: space-between;
+  min-width: 100%;
+}
+.home-tools[data-down] > .home-tools-row {
+  top: 0;
+  bottom: auto;
+}
+:is(.home-sizes, .home-tools-list) {
+  position: relative;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.home-sizes {
+  display: flex;
+}
+.home-sizes > i {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 100%;
+  border-radius: 12px;
+  background: var(--desktop-action);
+}
+.home-tools button:not([role="switch"]) {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 650;
+  line-height: 1;
+  cursor: pointer;
+  transition:
+    background 160ms ease-out,
+    color 160ms ease-out,
+    scale 300ms cubic-bezier(0.34, 1.5, 0.64, 1);
+}
+.home-tools button[data-icon] {
+  width: 40px;
+  padding: 0;
+}
+.home-tools button:not([role="switch"]):active {
+  scale: 0.94;
+}
+.home-tools button:not([role="switch"]):hover {
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+}
+.home-tools button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--desktop-ink) 13%, transparent);
+}
+.home-tools button:focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: -3px;
+}
+.home-tools .home-sizes > button[aria-pressed="true"] {
+  background: none;
+  color: var(--desktop-action-ink);
+}
+.home-tools-more {
+  position: absolute;
+  bottom: 52px;
+  left: 0;
+  box-sizing: border-box;
+  width: 100%;
+  padding: 6px 6px 0;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 140ms ease-out;
+}
+.home-tools[data-down] > .home-tools-more {
+  top: 52px;
+  bottom: auto;
+  padding: 0 6px 6px;
+}
+.home-tools[data-more] > .home-tools-more {
+  opacity: 1;
+  visibility: visible;
+}
+.home-tools-list {
+  max-height: 242px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.home-tools .home-tools-more button:not([role="switch"]) {
+  justify-content: flex-start;
+  gap: 12px;
+  width: 100%;
+  height: 44px;
+  padding: 0 10px 0 12px;
+  font-size: 0.9375rem;
+  font-weight: 550;
+  text-align: start;
+}
+.home-tools-list button > span:not(.app-logo) {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.home-tools-list button > svg {
+  flex: none;
+  opacity: 0;
+  scale: 0.4;
+  transition:
+    opacity 140ms ease-out,
+    scale 340ms cubic-bezier(0.34, 1.6, 0.64, 1);
+}
+.home-tools-list button[aria-pressed="true"] > svg {
+  opacity: 1;
+  scale: 1;
+}
+.home-tools-extra {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--desktop-line);
+}
+.home-tools-extra .orbis-switch {
+  min-height: 44px;
+  margin: 0;
+  padding-inline: 12px 10px;
+}
+
+.home-alert {
+  position: fixed;
+  z-index: 31;
+  bottom: calc(var(--orbis-dock-height, 60px) + 2 * var(--orbis-dock-bottom, 14px));
+  left: 50%;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: min(32rem, calc(100% - 28px));
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: var(--desktop-menu-surface);
+  backdrop-filter: var(--desktop-menu-filter);
+  -webkit-backdrop-filter: var(--desktop-menu-filter);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-negative) 60%, transparent);
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 20px;
+  translate: -50% 0;
+}
+/* In a window there is no menu bar to carry them. */
+.home-edit-bar {
+  position: fixed;
+  z-index: 18;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 8px;
+  background: var(--desktop-menu-surface);
+}
+@media (max-width: 760px) {
+  .desktop-dock-tools > .home-undo > span {
+    display: none;
+  }
+  .desktop-dock-tools > .home-undo,
+  .desktop-dock-tools > .home-undo:has(> svg) {
+    width: 48px;
+    padding: 0;
+  }
+}
+@media (pointer: coarse) {
+  .home-tools button:not([role="switch"]) {
+    height: 44px;
+  }
+  .home-tools button[data-icon] {
+    width: 44px;
+  }
+  .home-tools-more {
+    bottom: 56px;
+  }
+  .home-tools[data-down] > .home-tools-more {
+    top: 56px;
+  }
+}
+:root:is([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+  :is(
+    .home-corner,
+    .home-piece,
+    .home-tools button,
+    .home-tools-more,
+    .home-tools-list svg,
+    .home-slot,
+    [data-home-tile]::after,
+    .workspace-edit-toggle
+  ) {
+  transition: none;
+}

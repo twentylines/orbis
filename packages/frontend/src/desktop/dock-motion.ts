@@ -34,6 +34,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const sheet = find<HTMLElement>('.desktop-dock-sheet');
   const sections = find<HTMLElement>('.desktop-dock-sections');
   const reveal = find<HTMLElement>('.desktop-dock-reveal');
+  const tools = find<HTMLElement>('.desktop-dock-tools');
   const read = (node: HTMLElement): Item[] => {
     const icon = node.querySelector<HTMLElement>('.desktop-dock-icon');
     const label = node.querySelector<HTMLElement>('.desktop-dock-label');
@@ -53,6 +54,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   let sheetHeight = 0;
   let hot = -1;
   let origin = 0;
+  /** Where the main button of a page stands in its own controls. */
+  let mark = { left: 0, width: 0 };
   let expandedAt = Number.NEGATIVE_INFINITY;
   let resync: number | undefined;
 
@@ -64,6 +67,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const up = new Spring(0, 320, 30);
   const pull = new Spring(0, 260, 24);
   const rise = new Spring(0, 260, 21);
+  const lent = new Spring(0, 420, 33);
+  const lentWidth = new Spring(0, 420, 34);
   const trayOut = new Spring(0, 260, 27);
   const trayWidth = new Spring(dockHeight.open, 260, 27);
   const trayPitch = new Spring(8, 260, 26);
@@ -80,6 +85,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     rise,
     topOut,
     backOut,
+    lent,
+    lentWidth,
     trayOut,
     trayWidth,
     trayPitch,
@@ -92,7 +99,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const place = (key: 'value' | 'target') => {
     const folded = clamp(fold[key]);
     const wide = dockInset.open * 2 + items.reduce((sum, { width }) => sum + width[key], 0) + gap() * Math.max(0, items.length - 1);
-    const total = mix(wide, small[key], clamp(fold[key], -0.04, 1.04));
+    const total = mix(mix(wide, small[key], clamp(fold[key], -0.04, 1.04)), lentWidth[key], lent[key]);
     const tall = mix(dockHeight.open, dockHeight.compact, folded);
     const beside = (out: Spring, size: number) => mix(-size, dockGap, out[key]);
     const topStart = total + beside(topOut, tall);
@@ -108,7 +115,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     return { folded, wide, total, tall, topStart, trayStart, backStart, left: left + (key === 'value' ? pull.value : 0) };
   };
 
-  const apps = createDockTray(dock, (index) => {
+  const slot = (index: number) => {
     const { left, trayStart, tall } = place('target');
     const bounds = dock.getBoundingClientRect();
     const { tile: size, inset, step } = traySize;
@@ -118,7 +125,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       size,
       size,
     );
-  });
+  };
+  const apps = createDockTray(dock, slot, () => syncTray());
 
   const draw = () => {
     const { folded, wide, total, tall, topStart, trayStart, backStart, left } = place('value');
@@ -152,12 +160,15 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     const drift = current < 0 ? (total - wide) / 2 : clamp(total * mix(home / wide, 0.5, folded), reach, total - reach) - home;
     origin = left + drift;
 
-    const from = dockEdge(starts, widths, lead.value, false) + drift;
-    const to = dockEdge(starts, widths, trail.value, true) + drift;
+    const lending = lent.value;
+    const from = mix(dockEdge(starts, widths, lead.value, false) + drift, mark.left, lending);
+    const to = mix(dockEdge(starts, widths, trail.value, true) + drift, mark.left + mark.width, lending);
     tile.style.width = `${Math.max(0, to - from)}px`;
     tile.style.height = `${button}px`;
     tile.style.borderRadius = `${Math.max(0, curve - inset)}px`;
-    tile.style.opacity = String(clamp(shown.value));
+    tile.style.opacity = String(clamp(mix(shown.value, 1, lending)));
+    tools.style.opacity = String(smooth(0.3, 1, lending));
+    tools.style.height = `${height}px`;
     tile.style.transform = `translate3d(${from}px, ${middle - button / 2}px, 0)`;
 
     const spot = (lead.value + trail.value) / 2;
@@ -166,7 +177,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       const across = ((1 - name) * (page.gap + item.name)) / 2;
       item.node.style.width = `${item.width.value}px`;
       item.node.style.height = `${button}px`;
-      item.node.style.opacity = String(opacity);
+      item.node.style.opacity = String(opacity * clamp(1 - lending * 2.5));
       item.node.style.transform = `translate3d(${start}px, ${middle - button / 2}px, 0)`;
       item.node.style.setProperty('--orbis-dock-lit', `${(lit * 100).toFixed(1)}%`);
       item.icon.style.transform = `translate3d(${across}px, 0, 0) scale(${item.pop.value})`;
@@ -246,9 +257,18 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     up.target = open ? 1 : 0;
     fold.target = collapsed ? 1 : 0;
     shown.target = state.selected < 0 ? 0 : 1;
+    if (state.tools) {
+      const wide = Math.min(room, 640);
+      tools.style.width = narrow ? `${wide}px` : '';
+      if (!lent.target && lent.value < 0.01) lentWidth.snap(place('target').total);
+      lentWidth.target = narrow ? wide : tools.offsetWidth;
+      const main = tools.querySelector<HTMLElement>('[data-main]');
+      mark = { left: main?.offsetLeft ?? 0, width: main?.offsetWidth ?? 0 };
+    }
+    lent.target = state.tools ? 1 : 0;
     topOut.target = collapsed && scrollTop ? 1 : 0;
-    backOut.target = state.back ? 1 : 0;
-    trayOut.target = traySize.width ? 1 : 0;
+    backOut.target = state.back && !state.tools ? 1 : 0;
+    trayOut.target = traySize.width && !state.tools ? 1 : 0;
     if (traySize.width) {
       trayWidth.target = traySize.width;
       trayPitch.target = traySize.step;
@@ -391,7 +411,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   stage.hover(items, apps, wake, { pop: () => !drag, lift: () => !state.collapsed });
 
   const refresh = stage.watch(
-    items.map(({ label }) => label),
+    [...items.map(({ label }) => label), tools],
     () => {
       measure();
       layout(true);

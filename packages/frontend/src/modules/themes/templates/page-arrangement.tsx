@@ -82,6 +82,7 @@ export function createPageArrangement(
     ...covered(nodes),
     ...(catalogue ? Object.keys(contract).filter((entry) => entry.startsWith('store.') && entry !== 'store.themes') : []),
   ]);
+  const listsBin = name === 'bin' && namesIn(nodes).has('bin');
   const linked = new Set(opensItself(nodes));
   const lists = opensListed(nodes);
   const lively = inWholeBefore(namesIn(nodes));
@@ -170,6 +171,7 @@ export function createPageArrangement(
         !linked.has(`${page}.${id}`) &&
         !listed.has(`category:${page}.${id}`) &&
         !(catalogue && tabbed.has(`${page}.${id}`)) &&
+        !listsBin &&
         (about === undefined || id === about),
     );
     const urgent = left.filter((module) => module.urgent);
