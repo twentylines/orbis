@@ -402,7 +402,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Disks and partitions',
     description:
-      'Read local disks, partitions, sizes, filesystem types, labels, UUIDs and mount points. Missing metadata means unknown. For space used by folders call disk_use.',
+      'Only for devices, partitions, filesystem types, labels, UUIDs and mount points. For disk contents, space or how full a disk is, use disk_use.',
     run: async (_input, { signal }) =>
       diskOverview(signal ?? AbortSignal.timeout(10000)).catch((error) => {
         throw new ToolError(error instanceof HostProblem ? error.message : 'Orbis could not read the disk inventory. Try get_server with drives.');
@@ -412,7 +412,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Disk use',
     description:
-      'What is taking up space on mounted filesystems. For devices and partitions use disk_overview. Used and free bytes, largest folders and Docker, app data, backups, history, journal and package cache totals. Pass a returned folder to look deeper. Reports partial scans and unaccounted bytes. Parent and child totals overlap.',
+      'Use for "what is on my disk", "what takes up space" and "how full is it". Live used and free bytes, change since measuredAt, largest folders, Docker, app data, backups, history, journal and package caches. Report incomplete measurements and unaccounted space. Call again for progress while measuring. Pass a returned folder to look deeper. Parent and child totals overlap.',
     input: {
       folder: { type: 'string', maxLength: 512, description: 'An absolute directory from a previous result. Leave out for all local disks.' },
       depth: { type: 'integer', minimum: 1, maximum: 4 },
@@ -423,7 +423,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Server status',
     description:
-      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, disk), processes, sensors, drives, containers or software.',
+      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, I/O), processes, sensors, drive health, containers or software. For disk contents or how full a disk is use disk_use.',
     input: { show: { type: 'array', maxItems: 6, items: { type: 'string', enum: Object.keys(system) } } },
     run: async ({ show }, { api }) => {
       const parts = (show ?? ['load']) as (keyof typeof system)[];

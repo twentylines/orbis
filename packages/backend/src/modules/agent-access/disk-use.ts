@@ -30,3 +30,16 @@ export async function diskUse(input: Record<string, unknown>, api: AgentApi) {
       : [];
   return { partial: true, disks, reason: result?.reason ?? 'The Host scan timed out. No folder breakdown is available.' };
 }
+
+export function diskStatus(disk: Record<string, unknown>) {
+  const { measuredAt, measuring, foldersMeasured, foldersTotal } = disk;
+  const minutes = typeof measuredAt === 'string' ? Math.floor((Date.now() - Date.parse(measuredAt)) / 60000) : Number.NaN;
+  if (minutes >= 0) {
+    const age = minutes ? `${minutes} minute${minutes === 1 ? '' : 's'} ago` : 'just now';
+    return `Measured ${age}${measuring === true ? ' · refreshing' : ''}`;
+  }
+  if (measuring !== true) return '';
+  return typeof foldersMeasured === 'number' && typeof foldersTotal === 'number' && foldersTotal > 0
+    ? `Still measuring, ${foldersMeasured} of ${foldersTotal} folders`
+    : 'Still measuring';
+}
