@@ -63,7 +63,7 @@ function Code({ onClose }: { onClose: () => void }) {
     <>
       <DialogDescription>
         Enter this code{' '}
-        <a className="theme-github-link" href={code.data?.address ?? 'https://github.com/login/device'} target="_blank" rel="noreferrer">
+        <a className="theme-github-page" href={code.data?.address ?? 'https://github.com/login/device'} target="_blank" rel="noreferrer">
           on GitHub
         </a>
         . Orbis can then send your themes to the theme store in your name.
