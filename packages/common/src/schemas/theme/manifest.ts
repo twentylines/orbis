@@ -484,20 +484,24 @@ function readOwnLimits(entry: JsonNode | undefined, report: Report): OwnLimits {
   return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined));
 }
 
-const windowNames: readonly string[] = [...pages, 'app', ...categoryNames];
+const windowNames: readonly string[] = [...pages, 'app', 'progress', ...categoryNames];
 function readWindows(entry: JsonNode | undefined, report: Report): Record<string, WindowLook> {
   const found: [string, WindowLook][] = [];
   for (const [name, { key, node }] of readObject(entry, 'windows', report)) {
     if (!windowNames.includes(name)) {
       const near = suggest(name, windowNames);
-      report(key, `There is no page called "${name}".`, near ? `Did you mean "${near}"?` : `Use ${pages.join(', ')}, app, or a category of a page.`);
+      report(
+        key,
+        `There is no page called "${name}".`,
+        near ? `Did you mean "${near}"?` : `Use ${pages.join(', ')}, app, progress, or a category of a page.`,
+      );
       continue;
     }
     const look: WindowLook = {};
     for (const [field, { key: place, node: value }] of readObject(node, name, report)) {
       if (field === 'title') Object.assign(look, optional('title', readText(value, field, 60, report)));
       else if (field === 'width' || field === 'height') {
-        const [least, most] = windowSides[field];
+        const [least, most] = name === 'progress' && field === 'height' ? [80, windowSides.height[1]] : windowSides[field];
         Object.assign(look, optional(field, readPixels(value, field, least, most, report)));
       } else if (field === 'fixed') Object.assign(look, optional('fixed', readFlag(value, field, report)));
       else if (field === 'bars') look.bars = readChoices(value, field, windowBars, (bar) => bar, report);

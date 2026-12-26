@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { openDashboardEventStream } from '@/lib/dashboard-event-stream';
 import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
+import { choiceMayDiffer } from '../themes/theme-choice';
 import { assistantKey } from './assistant-access';
 
 const conversationKey = (id: string | null) => [...assistantKey, 'conversation', id];
@@ -60,7 +61,9 @@ export function useConversation(id: string | null, open: boolean) {
         const live = JSON.parse(event.data) as AssistantLive;
         client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
         // The end of the answer ends this effect, so what follows it is read without its timer.
-        if (!live.running) window.setTimeout(() => void client.invalidateQueries({ queryKey }), 250);
+        if (live.running) return;
+        window.setTimeout(() => void client.invalidateQueries({ queryKey }), 250);
+        choiceMayDiffer();
       },
       error: () => refresh(2000),
     });

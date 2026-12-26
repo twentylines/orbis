@@ -26,6 +26,7 @@ import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdow
 import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
 import { openPages } from './desktop/open-pages';
 import { readChoiceEarly } from './modules/themes/theme-choice';
+import { firstScreenBootstrap, settleFirstScreen } from './modules/themes/first-screen/first-screen';
 import { SessionCoverHost } from './modules/themes/session/session-cover-host';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
@@ -130,6 +131,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     if (!shutdown) return watchSuspension();
   }, [shutdown]);
   useEffect(() => quietLinks(), []);
+  useEffect(settleFirstScreen, []);
   const bootAppearance = typeof window === 'undefined' ? null : readCachedAppearance();
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
@@ -175,6 +177,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-appearance suppressHydrationWarning dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code reads only a timestamp from this tab's session storage. */}
         <script data-orbis-session dangerouslySetInnerHTML={{ __html: sessionExitBootstrap }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws only markup without scripts and addresses, which it checks before. */}
+        <script data-orbis-first-paint suppressHydrationWarning dangerouslySetInnerHTML={{ __html: firstScreenBootstrap }} />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <Meta />
         <Links />

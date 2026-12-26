@@ -188,6 +188,7 @@ const otherTemplates = [
   'shutdown',
   'question',
   'power',
+  'progress',
   'menu.app',
   'menu.desktop',
   'menu.taskbar',
@@ -799,6 +800,7 @@ export const parts = Object.fromEntries(
         about: pieces[piece],
         ...(info.template && !info.block && { template: { in: info.template.in } }),
         ...(piece === 'icon' && ['widget', 'gauge'].includes(name) && { states: ['brand', 'app'] as const }),
+        ...(piece === 'icon' && name === 'notification' && { states: ['app'] as const }),
       },
     ]),
   ]),
@@ -836,6 +838,8 @@ const ofApp = ['menu.app', 'page.app'] as const;
 const onApp = ['page.app'] as const;
 const ofWindow = ['menu.window'] as const;
 const ofIcon = ['menu.icon'] as const;
+const ofTask = ['progress'] as const;
+export const taskStateNames = ['running', 'cancelling', 'done', 'cancelled', 'failed'] as const;
 
 type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; values?: readonly string[] };
 /** Values for {braces}, if and progress. A theme gets the ones marked for its template, a widget asks for them in widget.json. */
@@ -859,6 +863,9 @@ export const data = {
   'app.running': { type: 'flag', in: ofApp, about: 'It runs.' },
   'app.stopped': { type: 'flag', in: ofApp, about: 'It is stopped.' },
   'app.update': { type: 'flag', in: ofApp, about: 'It has an update.' },
+  'app.busy': { type: 'flag', in: ofApp, about: 'Orbis is installing, updating, backing up or changing it now.' },
+  'app.step': { type: 'text', in: ofApp, about: 'What Orbis is doing with it now, for example "Downloading images". Absent otherwise.' },
+  'app.percent': { type: 'percent', in: ofApp, about: 'How far that is. Absent while it is not known.' },
   'app.pinned': { type: 'flag', in: ofApp, about: 'The account has pinned it.' },
   'app.desktop': { type: 'flag', in: ['menu.app'], about: 'Its icon stands on the desktop.' },
   'app.here': { type: 'flag', in: ['menu.app'], about: 'The menu belongs to its icon on the desktop.' },
@@ -895,6 +902,21 @@ export const data = {
   },
   'power.text': { type: 'text', in: themeOnly, about: 'Whether the apps keep running, in one sentence.' },
   'choice.detail': { type: 'text', in: ['power'], about: 'What the choice in <slot name="choice"/> does.' },
+  'task.title': { type: 'text', in: ofTask, about: 'What is being done, for example "Installing Jellyfin". The window has the same name.' },
+  'task.name': { type: 'text', in: ofTask, about: 'The name of the app.' },
+  'task.icon': { type: 'image', in: ofTask, about: 'Its logo.' },
+  'task.action': {
+    type: 'text',
+    in: ofTask,
+    values: ['install', 'update', 'uninstall', 'backup', 'restore'],
+    about: 'Which operation it is.',
+  },
+  'task.state': { type: 'text', in: ofTask, values: taskStateNames, about: 'How it stands. The window stays after the last three.' },
+  'task.busy': { type: 'flag', in: ofTask, about: 'It goes on. Without it, it is over, whichever way.' },
+  'task.step': { type: 'text', in: ofTask, about: 'What is happening now, for example "Downloading images". Absent once it is over.' },
+  'task.percent': { type: 'percent', in: ofTask, about: 'Real progress. Absent while it is not known, and progress is [busy] then.' },
+  'task.text': { type: 'text', in: ofTask, about: 'How it ended: one short sentence, or the reason of a failure, which can be long. Absent before.' },
+  'task.openable': { type: 'flag', in: ofTask, about: 'It worked, and the app can be opened now.' },
   'session.reason': {
     type: 'text',
     in: sequences,
@@ -989,6 +1011,9 @@ const appFields = {
   update: 'flag',
   pinned: 'flag',
   running: 'flag',
+  busy: 'flag',
+  step: 'text',
+  percent: 'percent',
 } as const;
 /** Lists for <repeat>. Inside one, its fields are used by their short name: {title}. */
 export const lists = {
@@ -1073,10 +1098,23 @@ export const lists = {
   },
   sensors: { about: 'Temperatures.', in: inPages, limit: 64, fields: { title: 'text', temperature: 'temperature', detail: 'text' } },
   catalogue: {
-    about: 'Every app of the stores this server uses. {state} is "Installed" for the ones that are here.',
+    about:
+      'Every app of the stores this server uses. {state} is "Installed" for the ones that are here, {busy}, {step} and {percent} say how an installation goes on.',
     in: inPages,
     limit: 2000,
-    fields: { title: 'text', icon: 'image', detail: 'text', category: 'text', source: 'text', state: 'text', installed: 'flag', added: 'date' },
+    fields: {
+      title: 'text',
+      icon: 'image',
+      detail: 'text',
+      category: 'text',
+      source: 'text',
+      state: 'text',
+      installed: 'flag',
+      added: 'date',
+      busy: 'flag',
+      step: 'text',
+      percent: 'percent',
+    },
   },
   servers: {
     about: 'This server and the paired ones.',
@@ -1203,7 +1241,15 @@ export const actions = {
   'toggle-part': { target: 'part', in: inPages, about: 'Shows or hides a part of this page: page.side.' },
   'check-updates': { target: null, in: inUpdates, about: 'Looks for updates of everything now. [disabled] while it looks.' },
   'update-all-apps': { target: null, about: 'Updates every app that has an update, after a question.' },
-  'task-details': { target: 'task', about: 'Shows an operation with everything it wrote. Only inside <repeat items="tasks">.' },
+  'task-details': {
+    target: 'task',
+    about: 'Shows an operation with everything it wrote. Only inside <repeat items="tasks">, and in progress.html for the operation of its window.',
+  },
+  'cancel-task': {
+    target: null,
+    in: ofTask,
+    about: 'Cancels the operation. [disabled] while it cannot stop, and not there when it never can.',
+  },
   'sort-icons': {
     target: 'order',
     in: onDesktop,
@@ -1318,6 +1364,8 @@ export const shellValues = {
   step: 'How many readings a live chart has had, one more each second. A grid moves with it: background-position-x: calc(var(--step) * -2px).',
   from: 'Where a chart.bar starts, and where zero lies in a chart, from 0 to 100. 0 unless some numbers are negative.',
   tint: 'The colour of a widget, column, gauge, chart or icon: chosen by the widget, or that of a provider.',
+  'notice-tail':
+    'How far the tasks icon in the tray is from the right edge of the space for windows, for the tail of a balloon. Not there when that icon does not show.',
   hour: 'The angle of the hour hand on clock, from 0 to 360. transform: rotate(calc(var(--hour) * 1deg)).',
   minute: 'The same for the minute hand.',
   second: 'The same for the second hand.',

@@ -150,7 +150,7 @@ it.each(['store', 'publisher'])('keeps the original %s on disk, in backups and t
   await publish(setPublisher);
   const first = start();
   await first.service.install('hills', wanted());
-  await first.store.choose('sign-in', { theme: 'hills' });
+  await first.store.choose(7, { theme: 'hills' });
   const origin = { store: publicKeyText(key), publisher };
   const { saved } = await exportThemes(first.store, 7);
   if (!saved || !isThemesState(saved.state)) throw new Error('no backup');
@@ -172,7 +172,7 @@ it.each(['store', 'publisher'])('keeps the original %s on disk, in backups and t
   expect((await second.service.list()).themes[0]).toMatchObject({ newest: null, problem: expect.stringContaining('publisher') });
   expect(second.service.updateFor((await second.store.installed()).themes[0])).toBeNull();
   await expect(second.service.install('hills', wanted('2.0.0'))).rejects.toThrow('store or publisher differs');
-  expect((await second.store.current('sign-in')).look?.version).toBe('1.0.0');
+  expect((await second.store.current(7)).look?.version).toBe('1.0.0');
 });
 
 it('says that a theme needs a newer Orbis', async () => {

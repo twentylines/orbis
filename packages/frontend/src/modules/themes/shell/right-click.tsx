@@ -8,6 +8,8 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { workingApps } from '@/desktop/app-task';
+import { useTasks } from '@/desktop/tasks';
 import { useOpenedApps } from '@/desktop/app-launcher';
 import { appsOnDesktop } from '@/desktop/desktop-icons';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -178,7 +180,8 @@ function OpenMenu({
   const urn = spot.app ?? about?.app;
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(urn), staleTime: 15_000 }).data?.installed;
   const found = installed?.find(({ info }) => info.urn === urn);
-  const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps });
+  const tasks = useTasks(Boolean(urn)).data?.tasks;
+  const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps, task: workingApps(tasks).get(found.info.urn) });
   const { press, ticked } = useTemplateActions(about?.actions);
   const every = spot.name === 'menu.app' ? withEveryAction(nodes) : nodes;
   const openable = Boolean(urn && press({ action: 'open-app-tab', target: urn }));
@@ -194,6 +197,9 @@ function OpenMenu({
         'app.running': row.running,
         'app.stopped': row.status === 'stopped',
         'app.update': row.update,
+        'app.busy': row.busy === true,
+        'app.step': row.step,
+        'app.percent': row.percent,
         'app.pinned': row.pinned,
         'app.openable': openable,
         'app.desktop': appsOnDesktop(desktopIcons, installed ?? [], pinnedApps).includes(urn ?? ''),

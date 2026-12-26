@@ -20,6 +20,11 @@ const png = (width = 4, height = 4) => {
 };
 const folder = (files: Record<string, string | Uint8Array>) =>
   checkFolder(new Map(Object.entries(files).map(([path, value]) => [path, typeof value === 'string' ? bytes(value) : value])));
+const progressWindow = `<img src="{task.icon}" alt=""><p>{task.step}</p><part name="progress" value="{task.percent}"/><p>{task.text}</p>
+  <if data="task.busy"><part name="button" action="cancel-task">Cancel</part></if>
+  <if data="task.busy" not><if data="task.openable"><part name="button" action="open-app">Open</part></if>
+  <if data="task.state" is="failed"><part name="button" action="task-details">Details</part></if>
+  <part name="button" action="close-window">Close</part></if>`;
 const minimal = JSON.stringify({ api: 1, id: 'plain', name: 'Plain', version: '1.0.0' });
 
 describe('theme css', () => {
@@ -244,6 +249,7 @@ describe('templates', () => {
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
     ['start', '<if data="power.target" is="server"><p>{power.text}</p></if><part name="start.item" action="power">{power.title}</part>'],
     ['menu.desktop', '<part name="menu.item" action="power">{power.title}</part>'],
+    ['progress', progressWindow],
     ['power', '<repeat items="choices"><p><part name="power.choice">{title}</part></p></repeat><part name="button" action="cancel">Cancel</part>'],
     [
       'power',
@@ -293,6 +299,11 @@ describe('templates', () => {
       'This box does not offer suspend-orbis, restart, turn-off.',
     ],
     ['start', '<part name="start.item" action="cancel">x</part>', '"cancel" is not known here.'],
+    ['progress', progressWindow.replace('cancel-task', 'go'), '"go" is not known here.'],
+    ['progress', progressWindow.replace(/<if data="task.busy">.*?<\/if>/s, ''), 'Nothing here cancels the operation.'],
+    ['progress', progressWindow.replace('close-window', 'task-details'), 'Nothing here closes this window once it is over.'],
+    ['page.home', '<part name="button" action="cancel-task">Cancel</part>', '"cancel-task" is not known here.'],
+    ['start', '<p>{task.step}</p>', 'There is no value called "task.step" here.'],
     ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],
     ['startup', '<part name="progress" value=""/>', 'value="..." of "progress" is empty.'],
     ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],
@@ -650,6 +661,30 @@ describe('the contract', () => {
     expect(theme({ tokens: { surface: '#e8f0e0' } })).toEqual([]);
     expect(theme({ dark: { surface: '#f0f0f0' } })).toEqual([expect.stringContaining('In dark mode "ink" is hard to read')]);
   });
+});
+
+it('says when a colour scheme changes nothing', () => {
+  const theme = (scheme: object, css = '') =>
+    checkFolder(
+      new Map(
+        Object.entries({
+          'theme.json': JSON.stringify({
+            ...JSON.parse(minimal),
+            tokens: { accent: '#0a246a', ink: '#000000', surface: '#d4d0c8' },
+            dark: { accent: '#4a86c8', ink: '#ececec', surface: '#34383f' },
+            schemes: [{ id: 'sage', name: 'Sage', ...scheme }],
+          }),
+          'theme.css': css,
+        }).map(([path, text]) => [path, bytes(text)]),
+      ),
+    ).messages.map(({ message }) => message);
+  const night = ':root[scheme="sage"] { --bar: #060 }\n:root[dark] { --bar: #000 }';
+  expect(theme({})).toEqual(['The colour scheme "Sage" changes nothing.']);
+  expect(theme({}, ':root[scheme="sage"] { --bar: #060 }')).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } })).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } }, night)).toEqual(['The colour scheme "Sage" changes nothing in dark mode.']);
+  expect(theme({ tokens: { surface: '#d0d8c0' }, dark: { surface: '#303a30' } }, night)).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } }, `${night}\n:root[dark][scheme="sage"] { --bar: #020 }`)).toEqual([]);
 });
 
 it('blocks broken manifests, required widget templates and unsafe rules even on a newer engine', () => {

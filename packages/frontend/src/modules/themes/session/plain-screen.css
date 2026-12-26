@@ -1,0 +1,38 @@
+.plain-screen {
+  --plain-ink: var(--workspace-heading-ink, #fff);
+  display: grid;
+  grid-template-rows: 152px;
+  align-content: safe center;
+  justify-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  min-block-size: 100%;
+  padding: 24px 24px 72px;
+  color: var(--plain-ink);
+  font-family: var(--orbis-font-ui, system-ui, sans-serif);
+  text-align: center;
+  > :first-child {
+    align-self: center;
+  }
+  > h1 {
+    margin: 0;
+    color: inherit;
+    font: inherit;
+    font-size: 1.5rem;
+    font-weight: 600;
+    line-height: 1.2;
+  }
+  > p {
+    max-inline-size: 26rem;
+    block-size: 2.9em;
+    margin: 0;
+    color: color-mix(in srgb, var(--plain-ink) 82%, transparent);
+    font-size: 0.9375rem;
+    line-height: 1.45;
+    text-wrap: balance;
+  }
+  > [part~="progress"] {
+    inline-size: min(220px, 60vw);
+    margin-block: 6px;
+  }
+}

@@ -60,15 +60,18 @@ test('a refusal is told in its own words and can be tried again', async () => {
   expect(currentCover()?.problem).toContain('longer than usual');
 });
 
-test('somebody else can wake it, and an update or a stopped Orbis belongs to the screen of Orbis', async () => {
+test('somebody else can wake it, and an update or a stopped Orbis belongs to the page of Sentinel', async () => {
   sentinel.status = { suspended: false, coreState: 'created' };
   await vi.advanceTimersByTimeAsync(1600);
   expect(currentCover()).toMatchObject({ waking: true });
   const cover = currentCover();
   if (cover) closeCover(cover.id, true);
   expect(left).toHaveBeenCalledOnce();
+  expect(sessionStorage.getItem('orbis-suspended-plain')).toBe('1');
+  sessionStorage.clear();
   showSuspended();
   sentinel.status = { suspended: false, coreState: 'exited' };
   await vi.advanceTimersByTimeAsync(1600);
   expect(left).toHaveBeenCalledTimes(2);
+  expect(sessionStorage.getItem('orbis-suspended-plain')).toBeNull();
 });

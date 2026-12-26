@@ -4341,17 +4341,6 @@ export type ThemesSignInResponses = {
     200: unknown;
 };
 
-export type ThemesChooseSignInData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/themes/sign-in';
-};
-
-export type ThemesChooseSignInResponses = {
-    200: unknown;
-};
-
 export type ThemesCheckData = {
     body?: never;
     path?: never;

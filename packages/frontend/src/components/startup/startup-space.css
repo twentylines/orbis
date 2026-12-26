@@ -474,3 +474,11 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
     opacity: 1;
   }
 }
+
+.orbis-startup.orbis-startup-redesigned[data-themed] {
+  background: var(--desktop-wallpaper-base);
+  color: var(--workspace-heading-ink);
+}
+.orbis-startup-redesigned[data-themed] .orbis-session-galaxy {
+  display: none;
+}

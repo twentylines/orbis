@@ -700,6 +700,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           kind &&
             ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) ||
               (kind === 'icon' && (name === 'menu.app' || name === 'menu.icon')) ||
+              (name === 'progress' && (kind === 'app' || kind === 'task')) ||
               targetLists[kind]?.includes(inside ?? '')),
         );
         if (chosen === 'open-page') opensPages = true;
@@ -1333,6 +1334,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         'Orbis adds them at the end of it, so that nothing is lost. Add them where they fit best.',
         'warning',
       );
+  }
+  if (name === 'progress') {
+    const offered = new Set(actionsIn(top));
+    for (const [action, problem, word] of [
+      ['cancel-task', 'Nothing here cancels the operation.', 'Cancel'],
+      ['close-window', 'Nothing here closes this window once it is over.', 'Close'],
+    ] as const)
+      if (!offered.has(action)) report(end, problem, `Add <part name="button" action="${action}">${word}</part>.`);
+    if (!usedParts.has('progress')) report(end, 'This window shows no progress.', 'Add <part name="progress" value="{task.percent}"/>.', 'warning');
   }
   if (name === 'power') {
     const offered = new Set(actionsIn(top));

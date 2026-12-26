@@ -190,6 +190,28 @@ describe('persistent lifecycle history', () => {
     expect((await reloaded.read()).tasks[0]).toMatchObject({ id: pending.requestId, phase: 'pulling_images', status: 'interrupted' });
   });
 
+  it('says how much is downloaded while it downloads, without writing it down', async () => {
+    const pending = { ...event(), command: 'install' as const };
+    const percent = async () => (await service.read()).tasks[0]?.percent;
+    await service.start(pending);
+    service.downloaded(pending.requestId, 10);
+    expect(await percent()).toBeUndefined();
+    await service.progress(pending, 'pulling_images');
+    const before = await fs.readFile(historyFile(), 'utf8');
+    const told = vi.fn();
+    const subscription = service.changesForClient().subscribe(told);
+    service.downloaded(pending.requestId, 40);
+    subscription.unsubscribe();
+    expect(told).toHaveBeenCalledOnce();
+    const response = await request(app.getHttpServer()).get('/tasks').set('Authorization', 'Bearer test');
+    expect(response.body.tasks[0]).toMatchObject({ phase: 'pulling_images', percent: 40 });
+    expect(await fs.readFile(historyFile(), 'utf8')).toBe(before);
+    await service.progress(pending, 'starting');
+    expect(await percent()).toBeUndefined();
+    await service.progress(pending, 'pulling_images');
+    expect(await percent()).toBeUndefined();
+  });
+
   it('restores confirmed progress after a requester timeout without changing the start or attention revision', async () => {
     const pending = { ...event(), command: 'update' as const };
     await service.start(pending);

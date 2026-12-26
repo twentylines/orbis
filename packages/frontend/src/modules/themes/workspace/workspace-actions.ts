@@ -6,6 +6,7 @@ import { useAppWindowArea } from '@/desktop/app-window-area';
 import { windowOrder } from '@/desktop/window-stack';
 import type { WindowArea } from '@/desktop/window-geometry';
 import type { ShellActions } from '@/modules/widgets/template-actions';
+import { minimiseProgress, progressStack, showProgress, useProgressWindows } from '../progress/progress-store';
 import { stackId, type PageWindow, type PageWorkspace } from './page-workspace';
 
 const step = 26;
@@ -46,10 +47,11 @@ export function useWorkspaceActions(workspace: PageWorkspace, windows: readonly 
   const { apps } = useOpenApps();
   const area = useAppWindowArea();
   const taken = useRef<string[]>([]);
-  const now = useRef({ windows, apps, area });
-  now.current = { windows, apps, area };
+  const operations = useProgressWindows();
+  const now = useRef({ windows, apps, area, operations });
+  now.current = { windows, apps, area, operations };
   const showDesktop = useCallback(() => {
-    const { windows, apps } = now.current;
+    const { windows, apps, operations } = now.current;
     const all = [
       ...windows.map(({ key, minimised }) => ({
         id: key,
@@ -58,6 +60,12 @@ export function useWorkspaceActions(workspace: PageWorkspace, windows: readonly 
         show: () => workspace.focus(key),
       })),
       ...apps.map(({ urn, visible, minimise, show }) => ({ id: `app:${urn}`, minimised: !visible, hide: minimise, show })),
+      ...operations.map(({ id, minimised }) => ({
+        id: progressStack(id),
+        minimised,
+        hide: () => minimiseProgress(id),
+        show: () => showProgress(id),
+      })),
     ];
     const open = all.filter(({ minimised }) => !minimised);
     const back = all.filter(({ id }) => taken.current.includes(id));

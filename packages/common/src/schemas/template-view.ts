@@ -232,6 +232,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
         case 'part': {
           if (node.block || blockParts.has(node.name)) return drawBlock(node, key, read(row), scope, format, inside, row, choice === 'waits');
           const amount = node.value === undefined ? undefined : find(node.value);
+          const runs = amount === undefined && node.value?.endsWith('percent') && find(node.value.replace(/percent$/, 'busy')) === true;
           const press = pressOf(node, write, row, choice === 'waits');
           return [
             {
@@ -245,7 +246,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
               ...(node.by && { by: node.by }),
               ...(node.folds && { folds: node.folds }),
               ...(press && { press }),
-              ...(node.value !== undefined && { percent: typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null }),
+              ...(node.value !== undefined && !runs && { percent: typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null }),
               ...(row && { row: row.values }),
             },
           ];

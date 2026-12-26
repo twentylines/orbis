@@ -142,6 +142,19 @@ pub fn own(docker: &Docker, name: &str, root: &Path) -> io::Result<Option<Value>
     }
 }
 
+fn service_security(old: &Value, selinux: bool) -> Option<Value> {
+    let mut options: Vec<_> = old["HostConfig"]["SecurityOpt"].texts().collect();
+    if !selinux
+        || options
+            .iter()
+            .any(|&option| matches!(option, "label=disable" | "label:disable"))
+    {
+        return None;
+    }
+    options.push("label=disable");
+    Some(serde_json::json!(options))
+}
+
 /// Whether something else is mounted here or below, so that it is not only a directory.
 fn is_disk(path: &Path) -> bool {
     files::mounts().is_ok_and(|mounts| mounts.iter().any(|mount| mount.starts_with(path)))
@@ -468,10 +481,11 @@ impl Installer<'_> {
         } else {
             ports(&root, proxy.as_ref())
         };
+        let selinux = !fresh && self.docker.uses_selinux();
         let mut parts = vec![
-            self.part(DATABASE, find(DATABASE)?, &images["database"], &root, &product)?,
-            self.part(CORE, find(CORE)?, &images["core"], &root, &product)?,
-            self.part(PROXY, proxy, &images["proxy"], &root, &product)?,
+            self.part(DATABASE, find(DATABASE)?, &images["database"], &root, &product, selinux)?,
+            self.part(CORE, find(CORE)?, &images["core"], &root, &product, selinux)?,
+            self.part(PROXY, proxy, &images["proxy"], &root, &product, selinux)?,
         ];
         let installed = fs::read_to_string(root.join("data/postgres/PG_VERSION")).ok();
         let offered = images["database"].1["Config"]["Env"]
@@ -482,7 +496,7 @@ impl Installer<'_> {
         {
             if parts[0].old.is_none() {
                 let image = self.database_for(record, installed.trim(), &root)?;
-                parts[0] = self.part(DATABASE, None, &image, &root, &product)?;
+                parts[0] = self.part(DATABASE, None, &image, &root, &product, selinux)?;
             } else {
                 // It stays on its own version, but not on settings that fill the disk.
                 parts[0].new = None;
@@ -492,7 +506,7 @@ impl Installer<'_> {
                     .map(|old| text(old, "Image").to_owned())
                     .unwrap_or_default();
                 if let Some(image) = found(self.docker.image(&id))? {
-                    parts[0] = self.part(DATABASE, find(DATABASE)?, &(id, image), &root, &product)?;
+                    parts[0] = self.part(DATABASE, find(DATABASE)?, &(id, image), &root, &product, selinux)?;
                 }
             }
         }
@@ -564,13 +578,15 @@ impl Installer<'_> {
         (reference, image): &(String, Value),
         root: &Path,
         product: &Product,
+        selinux: bool,
     ) -> io::Result<Part> {
+        let security = old.as_ref().and_then(|old| service_security(old, selinux));
         let as_wanted = |old: &Value| {
             old["Image"] == image["Id"]
                 && !containers::logs_forever(old)
                 && !(containers::is_restless(old) && self.docker.checks_slow_down())
         };
-        if name != CORE && old.as_ref().is_some_and(as_wanted) {
+        if name != CORE && security.is_none() && old.as_ref().is_some_and(as_wanted) {
             return Ok(Part { name, old, new: None });
         }
         let settings: Vec<(&str, Option<String>)> = if name == CORE {
@@ -599,6 +615,9 @@ impl Installer<'_> {
                 new
             }
         };
+        if let Some(options) = security {
+            new.body["HostConfig"]["SecurityOpt"] = options;
+        }
         if name == CORE {
             name_dashboard(&mut new.body["Labels"], root);
             crate::entrance::without_hopeless_certificates(&mut new.body["Labels"]);
@@ -1331,6 +1350,20 @@ mod tests {
             labels[rule("dashboard-local-insecure")],
             "Host(`tipi.lan`) && PathPrefix(`/`)"
         );
+    }
+
+    #[test]
+    fn adopted_services_need_new_security_options_only_under_selinux() {
+        let old = json!({"HostConfig": {"SecurityOpt": ["no-new-privileges", "seccomp=custom"]}});
+        assert_eq!(service_security(&old, false), None);
+        let changed = service_security(&old, true).unwrap();
+        assert_eq!(changed, json!(["no-new-privileges", "seccomp=custom", "label=disable"]));
+        assert_eq!(old["HostConfig"]["SecurityOpt"].as_array().unwrap().len(), 2);
+        assert_eq!(
+            service_security(&json!({"HostConfig": {"SecurityOpt": changed}}), true),
+            None
+        );
+        assert_eq!(service_security(&json!({}), true), Some(json!(["label=disable"])));
     }
 
     #[test]

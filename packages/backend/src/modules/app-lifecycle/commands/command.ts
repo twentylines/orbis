@@ -21,15 +21,15 @@ export class AppLifecycleCommand {
   setJobContext(job: AppJobContext) {
     this.job = job;
   }
-  private progressReporter?: (phase: TaskPhase) => Promise<void>;
+  private progressReporter?: (phase: TaskPhase, percent?: number) => Promise<void>;
 
-  setProgressReporter(reporter: (phase: TaskPhase) => Promise<void>) {
+  setProgressReporter(reporter: (phase: TaskPhase, percent?: number) => Promise<void>) {
     this.progressReporter = reporter;
   }
 
-  protected async reportProgress(phase: TaskPhase) {
+  protected async reportProgress(phase: TaskPhase, percent?: number) {
     if (phase === 'recovering') await this.job?.recover();
-    await this.progressReporter?.(phase);
+    await (percent === undefined ? this.progressReporter?.(phase) : this.progressReporter?.(phase, percent));
   }
 
   constructor(
@@ -86,7 +86,13 @@ export class AppLifecycleCommand {
     try {
       const architecture = configService.get('architecture');
 
-      const dockerComposeBuilder = await DockerComposeBuilder.forApp(this.docker, form, configService.get('internalIp'));
+      const dockerComposeBuilder = await DockerComposeBuilder.forApp(
+        this.docker,
+        form,
+        configService.get('internalIp'),
+        appFilesManager.getAppPaths(appUrn).appDataDir,
+        (await appFilesManager.getUserComposeFile(appUrn))?.content,
+      );
       const subnet = await subnetManager.allocateSubnet(appUrn);
       const info =
         form.openPort && form.port === undefined

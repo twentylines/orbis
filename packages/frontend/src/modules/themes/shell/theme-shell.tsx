@@ -20,6 +20,9 @@ import { binIcon, useIconDrag } from './icon-drag';
 import { orderIcons, useIconOrder } from './icon-order';
 import { useThemeScope } from '../templates/theme-scope';
 import { useLook } from '../active-look';
+import { taskAppName } from '../progress/progress-windows';
+import { progressTitle } from '../progress/progress-view';
+import { minimiseProgress, progressStack, showProgress, toggleProgress, useProgressWindows } from '../progress/progress-store';
 import { windowActionsOf } from '../workspace/workspace-actions';
 import { stackId, windowName, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { ClockButton } from './clock-calendar';
@@ -57,6 +60,8 @@ function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Tas
   const calls = useCalls(top);
   const seen = useRef(new Map<string, number>());
   const count = useRef(0);
+  const client = useQueryClient();
+  const operations = useProgressWindows();
   return useMemo(() => {
     const tasks: Task[] = [
       ...windows.map(
@@ -86,11 +91,24 @@ function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Tas
           press,
         };
       }),
+      ...operations.map(({ id, task, minimised }): Task => {
+        const stack = progressStack(id);
+        return {
+          id: `window:${stack}`,
+          title: progressTitle(task, taskAppName(client, task)),
+          icon: task.appUrn,
+          program: stack,
+          active: top === stack,
+          calls: calls.has(stack),
+          minimised,
+          press: () => toggleProgress(id),
+        };
+      }),
     ];
     const known = new Map(tasks.map(({ id }) => [id, seen.current.get(id) ?? ++count.current]));
     seen.current = known;
     return tasks.sort((left, right) => (known.get(left.id) ?? 0) - (known.get(right.id) ?? 0));
-  }, [windows, apps, top, calls, workspace]);
+  }, [windows, apps, operations, client, top, calls, workspace]);
 }
 
 function TaskGroup({
@@ -352,6 +370,16 @@ export function createThemeShell({
             ...((minimised || app.maximised) && { 'restore-window': () => (minimised ? app.show() : app.maximise(false)) }),
             'close-window': app.close,
             refresh: app.reload,
+          },
+        };
+      if (id.startsWith('task:'))
+        return {
+          title,
+          minimised,
+          maximised: false,
+          actions: {
+            ...outer,
+            ...(minimised ? { 'restore-window': () => showProgress(id.slice(5)) } : { 'minimise-window': () => minimiseProgress(id.slice(5)) }),
           },
         };
       const item = windows.find(({ key }) => stackId(key) === id);

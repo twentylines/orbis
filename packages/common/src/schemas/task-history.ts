@@ -47,6 +47,8 @@ export const taskRecordSchema = type({
   finishedAt: timestamp.or('null'),
   attentionRevision: type('number.integer >= 0 & number <= 2147483647').optional(),
   cancellable: 'boolean?',
+  /** Only while it is known. It is never written to the disk. */
+  percent: type('0 <= number <= 100').optional(),
   error: type('string').atMostLength(taskErrorLimit).optional(),
   log: type('string').atMostLength(taskLogLimit).optional(),
   server: type({ id: shortText, name: shortText, pairing: shortText }).optional(),

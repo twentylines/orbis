@@ -159,6 +159,14 @@ impl Docker {
             .is_ok_and(|version| at_least(version["ApiVersion"].text(), (1, 44)))
     }
 
+    pub fn uses_selinux(&self) -> bool {
+        self.get("/info", 20).is_ok_and(|info| {
+            info["SecurityOptions"]
+                .texts()
+                .any(|option| option.split(',').any(|part| part == "name=selinux"))
+        })
+    }
+
     /// Where Docker writes the output of a container that does not say so itself.
     pub fn log_driver(&self) -> Option<String> {
         let info = self.get("/info", 20).ok()?;
