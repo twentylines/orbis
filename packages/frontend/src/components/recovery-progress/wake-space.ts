@@ -15,6 +15,8 @@ uniform vec3 light, tint;
 uniform vec4 words;
 uniform vec4 eye;
 uniform float ratio, unit, time;
+const float depth = 2.7;
+float pace(float r) { return .012 / (r + .25); }
 float quiet(vec2 p) {
   vec2 d = (p - words.xy) / (words.zw + vec2(70., 34.));
   return mix(.22, 1., smoothstep(.45, 1.25, length(d)));
@@ -25,15 +27,12 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ?
 
 const scene = `${common}
 uniform sampler2D grain;
-uniform vec4 show, wave, planets[3];
-uniform vec3 suns[3];
+uniform vec4 show, planets[3];
+uniform vec3 wave, suns[3];
 uniform vec2 orbits[3];
-uniform float gaps;
+uniform float gaps, grown;
 out vec4 colour;
 
-vec4 turn(float around, float along, float shift, float lod) {
-  return textureLod(grain, vec2(around, along + shift), lod);
-}
 void world(inout vec3 c, inout float a, vec2 p, bool near) {
   for (int i = 0; i < 3; i++) {
     vec4 b = planets[i];
@@ -46,7 +45,7 @@ void world(inout vec3 c, inout float a, vec2 p, bool near) {
     float bands = texture(grain, vec2(.13 * n.x + float(i) * .31, n.y * .34 + n.x * .05)).r;
     vec3 ground = mix(tint, light, .25 + .6 * bands) * (.5 + .55 * bands);
     float rim = pow(1. - n.z, 2.6);
-    vec3 face = ground * (smoothstep(-.12, 1., day) * 1.5 + .09 + .16 * rim) + light * rim * smoothstep(-.15, .75, day);
+    vec3 face = ground * (smoothstep(-.2, 1., day) * 1.3 + .07 + .16 * rim) + light * rim * smoothstep(-.15, .75, day);
     float whole = 1. - smoothstep(1. - edge, 1. + edge, r);
     float air = exp(-max(r - 1., 0.) * 7.) * smoothstep(-.3, 1., dot(vec3(d / max(r, .001), 0.), suns[i])) * .3;
     float on = abs(b.w);
@@ -62,67 +61,63 @@ void main() {
   vec3 c = vec3(0.);
   float a = 0.;
 
-  if (wave.w > .002) {
-    vec2 far_ = q / max(size.x, size.y);
-    mat2 lean = mat2(.9, -.436, .436, .9);
-    vec2 v = lean * far_ * (1. - .0012 * time) + vec2(time * .0011, 0.);
-    float cloud = textureLod(grain, v * vec2(.62, 1.05) + .3, 2.).r * .65 + textureLod(grain, v * vec2(1.3, 2.3) + .7, 2.).g * .35;
-    float hole = textureLod(grain, v * vec2(.9, 1.7) + .15, 2.).b;
-    float mist = smoothstep(.42, .9, cloud) * (1. - .75 * smoothstep(.4, .8, hole));
-    c += tint * mix(.6, 1., cloud) * mist * wave.w * (.35 + .65 * exp(-dot(far_, far_) * 7.));
-  }
   if (show.z > .002) {
     float cr = cos(eye.y), sr = sin(eye.y);
     vec2 s = vec2(cr * q.x + sr * q.y, cr * q.y - sr * q.x) / unit;
-    float sink = eye.x, rise = sqrt(1. - sink * sink), far = 3.6;
-    float z = s.y * far / (far * sink + s.y * rise);
-    float x = s.x * (far - z * rise) / far;
-    float r = length(vec2(x, z));
-    float px = max(fwidth(r), .0004);
-    if (r < 1.25) {
+    float sink = eye.x, rise = sqrt(1. - sink * sink);
+    float bulge = exp(-length(s * vec2(1., 1.5)) * 9.);
+    c = mix(tint, light, .35) * bulge * .5 * show.z;
+    vec3 disc = vec3(0.);
+    for (int layer = 0; layer < 3; layer++) {
+      float high = s.y + (float(layer) - 1.) * .016;
+      float z = high * depth / (depth * sink + high * rise);
+      float x = s.x * (depth - z * rise) / depth;
+      float r = max(length(vec2(x, z)), .02);
+      vec4 slope = vec4(dFdx(x), dFdx(z), dFdy(x), dFdy(z));
+      if (r > 1.5) continue;
       float angle = atan(z, x) / 6.2831853;
-      float lod = clamp(log2(px * 256. * 1.4) , 0., 7.);
-      float spin = .021 * pow(max(r, .1), -1.5);
-      float dust = 0., silk = 0.;
+      float near = .5 + .5 * z / r;
+      vec2 out_ = vec2(x * slope.x + z * slope.y, x * slope.z + z * slope.w) / r;
+      vec2 round_ = vec2(x * slope.y - z * slope.x, x * slope.w - z * slope.z) / (r * r * 6.2831853);
+      float dust = 0., silk = 0., lane = 0., thin = .11 + 9. * length(out_);
       for (int i = 0; i < 2; i++) {
-        float phase = fract(time / 26. + .5 * float(i));
+        float phase = fract(time / 34. + .5 * float(i));
         float part = 1. - abs(2. * phase - 1.);
-        float u = angle - spin * 26. * (phase - .5) - .012 * time;
-        dust += part * turn(u * 2., r * 1.1, .37 * float(i), lod).r;
-        silk += part * turn(u * 3., r * 3.7, .61 * float(i), lod + 1.8).g;
+        float gone = 34. * (phase + .3);
+        float u = angle - pace(r) * gone + .37 * float(i);
+        vec2 du = round_ + pace(r) / (r + .25) * gone * out_;
+        dust += part * textureGrad(grain, vec2(u * 2., r * 1.3 + .31 * float(i)), vec2(du.x * 2., out_.x * 1.3), vec2(du.y * 2., out_.y * 1.3)).r;
+        silk += part * textureGrad(grain, vec2(u * 2., r * 3.7), vec2(du.x * 2., out_.x * 3.7) * 1.3, vec2(du.y * 2., out_.y * 3.7) * 1.3).a;
+        float vein = textureGrad(grain, vec2(u * 2., r * 1.9 + .5), vec2(du.x * 2., out_.x * 1.9), vec2(du.y * 2., out_.y * 1.9)).b;
+        lane += part * (1. - smoothstep(0., thin, abs(vein - .5))) * .11 / thin;
       }
-      float ring = textureLod(grain, vec2(.21, r * 1.35 + .08), lod).b;
-      float hair = textureLod(grain, vec2(.71, r * 4.6), lod + 2.).a;
-      float body = smoothstep(.13, .25, r) * (1. - smoothstep(.55, 1.12, r));
-      float thick = body * (.16 + .84 * smoothstep(.28, .78, ring * .62 + dust * .48)) * (.55 + .75 * smoothstep(.25, .8, silk)) * (.7 + .5 * hair);
-      float trail = 0.;
-      for (int i = 0; i < 3; i++) {
-        float off = (r - orbits[i].y) / (.024 + .012 * float(i));
-        thick *= 1. - gaps * .93 * exp(-off * off);
-        float behind = fract(orbits[i].x - angle);
-        trail += exp(-pow((r - orbits[i].y) / (px * .75 + .0006), 2.)) * pow(1. - behind, 5.) * .5;
-        float shade = abs(fract(angle - orbits[i].x + .5) - .5) * 6.2831853 * r;
-        thick *= 1. - .8 * step(orbits[i].y, r) * exp(-pow(shade / .013, 2.)) * exp(-(r - orbits[i].y) * 7.);
-      }
-      float shine = pow(.31 / max(r, .13), 1.7);
-      float side = 1. + .42 * x / max(r, .05) + .2 * z / max(r, .05);
-      vec3 hue = mix(tint * tint * 1.25, mix(tint, light, clamp(shine * thick * .9, 0., 1.)), clamp(.2 + shine * .75, 0., 1.));
-      float glow = thick * shine * side;
-      c += hue * (glow * 1.25 + glow * glow * .55) * show.z;
-      c += light * trail * show.w * show.z * (.4 + .6 * gaps);
-      a = clamp(thick * .75, 0., .8) * show.z;
+      float arms = .5 + .5 * cos(2. * (angle * 6.2831853 + 2.5 * log(r) - time * .045) + 2.2 * (dust - .5));
+      float body = smoothstep(.02, .24, r) * exp(-pow(r / .76, 3.2)) * (1. - smoothstep(grown - .4, grown, r));
+      float thick = body * mix(.5, .2 + 1.15 * arms * arms, smoothstep(.06, .42, r)) * (.4 + .9 * smoothstep(.2, .85, dust)) * (.55 + .75 * smoothstep(.15, .9, silk));
+      for (int i = 0; i < 3; i++) thick *= 1. - gaps * .28 * exp(-pow((r - orbits[i].y) / .022, 2.));
+      float shine = .42 / (r + .14) * smoothstep(-.12, .3, r);
+      vec3 hue = mix(tint * tint * 1.25, mix(tint, light, .3), clamp(shine * (.35 + .6 * thick), 0., 1.));
+      vec3 glow = hue * thick * shine * (.62 + .5 * near) * (1. + .16 * x / r);
+      float dark = min(1., body * lane * (.55 + .8 * near));
+      disc = disc * (1. - dark * .75) + glow * (1. - dark * .8) * .5;
+      c *= 1. - clamp(dark + thick * .3, 0., 1.) * smoothstep(.4, .7, near) * .55;
+      a = max(a, clamp(body * .8, 0., .7) * show.z);
+      if (layer == 1)
+        for (int i = 0; i < 3; i++) {
+          float fine = max(length(vec2(out_)), .0006);
+          disc += light * exp(-pow((r - orbits[i].y) / fine, 2.)) * pow(fract(angle - orbits[i].x), 5.) * .3 * show.w * gaps;
+        }
     }
+    c += disc * show.z;
   }
   c *= quiet(p);
   world(c, a, p, false);
 
   if (show.y > .002) {
     float k = d / eye.z;
-    float rays = textureLod(grain, vec2(way * 2. + time * .0035, time * .004), 1.5).r * .6
-      + textureLod(grain, vec2(way * 5. - time * .002, .5 + time * .003), 1.).g * .4;
-    float core = exp(-pow(k * 1.15, 2.2)) * 5.;
-    float halo = 1.5 / (1. + pow(k * .5, 2.)) + .3 * exp(-k * .11) * (.3 + 1.3 * rays) + .05 * exp(-k * .03);
-    c += (mix(vec3(1.), light, .25) * core + mix(light, tint, smoothstep(1., 12., k)) * halo) * show.y;
+    float core = exp(-pow(k * 1.35, 2.)) * 2.6;
+    float halo = .75 / (1. + pow(k * .7, 2.2)) + .1 * exp(-k * .085);
+    c += (light * core + mix(light, tint, smoothstep(.5, 7., k)) * halo) * show.y;
   }
   if (show.x > .002) {
     float R = eye.w, k = d / R;
@@ -136,18 +131,18 @@ void main() {
   }
   if (wave.y > .002) {
     float w = (d - wave.x) / wave.z;
-    c += mix(tint, light, .45) * quiet(p) * wave.y * (exp(-w * w * 90.) * .55 + .28 * exp(min(w, 0.) * 2.6) * (1. - smoothstep(0., .05, w)) * smoothstep(0., .7, d / wave.x));
+    c += mix(tint, light, .4) * quiet(p) * wave.y * exp(-w * w);
   }
   world(c, a, p, true);
   c = 1. - exp(-c * 1.12);
   float speck = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715))));
-  c += (speck - .5) / 255. * step(.002, c.g);
+  c += (speck - .5) / 255. * smoothstep(0., .004, c.g);
   colour = vec4(max(c, 0.), clamp(a, 0., 1.));
 }`;
 
 const flight = `${common}
 uniform vec3 travel;
-uniform float dust;
+uniform float dust, grown;
 out vec3 spot;
 out vec4 shade;
 float chance(inout uint seed) {
@@ -172,18 +167,14 @@ void main() {
     power = (.2 + .8 * pow(m, 2.5)) * smoothstep(1.5, .95, z) * smoothstep(.03, .16, z) * travel.z;
     power *= mix(1., .55, smoothstep(0., .1, travel.y));
   } else {
-    float r = .17 + .95 * pow(b, .8);
-    float turn = a * 6.2831853 + time * .125 * pow(r, -1.5);
-    float back = turn - .007 / r;
-    float sink = eye.x, rise = sqrt(1. - sink * sink), lift = (c - .5) * .022 * r;
-    vec4 at = vec4(cos(turn), sin(turn), cos(back), sin(back)) * r;
-    vec2 k = 3.6 / (3.6 - at.yw * rise);
-    vec4 flat_ = vec4(at.x * k.x, (at.y * sink + lift) * k.x, at.z * k.y, (at.w * sink + lift) * k.y) * unit;
-    mat2 roll = mat2(cos(eye.y), sin(eye.y), -sin(eye.y), cos(eye.y));
-    head = focus + roll * flat_.xy;
-    tail = focus + roll * flat_.zw;
-    width = .42 + .4 * pow(m, 10.);
-    power = dust * (.12 + .6 * pow(m, 4.)) * pow(.34 / r, .9) * (1. - smoothstep(.75, 1.12, r)) * (1. + .4 * cos(turn)) * .8;
+    float r = .08 + 1.05 * pow(b, .85);
+    float turn = a * 6.2831853 + time * pace(r) * 6.2831853;
+    float sink = eye.x, rise = sqrt(1. - sink * sink), lift = (c - .5) * (.03 + .03 * r);
+    vec2 at = vec2(cos(turn), sin(turn)) * r;
+    vec2 flat_ = vec2(at.x, at.y * sink + lift) * depth / (depth - at.y * rise) * unit;
+    head = tail = focus + mat2(cos(eye.y), sin(eye.y), -sin(eye.y), cos(eye.y)) * flat_;
+    width = .34 + .4 * pow(m, 14.);
+    power = dust * (.1 + .75 * pow(m, 5.)) * exp(-pow(r / .74, 2.4)) * (.5 + .5 * smoothstep(.08, .3, r)) * (.72 + .28 * sin(turn)) * (1. - smoothstep(grown - .3, grown, r));
   }
   vec2 line = head - tail;
   float far = length(line);
@@ -211,8 +202,8 @@ void main() {
   colour = vec4(shade.rgb * shade.a * exp(-r * r * 3.4) * fade, 0.);
 }`;
 
-const stars = 900;
-const motes = 3600;
+const stars = 460;
+const motes = 5200;
 
 /** Clouds that repeat at their edges, in four grains. */
 function clouds() {
@@ -293,9 +284,9 @@ const smooth = (from: number, to: number, value: number) => {
   return t * t * (3 - 2 * t);
 };
 const orbit = [
-  { at: 0.37, size: 0.0095, start: 0.12 },
-  { at: 0.58, size: 0.0175, start: 0.56 },
-  { at: 0.84, size: 0.0125, start: 0.93 },
+  { at: 0.4, size: 0.007, start: 0.12 },
+  { at: 0.63, size: 0.009, start: 0.56 },
+  { at: 0.9, size: 0.0075, start: 0.93 },
 ];
 
 export type Stage = {
@@ -339,6 +330,9 @@ export class WakeSpace {
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, side, side, 0, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
     gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    // The disc is seen from its edge, which would blur the grain along it.
+    const sharp = gl.getExtension('EXT_texture_filter_anisotropic');
+    if (sharp) gl.texParameteri(gl.TEXTURE_2D, sharp.TEXTURE_MAX_ANISOTROPY_EXT, 8);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     for (const program of [this.scene, this.flight]) {
@@ -373,8 +367,8 @@ export class WakeSpace {
     this.lit = near(this.lit, step > 1 ? 1 : 0, 0.9);
     this.litFor = step > 1 ? this.litFor + seconds : 0;
     this.end = state === 'ending' ? Math.min(1, this.end + seconds / 0.55) : 0;
-    const rush = smooth(0.22, 0.62, this.age) * Math.exp(-Math.max(0, this.age - 0.62) * 1.55);
-    this.speed = 0.012 * smooth(0.2, 1, this.age) + 0.62 * rush + 0.35 * smooth(0, 0.5, this.end) * (1 - smooth(0.5, 1, this.end));
+    const rush = smooth(0.25, 0.7, this.age) * Math.exp(-Math.max(0, this.age - 0.7) * 2.2);
+    this.speed = 0.007 * smooth(0.2, 1, this.age) + 0.15 * rush + 0.12 * smooth(0, 0.5, this.end) * (1 - smooth(0.5, 1, this.end));
     this.way += this.speed * seconds;
     return true;
   }
@@ -388,25 +382,24 @@ export class WakeSpace {
     const here = age < 0 ? 0 : 1 - smooth(0, 1, this.back);
     const end = smooth(0, 1, this.end);
     const born = Math.max(0, age - 0.25);
-    const spread = Math.min(Math.max(width * 0.41, 300), height * 0.68, Math.max(200, (words.y - words.height - focus.y) * 3.6));
-    const arrive = 1 - Math.exp(-Math.max(0, age - 0.45) / 1.15);
-    const zoom = (0.03 + 0.85 * arrive + 0.22 * (1 - Math.exp(-age / 45))) * (1 - end * 0.97) * (0.35 + 0.65 * here);
+    const spread = Math.min(Math.max(width * 0.19, 100), height * 0.5, Math.max(120, (words.y - words.height - focus.y) * 4));
+    const arrive = 1 - Math.exp(-Math.max(0, age - 0.45) / 1.3);
+    const zoom = (0.72 + 0.28 * arrive + 0.05 * (1 - Math.exp(-age / 45))) * (1 - end * 0.9) * (0.5 + 0.5 * here);
     const unit = Math.max(1, spread * zoom);
-    const sink = 0.185 + 0.035 * Math.sin(age * 0.105) + 0.1 * (1 - arrive);
-    const roll = -0.24 + 0.07 * Math.sin(age * 0.083) - 0.5 * (1 - arrive) + end * 1.1;
-    const flash = born > 0 ? 1.9 * Math.exp(-born * 6) : 0;
-    const spring = born > 0 ? 1 - Math.exp(-born * 7) * Math.cos(born * 13) : 0;
-    const star = Math.min(height, width * 1.4) * 0.0062 * (1 + 0.35 * arrive + 0.16 * this.lit) * (1 + flash * 0.55) * (1 + 0.25 * end);
+    const sink = 0.27 + 0.012 * Math.sin(age * 0.07) + 0.04 * (1 - arrive);
+    const roll = -0.2 + 0.02 * Math.sin(age * 0.06) - 0.14 * (1 - arrive) + end * 0.7;
+    const bloom = born > 0 ? smooth(0, 0.18, born) * Math.exp(-born * 2.6) : 0;
+    const star = Math.max(2.6, Math.min(height, width * 1.4) * 0.0044) * (1 + 0.12 * this.lit) * (1 + bloom * 0.9);
     const wake = this.litFor > 0 && this.litFor < born ? this.litFor : born;
-    const reach = Math.max(width, height) * (0.06 * wake + 0.62 * (1 - Math.exp(-wake * 1.35)));
+    const reach = Math.max(width, height) * 0.34 * (1 - Math.exp(-wake * 1.5));
     const planets = new Float32Array(12);
     const suns = new Float32Array(9);
     const orbits = new Float32Array(6);
     const rise = Math.sqrt(1 - sink * sink);
     orbit.forEach(({ at, size, start }, index) => {
-      const turn = start * Math.PI * 2 + clock * 0.125 * at ** -1.5;
+      const turn = start * Math.PI * 2 + (clock * 0.0754) / (at + 0.25);
       const [x, z] = [Math.cos(turn) * at, Math.sin(turn) * at];
-      const scale = 3.6 / (3.6 - z * rise);
+      const scale = 2.7 / (2.7 - z * rise);
       const [px, py] = [x * scale * unit, z * sink * scale * unit];
       const [c, s] = [Math.cos(roll), Math.sin(roll)];
       const grown = smooth(2 + index * 1.6, 7 + index * 2.4, age);
@@ -428,6 +421,7 @@ export class WakeSpace {
       program.set('ratio', ratio);
       program.set('unit', unit);
       program.set('time', clock);
+      program.set('grown', 0.1 + 1.6 * arrive);
       program.set('eye', sink, roll, star, stage.moon * Math.max(0.02, age < 0 ? 1 : Math.max(1 - smooth(0, 0.24, age), 1 - here)));
     }
     this.scene.use();
@@ -436,21 +430,16 @@ export class WakeSpace {
     this.scene.list('orbits[0]', orbits);
     const formed = this.accepted * smooth(0.5, 2.6, age) * here * (1 - end * end);
     const rest = age < 0 ? 1 : Math.max(1 - smooth(0.05, 0.26, age), 1 - here);
-    this.scene.set('show', rest, spring * here * (1 + flash), formed * (0.8 + 0.35 * this.lit), 0.5 + 0.5 * this.lit);
-    this.scene.set(
-      'wave',
-      reach,
-      here * 0.5 * Math.exp(-wake * 1.9) * smooth(0, 0.08, wake),
-      30 + reach * 0.16,
-      0.13 * here * smooth(0.3, 3.5, age) * (1 - end),
-    );
+    this.scene.set('show', rest, smooth(0, 0.3, born) * here * (1 + bloom * 0.7), formed * (0.85 + 0.25 * this.lit), 0.5 + 0.5 * this.lit);
+    this.scene.set('wave', reach, here * 0.13 * Math.exp(-wake * 2.4) * smooth(0, 0.12, wake), 5 + reach * 0.05);
     this.scene.set('gaps', 1 - Math.exp(-Math.max(0, age - 1) / 9));
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (age < 0) return;
     this.flight.use();
     this.flight.set('travel', this.way, this.speed * 0.42, here * smooth(0.18, 0.5, age));
     this.flight.set('dust', formed);
-    gl.drawArrays(gl.TRIANGLES, 0, (stars + motes) * 6);
+    // A small disc has room for less grain.
+    gl.drawArrays(gl.TRIANGLES, 0, (stars + Math.min(motes, Math.round((spread * ratio) ** 2 * 0.03))) * 6);
   }
 
   /** The scene as it stands after a while, or the sleeping star, without the way there. */

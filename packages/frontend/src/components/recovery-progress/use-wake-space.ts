@@ -5,7 +5,6 @@ import type { WakeState } from './wake-button';
 import { WakeSpace } from './wake-space';
 
 export const wakeArrivalKey = 'orbis-wake-arrival';
-const settling = 2500;
 /** Milliseconds after which the way out of the scene is kept again, until the page is gone. */
 const keepAt = [0, 130, 290, 600];
 
@@ -47,7 +46,7 @@ function keep(surface: HTMLCanvasElement, star: Element) {
     const { fontBoundingBoxAscent: above, fontBoundingBoxDescent: below } = words.measureText(text);
     words.fillText(text, box.left + box.width / 2, box.top - top + (box.height + above - below) / 2);
   });
-  const urls = [view.canvas.toDataURL('image/jpeg', 0.7), words.canvas.toDataURL()];
+  const urls = [view.canvas.toDataURL('image/jpeg', 0.85), words.canvas.toDataURL()];
   sessionStorage.setItem(wakeArrivalKey, [Date.now(), Math.round(at.top + at.height / 2), top, ...urls].join(' '));
 }
 
@@ -93,7 +92,7 @@ export function useWakeSpace({
     let last = 0;
     let slow = 0;
     let quality = 1;
-    let settled = 0;
+    let stale = false;
     let shown: string | undefined;
     const give = () => {
       cancelAnimationFrame(frame);
@@ -136,7 +135,8 @@ export function useWakeSpace({
           quality *= 0.78;
           slow = 0;
         }
-        if (weak || time < settled) place();
+        if (weak || stale) place();
+        stale = false;
         space.draw();
         if (moves) frame = requestAnimationFrame(paint);
         else last = 0;
@@ -147,7 +147,7 @@ export function useWakeSpace({
     const start = () => {
       if (!space) return;
       const { state, step } = now.current;
-      settled = performance.now() + settling;
+      stale = true;
       if (!still) {
         if (!frame) frame = requestAnimationFrame(paint);
         return;
