@@ -37,8 +37,8 @@ const expected: Shown[] = [
   { id: 'codex', name: 'Codex', state: 'looking', chosen: false, hint: '' },
 ];
 const permissions = [
-  { kind: 'full', name: 'Full access', about: 'May be chosen for a conversation. Asks before server repairs and root commands.' },
-  { kind: 'unattended', name: 'Unattended', about: 'Works on paired servers that allow it. Root commands are unavailable.' },
+  { kind: 'full', name: 'Full access', about: 'Works on this server without asking. Repairs and root commands still ask.' },
+  { kind: 'unattended', name: 'Unattended', about: 'Full access here and on paired servers that allow it.' },
 ] as const;
 
 /** What the server says is shown where it adds something to the state and the account. */

@@ -20,7 +20,7 @@ import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
 import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
-import { rootMode } from './assistant-command';
+import { isFull, rootMode } from './assistant-command';
 import { automatic, similarity, backupRequired } from './assistant-policy';
 import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
 import { Secrets } from './assistant-secrets';
@@ -525,7 +525,7 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private async checkRoot(conversation: SavedConversation) {
-    if ((await this.currentMode(conversation)) !== 'full' || !(await this.store.preferences(conversation.userId)).rootAt)
+    if (!isFull(await this.currentMode(conversation)) || !(await this.store.preferences(conversation.userId)).rootAt)
       throw new ForbiddenException(rootMode);
   }
 
@@ -1404,7 +1404,7 @@ export class AssistantService implements OnModuleDestroy {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
         if (!isAppTool(name) || isRead(name, input)) countRead();
-        if (name === 'run_on_server' && input.access === 'root' && (await this.currentMode(conversation)) !== 'full') throw new ToolError(rootMode);
+        if (name === 'run_on_server' && input.access === 'root' && !isFull(await this.currentMode(conversation))) throw new ToolError(rootMode);
         if (isAppTool(name)) {
           const api = this.api(port, conversation.userId);
           const apps = this.apps();

@@ -1,4 +1,5 @@
 import {
+  IconAlertTriangle,
   IconChevronDown,
   IconHandStop,
   IconLockOpen,
@@ -10,9 +11,8 @@ import {
   IconStarFilled,
 } from '@tabler/icons-react';
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
-import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
 import { effortName, modelsOf, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
 import { usePour } from './use-pour';
@@ -66,34 +66,44 @@ export function AskModelButton({
   );
 }
 
-type Credentials = { password: string; totpCode?: string };
-function AllowUnattended({ onAllow }: { onAllow: (credentials: Credentials) => Promise<unknown> }) {
-  const id = useId();
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState('');
+const warnings = {
+  full: {
+    title: 'It works without asking',
+    text: 'It can change and delete apps on this server by itself. Repairs and commands as root still ask you.',
+    allow: 'Allow full access',
+  },
+  unattended: {
+    title: 'It works without asking, on all your servers',
+    text: 'It can change and delete apps here and on paired servers by itself, also while you are away. Repairs and commands as root still ask you.',
+    allow: 'Allow unattended',
+  },
+};
+/** Unfolds under the list the first time one of these is chosen, and keeps its words while it folds away. */
+function ModeWarning({ wants, onAllow, onCancel }: { wants: keyof typeof warnings | undefined; onAllow: () => void; onCancel: () => void }) {
+  const [shown, setShown] = useState(wants);
+  if (wants && wants !== shown) setShown(wants);
+  if (!shown) return null;
+  const { title, text, allow } = warnings[shown];
   return (
-    <form
-      className="ask-unattended"
-      onSubmit={(event) => {
-        event.preventDefault();
-        const values = new FormData(event.currentTarget);
-        const totpCode = String(values.get('totpCode') ?? '');
-        setBusy(true);
-        setProblem('');
-        onAllow({ password: String(values.get('password') ?? ''), ...(totpCode && { totpCode }) }).catch((error: unknown) => {
-          setProblem(error instanceof Error ? error.message : 'That did not work. Try again.');
-          setBusy(false);
-        });
-      }}
-    >
-      <BackupAccountFields id={id} label="Your password" disabled={busy} />
-      {problem ? <p role="alert">{problem}</p> : null}
-      <div className="ask-answers">
-        <button type="submit" data-yes="" disabled={busy}>
-          Allow unattended
-        </button>
+    <div className="ask-warning-room" data-open={Boolean(wants) || undefined} inert={!wants}>
+      <div>
+        <div key={shown} className="ask-warning" role="alert">
+          <IconAlertTriangle size={20} aria-hidden="true" />
+          <div>
+            <b>{title}</b>
+            <p>{text}</p>
+            <div className="ask-answers">
+              <button type="button" data-yes="" onClick={onAllow}>
+                {allow}
+              </button>
+              <button type="button" onClick={onCancel}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-    </form>
+    </div>
   );
 }
 
@@ -114,7 +124,6 @@ export function AskModels({
   button,
   onChoose,
   onMode,
-  onUnattended,
   onFavourite,
   onClose,
   onGone,
@@ -132,7 +141,6 @@ export function AskModels({
   button: RefObject<HTMLButtonElement | null>;
   onChoose: (choice: AssistantChoice) => void;
   onMode: (mode: AssistantMode) => void;
-  onUnattended: (credentials: Credentials) => Promise<unknown>;
   onFavourite: (favourite: AssistantFavourite & { favourite: boolean }) => void;
   onClose: () => void;
   onGone: () => void;
@@ -193,7 +201,12 @@ export function AskModels({
   return (
     <div part="popover" className="ask-models" role="dialog" aria-label="Model" data-open={open || undefined} inert={!open}>
       <div ref={body} className="ask-models-body">
-        <div className="ask-models-top" data-efforts={choice.model.efforts.length ? '' : undefined}>
+        <div
+          className="ask-models-top"
+          data-efforts={choice.model.efforts.length ? '' : undefined}
+          data-folded={isChanging || undefined}
+          inert={isChanging}
+        >
           <SelectionGroup className="ask-rail" role="tablist" aria-orientation="vertical" aria-label="Where from" data-selection-joined="">
             <button
               type="button"
@@ -351,22 +364,14 @@ export function AskModels({
                   );
                 })}
               </SelectionGroup>
-              {wants === 'full' ? (
-                <div className="ask-answers">
-                  <button
-                    type="button"
-                    data-yes=""
-                    onClick={() => {
-                      foldModes();
-                      onMode('full');
-                    }}
-                  >
-                    Allow full access
-                  </button>
-                </div>
-              ) : wants === 'unattended' ? (
-                <AllowUnattended onAllow={(credentials) => onUnattended(credentials).then(foldModes)} />
-              ) : null}
+              <ModeWarning
+                wants={wants}
+                onAllow={() => {
+                  if (wants) onMode(wants);
+                  foldModes();
+                }}
+                onCancel={() => setWants(undefined)}
+              />
             </div>
           </div>
         </div>

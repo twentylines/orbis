@@ -262,7 +262,6 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
   const favour = vi.fn();
   const close = vi.fn();
   const mode = vi.fn();
-  const allow = vi.fn(async () => undefined);
   if (!choice) throw new Error('No model');
   render(
     <AskModels
@@ -272,7 +271,6 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       allowsFull={false}
       allowsUnattended={false}
       paired={paired}
-      onUnattended={allow}
       onMode={mode}
       favourites={[{ program: 'codex:1', model: 'astra' }]}
       open
@@ -284,7 +282,7 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       onGone={vi.fn()}
     />,
   );
-  return { choose, favour, close, mode, allow };
+  return { choose, favour, close, mode };
 };
 
 it('picks a model with the keyboard and drops an effort that it does not have', async () => {
@@ -342,28 +340,27 @@ it('gives full access only after a second press that says what it means', async 
   const { mode } = picker();
   await user.click(screen.getByRole('radio', { name: 'Full access' }));
   expect(mode).not.toHaveBeenCalled();
-  expect(screen.getByText(/Asks before server repairs/)).toBeTruthy();
+  expect(screen.getByRole('alert').textContent).toContain('still ask you');
+  await user.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('alert').closest('[inert]')).not.toBeNull();
+  await user.click(screen.getByRole('radio', { name: 'Full access' }));
   await user.click(screen.getByRole('button', { name: 'Allow full access' }));
   expect(mode).toHaveBeenCalledWith('full');
   await user.click(screen.getByRole('radio', { name: 'Auto' }));
   expect(mode).toHaveBeenLastCalledWith('auto');
 });
 
-it('offers unattended only with a paired server and asks for the password first', async () => {
+it('offers unattended only with a paired server and warns before the first use', async () => {
   const user = userEvent.setup();
   picker();
   expect(screen.queryByRole('radio', { name: 'Unattended' })).toBeNull();
   cleanup();
-  const { mode, allow } = picker(undefined, true);
+  const { mode } = picker(undefined, true);
   await user.click(screen.getByRole('radio', { name: 'Unattended' }));
   expect(mode).not.toHaveBeenCalled();
-  allow.mockRejectedValueOnce(new Error('The password is wrong.'));
-  await user.type(screen.getByLabelText('Your password'), 'lab-password');
+  expect(screen.getByRole('alert').textContent).toContain('on all your servers');
   await user.click(screen.getByRole('button', { name: 'Allow unattended' }));
-  expect((await screen.findByRole('alert')).textContent).toBe('The password is wrong.');
-  await user.click(screen.getByRole('button', { name: 'Allow unattended' }));
-  expect(allow).toHaveBeenLastCalledWith({ password: 'lab-password' });
-  await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
+  expect(mode).toHaveBeenCalledWith('unattended');
 });
 
 it('names the paired server on which something will happen', () => {

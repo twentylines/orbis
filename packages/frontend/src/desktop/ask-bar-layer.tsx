@@ -856,7 +856,6 @@ export function AskBarLayer({
           allowsFull={ask.allowsFull}
           allowsUnattended={ask.allowsUnattended}
           paired={ask.paired}
-          onUnattended={ask.allowUnattended}
           favourites={ask.favourites}
           open={picking === 'open'}
           byKey={byKey}

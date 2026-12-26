@@ -181,7 +181,8 @@ export function useAsk({
   const changeMode = useMutation({
     meta: { invalidates: false },
     mutationFn: async (next: AssistantMode) => {
-      if (next === 'full' && !status.data?.allowsFull) await requestJson('/api/assistant/full', { body: { allow: true }, timeout: 20_000, refused });
+      const isNew = (next === 'full' && !status.data?.allowsFull) || (next === 'unattended' && !status.data?.allowsUnattended);
+      if (isNew) await requestJson(`/api/assistant/${next}`, { body: { allow: true }, timeout: 20_000, refused });
       if (id)
         show(
           (await requestJson(`/api/assistant/conversations/${id}/mode`, { method: 'PUT', body: { mode: next }, refused })) as AssistantConversation,
@@ -195,10 +196,6 @@ export function useAsk({
     onError: (_error, _next, before) => setWishedMode(before),
     onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
   });
-  const allowUnattended = async (credentials: { password: string; totpCode?: string }) => {
-    await requestJson('/api/assistant/unattended', { body: { allow: true, ...credentials }, timeout: 20_000, refused });
-    changeMode.mutate('unattended');
-  };
   const compact = useMutation({
     meta: { invalidates: false },
     mutationFn: () =>
@@ -546,7 +543,6 @@ export function useAsk({
     mode,
     allowsFull: status.data?.allowsFull === true,
     allowsUnattended: status.data?.allowsUnattended === true,
-    allowUnattended,
     paired: Boolean(cluster?.data?.others?.length),
     chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),

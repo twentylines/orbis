@@ -1323,7 +1323,7 @@ it('stops following without claiming to cancel an app task', async () => {
 
 it.each(['full', 'unattended'])('requires personal approval for a local theme in %s', async (mode) => {
   await enable();
-  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  await send('POST', `/${mode}`, { allow: true });
   const service = app.get(ThemePublishingService);
   const login = mode === 'full' ? 'anna' : null;
   vi.mocked(service.preview).mockResolvedValue(
@@ -2195,18 +2195,13 @@ it('masks private values found in a previous tool result in a view, its validati
   for (const value of [marker, encodeURIComponent(marker), Buffer.from(marker).toString('base64')]) expect(raw).not.toContain(value);
 });
 
-it('checks a separate owner password grant and continues independent work while waiting for a private value', async () => {
+it('needs its own permission of the owner and continues independent work while waiting for a private value', async () => {
   await enable();
   await send('POST', '/full', { allow: true });
   const begin = () => send('POST', '/messages', { text: 'Do the setup', program: 'claude:anna', mode: 'unattended' });
   expect((await begin()).status).toBe(403);
-  expect((await send('POST', '/unattended', { allow: true })).status).toBe(403);
-  const auth = app.get(AuthService);
-  const confirm = vi.mocked(auth.verifySensitiveAction);
-  confirm.mockResolvedValue(fromPartial(user));
-  const grant = await send('POST', '/unattended', { allow: true, password: 'verify-once' });
+  const grant = await send('POST', '/unattended', { allow: true });
   expect(await grant.json()).toMatchObject({ allowsUnattended: true, allowsFull: true });
-  expect(confirm).toHaveBeenCalledExactlyOnceWith(3, 'verify-once', undefined);
   await send('POST', '/full', { allow: false });
   liveDecisions();
   program = async ({ key }, say) => {
@@ -2224,7 +2219,7 @@ it('checks a separate owner password grant and continues independent work while 
 
 it.each(['full', 'unattended'])('routes a named app through a paired plan, task and lost reply in %s', async (mode) => {
   await enable();
-  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  await send('POST', `/${mode}`, { allow: true });
   const cluster = app.get(ClusterStateService);
   const peer = { id: randomUUID(), name: 'Blue', url: 'https://blue.local', secret: 'a'.repeat(64), insecureLan: false };
   const pairing = await cluster.transaction((state) => {
@@ -2339,7 +2334,7 @@ it.each(['decline', 'changed', 'expired', 'swapped', 'old', 'full', 'unattended'
   async (scenario) => {
     await enable();
     const mode = scenario === 'unattended' ? 'unattended' : 'full';
-    await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+    await send('POST', `/${mode}`, { allow: true });
     const cluster = app.get(ClusterStateService);
     const peer = { id: randomUUID(), name: 'Blue', url: 'https://blue.local', secret: 'a'.repeat(64), insecureLan: false };
     const from = await cluster.transaction((state) => {
@@ -2444,7 +2439,7 @@ it('prevents another restart while a previous server has not recovered', async (
 
 it.each(['full', 'unattended'])('runs ordinary named changes but requires a person for whole-server restore in %s', async (mode) => {
   await enable();
-  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  await send('POST', `/${mode}`, { allow: true });
   const schedule = { every: 'week', day: 2, hour: 14, minute: 15 };
   const restore = { importId: randomUUID(), manifestSha256: 'c'.repeat(64), confirmation: 'replace-server' };
   const replies: string[] = [];
@@ -2558,7 +2553,7 @@ it('checks a password separately from Full access and runs only the reviewed com
   const input = { access: 'root', reason: 'Check file permissions', changes: 'Set permissions', command: 'chmod 600 /etc/example' };
   const auth = vi.mocked(app.get(AuthService).verifySensitiveAction);
   auth.mockResolvedValue(fromPartial(user));
-  expect((await send('POST', '/root', { allow: true })).status).toBe(403);
+  expect((await send('POST', '/root', { allow: true, password: 'confirm' })).status).toBe(403);
   program = async ({ key }, say) => {
     await use(key, 'run_on_server', input);
     say({ done: true });
@@ -2598,9 +2593,8 @@ it('revoking Commands as root closes the running Host request immediately', asyn
   expect(actions(await ended(id))[0]?.state).toBe('unsure');
 });
 
-it.each(['auto', 'ask', 'unattended'])('names Full access without offering a root card in %s', async (mode) => {
+it.each(['auto', 'ask'])('names Full access without offering a root card in %s', async (mode) => {
   await enable();
-  if (mode === 'unattended') await send('POST', '/unattended', { allow: true, password: 'confirm' });
   let reply = '';
   program = async ({ key }, say) => {
     reply = (await use(key, 'run_on_server', { command: 'date', access: 'root', reason: 'Check', changes: 'None' })).text;
@@ -2680,7 +2674,7 @@ it('keeps reads and disk measurements separate by server and mount', async () =>
 
 it.each([true, undefined])('asks in Unattended when a peer requires confirmation or predates the flag (%s)', async (requiresConfirmation) => {
   await enable();
-  await send('POST', '/unattended', { allow: true, password: 'confirm' });
+  await send('POST', '/unattended', { allow: true });
   const cluster = app.get(ClusterStateService);
   const peer = { id: randomUUID(), name: 'Vault', url: 'https://vault.local', secret: 'a'.repeat(64), insecureLan: false };
   await cluster.transaction((state) => {

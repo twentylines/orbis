@@ -164,7 +164,7 @@ function nearest(hue: number): ColourPreset {
     .filter(({ colour }) => colour[1] >= 0.03)
     .map(({ preset, colour }) => ({ preset, away: hueDistance(hue, colour[2]) }))
     .sort((a, b) => a.away - b.away)[0];
-  return found && found.away < 0.45 ? found.preset : 'graphite';
+  return found && found.away < 0.26 ? found.preset : 'graphite';
 }
 
 /** When no picture is near enough, the neutral one is shown in the hue of the palette. */

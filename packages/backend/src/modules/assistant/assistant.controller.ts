@@ -18,9 +18,9 @@ import { AssistantService } from './assistant.service';
 const modes = "'ask' | 'auto' | 'full' | 'unattended'" as const;
 class AssistantModeDto extends createArkDto(type({ mode: modes }).onUndeclaredKey('reject'), { name: 'AssistantModeDto' }) {}
 class AssistantFullDto extends createArkDto(type({ allow: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantFullDto' }) {}
-class AssistantUnattendedDto extends createArkDto(
+class AssistantRootDto extends createArkDto(
   type({ allow: 'boolean', 'password?': '1 <= string <= 1024', 'totpCode?': 'string <= 16' }).onUndeclaredKey('reject'),
-  { name: 'AssistantUnattendedDto' },
+  { name: 'AssistantRootDto' },
 ) {}
 const askSchema = type({
   'mode?': modes,
@@ -162,19 +162,13 @@ export class AssistantController {
   }
 
   @Post('unattended')
-  @Throttle({ default: { limit: 10, ttl: 60000 } })
-  async unattended(@Req() request: Request, @Body() body: AssistantUnattendedDto) {
-    const id = person(request);
-    if (body.allow) {
-      if (!body.password) throw new ForbiddenException('Confirm your password first.');
-      await this.auth.verifySensitiveAction(id, body.password, body.totpCode);
-    }
-    return this.assistant.full(id, body.allow, 'unattended');
+  unattended(@Req() request: Request, @Body() body: AssistantFullDto) {
+    return this.assistant.full(person(request), body.allow, 'unattended');
   }
 
   @Post('root')
   @Throttle({ default: { limit: 10, ttl: 60000 } })
-  async root(@Req() request: Request, @Body() body: AssistantUnattendedDto) {
+  async root(@Req() request: Request, @Body() body: AssistantRootDto) {
     const id = person(request);
     if (body.allow) {
       if (!body.password) throw new ForbiddenException('Confirm your password first.');

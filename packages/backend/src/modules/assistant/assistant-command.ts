@@ -6,8 +6,9 @@ import { hideSecretLines } from '../agent-access/agent-secrets';
 type Input = Record<string, unknown>;
 export const repairFiles = ['/etc/motd', '/etc/issue', '/etc/hosts', '/etc/systemd/resolved.conf', '/etc/systemd/timesyncd.conf'] as const;
 export const rootWarning = 'This can change or break anything on this server, and Orbis cannot always undo it.';
+export const isFull = (mode: string) => mode === 'full' || mode === 'unattended';
 export const rootMode =
-  'Commands as root require Full access in this conversation and the owner’s Commands as root switch in Settings > Integrations > Assistant.';
+  'Commands as root require Full access or Unattended in this conversation and the owner’s Commands as root switch in Settings > Integrations > Assistant.';
 
 export const privateCommandText = (text: string) =>
   hideSecretLines(text.replace(/(--(?:password|token|secret|api-key|private-key)\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1[hidden]'));

@@ -7,8 +7,8 @@ export const modes: { id: AssistantMode; name: string; about: string }[] = [
     name: 'Auto',
     about: 'Installs and sets up apps by itself. Asks before it deletes, opens something to the internet or changes the server.',
   },
-  { id: 'full', name: 'Full access', about: 'Can delete apps without asking. Asks before server repairs and root commands.' },
-  { id: 'unattended', name: 'Unattended', about: 'Works here and on paired servers that allow it. Asks before repairs. Cannot run root commands.' },
+  { id: 'full', name: 'Full access', about: 'Everything on this server without asking. Repairs and root commands still ask.' },
+  { id: 'unattended', name: 'Unattended', about: 'Full access here and on paired servers that allow it.' },
 ];
 export const modesFor = (paired: boolean, mode: AssistantMode) => modes.filter(({ id }) => id !== 'unattended' || paired || mode === id);
 export const providerOf = (program: string) => program.split(':')[0] ?? '';
