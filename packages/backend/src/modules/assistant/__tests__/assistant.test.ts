@@ -2484,24 +2484,28 @@ it('refuses an equal automatic request that was prepared while the first one ran
   const service = app.get(AssistantService);
   const hold = service['hold'].bind(service);
   let offers = 0;
-  let first: Promise<unknown> = Promise.resolve();
+  let restarts: Promise<unknown>[] = [];
+  const said = Promise.withResolvers<void>();
   program = async ({ key }, say) => {
     vi.spyOn(service as unknown as { hold: typeof hold }, 'hold').mockImplementation(async (...given) => {
       offers += 1;
       if (offers === 2) {
-        await first;
+        // Either of the two may get here first, and the later one waits for the other.
+        await Promise.race(restarts);
         for (const part of service['runs'].get(given[0])?.message.parts ?? []) if (part.type === 'action') part.state = 'done';
       }
       return hold(...given);
     });
     const restart = () => use(key, 'control_app', { app: 'photos:store', action: 'restart' });
-    first = restart();
-    await Promise.all([first, restart()]);
+    restarts = [restart(), restart()];
+    await Promise.all(restarts);
     say({ done: true });
+    said.resolve();
   };
   const { id } = (await (
     await send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode: 'auto' })
   ).json()) as AssistantConversation;
+  await said.promise;
   expect(actions(await ended(id))).toHaveLength(1);
   await vi.waitFor(() => expect(service['held'].has(id)).toBe(false), { timeout: 5500 });
   expect(received).toHaveBeenCalledTimes(1);
