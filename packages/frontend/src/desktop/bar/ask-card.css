@@ -467,6 +467,12 @@
 .ask-card-models[data-up] > .ask-models {
   bottom: 0;
 }
+.ask-card-models .ask-models-body {
+  max-height: var(--models-room);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
 .ask-card-models:not([data-up]) > .ask-models {
   top: 0;
 }

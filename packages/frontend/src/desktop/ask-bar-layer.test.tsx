@@ -1,7 +1,7 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Ask } from '@/modules/ask/use-ask';
-import { AskBarLayer } from './ask-bar-layer';
+import { AskBarLayer, pickerPlace } from './ask-bar-layer';
 
 const state = vi.hoisted(() => ({ ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
 vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
@@ -233,4 +233,20 @@ it.each([
   card.remove();
   say(3010);
   expect(room.scrollTop).toBe(3010 - (window.innerHeight - 16));
+});
+
+it('opens the model picker where it fits on a phone, and lets it scroll inside the screen', () => {
+  const phone = { isPhone: true, right: 382, width: 390, top: 0, bottom: 844 };
+  const low = pickerPlace({ top: 790, bottom: 814, right: 370 }, phone);
+  expect(low.isUp).toBe(true);
+  expect(low.top - low.room).toBeGreaterThanOrEqual(8);
+  const high = pickerPlace({ top: 120, bottom: 144, right: 370 }, phone);
+  expect(high.isUp).toBe(false);
+  expect(high.top + high.room).toBeLessThanOrEqual(844 - 8);
+  const keyboard = pickerPlace({ top: 400, bottom: 424, right: 370 }, { ...phone, bottom: 444 });
+  expect(keyboard.isUp).toBe(true);
+  expect(keyboard.top - keyboard.room).toBeGreaterThanOrEqual(8);
+  const short = pickerPlace({ top: 150, bottom: 174, right: 900 }, { isPhone: false, right: 900, width: 1200, top: 0, bottom: 320 });
+  expect(short.top + (short.isUp ? 0 : short.room)).toBeLessThanOrEqual(312);
+  expect(short.room).toBeLessThan(350);
 });

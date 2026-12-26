@@ -113,6 +113,21 @@ function measure(trigger: HTMLElement, isCard: boolean): Place | null {
 
 const none: readonly Asking[] = [];
 
+type PickerPlace = { right: number; top: number; isUp: boolean; room: number };
+const pickerHeight = 350;
+
+/** Where the model picker opens: up when there is too little room below, and never taller than the room it got, so it scrolls instead of leaving the screen. */
+export function pickerPlace(
+  button: { top: number; bottom: number; right: number },
+  { isPhone, right, width, top, bottom }: { isPhone: boolean; right: number; width: number; top: number; bottom: number },
+): PickerPlace {
+  const gap = isPhone ? 22 : 8;
+  const above = button.top - 8 - (top + 8);
+  const below = bottom - 8 - (button.bottom + gap);
+  const isUp = (!isPhone && button.top - 8 >= pickerHeight) || (below < pickerHeight && above > below);
+  return { right: width - right, top: isUp ? button.top - 8 : button.bottom + gap, isUp, room: Math.max(0, Math.floor(isUp ? above : below)) };
+}
+
 /** The question on its way from the field to its place in the conversation. */
 type Flight = { ghost: HTMLElement; bubble: HTMLElement; from: DOMRect; size: number; x: Spring; y: Spring };
 
@@ -162,7 +177,7 @@ export function AskBarLayer({
   const pick = useRef<HTMLButtonElement>(null);
   const seat = useRef<HTMLSpanElement>(null);
   const ring = useRef<MovingRing>(undefined);
-  const [pickAt, setPickAt] = useState<{ right: number; top: number; isUp: boolean }>();
+  const [pickAt, setPickAt] = useState<PickerPlace>();
   const [enters, setEnters] = useState(true);
   const returnTo = useRef<HTMLElement | null>(null);
   const [end] = useState(() => new Follow());
@@ -624,6 +639,8 @@ export function AskBarLayer({
       if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
       if (event.target instanceof Element && event.target.closest('.ask-scroll, .ask-model-list, [role="menu"], [role="dialog"]:not(.ask-models)'))
         return;
+      const room = event.target instanceof Element ? event.target.closest('.ask-card-models .ask-models-body') : null;
+      if (room && room.scrollHeight > room.clientHeight) return;
       event.preventDefault();
     };
     const options = { capture: true, passive: false };
@@ -663,12 +680,17 @@ export function AskBarLayer({
     const box = whole.current?.getBoundingClientRect();
     const button = pick.current?.getBoundingClientRect();
     if (!isPicking || !place?.card || !box || !button) return;
-    const isUp = !place.card.isPhone && button.top - 8 >= 350;
-    setPickAt({
-      right: window.innerWidth - (place.card.isPhone ? place.card.left + place.card.width : button.right),
-      top: isUp ? button.top - 8 : button.bottom + (place.card.isPhone ? 22 : 8),
-      isUp,
-    });
+    const view = window.visualViewport;
+    const top = view?.offsetTop ?? 0;
+    setPickAt(
+      pickerPlace(button, {
+        isPhone: place.card.isPhone,
+        right: place.card.isPhone ? place.card.left + place.card.width : button.right,
+        width: window.innerWidth,
+        top,
+        bottom: top + (view?.height ?? window.innerHeight),
+      }),
+    );
   }, [isPicking, place]);
 
   const removal = ask.removing ? (
@@ -1086,7 +1108,11 @@ export function AskBarLayer({
       )}
       {isCard ? null : panelBody}
       {modelMenu && isCard && pickAt ? (
-        <div className="ask-card-models" data-up={pickAt.isUp || undefined} style={{ right: pickAt.right, top: pickAt.top }}>
+        <div
+          className="ask-card-models"
+          data-up={pickAt.isUp || undefined}
+          style={{ right: pickAt.right, top: pickAt.top, '--models-room': `${pickAt.room}px` } as CSSProperties}
+        >
           {modelMenu}
         </div>
       ) : isCard ? null : (
