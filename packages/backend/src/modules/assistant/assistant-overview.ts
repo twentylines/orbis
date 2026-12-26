@@ -123,6 +123,7 @@ function homeSummary(workspace: Workspace, placed: unknown) {
 @Injectable()
 export class AssistantOverview implements NestInterceptor {
   private readonly samples = new Map<number, Map<string, Sample>>();
+  private generation = 0;
   constructor(private readonly config: ConfigurationService) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest<Request>();
@@ -139,19 +140,23 @@ export class AssistantOverview implements NestInterceptor {
     }
     if (request.agent || !paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
     const id = request.user.id;
+    const at = Date.now();
+    const { generation } = this;
     return next.handle().pipe(
       tap((value) => {
+        if (generation !== this.generation || at < (this.samples.get(id)?.get(path)?.at ?? 0)) return;
         if (!isRecord(value)) {
           this.samples.get(id)?.delete(path);
           return;
         }
         const samples = this.samples.get(id) ?? new Map<string, Sample>();
-        samples.set(path, { at: Date.now(), value: project(path, value) });
+        samples.set(path, { at, value: project(path, value) });
         this.samples.set(id, samples);
       }),
     );
   }
   clear() {
+    this.generation += 1;
     this.samples.clear();
   }
   read(id: number) {

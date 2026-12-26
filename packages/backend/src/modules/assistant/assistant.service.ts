@@ -1762,13 +1762,17 @@ export class AssistantService implements OnModuleDestroy {
       suggestion.automatic = true;
     }
     if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
-    if (isSerious(card, suggestion)) card.isSerious = true;
-    else delete card.isSerious;
-    conversation.suggestions[id] = suggestion;
-    message.parts.push(card);
-    await this.save(conversation);
-    changed.next('state');
-    if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
+    // An automatic action outlives the answer, so it holds the conversation itself. Without that its progress would no longer be saved.
+    await this.hold(conversation.id, conversation.userId, async (current) => {
+      if (current !== conversation || stop.signal.aborted) throw new ToolError('This conversation has ended.');
+      if (isSerious(card, suggestion)) card.isSerious = true;
+      else delete card.isSerious;
+      conversation.suggestions[id] = suggestion;
+      message.parts.push(card);
+      await this.save(conversation);
+      changed.next('state');
+      if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
+    });
     return this.waitForDecision(run, card);
   }
 

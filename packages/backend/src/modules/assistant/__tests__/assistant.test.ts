@@ -2330,6 +2330,36 @@ it('reads a lowered mode during the same answer', async () => {
   await send('POST', `/conversations/${id}/stop`);
 });
 
+it.each(['stays', 'is lowered'] as const)('runs an automatic action once after its answer ended when the mode %s', async (mode) => {
+  await enable();
+  const service = app.get(AssistantService);
+  const store = service['store'];
+  const gate = Promise.withResolvers<void>();
+  const settings = store.settings.bind(store);
+  vi.spyOn(store, 'settings').mockImplementation(async () => {
+    if (service['deciding'].size) await gate.promise;
+    return settings();
+  });
+  program = async ({ key }, say) => {
+    void use(key, 'control_app', { app: 'photos:store', action: 'restart' }).catch(() => undefined);
+    await vi.waitFor(() => expect(service['deciding'].size).toBe(1));
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  await vi.waitFor(() => expect(service['runs'].size).toBe(0));
+  expect(service['held'].has(id)).toBe(true);
+  const held = await service['held'].get(id)?.conversation;
+  if (mode === 'is lowered' && held) await service['setMode'](held, 'ask');
+  gate.resolve();
+  await vi.waitFor(() => expect(service['deciding'].size).toBe(0));
+  await vi.waitFor(() => expect(service['held'].has(id)).toBe(false), { timeout: 5500 });
+  await service.recover(Number(new URL(base).port));
+  await vi.waitFor(() => expect(service['held'].has(id)).toBe(false), { timeout: 5500 });
+  expect(received).toHaveBeenCalledTimes(mode === 'stays' ? 1 : 0);
+});
+
 it('draws and replaces a view in place, returns corrections and keeps only a short description in history', async () => {
   await enable();
   const replies: Awaited<ReturnType<typeof use>>[] = [];

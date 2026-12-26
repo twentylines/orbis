@@ -1,7 +1,7 @@
 import { AssistantRunner } from '../assistant-runner';
 import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import { fromPartial } from '@total-typescript/shoehorn';
-import { of } from 'rxjs';
+import { of, Subject } from 'rxjs';
 import { expect, it, vi } from 'vitest';
 import { AssistantOverview } from '../assistant-overview';
 
@@ -119,4 +119,22 @@ it('keeps verification when the preview cannot fit a result', async () => {
   expect(action.state).toBe('unsure');
   expect(Buffer.byteLength(action.result ?? '')).toBeLessThanOrEqual(4000);
   expect(JSON.parse(action.result ?? '')).toMatchObject({ verified: false, truncated: true });
+});
+
+it('drops a reading that began before a change', () => {
+  const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
+  const ask = (method: string, path: string) => {
+    const answer = new Subject<unknown>();
+    const request = { method, path: `/api/${path}`, authMethod: 'session', user: { operator: true, id: 1 } };
+    overview
+      .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => answer })
+      .subscribe();
+    return answer;
+  };
+  const early = ask('GET', 'system/load');
+  ask('POST', 'app-lifecycle/photos/stop').next({});
+  early.next({ diskStatus: 'current', diskSize: 40, percentUsed: 18 });
+  expect(overview.snapshot(1)).not.toContain('diskGiB');
+  ask('GET', 'system/load').next({ diskStatus: 'current', diskSize: 41, percentUsed: 18 });
+  expect(overview.snapshot(1)).toContain('41');
 });
