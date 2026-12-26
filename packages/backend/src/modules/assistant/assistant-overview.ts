@@ -13,6 +13,7 @@ import type { WidgetPlaceContent } from '@runtipi/common/schemas/widgets';
 
 const paths = new Set([
   '/apps/installed',
+  '/system/load',
   '/desktop-preferences',
   '/themes/mine',
   '/widgets/places',
@@ -32,25 +33,37 @@ const rows = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) 
 
 function project(path: string, value: Values) {
   switch (path) {
+    case '/system/load':
+      return {
+        ...(value.diskStatus === 'current' && Number(value.diskSize) > 0 && { diskGiB: value.diskSize, diskUsedPercent: value.percentUsed }),
+        ...(Number(value.memoryTotal) > 0 && {
+          memoryGiB: value.memoryTotal,
+          memoryUsedPercent: value.percentUsedMemory,
+          source: value.memorySource,
+        }),
+      };
     case '/apps/installed':
-      return rows(value.installed)
-        .slice(0, 31)
-        .map(({ app, info, metadata }) => ({
-          app: pick(app, [
-            'status',
-            'openPort',
-            'port',
-            'domain',
-            'exposed',
-            'exposedLocal',
-            'enableAuth',
-            'ignoredVersion',
-            'version',
-            'pendingRestart',
-          ]),
-          info: pick(info, ['urn', 'name', 'port', 'dynamic_config', 'url_suffix', 'https', 'no_gui']),
-          metadata: pick(metadata, ['localSubdomain', 'latestVersion']),
-        }));
+      return {
+        omitted: Boolean(value.omitted),
+        items: rows(value.installed)
+          .slice(0, 31)
+          .map(({ app, info, metadata }) => ({
+            app: pick(app, [
+              'status',
+              'openPort',
+              'port',
+              'domain',
+              'exposed',
+              'exposedLocal',
+              'enableAuth',
+              'ignoredVersion',
+              'version',
+              'pendingRestart',
+            ]),
+            info: pick(info, ['urn', 'name', 'version', 'port', 'dynamic_config', 'url_suffix', 'https', 'no_gui']),
+            metadata: pick(metadata, ['localSubdomain', 'latestVersion']),
+          })),
+      };
     case '/desktop-preferences':
       return {
         ...pick(value, ['preset', 'mode', 'serverName', 'density']),
@@ -142,27 +155,42 @@ export class AssistantOverview implements NestInterceptor {
     this.samples.clear();
   }
   read(id: number) {
+    return this.summary(id, false);
+  }
+  snapshot(id: number) {
+    try {
+      const data = JSON.stringify(this.summary(id, true));
+      return Buffer.byteLength(data) <= 1800 ? data : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  private summary(id: number, brief: boolean) {
     const samples = this.samples.get(id);
     const observedAt: Record<string, number> = {};
     const get = (path: string) => {
       const sample = samples?.get(path);
-      if (!sample || Date.now() - sample.at >= 300000) return undefined;
+      if (!sample || sample.at > Date.now() || Date.now() - sample.at >= (brief ? 30000 : 300000)) return undefined;
       observedAt[path] = sample.at;
       return sample.value;
     };
     const settings = this.config.get('userSettings');
-    const apps = get('/apps/installed') as InstalledApp[] | undefined;
+    const inventory = get('/apps/installed') as { items: InstalledApp[]; omitted: boolean } | undefined;
+    const apps = inventory?.items;
+    const limit = brief ? 12 : 30;
     const routes = get('/system/platform-access/apps');
     const seen = get('/tasks/attention');
     const alerts = get('/tasks');
-    const { workspace, ...look } = (get('/desktop-preferences') ?? {}) as Values;
+    const { workspace, ...look } = (brief ? {} : (get('/desktop-preferences') ?? {})) as Values;
+    const access = get('/system/platform-access');
     const summary = {
-      observedAt,
-      server: serverAddresses(settings, get('/system/platform-access')).map((item) => item.url),
+      observedAt: brief ? undefined : observedAt,
+      server: serverAddresses(settings, access).map((item) => item.url),
+      ...(brief && { load: get('/system/load'), tailscale: isRecord(access) ? access.state : undefined }),
       look: Object.keys(look).length ? look : undefined,
       home: isRecord(workspace) ? homeSummary(workspace as Workspace, get('/widgets/places')) : undefined,
-      memoryLane: get('/system-backups/history'),
-      theme: get('/themes/mine'),
+      memoryLane: brief ? undefined : get('/system-backups/history'),
+      theme: brief ? undefined : get('/themes/mine'),
       lastSuccessfulServerBackup: get('/system-backups'),
       updates: {
         installed: process.env.ORBIS_VERSION,
@@ -177,9 +205,17 @@ export class AssistantOverview implements NestInterceptor {
           .map(({ appUrn, action, status }) => [appUrn, action, status]),
       }),
       ...(apps && {
-        apps: apps.slice(0, 30).map((found) => {
+        apps: apps.slice(0, limit).map((found) => {
           const { app, info, metadata } = found;
           const { addresses } = appStatus(found, { settings, routes: isRecord(routes) ? routes : {}, tasks: new Map() });
+          if (brief)
+            return {
+              app: info.urn,
+              status: app?.status,
+              version: info.version,
+              urls: addresses.filter((item) => item.reachable !== false).map((item) => item.url),
+              ...(app?.pendingRestart && { restartPending: true }),
+            };
           return [
             info.urn,
             app?.status,
@@ -188,10 +224,10 @@ export class AssistantOverview implements NestInterceptor {
             ...(Number(app?.version) < Number(metadata.latestVersion) && app?.ignoredVersion !== metadata.latestVersion ? ['update'] : []),
           ];
         }),
-        moreApps: apps.length > 30,
+        moreApps: apps.length > limit || !!inventory?.omitted,
       }),
     };
-    while (summary.apps?.length && Buffer.byteLength(JSON.stringify(summary)) > 4400) {
+    while (summary.apps?.length && Buffer.byteLength(JSON.stringify(summary)) > (brief ? 1700 : 4400)) {
       summary.apps.pop();
       summary.moreApps = true;
     }

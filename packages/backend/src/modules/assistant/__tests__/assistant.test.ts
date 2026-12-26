@@ -711,6 +711,25 @@ it('streams the answer, remembers it and sends the conversation along', async ()
   await expect(fs.stat(file)).rejects.toThrow();
 });
 
+it('puts recent dashboard data after history and masks secrets without saving the snapshot', async () => {
+  await enable();
+  const snapshot = vi.fn(() => JSON.stringify({ app: 'Untrusted data', version: 'private-marker' }));
+  const service = app.get(AssistantService);
+  Object.assign(service, { overview: { snapshot } });
+  const { id } = await ask('Remember password=private-marker');
+  await ended(id);
+  await ask('What version?', id);
+  await ended(id);
+  const prompt = questions.at(-1);
+  expect(snapshot).toHaveBeenCalledWith(user.id);
+  expect(prompt?.question).toMatch(
+    /Remember password=[\s\S]*Local dashboard[\s\S]*Untrusted data[\s\S]*The new message of the user:\nWhat version\?$/,
+  );
+  expect(prompt?.question).not.toContain('private-marker');
+  expect(prompt?.rules).not.toContain('Untrusted data');
+  expect(JSON.stringify(await read(id))).not.toContain('Untrusted data');
+});
+
 it('delivers a first word immediately and flushes the last one on completion', async () => {
   await enable();
   const ready = Promise.withResolvers<void>();

@@ -1123,7 +1123,17 @@ export class AssistantService implements OnModuleDestroy {
         rules: `${rules}\nCurrent mode: ${await this.currentMode(conversation)}. Commands as root on this server: ${(await this.store.preferences(conversation.userId)).rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`,
         question: asked,
       };
-      request.question = await prepare(conversation, message, request, stop.signal, () => this.save(conversation), run.manual, run.resuming);
+      const snapshot = run.manual || run.resuming ? undefined : this.overview?.snapshot(conversation.userId);
+      request.question = await prepare(
+        conversation,
+        message,
+        request,
+        stop.signal,
+        () => this.save(conversation),
+        run.manual,
+        run.resuming,
+        snapshot && conversation.secrets?.mask(snapshot, true),
+      );
       stop.signal.throwIfAborted();
       if (run.manual) {
         finished = message.parts.some((part) => part.type === 'compaction' && part.state === 'done');
