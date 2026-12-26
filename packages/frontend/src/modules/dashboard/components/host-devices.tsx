@@ -1,15 +1,11 @@
 import { useReadingRetry } from './use-reading-retry';
-import { readJson } from '@/lib/dashboard-json';
-import { pairedHomeSchedule, readingSchedule } from '@/desktop/telemetry';
 import { createSearchMatcher } from '@runtipi/common/search';
-import { useServerPath } from '@/desktop/cluster-data';
-import { useQuery } from '@tanstack/react-query';
 import { Fragment, memo, useRef, useState } from 'react';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { useConnectionStore } from '@/stores/connection-store';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import type { OpenDeviceHistory } from './host-device-history';
+import { useHostReadings } from './host-readings';
 import { useNetworkWarmup } from './network-rate-warmup';
 import './host-devices.css';
 
@@ -100,20 +96,6 @@ function MountPath({ mount }: { mount: string }) {
       })}
     </h4>
   );
-}
-
-export function useHostReadings(active = true, home = false) {
-  const visible = useWindowVisible();
-  const streamFresh = useConnectionStore((state) => state.hostTelemetryFresh);
-  const path = useServerPath()('/api/system/host-telemetry');
-  const isLocal = path === '/api/system/host-telemetry';
-  return useQuery<HostTelemetry>({
-    queryKey: ['host-telemetry', path],
-    queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host devices'),
-    enabled: visible && active,
-    ...readingSchedule(isLocal && streamFresh),
-    ...(home && !isLocal ? pairedHomeSchedule : {}),
-  });
 }
 
 export const HostDevices = memo(function HostDevices({ onHistory }: { onHistory: OpenDeviceHistory }) {

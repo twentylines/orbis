@@ -7,7 +7,8 @@ import { Controller, useForm, type RegisterOptions } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Link } from 'react-router';
 import { Tooltip } from 'react-tooltip';
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN';
+import isURL from 'validator/lib/isURL';
 import { type } from 'arktype';
 import './user-settings-form.css';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
@@ -85,11 +86,11 @@ export const UserSettingsForm = (props: IProps) => {
   const validateFields = (values: SettingsFormValues) => {
     const errors: { [K in keyof SettingsFormValues]?: string } = {};
 
-    if (values.localDomain && !validator.isFQDN(values.localDomain)) {
+    if (values.localDomain && !isFQDN(values.localDomain)) {
       errors.localDomain = t('SETTINGS_GENERAL_INVALID_DOMAIN');
     }
 
-    if (values.appsRepoUrl && !validator.isURL(values.appsRepoUrl)) {
+    if (values.appsRepoUrl && !isURL(values.appsRepoUrl)) {
       errors.appsRepoUrl = t('SETTINGS_GENERAL_INVALID_URL');
     }
 

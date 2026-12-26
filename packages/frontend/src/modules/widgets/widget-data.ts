@@ -1,7 +1,7 @@
 import { type Attention, attentionOf, createFormat, pickedValues, type TemplateScope } from '@runtipi/common/schemas/template-view';
 import type { WidgetManifest } from '@runtipi/common/schemas/theme/manifest';
-import { type WidgetSize, widgetSizes } from '@runtipi/common/schemas/theme/registry';
-import { ownPrefix } from '@runtipi/common/schemas/theme/widget-source';
+import { type WidgetSize, widgetSizes } from '@runtipi/common/schemas/theme/basics';
+import { ownPrefix } from '@runtipi/common/schemas/theme/basics';
 import {
   type ApprovedWidget,
   sourceInfo,

@@ -1,5 +1,5 @@
 import { createFormat, resolveTemplate, type ViewNode } from '@runtipi/common/schemas/template-view';
-import { limits } from '@runtipi/common/schemas/theme/registry';
+import { limits } from '@runtipi/common/schemas/theme/basics';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
 import { WakeButton } from '@/components/recovery-progress/wake-button';

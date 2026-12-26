@@ -1,0 +1,15 @@
+/* Shared parts whose rules win over those of a page with the same weight. root.tsx links this file after those of the page. See core.css. */
+@import "../components/ui/Button/Button.css";
+@import "../components/wrap-words/wrap-words.css";
+@import "../desktop/wallpaper.css";
+@import "../components/orbis-logo/orbis-logo.css";
+@import "../components/startup/startup-mark.css";
+@import "../components/recovery-progress/recovery-progress.css";
+@import "../components/startup/orbit-sky.css";
+@import "../components/startup/interstellar-backdrop.css";
+@import "../components/startup/startup-space.css";
+@import "../components/startup/session-morph.css";
+@import "../components/ui/Dialog/Dialog.css";
+@import "../desktop/cluster.css";
+@import "../components/ui/Input/input.css";
+@import "../desktop/dock.css";

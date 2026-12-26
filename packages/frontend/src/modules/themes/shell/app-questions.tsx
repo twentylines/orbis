@@ -6,7 +6,7 @@ import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import SearchAppActionDialog from '@/desktop/command-search-app-action';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
 import { AddLinkDialog } from '@/modules/app/components/dialogs/add-link/add-link-dialog';
-import { InstallDialog } from '@/modules/app/components/dialogs/install-dialog/install-dialog';
+import { LateInstallDialog } from '@/modules/app/components/dialogs/install-dialog/late-install-dialog';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import { UpdateSettingsDialog } from '@/modules/app/components/dialogs/update-settings-dialog/update-settings-dialog';
 import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
@@ -69,5 +69,5 @@ function InstallQuestion({ urn, close }: { urn: string; close: () => void }) {
     leave.current();
   }, [problem]);
   if (!app || problem) return null;
-  return <InstallDialog info={app.info} isOpen onClose={close} requireNew={app.app?.status !== 'missing'} repository={app.metadata.repository} />;
+  return <LateInstallDialog info={app.info} isOpen onClose={close} requireNew={app.app?.status !== 'missing'} repository={app.metadata.repository} />;
 }

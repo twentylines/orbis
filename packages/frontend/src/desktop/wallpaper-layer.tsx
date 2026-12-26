@@ -22,6 +22,9 @@ function presetPreview(source: string) {
   return preset ? presetWallpaperPreviews[preset] : undefined;
 }
 
+const presets = new Set<string>(Object.values(presetWallpaperSources));
+const smaller = (source: string) => (import.meta.env.PROD && presets.has(source) ? source.replace('.webp', '-1920.webp') : source);
+
 function imagePixels(image: HTMLImageElement) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 96;
@@ -101,15 +104,12 @@ function WallpaperImages({
         model.attach(frame.id, image);
         if (image?.complete && image.naturalWidth > 0) queueMicrotask(() => loaded(frame.id, image));
       }}
-      srcSet={
-        import.meta.env.PROD && Object.values(presetWallpaperSources).includes(frame.source)
-          ? `${frame.source.replace('.webp', '-1920.webp')} 1920w, ${frame.source} ${presetWidth(frame.source)}w`
-          : undefined
-      }
+      srcSet={smaller(frame.source) === frame.source ? undefined : `${smaller(frame.source)} 1920w, ${frame.source} ${presetWidth(frame.source)}w`}
       sizes="max(100vw, calc(1600vh / 9))"
       src={frame.source}
       alt=""
       decoding="async"
+      fetchPriority="high"
       data-wallpaper-displayed={frame.displayed || undefined}
       style={{ ...frame.style, opacity: frame.opacity }}
       onLoad={(event) => loaded(frame.id, event.currentTarget)}
@@ -202,7 +202,8 @@ export function WallpaperLayer({
   );
   const fallback = wallpaperSources[resolveWallpaperKey(choice)];
   const source = hash ? (custom.source ?? revealed?.image ?? null) : fallback;
-  const surfaceSource = revealed?.glass ?? fallback;
+  const waiting = custom.failed ? fallback : smaller(fallback);
+  const surfaceSource = revealed?.glass ?? null;
   const wallpaperFilter = value.lowEffects || !value.wallpaperBlur ? '' : `blur(${value.wallpaperBlur}px)`;
   const wallpaperScale = wallpaperFilter ? 'scale(1.08)' : '';
   const prepare = useCallback(
@@ -245,6 +246,13 @@ export function WallpaperLayer({
     const surface = layer.current?.parentElement;
     if (!surface) return;
     // Safari’s toolbar extension follows the unfiltered, full-resolution wallpaper.
+    let current = true;
+    // The browser chooses the size of the picture right after this. Glass that waits for it must not fetch another size.
+    if (!surfaceSource)
+      queueMicrotask(() => {
+        const chosen = layer.current?.querySelector('img')?.currentSrc || waiting;
+        if (current) surface.style.setProperty('--orbis-wallpaper-image', `url(${JSON.stringify(chosen)})`);
+      });
     const properties = {
       '--orbis-wallpaper-image': surfaceSource ? `url(${JSON.stringify(surfaceSource)})` : 'none',
       '--orbis-wallpaper-full': revealed?.image ? `url(${JSON.stringify(revealed.image)})` : 'var(--orbis-wallpaper-image)',
@@ -257,12 +265,23 @@ export function WallpaperLayer({
     const previous = Object.keys(properties).map((property) => [property, surface.style.getPropertyValue(property)] as const);
     for (const [property, next] of Object.entries(properties)) surface.style.setProperty(property, next);
     return () => {
+      current = false;
       for (const [property, before] of previous) {
         if (before) surface.style.setProperty(property, before);
         else surface.style.removeProperty(property);
       }
     };
-  }, [surfaceSource, revealed?.image, value.wallpaperFit, value.wallpaperX, value.wallpaperY, value.wallpaperDim, wallpaperFilter, wallpaperScale]);
+  }, [
+    surfaceSource,
+    waiting,
+    revealed?.image,
+    value.wallpaperFit,
+    value.wallpaperX,
+    value.wallpaperY,
+    value.wallpaperDim,
+    wallpaperFilter,
+    wallpaperScale,
+  ]);
   return (
     <div
       ref={layer}

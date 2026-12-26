@@ -3,9 +3,8 @@ import { Alert, AlertDescription } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useTasks, taskLabels, taskStates } from '@/desktop/tasks';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { installRecoveryReviewSchema, type InstallRecoveryReview } from '@runtipi/common/schemas/install-recovery-review';
+import type { InstallRecoveryReview } from '@runtipi/common/schemas/install-recovery-review';
 import { useQuery } from '@tanstack/react-query';
-import { type } from 'arktype';
 import { Link } from 'react-router';
 import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 
@@ -55,10 +54,11 @@ export function AppOperations({ appUrn }: { appUrn: string }) {
     enabled: visible && user.operator,
     queryKey: ['app-install-recovery-review', user.id, appUrn],
     queryFn: async ({ signal }) => {
-      const parsed = installRecoveryReviewSchema(
-        await readJson(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, signal, 'Install review is unavailable', 'no-store'),
-      );
-      if (parsed instanceof type.errors || parsed.appUrn !== appUrn) throw new Error('Install review returned an invalid response');
+      const [{ installRecoveryReviewSchema }, parsed] = await Promise.all([
+        import('@runtipi/common/schemas/install-recovery-review'),
+        readJson(`/api/app-lifecycle/${encodeURIComponent(appUrn)}/install-recovery`, signal, 'Install review is unavailable', 'no-store'),
+      ]);
+      if (!installRecoveryReviewSchema.allows(parsed) || parsed.appUrn !== appUrn) throw new Error('Install review returned an invalid response');
       return parsed;
     },
     refetchInterval: 5000,

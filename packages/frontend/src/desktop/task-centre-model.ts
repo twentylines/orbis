@@ -1,6 +1,6 @@
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } from '@/modules/host-transfer/receiver-request-api';
-import { restoreExportStage } from '@/modules/host-transfer/receiver-request-api';
+import { restoreExportStage } from '@/modules/host-transfer/restore-export-stage';
 import { taskLabels, taskStates, taskIsActive } from './tasks';
 import type { SystemActivityRecord } from './system-task-activity';
 import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';

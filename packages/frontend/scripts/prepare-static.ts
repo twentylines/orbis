@@ -13,14 +13,14 @@ const manifests = (await Promise.all(named.map((name) => Bun.file(`${root}/${nam
 if (manifests.length !== 1 || !manifests[0]) throw new Error('Expected one route manifest.');
 const manifest = parseRouteManifest(manifests[0]);
 const page = await Bun.file(`${root}/index.html`).text();
-const { shell, apps } = collectPreloadAssets(manifest, page);
-await Bun.write(`${root}/index.html`, injectPreloadHead(page, buildPreloadScript(shell, apps)));
 
 const styles = [...new Bun.Glob('*.css').scanSync(`${root}/assets`)].filter((name) => !name.startsWith('limits.'));
 const texts = await Promise.all(styles.map((name) => Bun.file(`${root}/assets/${name}`).text()));
 // The sheet of phones only wins over the one of pages while both are in one file, in this order.
-if (texts.filter((text) => text.includes('--desktop-route-header-gap:')).length !== 1)
-  throw new Error('The styles of pages were split into several files.');
+const [ofPages, ...more] = styles.filter((_, at) => texts[at]?.includes('--desktop-route-header-gap:'));
+if (!ofPages || more.length) throw new Error('The styles of pages were split into several files.');
+const { shell, apps } = collectPreloadAssets(manifest, page);
+await Bun.write(`${root}/index.html`, injectPreloadHead(page, buildPreloadScript([`/assets/${ofPages}`, ...shell], apps)));
 await Promise.all(styles.map((name, at) => Bun.write(`${root}/assets/limits.${name}`, limitSheet(texts[at] ?? ''))));
 
 const paths = ['index.html', ...new Bun.Glob('{assets,recovery}/*.{js,css}').scanSync(root)];

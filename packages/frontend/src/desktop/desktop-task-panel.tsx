@@ -7,7 +7,7 @@ import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, 
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
-import { formatBackupBytes } from '@/modules/system-backups/contracts';
+import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { SourceRestoreRequests } from '@/modules/host-transfer/source-restore-requests';
 import type { useRestoreRequests } from '@/modules/host-transfer/receiver-request-context';
 import type { ActivitySourceIssue, SystemActivitySnapshot } from './system-task-activity';
