@@ -1,6 +1,6 @@
 import type { AssistantConversation, AssistantLive, AssistantMessage } from '@runtipi/common/schemas/assistant';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useState } from 'react';
+import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect } from 'react';
 import { openDashboardEventStream } from '@/lib/dashboard-event-stream';
 import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
@@ -53,11 +53,88 @@ const goesOn = (conversation: AssistantConversation) => {
   );
 };
 
+const followed = new WeakMap<QueryClient, Map<string, { count: number; stop: () => void }>>();
+
+/** One line per conversation in a tab, however many places show it: each delta continues the one cache, so a second reader would see it twice. */
+export function followLive(client: QueryClient, id: string) {
+  const lines = followed.get(client) ?? new Map<string, { count: number; stop: () => void }>();
+  followed.set(client, lines);
+  const held = lines.get(id) ?? { count: 0, stop: openLive(client, id) };
+  lines.set(id, held);
+  held.count++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--held.count) return;
+    held.stop();
+    if (lines.get(id) === held) lines.delete(id);
+  };
+}
+
+function openLive(client: QueryClient, id: string) {
+  const queryKey = conversationKey(id);
+  let close: () => void = () => undefined;
+  let timer: number | undefined;
+  let quiet: number | undefined;
+  let stopped = false;
+  const refresh = (wait: number) => {
+    close();
+    close = () => undefined;
+    window.clearTimeout(quiet);
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      void client.invalidateQueries({ queryKey }).finally(() => {
+        if (!stopped && client.getQueryData<AssistantConversation>(queryKey)?.messages.at(-1)?.state === 'running') connect();
+      });
+    }, wait);
+  };
+  const listen = () => {
+    window.clearTimeout(quiet);
+    quiet = window.setTimeout(() => refresh(0), quietAfter);
+  };
+  const connect = () => {
+    close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live?delta=1`, window.location.origin), {
+      open: () => undefined,
+      event: (event) => {
+        listen();
+        const live = JSON.parse(event.data) as Live;
+        const { running: goes, message, messages, context, queued, steerable, delta } = live;
+        if (goes && !delta && !message && !messages && !context && !queued && steerable === undefined) return;
+        if (delta) {
+          const old = client.getQueryData<AssistantConversation>(queryKey);
+          const next = old && withDelta(old, delta);
+          if (!next) return refresh(0);
+          client.setQueryData<AssistantConversation>(queryKey, withLive(next, { ...live, message: null }));
+          return;
+        }
+        client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
+        if (live.running) return;
+        window.setTimeout(() => void client.invalidateQueries({ queryKey }), 250);
+        choiceMayDiffer();
+      },
+      error: () => refresh(2000),
+    });
+    listen();
+  };
+  const back = () => document.visibilityState === 'visible' && refresh(0);
+  connect();
+  document.addEventListener('visibilitychange', back);
+  window.addEventListener('online', back);
+  return () => {
+    stopped = true;
+    document.removeEventListener('visibilitychange', back);
+    window.removeEventListener('online', back);
+    window.clearTimeout(quiet);
+    window.clearTimeout(timer);
+    close();
+  };
+}
+
 /** Follows one conversation while the panel is open. The answer itself is written on the server either way. */
 export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
   const refused = useRefusal();
-  const [attempt, setAttempt] = useState(0);
   // An answer that is still being written or waits for the person is followed even while nobody looks, and read once to know whether it is.
   const known = client.getQueryData<AssistantConversation>(conversationKey(id));
   const active = open || !known || goesOn(known);
@@ -79,59 +156,9 @@ export function useConversation(id: string | null, open: boolean) {
   const running = query.data?.messages.at(-1)?.state === 'running';
   const show = useCallback((next: AssistantConversation) => client.setQueryData(conversationKey(next.id), next), [client]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: A new attempt opens the stream again after it broke.
   useEffect(() => {
-    if (!active || !running || !id) return;
-    const queryKey = conversationKey(id);
-    let timer: number | undefined;
-    let quiet: number | undefined;
-    const refresh = (wait: number) => {
-      close();
-      window.clearTimeout(quiet);
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => {
-        void client.invalidateQueries({ queryKey }).finally(() => setAttempt((count) => count + 1));
-      }, wait);
-    };
-    const listen = () => {
-      window.clearTimeout(quiet);
-      quiet = window.setTimeout(() => refresh(0), quietAfter);
-    };
-    const back = () => document.visibilityState === 'visible' && refresh(0);
-    const close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live?delta=1`, window.location.origin), {
-      open: () => undefined,
-      event: (event) => {
-        listen();
-        const live = JSON.parse(event.data) as Live;
-        const { running: goes, message, messages, context, queued, steerable } = live;
-        if (goes && !message && !messages && !context && !queued && steerable === undefined) return;
-        if (live.delta) {
-          const { delta } = live;
-          const old = client.getQueryData<AssistantConversation>(queryKey);
-          const next = old && withDelta(old, delta);
-          if (!next) return refresh(0);
-          client.setQueryData<AssistantConversation>(queryKey, withLive(next, { ...live, message: null }));
-          return;
-        }
-        client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
-        // The end of the answer ends this effect, so what follows it is read without its timer.
-        if (live.running) return;
-        window.setTimeout(() => void client.invalidateQueries({ queryKey }), 250);
-        choiceMayDiffer();
-      },
-      error: () => refresh(2000),
-    });
-    listen();
-    document.addEventListener('visibilitychange', back);
-    window.addEventListener('online', back);
-    return () => {
-      document.removeEventListener('visibilitychange', back);
-      window.removeEventListener('online', back);
-      window.clearTimeout(quiet);
-      window.clearTimeout(timer);
-      close();
-    };
-  }, [active, running, id, client, attempt]);
+    if (active && running && id) return followLive(client, id);
+  }, [active, running, id, client]);
 
   return { ...query, running: running || isTracking(query.data), show };
 }
