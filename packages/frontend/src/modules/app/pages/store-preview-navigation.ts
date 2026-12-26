@@ -11,7 +11,8 @@ export function storeReturnPath(state: StorePreviewHistory | null, search: strin
   const filters = new URLSearchParams();
   const store = params.get('store');
   if (store) filters.set('store', store);
-  if (params.get('view') === 'apps') filters.set('view', 'apps');
+  const view = params.get('view');
+  if (view === 'apps' || view === 'themes') filters.set('view', view);
   const category = params.get('category');
   if (category) filters.set('category', category);
   return `/app-store${filters.size ? `?${filters}` : ''}`;
@@ -82,4 +83,21 @@ export function appsPreviewDepth(state: AppPreviewHistory | null) {
 export function nextAppsPreviewHistory(state: AppPreviewHistory | null, search: string, insidePreview = false): AppPreviewHistory {
   const depth = appsPreviewDepth(state);
   return { appsReturnPath: appsReturnPath(state, search), appsPreviewDepth: depth ? (depth < 50 ? depth + 1 : 0) : insidePreview ? 0 : 1 };
+}
+
+export const themeUrn = (id: string) => `theme:${id}`;
+/** A theme opens beside the list like an app. Its address stays the one of the list, so no name of an app store can stand in its way. */
+export const previewedTheme = (search: string) => {
+  const params = new URLSearchParams(search);
+  return params.get('view') === 'themes' ? params.get('theme') : null;
+};
+export function themePreviewLinkProps(location: Location, id: string) {
+  const state = location.state as StorePreviewHistory | null;
+  const open = previewedTheme(location.search);
+  const inside = open !== null || location.pathname.startsWith('/app-store/');
+  return {
+    to: `/app-store?${new URLSearchParams({ view: 'themes', theme: id })}`,
+    state: open === id ? state : nextStorePreviewHistory(open === null ? null : state, '?view=themes', inside),
+    replace: open === id,
+  };
 }

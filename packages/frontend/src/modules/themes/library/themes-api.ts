@@ -158,8 +158,15 @@ export function useShownTheme() {
   return look?.theme ? { id: look.id, name: look.theme.name, scheme: look.theme.scheme } : null;
 }
 
+async function wear(theme: InstalledTheme, scheme: string | null = null) {
+  if (!theme.look || theme.withdrawn) throw new Error(theme.withdrawn ?? theme.problem ?? 'This theme cannot be used.');
+  const { tryLook } = await import('../loader/theme-loader');
+  return tryLook({ theme: theme.id, mode: null, scheme, look: theme.look });
+}
+
 /** One change after the other. Whatever fails, nothing changed and `problem` says why. */
 export function useThemeChanges() {
+  const { user } = useAppContext();
   const client = useQueryClient();
   const running = useRef(false);
   const [busy, setBusy] = useState<string | null>(null);
@@ -192,14 +199,25 @@ export function useThemeChanges() {
   const use = useCallback(
     (theme: InstalledTheme | null, scheme: string | null = null) =>
       run(theme?.id ?? 'orbis', async () => {
-        const loader = await import('../loader/theme-loader');
-        if (!theme) return loader.tryLook({ ...orbisLook, look: null });
-        if (!theme.look) throw new Error(theme.problem ?? 'This theme cannot be used.');
-        return loader.tryLook({ theme: theme.id, mode: null, scheme, look: theme.look });
+        if (theme) return wear(theme, scheme);
+        const { tryLook } = await import('../loader/theme-loader');
+        return tryLook({ ...orbisLook, look: null });
       }),
     [run],
   );
-  return { busy, problem, run, use, clear: () => setProblem(null) };
+  /** Gets the newest version when there is one to get, then shows the theme and asks whether to keep it. */
+  const install = useCallback(
+    (theme: InstalledTheme | StoreTheme, offer: Offer | null) =>
+      run(`install ${theme.id}`, async () => {
+        if (offer) await themeRequests.install(theme.id, offer);
+        const known = await client.fetchQuery({ queryKey: [...all, 'installed', user.id], queryFn: () => ask<Installed>(''), staleTime: 0 });
+        const here = known.themes.find(({ id }) => id === theme.id);
+        if (!here) throw new Error(known.problem ?? 'The theme was not installed. Try again.');
+        return wear(here);
+      }),
+    [client, run, user.id],
+  );
+  return { busy, problem, run, use, install };
 }
 
 /** A change on the server that concerns the theme on the screen shows at once, not at the next visit. */

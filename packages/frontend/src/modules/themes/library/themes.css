@@ -31,17 +31,8 @@
   gap: 10px;
 }
 .theme-pack-actions {
-  position: relative;
-  z-index: 1;
-  align-self: end;
   justify-content: flex-end;
-}
-.theme-pack-actions .btn {
-  min-width: 5.5rem;
-  min-height: 2.75rem;
-}
-.theme-packs-store .theme-pack-actions .btn.more-button {
-  min-width: 0;
+  padding: 0 20px 20px;
 }
 .theme-packs-toolbar > span {
   flex: 1 1 12rem;
@@ -93,17 +84,16 @@
   font-size: 1.2rem;
 }
 .theme-pack-open {
-  padding: 0;
-  border: 0;
-  background: none;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  border-radius: inherit;
   color: inherit;
-  font: inherit;
-  text-align: start;
+  text-decoration: none;
 }
-.theme-pack-open::after {
-  position: absolute;
-  inset: 0;
-  content: "";
+.theme-pack-open:hover {
+  color: inherit;
+  text-decoration: none;
 }
 .theme-pack-open:focus-visible {
   outline: none;
@@ -111,6 +101,10 @@
 .theme-pack-card:has(.theme-pack-open:focus-visible) {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
+}
+.theme-pack-card:has(.theme-pack-open[aria-expanded="true"]) {
+  border-color: color-mix(in srgb, var(--desktop-accent) 30%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface));
 }
 .theme-pack-heading > span {
   color: var(--desktop-muted);
@@ -131,7 +125,7 @@
   white-space: normal;
   cursor: pointer;
 }
-.theme-packs-store .theme-packs-content .btn.more-button {
+.btn.more-button.more-button {
   display: inline-grid;
   place-items: center;
   width: 2.75rem;
@@ -155,25 +149,36 @@
   object-fit: cover;
   object-position: top;
 }
-.modal-content.orbis-dialog-content.theme-preview {
-  --orbis-dialog-gutter: 18px;
-  max-width: clamp(30rem, (100dvh - 26rem) * 1.6, 720px);
+.theme-details > * {
+  margin-block: 0 20px;
 }
-.orbis-dialog-content.theme-preview .modal-footer {
-  padding: 0 18px 18px;
+.theme-details > .theme-pack-actions {
+  flex-wrap: nowrap;
+  padding: 0;
 }
-.theme-preview-body {
-  gap: 20px;
+.theme-details > .theme-pack-actions > .btn:not(.more-button) {
+  flex: 1;
 }
-.theme-preview-body > * {
-  min-width: 0;
+.theme-details > .theme-packs-message:empty {
+  display: none;
+}
+.theme-details-text :is(h3, p),
+p.theme-details-text {
+  font-size: 0.875rem;
+  line-height: 1.6;
+}
+.theme-details-text h3 {
+  margin: 0 0 6px;
+  font-weight: 650;
+}
+.theme-details-text p {
   margin: 0;
 }
-.theme-preview-pictures {
+.theme-gallery {
   display: grid;
   gap: 12px;
 }
-.theme-preview-strip {
+.theme-gallery-strip {
   display: flex;
   overflow-x: auto;
   scroll-snap-type: x mandatory;
@@ -183,19 +188,19 @@
   border: 1px solid var(--desktop-line);
   border-radius: 14px;
 }
-.theme-preview-strip > .theme-picture {
+.theme-gallery-strip > .theme-picture {
   flex: 0 0 100%;
   scroll-snap-align: start;
   scroll-snap-stop: always;
 }
-.theme-preview-strip img {
+.theme-gallery-strip img {
   object-fit: contain;
 }
-.theme-preview-choices {
+.theme-gallery-choices {
   display: flex;
   gap: 12px;
 }
-.theme-preview-choices > button {
+.theme-gallery-choices > button {
   flex: 0 1 7.5rem;
   min-width: 0;
   padding: 0;
@@ -204,33 +209,15 @@
   border-radius: 10px;
   background: none;
 }
-.theme-preview-choices > button[aria-pressed="true"] {
+.theme-gallery-choices > button[aria-pressed="true"] {
   border-color: var(--desktop-accent);
   box-shadow: 0 0 0 1px var(--desktop-accent);
 }
-.theme-preview-choices > button:focus-visible {
+.theme-gallery-choices > button:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 2px;
 }
-.theme-preview-facts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px 28px;
-}
-.theme-preview-facts :is(dt, dd),
-.theme-preview-news :is(h3, p) {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.5;
-}
-.theme-preview-facts dt {
-  color: var(--desktop-muted);
-  font-weight: 400;
-}
-.theme-preview-news h3 {
-  font-weight: 600;
-}
-:root[data-orbis-motion="reduced"] .theme-preview-strip {
+:root[data-orbis-motion="reduced"] .theme-gallery-strip {
   scroll-behavior: auto;
 }
 .theme-problems pre {
@@ -242,6 +229,13 @@
 .appearance .theme-packs-settings > .theme-setting-line {
   flex: 1 0 100%;
   max-width: none;
+}
+:root:not([data-orbis-theme]) .orbis-store .theme-pack-actions .btn,
+:root:not([data-orbis-theme]) .theme-details .theme-pack-actions .btn {
+  min-height: 2.75rem;
+}
+:root:not([data-orbis-theme]) .orbis-store .theme-pack-actions .btn:not(.more-button) {
+  min-width: 5.5rem;
 }
 @container (max-width: 28em) {
   .theme-packs-toolbar > span {

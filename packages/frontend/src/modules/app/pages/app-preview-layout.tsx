@@ -34,7 +34,12 @@ function alignCatalogueCard(catalogue: HTMLElement, card: HTMLElement, previousT
   catalogue.scrollTop += top - wanted;
 }
 
-type LayoutProps = { source: 'store' | 'installed'; selected: string | null; children: ReactNode };
+type LayoutProps = {
+  source: 'store' | 'installed';
+  selected: string | null;
+  children: ReactNode /** Shown instead of the page of the route. */;
+  detail?: ReactNode;
+};
 
 /** A page that a theme draws has its window for itself, so the list and the app do not stand beside each other. */
 export function AppPreviewLayout(props: LayoutProps) {
@@ -43,12 +48,13 @@ export function AppPreviewLayout(props: LayoutProps) {
   return app || list ? <OnePage {...props} /> : <SplitLayout {...props} />;
 }
 
-function OnePage({ selected, children }: LayoutProps) {
-  const outlet = useOutlet();
+function OnePage({ selected, children, detail }: LayoutProps) {
+  const page = useOutlet();
+  const outlet = detail ?? page;
   return selected ? <Suspense fallback={<DelayedRouteLoading label="Loading app…" />}>{outlet}</Suspense> : children;
 }
 
-function SplitLayout({ source, selected, children }: LayoutProps) {
+function SplitLayout({ source, selected, children, detail }: LayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
   const split = useDesktopWindows();
@@ -63,7 +69,8 @@ function SplitLayout({ source, selected, children }: LayoutProps) {
   const catalogue = useRef<HTMLDivElement>(null);
   const pane = useRef<HTMLElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const outlet = useOutlet();
+  const page = useOutlet();
+  const outlet = detail ?? page;
   const currentOutlet = useRef(outlet);
   const [retained, setRetained] = useState<ReactNode>(null);
   const [panelView, setPanelView] = useState<{ title: string; content: ReactNode; path: string } | null>(null);

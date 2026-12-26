@@ -28,7 +28,7 @@ import { Navigate, useLocation, useNavigate, useParams, useSearchParams } from '
 import { useStore } from 'zustand';
 import { StoreViewTransition } from '../components/store-discover/store-view-transition';
 import { StoreCatalogue, StoreCatalogueSkeleton } from './store-catalogue';
-import { nextStorePreviewHistory, type StorePreviewHistory } from './store-preview-navigation';
+import { nextStorePreviewHistory, previewedTheme, type StorePreviewHistory } from './store-preview-navigation';
 import { useStorePreview } from './store-preview-context';
 import { useDockSections } from '@/desktop/dock-sections';
 import type { PageModule } from '@/desktop/page-modules';
@@ -203,6 +203,7 @@ function LocalStore({ module }: { module?: StoreSection }) {
   const changeQuery = useCallback(
     (update: (next: URLSearchParams) => void) => {
       const next = new URLSearchParams(searchParams);
+      next.delete('theme');
       update(next);
       setSearchParams(next, {
         preventScrollReset: true,
@@ -220,7 +221,7 @@ function LocalStore({ module }: { module?: StoreSection }) {
     changeQuery((next) => next.set('view', 'apps'));
   };
   useDockSections(
-    params.appId || module
+    params.appId || module || previewedTheme(location.search)
       ? null
       : {
           path: '/app-store',

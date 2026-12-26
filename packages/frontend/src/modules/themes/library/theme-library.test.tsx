@@ -1,10 +1,11 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, type Look } from '../active-look';
 import type { InstalledTheme } from './themes-api';
 import { ThemeSetting } from './theme-setting';
+import { ThemeDetails } from './theme-details';
 import { ThemeStore } from './theme-store';
 
 const { answers, asked, user, update, tryLook, returnToOrbis } = vi.hoisted(() => ({
@@ -91,8 +92,11 @@ test('refresh checks the store again and shows the download requirements', async
   show(<ThemeStore />);
   await screen.findByText('No themes in the store yet.');
   await choose('themes', 'Refresh');
-  fireEvent.click(await screen.findByRole('button', { name: 'Hills' }));
-  expect(await screen.findByText('Orbis 1.0.1, theme engine 1.2')).toBeTruthy();
+  expect((await screen.findByRole('link', { name: 'Hills' })).getAttribute('href')).toBe('/app-store?view=themes&theme=hills');
+  cleanup();
+  answers.set('GET /api/themes/catalogue', answers.get('GET /api/themes/catalogue?refresh=1') as () => Response);
+  show(<ThemeDetails id="hills" />);
+  expect(await screen.findByText('Orbis 1.0.1, Theme engine 1.2')).toBeTruthy();
   expect(screen.getByText('2.0 KB')).toBeTruthy();
 });
 
@@ -112,21 +116,15 @@ test.each(['Install', 'Update'])('%s submits the shown package and refreshes a c
     shown = next;
     return Response.json({ message: 'The offer changed.' }, { status: 409 });
   });
-  show(<ThemeStore />);
-  if (action === 'Install') fireEvent.click(await screen.findByRole('button', { name: action }));
-  else {
-    await screen.findByText('Hills');
-    await choose('Hills', action);
-  }
+  if (action === 'Update') setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null } } as Look);
+  show(<ThemeDetails id="hills" />);
+  fireEvent.click(await screen.findByRole('button', { name: action }));
   expect(await screen.findByText('The offer changed.')).toBeTruthy();
   expect(submitted).toEqual(offer);
-  if (action === 'Install') {
-    fireEvent.click(await screen.findByRole('button', { name: 'Hills' }));
-    expect(await screen.findByText('2.0.0')).toBeTruthy();
-  } else expect(await screen.findByText(/Version 2\.0\.0/)).toBeTruthy();
+  expect((await screen.findAllByText(/2\.0\.0/)).length).toBeGreaterThan(0);
 });
 
-test('an opened theme shows its pictures and goes from Install to Use', async () => {
+test('an opened theme shows its pictures, and Install also puts it on', async () => {
   let there = false;
   const pictures = ['/one', '/two'];
   answers.set('GET /api/themes', () => Response.json({ manage: true, themes: there ? [{ ...hills, screenshots: pictures }] : [] }));
@@ -140,15 +138,17 @@ test('an opened theme shows its pictures and goes from Install to Use', async ()
     there = true;
     return Response.json({});
   });
-  show(<ThemeStore />);
-  fireEvent.click(await screen.findByRole('button', { name: 'Hills' }));
-  const dialog = within(await screen.findByRole('dialog', { name: 'Hills' }));
-  fireEvent.click(dialog.getByRole('button', { name: 'Picture 2' }));
-  expect(dialog.getByRole('button', { name: 'Picture 2' }).getAttribute('aria-pressed')).toBe('true');
-  fireEvent.click(dialog.getByRole('button', { name: 'Install' }));
-  fireEvent.click(await dialog.findByRole('button', { name: 'Use' }));
-  await waitFor(() => expect(tryLook).toHaveBeenCalledOnce());
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  show(<ThemeDetails id="hills" />);
+  await screen.findByRole('heading', { name: 'Hills' });
+  press('Picture 2');
+  expect(screen.getByRole('button', { name: 'Picture 2' }).getAttribute('aria-pressed')).toBe('true');
+  press('Install');
+  await waitFor(() => expect(tryLook).toHaveBeenCalledWith(expect.objectContaining({ theme: 'hills', look: hills.look })));
+  await screen.findByText('Not in use');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Install' }).hasAttribute('disabled')).toBe(false));
+  press('Install');
+  await waitFor(() => expect(tryLook).toHaveBeenCalledTimes(2));
+  expect(asked.filter((call) => call.startsWith('POST'))).toHaveLength(1);
 });
 
 test('a theme that cannot be shown leaves everything as it is and says why', async () => {
@@ -156,7 +156,7 @@ test('a theme that cannot be shown leaves everything as it is and says why', asy
   tryLook.mockRejectedValue(new Error('Its files could not be read.'));
   show(<ThemeStore />);
   await screen.findByText('Hills');
-  press('Use');
+  press('Install');
   expect(await screen.findByText('Its files could not be read.')).toBeTruthy();
   expect(screen.getByText('Using Default.')).toBeTruthy();
 });
@@ -168,8 +168,7 @@ test('a member chooses, and changes nothing for others', async () => {
   await screen.findByText('Hills');
   expect(screen.getAllByRole('button').map((button) => button.textContent || button.getAttribute('aria-label'))).toEqual([
     'More for themes',
-    'Hills',
-    'Use',
+    'Install',
   ]);
   expect(await offered('themes')).toEqual(['How themes work']);
   expect(asked).toEqual(['GET /api/themes']);
@@ -180,7 +179,7 @@ test('a theme with a problem gives its reason and cannot be used', async () => {
   show(<ThemeStore />);
   expect(await screen.findByText('Its files are damaged.')).toBeTruthy();
   expect(screen.getByText('Switched off: Too slow.')).toBeTruthy();
-  expect(screen.queryByRole('button', { name: 'Use' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Install' })).toBeNull();
   expect(screen.getAllByRole('button', { name: 'Allow again' })).toHaveLength(1);
 });
 

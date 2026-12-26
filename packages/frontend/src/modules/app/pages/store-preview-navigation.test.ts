@@ -5,10 +5,12 @@ import {
   appsReturnPath,
   nextAppsPreviewHistory,
   nextStorePreviewHistory,
+  previewedTheme,
   storePreviewDepth,
   storePreviewLinkProps,
   storePreviewSuggestion,
   storeReturnPath,
+  themePreviewLinkProps,
   type StoreSuggestion,
 } from './store-preview-navigation';
 
@@ -111,4 +113,31 @@ describe('Installed app preview history', () => {
       expect(appsReturnPath({ appsReturnPath: path }, '?sort=za')).toBe('/apps?sort=za');
     },
   );
+});
+
+describe('A theme beside the list', () => {
+  const at = (pathname: string, search: string, state: unknown = null) => ({ pathname, search, state, hash: '', key: '' });
+  test('opens over the list of themes, and closing leads back to it', () => {
+    const first = themePreviewLinkProps(at('/app-store', '?view=themes'), 'hills');
+    expect(first).toEqual({
+      to: '/app-store?view=themes&theme=hills',
+      state: { storeReturnPath: '/app-store?view=themes', storePreviewDepth: 1 },
+      replace: false,
+    });
+    const second = themePreviewLinkProps(at('/app-store', '?view=themes&theme=hills', first.state), 'lakes');
+    expect(storePreviewDepth(second.state)).toBe(2);
+    expect(storeReturnPath(second.state, '?view=themes&theme=lakes')).toBe('/app-store?view=themes');
+  });
+  test('opened from the page of an app it does not go back into that app', () => {
+    const { state } = themePreviewLinkProps(
+      at('/app-store/main/homer', '?view=themes', { storeReturnPath: '/app-store', storePreviewDepth: 1 }),
+      'hills',
+    );
+    expect(storePreviewDepth(state)).toBe(0);
+    expect(storeReturnPath(state, '')).toBe('/app-store?view=themes');
+  });
+  test('belongs to the view of themes only', () => {
+    expect(previewedTheme('?view=themes&theme=hills')).toBe('hills');
+    expect(previewedTheme('?view=apps&theme=hills')).toBeNull();
+  });
 });
