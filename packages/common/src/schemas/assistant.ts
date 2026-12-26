@@ -60,7 +60,32 @@ export type AssistantSteps = { type: 'steps'; steps: { text: string; state: 'ope
 export type AssistantDraft = { type: 'draft'; kind: 'widget' | 'theme'; id: string; name: string; digest: string; at: number };
 /** Something the assistant looked at. `read` is what it got, shortened. */
 export type AssistantLook = { type: 'tool'; title: string; tool?: string; subject?: { name: string; app?: string }; read?: string };
-export type AssistantPart = { type: 'text'; text: string } | AssistantLook | AssistantAction | AssistantDraft | AssistantRequest | AssistantSteps;
+/** The earlier part of the conversation was replaced by a summary for the AI. The person still sees everything. */
+export type AssistantCompaction = {
+  type: 'compaction';
+  state: 'running' | 'done' | 'failed';
+  /** Orbis or the AI tool did it because the space ran out. Otherwise the person asked for it. */
+  isAutomatic: boolean;
+  /** Tokens in use before and after, where they are known. */
+  before?: number;
+  after?: number;
+  /** What the AI still knows, so that the person can check it. */
+  summary?: string;
+  problem?: string;
+  at: number;
+};
+export type AssistantPart =
+  | { type: 'text'; text: string }
+  | AssistantLook
+  | AssistantAction
+  | AssistantDraft
+  | AssistantRequest
+  | AssistantSteps
+  | AssistantCompaction;
+/** How full the memory of the model is, in tokens. `isEstimate` as long as the AI tool has not said it itself. */
+export type AssistantContext = { used: number; size: number; compactsAt: number; isEstimate?: boolean };
+/** Written while an answer was still running. It is sent by itself when that answer ends. */
+export type AssistantQueued = { id: string; text: string; at: number };
 export type AssistantMessage = {
   id: string;
   role: 'person' | 'assistant';
@@ -77,6 +102,8 @@ export type AssistantConversationSummary = { id: string; title: string; updatedA
 export type AssistantConversation = AssistantConversationSummary & {
   choice?: AssistantChoice;
   mode?: AssistantMode;
+  context?: AssistantContext;
+  queued?: AssistantQueued[];
   createdAt: number;
   messages: AssistantMessage[];
 };
@@ -108,4 +135,4 @@ export type AssistantStatus = {
   allowsFull?: boolean;
   favourites?: AssistantFavourite[];
 };
-export type AssistantLive = { running: boolean; message: AssistantMessage | null };
+export type AssistantLive = { running: boolean; message: AssistantMessage | null; context?: AssistantContext; queued?: AssistantQueued[] };
