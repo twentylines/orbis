@@ -103,6 +103,7 @@ test('an accepted wake that leaves Orbis asleep can be tried again or taken to S
     await act(() => vi.advanceTimersByTimeAsync(21_000));
     expect(view.getByRole('link', { name: 'Open Sentinel' }).getAttribute('href')).toBe('/recovery/');
     expect(view.getByRole('button', { name: 'Wake Orbis' })).toBe(button);
+    expect(view.getByRole('heading', { name: 'Orbis is suspended' })).toBeTruthy();
     act(() => button.click());
     await act(() => vi.advanceTimersByTimeAsync(100));
     expect(wakes()).toHaveLength(2);

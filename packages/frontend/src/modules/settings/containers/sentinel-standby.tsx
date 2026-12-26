@@ -79,7 +79,8 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
   const late = since > 0 && overdue === since;
   const failed = wake.isError && !up;
   const stuck = failed || late;
-  const title = waking ? 'Waking Orbis' : 'Orbis is suspended';
+  const onItsWay = waking && !failed && !(late && !up);
+  const title = onItsWay ? 'Waking Orbis' : 'Orbis is suspended';
   const detail = failed
     ? (sentinelReason(wake.error) ?? 'Orbis could not be reached. Try again.')
     : stuck
@@ -148,12 +149,7 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
         departing={health.data}
         mark={
           <>
-            <WakeButton
-              space
-              state={health.data ? 'ending' : waking && !(failed || (late && !up)) ? 'waking' : 'asleep'}
-              step={up ? 2 : Number(wake.isSuccess)}
-              onWake={press}
-            />
+            <WakeButton space state={health.data ? 'ending' : onItsWay ? 'waking' : 'asleep'} step={up ? 2 : Number(wake.isSuccess)} onWake={press} />
             <output className="visually-hidden">{waking || stuck ? `${title}. ${detail}` : ''}</output>
           </>
         }
