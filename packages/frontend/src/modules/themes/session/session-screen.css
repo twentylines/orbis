@@ -68,24 +68,25 @@
   inset-block-end: max(16px, env(safe-area-inset-bottom));
   display: flex;
   gap: 8px;
+  animation: session-screen-skip 0.3s 1s backwards;
+}
+.session-screen-ways:focus-within {
+  animation: none;
 }
 .session-screen-skip {
   min-block-size: 40px;
   padding: 0 16px;
-  border: 1px solid #5d6f6a;
-  border-radius: 10px;
-  color: #f5f8f2;
-  background: #16211f;
-  font:
-    500 14px / 1.4 system-ui,
-    sans-serif;
+  border: 1px solid var(--desktop-line, #5d6f6a);
+  border-radius: var(--orbis-control-radius, 10px);
+  color: var(--desktop-base-ink, #f5f8f2);
+  background: var(--desktop-base-surface, #16211f);
+  font: inherit;
+  font-weight: 500;
   cursor: pointer;
-  animation: session-screen-skip 0.3s 1s backwards;
 }
 .session-screen-skip:focus-visible {
-  outline: 3px solid #7fd6c2;
+  outline: 3px solid var(--desktop-base-ink, #7fd6c2);
   outline-offset: 2px;
-  animation: none;
 }
 @keyframes session-screen-skip {
   from {

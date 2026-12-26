@@ -188,9 +188,9 @@ export function createSessionScreen(
         ) : null}
         <div className="session-screen-ways">
           {problem && !hasAction(stays, 'open-sentinel') ? (
-            <Button type="button" part="button" onClick={toSentinel}>
+            <button type="button" part="skip" className="session-screen-skip" onClick={toSentinel}>
               Open Sentinel
-            </Button>
+            </button>
           ) : null}
           <button type="button" part="skip" className="session-screen-skip" onClick={skip}>
             {template === 'startup' || reason === 'logout' ? (problem ? 'Show details' : 'Skip') : 'Show details'}
