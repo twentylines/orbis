@@ -82,3 +82,13 @@ test('asks to take changes back in words', () => {
   fireEvent.click(screen.getByRole('button', { name: 'Undo' }));
   expect(onReply).toHaveBeenCalledWith('Take these changes back');
 });
+
+test('leaves none of its empty rows behind, and shows two rows of the same name', () => {
+  const full = part('apps', { running: 0, rows: [{ title: 'Films', icon: 'films:store', level: 'error', state: 'Stopped', action: 'start' }] });
+  const view = show({ ...full, isPending: true, view: { ...full.view, nodes: [], values: {}, lists: {} } });
+  view.rerender(<AnswerCard part={full} onReply={vi.fn()} />);
+  expect(screen.getAllByRole('listitem').map((row) => row.querySelector('b')?.textContent)).toEqual(['FilmsStopped']);
+  const again = { title: 'Port', before: '80', after: '8080' };
+  view.rerender(<AnswerCard part={part('changes', { rows: [again, { ...again, after: '9090' }] })} onReply={vi.fn()} />);
+  expect(screen.getAllByRole('listitem')).toHaveLength(2);
+});

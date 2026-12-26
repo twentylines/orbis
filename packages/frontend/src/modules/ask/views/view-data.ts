@@ -14,6 +14,16 @@ export function dataOf({ values, lists, types }: AnswerView) {
 }
 export type ViewData = ReturnType<typeof dataOf>;
 
+/** A name for React of every row, also when two rows are called the same. */
+export function keysOf(names: readonly string[]) {
+  const seen = new Map<string, number>();
+  return names.map((name) => {
+    const count = (seen.get(name) ?? 0) + 1;
+    seen.set(name, count);
+    return count === 1 ? name : `${name} ${count}`;
+  });
+}
+
 export type Figure = { number: string; unit: string };
 type Write = (value: number) => Figure;
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];

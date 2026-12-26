@@ -18,7 +18,7 @@ import {
 import { type CSSProperties, Fragment, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { WidgetPicture } from '@/modules/widgets/widget-icons';
-import { type Figure, numberOf, textOf } from './view-data';
+import { type Figure, keysOf, numberOf, textOf } from './view-data';
 
 export const vars = (values: Record<`--${string}`, number | string>) => values as CSSProperties;
 
@@ -96,7 +96,6 @@ export function Ring({ share, size, width, label, children }: { share: number; s
 }
 
 export type Bar = {
-  key: string;
   title: string;
   icon: string;
   share: number;
@@ -106,10 +105,11 @@ export type Bar = {
 };
 /** The longest first, on one common scale. */
 export function Bars({ bars }: { bars: readonly Bar[] }) {
+  const keys = keysOf(bars.map(({ title }) => title));
   return (
     <ul className="view-bars">
-      {bars.map(({ key, title, icon, share, figure, inner, isMissing }, index) => (
-        <li key={key} style={vars({ '--at': index })}>
+      {bars.map(({ title, icon, share, figure, inner, isMissing }, index) => (
+        <li key={keys[index]} style={vars({ '--at': index })}>
           <Picture name={icon} title={title} />
           <span className="view-name">
             <b>{title}</b>
@@ -140,7 +140,6 @@ export function Head({ icon, title, detail, children }: { icon?: ReactNode; titl
 }
 
 export const barOf = (row: WidgetRow, figure: (value: number) => Figure): Bar => ({
-  key: textOf(row.title),
   title: textOf(row.title),
   icon: textOf(row.icon) || (textOf(row.title).endsWith(' others') ? 'apps' : ''),
   share: numberOf(row.share) ?? 0,

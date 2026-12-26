@@ -8,7 +8,7 @@ import { copyText } from '@/lib/clipboard';
 import { useMinute, useWidgetFormat } from '@/modules/widgets/widget-data';
 import { WidgetPicture } from '@/modules/widgets/widget-icons';
 import { Amount, barOf, Bars, Head, Picture, Ring, Spec, vars, Written } from './pieces';
-import { daysOf, figuresIn, folderName, fromNow, numberOf, sizesIn, textOf, type ViewData } from './view-data';
+import { daysOf, figuresIn, folderName, fromNow, keysOf, numberOf, sizesIn, textOf, type ViewData } from './view-data';
 
 export type KindProps = {
   title: string;
@@ -37,7 +37,6 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
   const written = (bytes: number) => Object.values(size(bytes)).join(' ');
   const bars = [
     ...top.map((row) => ({
-      key: row.path,
       title: folderName(row.path),
       icon: '',
       share: share(row.used),
@@ -46,10 +45,8 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
         inner: { share: row.used ? (row.insideUsed / row.used) * 100 : 0, words: `${written(row.insideUsed)} in “${row.inside.split('/').at(-1)}”` },
       }),
     })),
-    ...(restUsed ? [{ key: 'rest', title: `${rest.length} others`, icon: '', share: share(restUsed), figure: size(restUsed) }] : []),
-    ...(missing > used / 100
-      ? [{ key: 'missing', title: 'Not accounted for', icon: '', share: share(missing), figure: size(missing), isMissing: true }]
-      : []),
+    ...(restUsed ? [{ title: `${rest.length} others`, icon: '', share: share(restUsed), figure: size(restUsed) }] : []),
+    ...(missing > used / 100 ? [{ title: 'Not accounted for', icon: '', share: share(missing), figure: size(missing), isMissing: true }] : []),
   ];
   const note = sum > used * 1.02 ? 'Some folders share data, so together they show more than the disk uses.' : text('note');
   return (
@@ -119,18 +116,19 @@ export function Apps({ data: { rows, number }, press }: KindProps) {
   const listed = all.length === 1 ? all : all.filter((row) => !needsNothing(row));
   const fine = all.length === 1 ? [] : all.filter(needsNothing);
   const running = number('running') ?? fine.length;
+  const keys = keysOf(listed.map((row) => textOf(row.title)));
   return (
     <div className="view-card">
       {listed.length ? (
         <ul className="view-apps">
-          {listed.map((row) => {
+          {listed.map((row, index) => {
             const [urn, action] = [textOf(row.icon), textOf(row.action) as keyof typeof words | ''];
             const run = action
               ? press({ action: action === 'start' ? 'start-app' : 'app-logs', target: urn })
               : press({ action: 'open-app', target: urn });
             const label = action ? words[action] : 'Open';
             return (
-              <li key={urn}>
+              <li key={keys[index]}>
                 <Picture name={urn} title={textOf(row.title)} />
                 <span className="view-name">
                   <b>
@@ -197,14 +195,15 @@ function Copy({ url, name }: { url: string; name: string }) {
 }
 export function Addresses({ data: { rows, text } }: KindProps) {
   const app = text('app');
+  const keys = keysOf(rows().map((row) => textOf(row.url)));
   return (
     <div className="view-card">
       <Head icon={app ? <Picture name={app} title="" /> : <Mark name="network" />} title={text('name')} />
       <ul className="view-addresses">
-        {rows().map((row) => {
+        {rows().map((row, index) => {
           const [title, url] = [textOf(row.title), textOf(row.url)];
           return (
-            <li key={url}>
+            <li key={keys[index]}>
               <Picture name={textOf(row.icon)} title={title} />
               <span className="view-name">
                 <a className="view-address" href={url} target="_blank" rel="noopener noreferrer">
@@ -276,6 +275,7 @@ export function Backups({ data: { number, text, rows } }: KindProps) {
 
 export function Changes({ title, data: { rows, text }, press, onReply }: KindProps) {
   const reply = text('reply');
+  const keys = keysOf(rows().map((row) => textOf(row.title)));
   const run = text('action') === 'update' ? press({ action: 'update-all-apps' }) : reply ? () => onReply(reply) : undefined;
   return (
     <div className="view-card">
@@ -287,8 +287,8 @@ export function Changes({ title, data: { rows, text }, press, onReply }: KindPro
         ) : null}
       </Head>
       <ul className="view-changes">
-        {rows().map((row) => (
-          <li key={textOf(row.title)}>
+        {rows().map((row, index) => (
+          <li key={keys[index]}>
             {row.icon ? <Picture name={textOf(row.icon)} title="" /> : null}
             <b className="view-name">{textOf(row.title)}</b>
             <span>
@@ -321,30 +321,33 @@ export function Facts({ title, data: { rows } }: KindProps) {
 }
 
 /** Texts and numbers in the size of text. Only one number of a view may be large. */
-const Specs = ({ rows }: { rows: readonly WidgetRow[] }) => (
-  <ul className="view-specs">
-    {rows.map((row) => {
-      const [title, share, unit] = [textOf(row.title), numberOf(row.share), textOf(row.unit)];
-      return (
-        <li key={title} data-long={textOf(row.value).length > 16 || undefined}>
-          {share === undefined ? (
-            <Spec name={textOf(row.icon)} title={title} />
-          ) : (
-            <Ring share={share} size={28} width={4} label={`${Math.round(share)}%`} />
-          )}
-          <span className="view-name">
-            <small>{title}</small>
-            <b>
-              {textOf(row.value)}
-              {unit === '%' ? unit : unit && ` ${unit}`}
-              {row.line ? <small> {textOf(row.line)}</small> : null}
-            </b>
-          </span>
-        </li>
-      );
-    })}
-  </ul>
-);
+const Specs = ({ rows }: { rows: readonly WidgetRow[] }) => {
+  const keys = keysOf(rows.map((row) => textOf(row.title)));
+  return (
+    <ul className="view-specs">
+      {rows.map((row, index) => {
+        const [title, share, unit] = [textOf(row.title), numberOf(row.share), textOf(row.unit)];
+        return (
+          <li key={keys[index]} data-long={textOf(row.value).length > 16 || undefined}>
+            {share === undefined ? (
+              <Spec name={textOf(row.icon)} title={title} />
+            ) : (
+              <Ring share={share} size={28} width={4} label={`${Math.round(share)}%`} />
+            )}
+            <span className="view-name">
+              <small>{title}</small>
+              <b>
+                {textOf(row.value)}
+                {unit === '%' ? unit : unit && ` ${unit}`}
+                {row.line ? <small> {textOf(row.line)}</small> : null}
+              </b>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+};
 
 const uses = { cpu: 'Processor', memory: 'Memory', disk: 'Disk' };
 export function Server({ data: { rows, text, number }, press }: KindProps) {
