@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
-import { isRecord } from '@/common/values';
+import { isRecord, sha256Hex } from '@/common/values';
 import { appContainers } from './app-containers';
 
 type Labels = Record<string, string> | undefined;
@@ -12,10 +12,24 @@ const key = (labels: Labels, service = labels?.['com.docker.compose.service']) =
 export function awaitedHelpers(containers: Labels[]) {
   const awaited = new Set<string>();
   for (const labels of containers) {
-    if (labels?.['io.orbis.umbrel'] !== 'true') continue;
-    for (const entry of (labels?.['com.docker.compose.depends_on'] ?? '').split(',')) {
+    const dependencies = labels?.['com.docker.compose.depends_on'];
+    if (!labels || !dependencies?.includes(COMPLETED)) continue;
+    let prefix = '';
+    if (labels['io.orbis.umbrel'] !== 'true') {
+      const urn = labels['runtipi.appurn'];
+      if (
+        labels['io.orbis.umbrel'] !== undefined ||
+        labels['runtipi.managed'] !== 'true' ||
+        !urn ||
+        labels['com.docker.compose.project'] !== urn.replace(':', '_')
+      )
+        continue;
+      prefix = `umbrel_${sha256Hex(urn).slice(0, 20)}_`;
+      if (!labels['com.docker.compose.service']?.startsWith(prefix)) continue;
+    }
+    for (const entry of dependencies.split(',')) {
       const [service, condition] = entry.split(':');
-      if (condition === COMPLETED) awaited.add(key(labels, service));
+      if (condition === COMPLETED && service?.startsWith(prefix)) awaited.add(key(labels, service));
     }
   }
   return awaited;
