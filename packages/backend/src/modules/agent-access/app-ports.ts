@@ -6,17 +6,16 @@ import type { InstalledApp } from './agent-tools';
 
 export async function installPorts(api: AgentApi, urn: unknown, form: Record<string, unknown>, name: string) {
   const preview = (await api.post?.('/app-lifecycle/:urn/ports', { urn }, form)?.catch(() => undefined)) as
-    | { error?: string; notices?: TaskRecord['portChanges']; field?: string }
+    | { error?: string; notices?: TaskRecord['portChanges']; changes?: Record<string, number> }
     | undefined;
   if (preview?.error) throw new ToolError(preview.error);
-  const settings = { ...form };
+  const settings = { ...form, ...preview?.changes };
   const rows = (preview?.notices ?? []).map((change) => {
     if ('dns' in change)
       return {
         label: 'Port 53',
         value: `Orbis moves this server’s DNS service aside so ${name} can answer on port 53. It restores the service when the last DNS app is removed.`,
       };
-    if (preview?.field) settings[preview.field] = change.to;
     return { label: 'Port change', value: `Port ${change.from} is in use, so ${name} will use ${change.to}.` };
   });
   return { rows, settings };

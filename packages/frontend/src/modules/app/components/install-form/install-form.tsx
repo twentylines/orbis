@@ -86,12 +86,14 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     } = useForm<FormValues>({
       defaultValues: formDefaults,
     });
+    const submission = React.useRef<AbortController | undefined>(undefined);
     const [review, setReview] = React.useState<PortReview>({});
     useEffect(() => {
       if (targetSettings) return;
       let timer: ReturnType<typeof setTimeout>;
       let controller: AbortController | undefined;
       const check = () => {
+        submission.current?.abort();
         controller?.abort();
         clearTimeout(timer);
         timer = setTimeout(async () => {
@@ -106,6 +108,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       return () => {
         clearTimeout(timer);
         controller?.abort();
+        submission.current?.abort();
         subscription.unsubscribe();
       };
     }, [info.urn, getValues, watch, targetSettings]);
@@ -280,7 +283,11 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
 
       if (Object.keys(validationErrors).length === 0) {
         if (!targetSettings) {
-          const checked = await reviewPorts(info.urn, values);
+          submission.current?.abort();
+          const current = new AbortController();
+          submission.current = current;
+          const checked = await reviewPorts(info.urn, values, current.signal);
+          if (current.signal.aborted) return;
           setReview(checked);
           if (checked.error || (dirtyFields.port && checked.field === 'port' && checked.port)) return;
           if (checked.notices?.some((n) => 'dns' in n) && !review.notices?.some((n) => 'dns' in n)) return;
