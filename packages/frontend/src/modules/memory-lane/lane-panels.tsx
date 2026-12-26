@@ -33,7 +33,7 @@ export function MomentMenu({ lane, inside = false }: { lane: MemoryLaneControlle
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <button type="button" className="ml-ibtn ml-more" aria-label="More for this moment">
+        <button part="button" type="button" className="ml-ibtn ml-more" aria-label="More for this moment">
           <IconDots size={18} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
@@ -89,22 +89,22 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
   const incomplete = shown.filter(({ complete }) => !complete);
   const gone = shape.whole && !lane.scope ? (check?.gone ?? []) : [];
   return (
-    <section className="ml-panel ml-contents" role="dialog" aria-modal="false" aria-labelledby="ml-contents-title" tabIndex={-1}>
+    <section part="lane.panel" className="ml-panel ml-contents" role="dialog" aria-modal="false" aria-labelledby="ml-contents-title" tabIndex={-1}>
       {phone ? <span className="ml-grab" aria-hidden="true" /> : null}
       <header className="ml-panel-head">
         <div>
-          <h2 id="ml-contents-title">
+          <h2 part="lane.panel.title" id="ml-contents-title">
             {longDate(moment.at)}, <span className="ml-num">{time(moment.at)}</span>
           </h2>
           <p>
             {whyLabel(moment, source.appName)} · {lane.scope ? source.appName(lane.scope) : shapeLabel(shape, source.appName)}
           </p>
         </div>
-        <button type="button" className="ml-ibtn" aria-label="Back to the lane" onClick={() => lane.back()}>
+        <button part="button" type="button" className="ml-ibtn" aria-label="Back to the lane" onClick={() => lane.back()}>
           <IconX size={18} aria-hidden="true" />
         </button>
       </header>
-      <div className="ml-panel-body">
+      <div part="lane.panel.body" className="ml-panel-body">
         <p className="ml-label">In this moment</p>
         <ul className="ml-items">
           {shape.whole && !lane.scope ? (
@@ -185,7 +185,7 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
         {check && safetyOf(check).warning ? <p className="ml-problem ml-no-safety">{safetyOf(check).warning}</p> : null}
         {check ? <NotIncluded notes={safetyOf(check).notes} /> : null}
       </div>
-      <footer className="ml-panel-foot">
+      <footer part="lane.panel.actions" className="ml-panel-foot">
         <MomentActions lane={lane} inside />
       </footer>
     </section>
@@ -323,20 +323,20 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
   };
   const percent = taking?.taken?.percent;
   return (
-    <section className="ml-panel ml-files" role="dialog" aria-modal="true" aria-labelledby="ml-files-title" tabIndex={-1}>
+    <section part="lane.panel" className="ml-panel ml-files" role="dialog" aria-modal="true" aria-labelledby="ml-files-title" tabIndex={-1}>
       {phone ? <span className="ml-grab" aria-hidden="true" /> : null}
       <header className="ml-panel-head">
         <div>
-          <h2 id="ml-files-title">
+          <h2 part="lane.panel.title" id="ml-files-title">
             Files from {dayLabel(moment.at).replace(/^(Today|Yesterday)$/, (word) => word.toLowerCase())},{' '}
             <span className="ml-num">{time(moment.at)}</span>
           </h2>
         </div>
-        <button type="button" className="ml-ibtn" aria-label="Close files" onClick={() => lane.back()}>
+        <button part="button" type="button" className="ml-ibtn" aria-label="Close files" onClick={() => lane.back()}>
           <IconX size={18} aria-hidden="true" />
         </button>
       </header>
-      <div className="ml-files-body">
+      <div part="lane.panel.body" className="ml-files-body">
         <ul className="ml-files-apps" aria-label="Apps in this moment">
           {apps.map(({ urn, complete }) => (
             <li key={urn}>

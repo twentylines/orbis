@@ -71,6 +71,7 @@ import {
 } from './operation-continuity';
 import { useOperationDeparture } from './use-operation-departure';
 import { holdFirstScreen, tellFirstScreen } from '@/modules/themes/first-screen/first-screen';
+import { useThemed } from '@/modules/themes/theme-box';
 import { rememberArrival, useSessionCover, type CoverState } from '@/modules/themes/session/session-cover';
 import { restorePresentation } from './restore-presentation';
 import {
@@ -922,7 +923,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     sceneOpen && reconnecting && !resetting && !core && !pendingPreparation && !activeKind && !job && !newAddress
       ? {
           template: 'shutdown',
-          reason: 'restart',
+          reason: 'reconnect',
           target: 'orbis',
           step: 'Reconnecting to Orbis',
           problem: overdue ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
@@ -933,6 +934,14 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const covering = cover ?? outage;
   const covered = covering !== null;
   const coverStep = covering?.problem ?? covering?.step;
+  const themed = useThemed();
+  const resetReview = reviewReset ? (
+    <ErrorBoundary fallback={<p role="alert">Reset review could not be loaded. Reload the page or open Sentinel.</p>}>
+      <Suspense fallback={null}>
+        <SystemResetWizard open recovery onClose={() => setReviewReset(false)} />
+      </Suspense>
+    </ErrorBoundary>
+  ) : null;
   const onlyWaits = sceneOpen && waiting && !core && !overdue && !newAddress && !resetting && !refused;
   const holds = covered || onlyWaits;
   useLayoutEffect(() => (holds ? holdFirstScreen() : undefined), [holds]);
@@ -940,7 +949,29 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     if (coverStep) tellFirstScreen(coverStep);
   }, [coverStep]);
   if (resetting)
-    return (
+    return themed ? (
+      <>
+        <RecoveryScene
+          open={!reviewReset}
+          active={!resetRecovery}
+          title={resetRecovery ? 'Reset paused' : 'Resetting Orbis'}
+          status={resetRecovery ? undefined : (snapshot?.resetLabel ?? stageCopy.resetting)}
+          detail={resetRecovery ? 'Confirm your original account choice to continue.' : undefined}
+          progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined}
+          actions={
+            resetRecovery ? (
+              <>
+                <Button onPointerEnter={systemResetWizard.preload} onFocus={systemResetWizard.preload} onClick={() => setReviewReset(true)}>
+                  Review reset
+                </Button>
+                {recoveryLink}
+              </>
+            ) : undefined
+          }
+        />
+        {resetReview}
+      </>
+    ) : (
       <>
         {resetRecovery ? (
           <div className="reset-interrupted">
@@ -957,13 +988,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
               </button>
               <a href="/recovery/">Open Sentinel</a>
             </div>
-            {reviewReset ? (
-              <ErrorBoundary fallback={<p role="alert">Reset review could not be loaded. Reload the page or open Sentinel.</p>}>
-                <Suspense fallback={null}>
-                  <SystemResetWizard open recovery onClose={() => setReviewReset(false)} />
-                </Suspense>
-              </ErrorBoundary>
-            ) : null}
+            {resetReview}
           </div>
         ) : (
           <StartupSurface

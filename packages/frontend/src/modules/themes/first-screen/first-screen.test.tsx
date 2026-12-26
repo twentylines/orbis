@@ -9,7 +9,7 @@ import {
   type FirstScreen,
 } from './first-screen';
 import { usedCss } from '../loader/used-css';
-import { markupOf } from './make-first-screen';
+import { boxOf, markupOf } from './make-first-screen';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
 
@@ -145,3 +145,46 @@ test('a theme with large fonts keeps its first screen without them', () => {
   keepFirstScreen(screen({ html: 'A'.repeat(firstScreenLimit) }));
   expect(localStorage.getItem(firstScreenKey)).toBeNull();
 });
+
+test('while the server is blocked Orbis speaks in the box the browser kept of the theme, and loads nothing of its own behind it', async () => {
+  const box = markupBox();
+  start(screen({ box: `${box}<img src="https://example.invalid/a.png" alt=""><script>1</script>` }));
+  vi.resetModules();
+  const [{ RecoveryScene }, { StartupSurface }, { settleFirstScreen }, { act, cleanup, render }] = await Promise.all([
+    import('@/components/recovery-progress/recovery-scene'),
+    import('@/components/startup/startup-surface'),
+    import('./first-screen'),
+    import('@testing-library/react'),
+  ]);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const behind = render(<StartupSurface initial />);
+  expect(behind.container.querySelector('[data-themed]')).not.toBeNull();
+  expect(behind.container.querySelector('.desktop-wallpaper-layer, .orbis-backdrop, canvas')).toBeNull();
+  render(<RecoveryScene title="Restoring" status="Verifying" detail="Keep this page open" active progress={40} />);
+  const own = (name: string) => document.querySelector(`.theme-box [data-own="${name}"]`);
+  expect(own('bar')?.textContent).toBe('Restoring');
+  expect(own('words')?.textContent).toBe('Verifying. Keep this page open');
+  expect(own('answers')?.querySelector('progress')).not.toBeNull();
+  expect(document.querySelector('.theme-box style')?.textContent).toContain('.x{');
+  expect(document.querySelector('.theme-box :is(script, [src^="http"]), .orbit-sky')).toBeNull();
+  act(() => settleFirstScreen());
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+function markupBox() {
+  const text = (value: string) => ({ type: 'text', text: [{ value }] });
+  const element = (tag: string, name: string, ...children: object[]) => ({ type: 'element', tag, classes: [name], children });
+  const nodes = [
+    element('h2', 'bar', text('question.title')),
+    element('p', 'words', text('question.text')),
+    element('div', 'answers', { type: 'slot', name: 'answers' }),
+  ];
+  return boxOf(nodes as never, {}).innerHTML;
+}

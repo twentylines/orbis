@@ -1,12 +1,14 @@
-import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import { createFormat, resolveTemplate } from '@runtipi/common/schemas/template-view';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
-import { useCallback, useContext, useState } from 'react';
+import { useCallback, useContext, useState, type ComponentType } from 'react';
 import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { TellContext, type QuestionForm, type QuestionShape, type QuestionSign, type Tell } from '@/components/ui/Dialog/question-form';
 import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
+import { themeTypes } from '../templates/template-names';
 import { useThemeScope } from '../templates/theme-scope';
+import type { MessageProps } from '../theme-box';
 import { WindowTitleContext } from '../workspace/window-title';
 import { createPictures, type Icons } from './pictures';
 import { BodyPlace } from '../workspace/window-parts';
@@ -14,6 +16,7 @@ import './question.css';
 
 type Words = Record<'title' | 'text', Record<string, string>>;
 
+const boxOf = (sign: QuestionSign) => ({ 'question.sign': sign, 'question.icon': `message.${sign}` });
 const newAnswers = () => {
   const answers = document.createElement('div');
   answers.className = 'question-place';
@@ -41,8 +44,7 @@ export function createQuestionForm({
       'question.text': Object.values(words.text).join(' ') || undefined,
       'question.from': from || undefined,
       'question.danger': danger,
-      'question.sign': sign,
-      'question.icon': `message.${sign}`,
+      ...boxOf(sign),
     };
     const view = resolveTemplate(nodes ?? [], useThemeScope(nodes ?? [], { values }), useFormat());
     return (
@@ -85,4 +87,25 @@ export function createQuestionForm({
       );
     },
   };
+}
+
+/** question.html around something Orbis says in place of a page. Nobody may be signed in there, so it knows nothing else. */
+export function createMessage({ nodes, asset, icons = {} }: { nodes: readonly TemplateNode[]; asset: TemplateHost['asset']; icons?: Icons }) {
+  const picture = createPictures(icons, asset);
+  const Message: ComponentType<MessageProps> = ({ title, text, children }) => {
+    const [answers] = useState(newAnswers);
+    const [format] = useState(() => createFormat({ hour12: false }));
+    const values = { 'question.title': title, ...(text && { 'question.text': text }), ...boxOf('warning') };
+    const view = resolveTemplate(nodes, { types: themeTypes, lists: {}, values }, format);
+    return (
+      <>
+        <TemplateView
+          nodes={view}
+          host={{ asset, picture, press: () => undefined, slot: ({ name }) => (name === 'answers' ? <BodyPlace body={answers} /> : null) }}
+        />
+        {createPortal(children, answers)}
+      </>
+    );
+  };
+  return Message;
 }

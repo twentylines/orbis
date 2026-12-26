@@ -2,7 +2,7 @@ import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, stayPlain, type ThemeOfLook } from './active-look';
 import { choiceMayDiffer } from './theme-choice';
-import { openCover } from './session/session-cover';
+import { coverSession, currentCover, endSessionCover, openCover, rememberArrival } from './session/session-cover';
 import { ThemeHost } from './theme-host';
 
 const { loader, state, session } = vi.hoisted(() => ({
@@ -153,6 +153,27 @@ test.each([false, true])('after a logout the sign-in page waits for its own them
   expect([who, late()]).toEqual(['sign-in', false]);
   cover.end();
 });
+
+test.each(['restart', 'suspend'] as const)(
+  'logging out of a page that came after a %s keeps the goodbye and the theme until the sign-in page is there',
+  async (reason) => {
+    state.answer = async () => Response.json(themed);
+    localStorage.setItem('orbis-theme-expected', '{"mine":true,"sign-in":true}');
+    wearing();
+    rememberArrival({ reason });
+    const view = await logOut();
+    expect(currentCover()?.reason).toBe(reason);
+    act(() => coverSession({ template: 'shutdown', reason: 'logout', step: 'Logging off' }));
+    view.unmount();
+    await act(() => vi.dynamicImportSettled());
+    expect(currentCover()?.reason).toBe('logout');
+    expect(loader.hideTheme).not.toHaveBeenCalled();
+    render(<ThemeHost>Sign in</ThemeHost>);
+    act(endSessionCover);
+    await pass();
+    expect(loader.hideTheme).not.toHaveBeenCalled();
+  },
+);
 
 test('a sign-in page that gets no answer does not keep the look of the account', async () => {
   state.answer = async () => Response.json(themed);

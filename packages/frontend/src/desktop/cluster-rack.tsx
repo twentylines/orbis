@@ -87,6 +87,7 @@ export function ServerSelector({
       <Dialog.Portal>
         <Dialog.Overlay className="cluster-selector-backdrop" data-purpose={purpose} />
         <Dialog.Content
+          part="popover"
           className="cluster-selector orbis-theme"
           data-purpose={purpose}
           data-desktop-preset={preferences.preset}

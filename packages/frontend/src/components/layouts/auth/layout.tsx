@@ -94,7 +94,10 @@ export const AuthLayout = ({
   const glass = setup && glassAllowed;
   const signInOpacity = material.materialMode === 'custom' ? (material.surfaceOpacity ?? 90) / 100 : 0.9;
   const look = useLook();
-  const Login = setup ? undefined : look?.theme?.login;
+  // The steps of the first setup bring a size of their own.
+  const steps = setup && Boolean(scene || progress);
+  const Login = steps ? undefined : look?.theme?.login;
+  const bare = setup && !Login;
   const card = (
     <div ref={container} className="container container-tight desktop-auth-container" inert={setup && busy}>
       {setup ? (
@@ -127,9 +130,9 @@ export const AuthLayout = ({
   );
   return (
     <div
-      {...(setup ? undefined : { part: 'login' })}
+      {...(bare ? undefined : { part: 'login' })}
       style={!setup && glassAllowed ? ({ '--orbis-auth-opacity': signInOpacity } as CSSProperties) : undefined}
-      className={`page page-center desktop-auth orbis-theme${setup ? ' desktop-auth-setup' : ''}`}
+      className={`page page-center desktop-auth orbis-theme${bare ? ' desktop-auth-setup' : ''}`}
       data-desktop-preset={preferences.preset}
       data-desktop-mode={resolvedMode}
       data-desktop-wallpaper={resolveWallpaperKey(preferences)}
@@ -138,7 +141,7 @@ export const AuthLayout = ({
       inert={!setup && morphing}
       onFocusCapture={(event) => revealAuthFocus(event.target)}
     >
-      {authLayoutScene(setup, scene)}
+      {look?.theme ? <DesktopWallpaper /> : authLayoutScene(setup, scene)}
       {Login ? (
         <ErrorBoundary
           key={look?.theme?.identity}
@@ -148,8 +151,10 @@ export const AuthLayout = ({
             window.dispatchEvent(new Event(lookBroke));
           }}
         >
-          <div ref={container} className="desktop-auth-theme">
-            <Login server={preferences.serverName}>{children}</Login>
+          <div ref={container} className="desktop-auth-theme" inert={setup && busy}>
+            <Login server={preferences.serverName} first={setup}>
+              {children}
+            </Login>
           </div>
         </ErrorBoundary>
       ) : (

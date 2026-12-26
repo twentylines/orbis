@@ -36,10 +36,19 @@
   color: inherit;
   font-size: 1.4rem;
 }
+.desktop-auth-setup:has(> .theme-wallpaper) :is(.desktop-auth-identity, .orbis-setup-header) {
+  padding: 8px 12px;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface);
+}
 .desktop-auth-setup .desktop-auth-brand {
   --desktop-ink: #edf0f3;
   --desktop-accent: color-mix(in srgb, var(--desktop-base-accent) 40%, #e0e7eb);
   gap: 10px;
+}
+.desktop-auth-setup:has(> .theme-wallpaper) .desktop-auth-brand {
+  --desktop-ink: inherit;
+  --desktop-accent: inherit;
 }
 .orbis-setup-space {
   position: fixed;
