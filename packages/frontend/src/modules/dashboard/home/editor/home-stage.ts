@@ -36,6 +36,7 @@ function createFigure(id: string, element: HTMLElement) {
     pullY: pull(),
     skin: null as HTMLElement | null,
     fading: 0,
+    drawn: '',
   };
 }
 const springsOf = ({ x, y, w, h, lift, pullX, pullY }: Figure) => [x, y, w, h, lift, pullX, pullY];
@@ -50,6 +51,7 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
   const slotSprings = Array.from({ length: 4 }, () => new Spring(0, 520, 40));
   const zoom = new Spring(100, 230, 29);
   let shape: (id: string) => Shape = () => ({ size: 'small', card: undefined });
+  const heights = new Map<string, number>();
   let room: Room = roomOf(grid, columns, shape);
   let tiles: Tile[] = [];
   let height = 0;
@@ -57,8 +59,10 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
   let held: string | undefined;
 
   const scale = () => zoom.value / 100;
+  // Measuring makes the browser lay out the page, which is too much for every step of a tile that is carried.
   const measure = () => {
-    room = roomOf(grid, columns, shape);
+    if (held === undefined) heights.clear();
+    room = roomOf(grid, columns, shape, heights);
     return room;
   };
 
@@ -82,7 +86,13 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
           () => undefined,
         );
 
-  const drawFigure = ({ element, x, y, w, h, lift, pullX, pullY }: Figure) => {
+  const drawFigure = (figure: Figure) => {
+    const { element, x, y, w, h, lift, pullX, pullY } = figure;
+    const drawn = springsOf(figure)
+      .map(({ value }) => value)
+      .join();
+    if (drawn === figure.drawn) return;
+    figure.drawn = drawn;
     const { style } = element;
     style.left = '0px';
     style.top = '0px';
@@ -132,6 +142,7 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
       const figure = figures.get(tile.id);
       if (!figure) continue;
       const { x, y, w, h, lift, element } = figure;
+      figure.drawn = '';
       w.target = across(room, tile.x, room.span(tile));
       h.target = room.high(tile);
       if (held !== tile.id) {

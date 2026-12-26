@@ -9,14 +9,13 @@ export const tilesOf = (grid: HTMLElement) =>
 export const contentOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>(':scope > .workspace-widget-content:not(.home-old)');
 const pixels = (value: string) => Number.parseFloat(value) || 0;
 
-/** The columns of Home on this screen, in pixels that no transform changes. */
-export function roomOf(grid: HTMLElement, columns: number, shape: (id: string) => Shape): Room {
+/** The columns of Home on this screen, in pixels that no transform changes. Heights in `known` are not measured again. */
+export function roomOf(grid: HTMLElement, columns: number, shape: (id: string) => Shape, known = new Map<string, number>()): Room {
   const style = getComputedStyle(grid);
   const rem = pixels(getComputedStyle(document.documentElement).fontSize) || 16;
   const side = Math.max(20 * rem, Math.min(window.innerWidth * 0.3, 27 * rem));
   const base = columnsOf(pixels(style.width) || grid.clientWidth, columns, pixels(style.rowGap), side);
   const elements = tilesOf(grid);
-  const known = new Map<string, number>();
   const span = (tile: Pick<Tile, 'id' | 'w'>) => Math.min(columns, tile.w ?? spanOf(shape(tile.id), columns));
   const high = (tile: Pick<Tile, 'id' | 'x' | 'w'>) => {
     const w = span(tile);
