@@ -37,6 +37,8 @@ const stateSchema = type({
   'rollout?': { id: 'string', tool: 'string', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
   'receipts?': type({ pairing: 'string', id: 'string', task: 'string', tool: 'string', 'app?': 'string' }).array().atMostLength(256),
   'admin?': { id: 'string', name: 'string', secret: 'string' },
+  'pairingKey?': 'string',
+  'confirming?': { id: 'string', target: 'string', key: 'string', peer: peerSchema },
   peers: peerSchema.array().atMostLength(12),
   'invite?': { hash: 'string', expiresAt: 'number', 'ownerId?': 'number', 'authVersion?': '2' },
   'sent?': 'number.integer >= 0',
@@ -61,6 +63,13 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
 
 /** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
 const inFlight = 256;
+export function acceptNonce(state: ClusterState, nonce: string) {
+  state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
+  if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === nonce))
+    throw new UnauthorizedException('Cluster request has already been used or rate limited.');
+  state.nonces.push({ value: nonce, expiresAt: Date.now() + 120_000 });
+}
+
 export function groupOf(state: ClusterState): ClusterGroup {
   const mainId = state.admin?.id ?? state.id;
   return state.group ?? { arrangement: 'main', mainId, counter: 0, author: mainId };
@@ -201,10 +210,8 @@ export class ClusterStateService {
       const identity = { from: source.id, pairing };
       this.check(state, identity, message.body);
       const last = state.received?.find((item) => item.pairing === pairing);
-      state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
-      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === message.nonce) || (last && message.seq <= last.seq - inFlight))
-        throw new UnauthorizedException('Cluster request has already been used or rate limited.');
-      state.nonces.push({ value: message.nonce, expiresAt: Date.now() + 120_000 });
+      if (last && message.seq <= last.seq - inFlight) throw new UnauthorizedException('Cluster request has already been used or rate limited.');
+      acceptNonce(state, message.nonce);
       const active = new Set([...state.peers, ...(state.admin ? [state.admin] : [])].map((p) => pairingId(p.id, state.id, p.secret)));
       state.received = [
         ...(state.received ?? []).filter((item) => item.pairing !== pairing && active.has(item.pairing)),
@@ -285,6 +292,7 @@ export class ClusterStateService {
 
   leave() {
     return this.transaction((state) => {
+      if (state.confirming) throw new ConflictException('Wait for pairing to finish before deleting this cluster.');
       if (state.role === 'admin' && state.peers.length) throw new ConflictException('Remove paired servers before deleting this cluster.');
       state.role = 'standalone';
       state.peers = [];

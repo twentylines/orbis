@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -5,6 +6,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  type OnApplicationBootstrap,
   type OnModuleDestroy,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -14,12 +16,24 @@ import { UserRepository } from '../user/user.repository';
 import { acceptOffer, type Channel, ephemeral, offer, openOffer } from '../host-transfer/transfer-channel';
 import { requestFields, requestId, requestSecret, requestTerminal } from '../host-transfer/receiver-request.types';
 import { transferLimits } from '../host-transfer/transfer-transport';
-import { ClusterStateService, clusterName, type ClusterState } from './cluster-state.service';
+import { ClusterStateService, acceptNonce, clusterName, type ClusterState } from './cluster-state.service';
 import { clusterOrigin, post, privateAddress, outdated } from './cluster-transport';
+import { inbound, outbound } from './cluster-wire';
+import { pairingId } from './cluster-certificate';
 
+const recoveryPath = '/api/cluster/pairing/peer/recover';
+const recoveryKey = (seed: string, id: string) => createHmac('sha256', seed).update(id).digest('hex');
 type Identity = { id: string; name: string; url: string };
 type Job = { view: View; local: Identity; remote: Identity; channel: Channel; committing?: boolean };
-type Incoming = { address: string; commit: string; expiresAt: number; pending?: ReturnType<typeof ephemeral>; job?: Job; owner?: number };
+type Incoming = {
+  address: string;
+  commit: string;
+  expiresAt: number;
+  pending?: ReturnType<typeof ephemeral>;
+  job?: Job;
+  owner?: number;
+  key?: string;
+};
 type Outgoing = Job & { owner: number; target: string; timer?: NodeJS.Timeout; polling?: boolean };
 type Control = 'status' | 'confirm' | 'cancel';
 const missing = () => new NotFoundException('Pairing request expired or unavailable.');
@@ -52,7 +66,8 @@ function check(job: Job | undefined): asserts job is Job {
 }
 
 @Injectable()
-export class ClusterPairingService implements OnModuleDestroy {
+export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDestroy {
+  private retry?: NodeJS.Timeout;
   private incoming = new Map<string, Incoming>();
   private outgoing = new Map<string, Outgoing>();
   private creating = false;
@@ -168,6 +183,12 @@ export class ClusterPairingService implements OnModuleDestroy {
       const user = await this.auth.verifySensitiveAction(owner, password, totpCode);
       if (!user.operator) throw new UnauthorizedException();
       await this.owner(owner);
+      if (approve) {
+        entry.key = await this.state.transaction((state) => {
+          state.pairingKey ??= randomBytes(32).toString('hex');
+          return recoveryKey(state.pairingKey, id);
+        });
+      }
       check(job);
       update(job, approve ? 'approved' : 'rejected');
       return { ...job.view };
@@ -211,7 +232,23 @@ export class ClusterPairingService implements OnModuleDestroy {
         job.committing = false;
       }
     }
-    return job.channel.reply(seq, { status: job.view.status });
+    return job.channel.reply(seq, { status: job.view.status, key: job.view.status === 'approved' ? entry.key : undefined });
+  }
+
+  async recover(raw: unknown, address: string) {
+    const { id, packet } = requestFields(raw, ['id', 'packet'], 8192);
+    if (!privateAddress(address) || !requestId(id)) throw invalid();
+    return this.state.transaction((state) => {
+      if (!state.pairingKey) throw missing();
+      const query = inbound(recoveryPath, packet, state.id, recoveryKey(state.pairingKey, id));
+      this.clean();
+      const job = this.incoming.get(id)?.job;
+      if (job?.committing) throw busy();
+      acceptNonce(state, query.nonce);
+      if (job?.view.status === 'approved') update(job, 'failed');
+      const complete = state.admin?.id === query.from && pairingId(query.from, state.id, state.admin.secret) === query.body.pairing;
+      return query.respond(this.state.address(state), async () => (complete ? 'complete' : 'failed'));
+    });
   }
 
   async create(owner: number, raw: unknown) {
@@ -226,6 +263,7 @@ export class ClusterPairingService implements OnModuleDestroy {
     let channel: Channel | undefined;
     try {
       const state = await this.state.read();
+      if (state.confirming) throw new ConflictException('Waiting for the other server to confirm pairing.');
       this.admin(state, target);
       const local = this.local(state);
       const pair = ephemeral('cluster');
@@ -272,9 +310,9 @@ export class ClusterPairingService implements OnModuleDestroy {
   private async send(job: Outgoing, action: Control) {
     const input = job.channel.request(job.view.id, action);
     const result = await post(job.target, `/api/cluster/pairing/peer/${action}`, input, undefined, false, this.stop.signal);
-    const { status } = requestFields(job.channel.read(result, input.seq, false), ['status']);
+    const { status, key } = requestFields(job.channel.read(result, input.seq, false), ['status', 'key']);
     if (typeof status !== 'string' || !Object.hasOwn(messages, status)) throw invalid();
-    return status as View['status'];
+    return { status: status as View['status'], key };
   }
 
   private validate(job: Outgoing, state: ClusterState) {
@@ -283,38 +321,85 @@ export class ClusterPairingService implements OnModuleDestroy {
       throw missing();
   }
 
+  private async finish(id: string, status: View['status']) {
+    await this.state.transaction((state) => {
+      const pending = state.confirming;
+      if (this.stop.signal.aborted || !pending || pending.id !== id) throw missing();
+      if (status === 'complete') {
+        this.admin(state, pending.target, pending.peer);
+        state.peers.push(pending.peer);
+      }
+      delete state.confirming;
+    });
+    const job = this.outgoing.get(id);
+    if (job) {
+      job.committing = false;
+      update(job, status);
+    }
+  }
+
+  onApplicationBootstrap() {
+    void this.resume();
+  }
+
+  private retryLater() {
+    if (!this.stop.signal.aborted) this.retry = setTimeout(() => void this.resume(), 3000).unref();
+  }
+
+  private async resume() {
+    try {
+      const state = await this.state.read();
+      const pending = state.confirming;
+      if (!pending || this.stop.signal.aborted) return;
+      const { id, key, target, peer } = pending;
+      const pairing = pairingId(state.id, peer.id, peer.secret);
+      const query = outbound(recoveryPath, state.id, peer.id, key, 1, this.state.address(state), { pairing });
+      const result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, false, this.stop.signal);
+      const { status, answer } = query.read(result);
+      if (status !== 200 || (answer !== 'complete' && answer !== 'failed')) throw invalid();
+      await this.finish(id, answer);
+    } catch {
+      this.retryLater();
+    }
+  }
+
   private async poll(job: Outgoing) {
     if (job.polling || requestTerminal.has(job.view.status) || this.stop.signal.aborted) return;
     clearTimeout(job.timer);
     job.polling = true;
+    let saved = false;
     try {
       this.clean();
       check(job);
-      const status = await this.send(job, 'status');
+      const { status, key } = await this.send(job, 'status');
       if (requestTerminal.has(job.view.status) || this.stop.signal.aborted) return;
       check(job);
       job.view.message = messages[job.view.status];
-      if ((status === 'approved' || status === 'complete') && job.view.status === 'approved') {
+      if (status === 'approved' && job.view.status === 'approved') {
         job.committing = true;
+        if (!requestSecret(key)) throw new ConflictException(outdated);
         await this.owner(job.owner);
-        this.validate(job, await this.state.read());
-        const confirmed = status === 'complete' ? status : await this.send(job, 'confirm');
-        if (confirmed !== 'complete') return update(job, confirmed);
         await this.state.transaction((state) => {
           this.validate(job, state);
-          state.peers.push({ ...job.remote, secret: job.channel.pairingSecret(), insecureLan: false });
+          if (state.confirming || Date.now() >= job.view.expiresAt) throw missing();
+          const peer = { ...job.remote, secret: job.channel.pairingSecret(), insecureLan: false };
+          state.confirming = { id: job.view.id, target: job.target, key, peer };
         });
-        update(job, 'complete');
+        saved = true;
+        const confirmed = await this.send(job, 'confirm');
+        if (!requestTerminal.has(confirmed.status)) throw invalid();
+        await this.finish(job.view.id, confirmed.status);
       } else if (status === 'complete') throw invalid();
       else if (requestTerminal.has(status)) update(job, status);
     } catch (error) {
-      if (job.committing && (error instanceof ForbiddenException || error instanceof ConflictException || error instanceof NotFoundException))
-        update(job, 'failed');
-      else if (!requestTerminal.has(job.view.status)) job.view.message = 'Connection lost. Retrying.';
+      if (saved) this.retryLater();
+      else if (job.committing && (error instanceof ForbiddenException || error instanceof ConflictException || error instanceof NotFoundException))
+        return update(job, 'failed');
+      if (!requestTerminal.has(job.view.status)) job.view.message = 'Connection lost. Retrying.';
     } finally {
-      job.committing = false;
+      if (!saved) job.committing = false;
       job.polling = false;
-      if (requestTerminal.has(job.view.status) || this.stop.signal.aborted) job.channel.destroy();
+      if (job.committing || requestTerminal.has(job.view.status) || this.stop.signal.aborted) job.channel.destroy();
       else this.schedule(job);
     }
   }
@@ -346,6 +431,7 @@ export class ClusterPairingService implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.stop.abort();
+    clearTimeout(this.retry);
     for (const entry of this.incoming.values()) entry.job?.channel.destroy();
     for (const job of this.outgoing.values()) {
       clearTimeout(job.timer);
