@@ -53,3 +53,24 @@ it('distinguishes a pending network change from a no-op, mismatch or verified ch
     general: { verified: true, current: { guestDashboard: false } },
   });
 });
+
+it('undoes only network fields that still have the verified values', async () => {
+  const current = { port: 80, sslPort: 443 };
+  const patch = vi.fn(async (_route: string, _params: unknown, body: unknown) => {
+    Object.assign(current, body);
+    return { networkChange: 'change' };
+  });
+  const api = fromPartial<AgentApi>({ call: async () => ({ userSettings: { ...current } }), get: async () => ({ state: 'complete' }), patch });
+  const saved = JSON.parse(JSON.stringify(await saveSettings({ port: 8080, sslPort: 8443 }, api))) as {
+    undo: { arguments: Record<string, unknown> };
+  };
+  current.port = 9000;
+  const input = checkInput(saved.undo.arguments, agentTools.set_server_settings?.input ?? {});
+  expect((await planOf('set_server_settings', input, api)).effects).toHaveLength(1);
+  expect(await saveSettings(input, api)).toMatchObject({ verified: true, skipped: ['port'] });
+  expect(patch).toHaveBeenLastCalledWith('/user-settings', {}, { sslPort: 443 });
+  expect(current).toEqual({ port: 9000, sslPort: 443 });
+  await expect(planOf('set_server_settings', input, api)).rejects.toThrow('kept their newer values');
+  await expect(saveSettings(input, api)).rejects.toThrow('kept their newer values');
+  expect(patch).toHaveBeenCalledTimes(2);
+});

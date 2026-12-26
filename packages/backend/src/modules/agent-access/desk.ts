@@ -381,7 +381,7 @@ function undoOf(before: State, now: State) {
           keys: was.map(({ key }) => key),
           ...(put.length && { put }),
           ...(remove.length && { remove }),
-          ...(before.home.order && { order: before.home.order }),
+          order: before.home.order?.length ? before.home.order : homeIds(before),
         },
       }),
     },
@@ -412,7 +412,7 @@ function placedBack(current: WidgetPlaceContent, back: typeof homeBack.infer, co
   const saved = current.order ?? [];
   const next = same(saved, placed) ? order : restoreList(order, placed, saved);
   const valid = next.filter((id) => !id.startsWith('w:') || keep.has(id.slice(2)));
-  return { widgets, ...(valid.length && { order: valid }) };
+  return { widgets, ...(widgets.length && valid.length && { order: valid }) };
 }
 
 function restoreList(before: string[], applied: string[], current: string[]) {

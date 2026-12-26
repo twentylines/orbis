@@ -4,18 +4,18 @@ import { expect, it } from 'vitest';
 import { installPorts, installedResult } from '../app-ports';
 
 const appUrn = 'adguard:migrated' as AppUrn;
-it('names the DNS change before approval and returns the saved address with the actual port afterwards', async () => {
+it('names the DNS change before approval and distinguishes the original port from a later change', async () => {
   const portChanges = [{ dns: true as const }, { from: 8104, to: 8105 }];
   const api = {
     post: async () => ({ changes: { port: 8105 }, notices: portChanges }),
-    get: async () => ({ info: { name: 'AdGuard Home' }, app: { status: 'running', openPort: true, port: 8105 } }),
+    get: async () => ({ info: { name: 'AdGuard Home' }, app: { status: 'running', openPort: true, port: 8199 } }),
     call: async () => ({ userSettings: { internalIp: '192.0.2.4' } }),
   } as unknown as AgentApi;
   const review = await installPorts(api, appUrn, { port: 8104 }, 'AdGuard Home');
   expect(review.settings.port).toBe(8105);
   expect(review.rows[0]?.value).toContain('DNS settings');
   expect(await installedResult(api, { appUrn, portChanges })).toBe(
-    'AdGuard Home is running at http://192.0.2.4:8105/ AdGuard Home answers DNS requests on this server’s network addresses. The server’s own DNS settings are unchanged. Port 8104 was in use, so AdGuard Home uses 8105.',
+    'AdGuard Home is running at http://192.0.2.4:8199/ At installation, AdGuard Home was assigned DNS on this server’s network addresses. At installation, port 8104 was in use, so AdGuard Home was assigned port 8105.',
   );
 });
 it('refuses a fixed port conflict before an approval card', async () => {

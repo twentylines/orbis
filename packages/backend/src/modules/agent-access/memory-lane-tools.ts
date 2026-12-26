@@ -426,7 +426,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
   back_up_to_memory_lane: {
     title: 'Back up the server now',
     description:
-      'Adds a moment of the whole server to Memory Lane: Orbis and every app. Use it for "back up now". For one app alone use back_up_app. Follow it with get_memory_lane.',
+      'Adds a moment of the whole server to Memory Lane: Orbis and every app. Use it for "back up now". Always requires approval because all running apps stop. For one app alone use back_up_app. Follow it with get_memory_lane.',
     run: async (_input, { api }) => {
       requireReady(await readLane(api));
       const lane = (await send(api, '')) as Lane;
@@ -481,13 +481,11 @@ export const memoryLaneEffects: Record<string, (input: Input, api: AgentApi) => 
     const lane = await readLane(api);
     requireReady(lane);
     const last = newestFirst(lane.moments)[0];
-    const { installed } = (await api.get('/apps/installed')) as { installed: { app: { status: string } }[] };
-    const downtime = installed.some(({ app }) => app?.status !== 'stopped');
     return {
-      downtime,
+      downtime: true,
       effects: [
         { label: 'Backs up', value: 'Orbis and every app' },
-        { label: 'While it runs', value: downtime ? 'All running apps stop during the backup' : 'No apps are running' },
+        { label: 'While it runs', value: 'All running apps stop during the backup' },
         { label: 'Folder', value: lane.place.folder ?? 'The usual place next to Orbis' },
         { label: 'Last backup', value: words(last?.at ?? null, lane.zone) ?? 'None' },
       ],

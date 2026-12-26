@@ -221,6 +221,15 @@ it('makes it like it was before, step by step, from the answers alone', async ()
   expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'ocean' });
 });
 
+it('keeps a later widget between cards when undoing the first widget', async () => {
+  const clock = await desk.use('change_home', { changes: [{ item: 'clock' }] });
+  await desk.use('change_home', { changes: [{ item: 'disks', after: 'applications' }] });
+  const before = (await home()).filter((item) => !item.startsWith('Clock'));
+  expect(before[1]).toBe('Disks medium');
+  await desk.undo(clock);
+  expect(await home()).toEqual(before);
+});
+
 it('takes back only what it changed itself', async () => {
   const answer = await desk.use('change_home', { changes: [{ item: 'clock' }] });
   await desk.use('change_home', { changes: [{ item: 'disks' }] });

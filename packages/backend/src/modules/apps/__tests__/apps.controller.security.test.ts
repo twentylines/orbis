@@ -46,7 +46,7 @@ describe('AppsController guest dashboard security', () => {
 
   beforeEach(() => {
     appsService.getGuestDashboardApps.mockReset();
-    appsService.getInstalledApps.mockReset();
+    appsService.getInstalledInventory.mockReset();
   });
 
   it('does not expose app config on the guest dashboard endpoint', async () => {
@@ -68,7 +68,7 @@ describe('AppsController guest dashboard security', () => {
   });
 
   it('keeps app config on the authenticated installed apps endpoint', async () => {
-    appsService.getInstalledApps.mockResolvedValue([
+    const installed = [
       {
         app: createMockApp({
           config: { appKey: 'super-secret', password: 'secret-password' },
@@ -76,7 +76,8 @@ describe('AppsController guest dashboard security', () => {
         info: createMockAppInfo({ categories: ['utilities'] }),
         metadata: { latestVersion: 1, latestDockerVersion: '1.0.0', localSubdomain: 'installed-app' },
       },
-    ]);
+    ];
+    appsService.getInstalledInventory.mockResolvedValue({ installed, omitted: 0 });
 
     const response = await request(app.getHttpServer()).get('/apps/installed').set('Authorization', 'Bearer cli-token');
 

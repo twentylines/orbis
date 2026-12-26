@@ -115,6 +115,7 @@ it('finds a file over many moments once, and says how to put it back', async () 
 });
 
 it('backs up now, once at a time, and says what helps when it cannot', async () => {
+  for (const { app } of desk.world.installed) app.status = 'stopped';
   const plan = await desk.plan('back_up_to_memory_lane');
   const card = await approval('one', { tool: 'back_up_to_memory_lane', input: {}, plan, era: 'test' }, fromPartial({}), desk.api);
   expect(card.approval?.effects).toMatchObject({ downtime: true, warnings: expect.arrayContaining(['All running apps stop during the backup.']) });

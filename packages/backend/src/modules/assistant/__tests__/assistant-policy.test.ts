@@ -84,6 +84,7 @@ it.each([
   'change_ai_right',
   'reset_server',
   'memory_lane_restore_server',
+  'make_system_backup',
   'restore_system_backup',
 ])('never lets a model approve %s by itself', (action) => {
   const suggestion: Suggestion = {
@@ -114,7 +115,14 @@ it.each([
   expect(automatic('ask', { title: 'x' } as AssistantAction, suggestion, [])).toBe(false);
 });
 
-it.each(['back_up_app', 'back_up_to_memory_lane'])('only runs %s by itself when the plan rules out downtime', (tool) => {
+it('requires a fresh decision for whole-server backups even if an old plan reports no downtime', () => {
+  const suggestion: Suggestion = { tool: 'back_up_to_memory_lane', input: {}, plan: { downtime: false, effects: [], targets: [] }, era: 'test' };
+  for (const mode of ['ask', 'auto', 'full', 'unattended'] as const)
+    expect(automatic(mode, {} as AssistantAction, suggestion, [similarity(suggestion)])).toBe(false);
+});
+
+it('only backs up a single app automatically when the plan rules out downtime', () => {
+  const tool = 'back_up_app';
   for (const downtime of [true, false])
     expect(automatic('auto', {} as AssistantAction, { tool, input: {}, plan: { downtime, effects: [], targets: [] }, era: 'test' }, [])).toBe(
       !downtime,

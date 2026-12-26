@@ -15,8 +15,8 @@ export class AppsController {
   @ApiHeader({ name: 'X-Orbis-Context', required: false, description: 'Use desktop to load installed summaries with descriptions omitted.' })
   @ApiResponse({ type: MyAppsDto })
   async getInstalledApps(@Headers('x-orbis-context') context?: string) {
-    const installed = await this.appsService.getInstalledApps({ includeDescription: context !== 'desktop' });
-    const response = { installed };
+    const { installed, omitted } = await this.appsService.getInstalledInventory({ includeDescription: context !== 'desktop' });
+    const response = { installed, ...(omitted && { omitted }) };
     return MyAppsDto.output.allows(response) ? response : MyAppsDto.parse(response, { reportOnly: true });
   }
 

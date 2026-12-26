@@ -83,7 +83,7 @@ export const dashboardActions: Record<string, Action> = {
   memory_lane_new: send('/system-backups/history/new', {}, { ...proof, ...loss }),
   memory_lane_cancel: send('/system-backups/history/:id/cancel'),
 
-  make_system_backup: send('/system-backups', {}, encrypted),
+  make_system_backup: send('/system-backups', {}, { ...encrypted, ...human }),
   import_system_backup: send('/system-backups/:id/import', {}, proof),
   review_system_backup: send('/system-backups/imports/:id/review', {}, { ...dashboard, privateFields: ['passphrase'] }),
   check_system_restore: send('/system-backups/setup/check', backup, review),
