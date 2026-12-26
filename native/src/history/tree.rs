@@ -296,6 +296,8 @@ pub struct Saver<'a> {
     pub bytes: u64,
     /// The file systems that were written out. None if no program writes there.
     settled: Option<BTreeSet<u64>>,
+    /// One of them could not be, so the times of its files prove nothing.
+    unsettled: bool,
     /// Directories that links lead to. Only the links themselves were kept.
     pub linked: BTreeSet<PathBuf>,
     /// What could not be read, and why.
@@ -317,6 +319,7 @@ impl<'a> Saver<'a> {
             since: 0,
             bytes: 0,
             settled: None,
+            unsettled: false,
             linked: BTreeSet::new(),
             problems: Vec::new(),
             unread: 0,
@@ -343,6 +346,7 @@ impl<'a> Saver<'a> {
             }
         }
         self.settled = running.then(BTreeSet::new);
+        self.unsettled = false;
         let began = files::clock().as_secs() as i64;
         self.since = before.map_or(i64::MIN, |before| before.since - LAG);
         let mut old = match before {
@@ -373,7 +377,8 @@ impl<'a> Saver<'a> {
         }
         nodes.sort_by_cached_key(|node| unquote(&node.name));
         let tree = self.tree(nodes)?;
-        Ok(Before { tree, since: began })
+        let since = if self.unsettled { i64::MIN + LAG } else { began };
+        Ok(Before { tree, since })
     }
 
     fn tree(&mut self, nodes: Vec<Node>) -> io::Result<Id> {
@@ -403,15 +408,16 @@ impl<'a> Saver<'a> {
         let mut node = Node::of(name, &info);
         node.extended_attributes = extended;
         let kind = info.file_type();
+        // Another drive can be mounted anywhere below, also as a single file, and writing out the first one leaves it alone.
+        if (kind.is_dir() || kind.is_file())
+            && self.settled.as_mut().is_some_and(|known| known.insert(info.dev()))
+            && settle(path).is_err()
+        {
+            self.unsettled = true;
+        }
         if kind.is_dir() {
             node.kind = "dir".to_owned();
             node.mode |= DIRECTORY;
-            // Another drive can be mounted anywhere below, and writing out the first one leaves it alone.
-            if self.settled.as_mut().is_some_and(|known| known.insert(info.dev()))
-                && let Err(error) = settle(path)
-            {
-                self.problem(path, &error);
-            }
             let mut names = match fs::read_dir(path).and_then(|items| {
                 items
                     .map(|item| item.map(|item| item.file_name()))
