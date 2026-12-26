@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Wordt nu verzonden…",
   "ASK_QUEUED_STEER": "Bijsturen",
   "ASK_QUEUED_SEND": "Verzenden",
-  "ASK_QUEUED_REMOVE": "Verwijderen"
+  "ASK_QUEUED_REMOVE": "Verwijderen",
+  "ASK_CALL_OK": "Wacht op je akkoord",
+  "ASK_CALL_ANSWER": "Heeft een vraag",
+  "ASK_CALL_COUNT": "{{number}} wachten",
+  "ASK_CALL_LATER": "Later",
+  "ASK_CALL_OPEN": "Openen"
 }

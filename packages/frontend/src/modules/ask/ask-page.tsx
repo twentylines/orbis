@@ -1,12 +1,12 @@
 import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconTrash } from '@tabler/icons-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { usePageFrame } from '@/desktop/page-frame';
 import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
-import { useWindowVisible } from '@/desktop/window-visibility';
+import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
@@ -14,7 +14,7 @@ import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
 import { effortName, modelsOf, modesFor, nameOf } from './ask-models';
 import { askSections } from './ask-sections';
-import { onQuestion, takeQuestion } from './ask-window';
+import { lookAt, onQuestion, takeWish } from './ask-window';
 import { Whole } from './ask-whole';
 import { useAsk, type Ask } from './use-ask';
 import { useResumes } from './use-resumes';
@@ -65,8 +65,11 @@ function AskWindow() {
 
   const fill = useRef<() => void>(undefined);
   fill.current = () => {
-    const question = takeQuestion();
-    if (question) {
+    const { question, conversation } = takeWish();
+    if (conversation) {
+      if (conversation !== current) ask.openConversation(conversation);
+      setListed(false);
+    } else if (question) {
       ask.fresh();
       ask.write(question);
       setListed(false);
@@ -77,6 +80,13 @@ function AskWindow() {
     fill.current?.();
     return onQuestion(() => fill.current?.());
   }, []);
+
+  const isLooked = useContext(WindowVisibilityContext) && !listed;
+  useEffect(() => {
+    if (!current || !isLooked) return;
+    lookAt(current);
+    return () => lookAt(undefined);
+  }, [current, isLooked]);
 
   const { waits } = ask;
   const call = usePageFrame()?.callFor;

@@ -12,7 +12,9 @@ import {
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
+import { useTranslation } from 'react-i18next';
 import { isComposingInput } from '@/lib/keyboard-input';
+import { AskCall } from '@/modules/ask/ask-call';
 import { AskChat } from '@/modules/ask/ask-chat';
 import { AskContext } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
@@ -101,6 +103,7 @@ export function AskBarLayer({
   resumes,
   early,
   open,
+  onOpen,
   onClose,
   onNews,
 }: {
@@ -112,6 +115,7 @@ export function AskBarLayer({
   /** What was typed while this was still loading. */
   early: RefObject<string>;
   open: boolean;
+  onOpen: () => void;
   onClose: () => void;
   /** Tells the small field what goes on while the bar is closed. */
   onNews: (news: AskNews | undefined) => void;
@@ -139,8 +143,9 @@ export function AskBarLayer({
   const flight = useRef<Flight>(undefined);
   const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes });
   const { working, waits, step, view } = ask;
-  const news =
-    open || view !== 'chat' || !ask.isLoaded ? undefined : waits ? 'Waiting for you' : working ? (step ?? 'Working on it') : 'Answer ready';
+  const { t } = useTranslation();
+  const call = t(ask.waiting[0]?.type === 'request' ? 'ASK_CALL_ANSWER' : 'ASK_CALL_OK');
+  const news = open || view !== 'chat' || !ask.isLoaded ? undefined : waits ? call : working ? (step ?? 'Working on it') : 'Answer ready';
   useEffect(() => onNews(news ? { text: news, working: working && !waits } : undefined), [news, working, waits, onNews]);
   const { user } = useAppContext();
   const looked = open && view === 'chat' ? ask.current : null;
@@ -504,7 +509,21 @@ export function AskBarLayer({
   const removal = ask.removing ? (
     <UninstallDialog anchor={trigger} menuItem={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} />
   ) : null;
-  if (!shown || !place) return removal;
+  if (!shown || !place)
+    return (
+      <>
+        {removal}
+        <AskCall
+          field={trigger}
+          waiting={!open && waits ? ask.waiting : []}
+          problem={ask.problem}
+          deciding={ask.deciding}
+          onDecide={ask.decide}
+          onAnswer={ask.answer}
+          onOpen={onOpen}
+        />
+      </>
+    );
 
   const listed = ask.view !== 'chat' && !ask.doing;
   const models = picking !== false && ask.choice;

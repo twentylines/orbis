@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Шаље се…",
   "ASK_QUEUED_STEER": "Усмери",
   "ASK_QUEUED_SEND": "Пошаљи",
-  "ASK_QUEUED_REMOVE": "Уклони"
+  "ASK_QUEUED_REMOVE": "Уклони",
+  "ASK_CALL_OK": "Чека вашу сагласност",
+  "ASK_CALL_ANSWER": "Има питање",
+  "ASK_CALL_COUNT": "На чекању: {{number}}",
+  "ASK_CALL_LATER": "Касније",
+  "ASK_CALL_OPEN": "Отвори"
 }

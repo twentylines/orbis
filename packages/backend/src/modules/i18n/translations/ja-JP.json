@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "送信中…",
   "ASK_QUEUED_STEER": "軌道修正",
   "ASK_QUEUED_SEND": "送信",
-  "ASK_QUEUED_REMOVE": "削除"
+  "ASK_QUEUED_REMOVE": "削除",
+  "ASK_CALL_OK": "確認が必要です",
+  "ASK_CALL_ANSWER": "質問があります",
+  "ASK_CALL_COUNT": "{{number}}件が待機中",
+  "ASK_CALL_LATER": "あとで",
+  "ASK_CALL_OPEN": "開く"
 }

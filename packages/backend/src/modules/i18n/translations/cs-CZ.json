@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Odesílá se…",
   "ASK_QUEUED_STEER": "Nasměrovat",
   "ASK_QUEUED_SEND": "Odeslat",
-  "ASK_QUEUED_REMOVE": "Odebrat"
+  "ASK_QUEUED_REMOVE": "Odebrat",
+  "ASK_CALL_OK": "Potřebuje váš souhlas",
+  "ASK_CALL_ANSWER": "Má otázku",
+  "ASK_CALL_COUNT": "Čeká: {{number}}",
+  "ASK_CALL_LATER": "Později",
+  "ASK_CALL_OPEN": "Otevřít"
 }

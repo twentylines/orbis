@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "正在傳送…",
   "ASK_QUEUED_STEER": "引導",
   "ASK_QUEUED_SEND": "傳送",
-  "ASK_QUEUED_REMOVE": "移除"
+  "ASK_QUEUED_REMOVE": "移除",
+  "ASK_CALL_OK": "需要你的確認",
+  "ASK_CALL_ANSWER": "有一個問題",
+  "ASK_CALL_COUNT": "{{number}} 項待處理",
+  "ASK_CALL_LATER": "稍後",
+  "ASK_CALL_OPEN": "開啟"
 }

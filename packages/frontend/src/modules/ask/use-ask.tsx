@@ -8,7 +8,6 @@ import type {
   AssistantMode,
   AssistantPage,
   AssistantQueued,
-  AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -26,12 +25,13 @@ import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
 import { dropConversation, keepConversation } from './ask-kept';
 import { readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
-import type { RequestAnswer } from './ask-agent';
-import { stepOf, waitsFor } from './ask-chat';
+import { stepOf } from './ask-chat';
+import { waitingIn } from './ask-waiting';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
 import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
+import { useDecisions } from './use-decisions';
 
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
@@ -88,12 +88,12 @@ export function useAsk({
   const [sent, setSent] = useState<{ text: string; from: number }>();
   const [wishedMode, setWishedMode] = useState<AssistantMode>();
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
-  const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
   const { rows: found, asks, pending, nameOf, launchOf } = useAskRows(text, scope, open && view === 'search');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
+  const { deciding, setBusy, decide, answer } = useDecisions(id, conversation);
   const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
   const list = useQuery({
     queryKey: listKey,
@@ -136,13 +136,6 @@ export function useAsk({
   const messages = data?.messages ?? [];
   const queued = data?.queued ?? [];
   const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? last?.mode ?? 'ask';
-  const setBusy = (item: string, isBusy: boolean) =>
-    setDeciding((now) => {
-      const next = new Set(now);
-      if (isBusy) next.add(item);
-      else next.delete(item);
-      return next;
-    });
   const ask = useMutation({
     meta: { invalidates: false },
     mutationFn: async (question: string) => {
@@ -179,22 +172,6 @@ export function useAsk({
     mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
     onSuccess: () => void conversation.refetch(),
   });
-  const decide = useMutation({
-    meta: { invalidates: false },
-    mutationFn: ({ action, confirm, always }: { action: AssistantAction; confirm: boolean; always?: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
-        body: { confirm, ...(always && !action.reviewing ? { always } : {}) },
-        timeout: 150_000,
-        refused,
-      }) as Promise<AssistantConversation>,
-    onMutate: ({ action }) => setBusy(action.id, true),
-    onSuccess: (next, { confirm }) => {
-      show(next);
-      if (confirm) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== assistantKey[0] });
-    },
-    onError: () => void conversation.refetch(),
-    onSettled: (_data, _error, { action }) => setBusy(action.id, false),
-  });
   const changeMode = useMutation({
     meta: { invalidates: false },
     mutationFn: async (next: AssistantMode) => {
@@ -215,21 +192,6 @@ export function useAsk({
   const allowUnattended = async (credentials: { password: string; totpCode?: string }) => {
     await requestJson('/api/assistant/unattended', { body: { allow: true, ...credentials }, timeout: 20_000, refused });
     changeMode.mutate('unattended');
-  };
-  /** Outside of the query cache, so that a private value is gone as soon as it was sent. */
-  const answer = async (request: AssistantRequest, given: RequestAnswer) => {
-    setBusy(request.id, true);
-    try {
-      show(
-        (await requestJson(`/api/assistant/conversations/${id}/requests/${request.id}`, {
-          body: given,
-          timeout: 30_000,
-          refused,
-        })) as AssistantConversation,
-      );
-    } finally {
-      setBusy(request.id, false);
-    }
   };
   const compact = useMutation({
     meta: { invalidates: false },
@@ -444,7 +406,8 @@ export function useAsk({
 
   const { doing } = doer;
   const latest = messages.at(-1);
-  const waits = !ask.isPending && waitsFor(latest);
+  const waiting = waitingIn(latest);
+  const waits = !ask.isPending && waiting.length > 0;
   const isRead = open && view === 'chat' && data !== undefined && !busy && !waits;
   useEffect(() => {
     if (isRead && id) dropConversation('unseen', user.id, id);
@@ -510,6 +473,7 @@ export function useAsk({
     working: busy,
     /** The next word is up to the person. */
     waits,
+    waiting,
     step: busy && !waits ? stepOf(latest) : undefined,
     lit: busy && !waits,
     sent: sent?.text ?? '',
@@ -577,7 +541,7 @@ export function useAsk({
       setSelected(0);
       setDeleting(undefined);
       if (doing?.stage !== 'working') doer.clear();
-      if (!busy) fresh();
+      if (!busy && !waits) fresh();
     },
   };
 }

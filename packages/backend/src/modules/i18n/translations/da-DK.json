@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Sender nu…",
   "ASK_QUEUED_STEER": "Styr",
   "ASK_QUEUED_SEND": "Send",
-  "ASK_QUEUED_REMOVE": "Fjern"
+  "ASK_QUEUED_REMOVE": "Fjern",
+  "ASK_CALL_OK": "Afventer dit OK",
+  "ASK_CALL_ANSWER": "Har et spørgsmål",
+  "ASK_CALL_COUNT": "{{number}} venter",
+  "ASK_CALL_LATER": "Senere",
+  "ASK_CALL_OPEN": "Åbn"
 }

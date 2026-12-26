@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { openDashboardEventStream } from '@/lib/dashboard-event-stream';
 import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
+import { waitingIn } from '../ask/ask-waiting';
 import { choiceMayDiffer } from '../themes/theme-choice';
 import { assistantKey } from './assistant-access';
 
@@ -33,9 +34,9 @@ export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
   const refused = useRefusal();
   const [attempt, setAttempt] = useState(0);
-  // An answer that is still being written is followed even while nobody looks, and read once to know whether it is.
+  // An answer that is still being written or waits for the person is followed even while nobody looks, and read once to know whether it is.
   const known = client.getQueryData<AssistantConversation>(conversationKey(id));
-  const active = open || !known || known.messages.at(-1)?.state === 'running' || isTracking(known);
+  const active = open || !known || known.messages.at(-1)?.state === 'running' || isTracking(known) || waitingIn(known.messages.at(-1)).length > 0;
   const query = useQuery({
     queryKey: conversationKey(id),
     queryFn: ({ signal }) =>
@@ -43,8 +44,9 @@ export function useConversation(id: string | null, open: boolean) {
     enabled: active && id !== null,
     retry: false,
     refetchInterval: ({ state }) =>
-      isTracking(state.data)
-        ? 3000
+      isTracking(state.data) || waitingIn(state.data?.messages.at(-1)).length
+        ? // It may be answered on another device.
+          3000
         : // The next question goes out by itself after an answer that ended well.
           state.data?.queued?.length && state.data.messages.at(-1)?.state === 'done'
           ? 1500

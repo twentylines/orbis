@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "正在发送…",
   "ASK_QUEUED_STEER": "引导",
   "ASK_QUEUED_SEND": "发送",
-  "ASK_QUEUED_REMOVE": "移除"
+  "ASK_QUEUED_REMOVE": "移除",
+  "ASK_CALL_OK": "需要你的确认",
+  "ASK_CALL_ANSWER": "有一个问题",
+  "ASK_CALL_COUNT": "{{number}} 项待处理",
+  "ASK_CALL_LATER": "稍后",
+  "ASK_CALL_OPEN": "打开"
 }

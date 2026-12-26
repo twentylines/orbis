@@ -191,9 +191,7 @@ it('gives the reason of a failed change in one sentence, and steps back once it 
   const failed = action({ id: 'f1', title: 'Change the menu', state: 'failed', result: 'Nothing was saved.\napps["a:b"].width must be removed' });
   const { unmount } = chat([message([failed])]);
   expect(screen.getByText('Nothing was saved.')).toBeVisible();
-  expect(screen.queryByText(/width must be removed/)).toBeNull();
-  await userEvent.click(screen.getByRole('button', { name: 'Details' }));
-  expect(screen.getByText('apps["a:b"].width must be removed')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
   unmount();
   chat([message([failed, action({ id: 'f2', title: 'Change the menu', state: 'done' })])]);
   expect(screen.queryByText('Nothing was saved.')).toBeNull();

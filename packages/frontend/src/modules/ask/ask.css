@@ -754,36 +754,9 @@ output.ask-compaction::after,
   overflow-wrap: anywhere;
 }
 .ask-reason {
-  display: grid;
-  justify-items: start;
-  gap: 8px;
   padding-inline-start: 44px;
   color: var(--desktop-muted);
   font-size: 0.875rem;
-  overflow-wrap: anywhere;
-}
-.ask-reason > p {
-  margin: 0;
-}
-.ask-reason > button {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  font-weight: 600;
-}
-.ask-reason > button:hover {
-  color: var(--desktop-ink);
-}
-.ask-reason > button > svg {
-  transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.ask-reason > button[aria-expanded="true"] > svg {
-  rotate: 180deg;
 }
 .ask-steps svg {
   flex: none;
@@ -834,11 +807,6 @@ output.ask-compaction::after,
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
-}
-.ask-reason > .ask-code {
-  box-sizing: border-box;
-  width: 100%;
-  max-height: 8.5em;
 }
 .ask-answers > label {
   display: flex;
@@ -1148,7 +1116,7 @@ output.ask-compaction::after,
   color: var(--desktop-negative);
   font-size: 0.8125rem;
 }
-:is(.ask-layer, .ask-models) :is(button, [tabindex]):focus-visible {
+:is(.ask-layer, .ask-models, .ask-call) :is(button, [tabindex]):focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: -2px;
 }
@@ -1226,13 +1194,13 @@ output.ask-compaction::after,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.ask-layer, .ask-models) *,
-  :is(.ask-layer, .ask-models) *::after {
+  :is(.ask-layer, .ask-models, .ask-call) *,
+  :is(.ask-layer, .ask-models, .ask-call) *::after {
     animation: none;
     transition: none;
   }
 }
-:root[data-orbis-motion="reduced"] :is(.ask-layer, .ask-models) :is(*, *::after) {
+:root[data-orbis-motion="reduced"] :is(.ask-layer, .ask-models, .ask-call) :is(*, *::after) {
   animation: none;
   transition: none;
 }

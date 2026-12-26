@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "지금 전송 중…",
   "ASK_QUEUED_STEER": "방향 조정",
   "ASK_QUEUED_SEND": "보내기",
-  "ASK_QUEUED_REMOVE": "제거"
+  "ASK_QUEUED_REMOVE": "제거",
+  "ASK_CALL_OK": "승인이 필요합니다",
+  "ASK_CALL_ANSWER": "질문이 있습니다",
+  "ASK_CALL_COUNT": "{{number}}개 대기 중",
+  "ASK_CALL_LATER": "나중에",
+  "ASK_CALL_OPEN": "열기"
 }

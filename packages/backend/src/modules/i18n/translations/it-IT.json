@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Invio in corso…",
   "ASK_QUEUED_STEER": "Reindirizza",
   "ASK_QUEUED_SEND": "Invia",
-  "ASK_QUEUED_REMOVE": "Rimuovi"
+  "ASK_QUEUED_REMOVE": "Rimuovi",
+  "ASK_CALL_OK": "Serve il tuo OK",
+  "ASK_CALL_ANSWER": "Ha una domanda",
+  "ASK_CALL_COUNT": "{{number}} in attesa",
+  "ASK_CALL_LATER": "Più tardi",
+  "ASK_CALL_OPEN": "Apri"
 }

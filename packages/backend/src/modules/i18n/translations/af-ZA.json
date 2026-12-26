@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Word nou gestuur…",
   "ASK_QUEUED_STEER": "Stuur by",
   "ASK_QUEUED_SEND": "Stuur",
-  "ASK_QUEUED_REMOVE": "Verwyder"
+  "ASK_QUEUED_REMOVE": "Verwyder",
+  "ASK_CALL_OK": "Benodig jou goedkeuring",
+  "ASK_CALL_ANSWER": "Het ’n vraag",
+  "ASK_CALL_COUNT": "{{number}} wag",
+  "ASK_CALL_LATER": "Later",
+  "ASK_CALL_OPEN": "Maak oop"
 }

@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Αποστολή τώρα…",
   "ASK_QUEUED_STEER": "Καθοδήγηση",
   "ASK_QUEUED_SEND": "Αποστολή",
-  "ASK_QUEUED_REMOVE": "Αφαίρεση"
+  "ASK_QUEUED_REMOVE": "Αφαίρεση",
+  "ASK_CALL_OK": "Χρειάζεται την έγκρισή σας",
+  "ASK_CALL_ANSWER": "Έχει μια ερώτηση",
+  "ASK_CALL_COUNT": "Σε αναμονή: {{number}}",
+  "ASK_CALL_LATER": "Αργότερα",
+  "ASK_CALL_OPEN": "Άνοιγμα"
 }

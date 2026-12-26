@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Đang gửi…",
   "ASK_QUEUED_STEER": "Điều hướng",
   "ASK_QUEUED_SEND": "Gửi",
-  "ASK_QUEUED_REMOVE": "Xóa"
+  "ASK_QUEUED_REMOVE": "Xóa",
+  "ASK_CALL_OK": "Cần bạn đồng ý",
+  "ASK_CALL_ANSWER": "Có câu hỏi",
+  "ASK_CALL_COUNT": "{{number}} đang chờ",
+  "ASK_CALL_LATER": "Để sau",
+  "ASK_CALL_OPEN": "Mở"
 }

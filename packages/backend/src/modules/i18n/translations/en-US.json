@@ -531,5 +531,10 @@
   "ASK_QUEUED_SENDING": "Sending now…",
   "ASK_QUEUED_STEER": "Steer",
   "ASK_QUEUED_SEND": "Send",
-  "ASK_QUEUED_REMOVE": "Remove"
+  "ASK_QUEUED_REMOVE": "Remove",
+  "ASK_CALL_OK": "Needs your OK",
+  "ASK_CALL_ANSWER": "Has a question",
+  "ASK_CALL_COUNT": "{{number}} waiting",
+  "ASK_CALL_LATER": "Later",
+  "ASK_CALL_OPEN": "Open"
 }

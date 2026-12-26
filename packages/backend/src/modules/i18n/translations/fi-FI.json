@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "Lähetetään nyt…",
   "ASK_QUEUED_STEER": "Ohjaa",
   "ASK_QUEUED_SEND": "Lähetä",
-  "ASK_QUEUED_REMOVE": "Poista"
+  "ASK_QUEUED_REMOVE": "Poista",
+  "ASK_CALL_OK": "Odottaa hyväksyntääsi",
+  "ASK_CALL_ANSWER": "Kysyy jotain",
+  "ASK_CALL_COUNT": "{{number}} odottaa",
+  "ASK_CALL_LATER": "Myöhemmin",
+  "ASK_CALL_OPEN": "Avaa"
 }

@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "נשלח עכשיו…",
   "ASK_QUEUED_STEER": "כיוון",
   "ASK_QUEUED_SEND": "שליחה",
-  "ASK_QUEUED_REMOVE": "הסרה"
+  "ASK_QUEUED_REMOVE": "הסרה",
+  "ASK_CALL_OK": "ממתין לאישור שלך",
+  "ASK_CALL_ANSWER": "יש שאלה",
+  "ASK_CALL_COUNT": "ממתינים: {{number}}",
+  "ASK_CALL_LATER": "אחר כך",
+  "ASK_CALL_OPEN": "פתיחה"
 }

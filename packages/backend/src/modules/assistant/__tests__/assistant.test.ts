@@ -1113,8 +1113,14 @@ it('passes a refusal to the next step without running the refused action', async
     say({ done: true });
   };
   await decide(id, action.id, false);
-  expect(actions(await ended(id))).toMatchObject([{ state: 'declined' }, { state: 'waiting', title: expect.stringContaining('Stop') }]);
+  const [, next] = actions(await ended(id));
+  expect(actions(await read(id))).toMatchObject([{ state: 'declined' }, { state: 'waiting', title: expect.stringContaining('Stop') }]);
   expect(received).not.toHaveBeenCalled();
+  const running = async () => (await send('GET', '/running')).json();
+  expect(await running()).toEqual({ conversation: id });
+  continuing = false;
+  await decide(id, next?.id ?? '', false);
+  await vi.waitFor(async () => expect(await running()).toEqual({ conversation: null }));
 });
 
 it('follows a task with the window closed and reports the real failure only once', async () => {

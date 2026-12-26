@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Şimdi gönderiliyor…",
   "ASK_QUEUED_STEER": "Yönlendir",
   "ASK_QUEUED_SEND": "Gönder",
-  "ASK_QUEUED_REMOVE": "Kaldır"
+  "ASK_QUEUED_REMOVE": "Kaldır",
+  "ASK_CALL_OK": "Onayınızı bekliyor",
+  "ASK_CALL_ANSWER": "Bir sorusu var",
+  "ASK_CALL_COUNT": "{{number}} bekliyor",
+  "ASK_CALL_LATER": "Sonra",
+  "ASK_CALL_OPEN": "Aç"
 }

@@ -91,7 +91,17 @@ export function AskBar() {
             />
           }
         >
-          <Layer trigger={trigger} wish={wish} first={first} resumes={resumes} early={early} open={open} onClose={close} onNews={setNews} />
+          <Layer
+            trigger={trigger}
+            wish={wish}
+            first={first}
+            resumes={resumes}
+            early={early}
+            open={open}
+            onOpen={() => show('all')}
+            onClose={close}
+            onNews={setNews}
+          />
         </Suspense>
       ) : null}
     </>

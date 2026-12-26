@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Küldés most…",
   "ASK_QUEUED_STEER": "Irányítás",
   "ASK_QUEUED_SEND": "Küldés",
-  "ASK_QUEUED_REMOVE": "Eltávolítás"
+  "ASK_QUEUED_REMOVE": "Eltávolítás",
+  "ASK_CALL_OK": "Jóváhagyásra vár",
+  "ASK_CALL_ANSWER": "Kérdése van",
+  "ASK_CALL_COUNT": "{{number}} várakozik",
+  "ASK_CALL_LATER": "Később",
+  "ASK_CALL_OPEN": "Megnyitás"
 }

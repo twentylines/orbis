@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Отправляется…",
   "ASK_QUEUED_STEER": "Направить",
   "ASK_QUEUED_SEND": "Отправить",
-  "ASK_QUEUED_REMOVE": "Убрать"
+  "ASK_QUEUED_REMOVE": "Убрать",
+  "ASK_CALL_OK": "Нужно ваше согласие",
+  "ASK_CALL_ANSWER": "Есть вопрос",
+  "ASK_CALL_COUNT": "Ожидают: {{number}}",
+  "ASK_CALL_LATER": "Позже",
+  "ASK_CALL_OPEN": "Открыть"
 }

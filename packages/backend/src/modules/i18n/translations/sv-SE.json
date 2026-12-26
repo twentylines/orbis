@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Skickar nu…",
   "ASK_QUEUED_STEER": "Styr",
   "ASK_QUEUED_SEND": "Skicka",
-  "ASK_QUEUED_REMOVE": "Ta bort"
+  "ASK_QUEUED_REMOVE": "Ta bort",
+  "ASK_CALL_OK": "Väntar på ditt OK",
+  "ASK_CALL_ANSWER": "Har en fråga",
+  "ASK_CALL_COUNT": "{{number}} väntar",
+  "ASK_CALL_LATER": "Senare",
+  "ASK_CALL_OPEN": "Öppna"
 }

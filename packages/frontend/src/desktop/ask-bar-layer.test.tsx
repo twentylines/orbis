@@ -8,6 +8,7 @@ vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
 vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
 vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => true }));
 
 const opus = { program: { id: 'claude:1', name: 'Claude Code' }, model: { id: 'opus', name: 'Opus', efforts: [] }, effort: 'default' };
@@ -18,6 +19,7 @@ const idle = {
   rows: [],
   messages: [],
   queued: [],
+  waiting: [],
   mode: 'ask',
   choice: opus,
   shown: opus,
@@ -36,6 +38,7 @@ const layer = (first?: string) => (
         first,
         resumes: undefined,
         open: true,
+        onOpen: vi.fn(),
         onClose: vi.fn(),
         onNews: vi.fn(),
         wish: { count: 1, scope: 'all', text: '' },

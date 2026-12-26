@@ -5,9 +5,11 @@ import { readJson } from '@/lib/dashboard-json';
 export const assistantEvent = 'orbis-open-assistant';
 
 /** Opens the panel. A question is only filled in, because sending it hands it to the AI company. */
-export function openAssistant(question = '') {
-  window.dispatchEvent(new CustomEvent(assistantEvent, { detail: { question } }));
+export function openAssistant(question = '', conversation?: string) {
+  window.dispatchEvent(new CustomEvent(assistantEvent, { detail: { question, conversation } }));
 }
+export const assistantConversation = (event: Event) =>
+  event instanceof CustomEvent && typeof event.detail?.conversation === 'string' ? (event.detail.conversation as string) : undefined;
 
 export function assistantQuestion(event: Event) {
   const question: unknown = event instanceof CustomEvent ? event.detail?.question : undefined;

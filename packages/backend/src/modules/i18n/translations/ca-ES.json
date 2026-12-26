@@ -516,5 +516,10 @@
   "ASK_QUEUED_SENDING": "S’està enviant ara…",
   "ASK_QUEUED_STEER": "Redirigeix",
   "ASK_QUEUED_SEND": "Envia",
-  "ASK_QUEUED_REMOVE": "Elimina"
+  "ASK_QUEUED_REMOVE": "Elimina",
+  "ASK_CALL_OK": "Necessita el teu permís",
+  "ASK_CALL_ANSWER": "Té una pregunta",
+  "ASK_CALL_COUNT": "{{number}} en espera",
+  "ASK_CALL_LATER": "Més tard",
+  "ASK_CALL_OPEN": "Obre"
 }

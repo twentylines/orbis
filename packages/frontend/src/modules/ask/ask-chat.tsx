@@ -5,7 +5,6 @@ import {
   IconArchive,
   IconArrowUpRight,
   IconCheck,
-  IconChevronDown,
   IconDatabase,
   IconDownload,
   IconFileText,
@@ -28,12 +27,14 @@ import type {
 } from '@runtipi/common/schemas/assistant';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
+import { ErrorDetails } from '@/components/error-details/error-details';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
 import { AskView } from './ask-view';
+import { waitingIn } from './ask-waiting';
 
 export type NameOf = (app: string) => string | undefined;
 type OpenerOf = (app: string) => (() => void) | undefined;
@@ -173,31 +174,6 @@ const verbs: Record<string, string> = {
   run_in_app: 'Run',
 };
 
-/** The first line is for people. What follows helps the assistant to do it better. */
-function Reason({ result }: { result: string }) {
-  const [open, setOpen] = useState(false);
-  const id = useId();
-  const [words = '', ...more] = result.trim().split('\n');
-  const details = more.join('\n').trim();
-  return (
-    <div className="ask-reason">
-      <p>{words}</p>
-      {details ? (
-        <button type="button" part="chat.note" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
-          Details
-          <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
-        </button>
-      ) : null}
-      {details && open ? (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Long details need keyboard scrolling.
-        <pre part="code" className="ask-code" id={id} tabIndex={0}>
-          {details}
-        </pre>
-      ) : null}
-    </div>
-  );
-}
-
 /** The steps Orbis reported so far. The last one is still going on. */
 function Steps({ action }: { action: AssistantAction }) {
   const { state, progress } = action;
@@ -241,7 +217,19 @@ function Steps({ action }: { action: AssistantAction }) {
 }
 
 /** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
-function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAction; pending: boolean; onDecide: Decide; onOpen?: () => void }) {
+function Permission({
+  action,
+  isBare,
+  pending,
+  onDecide,
+  onOpen,
+}: {
+  action: AssistantAction;
+  isBare?: boolean;
+  pending: boolean;
+  onDecide: Decide;
+  onOpen?: () => void;
+}) {
   const { title, subject, details, approval, state } = action;
   const target = approval?.target;
   const app = subject?.app;
@@ -252,7 +240,11 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
   const open = state === 'waiting' || action.reviewing;
   const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
   return (
-    <section part="chat.permission" className="ask-permission" aria-label={action.server ? `${title} on ${action.server.name}` : title}>
+    <section
+      part={isBare ? undefined : 'chat.permission'}
+      className="ask-permission"
+      aria-label={action.server ? `${title} on ${action.server.name}` : title}
+    >
       <div className="ask-permission-top">
         <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
         <b part="chat.permission.title">{title}</b>
@@ -333,7 +325,11 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
       ) : (
         <Steps action={action} />
       )}
-      {action.result && (state === 'failed' || state === 'unsure') && !action.reviewing ? <Reason result={action.result} /> : null}
+      {action.result && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
+        <div className="ask-reason">
+          <ErrorDetails error={action.result} />
+        </div>
+      ) : null}
       {onOpen ? (
         <div part="chat.permission.actions" className="ask-answers">
           <button part="button" type="button" data-yes="" aria-label={`Open ${subject?.name}`} onClick={onOpen}>
@@ -342,6 +338,26 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
         </div>
       ) : null}
     </section>
+  );
+}
+
+export type DecisionProps = {
+  part: AssistantAction | AssistantRequest;
+  /** Something around it is the card already. */
+  isBare?: boolean;
+  pending: boolean;
+  onDecide: Decide;
+  onAnswer: Given;
+  /** Opens the app this installed. */
+  onOpen?: () => void;
+};
+
+/** What the person has to allow or answer, in the conversation and wherever else Orbis asks for it. */
+export function Decision({ part, isBare, pending, onDecide, onAnswer, onOpen }: DecisionProps) {
+  return part.type === 'action' ? (
+    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onOpen={onOpen} />
+  ) : (
+    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} />
   );
 }
 
@@ -355,9 +371,6 @@ const blocksOf = (parts: readonly AssistantPart[]) =>
     else blocks.push({ looks: [part] });
     return blocks;
   }, []);
-/** Nothing goes on until the person answers this. */
-export const waitsFor = (message: AssistantMessage | undefined) =>
-  message?.parts.some((part) => (part.type === 'action' || part.type === 'request') && part.state === 'waiting') ?? false;
 export const stepOf = (message: AssistantMessage | undefined) =>
   message?.parts.flatMap((part) => (part.type === 'steps' ? part.steps : [])).find(({ state }) => state === 'doing')?.text;
 
@@ -390,7 +403,7 @@ function Answer({
   const isBusy =
     parts.at(-1)?.type === 'text' ||
     stepOf(message) !== undefined ||
-    waitsFor(message) ||
+    waitingIn(message).length > 0 ||
     parts.some((part) => (part.type === 'action' || part.type === 'compaction') && part.state === 'running');
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
@@ -403,20 +416,24 @@ function Answer({
           <p key={block.id} part="chat.note" className="ask-note">
             {block.title}: this did not work the first time
           </p>
-        ) : block.type === 'action' ? (
-          <Permission
+        ) : block.type === 'action' || block.type === 'request' ? (
+          <Decision
             key={block.id}
-            action={block}
+            part={block}
             pending={deciding.has(block.id)}
             onDecide={onDecide}
+            onAnswer={onAnswer}
             onOpen={
-              !running && !block.server && block.state === 'done' && block.approval?.tool === 'install_app' && block.subject?.app
+              block.type === 'action' &&
+              !running &&
+              !block.server &&
+              block.state === 'done' &&
+              block.approval?.tool === 'install_app' &&
+              block.subject?.app
                 ? openerOf(block.subject.app)
                 : undefined
             }
           />
-        ) : block.type === 'request' ? (
-          <Request key={block.id} request={block} pending={deciding.has(block.id)} onAnswer={onAnswer} />
         ) : block.type === 'steps' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Plan key={index} {...block} />

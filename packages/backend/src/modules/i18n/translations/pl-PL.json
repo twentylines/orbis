@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Wysyłanie…",
   "ASK_QUEUED_STEER": "Pokieruj",
   "ASK_QUEUED_SEND": "Wyślij",
-  "ASK_QUEUED_REMOVE": "Usuń"
+  "ASK_QUEUED_REMOVE": "Usuń",
+  "ASK_CALL_OK": "Potrzebuje Twojej zgody",
+  "ASK_CALL_ANSWER": "Ma pytanie",
+  "ASK_CALL_COUNT": "Oczekuje: {{number}}",
+  "ASK_CALL_LATER": "Później",
+  "ASK_CALL_OPEN": "Otwórz"
 }

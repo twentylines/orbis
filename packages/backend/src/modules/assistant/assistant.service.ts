@@ -115,6 +115,8 @@ export class AssistantService implements OnModuleDestroy {
   private readonly held = new Map<string, { conversation: Promise<SavedConversation | null>; users: number }>();
   private readonly watching = new Map<string, AbortController>();
   private readonly deciding = new Set<string>();
+  /** Conversations that wait for the person, also after the answer that asked has ended. */
+  private readonly unanswered = new Map<string, { userId: number; until: number }>();
   private starting = 0;
   private readonly waiting = new Set<string>();
   private readonly sending = new Set<string>();
@@ -174,6 +176,7 @@ export class AssistantService implements OnModuleDestroy {
       .catch((error) => this.logger.warn(`The Host could not clear assistant data: ${String(error)}`));
     const open = [...this.held.keys()];
     this.held.clear();
+    this.unanswered.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
   }
 
@@ -571,8 +574,9 @@ export class AssistantService implements OnModuleDestroy {
     return this.store.list(userId);
   }
 
-  /** The conversation Orbis works on for this person, whether or not a page looks at it. */
+  /** The conversation that waits for this person or that Orbis works on, whether or not a page looks at it. */
   async running(userId: number) {
+    for (const [id, one] of this.unanswered) if (one.userId === userId && one.until > Date.now()) return id;
     for (const [id, { conversation }] of [...this.held].reverse()) {
       const current = await conversation.catch(() => null);
       if (current?.userId === userId && (this.runs.has(id) || Object.values(current.suggestions).some(({ stage }) => stage))) return id;
@@ -673,6 +677,7 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, async () => {
       await this.stop(id, userId);
       this.held.delete(id);
+      this.unanswered.delete(id);
       await this.store.remove(id);
     });
   }
@@ -954,7 +959,11 @@ export class AssistantService implements OnModuleDestroy {
     const entry = this.held.get(conversation.id);
     if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) {
       await this.store.save(conversation);
-      this.runs.get(conversation.id)?.changed.next();
+      const { id, userId, suggestions } = conversation;
+      if (Object.values(suggestions).some(({ stage }) => !stage || stage === 'review'))
+        this.unanswered.set(id, { userId, until: Date.now() + suggestionLife });
+      else this.unanswered.delete(id);
+      this.runs.get(id)?.changed.next();
     }
   }
 

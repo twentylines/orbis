@@ -517,5 +517,10 @@
   "ASK_QUEUED_SENDING": "Se trimite acum…",
   "ASK_QUEUED_STEER": "Redirecționează",
   "ASK_QUEUED_SEND": "Trimite",
-  "ASK_QUEUED_REMOVE": "Elimină"
+  "ASK_QUEUED_REMOVE": "Elimină",
+  "ASK_CALL_OK": "Are nevoie de acordul tău",
+  "ASK_CALL_ANSWER": "Are o întrebare",
+  "ASK_CALL_COUNT": "{{number}} în așteptare",
+  "ASK_CALL_LATER": "Mai târziu",
+  "ASK_CALL_OPEN": "Deschide"
 }
