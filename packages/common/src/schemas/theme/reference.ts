@@ -39,7 +39,13 @@ No scripts, no addresses outside the folder.
 "api" is the Daymoon Engine the folder was made for: ${contractVersion}, or a version such as "1.2" in quotes when it uses names added in 1.2. Orbis with a
 newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
 New in 1.1: progress.html with its values and actions, session.waking, login.first, session.reason reconnect, and the parts loading, lane, lane.moment, lane.timeline and lane.panel.
-New in 1.2: widgets on the desktop, with the slot widgets, the parts desktop.widgets and desktop.widget, menu.widget.html, the dialog [add-widget], widget.title, widget.sizes, and the actions add-widget, size-widget, refresh-widget and remove-widget; the part desktop.selection, icon.count and bin.selected for choosing several icons.`,
+New in 1.2: widgets on the desktop, with the slot widgets, the parts desktop.widgets and desktop.widget, menu.widget.html, the dialog [add-widget], widget.title, widget.sizes, and the actions add-widget, size-widget, refresh-widget and remove-widget; the part desktop.selection, icon.count and bin.selected for choosing several icons.
+New in 1.3: "uses", for names of a newer engine.`,
+  uses: () => `## Names of a newer engine (theme.json "uses")
+A theme can use names newer than its "api" and still work without them: list them under the engine that has them. Where Orbis does not have such a name,
+only what names it is left out: the element with everything in it, the css rule, the token. <if uses="..."> with not says what stands there instead.
+"api": "1.2", "uses": { "1.4": ["new.part"] }
+<if uses="new.part"><part name="new.part"/></if><if uses="new.part" not><p>{server.name}</p></if>`,
   smallest: () => `## Smallest theme
 
 theme.json

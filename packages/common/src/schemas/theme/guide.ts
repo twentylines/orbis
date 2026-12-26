@@ -28,6 +28,8 @@ A template is plain HTML with class="own-name" and these pieces, all by their pu
 
 Part names begin with: ${families}.
 
+${sections.uses()}
+
 ## Example, complete
 ${example}
 ## Steps

@@ -1,4 +1,5 @@
 import type { CheckedFolder, Files } from '@runtipi/common/schemas/theme/check';
+import { engineNeeded } from '@runtipi/common/schemas/theme/manifest';
 import { themeOf } from './theme-check';
 
 const readmeOf = (files: Files) => {
@@ -14,7 +15,7 @@ const written = <Value extends object>(value: Value) =>
 export function pageOf(files: Files, checked: CheckedFolder) {
   const manifest = themeOf(checked);
   if (!manifest) throw new Error('Only a theme that passed the check has a page.');
-  const { id, name, version, api, engine, author, licence, description, website, repository, changes, icon, icons } = manifest;
+  const { id, name, version, api, author, licence, description, website, repository, changes, icon, icons } = manifest;
   const { category, keywords, sounds, phone, schemes, screenshots } = manifest;
   return {
     id,
@@ -34,7 +35,7 @@ export function pageOf(files: Files, checked: CheckedFolder) {
       website,
       source: repository,
     }),
-    engine,
+    engine: engineNeeded(manifest),
     contents: {
       screens: Object.keys(checked.templates).sort(),
       icons: Object.keys(icons).length,

@@ -95,6 +95,24 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     note(folderFile(kind), `The folder has more than ${limits.files} files.`, 'Remove files you do not use.');
     return result();
   }
+  const read = (path: string) => {
+    const contents = files.get(path);
+    if (!contents) return null;
+    if (contents.byteLength > limits.textBytes) {
+      note(path, `This file is larger than ${limits.textBytes / 1024} KB.`, 'Shorten it.');
+      return null;
+    }
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(contents);
+    } catch {
+      note(path, 'This file is not saved as UTF-8.', 'Save it again as UTF-8 text.');
+      return null;
+    }
+  };
+  const source = read(folderFile(kind));
+  const checked = source === null ? null : kind === 'theme' ? checkManifest(source, 'theme', here) : checkManifest(source, 'widget', here);
+  const uses = checked?.uses ?? new Map<string, boolean>();
+  const absent: string[] = [];
   let bytes = 0;
   const assets = new Set<string>();
   for (const [path, contents] of files) {
@@ -118,6 +136,10 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     const allowed = kind === 'widget' ? ['widget'] : templateNames.filter((name) => name !== 'widget');
     if (kind === 'widget' && path === 'template.html') continue;
     if (template && kind === 'theme' && (allowed as string[]).includes(template)) continue;
+    if (template && kind === 'theme' && uses.get(template) === false) {
+      absent.push(template);
+      continue;
+    }
     const near = template ? suggest(template, allowed) : undefined;
     note(
       path,
@@ -133,23 +155,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   if (bytes > limits.folderBytes)
     note(folderFile(kind), `The folder is larger than ${limits.folderBytes / 1024 / 1024} MB.`, 'Save pictures smaller, for example as webp.');
 
-  const read = (path: string) => {
-    const contents = files.get(path);
-    if (!contents) return null;
-    if (contents.byteLength > limits.textBytes) {
-      note(path, `This file is larger than ${limits.textBytes / 1024} KB.`, 'Shorten it.');
-      return null;
-    }
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(contents);
-    } catch {
-      note(path, 'This file is not saved as UTF-8.', 'Save it again as UTF-8 text.');
-      return null;
-    }
-  };
-  const source = read(folderFile(kind));
-  if (source === null) return result();
-  const checked = kind === 'theme' ? checkManifest(source, 'theme', here) : checkManifest(source, 'widget', here);
+  if (!checked) return result();
   const { manifest } = checked;
   if (checked.newer) {
     newer = true;
@@ -179,6 +185,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
   };
   if (manifest) {
     manifest.screenshots.forEach(missing);
+    checked.spare.forEach(missing);
     if ('sounds' in manifest) {
       if (manifest.icon) missing(manifest.icon);
       for (const path of Object.values(manifest.sounds)) missing(path);
@@ -205,6 +212,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       file: path,
       assets,
       ...(api && { api }),
+      ...(kind === 'theme' && { uses }),
       data: { ...(names?.data ?? within<{ type: ValueType }>(knownData, name)), ...options.data },
       lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
@@ -212,6 +220,14 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     if (templatesToCome.includes(name))
       note(path, 'This Orbis does not show this template yet.', 'The look of Orbis stays there. The rest of the theme works.', 'warning');
     templates[name] = template.nodes;
+    for (const entry of template.classes) classes.add(entry);
+    for (const entry of template.assets) used.add(entry);
+  }
+
+  for (const name of absent) {
+    const path = `templates/${name}.html`;
+    const template = checkTemplate(read(path) ?? '', 'shell', { file: path, assets, ...(api && { api }), uses, absent: true });
+    messages.push(...template.messages);
     for (const entry of template.classes) classes.add(entry);
     for (const entry of template.assets) used.add(entry);
   }
@@ -248,6 +264,7 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       assets,
       ...(manifest && 'schemes' in manifest && { schemes: manifest.schemes.map(({ id }) => id) }),
       ...(api && { api }),
+      uses,
       ...(manifest && isId(manifest.id) && { id: manifest.id }),
       ...(kind === 'widget' && { scope: `[data-widget="${manifest && isId(manifest.id) ? manifest.id : 'invalid'}"]` }),
     });

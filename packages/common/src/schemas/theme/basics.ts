@@ -79,6 +79,9 @@ export const limits = {
   zIndex: 10,
   schemes: 12,
   listEntries: 60,
+  /** "uses" of theme.json: engines, and names under each. */
+  usedEngines: 20,
+  usedNames: 100,
   /** All scenes of a startup or shutdown together. */
   sceneSeconds: 12,
   /** How long scenes may go on after Orbis is ready. An update or power action never waits for them. */
