@@ -148,3 +148,74 @@ it.each([
   fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Backspace' });
   expect(fresh).toHaveBeenCalledTimes(left);
 });
+
+/** A panel of 300 px over a conversation, with the places a real browser would give. */
+const scrolls = (html = '') => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 300;
+  render(layer());
+  settle();
+  const room = document.querySelector<HTMLElement>('.ask-scroll') as HTMLElement;
+  document.querySelector('.ask-content')?.insertAdjacentHTML('beforeend', html);
+  const view = window.innerHeight - 16;
+  let top = 0;
+  const written: number[] = [];
+  const end = () => Math.max(0, state.tall - view);
+  Object.defineProperties(room, {
+    clientHeight: { get: () => view },
+    scrollHeight: { get: () => state.tall },
+    scrollTop: {
+      get: () => Math.min(top, end()),
+      set: (next: number) => {
+        top = Math.min(Math.max(0, next), end());
+        written.push(top);
+      },
+    },
+  });
+  const wheel = (by: number) => {
+    fireEvent.wheel(room, { deltaY: by });
+    top = Math.min(Math.max(0, room.scrollTop + by), end());
+    fireEvent.scroll(room);
+  };
+  return { room, wheel, written, end };
+};
+
+it('never moves the conversation while somebody scrolls, and follows its end again afterwards', () => {
+  vi.useFakeTimers({ toFake: ['performance'] });
+  const { room, wheel, written, end } = scrolls();
+  say(4000);
+  expect(room.scrollTop).toBe(end());
+  written.length = 0;
+  for (let step = 1; step <= 3; step++) {
+    wheel(-1);
+    say(4000 + step * 24);
+  }
+  vi.advanceTimersByTime(1000);
+  say(4200);
+  expect(written).toEqual([]);
+  wheel(400);
+  expect(room.scrollTop).toBe(end());
+  vi.advanceTimersByTime(20);
+  state.tall = 4260;
+  act(() => state.resized());
+  act(() => frames.shift()?.(performance.now()));
+  expect(written).toEqual([]);
+  vi.advanceTimersByTime(200);
+  settle();
+  expect(room.scrollTop).toBe(end());
+  vi.useRealTimers();
+});
+
+it('keeps a card that waits for an answer where it can be pressed while more is written below', () => {
+  const { room } = scrolls('<section class="ask-permission" data-asks="true"><div class="ask-answers"><button>Allow</button></div></section>');
+  const card = document.querySelector('.ask-permission') as HTMLElement;
+  Object.defineProperties(card, { offsetTop: { value: 1500 }, offsetHeight: { value: 200 } });
+  say(1720);
+  const { scrollTop } = room;
+  expect(scrollTop).toBeGreaterThan(0);
+  say(3000);
+  expect(room.scrollTop).toBe(scrollTop);
+  card.remove();
+  say(3010);
+  expect(room.scrollTop).toBe(3010 - (window.innerHeight - 16));
+});
