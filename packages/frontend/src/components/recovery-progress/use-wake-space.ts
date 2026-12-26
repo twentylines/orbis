@@ -129,7 +129,8 @@ export function useWakeSpace({
         const { state, step } = now.current;
         const moves = space.move(Math.min(0.05, passed / 1000), state, step);
         // A weak graphics chip gets fewer pixels, not fewer frames.
-        slow = passed > 21 && passed < 200 ? slow + 1 : Math.max(0, slow - 0.5);
+        slow = passed > 21 && passed < 400 ? slow + (passed > 45 ? 3 : 1) : Math.max(0, slow - 0.5);
+        if (slow > 24 && passed > 45) return give();
         const weak = slow > 12 && quality > 0.4;
         if (weak) {
           quality *= 0.78;

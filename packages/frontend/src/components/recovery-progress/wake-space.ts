@@ -327,7 +327,10 @@ export class WakeSpace {
 
   constructor(canvas: HTMLCanvasElement, light: Rgb, tint: Rgb) {
     const gl = canvas.getContext('webgl2', { antialias: false, depth: false, powerPreference: 'low-power', failIfMajorPerformanceCaveat: true });
-    if (!gl) throw new Error('No WebGL');
+    const info = gl?.getExtension('WEBGL_debug_renderer_info');
+    // Browsers draw on the processor without saying so, which takes it from everything else on the page.
+    const drawn = info ? String(gl?.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
+    if (!gl || /swiftshader|llvmpipe|softpipe|software|basic render/i.test(drawn)) throw new Error('No graphics chip');
     this.gl = gl;
     this.scene = build(gl, flat, scene);
     this.flight = build(gl, flight.replace('STARS', String(stars)), speck);
@@ -384,7 +387,7 @@ export class WakeSpace {
     const { width, height, focus, words, ratio } = stage;
     const here = age < 0 ? 0 : 1 - smooth(0, 1, this.back);
     const end = smooth(0, 1, this.end);
-    const born = Math.max(0, age - 0.2);
+    const born = Math.max(0, age - 0.25);
     const spread = Math.min(Math.max(width * 0.41, 300), height * 0.68, Math.max(200, (words.y - words.height - focus.y) * 3.6));
     const arrive = 1 - Math.exp(-Math.max(0, age - 0.45) / 1.15);
     const zoom = (0.03 + 0.85 * arrive + 0.22 * (1 - Math.exp(-age / 45))) * (1 - end * 0.97) * (0.35 + 0.65 * here);

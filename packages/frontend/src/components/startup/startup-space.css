@@ -509,6 +509,12 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
       background: var(--wake-text) top / 100% auto no-repeat;
       animation: wake-arrival-fade 260ms ease-out both;
     }
+    /* On a narrow screen the rings reach over its sides, so the way goes on into the star instead. */
+    @media (max-aspect-ratio: 1) {
+      &::before {
+        animation-name: wake-arrival-into, wake-arrival-fade;
+      }
+    }
     .orbis-startup-redesigned[data-workspace-space] .orbis-startup-copy {
       animation: orbit-arrival 420ms 160ms ease-out both;
     }
@@ -517,6 +523,11 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
 @keyframes wake-arrival-fall {
   to {
     transform: translateY(var(--fall)) rotate(38deg) scale(0.09);
+  }
+}
+@keyframes wake-arrival-into {
+  to {
+    transform: translateY(var(--fall)) scale(1.9);
   }
 }
 @keyframes wake-arrival-fade {
