@@ -2,6 +2,7 @@ import { answerViewLimits } from '@runtipi/common/schemas/theme/answer-view';
 import { actionFor } from '../agent-access/orbis-actions';
 import { jellyfinClient, privateName } from './assistant-secrets';
 import { appTools } from './assistant-apps';
+import { viewSources, writtenKinds } from './assistant-view-sources';
 import { assistantPages, type AssistantRequest, type AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -23,16 +24,27 @@ export const dialogs: Record<string, InsideTool> = {
   },
   show_view: {
     description:
-      'Draw a comparison, trend, choice, overview or controls to set values. Read get_widget_guide topic "answer". After disk_use send title, storage and the same server: Orbis fills in the measured numbers. Supply the returned id to replace it in this answer.',
+      'Draw an answer about this server. For apps, addresses, backups, updates, load and what this answer changed send only source: Orbis reads and draws it and returns what it shows, so read nothing before. After disk_use send only storage and the same server. For your own numbers send title, kind and rows. For anything else read get_widget_guide topic "answer" and send a template. Supply the returned id to replace it in this answer.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
+      source: { type: 'string', enum: viewSources },
+      app: { ...app, description: 'Only this app, for the sources apps and addresses.' },
+      kind: { type: 'string', enum: writtenKinds },
+      rows: {
+        type: 'array',
+        maxItems: answerViewLimits.rows,
+        items: { type: 'object' },
+        description:
+          'For bars {title,value}, for facts {title,value,unit} and optional share in percent. With the source server the hardware you found, {title,value}, also Model.',
+      },
+      unit: { type: 'string', enum: ['bytes', 'percent', 'rate', 'number', 'duration'], description: 'Of the values of bars.' },
       icon: { type: 'string' },
       template: { type: 'string', maxLength: answerViewLimits.template },
       server: {
         type: 'string',
         pattern: '\\S',
         maxLength: 64,
-        description: 'For storage, use the paired server name or id, or "local" for this server.',
+        description: 'For storage and the source server, use the paired server name or id, or "local" for this server.',
       },
       storage: { type: 'string', maxLength: 4096, description: 'Mount of a disk that disk_use measured in this answer, instead of a template.' },
       data: { type: 'object' },
@@ -41,7 +53,7 @@ export const dialogs: Record<string, InsideTool> = {
       computed: { type: 'object', additionalProperties: { type: 'string' } },
       id: { type: 'string', maxLength: 36 },
     },
-    required: ['title'],
+    required: [],
   },
   current_work: {
     description:

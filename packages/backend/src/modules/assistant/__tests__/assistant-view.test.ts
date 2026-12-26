@@ -86,7 +86,7 @@ it('says when measuring stopped early, sums up small folders and hides a row for
 it('refuses a disk that was not measured and a view without anything to draw', () => {
   expect(() => show(undefined)).toThrow('Measure with disk_use first');
   expect(() => show({ disks: [disk] }, '/mnt')).toThrow('Use one of /.');
-  expect(() => show({ disks: [disk] }, '/', { storage: undefined })).toThrow('Write a template');
+  expect(() => show({ disks: [disk] }, '/', { storage: undefined })).toThrow('write a template');
 });
 
 it.each([{ categories: [] }, { reasons: [] }, { folders: [] }, { folders: [], categories: [], reasons: [] }])(

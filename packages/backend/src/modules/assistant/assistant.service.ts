@@ -11,7 +11,8 @@ import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
 import { AssistantRunner, parsed, previewResult } from './assistant-runner';
 import { DiskMeasurements } from './assistant-storage';
-import { showView } from './assistant-view';
+import { pendingView, showView } from './assistant-view';
+import { fillView, type Peer, sourceOf } from './assistant-view-sources';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
 import { Inject } from '@nestjs/common';
@@ -705,6 +706,7 @@ export class AssistantService implements OnModuleDestroy {
     for (const message of conversation.messages) {
       if (message.state === 'running' && this.runs.get(conversation.id)?.message !== message) {
         message.state = 'stopped';
+        message.parts = message.parts.filter((part) => part.type !== 'view' || !part.isPending);
         for (const part of message.parts)
           if (part.type === 'compaction' && part.state === 'running') {
             part.state = 'failed';
@@ -1251,6 +1253,19 @@ export class AssistantService implements OnModuleDestroy {
     return result;
   }
 
+  /** Whether a paired server answers, how fast, and what it says about itself. */
+  private async reach(name: string, read: (tool: string, input: Record<string, unknown>, server: string) => Promise<string>): Promise<Peer> {
+    const found = (await this.cluster.read()).peers.filter((peer) => peer.id === name || peer.name.toLowerCase() === name.trim().toLowerCase());
+    const [peer] = found;
+    if (found.length !== 1 || !peer) throw new ToolError('Choose one paired server by id or unique name from list_servers.');
+    const start = performance.now();
+    const answered = await this.cluster.exchange(peer, { action: 'group', op: 'info' }).catch(() => null);
+    const about = { name: peer.name, url: peer.url };
+    if (!answered) return about;
+    const latency = Math.max(1, Math.round(performance.now() - start));
+    return { ...about, latency, read: JSON.parse(await read('get_server', { show: ['load', 'software'] }, peer.id).catch(() => '{}')) };
+  }
+
   private apps() {
     return new AppTools(
       this.docker,
@@ -1418,7 +1433,34 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
-          const result = showView(message, input, conversation.secrets, measured.get(input));
+          const asked = sourceOf(input.source);
+          const waiting = asked && input.id === undefined ? pendingView(message, asked) : undefined;
+          if (waiting) changed.next();
+          let result: string;
+          try {
+            const server = String(input.server ?? 'local');
+            const peer = server === 'local' ? undefined : () => this.reach(server, person.paired);
+            const filled =
+              asked &&
+              (await fillView(input.source, {
+                app: input.app as string,
+                api: this.api(port, conversation.userId),
+                message,
+                rows: input.rows,
+                ...(peer && { peer }),
+              }));
+            result = showView(
+              message,
+              { ...input, id: waiting?.id ?? input.id, title: input.title ?? filled?.title ?? 'Storage' },
+              conversation.secrets,
+              measured.get(input),
+              filled?.source,
+            );
+          } catch (error) {
+            if (waiting) message.parts.splice(message.parts.indexOf(waiting), 1);
+            changed.next();
+            throw error;
+          }
           run.meter?.add(JSON.stringify(input));
           await this.save(conversation);
           return result;
