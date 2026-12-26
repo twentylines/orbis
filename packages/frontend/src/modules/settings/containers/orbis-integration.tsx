@@ -40,7 +40,7 @@ const accessLabels: Record<Access, string> = {
 const accessHints: Record<Access, string> = {
   view: 'Reads status, settings and logs. Changes nothing.',
   manage: 'Reads everything. Installs, starts, stops, updates and backs up apps, and changes their settings.',
-  full: 'Does all of that. Deletes and restores apps, updates the system and restarts the server too.',
+  full: 'Does all of that. Deletes apps, updates the system and restarts the server too.',
 };
 const extras: { right: Right; field: string; label: string; hint: string; onlyFull?: true }[] = [
   { right: 'publish-themes', field: 'publishThemes', label: 'Publish themes', hint: 'Sends your own themes to the theme store.' },
@@ -48,7 +48,7 @@ const extras: { right: Right; field: string; label: string; hint: string; onlyFu
     right: 'app-operations',
     field: 'appOperations',
     label: 'Work inside apps',
-    hint: 'Reads and changes files of apps, runs commands in them and uses paired servers.',
+    hint: 'Changes files and Compose settings of apps, runs commands in them, restores their backups, adds app stores and uses paired servers.',
     onlyFull: true,
   },
   {

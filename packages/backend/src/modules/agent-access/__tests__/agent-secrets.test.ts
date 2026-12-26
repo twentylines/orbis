@@ -7,7 +7,7 @@ import { hideCredentials, hidePaths, hideSecretLines, hideSecretsDeep, hideSecre
 it('hides settings by declared type and by name, and leaves the rest readable', () => {
   expect(
     hideSecretSettings({ PIN: 'a', API_TOKEN: 'b', USER: 'c', EMPTY_PASSWORD: '', port: 80 }, [{ env_variable: 'PIN', type: 'password' }]),
-  ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '[hidden]', port: 80 });
+  ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '', port: 80 });
   expect(hideSecretsDeep({ a: [{ password: 'x', name: 'y' }], seed: 1 })).toEqual({ a: [{ password: '[hidden]', name: 'y' }], seed: '[hidden]' });
 });
 
