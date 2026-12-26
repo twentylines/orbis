@@ -3,7 +3,6 @@ import toast from 'react-hot-toast';
 import type { CoreUpdateStatus } from '@/desktop/core-update-state';
 import { useAppNames } from '@/desktop/task-centre-records';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { readHistory } from '../history/history-api';
 import { nameFromUrn } from './lane-source';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { dayLabelLower, restoreSubject, time } from './lane-words';
@@ -88,7 +87,8 @@ export function useRestoreNotice(notice: Notice | null | undefined, canNotify: b
         remember(id);
         const shown = noticeRef.current;
         if (shown?.id !== id) return;
-        const history = await readHistory(AbortSignal.timeout(8000)).catch(() => null);
+        // This file is part of the first load, which must not bring the schemas of the history with it.
+        const history = await import('../history/history-api').then(({ readHistory }) => readHistory(AbortSignal.timeout(8000))).catch(() => null);
         const moments = history?.available ? history.moments : [];
         const { title, body } = restoreNoticeText(
           shown,
