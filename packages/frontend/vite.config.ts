@@ -31,6 +31,38 @@ const leaveOutLinkedStyles: Plugin = {
   load: (id) => (id === linkedElsewhere ? '' : undefined),
 };
 
+/** Files that wait for each other leave the page blank, and nothing but the built page shows it. */
+const refuseCircles: Plugin = {
+  name: 'orbis-no-circles',
+  apply: 'build',
+  generateBundle(_, bundle) {
+    const imports = (file: string) => {
+      const chunk = bundle[file];
+      return chunk?.type === 'chunk' ? chunk.imports : [];
+    };
+    const done = new Set<string>();
+    const visit = (file: string, trail: string[]) => {
+      if (trail.includes(file)) {
+        const circle = [...trail.slice(trail.indexOf(file)), file];
+        const steps = circle.slice(1).map((next, at) => {
+          const [chunk, target] = [bundle[circle[at] ?? ''], bundle[next]];
+          if (chunk?.type !== 'chunk' || target?.type !== 'chunk') return '';
+          const by = chunk.moduleIds.filter((id) => this.getModuleInfo(id)?.importedIds.some((other) => target.moduleIds.includes(other)));
+          return `${chunk.name} needs ${target.name} for ${by
+            .map((id) => path.relative(__dirname, id))
+            .slice(0, 8)
+            .join(', ')}`;
+        });
+        this.error(`These files wait for each other, so the page would stay blank:\n${steps.join('\n')}\nImport one of them only when it is needed.`);
+      }
+      if (done.has(file)) return;
+      for (const next of imports(file)) visit(next, [...trail, file]);
+      done.add(file);
+    };
+    for (const file of Object.keys(bundle)) visit(file, []);
+  },
+};
+
 let groups: { core: Set<string>; signedOut: Set<string>; shell: Set<string> } | undefined;
 
 /**
@@ -68,7 +100,7 @@ function firstLoad(id: string, { getModuleIds, getModuleInfo }: Rollup.ManualChu
 
 // https://vitejs.dev/config/
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: [leaveOutLinkedStyles, reactRouter(), tsconfigPaths()],
+  plugins: [leaveOutLinkedStyles, reactRouter(), tsconfigPaths(), refuseCircles],
   resolve: {
     alias,
   },
