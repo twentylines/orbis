@@ -1,6 +1,6 @@
+/* No layer of its own: the icons belong below every window and the bar above them. */
 .theme-shell {
   position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;

@@ -233,9 +233,20 @@ export function AppWindow({
       (motion.current.settings ? settingsHeading.current : bar.current)?.focus({ preventScroll: true });
     const end = status === 'minimizing' ? motion.current.trayTarget() : undefined;
     if (prefersReducedMotion()) {
-      if (status === 'minimizing') motion.current.onMinimized();
       if (status === 'closing') motion.current.onRemoved();
-      return;
+      if (status === 'closing' || !element.animate) {
+        if (status === 'minimizing') motion.current.onMinimized();
+        return;
+      }
+      const fade = element.animate([{ opacity: status === 'minimizing' ? 1 : 0 }, { opacity: status === 'minimizing' ? 0 : 1 }], {
+        duration: 120,
+        fill: 'forwards',
+      });
+      void fade.finished.then(
+        () => (status === 'minimizing' && motion.current.status === 'minimizing' ? motion.current.onMinimized() : fade.cancel()),
+        () => undefined,
+      );
+      return () => fade.cancel();
     }
     const from = motion.current.origin;
     const start = motion.current.automatic ? from : departure.current?.box;
