@@ -71,7 +71,7 @@ export function restoreSubject(appName: (urn: string) => string, app: string | n
 /** The server's zone when its clock differs from this browser's, otherwise null. Schedules are kept in the server's clock. */
 export function serverClock(zone: History['zone'], at = Date.now()) {
   if (!zone || zone.offsetMinutes === -new Date(at).getTimezoneOffset()) return null;
-  return zone.name ?? utcLabel(zone.offsetMinutes);
+  return zone.name && !zone.name.startsWith('Etc/') ? zone.name : utcLabel(zone.offsetMinutes);
 }
 
 export function utcLabel(offset: number) {

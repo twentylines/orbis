@@ -1288,6 +1288,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 }
 .ml-files-app span {
   flex: 1;
+  margin-block: -4px;
+  padding-block: 4px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;

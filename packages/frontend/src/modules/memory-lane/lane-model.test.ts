@@ -338,6 +338,8 @@ describe('schedule clock', () => {
     const other = browser === 840 ? 0 : 840;
     expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: other }, at)).toBe('Pacific/Kiritimati');
     expect(serverClock({ name: null, offsetMinutes: browser === 345 ? 330 : 345 }, at)).toBe(browser === 345 ? 'UTC+5:30' : 'UTC+5:45');
+    expect(serverClock({ name: 'Etc/UTC', offsetMinutes: 0 }, at)).toBe(browser === 0 ? null : 'UTC');
+    expect(serverClock({ name: 'Etc/GMT+5', offsetMinutes: -300 }, at)).toBe(browser === -300 ? null : 'UTC−5');
     expect(serverClock(undefined, at)).toBeNull();
     expect(serverClock(null, at)).toBeNull();
     expect(utcLabel(0)).toBe('UTC');
