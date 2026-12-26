@@ -283,11 +283,7 @@ describe('AppService', () => {
       configurationService.getConfig.mockReturnValueOnce(fromPartial({ directories, userSettings: { persistTraefikConfig: false } }));
       configurationService.get.calledWith('traefik').mockReturnValueOnce({ trustedProxyIps: [] });
       const erofs = Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
-      const access = fs.promises.access.bind(fs.promises);
-      vi.spyOn(fs.promises, 'access').mockImplementation(async (target, mode) => {
-        if (String(target) === path.join(DATA_DIR, 'traefik')) throw erofs;
-        return access(target, mode);
-      });
+      vi.spyOn(fs.promises, 'mkdir').mockRejectedValueOnce(erofs);
       const write = vi.spyOn(fs.promises, 'writeFile');
       const copy = vi.spyOn(fs.promises, 'copyFile');
 
@@ -296,8 +292,33 @@ describe('AppService', () => {
       expect(write).not.toHaveBeenCalled();
       expect(copy).not.toHaveBeenCalled();
       expect(loggerService.error).not.toHaveBeenCalled();
-      expect(loggerService.warn).toHaveBeenCalledWith(expect.stringContaining('mounted read-only; skipped updating shared, traefik.yml'));
+      expect(loggerService.warn).toHaveBeenCalledWith(expect.stringContaining('mounted read-only'));
       expect(fs.existsSync(path.join(DATA_DIR, 'apps'))).toBe(true);
+    });
+
+    it('respects persistent settings and backs up changed files before replacing them', async () => {
+      const directories = { appDir: APP_DIR, dataDir: DATA_DIR, appDataDir: APP_DATA_DIR };
+      const dir = path.join(DATA_DIR, 'traefik');
+      const original = 'entryPoints: { web: { forwardedHeaders: { trustedIPs: [192.0.2.4] } } }\n';
+      (fs as unknown as FsMock).__applyMockFiles({
+        [path.join(APP_DIR, 'assets/traefik/traefik.yml')]: TRAEFIK_CONFIG,
+        [path.join(APP_DIR, 'assets/traefik/dynamic/dynamic.yml')]: 'tls: {}\n',
+        [path.join(dir, 'traefik.yml')]: original,
+        [path.join(dir, 'dynamic/dynamic.yml')]: 'old',
+      });
+      configurationService.getConfig.mockReturnValueOnce(fromPartial({ directories, userSettings: { persistTraefikConfig: true } }));
+      configurationService.getConfig.mockReturnValue(fromPartial({ directories, userSettings: { persistTraefikConfig: false } }));
+      configurationService.get.calledWith('traefik').mockReturnValue({ trustedProxyIps: [] });
+      await appService.copyAssets();
+      expect(await fs.promises.readFile(path.join(dir, 'traefik.yml'), 'utf8')).toBe(original);
+      expect(await fs.promises.readFile(path.join(dir, 'dynamic/dynamic.yml'), 'utf8')).toBe('old');
+      await appService.copyAssets();
+      const backup = (await fs.promises.readdir(dir)).find((name) => name.endsWith('.bak'));
+      expect(await fs.promises.readFile(path.join(dir, String(backup)), 'utf8')).toBe(original);
+      const config = YAML.parse(await fs.promises.readFile(path.join(dir, 'traefik.yml'), 'utf8'));
+      expect(config.entryPoints.web.forwardedHeaders.trustedIPs).toEqual(['192.0.2.4']);
+      expect(config.entryPoints.websecure.forwardedHeaders).toBeUndefined();
+      expect(await fs.promises.readFile(path.join(dir, 'dynamic/dynamic.yml'), 'utf8')).toBe('tls: {}\n');
     });
 
     it('skips rewriting traefik config files when their contents already match', async () => {

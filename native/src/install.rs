@@ -21,6 +21,7 @@ use crate::hold;
 use crate::http::{invalid, refuse};
 use crate::json::Json;
 use crate::launch::at_work;
+use crate::network::answers_securely;
 use crate::package::{self, Package, require_space, require_spaces};
 use crate::place::{Place, find_root, link};
 use crate::power::{CORE, DATABASE, OWN_UNITS, Orbis, PROXY, QUEUE};
@@ -105,6 +106,9 @@ struct Plan {
     product: Product,
     /// The usual address answered before the change, so it must answer afterwards.
     answered: bool,
+    secure: Option<String>,
+    adopted_config: Option<PathBuf>,
+    reload_proxy: bool,
     /// The same for Sentinel.
     reachable: bool,
     /// Data that nothing here may remove, wherever it really is.
@@ -422,7 +426,9 @@ impl Installer<'_> {
             crate::backup::give_way(&plan.root, self.docker, self.units);
             self.change(record, plan, wanted)?;
             // From here on nothing is taken back, so it has to survive a power cut.
-            record.complete(&[&plan.root, &self.place.program, &self.place.units, &self.place.command])
+            let mut changed = vec![&plan.root, &self.place.program, &self.place.units, &self.place.command];
+            changed.extend(&plan.adopted_config);
+            record.complete(&changed.into_iter().map(PathBuf::as_path).collect::<Vec<_>>())
         })?;
         self.clean_up(record, &plan);
         crate::power::start_waiting_apps(self.docker, self.units, &self.place.state);
@@ -482,9 +488,23 @@ impl Installer<'_> {
             ports(&root, proxy.as_ref())
         };
         let selinux = !fresh && self.docker.uses_selinux();
+        let core = find(CORE)?;
+        let config = core.as_ref().and_then(|old| {
+            old["Mounts"]
+                .each()
+                .find(|mount| mount["Type"] == "bind" && mount["Destination"] == "/data/traefik")
+        });
+        let reload_proxy = config.is_some_and(|mount| mount["RW"] == false);
+        let adopted_config = config
+            .and_then(|mount| mount["Source"].as_str())
+            .map(|path| real(Path::new(path)))
+            .filter(|path| {
+                path.starts_with(self.place.state.join("state/installations"))
+                    && path.ends_with("proxy-config/execution")
+            });
         let mut parts = vec![
             self.part(DATABASE, find(DATABASE)?, &images["database"], &root, &product, selinux)?,
-            self.part(CORE, find(CORE)?, &images["core"], &root, &product, selinux)?,
+            self.part(CORE, core, &images["core"], &root, &product, selinux)?,
             self.part(PROXY, proxy, &images["proxy"], &root, &product, selinux)?,
         ];
         let installed = fs::read_to_string(root.join("data/postgres/PG_VERSION")).ok();
@@ -515,17 +535,28 @@ impl Installer<'_> {
         require_space(disk, 0)?;
         // Each copy is counted on the disk it is made on.
         let [database, rest @ ..] = SAVED.map(|part| real(&root.join(part)));
-        let rest = rest.iter().map(|path| size(path)).sum();
+        let rest = rest.iter().chain(&adopted_config).map(|path| size(path)).sum();
         let beside = database.parent().unwrap_or(&root);
         require_spaces(&[(beside, size(&database)), (&self.place.state, rest)])?;
+        let secure = (!fresh)
+            .then(|| {
+                files::setting(&root.join(".env"), "LOCAL_DOMAIN")
+                    .filter(|name| is_host(name))
+                    .unwrap_or_else(|| "localhost".into())
+            })
+            .filter(|name| answers_securely(&ports, name));
         Ok(Plan {
+            secure,
+            reload_proxy,
             answered: !fresh && answers(&ports, Page::Dashboard),
             reachable: !fresh && answers(&ports, Page::Sentinel),
             data: [root.clone(), crate::backup::app_data(self.docker, &root)?]
                 .into_iter()
                 .chain(["backups"].into_iter().chain(SAVED).map(|part| root.join(part)))
                 .map(|path| real(&path))
+                .chain(adopted_config.iter().cloned())
                 .collect(),
+            adopted_config,
             adopted: false.into(),
             queue,
             root,
@@ -621,6 +652,7 @@ impl Installer<'_> {
         if name == CORE {
             name_dashboard(&mut new.body["Labels"], root);
             crate::entrance::without_hopeless_certificates(&mut new.body["Labels"]);
+            new.writable_bind("/data/traefik");
             new.mount("/run/orbis", "/run/orbis", true);
         }
         Ok(Part {
@@ -661,6 +693,7 @@ impl Installer<'_> {
         record.write(|change| {
             change.writers = writers.iter().map(|(_, id)| id.clone()).collect();
             change.written = SAVED.iter().map(|part| real(&plan.root.join(part))).collect();
+            change.written.extend(plan.adopted_config.iter().cloned());
             change.written.push(plan.root.clone());
             if !live.is_empty() {
                 change.undo.push(Undo::StartContainers { names: live });
@@ -702,6 +735,9 @@ impl Installer<'_> {
             }
             for name in &SAVED[1..] {
                 record.keep(&real(&plan.root.join(name)))?;
+            }
+            if let Some(path) = &plan.adopted_config {
+                record.keep(path)?;
             }
         }
 
@@ -752,6 +788,12 @@ impl Installer<'_> {
         record.write(|change| change.writers.extend(created))?;
         record.step("start", self.patience * 3)?;
         for part in &plan.parts {
+            if part.name == PROXY && part.new.is_none() && plan.reload_proxy {
+                record.can_undo(Undo::StopContainers {
+                    names: vec![PROXY.to_owned()],
+                })?;
+                halt(PROXY, PROXY)?;
+            }
             self.docker.revive(part.name)?;
             self.docker.wait_healthy(part.name, self.patience)?;
         }
@@ -759,6 +801,13 @@ impl Installer<'_> {
         let expected = plan.answered || plan.fresh;
         if expected && !dashboard_answers(self.docker, &plan.ports) {
             return Err(refuse("The new version runs but does not answer at the usual address."));
+        }
+        if let Some(name) = &plan.secure
+            && !files::wait_for(self.patience.min(Duration::from_secs(30)), 500, || {
+                answers_securely(&plan.ports, name)
+            })
+        {
+            return Err(refuse(format!("Orbis did not answer at https://{name}.")));
         }
         // Every way to help Sentinel takes time of its own.
         record.step("check", Duration::from_secs(300))?;

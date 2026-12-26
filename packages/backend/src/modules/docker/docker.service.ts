@@ -16,6 +16,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
+import validator from 'validator';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
@@ -106,18 +107,17 @@ function activationArgs(args: string[], imageIds: Record<string, string>, helper
   );
 }
 
-function ruleHosts(rule: string): string[] {
+function ruleHosts(rule: string) {
   const hosts: string[] = [];
   for (const clause of rule.matchAll(/\bHost\(([^)]*)\)/g)) {
-    for (const host of (clause[1] ?? '').matchAll(/`([^`]+)`/g)) {
-      if (host[1]) hosts.push(host[1]);
+    for (const [, host] of (clause[1] ?? '').matchAll(/[`"]([^`"]+)[`"]/g)) {
+      if (host) hosts.push(host);
     }
   }
   return hosts;
 }
 
-// Migrated or custom overrides can attach myresolver to an IP, IP:port, or private name.
-function repairHopelessTls(effective: unknown, appUrn: AppUrn) {
+function repairHopelessTls(effective: unknown, appUrn: AppUrn, legacy = false) {
   if (!isRecord(effective) || !isRecord(effective.services)) return false;
   let changed = false;
   for (const service of Object.values(effective.services)) {
@@ -125,12 +125,24 @@ function repairHopelessTls(effective: unknown, appUrn: AppUrn) {
     const labels = service.labels;
     if (labels['runtipi.appurn'] !== appUrn || labels['runtipi.managed'] !== 'true') continue;
     for (const [key, value] of Object.entries(labels)) {
-      if (!key.endsWith('.tls.certresolver') || value !== 'myresolver') continue;
+      if (!key.startsWith('traefik.http.routers.') || !key.endsWith('.tls.certresolver') || value !== 'myresolver') continue;
       const prefix = key.slice(0, -'tls.certresolver'.length);
       const rule = labels[`${prefix}rule`];
       if (typeof rule !== 'string') continue;
-      const hosts = ruleHosts(rule);
-      if (!hosts.length || hosts.every(supportsPublicCertificate)) continue;
+      if (legacy) {
+        const host = /^Host\(`([^`]+)`\)$/.exec(rule)?.[1];
+        if (!host || prefix !== `traefik.http.routers.${appUrn.split(':')[0]}.`) continue;
+        if (validator.isFQDN(host) && !/^(?:example\.(?:com|org|net))$|\.(?:lan|local|invalid|test|localhost|home\.arpa)$/i.test(host)) continue;
+      } else {
+        const hosts = ruleHosts(rule);
+        const names = hosts.filter(supportsPublicCertificate);
+        if (hosts.length === names.length || Object.keys(labels).some((label) => label.startsWith(`${prefix}tls.domains[`))) continue;
+        if (names.length) {
+          for (const [index, name] of [...new Set(names)].entries()) labels[`${prefix}tls.domains[${index}].main`] = name;
+          changed = true;
+          continue;
+        }
+      }
       delete labels[key];
       labels[`${prefix}tls`] = 'true';
       changed = true;
@@ -651,17 +663,19 @@ export class DockerService {
     const freeze = (effective: Record<string, unknown>) => this.freezeInvocation({ effective, project, projectDirectory: installed });
     let frozen: Record<string, unknown> = { ...configuration, services: Object.fromEntries(servicesToPull) };
     let invocation = await freeze(frozen);
-    // A plan captured before the TLS repair must resume with its original labels.
-    if (invocation.sha256 !== state.pulledImages.activationSha256) {
+    // 261226e repaired only the main migrated router. A saved plan must match its exact original digest.
+    for (const legacy of appUrn.endsWith(':migrated') ? [false, true] : [false]) {
+      if (invocation.sha256 === state.pulledImages.activationSha256) break;
+      const candidate = structuredClone(effective);
+      if (!repairHopelessTls(candidate, appUrn, legacy)) continue;
       await invocation.release();
-      if (!repairHopelessTls(effective, appUrn)) throw updateImageError();
-      const repaired = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
+      const repaired = capturePullConfiguration(candidate, project, appUrn, state.id, state.pulledImages.imageIds);
       frozen = { ...configuration, services: Object.fromEntries(repaired.servicesToPull) };
       invocation = await freeze(frozen);
-      if (invocation.sha256 !== state.pulledImages.activationSha256) {
-        await invocation.release();
-        throw updateImageError();
-      }
+    }
+    if (invocation.sha256 !== state.pulledImages.activationSha256) {
+      await invocation.release();
+      throw updateImageError();
     }
     const isCurrent = async () => updateAuthorityHash(await this.readUpdateOverrides(appUrn)) === state.context?.authoritySha256;
     let activationIssued = false;
@@ -752,29 +766,10 @@ export class DockerService {
     if (options?.requiredImages && (!retained || canonicalJson(retained.pins.services) !== canonicalJson(options.requiredImages)))
       throw new Error('The images from before the update could not be verified.');
     if (retained) args.push('--file', retained.path);
-    const hasCustomCertResolver = Boolean(userComposeFile.content && userConfigEnabled && /certresolver/i.test(userComposeFile.content));
+    const checkTls = appUrn.endsWith(':migrated') || (userConfigEnabled && /\.tls\.certresolver/i.test(userComposeFile.content ?? ''));
     const redact = info?.catalog_format === 'umbrel' ? umbrelRedactor(dotenv.parse(appEnv.content), userEnvFile.content) : undefined;
-    return {
-      args,
-      isCustomConfig,
-      hasCustomCertResolver,
-      redact,
-      retainedImages: Boolean(retained),
-      projectDirectory: path.dirname(composeFile.path),
-    };
+    return { args, isCustomConfig, checkTls, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
   };
-
-  private async prepareTlsRepairedInvocation(
-    base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>,
-    appUrn: AppUrn,
-    signal?: AbortSignal,
-  ) {
-    signal?.throwIfAborted();
-    const effective = await readEffectiveAppCompose(base.args, signal);
-    signal?.throwIfAborted();
-    if (!repairHopelessTls(effective, appUrn)) return undefined;
-    return this.freezeInvocation({ effective, project: appUrn.replace(':', '_'), projectDirectory: base.projectDirectory });
-  }
 
   private async checkPorts(appUrn: AppUrn, effective: unknown) {
     if (!process.env.ORBIS_HOST_SOCKET) return;
@@ -887,12 +882,21 @@ export class DockerService {
         operation.push('--pull', 'never');
       }
     }
-    if (process.env.ORBIS_HOST_SOCKET && ['up', 'create', 'start', 'restart'].includes(operation[0] ?? '')) {
-      const effective = await readEffectiveAppCompose(args, AbortSignal.timeout(1300)).catch(() => undefined);
-      await this.checkPorts(appUrn, effective);
+    const checkTls = base.checkTls && (operation[0] === 'up' || operation[0] === 'create');
+    const checkPorts = process.env.ORBIS_HOST_SOCKET && ['up', 'create', 'start', 'restart'].includes(operation[0] ?? '');
+    let effective: unknown;
+    if (checkTls || checkPorts) {
+      options?.signal?.throwIfAborted();
+      const timeout = AbortSignal.timeout(1300);
+      const signal = options?.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+      effective = await readEffectiveAppCompose(args, signal).catch(() => undefined);
+      options?.signal?.throwIfAborted();
+      if (checkPorts) await this.checkPorts(appUrn, effective);
     }
-    const checkTls = (operation[0] === 'up' || operation[0] === 'create') && (appUrn.endsWith(':migrated') || base.hasCustomCertResolver);
-    const frozen = checkTls ? await this.prepareTlsRepairedInvocation(base, appUrn, options?.signal) : undefined;
+    const frozen =
+      checkTls && repairHopelessTls(effective, appUrn)
+        ? await this.freezeInvocation({ effective, project: appUrn.replace(':', '_'), projectDirectory: base.projectDirectory })
+        : undefined;
     try {
       const run = () =>
         this.runCompose([...(frozen?.args ?? args), ...operation], {

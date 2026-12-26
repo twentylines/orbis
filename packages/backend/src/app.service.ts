@@ -1,5 +1,6 @@
 import fs from 'node:fs';
-import { EOL } from 'node:os';
+import { randomUUID } from 'node:crypto';
+import { absent } from './common/read-private-file';
 import path from 'node:path';
 import { Inject, Injectable } from '@nestjs/common';
 import { LocalTlsService } from './core/local-tls/local-tls.service';
@@ -113,7 +114,19 @@ export class AppService {
 
     const assetsFolder = path.join(appDir, 'assets');
 
-    await this.prepareTraefikAssets(assetsFolder, dataDir, userSettings.persistTraefikConfig);
+    const traefik = this.filesystem.getSafeFilePath(path.join(dataDir, 'traefik'));
+    try {
+      for (const folder of ['dynamic', 'shared', 'tls']) await fs.promises.mkdir(path.join(traefik, folder), { recursive: true });
+      if (!userSettings.persistTraefikConfig) {
+        for (const file of ['traefik.yml', 'dynamic/dynamic.yml']) {
+          const template = await this.filesystem.readTextFile(path.join(assetsFolder, 'traefik', file));
+          if (template) await this.syncTraefikFile(path.join(traefik, file), template, file === 'traefik.yml');
+        }
+      }
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EROFS') this.logger.warn('Traefik storage is mounted read-only. Could not update its files.');
+      else this.logger.error(error);
+    }
 
     // Create base folders
     this.logger.info('Creating base folders');
@@ -138,85 +151,18 @@ export class AppService {
       await createOpenFolder(media, folder).catch((error) => this.logger.warn(`Could not prepare media/${folder}.`, error));
   }
 
-  private async isReadOnlyDirectory(dirPath: string): Promise<boolean> {
-    try {
-      await fs.promises.access(this.filesystem.getSafeFilePath(dirPath), fs.constants?.W_OK ?? 2);
-      return false;
-    } catch (error) {
-      return (error as NodeJS.ErrnoException | null)?.code === 'EROFS';
+  private async syncTraefikFile(file: string, template: string, main: boolean) {
+    const current = await fs.promises.readFile(file, 'utf8').catch(absent);
+    const desired = main ? traefikConfig(template, this.configuration.get('traefik').trustedProxyIps, current) : template;
+    if (current === desired || current === `${desired}\n`) return;
+    if (current !== null) {
+      const backup = `${file}.${Date.now()}.bak`;
+      await fs.promises.writeFile(backup, current, { flag: 'wx', mode: 0o600, flush: true });
+      this.logger.info(`Saved the previous Traefik settings in ${backup}`);
     }
-  }
-
-  private async desiredTraefikConfig(src: string): Promise<string | null> {
-    const config = await this.filesystem.readTextFile(src);
-    if (!config) return null;
-    const { trustedProxyIps } = this.configuration.get('traefik');
-    return traefikConfig(config, trustedProxyIps);
-  }
-
-  private async prepareTraefikAssets(assetsFolder: string, dataDir: string, persistTraefikConfig: boolean) {
-    const traefikDir = path.join(dataDir, 'traefik');
-    const folders = ['dynamic', 'shared', 'tls'].map((name) => ({ name, full: path.join(traefikDir, name) }));
-    const configSrc = path.join(assetsFolder, 'traefik', 'traefik.yml');
-    const configDest = path.join(traefikDir, 'traefik.yml');
-    const dynamicSrc = path.join(assetsFolder, 'traefik', 'dynamic', 'dynamic.yml');
-    const dynamicDest = path.join(traefikDir, 'dynamic', 'dynamic.yml');
-
-    if (await this.isReadOnlyDirectory(traefikDir)) {
-      const skipped: string[] = [];
-      for (const folder of folders) {
-        if (!(await this.filesystem.isDirectory(folder.full))) skipped.push(folder.name);
-      }
-      if (!persistTraefikConfig) {
-        const desiredConfig = await this.desiredTraefikConfig(configSrc);
-        if (desiredConfig !== null) {
-          const existingConfig = await this.filesystem.readTextFile(configDest);
-          if (existingConfig !== `${desiredConfig}${EOL}` && existingConfig !== desiredConfig) skipped.push('traefik.yml');
-        }
-        const [sourceDynamic, existingDynamic] = await Promise.all([
-          this.filesystem.readTextFile(dynamicSrc),
-          this.filesystem.readTextFile(dynamicDest),
-        ]);
-        if (sourceDynamic !== null && existingDynamic !== sourceDynamic) skipped.push('dynamic/dynamic.yml');
-      }
-      if (skipped.length) {
-        this.logger.warn(
-          `Traefik directory ${traefikDir} is mounted read-only; skipped updating ${skipped.join(', ')}. Mount /data/traefik read-write to let Orbis manage Traefik files and local TLS certificates.`,
-        );
-      }
-      return;
-    }
-
-    this.logger.info('Creating traefik folders');
-    for (const folder of folders) {
-      await this.filesystem.createDirectory(folder.full);
-    }
-
-    if (persistTraefikConfig) {
-      this.logger.warn('Skipping the copy of traefik files because persistTraefikConfig is set to true');
-    } else {
-      this.logger.info('Copying traefik files');
-      await this.writeTraefikConfig(configSrc, configDest);
-      await this.syncTraefikFile(dynamicSrc, dynamicDest);
-    }
-  }
-
-  private async writeTraefikConfig(src: string, dest: string) {
-    const desired = await this.desiredTraefikConfig(src);
-    if (!desired) {
-      await this.filesystem.copyFile(src, dest);
-      return;
-    }
-
-    const existing = await this.filesystem.readTextFile(dest);
-    if (existing === `${desired}${EOL}` || existing === desired) return;
-    await this.filesystem.writeTextFile(dest, desired, 0o644);
-  }
-
-  private async syncTraefikFile(src: string, dest: string) {
-    const [source, existing] = await Promise.all([this.filesystem.readTextFile(src), this.filesystem.readTextFile(dest)]);
-    if (source !== null && existing === source) return;
-    await this.filesystem.copyFile(src, dest);
+    const temporary = `${file}.${randomUUID()}.tmp`;
+    await fs.promises.writeFile(temporary, desired, { flag: 'wx', mode: 0o644, flush: true });
+    await fs.promises.rename(temporary, file);
   }
 
   /**

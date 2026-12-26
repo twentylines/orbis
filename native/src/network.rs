@@ -242,7 +242,7 @@ fn proxy(docker: &Docker, old: &Value, before: &Settings, wanted: &Settings) -> 
 }
 
 /// Whether the dashboard answers over HTTPS under this name. Whose certificate it is does not matter here.
-fn answers_securely(ports: &Ports, host: &str) -> bool {
+pub(crate) fn answers_securely(ports: &Ports, host: &str) -> bool {
     #[derive(Debug)]
     struct Anyone(Arc<rustls::crypto::CryptoProvider>);
     impl ServerCertVerifier for Anyone {

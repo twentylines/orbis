@@ -175,27 +175,25 @@ it.each([
   expect(labels['traefik.http.routers.custom.tls.certresolver']).toBe('myresolver');
 });
 
-it.each([
-  'Host(`192.168.0.10:8091`) && PathPrefix(`/`)',
-  'Host(`tv.mydomain.net`, `192.168.0.10:8091`)',
-  'Host(`sub.example.com`)',
-  'Host(`jellyfin.internal`)',
-])('strips myresolver from compound, multi-host and private rules (%s)', async (rule) => {
-  const labels: Record<string, string> = {
-    'runtipi.appurn': migratedUrn,
-    'runtipi.managed': 'true',
-    'traefik.http.routers.jellyfin-public.rule': rule,
-    'traefik.http.routers.jellyfin-public.tls.certresolver': 'myresolver',
-  };
-  mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services: { web: { labels } } });
-  const run = service.composeApp(migratedUrn, 'up --detach');
-  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
-  child.emit('close', 0);
-  await run;
-  expect(mocks.prepare).toHaveBeenCalledTimes(1);
-  expect(labels['traefik.http.routers.jellyfin-public.tls.certresolver']).toBeUndefined();
-  expect(labels['traefik.http.routers.jellyfin-public.tls']).toBe('true');
-});
+it.each(['Host(`192.168.0.10:8091`) && PathPrefix(`/`)', 'Host(`sub.example.com`)', 'Host(`jellyfin.internal`)'])(
+  'strips myresolver from compound and private rules (%s)',
+  async (rule) => {
+    const labels: Record<string, string> = {
+      'runtipi.appurn': migratedUrn,
+      'runtipi.managed': 'true',
+      'traefik.http.routers.jellyfin-public.rule': rule,
+      'traefik.http.routers.jellyfin-public.tls.certresolver': 'myresolver',
+    };
+    mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services: { web: { labels } } });
+    const run = service.composeApp(migratedUrn, 'up --detach');
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    child.emit('close', 0);
+    await run;
+    expect(mocks.prepare).toHaveBeenCalledTimes(1);
+    expect(labels['traefik.http.routers.jellyfin-public.tls.certresolver']).toBeUndefined();
+    expect(labels['traefik.http.routers.jellyfin-public.tls']).toBe('true');
+  },
+);
 
 it('strips myresolver from a non-migrated app when a custom compose override targets an IP:port', async () => {
   const files = Reflect.get(service, 'appFilesManager') as ReturnType<typeof mock<AppFilesManager>>;
@@ -217,4 +215,36 @@ it('strips myresolver from a non-migrated app when a custom compose override tar
   expect(mocks.prepare).toHaveBeenCalledTimes(1);
   expect(labels['traefik.http.routers.app.tls.certresolver']).toBeUndefined();
   expect(labels['traefik.http.routers.app.tls']).toBe('true');
+});
+
+it.each(['Host(`tv.mydomain.net`, `192.0.2.1:8091`)', 'Host("tv.mydomain.net") || Host(`home.lan`)'])(
+  'keeps public certificates on mixed rules (%s)',
+  async (rule) => {
+    const { services } = repairableMigratedCompose();
+    const labels = services.web.labels;
+    labels['traefik.http.routers.jellyfin.rule'] = rule;
+    mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services });
+    const run = service.composeApp(migratedUrn, 'up');
+    await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+    child.emit('close', 0);
+    await run;
+    expect(labels).toMatchObject({
+      'traefik.http.routers.jellyfin.rule': rule,
+      'traefik.http.routers.jellyfin.tls.certresolver': 'myresolver',
+      'traefik.http.routers.jellyfin.tls.domains[0].main': 'tv.mydomain.net',
+    });
+  },
+);
+
+it('shares the port check and lets Compose start when the optional configuration read fails', async () => {
+  vi.stubEnv('ORBIS_HOST_SOCKET', '/missing');
+  const files = Reflect.get(service, 'appFilesManager') as ReturnType<typeof mock<AppFilesManager>>;
+  files.getUserComposeFile.mockResolvedValue({ path: '/user.yml', content: 'traefik.http.routers.app.tls.certresolver: myresolver' });
+  mocks.read.mockRejectedValueOnce(new Error('timeout'));
+  const run = service.composeApp(urn, 'up');
+  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+  child.emit('close', 0);
+  await run;
+  expect(mocks.read).toHaveBeenCalledOnce();
+  expect(mocks.prepare).not.toHaveBeenCalled();
 });

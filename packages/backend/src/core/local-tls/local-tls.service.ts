@@ -75,8 +75,8 @@ export class LocalTlsService {
 
     await this.repair(folder);
 
-    const existingRoot = await this.validRoot(folder, 'ca.pem', 'ca-key.pem');
-    if (existingRoot && (await this.validLeaf(folder, existingRoot, localDomain))) {
+    const root = await this.selectRoot(folder);
+    if (root?.cert === path.join(folder, 'ca.pem') && (await this.validLeaf(folder, root.issuer, localDomain))) {
       for (const name of ['ca-key.pem', 'key.pem']) {
         const keyPath = path.join(folder, name);
         const details = await fs.lstat(keyPath);
@@ -97,12 +97,6 @@ export class LocalTlsService {
 
     try {
       await fs.chmod(stage, 0o700);
-      const root = existingRoot
-        ? { cert: path.join(folder, 'ca.pem'), key: path.join(folder, 'ca-key.pem') }
-        : (await this.validRoot(folder, 'cert.pem', 'key.pem'))
-          ? { cert: path.join(folder, 'cert.pem'), key: path.join(folder, 'key.pem') }
-          : undefined;
-
       if (root) {
         await fs.copyFile(root.cert, path.join(stage, 'ca.pem'));
         await fs.copyFile(root.key, path.join(stage, 'ca-key.pem'));
@@ -278,11 +272,12 @@ export class LocalTlsService {
   }
 
   private async selectRoot(folder: string) {
-    if (await this.validRoot(folder, 'ca.pem', 'ca-key.pem')) {
-      return { cert: path.join(folder, 'ca.pem'), key: path.join(folder, 'ca-key.pem') };
-    }
-    if (await this.validRoot(folder, 'cert.pem', 'key.pem')) {
-      return { cert: path.join(folder, 'cert.pem'), key: path.join(folder, 'key.pem') };
+    for (const [cert, key] of [
+      ['ca.pem', 'ca-key.pem'],
+      ['cert.pem', 'key.pem'],
+    ] as const) {
+      const issuer = await this.validRoot(folder, cert, key);
+      if (issuer) return { cert: path.join(folder, cert), key: path.join(folder, key), issuer };
     }
   }
 

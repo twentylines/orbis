@@ -394,6 +394,17 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect(await fs.readdir(path.join(folder, 'kept.local-tls-earlier'))).toEqual(['cert.pem.backup']);
   });
 
+  it('repairs a half-replaced leaf even when the certificate is still valid', async () => {
+    await service.ensure('tipi.lan');
+    const root = await read('ca.pem');
+    const leaf = await read('cert.pem');
+    await fs.copyFile(path.join(folder, 'ca-key.pem'), path.join(folder, 'key.pem'));
+    await service.ensure('tipi.lan');
+    expect(await read('ca.pem')).toBe(root);
+    expect(await read('cert.pem')).not.toBe(leaf);
+    expect((await cert('cert.pem')).checkPrivateKey(createPrivateKey(await read('key.pem')))).toBe(true);
+  });
+
   it('replaces mismatched roots and corrupt leaves with valid material', async () => {
     await service.ensure('tipi.lan');
     const root = await read('ca.pem');
