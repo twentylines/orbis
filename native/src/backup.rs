@@ -215,9 +215,19 @@ fn directories(path: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 pub fn folders(place: &Path) -> io::Result<BTreeSet<String>> {
+    folders_except(place, None)
+}
+
+fn folders_except(place: &Path, history: Option<(u64, u64)>) -> io::Result<BTreeSet<String>> {
     let mut found = BTreeSet::new();
     for store in directories(place)? {
+        if history.is_some() && files::identity(&store)? == history {
+            continue;
+        }
         for app in directories(&store)? {
+            if history.is_some() && files::identity(&app)? == history {
+                continue;
+            }
             let (store, app) = (store.file_name().unwrap(), app.file_name().unwrap());
             let urn = format!("{}:{}", app.to_string_lossy(), store.to_string_lossy());
             if folder(&urn) == Some(Path::new(store).join(app)) {
@@ -1192,8 +1202,23 @@ impl Backups {
     }
 
     pub fn move_history(&self, folder: Option<&str>) -> io::Result<Value> {
-        let data = app_data(&self.docker, &self.store.root)?;
-        self.change_history(|root, state| keeper::settle_in(root, state, &data, folder.map(Path::new)))
+        let mut roots = Vec::new();
+        if folder.is_some() {
+            let root = files::real(&self.store.root);
+            let data = app_data(&self.docker, &root)?;
+            roots.extend(PARTS.into_iter().chain([MEDIA]).map(|part| root.join(part)));
+            roots.extend(linked(&data)?);
+            roots.extend([root, data]);
+            for volume in self.docker.volumes()?["Volumes"].each() {
+                if volume["Driver"] == "local"
+                    && volume["Options"]["device"].is_null()
+                    && let Some(path) = volume["Mountpoint"].as_str()
+                {
+                    roots.push(PathBuf::from(path));
+                }
+            }
+        }
+        self.change_history(|root, state| keeper::settle_in(root, state, &roots, folder.map(Path::new)))
     }
 
     pub fn begin_new_history(&self) -> io::Result<Value> {
@@ -1645,7 +1670,8 @@ impl Worker<'_> {
             lookup_error: None,
         };
         let mut known = apps(self.docker)?;
-        for urn in folders(&self.root.join("apps"))? {
+        let history = files::identity(&keeper::place(&self.root)?)?;
+        for urn in folders_except(&self.root.join("apps"), history)? {
             known.entry(urn).or_default();
         }
         let installed = match database {
@@ -1667,7 +1693,7 @@ impl Worker<'_> {
                 }
             }
         }
-        for urn in installed.iter().cloned().chain(folders(data)?) {
+        for urn in installed.iter().cloned().chain(folders_except(data, history)?) {
             known.entry(urn).or_default();
         }
         let mut storage: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -1771,16 +1797,16 @@ impl Worker<'_> {
         let links = linked(&data)?;
         let parts: Vec<&str> = PARTS.iter().chain(backup.media.then_some(&MEDIA)).copied().collect();
         let volumes = plan.volumes.values().flatten().map(|(_, path)| path);
+        let history = files::real(&keeper::place(&self.root)?);
+        let exclude = files::identity(&history)?;
+        let size = |path: &Path| crate::install::size_except(path, exclude);
         let total = parts
             .iter()
-            .map(|part| crate::install::size(&files::real(&self.root.join(part))))
+            .map(|part| size(&files::real(&self.root.join(part))))
             .sum::<u64>()
-            + crate::install::size(&data)
-            + links
-                .iter()
-                .map(|path| crate::install::size(&files::real(path)))
-                .sum::<u64>()
-            + volumes.map(|path| crate::install::size(path)).sum::<u64>();
+            + size(&data)
+            + links.iter().map(|path| size(&files::real(path))).sum::<u64>()
+            + volumes.map(|path| size(path)).sum::<u64>();
         backup.total = Some(total);
         backup.step = "database".to_owned();
         store.save(backup)?;
@@ -1795,6 +1821,7 @@ impl Worker<'_> {
             .mode(0o600)
             .open(&partial)?;
         let mut packer = Packer::new(Sealer::new(BufWriter::new(file), lock, &key)?);
+        packer.exclude = exclude;
         let summary = serde_json::to_vec(&plan.summary)?;
         packer.add(&Entry::file(SUMMARY, summary.len() as u64), &summary[..])?;
 
@@ -1848,6 +1875,7 @@ impl Worker<'_> {
             copy(backup, MEDIA)?;
         }
 
+        let mounts = files::mounts()?;
         for urn in &plan.stages {
             pause.only(Some(urn), &waiting)?;
             let mut sources = Vec::new();
@@ -1864,6 +1892,13 @@ impl Worker<'_> {
             let containers = apps(self.docker)?.remove(urn).unwrap_or_default();
             let running = containers.into_iter().filter(|container| !container.stopped());
             backup.resume.extend(running.map(|container| container.id));
+            let includes_history = exclude.is_some()
+                && sources.iter().any(|(from, _)| {
+                    files::within(&history, from).unwrap_or(true)
+                        || mounts.iter().any(|path| {
+                            path != from && path.starts_with(from) && files::within(&history, path).unwrap_or(true)
+                        })
+                });
             let copied: Vec<_> = sources
                 .iter()
                 .map(|(from, to)| (from.with_file_name(format!(".orbis-copy-{}", backup.id)), to.clone()))
@@ -1882,10 +1917,11 @@ impl Worker<'_> {
                 }
             }
             // Where the disk can copy in an instant, the app is back before its data is packed.
-            let instant = sources
-                .iter()
-                .zip(&copied)
-                .all(|((from, _), (to, _))| copy_now(from, to));
+            let instant = !includes_history
+                && sources
+                    .iter()
+                    .zip(&copied)
+                    .all(|((from, _), (to, _))| copy_now(from, to));
             if instant {
                 self.resume(store, backup, pause, &mut waiting)?;
                 sources = copied;

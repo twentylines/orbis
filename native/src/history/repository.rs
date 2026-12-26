@@ -247,6 +247,7 @@ fn lock(directory: &File, exclusive: bool) -> io::Result<()> {
 
 pub struct Repository {
     directory: File,
+    pub(super) identity: (u64, u64),
     location: PathBuf,
     at: PathBuf,
     pub id: String,
@@ -454,7 +455,9 @@ impl Repository {
         lock(&directory, false)?;
         let at = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
         let master = unlock(&at, secret)?;
+        let info = directory.metadata()?;
         let mut repository = Self {
+            identity: (info.dev(), info.ino()),
             directory,
             location,
             at,

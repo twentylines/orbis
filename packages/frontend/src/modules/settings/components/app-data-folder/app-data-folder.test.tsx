@@ -136,7 +136,7 @@ test('an app that did not start is named with its reason and can be tried again'
   expect(startApp.mock.calls.map(([sent]) => sent)).toEqual([{ path: { urn: 'photos:store' } }]);
 });
 
-const missing = { path: '/mnt/disk/app-data', replaced: false, since: null };
+const missing = { path: '/mnt/disk/app-data', replaced: false, copyId: null, since: null, fallbackId: 'shown' };
 
 test.each([
   [null, 'MISSING_TEXT'],
@@ -151,7 +151,25 @@ test.each([
   expect(sent).toEqual([]);
   fireEvent.click(screen.getAllByRole('button', { name: 'MISSING_GO_ON' }).at(-1) as HTMLElement);
   await waitFor(() => expect(screen.queryByText('MISSING /mnt/disk/app-data')).toBeNull());
-  expect(sent).toEqual(['/go-on {"copy":false}']);
+  expect(sent).toEqual(['/go-on {"copy":false,"id":"shown"}']);
+});
+
+test('a stale confirmation closes and shows the available data again', async () => {
+  const answers = {
+    '': { ...still, missing: { ...missing, since: 1_766_600_000 as number | null } },
+    '/go-on': new Error('The available app data changed.'),
+  };
+  const sent = show(answers);
+  await screen.findByText('MISSING /mnt/disk/app-data');
+  press('MISSING_GO_ON');
+  await screen.findByText(`MISSING_TEXT_OLD ${day}`);
+  answers[''].missing = { ...missing, fallbackId: 'empty' };
+  fireEvent.click(screen.getAllByRole('button', { name: 'MISSING_GO_ON' }).at(-1) as HTMLElement);
+  await screen.findByText('The available app data changed.');
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  expect(sent).toEqual(['/go-on {"copy":false,"id":"shown"}']);
+  press('MISSING_GO_ON');
+  await screen.findByText('MISSING_TEXT');
 });
 
 test('a disk that needs attention shows the reason from Host', async () => {
@@ -162,12 +180,12 @@ test('a disk that needs attention shows the reason from Host', async () => {
 });
 
 test('a copy on another disk is used only when that is confirmed', async () => {
-  const sent = show({ '': { ...still, missing: { ...missing, replaced: true } }, '/go-on': still });
+  const sent = show({ '': { ...still, missing: { ...missing, replaced: true, copyId: 'manual' } }, '/go-on': still });
   await screen.findByText('MISSING /mnt/disk/app-data MISSING_REPLACED /mnt/disk/app-data');
   press('MISSING_COPY');
   await screen.findByText('MISSING_COPY_TEXT /mnt/disk/app-data');
   fireEvent.click(screen.getAllByRole('button', { name: 'MISSING_COPY' }).at(-1) as HTMLElement);
-  await waitFor(() => expect(sent).toEqual(['/go-on {"copy":true}']));
+  await waitFor(() => expect(sent).toEqual(['/go-on {"copy":true,"id":"manual"}']));
 });
 
 test('a split server offers one folder again, and an unreachable service leaves the known folder', async () => {

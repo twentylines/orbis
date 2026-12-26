@@ -84,8 +84,9 @@ describe('host update authorization', () => {
         await request(server).post(`${route}/${action}`).set(headers).send(wrong).expect(400);
     }
     const [goOn, settled] = [`${route}/go-on`, `${route}/settle`];
+    const id = 'a'.repeat(64);
     for (const [action, body] of [
-      [goOn, { copy: false }],
+      [goOn, { copy: false, id }],
       [settled, {}],
     ] as const)
       for (const change of [{ Authorization: 'Bearer guest-session' }, { Origin: 'https://other.example' }])
@@ -94,10 +95,13 @@ describe('host update authorization', () => {
           .set({ ...headers, ...change })
           .send(body)
           .expect(403);
-    for (const wrong of [{}, { copy: 'yes' }, { copy: true, force: true }]) await request(server).post(goOn).set(headers).send(wrong).expect(400);
+    for (const wrong of [{}, { copy: 'yes', id }, { copy: true, id, force: true }, { copy: false, id: '' }])
+      await request(server).post(goOn).set(headers).send(wrong).expect(400);
+    const old = await request(server).post(goOn).set(headers).send({ copy: false }).expect(400);
+    expect(old.body.message).toContain('Reload');
     await request(server).post(settled).set(headers).send({ force: true }).expect(400);
     expect(hostUpdates.appData).not.toHaveBeenCalled();
-    for (const [action, body, status] of [...actions, ['go-on', { copy: true }, 202] as const]) {
+    for (const [action, body, status] of [...actions, ['go-on', { copy: true, id }, 202] as const, ['go-on', { copy: false, id }, 202] as const]) {
       hostUpdates.appData.mockResolvedValueOnce({ action });
       await request(server).post(`${route}/${action}`).set(headers).send(body).expect(status, { action });
       expect(hostUpdates.appData).toHaveBeenLastCalledWith(`/${action}`, body);

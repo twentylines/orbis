@@ -187,9 +187,15 @@ export class HostUpdatesController {
   @Post('app-data/go-on')
   @HttpCode(202)
   appDataGoOn(@Body() body: unknown) {
-    if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.copy !== 'boolean')
-      throw new BadRequestException('Choose which data the apps go on with.');
-    return this.hostUpdates.appData<HostAppDataStatus>('/go-on', { copy: body.copy });
+    if (
+      !isRecord(body) ||
+      Object.keys(body).length !== 2 ||
+      typeof body.copy !== 'boolean' ||
+      typeof body.id !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(body.id)
+    )
+      throw new BadRequestException('Reload the page and confirm which app data to use.');
+    return this.hostUpdates.appData<HostAppDataStatus>('/go-on', { copy: body.copy, id: body.id });
   }
 
   /** Older versions could give the apps another folder than the one Orbis itself uses. */
