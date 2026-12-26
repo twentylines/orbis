@@ -153,6 +153,11 @@ pub fn is_restore(change: &Change) -> bool {
     change.extra.get("kind") == Some(&json!("restore"))
 }
 
+pub fn updated_at(change: &Change) -> u64 {
+    let time = |name: &str| change.extra.get(name).and_then(Value::as_u64).unwrap_or_default();
+    time("restoreUpdatedAt").max(time("started").saturating_mul(1000))
+}
+
 /// The newest restore, running or finished.
 pub fn status(state: &Path) -> Value {
     let change = change::read(state).ok().flatten().or_else(|| last(state));
@@ -170,7 +175,7 @@ pub fn status(state: &Path) -> Value {
         "percent": change.percent,
         "reason": change.problems.first().or(change.reason.as_ref()),
         "started": change.extra.get("started"),
-        "changed": change.until,
+        "changed": updated_at(&change),
         "early": early(&change.step),
     })
 }
