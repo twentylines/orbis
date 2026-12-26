@@ -1,3 +1,4 @@
+import { ThemeGithub } from './theme-github';
 import { ThemeHandoffs } from './theme-handoffs';
 import { githubRepository, submissionSize, attachmentLimit, tooLarge } from './theme-submission';
 import type { ThemeDelivery } from '@runtipi/common/schemas/theme/publishing';
@@ -43,6 +44,7 @@ const requestSchema = type({
   at: 'number.integer > 0',
 }).onUndeclaredKey('reject');
 type AskedFor = typeof requestSchema.infer;
+const forLogin = (digest: string, login: string | null) => (login ? sha256Hex(canonicalJson({ digest, login })) : digest);
 const approvalFor = (request: AskedFor, digest: string) => sha256Hex(canonicalJson({ requestId: request.requestId ?? request.at, digest }));
 const requestsSchema = type({ version: '1', requests: requestSchema.array().atMostLength(maximumThemes) }).onUndeclaredKey('reject');
 
@@ -53,13 +55,32 @@ export type Consent = { digest: string; personal?: boolean | undefined };
 @Injectable()
 export class ThemePublishingService {
   private readonly queue = new KeyedQueue();
+  private readonly github: ThemeGithub;
 
   constructor(
     private readonly config: ConfigurationService,
     private readonly drafts: ThemeDraftsService,
     private readonly catalogue: ThemeCatalogueService,
     private readonly logger: LoggerService,
-  ) {}
+  ) {
+    this.github = new ThemeGithub(config, catalogue.source ? githubRepository(catalogue.source.url) : null);
+  }
+
+  connection(owner: number) {
+    return this.github.state(owner);
+  }
+
+  connect(owner: number, session: string) {
+    return this.queue.run('publishing', () => this.github.connect(owner, session));
+  }
+
+  poll(owner: number, session: string) {
+    return this.queue.run('publishing', () => this.github.poll(owner, session));
+  }
+
+  disconnect() {
+    return this.queue.run('publishing', () => this.github.disconnect());
+  }
 
   private get file() {
     return path.join(this.config.get('directories').dataDir, 'state', 'themes', PUBLISHER);
@@ -110,8 +131,14 @@ export class ThemePublishingService {
       : { desk: null, reason: 'This theme store does not take themes from Orbis yet.' };
   }
 
-  private handoffs({ repository, keyText }: { repository: string; keyText: string }, publisher: string) {
-    return new ThemeHandoffs(path.join(path.dirname(this.file), 'submissions'), repository, keyText, publisher);
+  private handoffs({ repository, keyText }: { repository: string; keyText: string }, publisher: string, owner?: number) {
+    return new ThemeHandoffs(
+      path.join(path.dirname(this.file), 'submissions'),
+      repository,
+      keyText,
+      publisher,
+      owner ? () => this.github.account(owner) : undefined,
+    );
   }
 
   async download(digest: string) {
@@ -130,7 +157,7 @@ export class ThemePublishingService {
   }
 
   /** What this server made public. */
-  async list() {
+  async list(owner?: number) {
     const { desk, reason } = await this.desk();
     const key = await this.key().catch(() => 'damaged' as const);
     const known = desk ? await this.catalogue.latest() : undefined;
@@ -141,7 +168,12 @@ export class ThemePublishingService {
       problem: key === 'damaged' ? lostKey : reason,
       damagedKey: key === 'damaged',
       /** On its way: the store has not looked at it yet. */
-      sent: desk && own ? (desk.repository !== null ? await this.handoffs(desk, own).waiting(known) : await waitingFrom(desk.folder, own)) : [],
+      sent:
+        desk && own
+          ? desk.repository !== null
+            ? await this.queue.run('publishing', () => this.handoffs(desk, own, owner).waiting(known))
+            : await waitingFrom(desk.folder, own)
+          : [],
       waiting: (await this.requests()).map(({ digest: _digest, requestId: _requestId, ...request }) => request),
       themes: (known?.themes ?? [])
         .filter((entry) => own !== null && entry.publisher?.key === own)
@@ -150,13 +182,20 @@ export class ThemePublishingService {
   }
 
   /** Everything somebody has to see before a theme goes public. Nothing leaves the server for it. */
-  async prepare(id: string, wish: Wish, username: string) {
+  async prepare(id: string, wish: Wish, username: string, owner?: number) {
     const { known } = await this.open();
-    const { bytes: _bytes, statement: _statement, ...prepared } = await this.pack(id, wish, username, known);
+    const { bytes: _bytes, statement: _statement, ...prepared } = await this.pack(id, wish, username, known, owner);
     return prepared;
   }
 
-  private async pack(id: string, { version, notes }: Wish, username: string, known: Catalogue) {
+  async preview(id: string, wish: Wish, username: string, owner: number) {
+    const { desk, reason } = await this.desk();
+    if (!desk) throw new ConflictException(reason);
+    const { bytes: _bytes, statement: _statement, ...prepared } = await this.pack(id, wish, username, undefined, owner);
+    return prepared;
+  }
+
+  private async pack(id: string, { version, notes }: Wish, username: string, known: Catalogue | undefined, owner?: number) {
     const from = await this.drafts.package(id, version);
     const sent = await readPackage(from.bytes);
     const before = checkTheme(sent);
@@ -176,10 +215,11 @@ export class ThemePublishingService {
     const { bytes } = writePackage(files);
     const news = (notes ?? page.changes.find((change) => change.version === page.version)?.notes ?? '').trim();
     const key = await this.key();
-    const entry = known.themes.find((theme) => theme.id === id);
-    const refusal = refusalFor(known, id, page.version, key && publicKeyText(key));
+    const entry = known?.themes.find((theme) => theme.id === id);
+    const refusal = known && refusalFor(known, id, page.version, key && publicKeyText(key));
     const source = this.catalogue.source;
     const github = !!source && !!githubRepository(source.url);
+    const login = github && owner ? (await this.connection(owner)).login : null;
     const statement = {
       action: 'publish' as const,
       store: source?.keyText ?? '',
@@ -204,10 +244,12 @@ export class ThemePublishingService {
       bytes,
       statement,
       github,
+      login,
+      sourceDigest: from.digest,
       id,
       name: page.name,
       version: page.version,
-      previous: entry ? (historyOf(known, entry)[0]?.version ?? null) : null,
+      previous: entry && known ? (historyOf(known, entry)[0]?.version ?? null) : null,
       ...page.about,
       notes: news,
       api: page.api,
@@ -223,15 +265,18 @@ export class ThemePublishingService {
       found: findPersonal('notes', Buffer.from(news), personal, found),
       problems,
       hints,
-      digest: sha256Hex(canonicalJson({ purpose: 'publish', package: statement.sha256, notes: news, store: this.catalogue.source?.keyText })),
+      digest: forLogin(
+        sha256Hex(canonicalJson({ purpose: 'publish', package: statement.sha256, notes: news, store: this.catalogue.source?.keyText })),
+        login,
+      ),
     };
   }
 
   /** Sends exactly what `digest` names, so nothing goes public that nobody has seen. */
-  async publish(id: string, wish: Wish, { digest, personal }: Consent, username: string) {
+  async publish(id: string, wish: Wish, { digest, personal }: Consent, username: string, owner?: number) {
     return this.queue.run('publishing', async () => {
       const { desk, known } = await this.open();
-      const { bytes, statement, ...prepared } = await this.pack(id, wish, username, known);
+      const { bytes, statement, ...prepared } = await this.pack(id, wish, username, known, owner);
       const requests = await this.requests();
       const request = requests.find((entry) => entry.id === id);
       if (prepared.digest !== digest && (!request || wish.version !== 'installed' || digest !== approvalFor(request, prepared.digest)))
@@ -251,12 +296,12 @@ export class ThemePublishingService {
       const letter = writeLetter(statement, key);
       const delivery: ThemeDelivery =
         desk.repository !== null
-          ? await this.handoffs(desk, publicKeyText(key)).save({ action: 'publish', id, versions: [version] }, letter, bytes)
+          ? await this.handoffs(desk, publicKeyText(key), owner).save({ action: 'publish', id, versions: [version] }, letter, bytes)
           : await this.send(desk.folder, letter, `${prepared.name} was not sent.`, bytes);
       if (request) await this.writeRequests(requests.filter((entry) => entry.id !== id));
       return {
         ...delivery,
-        sent: true,
+        sent: !delivery.problem || !!delivery.submission,
         id,
         name: prepared.name,
         version,
@@ -286,16 +331,16 @@ export class ThemePublishingService {
   }
 
   /** What a person looks at before the yes: the theme as it is now, not as it was when the app asked. */
-  async asked(id: string, username: string) {
+  async asked(id: string, username: string, owner?: number) {
     const request = (await this.requests()).find((entry) => entry.id === id);
     if (!request) throw new NotFoundException('Nobody asks to publish this theme any more.');
-    const prepared = await this.prepare(id, { version: 'installed', notes: request.notes }, username);
+    const prepared = await this.prepare(id, { version: 'installed', notes: request.notes }, username, owner);
     return {
       ...prepared,
       digest: approvalFor(request, prepared.digest),
       by: request.by,
       at: request.at,
-      changed: prepared.digest !== request.digest,
+      changed: prepared.digest !== forLogin(request.digest, prepared.login),
     };
   }
 
@@ -328,7 +373,7 @@ export class ThemePublishingService {
   }
 
   /** Without versions all of them. A later version with a higher number can still be published. */
-  async withdraw(id: string, reason: string, versions?: string[]) {
+  async withdraw(id: string, reason: string, versions?: string[], owner?: number) {
     return this.queue.run('publishing', async () => {
       const { desk, known } = await this.open();
       const key = await this.key();
@@ -344,9 +389,9 @@ export class ThemePublishingService {
       const letter = writeLetter(statement, key);
       const delivery: ThemeDelivery =
         desk.repository !== null
-          ? await this.handoffs(desk, publicKeyText(key)).save({ action: 'withdraw', id, versions: wanted }, letter)
+          ? await this.handoffs(desk, publicKeyText(key), owner).save({ action: 'withdraw', id, versions: wanted }, letter)
           : await this.send(desk.folder, letter, `${entry.name} was not withdrawn.`);
-      return { ...delivery, sent: true, versions: wanted };
+      return { ...delivery, sent: !delivery.problem || !!delivery.submission, versions: wanted };
     });
   }
 

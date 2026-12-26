@@ -44,3 +44,8 @@ export function unpackSubmission(zip: Buffer) {
   if (!submissionZip(letter, bytes).equals(zip)) throw invalid;
   return { read, bytes: bytes ?? null };
 }
+
+export const gistPart = 6 * 1024 * 1024;
+export const gistName = (index: number) => `orbis-theme.zip.${index + 1}.base64`;
+export const gistBody = (login: string, gist: string, revision: string, digest: string, parts: number) =>
+  `### Theme ZIP\n\nhttps://gist.github.com/${login}/${gist}/${revision}\n\nParts: ${parts}\nSHA256: ${digest}`;

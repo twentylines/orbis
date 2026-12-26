@@ -1,3 +1,4 @@
+import { UserModule } from '../user/user.module';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Module, type OnApplicationBootstrap } from '@nestjs/common';
@@ -14,10 +15,10 @@ import { ThemeSoundsService } from './theme-sounds.service';
 import { ThemesController } from './themes.controller';
 
 @Module({
-  imports: [AuthModule],
+  imports: [AuthModule, UserModule],
   controllers: [ThemeSoundsController, ThemeDraftsController, ThemePublishingController, ThemesController],
   providers: [ThemeStoreService, ThemeDraftsService, ThemeSoundsService, ThemeCatalogueService, ThemePublishingService],
-  exports: [ThemeStoreService, ThemeSoundsService, ThemeCatalogueService],
+  exports: [ThemePublishingService, ThemeStoreService, ThemeSoundsService, ThemeCatalogueService],
 })
 export class ThemesModule implements OnApplicationBootstrap {
   constructor(

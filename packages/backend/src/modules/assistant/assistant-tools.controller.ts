@@ -15,6 +15,7 @@ import { UserRepository } from '../user/user.repository';
 import { isReview, reviews } from './assistant-appearance';
 
 const target = { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } } as const;
+const publication = { ...target, version: { type: 'string', enum: ['draft', 'installed'] }, notes: { type: 'string', maxLength: 2000 } } as const;
 const save = themeTools.save_theme_draft;
 @Controller('assistant/tools')
 export class AssistantToolsController {
@@ -46,6 +47,7 @@ export class AssistantToolsController {
           Object.hasOwn(dialogs, name) ||
           isReview(name) ||
           name === 'save_theme_draft' ||
+          name === 'publish_theme' ||
           (isPower(name) && name !== 'restart_server'))
       ) {
         const api = new AgentApi(port, agent.userId, { name: 'Assistant', rights: [] }, (message) => message);
@@ -63,6 +65,8 @@ export class AssistantToolsController {
           }
           if (Object.hasOwn(dialogs, name) && agent.person.interact) return send(await agent.person.interact(name, dialog(name, args)));
           if (isPower(name)) return send(await agent.person.suggest(name, checkInput(args ?? {}, {}), powerPlan()));
+          if (name === 'publish_theme')
+            return send(await agent.person.suggest(name, checkInput(args, publication, ['id']), { effects: [], targets: [] }));
           if (isReview(name)) {
             const input = checkInput(args, target, ['id']);
             return send(await agent.person.suggest(name, input, { effects: [], targets: [] }));
@@ -94,6 +98,13 @@ export class AssistantToolsController {
         description: 'Save a theme for preview. Only replace your own draft using its last digest as replaces.',
         inputSchema: objectSchema(save?.input ?? {}, ['files']),
       });
+      if ((await this.users.getFirstOperator())?.id === agent.userId)
+        reply.result.tools.push({
+          name: 'publish_theme',
+          description:
+            'Only when asked, request approval to publish a theme saved in this conversation. Use draft by default. Without GitHub, prepare a ZIP for the owner.',
+          inputSchema: objectSchema(publication, ['id']),
+        });
       for (const [name, power] of Object.entries(powerActions))
         if (name !== 'restart_server')
           reply.result.tools.push({

@@ -1,6 +1,6 @@
 import { sha256Hex } from '@/common/values';
 import { DeskRefusal, openStore, receiveSubmission, saveCatalogue } from '@/modules/themes/theme-desk';
-import { attachmentLimit, tooLarge, unpackSubmission } from '@/modules/themes/theme-submission';
+import { attachmentLimit, gistPart, gistName, tooLarge, unpackSubmission } from '@/modules/themes/theme-submission';
 import { execFile } from 'node:child_process';
 import type { KeyObject } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -26,7 +26,67 @@ export function attachment(body: string) {
   return match[1];
 }
 
-export async function download(body: string) {
+async function limited(response: Response, maximum: number) {
+  if (!response.ok || !response.body) throw new DeskRefusal('GitHub could not supply the file.');
+  if (Number(response.headers.get('content-length')) > maximum) throw new DeskRefusal(tooLarge);
+  const chunks: Buffer[] = [];
+  let total = 0;
+  for await (const chunk of response.body) {
+    total += chunk.byteLength;
+    if (total > maximum) throw new DeskRefusal(tooLarge);
+    chunks.push(Buffer.from(chunk));
+  }
+  return Buffer.concat(chunks);
+}
+
+type Author = { id: number; login: string };
+const pinned =
+  /^### Theme ZIP\s+https:\/\/gist\.github\.com\/([a-zA-Z0-9-]{1,39})\/([a-f0-9]{20,64})\/([a-f0-9]{40})\s+Parts: ([1-5])\s+SHA256: ([a-f0-9]{64})$/;
+
+async function fromGist(match: RegExpExecArray, author?: Author) {
+  const [, login, gist, revision, count, digest] = match;
+  const wrong = new DeskRefusal('The gist must belong to the person who opened the issue.');
+  if (!author || !Number.isSafeInteger(author.id) || author.login !== login) throw wrong;
+  const options = { redirect: 'error', signal: AbortSignal.timeout(45000), headers: { 'User-Agent': 'Orbis-theme-store' } } as const;
+  const response = await fetch(`https://api.github.com/gists/${gist}/${revision}`, options);
+  const info = JSON.parse((await limited(response, 7 * 1024 * 1024)).toString());
+  if (info.id !== gist || info.owner?.id !== author.id || info.owner.login !== login) throw wrong;
+  const parts: Buffer[] = [];
+  let total = 0;
+  for (let index = 0; index < Number(count); index++) {
+    const name = gistName(index);
+    const file = info.files?.[name];
+    const maximum = Math.ceil(Math.min(gistPart, attachmentLimit - total) / 3) * 4;
+    if (file?.size > maximum) throw new DeskRefusal(tooLarge);
+    let text = file?.content;
+    if (file?.truncated !== false || typeof text !== 'string') {
+      const raw = file?.raw_url;
+      const prefix = `https://gist.githubusercontent.com/${login}/${gist}/raw/`;
+      if (
+        typeof raw !== 'string' ||
+        !raw.startsWith(prefix) ||
+        !/^[a-f0-9]{40}$/.test(raw.slice(prefix.length, prefix.length + 40)) ||
+        raw.slice(prefix.length + 40) !== `/${name}`
+      )
+        throw new DeskRefusal('The gist part is missing or has an invalid address.');
+      text = (await limited(await fetch(raw, options), maximum)).toString();
+    }
+    if (text.length > maximum) throw new DeskRefusal(tooLarge);
+    const part = Buffer.from(text, 'base64');
+    total += part.length;
+    if (total > attachmentLimit) throw new DeskRefusal(tooLarge);
+    if (!part.length || part.toString('base64') !== text || (index + 1 < Number(count) && part.length !== gistPart))
+      throw new DeskRefusal('The gist contains an invalid ZIP part.');
+    parts.push(part);
+  }
+  const zip = Buffer.concat(parts);
+  if (sha256Hex(zip) !== digest) throw new DeskRefusal('The gist does not match the ZIP digest.');
+  return zip;
+}
+
+export async function download(body: string, author?: Author) {
+  const match = pinned.exec(body.trim());
+  if (match) return fromGist(match, author);
   let url = new URL(attachment(body));
   const signal = AbortSignal.timeout(45000);
   for (let i = 0; i < 4; i++) {
@@ -46,15 +106,7 @@ export async function download(body: string) {
       continue;
     }
     if (!response.ok || !response.body) break;
-    if (Number(response.headers.get('content-length')) > attachmentLimit) throw new DeskRefusal(tooLarge);
-    const chunks: Buffer[] = [];
-    let total = 0;
-    for await (const chunk of response.body) {
-      total += chunk.byteLength;
-      if (total > attachmentLimit) throw new DeskRefusal(tooLarge);
-      chunks.push(Buffer.from(chunk));
-    }
-    return Buffer.concat(chunks);
+    return limited(response, attachmentLimit);
   }
   throw new DeskRefusal('GitHub could not supply the attachment. Upload the ZIP again.');
 }
@@ -84,12 +136,12 @@ export async function inspect(directory: string, zip: Buffer, target: string, ke
   return [literal(entry.name), literal(entry.id), ...facts, `ZIP SHA256: ${sha256Hex(zip)}`].join(' · ');
 }
 
-type Issue = { number: number; body: string | null; state: string; labels: { name: string }[]; pull_request?: unknown };
+type Issue = { user?: Author; number: number; body: string | null; state: string; labels: { name: string }[]; pull_request?: unknown };
 type Report = { ready: boolean; message: string };
 export async function checkIssue(directory: string, issue: Issue): Promise<Report> {
   const temporary = await fs.mkdtemp(path.join(os.tmpdir(), 'theme-check-'));
   try {
-    const facts = await inspect(directory, await download(issue.body ?? ''), temporary);
+    const facts = await inspect(directory, await download(issue.body ?? '', issue.user), temporary);
     return { ready: true, message: `Ready for review. ${facts}` };
   } catch (error) {
     return {
@@ -160,7 +212,7 @@ export async function localIssue(directory: string, number: string, digest: stri
   const issue = (await github(endpoint)) as Issue;
   if (issue.pull_request || issue.state !== 'open' || !issue.labels.some((label) => label.name === 'ready'))
     throw new DeskRefusal('This issue is not ready.');
-  const zip = await download(issue.body ?? '');
+  const zip = await download(issue.body ?? '', issue.user);
   const hash = sha256Hex(zip);
   const comment = await commentFor(endpoint);
   if (!comment?.body.endsWith(`ZIP SHA256: ${hash}`) || (digest !== undefined && digest !== hash))

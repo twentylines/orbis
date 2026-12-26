@@ -1,3 +1,4 @@
+import { ThemePublishingService } from '../../themes/theme-publishing.service';
 import { AssistantRollout } from '../assistant-rollout';
 import type { AgentApi } from '../../agent-access/agent-api';
 import { pairingId } from '../../cluster/cluster-certificate';
@@ -69,6 +70,11 @@ class Health {
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Post('themes/drafts')
+  saveTheme() {
+    return { saved: true, id: 'night', name: 'Night', digest: themeDigest };
+  }
+
   @Get('themes/drafts/night')
   draft() {
     return { ok: true, id: 'night', name: 'Night', digest: themeDigest, version: '1.1', installed: null };
@@ -295,6 +301,7 @@ beforeEach(async () => {
       McpService,
       I18nService,
       AssistantService,
+      { provide: ThemePublishingService, useValue: mock<ThemePublishingService>() },
       ClusterStateService,
       { provide: AuthService, useValue: mock<AuthService>() },
       {
@@ -1060,6 +1067,62 @@ it('stops following without claiming to cancel an app task', async () => {
   await send('POST', `/conversations/${id}/stop`);
   expect(actions(await ended(id))[0]).toMatchObject({ state: 'unsure', result: expect.stringContaining('may still be running') });
   expect(questions).toHaveLength(1);
+});
+
+it.each(['full', 'unattended'])('requires personal approval for a local theme in %s', async (mode) => {
+  await enable();
+  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  const service = app.get(ThemePublishingService);
+  const login = mode === 'full' ? 'anna' : null;
+  vi.mocked(service.preview).mockResolvedValue(
+    fromPartial({
+      name: 'Night',
+      publisher: { name: 'Anna' },
+      licence: 'MIT',
+      version: '1.1',
+      files: [{ name: 'theme.json', bytes: 45 }],
+      notes: '',
+      problems: [],
+      found: [],
+      sourceDigest: themeDigest,
+      digest: 'b'.repeat(64),
+      github: true,
+      login,
+    }),
+  );
+  vi.mocked(service.publish).mockResolvedValue(
+    fromPartial(
+      login
+        ? { issue: { status: 'waiting', url: 'https://github.com/example/store/issues/1' } }
+        : { submission: { download: '/api/download', submit: 'https://github.com/example/store/issues/new', digest: themeDigest, at: Date.now() } },
+    ),
+  );
+  const errors: boolean[] = [];
+  program = async ({ key }, say) => {
+    const request = (server?: string) => use(key, 'publish_theme', { id: 'night', server });
+    errors.push((await request()).error);
+    await use(key, 'save_theme_draft', { files: { 'theme.json': '{}' } });
+    errors.push((await request('Blue')).error, (await request()).error);
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Publish Night', program: 'claude:anna', mode })).json()) as AssistantConversation;
+  const [card] = actions(await ended(id));
+  expect(errors).toEqual([true, true, false]);
+  expect(card).toMatchObject({ state: 'waiting', approval: { tool: 'publish_theme', target: { name: 'Night' } } });
+  expect(card?.similar).toBeUndefined();
+  expect(card?.details).toEqual(
+    expect.arrayContaining([
+      { label: 'Licence', value: 'MIT' },
+      { label: 'Version', value: '1.1' },
+      { label: 'Public files', value: 'theme.json' },
+      { label: 'Submission', value: expect.stringContaining(login ? '@anna' : 'ZIP') },
+    ]),
+  );
+  expect(service.publish).not.toHaveBeenCalled();
+  program = async (_, say) => say({ done: true });
+  await decide(id, String(card?.id), true);
+  expect(service.publish).toHaveBeenCalledExactlyOnceWith('night', { version: 'draft', notes: undefined }, { digest: 'b'.repeat(64) }, 'me', 3);
+  expect(actions(await ended(id))[0]?.result).toContain(login ? '/issues/1' : '/api/download');
 });
 
 it('asks again if somebody changed the theme draft before yes', async () => {
