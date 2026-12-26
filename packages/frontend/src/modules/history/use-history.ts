@@ -14,8 +14,6 @@ import {
   moveHistory,
   type HistorySchedule,
   type HistorySnapshot,
-  type HistorySpot,
-  readFolder,
   readHistory,
   unlockHistory,
 } from './history-api';
@@ -71,16 +69,4 @@ export function useHistoryActions() {
       onSettled: () => client.invalidateQueries({ queryKey: key, exact: true }),
     }),
   };
-}
-
-/** What is in a folder of a moment. A moment never changes, so everything is read once. */
-export function useHistoryFolder(spot: HistorySpot | null) {
-  return useQuery({
-    queryKey: [...key, 'folder', spot?.moment, spot?.app, spot?.path],
-    queryFn: ({ signal }) => readFolder(spot as HistorySpot, signal),
-    enabled: spot !== null,
-    staleTime: Number.POSITIVE_INFINITY,
-    gcTime: 5 * 60_000,
-    retry: false,
-  });
 }
