@@ -749,18 +749,61 @@ it('delivers a first word immediately and flushes the last one on completion', a
     const part = data.message?.parts.at(-1);
     if (part?.type === 'text') updates.push(part.text);
   });
-  run.changed.next();
+  run.changed.next('state');
   const word = { type: 'text' as const, text: 'First' };
   run.message.parts.push(word);
-  run.changed.next();
+  run.changed.next('state');
   expect(updates).toEqual(['First']);
   word.text = 'Last';
-  run.changed.next();
+  run.changed.next('state');
   expect(updates).toEqual(['First']);
   finish.resolve();
   await run.over;
   expect(events.closed).toBe(true);
   expect(updates.at(-1)).toBe('Last');
+});
+
+it('opts into SSE text pieces only for the requested connection', async () => {
+  await enable();
+  const more = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  program = async (_, say) => {
+    say({ text: 'First' });
+    await more.promise;
+    say({ text: ' second' });
+    await finish.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('Stream in pieces');
+  const connect = async (query: string) => {
+    const response = await send('GET', `/conversations/${id}/live${query}`);
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let seen = '';
+    return async (text: string) => {
+      if (!reader) throw Error('No stream');
+      while (!seen.includes(text)) {
+        const next = await reader.read();
+        if (next.done) throw Error('Stream ended');
+        seen += decoder.decode(next.value);
+      }
+      return seen;
+    };
+  };
+  try {
+    const [pieces, whole] = await Promise.all([connect('?delta=1'), connect('')]);
+    await Promise.all([pieces('First'), whole('First')]);
+    more.resolve();
+    expect(await pieces(' second')).toContain('"index":0,"offset":5,"text":" second"');
+    expect(await whole(' second')).toContain('First second');
+    const back = await connect('?delta=1');
+    expect(await back(' second')).toContain('First second');
+    finish.resolve();
+    expect(await pieces('"running":false')).toContain('First second');
+  } finally {
+    more.resolve();
+    finish.resolve();
+  }
 });
 
 it('goes on without a page, says what it works on, and gives a page that comes back everything so far', async () => {

@@ -55,33 +55,14 @@ import type {
   AssistantRequest,
   AssistantMode,
   AssistantConversation,
-  AssistantLive,
   AssistantMessage,
   AssistantProgram,
   AssistantReport,
   AssistantStatus,
   AssistantSteps,
 } from '@runtipi/common/schemas/assistant';
-import {
-  type Observable,
-  Subject,
-  auditTime,
-  switchMap,
-  distinctUntilChanged,
-  ignoreElements,
-  endWith,
-  concat,
-  defer,
-  from,
-  map,
-  of,
-  startWith,
-  firstValueFrom,
-  filter,
-  takeUntil,
-  fromEvent,
-  timeout,
-} from 'rxjs';
+import { Subject, defer, of, firstValueFrom, filter, takeUntil, fromEvent, timeout } from 'rxjs';
+import { liveAnswer } from './assistant-live';
 import { type Plan, planOf } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
 import { agentTools, subjectOf } from '../agent-access/agent-tools';
@@ -130,7 +111,7 @@ type Run = {
   resuming?: boolean;
   conversation: SavedConversation;
   message: AssistantMessage;
-  changed: Subject<void>;
+  changed: Subject<'state' | 'text'>;
   stop: AbortController;
   actions: AbortController;
   over: Promise<void>;
@@ -704,7 +685,7 @@ export class AssistantService implements OnModuleDestroy {
       try {
         return await work(conversation);
       } catch (error) {
-        this.runs.get(id)?.changed.next();
+        this.runs.get(id)?.changed.next('state');
         throw error;
       } finally {
         release();
@@ -757,7 +738,7 @@ export class AssistantService implements OnModuleDestroy {
         if (part.state !== 'waiting') delete conversation.suggestions[part.id];
       }
     }
-    if (changed) this.runs.get(conversation.id)?.changed.next();
+    if (changed) this.runs.get(conversation.id)?.changed.next('state');
   }
 
   read(id: string, userId: number): Promise<AssistantConversation> {
@@ -839,37 +820,28 @@ export class AssistantService implements OnModuleDestroy {
     await run.over;
   }
 
-  /** Always sends the whole answer so far. A phone that was away continues without a gap. */
-  live(id: string, userId: number): Observable<{ data: AssistantLive }> {
+  live(id: string, userId: number, delta = false): ReturnType<typeof liveAnswer> {
     return defer(() => {
       const run = this.runs.get(id);
       if (run?.conversation.userId !== userId) return of({ data: { running: false, message: null, steerable: false } });
       let last = run.previous ? undefined : run.message.id;
-      const now = () => {
-        const { message, conversation } = run;
-        const messages = last !== message.id ? conversation.messages : undefined;
-        last = message.id;
-        return {
-          data: {
+      return liveAnswer(
+        run.changed,
+        () => run.message,
+        () => {
+          const { message, conversation } = run;
+          const messages = last !== message.id ? conversation.messages : undefined;
+          last = message.id;
+          return {
             running: message.state === 'running',
             message,
             messages,
             steerable: this.steerable(run),
             context: conversation.context,
             queued: conversation.queued,
-          },
-        };
-      };
-      return concat(
-        run.changed.pipe(
-          startWith(undefined),
-          map(() => run.message.now ?? run.message.parts.at(-1)),
-          distinctUntilChanged(),
-          switchMap(() => run.changed.pipe(auditTime(80), startWith(undefined))),
-          takeUntil(run.changed.pipe(ignoreElements(), endWith(undefined))),
-          map(now),
-        ),
-        defer(() => from([now()])),
+          };
+        },
+        delta,
       );
     });
   }
@@ -913,7 +885,7 @@ export class AssistantService implements OnModuleDestroy {
       const { promise, resolve } = Promise.withResolvers<void>();
       run.steering = { id: token, key, done: resolve };
       delete run.steer;
-      run.changed.next();
+      run.changed.next('state');
       try {
         await steerHost(token, text, run.stop.signal);
       } catch (error) {
@@ -1096,7 +1068,7 @@ export class AssistantService implements OnModuleDestroy {
     if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) {
       await this.store.save(conversation);
       this.remind(conversation);
-      this.runs.get(conversation.id)?.changed.next();
+      this.runs.get(conversation.id)?.changed.next('state');
     }
   }
 
@@ -1221,7 +1193,7 @@ export class AssistantService implements OnModuleDestroy {
           if (last?.type === 'text') last.text = safe;
           else message.parts.push({ type: 'text', text: safe });
         }
-        run.changed.next();
+        run.changed.next(event.text && last?.type === 'text' ? 'text' : 'state');
         if (!checkpoint && Date.now() - saved > saveEvery) {
           saved = Date.now();
           checkpoint = this.save(conversation)
@@ -1359,11 +1331,11 @@ export class AssistantService implements OnModuleDestroy {
         const now = { tool, title, subject };
         began.set(placeOf(tool, input), Date.now());
         message.now = now;
-        changed.next();
+        changed.next('state');
         return () => {
           if (message.now !== now) return;
           delete message.now;
-          changed.next();
+          changed.next('state');
         };
       },
       paired: async (tool: string, input: Record<string, unknown>, server?: string, inView = false) => {
@@ -1529,7 +1501,7 @@ export class AssistantService implements OnModuleDestroy {
           conversation.secrets ??= new Secrets();
           const asked = sourceOf(input.source);
           const waiting = asked && input.id === undefined ? pendingView(message, asked) : undefined;
-          if (waiting) changed.next();
+          if (waiting) changed.next('state');
           let result: string;
           try {
             const server = String(input.server ?? 'local');
@@ -1558,7 +1530,7 @@ export class AssistantService implements OnModuleDestroy {
             );
           } catch (error) {
             if (waiting) message.parts.splice(message.parts.indexOf(waiting), 1);
-            changed.next();
+            changed.next('state');
             throw error;
           }
           run.meter?.add(JSON.stringify(input));
@@ -1626,7 +1598,7 @@ export class AssistantService implements OnModuleDestroy {
           const earlier = message.parts.findIndex((part) => part.type === 'draft' && part.id === draft.id && part.kind === draft.kind);
           if (earlier >= 0) message.parts.splice(earlier, 1);
           message.parts.push(draft);
-          changed.next();
+          changed.next('state');
           return;
         }
         if (tool === 'disk_use') measured.add(value);
@@ -1637,7 +1609,7 @@ export class AssistantService implements OnModuleDestroy {
             title: `Open ${value.name ?? value.app}`,
             pageRequest: { id: randomUUID(), page: { app: value.app } },
           });
-          changed.next();
+          changed.next('state');
           return;
         }
         const look = lookOf(tool, input, value);
@@ -1646,7 +1618,7 @@ export class AssistantService implements OnModuleDestroy {
         record(look);
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
-        changed.next();
+        changed.next('state');
       },
       suggest: async (tool: string, input: Record<string, unknown>, plan: Plan, subject?: AssistantAction['subject']) => {
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
@@ -1724,7 +1696,7 @@ export class AssistantService implements OnModuleDestroy {
     conversation.suggestions[id] = suggestion;
     message.parts.push(card);
     await this.save(conversation);
-    changed.next();
+    changed.next('state');
     if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
     return this.waitForDecision(run, card);
   }
@@ -2363,7 +2335,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (confirm && dashboard) this.sessions.set(conversation, dashboard);
       if (confirm) await this.execute(conversation, message, action, suggestion, port);
       else await this.resume(conversation, message, port);
-      this.runs.get(id)?.changed.next();
+      this.runs.get(id)?.changed.next('state');
       return this.visible(conversation);
     });
   }
