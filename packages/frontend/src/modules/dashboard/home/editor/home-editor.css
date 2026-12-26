@@ -301,7 +301,7 @@
   display: none;
 }
 .home-group + .home-group {
-  margin-top: 28px;
+  margin-top: 20px;
 }
 .home-drawer-list h3 {
   margin: 0 0 12px;
@@ -322,11 +322,11 @@
   display: grid;
   grid-auto-flow: dense;
   grid-template-columns: repeat(var(--home-columns), minmax(0, 1fr));
-  gap: 22px var(--home-gap);
+  gap: 14px var(--home-gap);
 }
 .home-pieces[data-apps] {
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-  gap: 18px 8px;
+  gap: 10px 8px;
 }
 .home-piece {
   position: relative;
@@ -334,6 +334,7 @@
   align-content: start;
   justify-items: center;
   min-width: 0;
+  padding-bottom: 8px;
   text-align: center;
   transition: scale 340ms cubic-bezier(0.34, 1.5, 0.64, 1);
 }
@@ -443,17 +444,24 @@
   outline-offset: -1px;
 }
 .home-drawer[data-sheet] {
+  padding-top: 14px;
   border-radius: 24px 24px 0 0;
 }
 .home-drawer[data-sheet] > header {
   position: relative;
-  padding: 22px var(--home-pad) 12px;
+  padding: 8px var(--home-pad) 12px;
   touch-action: none;
+}
+.home-drawer[data-sheet] > header::after {
+  content: "";
+  position: absolute;
+  inset: -14px 0 auto;
+  height: 14px;
 }
 .home-drawer[data-sheet] > header::before {
   content: "";
   position: absolute;
-  top: 9px;
+  top: -5px;
   left: calc(50% - 18px);
   width: 36px;
   height: 4px;

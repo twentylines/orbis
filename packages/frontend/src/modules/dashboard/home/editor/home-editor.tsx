@@ -256,7 +256,9 @@ export function HomeEditor(props: HomeEditorProps) {
     const { left, widths, unit, gap } = room;
     const width = (left.at(-1) ?? 0) + (widths.at(-1) ?? 0);
     const sheet = view === 'phone' || width < 700;
-    const pad = sheet ? 14 : 18;
+    // A theme can allow less room around things than Orbis takes.
+    const allowed = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--limit-gap'));
+    const pad = Math.min(sheet ? 14 : 18, allowed || 18);
     const pair = 2 * unit + gap;
     const screen = bounds();
     const fit = sheet ? Math.min(1, (screen.right - screen.left - 2 * pad) / width) : (width - gap - 2 * pad) / (width + pair);
@@ -804,7 +806,7 @@ export function HomeEditor(props: HomeEditorProps) {
             menu={
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <button type="button" part="button" className="home-drawer-menu" aria-label="More">
+                  <button type="button" part="button" className="home-drawer-menu" aria-label="More" data-wordless="">
                     <IconDots size={20} aria-hidden="true" />
                   </button>
                 </DropdownMenuTrigger>

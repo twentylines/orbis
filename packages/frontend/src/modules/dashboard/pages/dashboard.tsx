@@ -185,7 +185,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     if (moved) setEditor(undefined);
   }, [moved]);
   const wantsEditor = new URLSearchParams(search).has('edit');
-  const loaded = home.ready && !apps.isPending;
+  const loaded = (home.ready || home.problem !== null) && !apps.isPending;
   // biome-ignore lint/correctness/useExhaustiveDependencies: The address opens the editor once, as soon as there is a Home to change.
   useEffect(() => {
     if (wantsEditor && loaded) void edit();
