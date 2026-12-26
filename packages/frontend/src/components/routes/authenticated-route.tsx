@@ -16,7 +16,6 @@ import { Navigate, useLocation, useOutlet } from 'react-router';
 import { ErrorPage } from '../error/error-page';
 import { DashboardLayout, DashboardLayoutSuspense } from '../layouts/dashboard/layout';
 import { SSEProvider } from '../providers/sse/sse-provider';
-import { RouteWrapper } from './route-wrapper';
 import { openPages } from '@/desktop/open-pages';
 import { safeReturnTo } from '@/desktop/secure-access';
 import { authenticatedSessionId } from '@/components/startup/auth-session-navigation';
@@ -55,28 +54,26 @@ export default () => {
   }
 
   return (
-    <RouteWrapper>
-      <QueryErrorResetBoundary>
-        {({ reset }) => (
-          <ErrorBoundary
-            resetKeys={[pathname]}
-            fallbackRender={({ error, resetErrorBoundary }) => <ErrorPage error={error} onReset={resetErrorBoundary} />}
-            onReset={reset}
-          >
-            <Suspense fallback={<DashboardLayoutSuspense />}>
-              <AppContextProvider>
-                <ReceiverRequestProvider>
-                  <SSEProvider>
-                    <Suspense fallback={<DashboardLayout />}>
-                      <DashboardLayout>{outlet}</DashboardLayout>
-                    </Suspense>
-                  </SSEProvider>
-                </ReceiverRequestProvider>
-              </AppContextProvider>
-            </Suspense>
-          </ErrorBoundary>
-        )}
-      </QueryErrorResetBoundary>
-    </RouteWrapper>
+    <QueryErrorResetBoundary>
+      {({ reset }) => (
+        <ErrorBoundary
+          resetKeys={[pathname]}
+          fallbackRender={({ error, resetErrorBoundary }) => <ErrorPage error={error} onReset={resetErrorBoundary} />}
+          onReset={reset}
+        >
+          <Suspense fallback={<DashboardLayoutSuspense />}>
+            <AppContextProvider>
+              <ReceiverRequestProvider>
+                <SSEProvider>
+                  <Suspense fallback={<DashboardLayout />}>
+                    <DashboardLayout>{outlet}</DashboardLayout>
+                  </Suspense>
+                </SSEProvider>
+              </ReceiverRequestProvider>
+            </AppContextProvider>
+          </Suspense>
+        </ErrorBoundary>
+      )}
+    </QueryErrorResetBoundary>
   );
 };
