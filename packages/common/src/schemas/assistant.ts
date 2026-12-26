@@ -128,6 +128,7 @@ export type AssistantConversation = AssistantConversationSummary & {
   mode?: AssistantMode;
   context?: AssistantContext;
   queued?: AssistantQueued[];
+  steerable?: boolean;
   createdAt: number;
   messages: AssistantMessage[];
 };
@@ -160,4 +161,11 @@ export type AssistantStatus = {
   allowsUnattended?: boolean;
   favourites?: AssistantFavourite[];
 };
-export type AssistantLive = { running: boolean; message: AssistantMessage | null; context?: AssistantContext; queued?: AssistantQueued[] };
+export type AssistantLive = {
+  running: boolean;
+  message: AssistantMessage | null;
+  messages?: AssistantMessage[];
+  context?: AssistantContext;
+  queued?: AssistantQueued[];
+  steerable?: boolean;
+};

@@ -6,45 +6,48 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { Spring } from '@/desktop/spring';
 import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
-import { effortName, modelsOf, modes, modesFor, type UsableChoice } from './ask-models';
-
-const nameOf = ({ program, model }: Pick<UsableChoice, 'program' | 'model'>) => (model.id === 'default' ? program.name : model.name);
+import { effortName, modelsOf, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
 
 export function AskModelButton({
   choice,
   mode,
   open,
+  disabled,
   buttonRef,
   onOpen,
 }: {
-  choice: UsableChoice;
+  /** Missing until the AI tools were read for the first time. */
+  choice: UsableChoice | undefined;
   mode: AssistantMode;
   open: boolean;
+  disabled: boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
   onOpen: (open: boolean, byKey: boolean) => void;
 }) {
-  const effort = choice.effort === 'default' ? '' : effortName(choice.effort);
+  const name = choice && nameOf(choice);
+  const effort = !choice || choice.effort === 'default' ? '' : effortName(choice.effort);
   const free = mode === 'ask' ? '' : (modes.find(({ id }) => id === mode)?.name ?? '');
   return (
     <button
       ref={buttonRef}
       type="button"
       className="ask-pick"
+      disabled={disabled}
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={`Model: ${[nameOf(choice), effort, free].filter(Boolean).join(', ')}`}
+      aria-label={name ? `Model: ${[name, effort, free].filter(Boolean).join(', ')}` : 'Model'}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
-        onOpen(!open, false);
+        if (!disabled) onOpen(!open, false);
       }}
       onClick={(event) => {
         // A press already did it. Only a key or an assistive tool arrives here alone.
         if (event.detail === 0) onOpen(!open, true);
       }}
     >
-      <ProviderMark program={choice.program.id} size={18} />
-      <span className="ask-pick-name">{nameOf(choice)}</span>
+      <ProviderMark program={choice?.program.id ?? ''} size={18} />
+      <span className="ask-pick-name">{name ?? 'Model'}</span>
       {effort ? <em>{effort}</em> : null}
       {free ? <em data-mode={mode}>{free}</em> : null}
       <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />

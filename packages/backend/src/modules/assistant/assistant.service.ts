@@ -564,6 +564,15 @@ export class AssistantService implements OnModuleDestroy {
     return this.store.list(userId);
   }
 
+  /** The conversation Orbis works on for this person, whether or not a page looks at it. */
+  async running(userId: number) {
+    for (const [id, { conversation }] of [...this.held].reverse()) {
+      const current = await conversation.catch(() => null);
+      if (current?.userId === userId && (this.runs.has(id) || Object.values(current.suggestions).some(({ stage }) => stage))) return id;
+    }
+    return null;
+  }
+
   private async hold<T>(id: string, userId: number, work: (conversation: SavedConversation) => Promise<T> | T, fresh?: SavedConversation) {
     const entry = this.held.get(id) ?? { conversation: fresh ? Promise.resolve(fresh) : this.store.read(id, userId), users: 0 };
     this.held.set(id, entry);

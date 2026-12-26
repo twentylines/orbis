@@ -1,0 +1,119 @@
+import { act, cleanup, render, screen } from '@testing-library/react';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Ask } from '@/modules/ask/use-ask';
+import { AskBarLayer } from './ask-bar-layer';
+
+const state = vi.hoisted(() => ({ ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
+vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
+vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
+vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
+vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => true }));
+
+const opus = { program: { id: 'claude:1', name: 'Claude Code' }, model: { id: 'opus', name: 'Opus', efforts: [] }, effort: 'default' };
+const idle = {
+  ai: true,
+  view: 'chat',
+  text: '',
+  rows: [],
+  messages: [],
+  queued: [],
+  mode: 'ask',
+  choice: opus,
+  shown: opus,
+  isLoaded: true,
+  closed: vi.fn(),
+};
+const frames: FrameRequestCallback[] = [];
+const settle = () =>
+  act(() => {
+    while (frames.length) frames.shift()?.(performance.now());
+  });
+const layer = (first?: string) => (
+  <div className="desktop-system-bar">
+    <AskBarLayer
+      {...{
+        first,
+        resumes: undefined,
+        open: true,
+        onClose: vi.fn(),
+        onNews: vi.fn(),
+        wish: { count: 1, scope: 'all', text: '' },
+        early: { current: '' },
+      }}
+      trigger={{ current: document.querySelector<HTMLButtonElement>('#trigger') }}
+    />
+  </div>
+);
+const height = () => Number.parseFloat(document.querySelector<HTMLElement>('.ask-panel')?.style.height ?? '');
+
+beforeEach(() => {
+  document.body.innerHTML = '<div class="desktop-system-bar"><button id="trigger"></button></div>';
+  sessionStorage.clear();
+  frames.length = 0;
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(run: () => void) {
+        state.resized = run;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => state.tall);
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+const say = (tall: number) => {
+  state.tall = tall;
+  act(() => state.resized());
+  settle();
+};
+
+it('only grows while a conversation is open, and starts small again with the next one', () => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { rerender } = render(layer());
+  settle();
+  expect(height()).toBe(300);
+  say(140);
+  expect(height()).toBe(300);
+  say(420);
+  expect(height()).toBe(420);
+  say(5000);
+  expect(height()).toBe(window.innerHeight - 16);
+  state.ask = { ...idle, view: 'search' } as unknown as Partial<Ask>;
+  state.tall = 160;
+  rerender(layer());
+  settle();
+  expect(height()).toBe(160);
+});
+
+it('keeps the model in its place while an answer is written and while nothing can be chosen', () => {
+  state.ask = { ...idle, working: true, lit: true } as unknown as Partial<Ask>;
+  const { rerender } = render(layer());
+  expect(screen.getByRole('button', { name: 'Model: Opus' })).toBeEnabled();
+  state.ask = { ...idle, choice: undefined } as unknown as Partial<Ask>;
+  rerender(layer());
+  expect(screen.getByRole('button', { name: 'Model: Opus' })).toBeDisabled();
+  state.ask = { ...idle, choice: undefined, shown: undefined } as unknown as Partial<Ask>;
+  rerender(layer());
+  expect(screen.getByRole('button', { name: 'Model' })).toBeDisabled();
+});
+
+it('stands there at full height after a reload, and is remembered only while it is open', () => {
+  state.ask = { ...idle, current: 'c1' } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { unmount } = render(layer('c1'));
+  expect(document.querySelector<HTMLElement>('.ask-bar')?.style.getPropertyValue('--ask-left')).toBe('1.0000');
+  expect(height()).toBe(300);
+  expect(sessionStorage.getItem('orbis-ask-open:1')).toBe('c1');
+  unmount();
+  expect(sessionStorage.getItem('orbis-ask-open:1')).toBeNull();
+});

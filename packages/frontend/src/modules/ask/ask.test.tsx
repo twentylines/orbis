@@ -6,7 +6,7 @@ import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
-import { saveChoice, savedChoice, usableChoice } from './ask-models';
+import { saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import { AskModels } from './ask-picker';
 import { useAskDoing } from './use-ask-doing';
 
@@ -90,7 +90,7 @@ const chat = (
   problem?: string,
   onAnswer = vi.fn(),
   reveal = vi.fn(),
-  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'openerOf' | 'queued' | 'running' | 'onSend' | 'onReply' | 'onTakeBack'>> = {},
+  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'openerOf' | 'queued' | 'running' | 'onSend' | 'onSteer' | 'onReply' | 'onTakeBack'>> = {},
 ) =>
   render(
     <AskChat
@@ -153,14 +153,51 @@ it('keeps a question that was written during an answer, and sends it only by its
   const [onSend, onTakeBack] = [vi.fn(), vi.fn()];
   const queued = [{ id: 'q1', text: 'And Immich?', at: 0 }];
   const { unmount } = chat([message([], { state: 'running' })], undefined, undefined, undefined, undefined, { queued, running: true });
-  expect(screen.getByText('Sent when this is done')).toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  expect(screen.getByText('ASK_QUEUED')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /SEND|STEER/ })).toBeNull();
   unmount();
   chat([message([], { state: 'stopped' })], undefined, undefined, undefined, undefined, { queued, onSend, onTakeBack });
-  await userEvent.click(await screen.findByRole('button', { name: 'Send' }, { timeout: 4000 }));
-  await userEvent.click(screen.getByRole('button', { name: 'Take back: And Immich?' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'ASK_QUEUED_SEND: And Immich?' }, { timeout: 4000 }));
+  await userEvent.click(screen.getByRole('button', { name: 'ASK_QUEUED_REMOVE: And Immich?' }));
   expect(onSend).toHaveBeenCalledWith(queued[0]);
   expect(onTakeBack).toHaveBeenCalledWith(queued[0]);
+});
+
+it('offers to steer only while the answer takes something in, and moves the question once it was read', async () => {
+  const onSteer = vi.fn();
+  const queued = ['And Immich?', 'And Jellyfin?'].map((text, index) => ({ id: `w${index}`, text, at: 0 }));
+  const first = message([], { state: 'running' });
+  const asked = (text: string): AssistantMessage => ({ id: 'q9', role: 'person', at: 0, parts: [{ type: 'text', text }] });
+  const show = (messages: AssistantMessage[], waiting: typeof queued, steer?: typeof onSteer) => (
+    <AskChat
+      {...{ messages, queued: waiting, onSteer: steer, running: true, from: 99, deciding: new Set<string>() }}
+      {...{ nameOf: () => undefined, openerOf: () => undefined, onPage: vi.fn(), onDecide: vi.fn(), onAnswer: vi.fn() }}
+      {...{ onSend: vi.fn(), onReply: vi.fn(), onTakeBack: vi.fn(), reveal: vi.fn() }}
+    />
+  );
+  const { rerender } = render(show([first], queued), { wrapper });
+  expect(screen.queryByRole('button', { name: /STEER/ })).toBeNull();
+  rerender(show([first], queued, onSteer));
+  await userEvent.click(screen.getByRole('button', { name: 'ASK_QUEUED_STEER: And Jellyfin?' }));
+  expect(onSteer).toHaveBeenCalledWith(queued[1]);
+  const after = [{ ...first, state: 'done' as const }, asked('And Jellyfin?'), message([], { id: 'a9', state: 'running' })];
+  rerender(show(after, queued.slice(0, 1), onSteer));
+  expect(screen.getByText('And Jellyfin?').dataset.moves).toBe('joins');
+  expect(screen.getByText('And Immich?').dataset.moves).toBe('follows');
+  expect(screen.queryByRole('button', { name: 'ASK_QUEUED_STEER: And Jellyfin?' })).toBeNull();
+});
+
+it('gives the reason of a failed change in one sentence, and steps back once it worked', async () => {
+  const failed = action({ id: 'f1', title: 'Change the menu', state: 'failed', result: 'Nothing was saved.\napps["a:b"].width must be removed' });
+  const { unmount } = chat([message([failed])]);
+  expect(screen.getByText('Nothing was saved.')).toBeVisible();
+  expect(screen.queryByText(/width must be removed/)).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Details' }));
+  expect(screen.getByText('apps["a:b"].width must be removed')).toBeVisible();
+  unmount();
+  chat([message([failed, action({ id: 'f2', title: 'Change the menu', state: 'done' })])]);
+  expect(screen.queryByText('Nothing was saved.')).toBeNull();
+  expect(screen.getByText('Change the menu: this did not work the first time')).toBeVisible();
 });
 
 it('shows what was looked at with real names, and what was read on a press', async () => {
@@ -402,6 +439,16 @@ it('shows a saved password only on a press', async () => {
   await user.click(screen.getByRole('button', { name: 'Show Adguard password' }));
   expect(reveal).toHaveBeenCalledWith('adguard-password');
   expect(await screen.findByText('p4ss')).toBeTruthy();
+});
+
+it('names what could be chosen last, and nothing from a broken note', () => {
+  saveOffer(1, { enabled: true, program: null, programs: [claude, { ...claude, id: 'codex:1', state: 'signed-out' }], mode: 'auto' });
+  expect(savedOffer(1)).toMatchObject({ programs: [{ id: 'claude:1' }], mode: 'auto' });
+  expect(JSON.stringify({ ...localStorage })).not.toContain('one');
+  saveOffer(1, { enabled: true, program: null, programs: [] });
+  expect(savedOffer(1)?.programs).toHaveLength(1);
+  localStorage.setItem('orbis-ask-offer:2', '{"programs":[{}]}');
+  expect(savedOffer(2)).toBeUndefined();
 });
 
 it('keeps the choice of each person and never uses what is not offered any more', () => {

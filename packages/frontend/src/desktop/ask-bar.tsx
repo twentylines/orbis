@@ -3,7 +3,9 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
+import { keptConversation } from '@/modules/ask/ask-kept';
 import { AskMark } from '@/modules/ask/ask-mark';
+import { useResumes } from '@/modules/ask/use-resumes';
 import { assistantEvent, assistantQuestion } from '@/modules/assistant/assistant-access';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 
@@ -15,14 +17,20 @@ const layer = createLazy(
 /** What the bar was opened for. The number tells two equal wishes apart. */
 export type AskWish = { count: number; scope: 'all' | 'apps'; text: string };
 
+const unasked: AskWish = { count: 0, scope: 'all', text: '' };
+
 export type AskNews = { text: string; working: boolean };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
 export function AskBar() {
   const { user, assistantReady } = useAppContext();
   const trigger = useRef<HTMLButtonElement>(null);
-  const [wish, setWish] = useState<AskWish>();
-  const [open, setOpen] = useState(false);
+  // A reload of the page leaves the bar as it was.
+  const [first] = useState(() => (assistantReady && user.operator ? keptConversation('open', user.id) : undefined));
+  const resumes = useResumes();
+  const [wished, setWish] = useState<AskWish>();
+  const wish = wished ?? (first || resumes ? unasked : undefined);
+  const [open, setOpen] = useState(first !== undefined);
   const [news, setNews] = useState<AskNews>();
   const early = useRef('');
   useIdlePreload(layer.preload, !wish);
@@ -83,7 +91,7 @@ export function AskBar() {
             />
           }
         >
-          <Layer trigger={trigger} wish={wish} early={early} open={open} onClose={close} onNews={setNews} />
+          <Layer trigger={trigger} wish={wish} first={first} resumes={resumes} early={early} open={open} onClose={close} onNews={setNews} />
         </Suspense>
       ) : null}
     </>

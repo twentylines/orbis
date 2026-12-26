@@ -327,34 +327,45 @@ button.ask-row[data-side] {
 .ask-question[data-waits] {
   opacity: 0.62;
 }
+.ask-question[data-moves] {
+  animation: ask-join 560ms var(--ask-bounce);
+}
+:is(.ask-question, .ask-waiting)[data-moves="follows"] {
+  animation: ask-follow 560ms var(--ask-bounce);
+}
 .ask-waiting {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
+  justify-content: end;
   justify-self: end;
-  gap: 6px;
-  margin: -8px 0 0;
+  gap: 8px;
+  margin: -6px 0 0;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
 }
 .ask-waiting button {
-  display: grid;
-  place-items: center;
-  min-width: 28px;
   height: 28px;
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
   background: var(--ask-fill);
-  color: var(--desktop-ink);
+  color: var(--desktop-muted);
   font: inherit;
   font-weight: 650;
-}
-.ask-waiting button[data-icon] {
-  width: 28px;
-  padding: 0;
+  transition: opacity 200ms ease;
 }
 .ask-waiting button:enabled:hover {
   background: var(--ask-mark-fill);
+  color: var(--desktop-ink);
+}
+.ask-waiting button[data-yes],
+.ask-waiting button[data-yes]:enabled:hover {
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+.ask-waiting button:disabled {
+  opacity: 0.5;
 }
 .ask-compaction {
   display: grid;
@@ -742,9 +753,37 @@ output.ask-compaction::after,
   padding-inline-start: 7px;
   overflow-wrap: anywhere;
 }
-.ask-steps > span[data-said] {
+.ask-reason {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
   padding-inline-start: 44px;
   color: var(--desktop-muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.ask-reason > p {
+  margin: 0;
+}
+.ask-reason > button {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+}
+.ask-reason > button:hover {
+  color: var(--desktop-ink);
+}
+.ask-reason > button > svg {
+  transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ask-reason > button[aria-expanded="true"] > svg {
+  rotate: 180deg;
 }
 .ask-steps svg {
   flex: none;
@@ -795,6 +834,11 @@ output.ask-compaction::after,
   font-size: 0.8125rem;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+}
+.ask-reason > .ask-code {
+  box-sizing: border-box;
+  width: 100%;
+  max-height: 8.5em;
 }
 .ask-answers > label {
   display: flex;
@@ -1160,6 +1204,18 @@ output.ask-compaction::after,
     opacity: 1;
   }
 }
+@keyframes ask-join {
+  from {
+    opacity: 0.62;
+    translate: 0 var(--ask-from);
+    scale: 0.94;
+  }
+}
+@keyframes ask-follow {
+  from {
+    translate: 0 var(--ask-from);
+  }
+}
 @keyframes ask-word {
   from {
     opacity: 0;
@@ -1181,6 +1237,9 @@ output.ask-compaction::after,
   transition: none;
 }
 @media (hover: none) and (pointer: coarse) {
+  .ask-waiting button {
+    height: 36px;
+  }
   .ask-row kbd {
     display: none;
   }

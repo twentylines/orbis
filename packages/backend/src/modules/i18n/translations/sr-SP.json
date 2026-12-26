@@ -510,5 +510,11 @@
   "APP_JOB_ELAPSED": "Elapsed",
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
-  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…"
+  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
+  "ASK_QUEUED": "Шаље се кад ово буде готово",
+  "ASK_QUEUED_LEFT": "Још није послато",
+  "ASK_QUEUED_SENDING": "Шаље се…",
+  "ASK_QUEUED_STEER": "Усмери",
+  "ASK_QUEUED_SEND": "Пошаљи",
+  "ASK_QUEUED_REMOVE": "Уклони"
 }

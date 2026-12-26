@@ -130,6 +130,13 @@ export class AssistantController {
     return this.assistant.finish(person(request), body.id, body.code, body.cancel);
   }
 
+  /** For a page that was loaded again, another tab or another device. */
+  @Get('running')
+  @Header('Cache-Control', 'private, no-store')
+  async runningConversation(@Req() request: Request) {
+    return { conversation: await this.assistant.running(person(request)) };
+  }
+
   @Get('conversations')
   @Header('Cache-Control', 'private, no-store')
   async assistantConversations(@Req() request: Request) {

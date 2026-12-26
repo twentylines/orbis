@@ -11,7 +11,7 @@ import type {
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
@@ -24,7 +24,8 @@ import { useRefusal } from '@/lib/use-refusal';
 import { useAppStoreState } from '@/stores/app-store';
 import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
-import { readyPrograms, saveChoice, savedChoice, usableChoice } from './ask-models';
+import { dropConversation, keepConversation } from './ask-kept';
+import { readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import type { RequestAnswer } from './ask-agent';
 import { stepOf, waitsFor } from './ask-chat';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
@@ -57,6 +58,7 @@ export function useAsk({
   onLeave,
   home = 'search',
   first = null,
+  resumes,
 }: {
   open: boolean;
   scope: AskScope;
@@ -65,6 +67,8 @@ export function useAsk({
   home?: AskView;
   /** The conversation it starts with. */
   first?: string | null;
+  /** The conversation it goes to by itself while nobody does anything else here. */
+  resumes?: string;
 }) {
   const { user, assistantReady } = useAppContext();
   const client = useQueryClient();
@@ -75,7 +79,7 @@ export function useAsk({
   const cluster = useContext(ClusterContext);
   const [text, setText] = useState('');
   const [selected, setSelected] = useState(0);
-  const [view, setView] = useState<AskView>(home);
+  const [view, setView] = useState<AskView>(first ? 'chat' : home);
   const [id, setId] = useState(first);
   const [notice, setNotice] = useState<{ id: string; detail: string }>();
   const [removing, setRemoving] = useState<KnownApp>();
@@ -115,6 +119,11 @@ export function useAsk({
 
   const programs = readyPrograms(status.data);
   const choice = usableChoice(programs, [local, data?.choice, status.data?.choice]);
+  useEffect(() => {
+    if (status.data) saveOffer(user.id, status.data);
+  }, [status.data, user.id]);
+  const isKnown = choice !== undefined;
+  const last = useMemo(() => (isKnown ? undefined : savedOffer(user.id)), [isKnown, user.id]);
   const missing = ai
     ? status.isError
       ? status.error.message
@@ -126,7 +135,7 @@ export function useAsk({
 
   const messages = data?.messages ?? [];
   const queued = data?.queued ?? [];
-  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? 'ask';
+  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? last?.mode ?? 'ask';
   const setBusy = (item: string, isBusy: boolean) =>
     setDeciding((now) => {
       const next = new Set(now);
@@ -155,6 +164,7 @@ export function useAsk({
     onSuccess: (next) => {
       show(next);
       setId(next.id);
+      keepConversation('unseen', user.id, next.id);
       setSent((now) => now && { ...now, text: '' });
       void client.invalidateQueries({ queryKey: listKey });
     },
@@ -229,16 +239,16 @@ export function useAsk({
   });
   const release = useMutation({
     meta: { invalidates: false },
-    mutationFn: ({ message, back }: { message: AssistantQueued; back: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/queued/${message.id}${back ? '' : '/send'}`, {
-        method: back ? 'DELETE' : 'POST',
-        timeout: 30_000,
+    mutationFn: ({ message, how }: { message: AssistantQueued; how: 'send' | 'steer' | 'remove' }) =>
+      requestJson(`/api/assistant/conversations/${id}/queued/${message.id}${how === 'remove' ? '' : `/${how}`}`, {
+        method: how === 'remove' ? 'DELETE' : 'POST',
+        timeout: how === 'steer' ? 150_000 : 30_000,
         refused,
       }) as Promise<AssistantConversation>,
     onMutate: ({ message }) => setBusy(message.id, true),
-    onSuccess: (next, { message, back }) => {
+    onSuccess: (next, { message, how }) => {
       show(next);
-      if (back) setText((now) => now || message.text);
+      if (how === 'remove') setText((now) => now || message.text);
     },
     onError: () => void conversation.refetch(),
     onSettled: (_data, _error, { message }) => setBusy(message.id, false),
@@ -282,6 +292,7 @@ export function useAsk({
     doer.clear();
   };
   const fresh = () => {
+    if (id) dropConversation('unseen', user.id, id);
     setView(home);
     setId(null);
     setSent(undefined);
@@ -301,6 +312,16 @@ export function useAsk({
     setView('chat');
   };
   const busy = ask.isPending || running;
+  const resumed = useRef<string>(undefined);
+  const mayResume = id === null && !text && !ask.isPending && (home === 'chat' || !open);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each conversation is taken up once, and one that was left stays left.
+  useEffect(() => {
+    if (resumes && resumes !== id && !(mayResume && resumed.current !== resumes)) return;
+    resumed.current = resumes;
+    if (!resumes) return;
+    if (resumes !== id) openConversation(resumes);
+    else if (data && !running) void conversation.refetch();
+  }, [resumes, id, mayResume]);
   const send = async (question = text.trim() || suggestion): Promise<boolean> => {
     if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return false;
     const follows = view === 'chat';
@@ -424,6 +445,10 @@ export function useAsk({
   const { doing } = doer;
   const latest = messages.at(-1);
   const waits = !ask.isPending && waitsFor(latest);
+  const isRead = open && view === 'chat' && data !== undefined && !busy && !waits;
+  useEffect(() => {
+    if (isRead && id) dropConversation('unseen', user.id, id);
+  }, [isRead, id, user.id]);
   return {
     ai,
     nameOf,
@@ -476,6 +501,8 @@ export function useAsk({
     listProblem: list.error?.message,
     current: id,
     title: data?.title,
+    /** Something was read, so there is something to say about it. */
+    isLoaded: data !== undefined || ask.isPending,
     openConversation,
     askDelete: setDeleting,
     /** What Enter does goes to an AI. */
@@ -492,8 +519,10 @@ export function useAsk({
     context: view === 'chat' ? data?.context : undefined,
     compact: () => compact.mutate(),
     compacting: compact.isPending || (data?.messages.at(-1)?.parts.some((part) => part.type === 'compaction' && part.state === 'running') ?? false),
-    sendNow: (message: AssistantQueued) => release.mutate({ message, back: false }),
-    takeBack: (message: AssistantQueued) => release.mutate({ message, back: true }),
+    sendNow: (message: AssistantQueued) => release.mutate({ message, how: 'send' }),
+    /** Hands a waiting question to the answer that is being written. */
+    steer: running && data?.steerable ? (message: AssistantQueued) => release.mutate({ message, how: 'steer' }) : undefined,
+    takeBack: (message: AssistantQueued) => release.mutate({ message, how: 'remove' }),
     deciding,
     decide: (action: AssistantAction, confirm: boolean, always?: boolean) => decide.mutate({ action, confirm, always }),
     answer,
@@ -506,8 +535,15 @@ export function useAsk({
     chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),
     stopping: stop.isPending,
-    problem: (ask.error ?? decide.error ?? stop.error ?? changeMode.error ?? compact.error ?? release.error ?? (id ? conversation.error : null))
-      ?.message,
+    problem: (
+      ask.error ??
+      decide.error ??
+      stop.error ??
+      changeMode.error ??
+      compact.error ??
+      release.error ??
+      (id && !running ? conversation.error : null)
+    )?.message,
     loading: view === 'chat' && id !== null && !data && !conversation.isError,
     missing,
     openPage,
@@ -524,8 +560,10 @@ export function useAsk({
       setDeleting(undefined);
       remove.reset();
     },
-    programs,
+    programs: last?.programs ?? programs,
     choice,
+    /** The choice, or the last one known while nothing can be chosen. */
+    shown: choice ?? usableChoice(last?.programs ?? [], [local, data?.choice, last?.choice]),
     choose: (next: AssistantChoice) => {
       setLocal(next);
       saveChoice(user.id, next);

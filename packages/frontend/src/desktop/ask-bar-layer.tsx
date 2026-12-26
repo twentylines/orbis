@@ -20,6 +20,8 @@ import { AskMark } from '@/modules/ask/ask-mark';
 import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
 import { AskRing } from '@/modules/ask/ask-ring';
 import { useAsk } from '@/modules/ask/use-ask';
+import { useAppContext } from '@/context/app-context';
+import { dropConversation, keepConversation } from '@/modules/ask/ask-kept';
 import '@/modules/ask/ask.css';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import type { AskNews, AskWish } from './ask-bar';
@@ -94,6 +96,8 @@ type Flight = { ghost: HTMLElement; bubble: HTMLElement; from: DOMRect; size: nu
 export function AskBarLayer({
   trigger,
   wish,
+  first,
+  resumes,
   early,
   open,
   onClose,
@@ -101,6 +105,9 @@ export function AskBarLayer({
 }: {
   trigger: RefObject<HTMLButtonElement | null>;
   wish: AskWish;
+  /** The page was loaded again while this conversation was open. */
+  first: string | undefined;
+  resumes: string | undefined;
   /** What was typed while this was still loading. */
   early: RefObject<string>;
   open: boolean;
@@ -125,13 +132,23 @@ export function AskBarLayer({
   const pick = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const follow = useRef(true);
-  /** Everything that was said before is in sight too, not only the last question and its answer. */
-  const all = useRef(false);
+  /** The height this conversation already had. */
+  const reached = useRef(0);
   const flight = useRef<Flight>(undefined);
-  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose });
+  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes });
   const { working, waits, step, view } = ask;
-  const news = open || view !== 'chat' ? undefined : waits ? 'Waiting for you' : working ? (step ?? 'Working on it') : 'Answer ready';
+  const news =
+    open || view !== 'chat' || !ask.isLoaded ? undefined : waits ? 'Waiting for you' : working ? (step ?? 'Working on it') : 'Answer ready';
   useEffect(() => onNews(news ? { text: news, working: working && !waits } : undefined), [news, working, waits, onNews]);
+  const { user } = useAppContext();
+  const looked = open && view === 'chat' ? ask.current : null;
+  useEffect(() => {
+    if (!looked) return;
+    keepConversation('open', user.id, looked);
+    return () => dropConversation('open', user.id, looked);
+  }, [looked, user.id]);
+  /** What a reload interrupted stands there at once, it does not open again. */
+  const stands = useRef(first !== undefined);
   const current = useRef({ ask, open, place });
   current.current = { ask, open, place };
 
@@ -227,6 +244,8 @@ export function AskBarLayer({
     setShown(false);
     setPicking(false);
     setCounting(false);
+    reached.current = 0;
+    follow.current = true;
     current.current.ask.closed();
     if (!inside) return;
     const back = returnTo.current;
@@ -261,37 +280,49 @@ export function AskBarLayer({
     motion.frame = requestAnimationFrame(tick);
   }, [draw, land, settle]);
 
-  /** Lets the panel be as high as the last question and its answer, and keeps the end of them in sight. */
+  /** Lets the panel grow with the conversation, and keeps the end of it in sight. */
   const fit = useCallback(() => {
     const motion = springs.current;
     const { ask: now, open: wanted, place: at } = current.current;
     const inner = content.current;
     if (!motion || !inner) return;
-    const question = inner.querySelector<HTMLElement>('.ask-question[data-new]');
-    const above = now.view === 'chat' && question && !all.current ? question.offsetTop - 16 : 0;
-    inner.style.setProperty('--ask-tools', `${above + 16}px`);
-    const height = wanted && at ? Math.min(at.room, inner.offsetHeight - above) : 0;
-    const scroll = wanted && now.view === 'chat' ? inner.offsetHeight - height : 0;
+    const chat = now.view === 'chat';
+    const question = [...inner.querySelectorAll<HTMLElement>('.ask-question:not([data-waits])')].at(-1);
+    const beside = `${question?.offsetTop ?? 16}px`;
+    const before = inner.style.getPropertyValue('--ask-tools');
+    if (before !== beside) {
+      inner.style.setProperty('--ask-tools', beside);
+      if (before && !prefersReducedMotion())
+        inner.querySelector('.ask-tools')?.animate?.({ opacity: [0, 1], scale: ['0.8', '1'] }, { duration: 230, easing: 'cubic-bezier(.16,1,.3,1)' });
+    }
+    if (!chat) {
+      reached.current = 0;
+      follow.current = true;
+    } else if (wanted && at && !now.loading) reached.current = Math.max(reached.current, Math.min(at.room, inner.offsetHeight));
+    const least = chat ? (now.loading ? motion.height.target : reached.current) : 0;
+    const height = wanted && at ? Math.min(at.room, Math.max(least, inner.offsetHeight)) : 0;
+    const scroll = wanted && chat ? Math.max(0, inner.offsetHeight - height) : 0;
+    if (stands.current && now.loading) return;
     const changes = Math.abs(motion.height.target - height) >= 0.5 || Math.abs(motion.scroll.target - scroll) >= 0.5;
     if (!changes) return;
     if (wanted) {
       motion.height.target = height;
       motion.scroll.target = scroll;
       // A conversation that was opened starts at its end. Only what is added to it glides.
-      if (!question || !follow.current) motion.scroll.snap(follow.current ? scroll : (scroller.current?.scrollTop ?? 0));
+      const glides = motion.height.value > 1 && inner.querySelector('.ask-question[data-new]');
+      if (!glides || !follow.current) motion.scroll.snap(follow.current ? scroll : (scroller.current?.scrollTop ?? 0));
+      if (stands.current) motion.height.snap(height);
+      stands.current = false;
     } else motion.height.target = 0;
     draw();
     wake();
   }, [draw, wake]);
 
-  /** Somebody looks back, so nothing moves by itself and everything that was said is there. */
+  /** Somebody looks back, so nothing moves by itself. */
   const look = () => {
     if (!content.current || content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5) return;
     follow.current = false;
     content.current.style.translate = '';
-    if (all.current) return;
-    all.current = true;
-    fit();
   };
 
   const { write } = ask;
@@ -324,6 +355,7 @@ export function AskBarLayer({
       draw();
       input.current?.focus({ preventScroll: true });
       motion.left.target = 1;
+      if (stands.current) for (const spring of [motion.left, motion.right]) spring.snap(1);
       // The right edge sets off one frame later.
       const later = requestAnimationFrame(() => {
         motion.right.target = 1;
@@ -342,7 +374,7 @@ export function AskBarLayer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
     if (shown) fit();
-  }, [shown, ask.view, place, fit]);
+  }, [shown, ask.view, ask.loading, place, fit]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each question that is sent flies once.
   useLayoutEffect(() => {
@@ -351,7 +383,6 @@ export function AskBarLayer({
     if (!ask.sent || !bubble || !from || !layer.current) return;
     land();
     follow.current = true;
-    all.current = false;
     fit();
     if (prefersReducedMotion()) return;
     const ghost = bubble.cloneNode(true) as HTMLElement;
@@ -590,11 +621,12 @@ export function AskBarLayer({
               onCompact={ask.compact}
             />
           ) : null}
-          {ask.ai && ask.choice ? (
+          {ask.ai ? (
             <AskModelButton
-              choice={ask.choice}
+              choice={ask.shown}
               mode={ask.mode}
               open={picking === 'open'}
+              disabled={!ask.choice}
               buttonRef={pick}
               onOpen={(next, key) => {
                 setByKey(key);
@@ -687,6 +719,7 @@ export function AskBarLayer({
                 onDecide={ask.decide}
                 onAnswer={ask.answer}
                 onSend={ask.sendNow}
+                onSteer={ask.steer}
                 onReply={ask.send}
                 onTakeBack={ask.takeBack}
                 reveal={ask.reveal}

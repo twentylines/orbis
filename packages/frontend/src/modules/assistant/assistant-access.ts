@@ -26,3 +26,16 @@ export const assistantStatus = queryOptions({
   refetchInterval: (query) => (query.state.data?.programs.some((one) => one.refreshing) ? 2000 : false),
   retry: false,
 });
+/** What the server works on for this person, also when it was asked in another tab or on another device. */
+export const assistantRunning = queryOptions({
+  queryKey: [...assistantKey, 'running'],
+  queryFn: ({ signal }) =>
+    readJson<{ conversation: string | null }>(
+      '/api/assistant/running',
+      AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      'Orbis did not answer. Try again.',
+    ),
+  refetchInterval: 15_000,
+  refetchOnWindowFocus: true,
+  retry: false,
+});
