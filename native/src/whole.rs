@@ -18,6 +18,7 @@ use crate::docker::Docker;
 use crate::fake::{Fake, FakeUnits, Fault, Folder, faulty, release};
 use crate::files;
 use crate::fresh::Wanted;
+use crate::history::browse::Spot;
 use crate::install::{Installer, describe_change, rescue};
 use crate::json::Json;
 use crate::network::{Network, Order as NetworkOrder};
@@ -354,13 +355,20 @@ impl Server {
     }
 
     fn attempt(&self, attempt: &str, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
-        let mut extra = json!({ "kind": "restore", "backup": id, "root": self.root });
+        let mut extra = json!({ "kind": "restore", "backup": id, "root": self.root, "history": matches!(source,Source::Moment(_) | Source::WithoutSafety(_)) });
         if let Some(app) = app {
             extra["app"] = app.into();
         }
         let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
         drop(turn.begin(Change::new(attempt, None, "1.0.0", extra))?);
         self.restorer().run(source)
+    }
+
+    fn restore_item(&self, spot: &Spot) -> io::Result<()> {
+        let extra = json!({"kind":"restore","backup":spot.moment,"root":self.root,"app":spot.app,"path":spot.path,"history":true});
+        let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
+        drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
+        self.restorer().run(&Source::Moment(&spot.moment))
     }
 
     fn restorer(&self) -> Restorer<'_> {
@@ -756,11 +764,160 @@ fn going_back_keeps_data_on_other_disks_where_it_is() {
 }
 
 /// What one app stored, while everything else stays as it is now.
+fn spot(moment: &str, app: Option<&str>, path: &str) -> Spot {
+    Spot {
+        moment: moment.to_owned(),
+        app: app.map(str::to_owned),
+        path: path.to_owned(),
+    }
+}
+
 fn put_back(server: &Server) -> Work<'_> {
     let run = remember(server, |id| server.worker().run("history", id));
     server.fill("after");
     server.write("app-data/store/photos/later", "after");
     Box::new(move || server.put(&run.id, Some("photos:store"), &Source::Moment(&run.id)))
+}
+
+#[test]
+fn one_file_returns_or_is_undone_at_every_cut() {
+    fn restore(server: &Server) -> Work<'_> {
+        let run = remember(server, |id| server.worker().run("history", id));
+        server.fill("after");
+        server.write("app-data/store/photos/later", "mine");
+        Box::new(move || server.restore_item(&spot(&run.id, Some("photos:store"), "data/picture")))
+    }
+    everywhere("back-one", restore, |server| {
+        server.assert_no_leftovers(&server.see());
+        let notice = crate::restore::notice(&server.place.state);
+        assert_eq!(notice["app"], "photos:store");
+        assert_eq!(notice["path"], "data/picture");
+        assert_eq!(server.read("app-data/store/photos/picture"), "before");
+        assert_eq!(server.read("app-data/store/photos/later"), "mine");
+        assert_eq!(server.album(), "after");
+        let moments = crate::history::keeper::moments(&server.root, &server.place.state).unwrap();
+        let safety = moments.each().find(|moment| moment["why"] == "before").unwrap();
+        assert_eq!(notice["safetyMoment"], safety["id"]);
+        assert_eq!(
+            crate::restore::status(&server.place.state)["safetyMoment"],
+            safety["id"]
+        );
+        let restore = spot(safety["id"].text(), Some("photos:store"), "data/picture");
+        let to = server.folder.join("kept");
+        crate::history::browse::take(&server.root, &server.place.state, &restore, &to, &mut |_, _| Ok(())).unwrap();
+        assert_eq!(fs::read_to_string(&to).unwrap(), "after");
+    });
+}
+
+#[test]
+fn item_review_and_exchange_reject_links_mounts_and_other_paths() {
+    use std::os::unix::fs::symlink;
+    let server = Server::new("back-path");
+    server.write("app-data/store/photos/album/one", "old");
+    server.write("app-data/store/photos/elsewhere/one", "old");
+    let home = server.root.join("app-data/store/photos");
+    symlink("/etc", home.join("unsafe")).unwrap();
+    symlink("/etc", home.join("elsewhere/link")).unwrap();
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let wanted = |path| spot(&run.id, Some("photos:store"), path);
+    let look = |path| server.restorer().look_item(&wanted(path));
+    server.write("app-data/store/photos/album/one", "now");
+    server.write("app-data/store/photos/album/later", "mine");
+    for wrong in [
+        "data",
+        "data/../picture",
+        "data/./picture",
+        "data/unsafe",
+        "data/unsafe/shadow",
+        "data/elsewhere",
+        "data//picture",
+        "/data/picture",
+        "app/one",
+        "volume.unknown/page",
+    ] {
+        assert!(look(wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(look("data/album").unwrap()["bytes"], 3);
+    let backups = server.backups();
+    backups
+        .reviewed(look("data/album").unwrap(), wanted("data/album"))
+        .unwrap();
+    for path in ["", "data/picture"] {
+        assert_eq!(
+            backups.go_back(wanted(path)).unwrap_err().to_string(),
+            "Check again what would be replaced."
+        );
+    }
+    let outside = server.folder.join("outside");
+    fs::rename(home.join("album"), &outside).unwrap();
+    symlink(&outside, home.join("album")).unwrap();
+    assert!(look("data/album").is_err());
+    assert!(server.restore_item(&wanted("data/album/one")).is_err());
+    assert_eq!(fs::read_to_string(outside.join("one")).unwrap(), "now");
+    fs::remove_file(home.join("album")).unwrap();
+    fs::rename(&outside, home.join("album")).unwrap();
+    crate::fake::mount(&home.join("album/later"));
+    assert!(look("data/album").is_err());
+    assert!(server.fake.runs("photos"));
+}
+
+#[test]
+fn a_folder_or_volume_file_can_be_restored_without_the_rest_of_the_app() {
+    for path in ["data/album", "volume.album/page"] {
+        let server = Server::new("back-folder");
+        server.write("app-data/store/photos/album/one", "old");
+        let run = remember(&server, |id| server.worker().run("history", id));
+        let item = spot(&run.id, Some("photos:store"), path);
+        server.fill("after");
+        server.write("app-data/store/photos/album/one", "now");
+        server.write("app-data/store/photos/album/later", "mine");
+        assert_eq!(server.restorer().look_item(&item).unwrap()["path"], path);
+        server.restore_item(&item).unwrap();
+        assert!(server.fake.runs("photos"));
+        assert_eq!(server.read("app-data/store/photos/picture"), "after");
+        let folder = path == "data/album";
+        assert_eq!(
+            server.read("app-data/store/photos/album/one"),
+            if folder { "old" } else { "now" }
+        );
+        assert_eq!(server.root.join("app-data/store/photos/album/later").exists(), !folder);
+        assert_eq!(server.album(), if folder { "after" } else { "before" });
+    }
+}
+
+#[test]
+fn search_is_bounded_and_only_finds_browsable_files() {
+    use crate::history::browse;
+    let server = Server::new("find-in-moment");
+    for path in [
+        "app-data/store/photos/one/FindMe",
+        "app-data/store/notes/FINDME",
+        "media/findme",
+        "state/findme",
+        "user-config/store/photos/findme",
+    ] {
+        server.write(path, "test");
+    }
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let find = |limit| {
+        browse::search(
+            &server.root,
+            &server.place.state,
+            &json!({"moment":run.id,"name":"FindMe","limit":limit}),
+        )
+    };
+    let found = find(20).unwrap();
+    assert_eq!(found["items"].each().count(), 3, "{found}");
+    assert!(found["items"].each().any(|item| item["path"] == "data/one/FindMe"));
+    assert_eq!(find(1).unwrap()["more"], true);
+    assert!(find(101).is_err());
+    let moment = crate::history::keeper::Moment::open(&server.root, &server.place.state, &run.id).unwrap();
+    assert!(
+        browse::matches(&moment, "find", 10, std::time::Instant::now())
+            .unwrap_err()
+            .to_string()
+            .contains("too long")
+    );
 }
 
 #[test]
@@ -840,8 +997,13 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
     };
     refused(None, "does not hold the whole server");
     refused(Some("photos:store"), "incomplete");
-    assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
-    assert!(server.backups().go_back("somewhere", None).is_err());
+    assert!(
+        server
+            .backups()
+            .go_back(spot(&run.id, Some("photos:store"), ""))
+            .is_err()
+    );
+    assert!(server.backups().go_back(spot("somewhere", None, "")).is_err());
 }
 
 #[test]
@@ -875,9 +1037,15 @@ fn what_going_back_would_replace_is_told_before() {
 
     // Nobody goes back without having seen this.
     let backups = server.backups();
-    let back = |app| backups.go_back(&run.id, app).map_err(|error| error.to_string());
+    let back = |app| {
+        backups
+            .go_back(spot(&run.id, app, ""))
+            .map_err(|error| error.to_string())
+    };
     assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
-    let seen = backups.reviewed(alone, &run.id, Some("photos:store")).unwrap();
+    let seen = backups
+        .reviewed(alone, spot(&run.id, Some("photos:store"), ""))
+        .unwrap();
     assert!(seen["until"].as_u64().unwrap() > crate::backup::now());
     assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
     // Only root can really begin.
@@ -1386,6 +1554,12 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
         (first.state, first.reason.as_deref()),
         (crate::backup::State::Ready, None)
     );
+    let moments = server.backups().history()["moments"].clone();
+    assert!(
+        moments[0]["parts"]
+            .each()
+            .any(|part| part["app"] == "photos:store" && part["bytes"].as_u64().unwrap() > 0)
+    );
     let text = |app: Option<&str>, path: &str| {
         let (_, repository, tree) = kept(&server, app);
         let node = crate::history::tree::find(&repository, &tree, Path::new(path)).unwrap()?;
@@ -1728,6 +1902,48 @@ fn the_history_is_never_part_of_its_own_backup() {
 }
 
 #[test]
+fn history_status_during_cleanup_keeps_the_moments_and_reports_outside_locks() {
+    let server = Server::new("history-tidying");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let backups = server.backups();
+    let state = &server.place.state;
+    let preview = state.join("history-cleanup.json");
+    files::save(&preview, &crate::history::keeper::moments(&server.root, state).unwrap()).unwrap();
+    let cleanup = fs::File::open(preview).unwrap();
+    cleanup.try_lock().unwrap();
+    let outside = fs::File::open(crate::history::keeper::place(&server.root).unwrap()).unwrap();
+    outside.try_lock().unwrap();
+    let status = backups.history();
+    assert!(status["zone"]["offsetMinutes"].is_i64());
+    assert!(status["problem"].is_null());
+    assert_eq!(status["moments"][0]["id"], run.id);
+    drop(cleanup);
+    assert!(backups.history()["problem"].text().contains("Another program"));
+}
+
+#[test]
+fn only_a_mounted_disk_gets_new_private_history_directories() {
+    let server = Server::new("history-create");
+    let backups = server.backups();
+    let disk = server.folder.join("usb");
+    fs::create_dir(&disk).unwrap();
+    let wanted = disk.join("new/deeper");
+    assert!(backups.move_history(wanted.to_str()).is_err());
+    assert!(!disk.join("new").exists());
+    crate::fake::mount(&disk);
+    for inside in [server.root.clone(), server.folder.join("volumes/album/_data")] {
+        crate::fake::mount(&inside);
+        let wrong = inside.join("new/deeper");
+        assert!(backups.move_history(wrong.to_str()).is_err());
+        assert!(!inside.join("new").exists());
+    }
+    backups.move_history(wanted.to_str()).unwrap();
+    for name in ["new", "new/deeper", "new/deeper/orbis-history"] {
+        assert_eq!(fs::metadata(disk.join(name)).unwrap().mode() & 0o777, 0o700);
+    }
+}
+
+#[test]
 fn the_history_can_live_on_another_disk() {
     let server = Server::new("history-place");
     let run = |id: &str| server.worker().run("history", id);
@@ -1757,6 +1973,7 @@ fn the_history_can_live_on_another_disk() {
     let away = server.folder.join("away");
     fs::rename(&disk, &away).unwrap();
     fs::create_dir_all(&disk).unwrap();
+    assert!(backups.move_history(Some(chosen)).is_err());
     let refused = remember(&server, run);
     assert_eq!(refused.state, crate::backup::State::Failed);
     assert!(refused.reason.unwrap().starts_with("The history is not in"));
@@ -2449,6 +2666,13 @@ fn a_removed_apps_old_volume_is_left_alone() {
 fn a_whole_restore_keeps_what_it_replaces() {
     let server = Server::new("whole-before");
     go_back(&server)().unwrap();
+    let notice = crate::restore::notice(&server.place.state);
+    assert_eq!(notice["state"], "complete");
+    assert!(notice["app"].is_null());
+    assert!(notice["at"].as_u64().unwrap() > 0);
+    assert!(notice["moment"].is_string());
+    fs::remove_file(server.place.state.join(change::LAST)).unwrap();
+    assert_eq!(crate::restore::notice(&server.place.state), notice);
     let moments = server.backups().history()["moments"].clone();
     let saved = moments.each().find(|m| m["why"] == "before").unwrap();
     assert_eq!(saved["whole"], true);
@@ -2587,6 +2811,9 @@ fn failed_safety(server: &Server, problem: &str) -> String {
         .unwrap_err()
         .to_string();
     assert!(reason.contains(problem), "{reason}");
+    let notice = crate::restore::notice(&server.place.state);
+    assert_eq!(notice["state"], "undone");
+    assert_eq!(notice["reason"], reason);
     same(&before, &server.see(), &reason);
     let review = server.restorer().look(&run.id, None).unwrap();
     assert_eq!(review["withoutSafety"], true, "{review}");

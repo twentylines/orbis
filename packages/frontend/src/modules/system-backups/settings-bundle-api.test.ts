@@ -3,6 +3,11 @@ import { createSettingsBundle, createSettingsImport, settingsBundleDownloadInfo,
 
 const originalFetch = globalThis.fetch;
 
+test('shows an incorrect account password in the settings backup dialog', async () => {
+  globalThis.fetch = (async () => Response.json({ message: 'AUTH_ERROR_INVALID_PASSWORD' }, { status: 403 })) as unknown as typeof fetch;
+  await expect(createSettingsImport()).rejects.toThrow('current account password is incorrect');
+});
+
 test('stages an encrypted upload with the current session without sending a password', async () => {
   const id = 'e6e2d3ef-99e9-4b99-8a72-28c4bda5d281';
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { Request, Response } from 'express';
+import { ThemeList } from '../theme-list';
 import { acquireBackupMaintenance, backupMaintenanceMiddleware } from '@/common/backup-maintenance';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
@@ -99,6 +100,11 @@ it.each([404, 200])('waits for the first visit and treats an unpublished default
     service.onModuleDestroy();
     vi.unstubAllGlobals();
   }
+});
+
+it('points to Memory Lane while a settings restore is waiting for rollback', async () => {
+  const list = new ThemeList(vi.fn(), vi.fn(), async () => true, {} as never);
+  expect(await list.settleForChange()).toMatchObject({ state: 'unknown', reason: expect.stringContaining('Settings > Memory Lane') });
 });
 
 it('can be switched off with empty settings', async () => {

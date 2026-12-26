@@ -229,7 +229,7 @@ struct Lock {
     since: Instant,
 }
 
-const BUSY: &str = "Another program is working with this history. Try again later.";
+pub(crate) const BUSY: &str = "Another program is working with this history. Try again later.";
 
 fn lock(directory: &File, exclusive: bool) -> io::Result<()> {
     let result = files::retry(Duration::from_millis(100), 10, || {

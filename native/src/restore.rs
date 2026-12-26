@@ -18,6 +18,7 @@ use crate::change::{self, Change, Record, State, Undo, gone, now};
 use crate::docker::{self, Docker};
 use crate::files::{self, setting};
 use crate::guard::identifier;
+use crate::history::browse::Spot;
 use crate::history::keeper::{Moment, keep_app, read_app};
 use crate::history::tree::Before;
 use crate::http::refuse;
@@ -162,6 +163,8 @@ pub fn status(state: &Path) -> Value {
         "id": change.id,
         "backup": change.extra.get("backup"),
         "app": change.extra.get("app"),
+        "path": change.extra.get("path"),
+        "safetyMoment": safety_moment(&change),
         "state": change.state,
         "step": change.step,
         "percent": change.percent,
@@ -170,6 +173,36 @@ pub fn status(state: &Path) -> Value {
         "changed": change.until,
         "early": early(&change.step),
     })
+}
+
+fn safety_moment(change: &Change) -> Option<&str> {
+    (change.extra.contains_key("app")
+        && (change.state == State::Changing || change.step == "replace" || change.state == State::Complete))
+        .then_some(change.id.as_str())
+}
+
+pub fn outcome(change: &Change) -> Option<Value> {
+    if !is_restore(change) || change.extra.get("history") != Some(&Value::Bool(true)) || !change.over() {
+        return None;
+    }
+    Some(json!({
+        "id": change.id,
+        "state": change.state,
+        "moment": change.extra.get("backup"),
+        "app": change.extra.get("app"),
+        "path": change.extra.get("path"),
+        "safetyMoment": safety_moment(change),
+        "at": change.until * 1000,
+        "reason": change.reason,
+    }))
+}
+
+pub fn notice(state: &Path) -> Value {
+    last(state)
+        .as_ref()
+        .and_then(outcome)
+        .or_else(|| files::load(&state.join("last-restore.json"), 4 << 20))
+        .unwrap_or_default()
 }
 
 /// Until then everything still runs as before.
@@ -184,12 +217,18 @@ pub fn begin(
     units: &dyn Units,
     root: &Path,
     backup: &str,
-    app: Option<&str>,
+    spot: Option<&Spot>,
     send: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<Value> {
     let version = crate::cli::installed(Path::new("/"));
     let mut extra = json!({ "kind": "restore", "backup": backup, "root": root });
-    if let Some(app) = app {
+    if let Some(spot) = spot {
+        extra["history"] = true.into();
+        if !spot.path.is_empty() {
+            extra["path"] = spot.path.clone().into();
+        }
+    }
+    if let Some(app) = spot.and_then(|spot| spot.app.as_deref()) {
         extra["app"] = app.into();
         extra["start"] = json!([]);
     }
@@ -410,7 +449,7 @@ impl Restorer<'_> {
 
     fn show(&self, record: &mut Record, done: u64, total: u64) -> io::Result<()> {
         self.wanted(record)?;
-        let percent = (done * 100 / total.max(1)).min(100) as u8;
+        let percent = (done.saturating_mul(100) / total.max(1)).min(99) as u8;
         if record.change.percent != Some(percent) {
             record.write(|change| {
                 change.percent = Some(percent);
@@ -472,8 +511,61 @@ impl Restorer<'_> {
         Ok(())
     }
 
-    /// The same for the data of one app.
-    fn fits_app(&self, worker: &Worker, moment: &Moment, data: &Path, app: &str) -> io::Result<u64> {
+    fn item_path(&self, spot: &Spot, data: &Path, owned: &[(String, PathBuf)]) -> io::Result<(PathBuf, PathBuf)> {
+        let (app, root, relative) = spot.item()?;
+        let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
+        let base = if root == "data" {
+            if !directory_present(data, &folder)? {
+                return Err(refuse("The app’s data folder is missing or is a link."));
+            }
+            data.join(&folder)
+        } else {
+            owned
+                .iter()
+                .find(|(name, _)| root.strip_prefix("volume.") == Some(name.as_str()))
+                .map(|(_, path)| path.clone())
+                .ok_or_else(|| refuse("This storage no longer belongs to the app."))?
+        };
+        let staging = if root == "data" {
+            data
+        } else {
+            base.parent()
+                .ok_or_else(|| refuse("The volume has no parent folder."))?
+        };
+        let path = base.join(relative);
+        let protected = |mount: &Path| {
+            mount.starts_with(&path) || (mount != staging && mount.starts_with(staging) && path.starts_with(mount))
+        };
+        let mounts = files::mounts()?;
+        let previous: Vec<PathBuf> =
+            files::known(&self.root.join(crate::history::keeper::MOUNTS), 4 << 20)?.unwrap_or_default();
+        if mounts.iter().any(|mount| protected(mount)) || previous.iter().any(|mount| protected(&data.join(mount))) {
+            return Err(refuse(
+                "This path crosses a mount. Choose a file or folder on the app’s own disk.",
+            ));
+        }
+        if base.canonicalize()? != base || !directory_present(&base, relative.parent().unwrap_or(Path::new("")))? {
+            return Err(refuse(
+                "The enclosing folder is missing or is a link. Choose its parent folder instead.",
+            ));
+        }
+        match fs::symlink_metadata(&path) {
+            Ok(info) if info.is_dir() || info.is_file() => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(archive::read_error(&path, error)),
+            _ => return Err(refuse("A link or special file is in the way. Nothing was replaced.")),
+        }
+        Ok((path, staging.to_owned()))
+    }
+
+    fn fits_app(
+        &self,
+        worker: &Worker,
+        moment: &Moment,
+        data: &Path,
+        app: &str,
+        item: Option<&Spot>,
+    ) -> io::Result<(u64, PathBuf)> {
         let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
         moment.require_complete(app)?;
         self.compatible(&moment.version(app)?)?;
@@ -486,10 +578,15 @@ impl Restorer<'_> {
         {
             return Err(backup::lost(&[app], data));
         }
-        let (_, total) = moment.sizes(Some(app))?;
-        require_spaces(&[(data, total)])?;
-        self.owns_volumes(worker, app, data, &moment.volumes(app)?)?;
-        Ok(total)
+        let owned = self.owns_volumes(worker, app, data, &moment.volumes(app)?)?;
+        let (total, staging) = if let Some(spot) = item {
+            let (_, staging) = self.item_path(spot, data, &owned)?;
+            (spot.selected_size(moment)?, staging)
+        } else {
+            (moment.sizes(Some(app))?.1, data.to_owned())
+        };
+        require_spaces(&[(&staging, total)])?;
+        Ok((total, staging))
     }
 
     /// Tells what going back would replace, or why it cannot be done. Nothing is changed.
@@ -526,10 +623,24 @@ impl Restorer<'_> {
     }
 
     pub fn inspect(&self, moment: &Moment, app: Option<&str>) -> io::Result<Value> {
+        self.inspect_target(moment, app, None)
+    }
+
+    pub fn look_item(&self, spot: &Spot) -> io::Result<Value> {
+        let (app, _, _) = spot.item()?;
+        let moment = Moment::open(&self.root, &self.place.state, &spot.moment)?;
+        self.inspect_target(&moment, Some(app), Some(spot))
+    }
+
+    fn inspect_target(&self, moment: &Moment, app: Option<&str>, item: Option<&Spot>) -> io::Result<Value> {
         let data = backup::app_data(self.docker, &self.root)?;
         let worker = self.worker();
         let (version, bytes, media) = match app {
-            Some(app) => (moment.version(app)?, self.fits_app(&worker, moment, &data, app)?, false),
+            Some(app) => (
+                moment.version(app)?,
+                self.fits_app(&worker, moment, &data, app, item)?.0,
+                false,
+            ),
             None => {
                 let (summary, bytes) = self.fits(moment, &data)?;
                 (summary.orbis, bytes, summary.media)
@@ -538,6 +649,9 @@ impl Restorer<'_> {
         let mut now = worker.present(&data)?;
         let mut apps = moment.apps(app)?;
         for (urn, about) in &mut apps {
+            if item.is_some() {
+                about["bytes"] = bytes.into();
+            }
             about["replaces"] = now.remove(*urn).into();
         }
         now.retain(|_| app.is_none());
@@ -562,6 +676,7 @@ impl Restorer<'_> {
         }
         Ok(json!({
             "orbis": version,
+            "path": item.map(|spot| &spot.path),
             "installed": crate::cli::installed(&self.root),
             "bytes": bytes,
             "media": media,
@@ -624,17 +739,33 @@ impl Restorer<'_> {
         let data = backup::app_data(self.docker, &self.root)?;
         let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
         let id = record.change.id.clone();
-        let near = data.join(format!(".orbis-restore-{id}"));
+        let item = record.change.extra.get("path").map(|path| Spot {
+            moment: moment.to_owned(),
+            app: Some(app.to_owned()),
+            path: path.text().to_owned(),
+        });
         let worker = self.worker();
         let open = |record: &mut Record| {
             record.step("open", Duration::from_secs(3600))?;
             let moment = Moment::open(&self.root, &self.place.state, moment)?;
-            let total = self.fits_app(&worker, &moment, &data, app)?;
+            let (total, staging) = self.fits_app(&worker, &moment, &data, app, item.as_ref())?;
+            let near = staging.join(format!(".orbis-restore-{id}"));
             self.make_room(record, &[&near])?;
-            let volumes = moment.unpack_app(app, &near, &mut |done| self.show(record, done, total))?;
-            Ok((volumes, read_app(&worker, app, &id)?))
+            let mut progress = |done| self.show(record, done, total);
+            let volumes = if let Some(spot) = &item {
+                files::sync_name(&near)?;
+                let mut reader = crate::history::tree::Restorer::new(&moment.repository, &mut progress);
+                reader.place(&spot.find(&moment)?, &near.join("item"))?;
+                if let Some(problem) = reader.problems.first() {
+                    return Err(refuse(problem));
+                }
+                moment.volumes(app)?
+            } else {
+                moment.unpack_app(app, &near, &mut progress)?
+            };
+            Ok((near, volumes, read_app(&worker, app, &id)?))
         };
-        let work = |record: &mut Record, (volumes, known): &(Vec<Volume>, Before)| {
+        let work = |record: &mut Record, (near, volumes, known): &(PathBuf, Vec<Volume>, Before)| {
             self.go_ahead(record)?;
             backup::give_way(&self.root, self.docker, self.units);
             // After a cut this file must not hold the app back.
@@ -655,11 +786,22 @@ impl Restorer<'_> {
             let owned = self.owns_volumes(&worker, app, &data, volumes)?;
             pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
+            if let Some(spot) = &item {
+                let (path, staging) = self.item_path(spot, &data, &owned)?;
+                if near.parent() != Some(&staging) {
+                    return Err(refuse("The app’s storage changed while opening this moment."));
+                }
+                record.write(|change| change.written.push(path.clone()))?;
+                record.move_away(&path, &near.join("before"))?;
+                files::rename(&near.join("item"), &path)
+                    .map_err(|error| refuse(format!("The selection could not be put back. {error}")))?;
+                return record.complete(&[&path]);
+            }
             let mut fixed = files::mounts()?;
             let mut places = vec![("data".to_owned(), backup::place(&data, &folder))];
             places.extend(owned.into_iter().map(|(name, path)| (format!("volume.{name}"), path)));
             for (name, path) in &places {
-                protect_mounts(&files::real(path), &near, Path::new(name), &fixed)?;
+                protect_mounts(&files::real(path), near, Path::new(name), &fixed)?;
             }
             fixed.extend(backup::linked(&data)?);
             for (name, path) in places {

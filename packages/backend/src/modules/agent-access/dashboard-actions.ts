@@ -61,6 +61,11 @@ export const dashboardActions: Record<string, Action> = {
     minute: { ...integer, maximum: 59 },
   }),
   memory_lane_check: send('/system-backups/history/check', spot, { ...review, required: ['moment'] }),
+  memory_lane_search: send(
+    '/system-backups/history/search',
+    { moment: text, name: text, limit: { ...integer, minimum: 1, maximum: 100 } },
+    { ...review, required: ['moment', 'name'] },
+  ),
   memory_lane_browse: send('/system-backups/history/browse', file, { ...review, required: ['moment', 'path'] }),
   memory_lane_take: send('/system-backups/history/take', file, { ...credentials, required: ['moment', 'path'] }),
   memory_lane_taken: get('/system-backups/history/taken/:id'),

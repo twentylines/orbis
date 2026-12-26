@@ -2,7 +2,8 @@
 
 use std::fs::File;
 use std::io::{self, BufWriter, Read, Write};
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -18,8 +19,9 @@ use crate::package::require_space;
 const MOST: usize = 5000;
 
 /// Something in a moment. Without `app` it is part of Orbis itself.
-#[derive(Clone, Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
 pub struct Spot {
+    #[serde(alias = "id")]
     pub moment: String,
     #[serde(default)]
     pub app: Option<String>,
@@ -27,21 +29,61 @@ pub struct Spot {
     pub path: String,
 }
 
+fn is_open(app: bool, first: &str) -> bool {
+    if app {
+        first == "data" || first.starts_with("volume.")
+    } else {
+        first == "media"
+    }
+}
+
 impl Spot {
-    /// The passwords and keys of Orbis are for a restore only.
-    fn is_open(&self, first: &str) -> bool {
-        match self.app {
-            Some(_) => first == "data" || first.starts_with("volume."),
-            None => first == "media",
+    pub fn item(&self) -> io::Result<(&str, &str, &Path)> {
+        let wrong = || refuse("Choose one file or folder inside the app’s data.");
+        let app = self
+            .app
+            .as_deref()
+            .filter(|urn| crate::backup::folder(urn).is_some())
+            .ok_or_else(wrong)?;
+        let (root, relative) = self.path.split_once('/').ok_or_else(wrong)?;
+        if !is_open(self.app.is_some(), root)
+            || self.path.len() > 4096
+            || self.path.contains('\0')
+            || relative
+                .split('/')
+                .any(|part| matches!(part, "" | "." | "..") || part.starts_with(".orbis-"))
+        {
+            return Err(wrong());
         }
+        Ok((app, root, Path::new(relative)))
     }
 
-    fn find(&self, moment: &Moment) -> io::Result<Node> {
+    pub fn selected_size(&self, moment: &Moment) -> io::Result<u64> {
+        let (app, _, _) = self.item()?;
+        moment.require_complete(app)?;
+        let mut pending = vec![self.find(moment)?];
+        let mut bytes = 0u64;
+        while let Some(next) = pending.pop() {
+            next.name()?;
+            match next.kind.as_str() {
+                "file" => bytes = bytes.checked_add(next.size).ok_or_else(|| invalid(DAMAGED))?,
+                "dir" => pending.extend(tree::list(&moment.repository, &next.subtree()?)?),
+                _ => {
+                    return Err(refuse(
+                        "This selection includes a link or special file. Choose a regular file or folder.",
+                    ));
+                }
+            }
+        }
+        Ok(bytes)
+    }
+
+    pub fn find(&self, moment: &Moment) -> io::Result<Node> {
         let gone = || refuse("This is not in the history. Go back and choose again.");
         let path = Path::new(&self.path);
         let mut parts = path.components();
         let first = parts.next().and_then(|part| part.as_os_str().to_str());
-        if !first.is_some_and(|first| self.is_open(first))
+        if !first.is_some_and(|first| is_open(self.app.is_some(), first))
             || !path.components().all(|part| matches!(part, Component::Normal(_)))
         {
             return Err(gone());
@@ -57,7 +99,7 @@ pub fn list(root: &Path, state: &Path, spot: &Spot) -> io::Result<Value> {
         let mut nodes = tree::list(&moment.repository, moment.tree(spot.app.as_deref())?)?;
         nodes.retain(|node| {
             node.name()
-                .is_ok_and(|name| name.to_str().is_some_and(|name| spot.is_open(name)))
+                .is_ok_and(|name| name.to_str().is_some_and(|name| is_open(spot.app.is_some(), name)))
         });
         nodes
     } else {
@@ -80,6 +122,56 @@ pub fn list(root: &Path, state: &Path, spot: &Spot) -> io::Result<Value> {
         }))
     });
     Ok(json!({ "items": items.collect::<io::Result<Vec<_>>>()?, "more": nodes.len() > MOST }))
+}
+
+pub fn search(root: &Path, state: &Path, request: &Value) -> io::Result<Value> {
+    let until = Instant::now() + Duration::from_secs(5);
+    let limit = request["limit"]
+        .as_u64()
+        .filter(|value| (1..=100).contains(value))
+        .ok_or_else(|| refuse("Choose between 1 and 100 results."))?;
+    let query = request["name"]
+        .as_str()
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && name.len() <= 1024 && !name.contains('/'))
+        .ok_or_else(|| refuse("Enter part of a file name."))?;
+    let moment = Moment::open(root, state, request["moment"].as_str().unwrap_or_default())?;
+    matches(&moment, &query.to_lowercase(), limit as usize, until)
+}
+
+pub(crate) fn matches(moment: &Moment, query: &str, limit: usize, until: Instant) -> io::Result<Value> {
+    let mut items = Vec::new();
+    for (app, tree) in moment.trees() {
+        let mut dirs = vec![(PathBuf::new(), *tree)];
+        while let Some((path, id)) = dirs.pop() {
+            if Instant::now() >= until {
+                return Err(refuse("The search took too long. Try a more specific name."));
+            }
+            for node in tree::list(&moment.repository, &id)? {
+                if Instant::now() >= until {
+                    return Err(refuse("The search took too long. Try a more specific name."));
+                }
+                let name = node.name()?;
+                let Some(name) = name.to_str() else { continue };
+                if path.as_os_str().is_empty() && !is_open(app.is_some(), name) {
+                    continue;
+                }
+                let next = path.join(name);
+                if next.as_os_str().len() > 4096 {
+                    continue;
+                }
+                if node.kind == "dir" {
+                    dirs.push((next, node.subtree()?));
+                } else if node.kind == "file" && name.to_lowercase().contains(query) {
+                    if items.len() == limit {
+                        return Ok(json!({"items":items,"more":true}));
+                    }
+                    items.push(json!({"app":app,"path":next,"name":name,"kind":"file","size":node.size,"changed":node.changed()*1000}));
+                }
+            }
+        }
+    }
+    Ok(json!({"items":items,"more":false}))
 }
 
 struct Contents<'a> {

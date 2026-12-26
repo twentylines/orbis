@@ -384,7 +384,7 @@ pub fn interrupt(place: &Place, units: &dyn Units, id: &str) -> io::Result<()> {
         return Err(refuse("This update is over."));
     };
     if crate::restore::is_restore(&change) {
-        return Err(refuse("This is a restore, not an update. Cancel it from Backups."));
+        return Err(refuse("Cancel this restore from Memory Lane."));
     }
     match change.state {
         State::Changing if stopped(place, units, &change, &format!("The {} was stopped.", change.kind()))? => {}
@@ -639,6 +639,18 @@ mod tests {
         fn is_free(&self) -> bool {
             change::read(&self.place.state).unwrap().is_none()
         }
+    }
+
+    #[test]
+    fn a_restore_points_to_memory_lane() {
+        let lab = Lab::new("restore-cancel");
+        lab.start("a", "restore").unwrap();
+        assert!(
+            interrupt(&lab.place, &lab.units, "a")
+                .unwrap_err()
+                .to_string()
+                .contains("Memory Lane")
+        );
     }
 
     #[test]

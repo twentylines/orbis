@@ -785,6 +785,9 @@ impl Record {
 
     /// Leaves the result for whoever waits for this change, and only the newest few.
     fn publish(&self) -> io::Result<()> {
+        if let Some(notice) = crate::restore::outcome(&self.change) {
+            let _ = files::save(&self.directory().join("last-restore.json"), &notice);
+        }
         let results = self.directory().join(RESULTS);
         fs::create_dir_all(&results)?;
         files::save(&results.join(format!("{}.json", self.change.id)), &self.change)?;

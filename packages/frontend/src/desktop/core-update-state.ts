@@ -18,6 +18,16 @@ export type CoreUpdateJob = {
 export type CoreUpdateStatus = {
   available: boolean;
   capabilities?: string[];
+  restoreNotice?: {
+    id: string;
+    state: 'complete' | 'undone';
+    moment: string;
+    app: string | null;
+    path: string | null;
+    safetyMoment: string | null;
+    at: number;
+    reason: string | null;
+  } | null;
   enrolled?: boolean;
   currentTag?: string | null;
   coreState?: string;
