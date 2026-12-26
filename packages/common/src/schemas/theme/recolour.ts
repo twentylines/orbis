@@ -180,6 +180,11 @@ function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift
       if (isText && lightness > 0.9 && moves.some(({ key, from }) => key === 'text' && from[0] < 0.6)) return value;
     }
     if (exact) return written(move.to, colour.alpha);
+    // The cream of a tooltip is paper. On a dark page it is that page, not brown.
+    if (role !== 'state' && !isAccent && lightness > 0.95 && chroma > 0.012 && chroma <= strong && move.from[0] - move.to[0] > 0.3) {
+      const [across, along] = [Math.cos, Math.sin].map((of) => move.to[1] * of(move.to[2]) + chroma * 0.15 * of(hue)) as [number, number];
+      return written([lightness + move.to[0] - move.from[0], Math.hypot(across, along), Math.atan2(along, across)], colour.alpha);
+    }
     const strength = move.from[1] > 0.012 ? Math.min(3, move.to[1] / move.from[1]) : 1;
     const turned = turnBetween(move.from[2], hue);
     return written(

@@ -66,6 +66,19 @@ describe('a theme that is copied', () => {
   });
 });
 
+it('turns the cream of a tooltip into the dark page, not into brown', () => {
+  const from = palettes(texts.json);
+  const night = { surface: '#1b2230', raised: '#232c3d', text: '#e8ecf4' };
+  const cream = { json: texts.json, css: ':root { --tip: #ffffe1; } [part="chat.permission"] { background: var(--tip); color: #000; }' };
+  const dark = recolourTheme(cream, from, { light: { ...from.light, ...night }, dark: { ...from.dark, ...night } });
+  const tip = /--tip: (#[\da-f]{6})/.exec(dark.css)?.[1] ?? '';
+  const [lightness, chroma, hue] = lchOf(rgbOf(tip));
+  expect(lightness).toBeLessThan(0.4);
+  expect(chroma).toBeLessThan(0.05);
+  expect(Math.abs(hue - lchOf(rgbOf(night.surface))[2])).toBeLessThan(0.5);
+  expect(contrast(tip, night.text)).toBeGreaterThan(7);
+});
+
 describe('letters of a theme that is recoloured', () => {
   const bars = `:root { --bar: linear-gradient(#0058e6, #004ac0); --bar-ink: #fff; }
 [part="button"] { background: #0058e6; color: #ffffff; }
