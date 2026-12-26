@@ -1,6 +1,7 @@
+import { isRecord } from '@/common/values';
 import { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import { isIP } from 'node:net';
+import { appStatus } from '../agent-access/addresses';
 import type Dockerode from 'dockerode';
 import { AppHeldException, enterAppChange } from '@/common/app-changes';
 import { enterBackupMutation } from '@/common/backup-maintenance';
@@ -173,12 +174,16 @@ export class AppTools {
     if (
       typeof input.command === 'string' &&
       (/\{\{secret:|\0/.test(input.command) ||
-        /(?:\borbis\b|runtipi|sentinel|assistant\.json|docker\.sock|host\.sock|userdel|deluser|useradd|usermod|adduser|groupadd|groupdel|groupmod|passwd|chpasswd|sudoers|system-reset|\b(?:poweroff|shutdown|reboot|halt|systemctl|chmod|chown|setfacl)\b)/i.test(
+        /(?:orbis|runtipi|sentinel|assistant\.json|docker\.sock|host\.sock|userdel|deluser|useradd|usermod|adduser|groupadd|groupdel|groupmod|passwd|chpasswd|sudoers|system-reset|\b(?:poweroff|shutdown|reboot|halt|systemctl|chmod|chown|setfacl)\b)/i.test(
           input.command,
         ))
     )
       throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
-    if (tool === 'run_on_server') return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
+    if (tool === 'run_on_server') {
+      if (!process.env.ORBIS_HOST_SOCKET?.startsWith('/'))
+        throw new ToolError('The Orbis host service is not connected. Use get_server for diagnostics.');
+      return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
+    }
     const app = String(input.app);
     const found = await interruptible(signal, () => readApp(api, app));
     if (!found.app || found.info.urn !== app || found.app.status === 'missing') throw new ToolError('Install this app first.');
@@ -227,28 +232,23 @@ export class AppTools {
       const places = await interruptible(signal, () => endpoints(this.docker, app, port, signal));
       if (tool === 'app_places') {
         const main = places.find((p) => p.main) ?? (places.length === 1 ? places[0] : undefined);
-        const status =
+        const [status, files, privateAccess] = await Promise.all([
           main?.running && main.ip
-            ? await appRequest(main, { path: '/', method: 'HEAD' }, new Map(), AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(() => null)
-            : null;
-        const files = await appFile(this.root, app, '', 'list_app_files', signal).catch(() => null);
-        const tls = this.settings?.sslPort;
-        const suffix = String(found.info.url_suffix ?? '');
-        const local = this.settings?.localDomain;
-        const domain =
-          found.app.exposed && found.app.domain
-            ? found.app.domain
-            : found.app.exposedLocal && local
-              ? `${found.app.localSubdomain || app.replace(':', '-')}.${local}`
-              : undefined;
-        const host = isIP(this.ip) === 6 ? `[${this.ip}]` : this.ip;
-        const address = domain
-          ? `https://${domain}${tls && tls !== 443 ? `:${tls}` : ''}${suffix}`
-          : !found.app.enableAuth && (found.app.openPort || found.info.dynamic_config === false) && isIP(this.ip) && port
-            ? `${found.info.https ? 'https' : 'http'}://${host}:${port}${suffix}`
-            : undefined;
+            ? appRequest(main, { path: '/', method: 'HEAD' }, new Map(), AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(() => null)
+            : null,
+          appFile(this.root, app, '', 'list_app_files', signal).catch(() => null),
+          api.get('/system/platform-access/apps').catch(() => null),
+        ]);
+        const { addresses } = appStatus(found, {
+          settings: { ...this.settings, internalIp: this.ip },
+          routes: isRecord(privateAccess) && isRecord(privateAccess.apps) ? privateAccess.apps : {},
+          tasks: new Map(),
+        });
+        const address =
+          addresses.find((item) => item.reachable !== false && item.label === 'Domain') ?? addresses.find((item) => item.reachable !== false);
         return {
-          address,
+          address: address?.url,
+          addresses,
           main: main?.main,
           status: status?.status ?? null,
           services: places.map(({ service, name, ports, ip, running }) => ({

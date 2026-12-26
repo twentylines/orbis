@@ -1,3 +1,4 @@
+import { matchesAction } from './action-search';
 import { interruptible } from '../assistant/assistant-apps';
 import type { Secrets } from '../assistant/assistant-secrets';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -139,6 +140,7 @@ export class McpService {
         ([name, tool]) =>
           (allows(access, tool.access) || (!person && ['list_orbis_actions', 'run_orbis_action'].includes(name))) &&
           known(name, agent) &&
+          !(person && ['get_settings', 'change_settings', 'control_all_apps', 'update_all_apps'].includes(name)) &&
           (person || !appOperations.has(name) || rights.includes('app-operations')) &&
           (!tool.right || rights.includes(tool.right)),
       )
@@ -160,11 +162,11 @@ export class McpService {
   }
 
   private discover(agent: Agent, search: unknown) {
-    const needle = String(search ?? '')
-      .toLowerCase()
-      .replaceAll(' ', '_');
     return this.list(agent)
-      .filter((tool) => !coreTools.has(tool.name) && tool.name.includes(needle))
+      .filter(
+        (tool) =>
+          (!coreTools.has(tool.name) || (search && ['get_server', 'get_app', 'list_apps'].includes(tool.name))) && matchesAction(search, tool.name),
+      )
       .map((tool) => ({
         action: `tool.${tool.name}`,
         description: tool.description,
@@ -189,14 +191,20 @@ export class McpService {
       return answer(`"${agent.name}" may not use ${name} yet. A person has to allow it for this app in Orbis, under Settings, Integrations.`, true);
     try {
       const values = checkInput(input, tool.input ?? {}, tool.required);
-      if (catalogue && name === 'run_orbis_action') {
+      if (name === 'run_orbis_action') {
         const action = String(values.action);
         if (action.startsWith('tool.')) {
           const target = action.slice(5);
           const selected = known(target, agent);
-          if (!selected || coreTools.has(target) || values.params || values.query || values.proof)
+          if (
+            !selected ||
+            (coreTools.has(target) && !['get_server', 'get_app', 'list_apps'].includes(target)) ||
+            values.params ||
+            values.query ||
+            values.proof
+          )
             throw new ToolError('Choose a listed action and its body.');
-          if (selected.access !== 'view' && selected.prepares !== true && values.confirmation !== action)
+          if (outside && selected.access !== 'view' && selected.prepares !== true && values.confirmation !== action)
             throw new ToolError('Confirm the selected action first.');
           return this.run(target, values.body, agent);
         }
@@ -260,8 +268,8 @@ export class McpService {
         },
         wait: (milliseconds) => delay(milliseconds),
       });
-      if (catalogue && name === 'list_orbis_actions' && Array.isArray(result)) {
-        const actions = agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
+      if ((catalogue || (agent.person && values.search)) && name === 'list_orbis_actions' && Array.isArray(result)) {
+        const actions = agent.person || agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
         result = [...actions, ...this.discover(agent, values.search)];
       }
       const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);

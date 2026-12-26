@@ -5,6 +5,47 @@ import { agentTools } from '../agent-tools';
 import { actions } from '../orbis-actions';
 
 const direct: Record<string, string[]> = {
+  get_server: [
+    'GET app-context',
+    'GET system/build',
+    'GET system/load',
+    'GET system/host-processes',
+    'GET system/host-sensors',
+    'GET system/drives',
+    'GET system/containers',
+    'GET system/installed-software',
+  ],
+  list_apps: ['GET apps/installed'],
+  get_app: ['GET apps/:urn'],
+  list_app_backups: ['GET backups/:urn'],
+  get_updates: [
+    'GET host-updates/status',
+    'GET host-updates/automatic',
+    'GET host-updates/automatic/system',
+    'GET host-updates/restart',
+    'GET system/orbis-release',
+  ],
+  list_system_updates: ['GET host-updates/packages'],
+  list_app_stores: ['GET marketplace/all'],
+  list_tasks: ['GET tasks'],
+  list_docker_apps: ['GET docker-apps'],
+  review_docker_app_removal: ['GET docker-apps/:id/uninstall'],
+  list_links: ['GET links'],
+  search_apps: ['GET marketplace/apps/search'],
+  get_app_overrides: ['GET user-config/:urn'],
+  get_desktop_preferences: ['GET desktop-preferences', 'GET desktop-preferences/onboarding'],
+  list_themes: ['GET themes', 'GET themes/drafts', 'GET themes/publishing'],
+  get_current_theme: ['GET themes/mine'],
+  get_theme_guide: ['GET themes/guide'],
+  get_theme: ['GET themes/packages/:id/files'],
+  review_theme_draft: ['GET themes/drafts/:id'],
+  review_store_theme: ['GET themes/catalogue/:id'],
+  search_theme_store: ['GET themes/catalogue'],
+  list_widgets: ['GET widgets'],
+  get_widget: ['GET widgets/own/:id/files'],
+  get_widget_guide: ['GET widgets/guide'],
+  review_widget_draft: ['GET widgets/drafts/:id'],
+  get_widget_layout: ['GET widgets/places'],
   set_server_settings: ['PATCH user-settings'],
   save_desktop_preferences: ['PUT desktop-preferences'],
   set_widget_layout: ['PUT widgets/places/:place'],
@@ -54,9 +95,10 @@ const direct: Record<string, string[]> = {
 
 const excluded: Record<string, string[]> = {
   'Only the browser controls conversations, credentials and consent': [
+    'GET assistant/conversations',
+    'GET assistant/conversations/:id',
     'PUT assistant',
     'PUT assistant/programs',
-    'PUT assistant/favourites',
     'POST assistant/manage',
     'POST assistant/login',
     'POST assistant/finish',
@@ -77,6 +119,9 @@ const excluded: Record<string, string[]> = {
     'POST agent-access',
   ],
   'Transport and browser lifecycle': [
+    'GET app-windows/access',
+    'GET i18n/locales/:ns/:lng.json',
+    'GET auth/traefik',
     'POST assistant/tools',
     'POST mcp',
     'POST monitoring/presence',
@@ -84,6 +129,9 @@ const excluded: Record<string, string[]> = {
     'POST desktop-preferences/onboarding',
   ],
   'Sign-in, authenticator secrets, device assertions and recovery stay on the device': [
+    'GET auth/passkeys/availability',
+    'GET auth/passkeys',
+    'GET auth/passkeys/policy',
     'POST auth/native-download-ticket',
     'POST auth/login',
     'PUT auth/passkeys/policy',
@@ -94,7 +142,6 @@ const excluded: Record<string, string[]> = {
     'POST auth/passkeys/login/verify',
     'POST auth/verify-totp',
     'POST auth/register',
-    'POST auth/logout',
     'POST auth/forward-auth',
     'PATCH auth/totp/get-uri',
     'POST auth/reset-password',
@@ -104,6 +151,7 @@ const excluded: Record<string, string[]> = {
     'POST system-backups/history/key/saved',
   ],
   'Only the owner manages the signing key, GitHub and public submissions': [
+    'GET themes/publishing/github',
     'POST themes/publishing/github/connect',
     'POST themes/publishing/github/poll',
     'DELETE themes/publishing/github',
@@ -130,6 +178,17 @@ const excluded: Record<string, string[]> = {
     'POST system-backups/transfers/peer/request-file',
   ],
   'Browser file streams and upload sessions': [
+    'GET system/certificate',
+    'GET backups/:urn/:filename/download',
+    'GET system-backups/settings-bundles/:id/download',
+    'GET cluster/servers/:id/icon',
+    'GET desktop-preferences/wallpaper',
+    'GET marketplace/apps/:urn/image',
+    'GET themes/catalogue/:id/pictures/:sha256',
+    'GET themes/files/:digest/*file',
+    'GET themes/publishing/files/:digest',
+    'GET themes/sounds/files/:digest',
+    'GET widgets/own/:id/files/:digest/*file',
     'POST themes',
     'POST backups/:urn/:filename/download',
     'POST backups/:urn/upload',
@@ -184,7 +243,7 @@ async function routes() {
     for (const node of tree.statements.filter(ts.isClassDeclaration)) {
       for (const controller of paths(node, /^Controller$/)) {
         for (const method of node.members.filter(ts.isMethodDeclaration)) {
-          for (const route of paths(method, /^(Post|Put|Patch|Delete)$/)) {
+          for (const route of paths(method, /^(Get|Post|Put|Patch|Delete)$/)) {
             const url = [controller.path, route.path].join('/').split('/').filter(Boolean).join('/');
             found.add(`${route.name.toUpperCase()} ${url}`);
           }
@@ -195,13 +254,114 @@ async function routes() {
   return found;
 }
 
-it('accounts for every dashboard mutation, including new controllers', async () => {
+it('accounts for every dashboard route, including new controllers', async () => {
   for (const tool of Object.keys(direct)) expect(agentTools, tool).toHaveProperty(tool);
-  const catalog = Object.values(actions)
-    .filter((action) => action.method !== 'GET')
-    .map(({ method, route }) => `${method} ${route.slice(1)}`);
+  const catalog = Object.values(actions).map(({ method, route }) => `${method} ${route.slice(1)}`);
   const covered = new Set([...catalog, ...Object.values(direct).flat()]);
   const exceptions = Object.values(excluded).flat();
   for (const route of exceptions) expect(covered.has(route), route).toBe(false);
   expect([...(await routes())].sort()).toEqual([...new Set([...covered, ...exceptions])].sort());
+});
+
+const desktopAndMemoryLane = {
+  save_desktop_preferences: [
+    'server-name',
+    'text-size',
+    'wallpaper',
+    'wallpaper-dim',
+    'wallpaper-blur',
+    'transparency',
+    'panel-opacity',
+    'panel-blur',
+    'menu-style',
+    'menu-bar',
+    'motion',
+    'surfaces',
+    'energy-saving',
+    'density',
+    'opening-apps',
+    'reset-customisation',
+  ],
+  make_settings_backup: ['customisation-file'],
+  memory_lane: ['memory-lane'],
+  make_system_backup: ['server-backups'],
+  restore_system_backup: ['restore-backup'],
+  request_backup_transfer: ['server-transfer'],
+};
+const themesAndColours = {
+  save_desktop_preferences: [
+    'colour-mode',
+    'dark-mode',
+    'oled-dark-mode',
+    'light-mode',
+    'colour-preset',
+    'auto-colours',
+    'theme-colour',
+    'accent-colour',
+  ],
+  set_theme: ['theme-packs'],
+};
+const serverSettings = {
+  reset_server: ['system-reset'],
+  set_server_settings: [
+    'time-zone',
+    'local-domain',
+    'guest-dashboard',
+    'advanced-settings',
+    'persist-proxy',
+    'http-port',
+    'https-port',
+    'internal-ip',
+    'listen-ip',
+    'external-domain',
+    'backup-limit',
+    'event-timeout',
+    'forward-auth',
+    'trusted-proxies',
+    'app-update-backups',
+  ],
+  app_data_move: ['app-data-path'],
+  add_app_store: ['store-sources'],
+  change_channel: ['release-channel'],
+  set_automatic_updates: ['automatic-updates', 'store-app-updates'],
+  review_system_updates: ['system-updates'],
+  change_username: ['username'],
+  change_password: ['password'],
+  tailscale_setup: ['tailscale'],
+  docker_integrations: ['docker-integrations'],
+  ai_connections: ['orbis-integration'],
+  assistant_status: ['assistant'],
+  get_server: ['https-setup', 'server-hardware', 'installed-software'],
+  sign_in: ['passkeys'],
+  disable_two_factor: ['two-factor'],
+  pairing_request: ['cluster-pairing'],
+  nearby_policy: ['nearby-visibility'],
+  sync_plan: ['settings-sync'],
+  sentinel_status: ['sentinel-recovery'],
+  get_app_logs: ['system-logs'],
+};
+it('requires a named tool or action for every Settings entry', async () => {
+  const { readFileSync } = await vi.importActual<typeof import('node:fs')>('node:fs');
+  const source = readFileSync(
+    path.resolve(import.meta.dirname, '../../../../../frontend/src/modules/settings/helpers/settings-catalogue.ts'),
+    'utf8',
+  );
+  const tree = ts.createSourceFile('settings-catalogue.ts', source, ts.ScriptTarget.Latest);
+  const catalogue = tree.statements
+    .filter(ts.isVariableStatement)
+    .flatMap((s) => s.declarationList.declarations)
+    .find((d) => d.name.getText(tree) === 'settingsCatalogue')?.initializer;
+  if (!catalogue || !ts.isArrayLiteralExpression(catalogue)) throw new Error('Review the Settings catalogue structure.');
+  const ids = catalogue.elements.map((entry) => {
+    const id = ts.isObjectLiteralExpression(entry) && entry.properties.find((p) => p.name?.getText(tree) === 'id');
+    if (!id || !ts.isPropertyAssignment(id) || !ts.isStringLiteralLike(id.initializer)) throw new Error('Review the new Settings entry.');
+    return id.initializer.text;
+  });
+  const paths = [desktopAndMemoryLane, themesAndColours, serverSettings].flatMap((group) =>
+    Object.entries(group).flatMap(([tool, settings]) => {
+      expect(Object.hasOwn(agentTools, tool) || Object.hasOwn(actions, tool), tool).toBe(true);
+      return settings;
+    }),
+  );
+  expect(paths.sort()).toEqual(ids.sort());
 });

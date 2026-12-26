@@ -1,3 +1,4 @@
+import { fieldsOf, mistakes } from './tool-fields';
 import { type } from 'arktype';
 import { isRecord } from '@/common/values';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
@@ -6,19 +7,7 @@ import { desktopPreferencesSchema } from '../desktop-preferences/desktop-prefere
 
 type Values = Record<string, unknown>;
 
-function fieldsOf(schema: unknown): unknown {
-  if (Array.isArray(schema)) return schema.map(fieldsOf);
-  if (!isRecord(schema)) return schema;
-  const { $schema: _schema, additionalProperties, ...rest } = schema;
-  return {
-    ...Object.fromEntries(Object.entries(rest).map(([key, value]) => [key, fieldsOf(value)])),
-    ...(isRecord(additionalProperties) && { additionalProperties: fieldsOf(additionalProperties) }),
-  };
-}
-
-const described = fieldsOf(desktopPreferencesSchema.in.toJsonSchema({ fallback: ({ base }) => base }));
-/** Every preference that can be saved with its values, from the checks of the route itself. */
-export const changeable: Values = isRecord(described) && isRecord(described.properties) ? described.properties : {};
+export const changeable: Values = fieldsOf(desktopPreferencesSchema);
 
 const whole = new Set(['bounds', 'lightMaterial', 'darkMaterial']);
 /** What was sent over what is saved. What was left out stays as it is, also inside of a preference. */
@@ -39,7 +28,7 @@ export function desktopChanges(sent: Values, saved: Values, decided: readonly Lo
     ...Object.keys(sent)
       .filter((key) => !Object.hasOwn(changeable, key))
       .map((key) => `${key} is not a preference`),
-    ...(checked instanceof type.errors ? checked.summary.split('\n') : []),
+    ...(checked instanceof type.errors ? mistakes(checked) : []),
   ];
   if (wrong.length)
     throw new ToolError(

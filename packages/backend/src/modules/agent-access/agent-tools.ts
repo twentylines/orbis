@@ -1,16 +1,23 @@
+import { saveSettings } from './server-settings';
+import { gt, valid } from 'semver';
+import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
 import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
 import type { FormField } from '@runtipi/common/schemas';
 import { guideTopics } from '@runtipi/common/schemas/theme/widget-guide';
 import type { AppUrn } from '@runtipi/common/types';
-import { type } from 'arktype';
+import validator from 'validator';
+import { appFormSchema } from '../app-lifecycle/dto/app-lifecycle.dto';
+import { EditLinkBodyDto, LinkBodyDto } from '../links/dto/links.dto';
+import { readBack } from './read-back';
+import { fieldsOf, validate } from './tool-fields';
 import { parse } from 'yaml';
 import type { AgentApi } from './agent-api';
 import type { AppInstallation } from '../app-lifecycle/app-lifecycle.service';
 import { INSTALLATION_HEADER } from '../app-lifecycle/app-installation.decorator';
 import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
-import { type ToolInput, ToolError } from './agent-input';
+import { type ToolInput, ToolError, notUnderstood } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 import type { AgentRight } from './agent-tickets';
 import { orbisActions } from './orbis-actions';
@@ -92,33 +99,75 @@ export const settingNames = [
   'isVisibleOnGuestDashboard',
   'maxBackups',
 ] as const;
+const settingFields = Object.fromEntries(Object.entries(fieldsOf(appFormSchema)).filter(([name]) => settingNames.some((key) => key === name)));
 const settings = {
   type: 'object',
   description: `Values by name. Orbis settings are ${settingNames.join(', ')}. Everything else must be a field listed for the app by get_app.`,
 } as const;
 
 export type AppField = Partial<FormField> & Pick<FormField, 'env_variable' | 'type'>;
-export type InstalledApp = { app: Input | null; info: Input & { form_fields?: AppField[] }; metadata: Input };
+export type InstalledApp = {
+  app: Input | null;
+  info: Input & { form_fields?: AppField[]; url_suffix?: string; dynamic_config?: boolean; https?: boolean; port?: number };
+  metadata: Input;
+};
 export const readApp = async (api: AgentApi, urn: unknown) => (await api.get('/apps/:urn', { urn })) as InstalledApp;
 
 export const pick = (value: unknown, keys: readonly string[]) =>
   isRecord(value) ? Object.fromEntries(keys.filter((key) => value[key] !== undefined && value[key] !== null).map((key) => [key, value[key]])) : {};
 
-export function requireKnownSettings(values: unknown, info: InstalledApp['info']) {
+export const appRepository = ({ app, info, metadata }: InstalledApp) =>
+  app?.status === 'missing' && String(info.urn).endsWith(':_user') ? '_user' : metadata.repository;
+export function requireKnownSettings(values: unknown, info: InstalledApp['info'], saved: Input = {}) {
   const known = new Set<string>([...settingNames, ...(info.form_fields ?? []).map((field) => field.env_variable)]);
   const given = isRecord(values) ? values : {};
   for (const [name, value] of Object.entries(given)) {
     if (!known.has(name)) throw new ToolError(`"${name}" is not a setting of this app. It knows ${[...known].join(', ')}.`);
     if (value === HIDDEN) throw new ToolError(`Leave "${name}" out to keep its saved value.`);
   }
+  const hint = 'Use settingFields and fields from get_app. Send only the values to change.';
+  validate(appFormSchema, given, hint);
+  const issues: string[] = [];
+  for (const key of ['port', 'maxBackups'])
+    if (given[key] !== undefined && !Number.isInteger(given[key])) issues.push(`${key} must be a whole number.`);
+  const next = { ...saved, ...given };
+  if (next.exposed && !next.domain) issues.push('An internet address needs a domain.');
+  if (next.domain && !validator.isFQDN(String(next.domain))) issues.push('Use a domain like photos.example.org without a protocol or port.');
+  if (info.exposable === false && (next.exposed || next.exposedLocal || next.enableAuth)) issues.push('This app cannot be served through the proxy.');
+  if (info.force_expose && !next.exposed) issues.push('This app needs exposed and a domain.');
+  for (const field of info.form_fields ?? []) {
+    const key = field.env_variable;
+    const value = given[key];
+    if (value === undefined) continue;
+    if (typeof value === 'string' && /[\r\n]/.test(value)) issues.push(`${key} must fit on one line.`);
+    if (
+      field.type === 'boolean'
+        ? typeof value !== 'boolean'
+        : field.type === 'number'
+          ? typeof value !== 'number' ||
+            !Number.isFinite(value) ||
+            value < (field.min ?? Number.NEGATIVE_INFINITY) ||
+            value > (field.max ?? Number.POSITIVE_INFINITY)
+          : typeof value !== 'string'
+    )
+      issues.push(`Use the ${field.type} field definition for ${key}.`);
+    if (field.options?.length && !field.options.some((option) => option.value === value)) issues.push(`Choose one of the listed values for ${key}.`);
+  }
+  if (issues.length) throw new ToolError(notUnderstood(issues, hint));
   return given;
 }
 
-function summary({ app: installed, info, metadata }: InstalledApp) {
+export function summary(found: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {
+  const { app: installed, info, metadata } = found;
   return {
     app: info.urn,
     name: info.name,
+    ...appStatus(found, context),
     ...pick(installed, [
+      'isVisibleOnGuestDashboard',
+      'ignoredVersion',
+      'templateUrn',
+      'maxBackups',
       'status',
       'version',
       'pendingRestart',
@@ -131,7 +180,12 @@ function summary({ app: installed, info, metadata }: InstalledApp) {
       'enableAuth',
     ]),
     latestVersion: metadata.latestVersion,
-    updateAvailable: Boolean(installed) && Number(metadata.latestVersion) > Number(installed?.version),
+    latestDockerVersion: metadata.latestDockerVersion,
+    installedVersion: info.version,
+    updateAvailable:
+      (installed?.status === 'running' || installed?.status === 'stopped') &&
+      installed.ignoredVersion !== metadata.latestVersion &&
+      Number(metadata.latestVersion) > Number(installed?.version),
   };
 }
 
@@ -140,12 +194,14 @@ export function customApp({ name, compose }: Input) {
   let config: unknown;
   try {
     config = parse(String(compose));
-  } catch (error) {
-    throw new ToolError(`The Compose file is not valid YAML. ${error instanceof Error ? error.message : ''}`.trim());
+  } catch {
+    throw new ToolError('The Compose file is not valid YAML. Check indentation and service names.');
   }
-  const body = createCustomAppSchema({ name, config });
-  if (body instanceof type.errors) throw new ToolError(`Orbis cannot use this Compose file: ${body.summary}`);
-  return body;
+  return validate(
+    createCustomAppSchema,
+    { name, config },
+    'Supply a name and Orbis Compose services with x-runtipi metadata.',
+  ) as typeof createCustomAppSchema.infer;
 }
 
 type DockerApp = { id: string; name: string; powerKey?: string; containers: { id: string; name: string }[] };
@@ -195,28 +251,38 @@ async function forEachTarget(targets: Target[], change: (target: Target) => Prom
   return { next: `${startedAsTask} Use list_tasks to see how it ends.`, ...(failed.length ? { notStarted: failed } : {}) };
 }
 
-const updateTarget = (api: AgentApi, { performBackup = true, version, latestVersion, ...target }: Target) =>
+const updateTarget = (api: AgentApi, { performBackup = true, version, latestVersion, ...target }: Target, accessConfirmation?: unknown) =>
   api.patch(
     '/app-lifecycle/:urn/update',
     { urn: target.app },
-    { performBackup, ...(version === undefined || latestVersion === undefined ? {} : { expected: { version, latestVersion } }) },
+    {
+      performBackup,
+      ...(accessConfirmation && typeof accessConfirmation === 'string' ? { accessConfirmation } : {}),
+      ...(version === undefined || latestVersion === undefined ? {} : { expected: { version, latestVersion } }),
+    },
     onlyFor(target),
   );
 
 export async function readSettings(api: AgentApi) {
-  const answer = (await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' })) as { userSettings: Input };
+  const answer = await desktopContext(api);
   return answer.userSettings;
+}
+
+function savedSettings(installed: Input) {
+  const config = isRecord(installed.config) ? installed.config : {};
+  return { ...pick(config, Object.keys(config)), ...pick(installed, settingNames) };
 }
 
 /** The settings of an app as they would be saved with these changes. */
 export async function changedSettings(input: Input, api: AgentApi) {
   const { app: installed, info } = await readApp(api, input.app);
   if (!installed) throw new ToolError('This app is not installed.');
-  const changes = requireKnownSettings(input.settings, info);
+  if (installed.status && !['running', 'stopped'].includes(String(installed.status)))
+    throw new ToolError('Wait for the current app operation to finish.');
+  const saved = savedSettings(installed);
+  const changes = requireKnownSettings(input.settings, info, saved);
   if (!Object.keys(changes).length) throw new ToolError('Name at least one setting to change.');
-  const config = isRecord(installed.config) ? installed.config : {};
-  const saved: Input = { ...pick(installed, settingNames), ...pick(config, Object.keys(config)) };
-  return { info, saved, next: { ...saved, ...changes } as Input, revision: installed.settingsRevision };
+  return { info, saved, changes, next: { ...saved, ...changes } as Input, revision: installed.settingsRevision };
 }
 
 /** The name of what a change is about, so that a person never has to recognise an id. */
@@ -260,12 +326,13 @@ export async function changedLink({ id, title, url, description, icon_url, on_gu
     isVisibleOnGuestDashboard: on_guest_dashboard,
   };
   if (!next.title || !next.url) throw new ToolError('A new link needs a title and a url.');
+  validate(saved ? EditLinkBodyDto.schema : LinkBodyDto.schema, pick(next, Object.keys(next)), 'Use a title and a complete URL.');
   return { saved, next };
 }
 
 export const startedAsTask = 'Started as a task.';
 const started = (answer: unknown) => ({
-  ...(isRecord(answer) ? { task: answer.requestId } : {}),
+  ...(isRecord(answer) ? { task: answer.requestId, ...pick(answer, ['port', 'portChanges', 'changedPorts', 'adjustments', 'warnings']) } : {}),
   next: `${startedAsTask} Use get_task to see how it ends.`,
 });
 
@@ -295,24 +362,35 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Server status',
     description:
-      'Orbis version and server details. Choose what to read: load (CPU, memory, disk), processes, sensors, drives, containers or software.',
+      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, disk), processes, sensors, drives, containers or software.',
     input: { show: { type: 'array', maxItems: 6, items: { type: 'string', enum: Object.keys(system) } } },
     run: async ({ show }, { api }) => {
       const parts = (show ?? ['load']) as (keyof typeof system)[];
-      const [orbis, ...values] = await Promise.all([api.get('/system/build'), ...parts.map((part) => api.get(system[part]))]);
-      return { orbis, ...Object.fromEntries(parts.map((part, index) => [part, values[index]])) };
+      const [orbis, network, ...values] = await Promise.all([
+        api.get('/system/build'),
+        serverNetwork(api).catch(() => ({ networkUnavailable: true })),
+        ...parts.map((part) => api.get(system[part]).catch(() => ({ unavailable: true }))),
+      ]);
+      return { orbis, ...network, ...Object.fromEntries(parts.map((part, index) => [part, values[index]])) };
     },
   },
   list_apps: {
     access: 'view',
     title: 'Installed apps',
-    description: 'All installed apps with status, address settings and available updates.',
-    run: async (_input, { api }) => ((await api.get('/apps/installed')) as { installed: InstalledApp[] }).installed.map(summary),
+    description:
+      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store.',
+    input: { search: { type: 'string', maxLength: 160 } },
+    run: async ({ search }, { api }) => {
+      const [result, context] = await Promise.all([api.get('/apps/installed'), appContext(api)]);
+      return (result as { installed: InstalledApp[] }).installed
+        .filter(({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())))
+        .map((found) => summary(found, context));
+    },
   },
   get_app: {
     access: 'view',
     title: 'App details',
-    description: 'One app, installed or from a store: description, its settings and the fields it accepts. Secret values are hidden.',
+    description: 'One app with addresses, reachability, version, description, settings and accepted fields. Secret values are hidden.',
     input: { app },
     required: ['app'],
     run: async (input, { api, privateValue }) => {
@@ -326,13 +404,23 @@ export const agentTools: Record<string, Tool> = {
           if (hidden === HIDDEN && typeof value === 'string') settings[name] = privateValue(name, value);
         }
       return {
-        ...summary(found),
-        installed: Boolean(found.app),
-        repository: found.metadata.repository,
+        ...(found.app
+          ? summary(found, await appContext(api))
+          : { app: found.info.urn, name: found.info.name, latestVersion: found.metadata.latestVersion, addresses: [] }),
+        installed: Boolean(found.app && found.app.status !== 'missing'),
+        repository: appRepository(found),
+        settingFields,
         ...(settings ? { settings } : {}),
         fields,
         defaultPort: found.info.port,
         ...pick(found.info, [
+          'catalog_format',
+          'release_notes',
+          'author',
+          'https',
+          'url_suffix',
+          'dynamic_config',
+          'no_gui',
           'short_desc',
           'description',
           'categories',
@@ -441,9 +529,13 @@ export const agentTools: Record<string, Tool> = {
   get_updates: {
     access: 'view',
     title: 'Updates',
-    description: 'The Orbis version, a newer release if there is one, automatic update settings and whether the server needs a restart.',
+    description: 'App and Orbis updates, installed and latest versions, active jobs, channel, schedules and restart state.',
     run: async (_input, { api }) => {
       const routes = {
+        installed: '/apps/installed',
+        build: '/system/build',
+        channel: '/system/orbis-release-channels',
+        packages: '/host-updates/packages/job',
         orbis: '/host-updates/status',
         latest: '/system/orbis-release',
         automatic: '/host-updates/automatic',
@@ -456,7 +548,24 @@ export const agentTools: Record<string, Tool> = {
           await api.get(route).catch((error: unknown) => ({ unavailable: error instanceof Error ? error.message : 'No answer' })),
         ]),
       );
-      return Object.fromEntries(answers);
+      const { installed, ...result } = Object.fromEntries(answers);
+      const apps = Array.isArray(installed?.installed)
+        ? (installed.installed as InstalledApp[]).flatMap(({ app, info, metadata }) =>
+            app &&
+            (app.status === 'running' || app.status === 'stopped') &&
+            Number(metadata.latestVersion) > Number(app.version) &&
+            app.ignoredVersion !== metadata.latestVersion
+              ? [{ app: info.urn, name: info.name, version: info.version, latest: metadata.latestDockerVersion ?? metadata.latestVersion }]
+              : [],
+          )
+        : null;
+      const current = result.build?.version;
+      const release = result.latest;
+      return {
+        apps,
+        orbisUpdateAvailable: valid(current) && valid(release?.tag) ? Boolean(release.imageManifestUrl && gt(release.tag, current)) : null,
+        ...result,
+      };
     },
   },
   list_system_updates: {
@@ -629,14 +738,18 @@ export const agentTools: Record<string, Tool> = {
     access: 'manage',
     title: 'Update an app',
     description:
-      'Update one app to its latest version. A backup is made first unless back_up is false or backups before updates are off in the settings.',
-    input: { app, back_up: { type: 'boolean' } },
+      'Update one app to its latest version. A backup is made first unless back_up is false or backups before updates are off in the settings. For new access review compose_changes and send its accessReview.confirmation as accessConfirmation.',
+    input: { app, back_up: { type: 'boolean' }, accessConfirmation: digest },
     required: ['app'],
     run: async (input, { api, targets: [target] = [] }) =>
       started(
         target
-          ? await updateTarget(api, target)
-          : await api.patch('/app-lifecycle/:urn/update', { urn: input.app }, { performBackup: input.back_up !== false }),
+          ? await updateTarget(api, target, input.accessConfirmation)
+          : await api.patch(
+              '/app-lifecycle/:urn/update',
+              { urn: input.app },
+              { performBackup: input.back_up !== false, ...(input.accessConfirmation ? { accessConfirmation: input.accessConfirmation } : {}) },
+            ),
       ),
   },
   update_all_apps: {
@@ -655,10 +768,26 @@ export const agentTools: Record<string, Tool> = {
     input: { app, settings },
     required: ['app', 'settings'],
     run: async (input, { api, targets, seen }) => {
-      const { next, revision } = await changedSettings(input, api);
-      return started(
-        await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next, { ...ifMatch(seen ?? revision), ...only(input, targets) }),
-      );
+      const { next, revision, saved, changes, info } = await changedSettings(input, api);
+      const keys = Object.keys(changes).filter((key) => changes[key] !== saved[key]);
+      const receipt = keys.length
+        ? await api.patch('/app-lifecycle/:urn/update-config', { urn: input.app }, next, { ...ifMatch(seen ?? revision), ...only(input, targets) })
+        : undefined;
+      let pendingRestart: unknown;
+      const checked = await readBack(changes, saved, async () => {
+        const { app } = await readApp(api, input.app);
+        pendingRestart = app?.pendingRestart;
+        return app && savedSettings(app);
+      });
+      const undo = hideSecretSettings(pick(saved, keys), info.form_fields ?? []);
+      const reversible = checked.verified && keys.length && keys.length === Object.keys(undo).length && !Object.values(undo).includes(HIDDEN);
+      return {
+        ...checked,
+        current: isRecord(checked.current) ? hideSecretSettings(checked.current, info.form_fields ?? []) : undefined,
+        pendingRestart,
+        ...pick(receipt, ['requestId']),
+        ...(reversible ? { undo: { tool: 'change_app_settings', arguments: { app: input.app, settings: undo } } } : {}),
+      };
     },
   },
   control_all_apps: {
@@ -713,8 +842,7 @@ export const agentTools: Record<string, Tool> = {
     input: generalSettings,
     run: async (input, { api }) => {
       if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
-      await api.patch('/user-settings', {}, input);
-      return { saved: input };
+      return saveSettings(input, api);
     },
   },
   test_drive: {
@@ -767,9 +895,24 @@ export const agentTools: Record<string, Tool> = {
       on_guest_dashboard: { type: 'boolean' },
     },
     run: async (input, { api }) => {
-      const { next } = await changedLink(input, api);
-      await (input.id === undefined ? api.post('/links', {}, next) : api.patch('/links/:id', { id: input.id }, next));
-      return { saved: true };
+      const { saved, next } = await changedLink(input, api);
+      const result = await (input.id === undefined ? api.post('/links', {}, next) : api.patch('/links/:id', { id: input.id }, next));
+      const id = input.id ?? (isRecord(result) ? result.id : undefined);
+      const wanted = pick(next, Object.keys(next));
+      const checked = await readBack(wanted, saved ?? {}, () => readLink(id, api));
+      const names: Record<string, string> = { iconUrl: 'icon_url', isVisibleOnGuestDashboard: 'on_guest_dashboard' };
+      const undo: Input = { id };
+      let reversible = checked.verified && checked.changed;
+      if (saved)
+        for (const [key, value] of Object.entries(wanted)) {
+          const old = saved[key as keyof SavedLink];
+          if (old === value) continue;
+          if (old == null || ((key === 'url' || key === 'iconUrl') && String(onlyPlace(old)).includes(HIDDEN))) reversible = false;
+          undo[names[key] ?? key] = old;
+        }
+      const current = checked.current;
+      if (isRecord(current)) for (const key of ['url', 'iconUrl']) if (key in current) current[key] = onlyPlace(current[key]);
+      return { ...checked, id, ...(reversible ? { undo: { tool: saved ? 'save_link' : 'remove_link', arguments: undo } } : {}) };
     },
   },
   remove_link: {
@@ -781,7 +924,10 @@ export const agentTools: Record<string, Tool> = {
     destructive: true,
     run: async (input, { api }) => {
       await api.remove('/links/:id', { id: input.id });
-      return { removed: true };
+      return readBack({ present: false }, { present: true }, async () => {
+        const { links } = (await api.get('/links')) as { links: SavedLink[] };
+        return { present: links.some((link) => link.id === input.id) };
+      });
     },
   },
   set_automatic_updates: {

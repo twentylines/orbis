@@ -2202,3 +2202,29 @@ it('accepts only the inline private answer for the selected action and never put
   expect(received).toHaveBeenCalledExactlyOnceWith('browser', { ...restore, password });
   expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
 });
+
+it('binds an AdGuard approval to a checked action, refusing free-standing permission and protected commands', async () => {
+  await enable();
+  const answers: string[] = [];
+  program = async ({ key }, say) => {
+    const title = 'AdGuard DNS setup';
+    for (const args of [
+      { title, options: [{ id: 'yes', label: 'Investigate and configure the port conflict' }] },
+      { title, tool: 'run_on_server', arguments: { command: 'systemctl status systemd-resolved' } },
+      { title, tool: 'control_app', arguments: { app: 'photos:store', action: 'restart' } },
+    ])
+      answers.push((await use(key, 'ask_person', args)).text);
+    say({ done: true });
+  };
+  const { id } = await ask('can u setup adblock dns server n such');
+  const message = await ended(id);
+  expect(message.parts.some((p) => p.type === 'request')).toBe(false);
+  expect(answers[0]).toContain('checked action');
+  expect(answers[1]).toContain('protected');
+  const cards = actions(message);
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.approval?.tool).toBe('control_app');
+  await decide(id, String(cards[0]?.id), true);
+  await ended(id);
+  expect(received).toHaveBeenCalled();
+});

@@ -11,6 +11,7 @@ import {
   Controller,
   ForbiddenException,
   Get,
+  Header,
   Optional,
   Patch,
   Post,
@@ -225,6 +226,14 @@ export class AuthController {
     const redirectUrl = target ? ((await this.createForwardAuthRedirectUrl(sessionId, req, target)) ?? undefined) : undefined;
 
     return LoginDto.parse(redirectUrl ? { success: true, redirectUrl } : { success: true }, { reportOnly: true });
+  }
+
+  @Get('sign-in')
+  @Header('Cache-Control', 'private, no-store')
+  @UseGuards(AuthGuard)
+  signIn(@Req() request: Request) {
+    if (request.authMethod !== 'session' || !request.user?.operator) throw new ForbiddenException();
+    return this.passkeys.signIn(request.user.id);
   }
 
   @Get('/passkeys/availability')

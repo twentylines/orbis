@@ -1,11 +1,13 @@
+import { serverFields as settings, saveSettings } from './server-settings';
+import { serverAddresses } from './addresses';
 import { revisionOf } from '@/common/revision';
-import { HIDDEN } from './agent-secrets';
+import { HIDDEN, hidePaths } from './agent-secrets';
 
 import { isRecord } from '@/common/values';
 import { lookParts, type LookPart, withoutDecided } from '@runtipi/common/schemas/theme/decides';
 import { placeSizes, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { type AgentApi, apiPath } from './agent-api';
-import { ToolError, type ToolInput } from './agent-input';
+import { ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
 import { changeable, desktopChanges } from './desktop-changes';
 
@@ -42,27 +44,6 @@ function remove(title: string, route: string): ExternalTool {
   };
 }
 
-const settings: ToolInput = {
-  advancedSettings: { type: 'boolean' },
-  allowAutoThemes: { type: 'boolean' },
-  backupBeforeAppUpdate: { type: 'boolean' },
-  eventsTimeout: { type: 'integer', minimum: 1, maximum: 120 },
-  guestDashboard: { type: 'boolean' },
-  logLevel: { type: 'string' },
-  maxBackups: { type: 'integer', maximum: 100 },
-  timeZone: { type: 'string' },
-  themeColor: { type: 'string' },
-  themeBase: { type: 'string' },
-  port: { type: 'integer', minimum: 1, maximum: 65535 },
-  sslPort: { type: 'integer', minimum: 1, maximum: 65535 },
-  listenIp: { type: 'string' },
-  internalIp: { type: 'string' },
-  domain: { type: 'string' },
-  localDomain: { type: 'string' },
-  dnsIp: { type: 'string' },
-  trustedProxyIps: { type: 'string', maxLength: 2048 },
-};
-
 /** What the theme of the account decides. Settings for it change nothing, so nobody is offered them. */
 export async function decidedParts(api: AgentApi): Promise<LookPart[]> {
   const chosen = await api.get('/themes/mine').catch(() => null);
@@ -81,11 +62,24 @@ const tools: Record<string, ExternalTool> = {
   get_server_settings: {
     prepares: true,
     title: 'Read Orbis settings',
-    description: 'General settings, addresses and network options that can be changed using set_server_settings.',
+    description:
+      'General and network settings, addresses, HTTPS ports, DNS, trusted proxies, forward authentication and fields accepted by set_server_settings.',
     run: async (_input, { api }) => {
-      const result = await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' });
+      const [result, platform] = await Promise.all([
+        api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' }),
+        api.get('/system/platform-access').catch(() => null),
+      ]);
       if (!isRecord(result) || !isRecord(result.userSettings)) throw new ToolError('Orbis settings are unavailable.');
-      return Object.fromEntries(Object.entries(result.userSettings).filter(([key]) => Object.hasOwn(settings, key)));
+
+      return {
+        ...Object.fromEntries(
+          Object.entries(result.userSettings)
+            .filter(([key]) => Object.hasOwn(settings, key))
+            .map(([key, value]) => [key, typeof value === 'string' ? hidePaths(value) : value]),
+        ),
+        addresses: serverAddresses(result.userSettings, platform),
+        fields: settings,
+      };
     },
   },
   set_server_settings: {
@@ -94,10 +88,7 @@ const tools: Record<string, ExternalTool> = {
       'Send only changed values from get_server_settings. Network changes can disconnect MCP or change who can reach Orbis. Confirm the new address and recovery plan first. Follow networkChange with network_change.',
     input: settings,
     destructive: true,
-    run: (input, { api }) => {
-      if (!Object.keys(input).length || Object.values(input).includes(HIDDEN)) throw new ToolError('Choose settings with real values.');
-      return api.patch('/user-settings', {}, input);
-    },
+    run: (input, { api }) => saveSettings(input, api),
   },
   get_desktop_preferences: {
     prepares: true,

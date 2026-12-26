@@ -20,7 +20,7 @@ export function dangerousRequest(input: Record<string, unknown>) {
 
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
-  if (tool === 'publish_theme') return false;
+  if (tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return false;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
     const reduction =
       isRecord(input.body) &&

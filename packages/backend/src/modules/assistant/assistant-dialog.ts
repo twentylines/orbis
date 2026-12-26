@@ -36,7 +36,8 @@ export const dialogs: Record<string, InsideTool> = {
     required: ['title', 'template'],
   },
   current_work: {
-    description: 'Recover the current mode and steps after context compaction.',
+    description:
+      'Current mode, steps and recent dashboard data including server, apps, look, last backup, warnings and updates where cached. Missing data is unknown.',
     input: {},
     required: [],
   },
@@ -62,10 +63,12 @@ export const dialogs: Record<string, InsideTool> = {
   },
   ask_person: {
     description:
-      'Wait for one answer. Offer options or fields or both. Set isSecret for private values and app for their intended destination. Use the returned secret references.',
+      'Ask for missing preferences or private values only. Never offer permission as an option. For approval call the actual tool directly, or send tool and arguments here to run its checked plan.',
     input: {
       title: label,
       reason: label,
+      tool: { type: 'string', pattern: '^[a-z_]+$' },
+      arguments: { type: 'object' },
       forAction: {
         type: 'string',
         description: 'For privateFields returned by list_orbis_actions, supply the action name and fields with exactly those names.',
@@ -116,6 +119,20 @@ export function dialog(name: string, args: unknown) {
 }
 export function requestPart(input: Record<string, unknown>): AssistantRequest {
   const { app, forAction, ...form } = input;
+  if (
+    input.tool !== undefined ||
+    input.arguments !== undefined ||
+    (Array.isArray(input.options) &&
+      input.options.some(
+        (option) =>
+          /^(?:yes|no|ok|confirm|approve|allow|continue|go ahead|proceed|cancel|decline|deny|execute|run|investigate)\b/i.test(
+            String(option?.label).trim(),
+          ) || /^(?:yes|no|approve|allow|confirm|decline)$/i.test(option?.id),
+      ))
+  )
+    throw new ToolError(
+      'Orbis needs a checked action before asking for approval. Call the tool with its arguments directly. Use ask_person only for missing information.',
+    );
   const part: AssistantRequest = {
     ...(form as Pick<AssistantRequest, 'title' | 'fields' | 'options'>),
     type: 'request',
