@@ -45,6 +45,7 @@ import path from 'node:path';
 import { currentUpdate } from '@/common/update-gate';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { UUID_V4, isRecord, sameJson } from '@/common/values';
+import { CacheService } from '@/core/cache/cache.service';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
@@ -69,6 +70,8 @@ import { agentTools, subjectOf } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
 import {
+  type Startup,
+  Standby,
   HostProblem,
   askHost,
   steerHost,
@@ -92,6 +95,9 @@ import {
 } from './assistant-store';
 import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
 
+const instructions = (mode: AssistantMode, rootAt?: number) =>
+  `${rules}\nCurrent mode: ${mode}. Commands as root on this server: ${rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`;
+
 const atOnce = 2;
 const maximumAnswer = 200_000;
 const maximumSuggestions = 128;
@@ -107,6 +113,7 @@ type Run = {
   compacting?: boolean;
   steering?: { id: string; key: string; done: () => void };
   previous?: { actions: number; looks: number; steps?: AssistantSteps['steps'] };
+  fresh?: boolean;
   manual?: boolean;
   resuming?: boolean;
   conversation: SavedConversation;
@@ -134,6 +141,7 @@ type Asked = {
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
+  private readonly standby = new Standby(({ sessionId, userId }) => !currentUpdate() && this.cache?.get(`session:${sessionId}`) === String(userId));
   private readonly setup = new FirstSetup();
   private readonly covered = new WeakSet<Suggestion>();
   private readonly sessions = new WeakMap<SavedConversation, DashboardSession>();
@@ -175,6 +183,7 @@ export class AssistantService implements OnModuleDestroy {
     private readonly cluster: ClusterStateService,
     private readonly publishing: ThemePublishingService,
     @Optional() private readonly overview?: AssistantOverview,
+    @Optional() private readonly cache?: CacheService,
   ) {
     this.rollout = new AssistantRollout(cluster);
     this.runner = new AssistantRunner(mcp, logger, tasks, () => this.apps());
@@ -197,6 +206,7 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private async stopAll(which: (run: Run) => boolean = () => true) {
+    this.standby.cancel();
     this.era += 1;
     const running = [...this.runs.values()].filter(which);
     for (const run of running) cancelRun(run);
@@ -269,6 +279,7 @@ export class AssistantService implements OnModuleDestroy {
 
   async manage(userId: number, kind: string, action: string) {
     await this.requireEnabled();
+    this.standby.cancel();
     const id = `${kind}:~orbis`;
     if (action === 'remove') {
       if (this.login?.program === id) this.login.stop.abort();
@@ -285,6 +296,7 @@ export class AssistantService implements OnModuleDestroy {
   async begin(userId: number, kind: string) {
     await this.requireEnabled();
     if (this.login) throw new ConflictException('A sign-in is already in progress.');
+    this.standby.cancel();
     const program = `${kind}:~orbis`;
     const stop = new AbortController();
     const current: NonNullable<AssistantService['login']> = { userId, program, stop };
@@ -343,8 +355,9 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   /** Off means that nobody looks for the programs, and none of them runs. */
-  async status(userId: number): Promise<AssistantStatus> {
+  async status(userId: number, sessionId?: string): Promise<AssistantStatus> {
     const { signal } = this.life;
+    const revision = this.standby.revision;
     const off: AssistantStatus = { enabled: false, program: null, programs: [] };
     const { era, chosen } = await this.store.settings();
     if (!era) return off;
@@ -403,13 +416,22 @@ export class AssistantService implements OnModuleDestroy {
           const observed = windows?.[`${program.id}/${model.id}`];
           if (observed) model.contextWindow = observed;
         }
+      const preferred = prefs.choice && ready(prefs.choice.program) ? prefs.choice : undefined;
+      const program = preferred?.program ?? list.find((one) => one.state === 'ready')?.id;
+      const selected = Object.values(chosen).find((one) => one.id === program);
+      if (sessionId && selected && revision === this.standby.revision && !this.runs.size && !signal.aborted) {
+        const choice = preferred ?? { program: selected.id, model: 'default', effort: 'default' };
+        void this.standby
+          .start({ userId, sessionId }, { ...choice, sha256: selected.sha256, rules: instructions(prefs.mode ?? 'ask', rootAt) })
+          .catch(() => undefined);
+      }
       return {
         enabled: true,
         ...prefs,
         allowsRoot: (await this.owner(userId)) ? !!rootAt : undefined,
         allowsUnattended: !!unattendedAt && (await this.owner(userId)),
         allowsFull: !!fullAt && (await this.owner(userId)),
-        program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null,
+        program: preferred?.program ?? null,
         programs: list,
       };
     } catch (error) {
@@ -514,6 +536,7 @@ export class AssistantService implements OnModuleDestroy {
     await this.requireEnabled();
     if (!(await this.owner(userId))) throw new ForbiddenException('Only the owner can allow commands as root.');
     await this.store.preferences(userId, (saved) => ({ ...saved, rootAt: allow ? Date.now() : undefined }));
+    this.standby.cancel();
     if (!allow) {
       this.rootAccess.abort();
       this.rootAccess = new AbortController();
@@ -535,6 +558,7 @@ export class AssistantService implements OnModuleDestroy {
       [flag]: allow ? (saved[flag] ?? Date.now()) : undefined,
       mode: !allow && saved.mode === mode ? 'ask' : saved.mode,
     }));
+    this.standby.cancel();
     if (!allow)
       for (const entry of this.held.values()) {
         const current = await entry.conversation;
@@ -568,6 +592,7 @@ export class AssistantService implements OnModuleDestroy {
     await this.requireEnabled();
     return this.hold(id, userId, async (current) => {
       await this.setMode(current, mode);
+      this.standby.cancel();
       await this.save(current);
       return this.visible(current);
     });
@@ -786,6 +811,7 @@ export class AssistantService implements OnModuleDestroy {
   async stop(id: string, userId: number) {
     await this.hold(id, userId, async (current) => {
       for (const item of current.queued ?? []) this.waiting.delete(item.id);
+      this.standby.cancel();
       const run = this.runs.get(id);
       if (run) cancelRun(run);
       for (const [key, suggestion] of Object.entries(current.suggestions)) {
@@ -961,6 +987,26 @@ export class AssistantService implements OnModuleDestroy {
       });
   }
 
+  async prepare(
+    userId: number,
+    sessionId: string,
+    { conversation, program, model = 'default', effort = 'default', mode }: Pick<Asked, 'conversation' | 'program' | 'model' | 'effort' | 'mode'>,
+  ) {
+    if (this.runs.size || this.starting || currentUpdate()) return;
+    const revision = this.standby.revision;
+    const { era, chosen } = await this.store.settings();
+    const selected = Object.values(chosen).find((one) => one.id === program && one.ready);
+    if (!era || !selected) return;
+    const prefs = await this.store.preferences(userId);
+    const saved = conversation && (await this.store.read(conversation, userId, false));
+    if (conversation && !saved) return;
+    const access = mode ?? (saved ? await this.currentMode(saved) : (prefs.mode ?? 'ask'));
+    if (isFull(access) && (!(access === 'full' ? prefs.fullAt : prefs.unattendedAt) || !(await this.owner(userId)))) return;
+    if (revision !== this.standby.revision || this.runs.size || this.starting) return;
+    const startup = { program, model, effort, sha256: selected.sha256, rules: instructions(access, prefs.rootAt) };
+    void this.standby.start({ userId, sessionId, conversation }, startup, true).catch(() => undefined);
+  }
+
   async ask(
     userId: number,
     { conversation: id, program, text, mode, model = 'default', effort = 'default', context }: Asked,
@@ -1040,6 +1086,7 @@ export class AssistantService implements OnModuleDestroy {
           const run: Run = {
             port,
             program,
+            fresh: !!fresh,
             manual: options.manual,
             conversation,
             message,
@@ -1109,22 +1156,26 @@ export class AssistantService implements OnModuleDestroy {
     let saved = Date.now();
     let size = 0;
     let finished = false;
+    const revision = this.standby.revision;
+    const sessionId = this.sessions.get(conversation)?.sessionId;
+    const place = sessionId && { sessionId, userId: conversation.userId, conversation: run.fresh ? undefined : conversation.id };
+    let startup: Startup | undefined;
     try {
       await this.save(conversation);
       if (conversation.messages.length === 2)
         pruning = this.forgetOldest(conversation.userId).catch((error) => this.logger.error('Could not remove old conversations', error));
       const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
-      const request = {
+      const choice = {
         program: chosen.id,
         sha256,
         model: conversation.choice?.model ?? 'default',
         effort: conversation.choice?.effort ?? 'default',
-        key: grant.key,
-        rules: `${rules}\nCurrent mode: ${await this.currentMode(conversation)}. Commands as root on this server: ${(await this.store.preferences(conversation.userId)).rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`,
-        question: asked,
       };
       const snapshot = run.manual || run.resuming ? undefined : this.overview?.snapshot(conversation.userId);
+      const promptRules = instructions(await this.currentMode(conversation), (await this.store.preferences(conversation.userId)).rootAt);
+      startup = { ...choice, rules: promptRules };
+      const request = { ...choice, key: grant.key, rules: promptRules, question: asked };
       request.question = await prepare(
         conversation,
         message,
@@ -1141,7 +1192,8 @@ export class AssistantService implements OnModuleDestroy {
         return;
       }
       run.meter = new ContextMeter(conversation, message, conversation.context ?? estimate(request.question));
-      for await (const event of askHost(request, stop.signal)) {
+      const standby = place ? this.standby.take(place, startup, stop.signal) : undefined;
+      for await (const event of askHost(request, stop.signal, standby)) {
         stop.signal.throwIfAborted();
         if (event.steer) run.steer = event.steer;
         if (event.compacting !== undefined || event.compacted) run.compacting = !!event.compacting;
@@ -1251,6 +1303,8 @@ export class AssistantService implements OnModuleDestroy {
       if (advance && !message.problem) {
         await this.resume(conversation, message, run.port);
         await this.advance(run);
+        if (place && startup && revision === this.standby.revision && !run.manual && !this.runs.size && !Object.keys(conversation.suggestions).length)
+          void this.standby.start({ ...place, conversation: conversation.id }, startup).catch(() => undefined);
       }
     }
   }

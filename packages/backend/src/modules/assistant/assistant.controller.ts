@@ -6,7 +6,8 @@ import { SESSION_COOKIE_NAME } from '@/common/constants';
 import { CacheService } from '@/core/cache/cache.service';
 import { prepareTransport, requestStream } from '@/core/sse/session-stream';
 import { SSEService } from '@/core/sse/sse.service';
-import { Body, Controller, Delete, ForbiddenException, Get, Header, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Header, HttpCode, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import { Throttle } from '@nestjs/throttler';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
@@ -22,12 +23,16 @@ class AssistantRootDto extends createArkDto(
   type({ allow: 'boolean', 'password?': '1 <= string <= 1024', 'totpCode?': 'string <= 16' }).onUndeclaredKey('reject'),
   { name: 'AssistantRootDto' },
 ) {}
-const askSchema = type({
+const selection = {
   'mode?': modes,
   'conversation?': UUID_V4,
   'model?': '1 <= string <= 128',
   'effort?': '1 <= string <= 128',
   program: 'string <= 80',
+} as const;
+class PrepareAssistantDto extends createArkDto(type(selection).onUndeclaredKey('reject'), { name: 'PrepareAssistantDto' }) {}
+const askSchema = type({
+  ...selection,
   text: type('string.trim').to('1 <= string <= 8000'),
   'context?': type({ action: '1 <= string <= 300', 'app?': 'string <= 200', 'taskId?': 'string <= 128', 'page?': 'string <= 300' }),
 }).onUndeclaredKey('reject');
@@ -87,7 +92,7 @@ export class AssistantController {
   @Get()
   @Header('Cache-Control', 'private, no-store')
   assistantStatus(@Req() request: Request) {
-    return this.assistant.status(person(request));
+    return this.assistant.status(person(request), request.dashboardSessionId);
   }
 
   @Put()
@@ -216,6 +221,15 @@ export class AssistantController {
   @Post('conversations/:id/queued/:queued/send')
   sendQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
     return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, true);
+  }
+
+  @Post('prepare')
+  @ApiExcludeEndpoint()
+  @HttpCode(204)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async prepareAssistant(@Req() request: Request, @Body() body: PrepareAssistantDto) {
+    const userId = person(request);
+    if (request.dashboardSessionId) await this.assistant.prepare(userId, request.dashboardSessionId, body);
   }
 
   @Post('messages')

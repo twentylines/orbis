@@ -24,6 +24,7 @@ impl Assistant {
     }
 
     pub fn login(&self, body: &Value, stream: &mut UnixStream) -> io::Result<()> {
+        self.discard();
         let (program, account, file) = self.chosen(body["program"].text())?;
         if account.id != 0 {
             return Err(refuse("Only a copy installed by Orbis can sign in here."));

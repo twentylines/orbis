@@ -60,6 +60,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { NEVER } from 'rxjs';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
+import { Standby } from '../assistant-host';
 import { AssistantController } from '../assistant.controller';
 import { AssistantService } from '../assistant.service';
 import { describeReview, planName } from '../assistant-text';
@@ -233,7 +234,7 @@ class DashboardRoutes {
   }
 }
 
-type Question = { live: boolean; program: string; sha256: string; key: string; rules: string; question: string };
+type Question = { standby?: string; live: boolean; program: string; sha256: string; key: string; rules: string; question: string };
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
 const lab = process.env.ORBIS_AGENT_LAB === 'agentcore' ? new (await import('./agent-lab')).AgentLab() : undefined;
@@ -249,6 +250,7 @@ let phase = 'succeeded';
 let themeDigest = 'a'.repeat(64);
 let mine: string | null = null;
 let questions: Question[];
+let reserve: ((body: Record<string, unknown>, response: http.ServerResponse) => void) | undefined;
 let music: Record<string, unknown> | null;
 let installed: Record<string, unknown> | null;
 let fields: unknown[];
@@ -267,6 +269,7 @@ const session = { cookie: 'session=browser' };
 
 beforeEach(async () => {
   received.mockReset();
+  reserve = undefined;
   steer = () => {
     throw new Error('Unexpected steering request');
   };
@@ -340,8 +343,16 @@ beforeEach(async () => {
       return;
     }
     const said = hostSays[route];
-    const sent = body ? Object.keys(JSON.parse(body) as object) : undefined;
-    if (!said || String(sent) !== String(said.body && Object.keys(said.body))) misunderstood.push(`${route} ${sent}`);
+    const requestBody = body ? JSON.parse(body) : undefined;
+    const sent = body ? Object.keys(requestBody) : undefined;
+    if (route === '/v1/assistant/check' && requestBody.standby) {
+      if (String(sent) !== 'program,sha256,model,effort,rules,live,standby') misunderstood.push(`${route} ${sent}`);
+      if (reserve) return reserve(requestBody, response);
+    } else {
+      const expected = said?.body && Object.keys(said.body);
+      if (route === '/v1/assistant/answer' && requestBody.standby) expected?.push('standby');
+      if (!said || String(sent) !== String(expected)) misunderstood.push(`${route} ${sent}`);
+    }
     if (route !== '/v1/assistant/answer') {
       if (route === '/v1/assistant/identify' && hangs) return;
       const more: Record<string, object> = {
@@ -505,6 +516,70 @@ const ended = (id: string) =>
 const actions = (message: AssistantMessage) => message.parts.filter((part): part is AssistantAction => part.type === 'action');
 const decide = (id: string, action: string, confirm: boolean, headers = session as Record<string, string>) =>
   send('POST', `/conversations/${id}/actions/${action}`, { confirm }, headers);
+
+it('starts without a question or key, ties the next start to that conversation and drops it on a settings change', async () => {
+  await enable();
+  const reservations: { id: string; response: http.ServerResponse }[] = [];
+  reserve = (body, response) => {
+    reservations.push({ id: String(body.standby), response });
+  };
+  const waiting = async (n: number) => {
+    await vi.waitFor(() => expect(reservations).toHaveLength(n));
+    return reservations[n - 1] as (typeof reservations)[number];
+  };
+  program = async ({ standby }, say) => {
+    reservations.find((one) => one.id === standby)?.response.end('{"state":"ready"}');
+    say({ done: true });
+  };
+  expect((await send('POST', '/prepare', { program: 'claude:anna' })).status).toBe(204);
+  const first = await waiting(1);
+  await send('POST', '/prepare', { program: 'claude:anna' });
+  const { id } = await ask('Hello');
+  await ended(id);
+  expect(questions[0]?.standby).toBe(first.id);
+  const next = await waiting(2);
+  expect(first.id).not.toBe(next.id);
+  await ask('Again', id);
+  await ended(id);
+  expect(questions[1]?.standby).toBe(next.id);
+  expect(questions[0]?.key).not.toBe(questions[1]?.key);
+  expect((await use(String(questions[0]?.key), 'list_apps')).status).toBe(401);
+  const other = await waiting(3);
+  const another = await ask('New conversation');
+  await ended(another.id);
+  expect(questions[2]?.standby).toBeUndefined();
+  expect(other.response.destroyed).toBe(true);
+  const last = await waiting(4);
+  await send('PUT', `/conversations/${another.id}/mode`, { mode: 'auto' });
+  await vi.waitFor(() => expect(last.response.destroyed).toBe(true));
+});
+
+it('never hands a spare to another user, session, conversation, choice or permission mode, and closes on logout', async () => {
+  let signedIn = true;
+  const standby = new Standby(() => signedIn);
+  const place = { userId: 3, sessionId: 'browser', conversation: randomUUID() };
+  const start = { program: 'claude:anna', sha256: hash, model: 'default', effort: 'default', rules: 'ask' };
+  const signal = new AbortController().signal;
+  const connected = () =>
+    new Promise<http.ServerResponse>((resolve) => {
+      reserve = (_, response) => resolve(response);
+      void standby.start(place, start).catch(() => undefined);
+    });
+  for (const change of [{ userId: 4 }, { sessionId: 'other' }, { conversation: randomUUID() }]) {
+    const response = await connected();
+    expect(standby.take({ ...place, ...change }, start, signal)).toBeUndefined();
+    await vi.waitFor(() => expect(response.destroyed).toBe(true));
+  }
+  for (const change of [{ program: 'claude:ben' }, { sha256: 'new' }, { model: 'other' }, { effort: 'high' }, { rules: 'full' }]) {
+    const response = await connected();
+    expect(standby.take(place, { ...start, ...change }, signal)).toBeUndefined();
+    await vi.waitFor(() => expect(response.destroyed).toBe(true));
+  }
+  const response = await connected();
+  signedIn = false;
+  await vi.waitFor(() => expect(response.destroyed).toBe(true));
+  expect(standby.take(place, start, signal)).toBeUndefined();
+});
 
 it('is off until a signed-in person switches it on', async () => {
   expect(await (await send('GET', '')).json()).toEqual({ enabled: false, program: null, programs: [] });

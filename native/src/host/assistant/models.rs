@@ -118,7 +118,7 @@ impl Assistant {
     }
 
     pub fn models(&self, body: &Value, stream: &UnixStream) -> io::Result<Value> {
-        let (program, account, file) = self.approved(body)?;
+        let (program, account, file, _) = self.approved(body)?;
         let path = self.catalogue(body);
         let saved: Value = files::load(&path, 256 << 10).unwrap_or_default();
         let revision = self.revision(body, program, &account);

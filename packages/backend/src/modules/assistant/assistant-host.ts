@@ -1,6 +1,8 @@
 import type { AssistantModel, AssistantChoice } from '@runtipi/common/schemas/assistant';
+import { randomUUID } from 'node:crypto';
 import http from 'node:http';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { privateCommandText } from './assistant-command';
 import { isRecord } from '@/common/values';
 import type { FoundProgram } from './assistant-origin';
@@ -115,8 +117,78 @@ export async function checkProgram(program: string, sha256: string, signal: Abor
 export const clearPrograms = async (reset = false) =>
   void (await whole(await open(reset ? '/v1/assistant/reset' : '/v1/assistant/clear', {}, AbortSignal.timeout(5_000))));
 
+export type Startup = Omit<HostQuestion, 'key' | 'question'>;
+type Place = { userId: number; sessionId: string; conversation?: string };
+
+export class Standby {
+  revision = 0;
+  private waiting?: { id: string; place: Place; startup: Startup; stop: AbortController };
+
+  constructor(private readonly connected: (place: Place) => boolean) {}
+
+  private current(place: Place) {
+    try {
+      return this.connected(place);
+    } catch {
+      return false;
+    }
+  }
+
+  cancel() {
+    this.revision += 1;
+    this.waiting?.stop.abort();
+    this.waiting = undefined;
+  }
+
+  async start(place: Place, startup: Startup, replace = false) {
+    if (!this.current(place)) return;
+    if (this.waiting) {
+      if (!replace || this.waiting.place.sessionId !== place.sessionId || this.matches(place, startup)) return;
+      this.cancel();
+    }
+    const id = randomUUID();
+    const stop = new AbortController();
+    this.waiting = { id, place, startup, stop };
+    const watch = setInterval(() => {
+      if (!this.current(place)) stop.abort();
+    }, 250);
+    try {
+      const { program, sha256, model, effort, rules } = startup;
+      const body = { program, sha256, model, effort, rules, live: true, standby: id };
+      await whole(await open('/v1/assistant/check', body, within(10000, stop.signal)));
+    } finally {
+      clearInterval(watch);
+      if (this.waiting?.id === id) this.waiting = undefined;
+    }
+  }
+
+  private matches(place: Place, startup: Startup) {
+    return (
+      this.waiting &&
+      this.waiting.place.userId === place.userId &&
+      this.waiting.place.sessionId === place.sessionId &&
+      this.waiting.place.conversation === place.conversation &&
+      isDeepStrictEqual(this.waiting.startup, startup)
+    );
+  }
+
+  take(place: Place, startup: Startup, signal: AbortSignal) {
+    const pending = this.waiting;
+    if (!pending) return;
+    if (pending.stop.signal.aborted || !this.current(place) || !this.matches(place, startup)) {
+      this.waiting = undefined;
+      pending.stop.abort();
+      return;
+    }
+    this.waiting = undefined;
+    signal.addEventListener('abort', () => pending.stop.abort(), { once: true });
+    return pending.id;
+  }
+}
+
 /** The program lives as long as this connection, so whoever stops reading also stops the program. */
-export const askHost = (question: HostQuestion, signal: AbortSignal) => events<HostEvent>('answer', { ...question, live: !!question.key }, signal);
+export const askHost = (question: HostQuestion, signal: AbortSignal, standby?: string) =>
+  events<HostEvent>('answer', { ...question, live: !!question.key, standby }, signal);
 export const steerHost = (id: string, text: string, signal: AbortSignal) =>
   open('/v1/assistant/steer', { id, text }, within(5000, signal)).then(whole);
 export type Invitation = { id: string; url: string; userCode?: string };

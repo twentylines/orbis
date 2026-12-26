@@ -138,6 +138,7 @@ const excluded: Record<string, string[]> = {
     'POST assistant/conversations/:id/queued/:queued/send',
     'POST assistant/conversations/:id/queued/:queued/steer',
     'POST assistant/messages',
+    'POST assistant/prepare',
     'POST assistant/conversations/:id/stop',
     'POST assistant/conversations/:id/actions/:action',
     'POST assistant/conversations/:id/actions/:action/reviewed',
