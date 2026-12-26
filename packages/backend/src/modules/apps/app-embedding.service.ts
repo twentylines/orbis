@@ -4,7 +4,7 @@ import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, Logger, NotFoundException, type OnModuleInit } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { AppFrames } from './app-frames';
 import { AppFilesManager } from './app-files-manager';
@@ -193,7 +193,7 @@ export function localCertificateFailure(error: unknown, target: URL, dashboard: 
 }
 
 @Injectable()
-export class AppEmbeddingService {
+export class AppEmbeddingService implements OnModuleInit {
   private readonly cache = new Map<string, EmbeddingCompatibility>();
   private readonly pending = new Map<string, Promise<EmbeddingCompatibility>>();
 
@@ -205,6 +205,12 @@ export class AppEmbeddingService {
     private readonly configuration: ConfigurationService,
   ) {
     this.frames = new AppFrames(configuration, repository);
+  }
+
+  async onModuleInit() {
+    await this.frames
+      .reset()
+      .catch((error) => Logger.warn(`Could not remove the previous dashboard’s app frame routes: ${error}`, AppEmbeddingService.name));
   }
 
   public async check(urn: AppUrn, target: URL, parent: URL, refresh = false): Promise<EmbeddingCompatibility> {

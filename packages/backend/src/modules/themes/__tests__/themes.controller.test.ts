@@ -18,6 +18,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AuthModule } from '@/modules/auth/auth.module';
 import { AuthService } from '@/modules/auth/auth.service';
 import { readPackage } from '../theme-files';
+import { ThemeDraftsService } from '../theme-drafts.service';
+import { ThemeStoreService } from '../theme-store.service';
 import { ThemesModule } from '../themes.module';
 import { mp3, wav } from './sound.fixture';
 import { asZip, folder, orbisPackage } from './theme-package.fixture';
@@ -34,6 +36,11 @@ const people = {
     user: { id: 1, username: 'olivia', operator: true },
     authMethod: 'session',
     agent: { name: 'Full', rights: [], fullControl: async () => true },
+  },
+  panel: {
+    user: { id: 1, username: 'olivia', operator: true },
+    authMethod: 'session',
+    agent: { name: 'Assistant', rights: [], conversationActive: () => false },
   },
   publisher: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: ['publish-themes'] } },
   proxied: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'forward-auth' },
@@ -371,6 +378,24 @@ describe('drafts', () => {
   });
   const save = (person: Person, files: Record<string, string>, replaces?: string) =>
     call('post', '/api/themes/drafts', person).send({ files, ...(replaces ? { replaces } : {}) });
+
+  it('sweeps only the unfinished panel package on restart', async () => {
+    await install('hills');
+    const clone = (person: Person, name: string) => call('post', '/api/themes/drafts/clone', person).send({ from: 'hills', name }).expect(200);
+    const { body: unfinished } = await clone('panel', 'Unfinished');
+    const { body: saved } = await clone('agent', 'Saved');
+    const packs = () => fs.readdir(path.join(dataDir, 'state/themes/drafts'));
+    expect(await packs()).toContain(`${unfinished.digest}.orbis`);
+    const restarted = new ThemeDraftsService(app.get(ConfigurationService), app.get(ThemeStoreService), app.get(LoggerService));
+    try {
+      await restarted.onApplicationBootstrap();
+      expect(await packs()).toEqual(expect.arrayContaining(['list.json', `${saved.digest}.orbis`]));
+      expect(await packs()).not.toContain(`${unfinished.digest}.orbis`);
+      expect(await restarted.list()).toMatchObject([{ name: 'Saved' }]);
+    } finally {
+      restarted.onModuleDestroy();
+    }
+  });
 
   it('allows Full Control to install exactly the reviewed local draft and choose it', async () => {
     const {

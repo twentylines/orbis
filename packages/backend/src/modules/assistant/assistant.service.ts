@@ -1093,6 +1093,10 @@ export class AssistantService implements OnModuleDestroy {
     await Promise.all(old.filter(({ id }) => !this.held.has(id)).map(({ id }) => this.store.remove(id)));
   }
 
+  private conversationActive(id: string) {
+    return () => this.runs.has(id) || (this.unanswered.get(id)?.until ?? 0) > Date.now();
+  }
+
   private async answer(run: Run, kind: string, chosen: ChosenProgram, name: string, asked: string) {
     const { conversation, message, stop } = run;
     const grant = conversationKeys.issue({
@@ -1103,6 +1107,7 @@ export class AssistantService implements OnModuleDestroy {
       secrets: conversation.secrets,
       dashboard: this.sessions.get(conversation),
       person: this.person(run),
+      conversationActive: this.conversationActive(conversation.id),
       signal: stop.signal,
     });
     stop.signal.addEventListener('abort', grant.revoke);

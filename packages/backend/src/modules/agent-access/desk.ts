@@ -430,11 +430,11 @@ const homeBack = type({
 const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'home?': homeBack, 'look?': 'object' });
 
 /** Everything the interface could save, as a call that takes back what `now` has over `before`. */
-function undoOf(before: Desk, now: State) {
+function undoOf(before: Desk, now: State, copy?: State['removeCopy']) {
   const values = changedValues(before.preferences, now.preferences).filter(
     ({ path }) => path[0] !== 'colours' && !selectionPaths.some((one) => startsWith(path, one)),
   );
-  const look = undoLook(before, now);
+  const look = undoLook(before, now, copy);
   const lists = values.filter(
     ({ path, before, after }) =>
       path.at(-1) !== 'desktopWidgets' &&
@@ -631,7 +631,16 @@ export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, 
     .filter(Boolean)
     .join(' ');
   const { theme, recolour } = back;
-  return { next: { theme, recolour, preferences: given.look ? back.wear(preferences) : preferences, home: restored }, ...(note && { note }) };
+  return {
+    next: {
+      theme,
+      recolour,
+      ...(back.removeCopy && { removeCopy: back.removeCopy }),
+      preferences: given.look ? back.wear(preferences) : preferences,
+      home: restored,
+    },
+    ...(note && { note }),
+  };
 }
 
 /** The runner keeps 4000 characters of an answer, and an undo that is cut off is worthless. */
@@ -663,10 +672,11 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     ) as Promise<Preferences>;
   };
   // A look is kept in several places. One half of a change would be worse than none.
+  let copy: State['removeCopy'];
   const back: (() => Promise<unknown>)[] = [];
   try {
     if (wanted.photo && !wanted.copy?.image) await api.post('/desktop-preferences/wallpaper/web', {}, { image: wanted.photo.image });
-    await saveThemeColours(api, desk, wanted, back);
+    copy = await saveThemeColours(api, desk, wanted, back);
     if (!same(wanted.home, desk.home)) {
       const { revision } = await saveHome(wanted.home, desk.homeRevision);
       back.push(() => saveHome(desk.home, revision));
@@ -702,9 +712,18 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     },
   );
   if (!now) return { verified, message };
-  const undo = changed && verified ? undoOf(desk, wanted) : undefined;
+  let keptCopy: string | undefined;
+  if (verified && wanted.removeCopy) {
+    const { id, ...given } = wanted.removeCopy;
+    try {
+      await api.remove('/themes/:id', { id }, given);
+    } catch (error) {
+      keptCopy = `The copy was kept. ${error instanceof Error ? error.message : String(error)}`;
+    }
+  }
+  const undo = changed && verified && !wanted.removeCopy ? undoOf(desk, wanted, copy) : undefined;
   const fits = undo && JSON.stringify(undo).length <= maximumUndo;
-  const notes = [note, undo && !fits && 'Too much changed at once for an undo. To go back, change it again.'].filter(Boolean).join(' ');
+  const notes = [note, keptCopy, undo && !fits && 'Too much changed at once for an undo. To go back, change it again.'].filter(Boolean).join(' ');
   const answer = {
     verified,
     changed,

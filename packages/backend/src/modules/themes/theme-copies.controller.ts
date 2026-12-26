@@ -1,6 +1,6 @@
 import type { Request } from 'express';
 import { previewPicture } from '../desktop-preferences/wallpaper-search';
-import { SHA256 } from '@/common/values';
+import { SHA256, UUID_V4 } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { BadRequestException, Body, Controller, Get, Header, HttpCode, Param, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { type } from 'arktype';
@@ -11,6 +11,7 @@ import { ThemeLocalGuard } from './themes.guard';
 const scheme = type('0 < string <= 60 | null');
 const copySchema = type({
   'scheme?': scheme,
+  'undoCopy?': UUID_V4,
   'as?': '0 < string <= 60',
   'name?': '0 < string <= 60',
   'image?': SHA256,

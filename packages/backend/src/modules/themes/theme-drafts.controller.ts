@@ -60,11 +60,11 @@ export class ThemeDraftsController {
 
   @Post('drafts/clone')
   @HttpCode(200)
-  clone(@Body() body: unknown) {
+  clone(@Body() body: unknown, @Req() request: Request) {
     if (!isRecord(body) || !themeIdSchema.allows(body.from) || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 40)
       throw new BadRequestException('Choose an installed theme and a name up to 40 characters.');
     if (body.scheme != null && typeof body.scheme !== 'string') throw new BadRequestException('Choose a colour scheme of this theme.');
-    return this.drafts.clone(body.from, body.name.trim(), body.scheme ?? null);
+    return this.drafts.clone(body.from, body.name.trim(), body.scheme ?? null, request.agent?.conversationActive);
   }
 
   @Get('drafts')

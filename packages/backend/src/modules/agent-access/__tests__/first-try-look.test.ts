@@ -87,6 +87,43 @@ it('keeps an own photo unless it is asked for too', async () => {
   expect(both.look?.wallpaper).toMatchObject({ before: { picture: 'uploaded' }, after: { picture: 'match-colours' } });
 });
 
+it('reports the mode on screen and a different saved preference separately', async () => {
+  await save({ mode: 'dark' });
+  expect(await look()).toMatchObject({ mode: 'dark' });
+  expect(await look()).not.toHaveProperty('saved_mode');
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  expect(await look()).toMatchObject({ mode: 'light', saved_mode: 'dark' });
+  await desk.use('choose_look', { mode: 'light' });
+  expect(await look()).not.toHaveProperty('saved_mode');
+});
+
+it('frees an unused theme copy on undo and never deletes a later copy with the same colours', async () => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  const edit = () => desk.use('change_colours', { colour: '#7c3aed' });
+  const first = await edit();
+  worked(await desk.undo(first));
+  expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp']);
+  await edit();
+  await desk.undo(first);
+  expect((await desk.themes.installed()).themes).toHaveLength(2);
+});
+
+it.each(['another account', 'chosen again', 'renamed'])('keeps a reused copy on undo (%s)', async (use) => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  const answer = await desk.use('change_colours', { colour: '#7c3aed' });
+  const theme = 'orbis-xp-copy';
+  if (use === 'renamed') {
+    const replace = (await desk.copies.colours(theme)).digest;
+    await desk.themes.install(folder(theme), 'file', { replace });
+  } else await desk.themes.choose(use === 'another account' ? 2 : 1, { theme });
+  await desk.undo(answer);
+  expect((await desk.themes.installed()).themes).toHaveLength(2);
+  if (use === 'another account') expect((await desk.themes.current(2)).theme).toBe(theme);
+});
+
 it('make my theme purple, while a theme from a package shows', async () => {
   await desk.installTheme();
   await desk.use('choose_look', { look: 'xp' });
@@ -101,6 +138,33 @@ it('make my theme purple, while a theme from a package shows', async () => {
   expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp', 'orbis-xp-copy']);
   worked(await desk.undo(answer));
   expect(await look()).toMatchObject({ showing: 'Orbis XP', theme: { id: 'orbis-xp' } });
+});
+
+it('leaves all 24 draft slots available beside an unfinished panel clone', async () => {
+  await desk.installTheme();
+  await desk.use('clone_theme', { from: 'orbis-xp', name: 'Quiet' });
+  for (let i = 0; i < 24; i++) await desk.drafts.save(folder(`mine-${i}`), 'person');
+  expect(await desk.drafts.list()).toHaveLength(25);
+  await expect(desk.drafts.save(folder('extra'), 'person')).rejects.toThrow('24 theme drafts');
+  expect((await desk.themes.installed()).themes).toHaveLength(1);
+});
+
+it('expires unfinished panel clones after a day, preserving active and explicitly saved drafts', async () => {
+  await desk.installTheme();
+  const clone = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Saved' });
+  const { files } = await desk.drafts.completed(new Map(), { id: String(clone.id), version: 'draft' }, true);
+  await desk.drafts.save(files, 'ai', String(clone.digest), true);
+  await desk.use('clone_theme', { from: 'orbis-xp', name: 'Abandoned' });
+  await desk.drafts.clone('orbis-xp', 'Active', null, () => true);
+  await desk.drafts.save(folder('mine'), 'person');
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 25 * 3600000);
+  try {
+    expect((await desk.drafts.list()).map(({ name }) => name).sort()).toEqual(['Active', 'Saved', 'Theme mine']);
+    await desk.use('clone_theme', { from: 'orbis-xp', name: 'Abandoned' });
+  } finally {
+    clock.mockRestore();
+  }
 });
 
 it('a darker copy with rounder buttons, in whichever order it is tried', async () => {

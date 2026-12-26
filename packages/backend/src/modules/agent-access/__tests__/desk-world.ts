@@ -111,7 +111,7 @@ export async function deskWorld() {
   };
   const post = async (route: string, values: Values = {}, body: Values = {}) => {
     if (route === '/desktop-preferences/wallpaper/web') return wallpapers.savePicture(1, String(body.image));
-    if (route === '/themes/drafts/clone') return drafts.clone(String(body.from), String(body.name), body.scheme as string | null);
+    if (route === '/themes/drafts/clone') return drafts.clone(String(body.from), String(body.name), body.scheme as string | null, () => false);
     if (route === '/themes/:id/copy') {
       world.writes.push(route);
       return copies.copy(String(values.id), body.scheme as string | null, body, previewPicture(1, String(body.image)));
@@ -209,7 +209,8 @@ export async function deskWorld() {
     get,
     put,
     post,
-    remove: async (_route: string, values: Values = {}, body: Values = {}) => themes.remove(String(values.id), body.digest as string),
+    remove: async (_route: string, values: Values = {}, body: Values = {}) =>
+      themes.remove(String(values.id), body.digest as string, body.undoCopy as string),
     call: async (method: string, route: string, body?: unknown) =>
       Object.hasOwn(world.answers, `${method} ${route}`)
         ? world.answers[`${method} ${route}`]

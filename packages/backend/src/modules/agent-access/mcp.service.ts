@@ -272,6 +272,7 @@ export class McpService {
         return String(text).replace(/{{(\w+)}}/g, (_match, parameter: string) => parameters[parameter] ?? '');
       };
       const ticket: TicketAgent = { name: agent.name, rights: agent.rights };
+      if (name === 'clone_theme' && agent.conversationActive) ticket.conversationActive = agent.conversationActive;
       const isLook = themeColourTools.has(name);
       if (!agent.person && !agent.confirmed && agent.access === 'full' && (isLook || Object.hasOwn(fullTools, name)))
         ticket.fullControl = agent.fullControl;

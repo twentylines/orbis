@@ -182,7 +182,7 @@ export class ThemeCopiesService {
   }
 
   /** The colours that are on the screen come along, whichever scheme they belong to. Nothing is installed when it is not what somebody saw. */
-  copy(id: string, scheme: string | null = null, seen: { as?: string; digest?: string; name?: string } = {}, picture?: Buffer) {
+  copy(id: string, scheme: string | null = null, seen: { as?: string; digest?: string; name?: string; undoCopy?: string } = {}, picture?: Buffer) {
     return this.writes.run('copies', async () => {
       const { theme, themes } = await this.installed(id);
       if (seen.digest && theme.digest !== seen.digest) throw changed();
@@ -199,7 +199,7 @@ export class ThemeCopiesService {
         files.set(wallpaper, picture);
         copy.json = JSON.stringify({ ...JSON.parse(copy.json), wallpaper }, null, 2);
       }
-      const made = await this.store.install(this.withTexts(files, copy), 'file');
+      const made = await this.store.install(this.withTexts(files, copy), 'file', { undoCopy: seen.undoCopy });
       return { ...named, digest: made.theme.digest };
     });
   }
