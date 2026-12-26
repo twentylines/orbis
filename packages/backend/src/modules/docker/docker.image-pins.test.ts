@@ -589,6 +589,10 @@ describe('retained update with actual metadata, pin validation and normal start'
             hasPin: argv.includes(pin.path),
             userOverrides: compiledOverride === 'SETTING=kept',
           };
+          child.stderr.emit('data', Buffer.from(' aaaaaaaaaaaa Pulling fs layer 0B\n'));
+          const later = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 5000);
+          child.stderr.emit('data', Buffer.from(' aaaaaaaaaaaa Download complete 0B\n'));
+          later.mockRestore();
           if (failure === 'override-before-stop') await fs.writeFile(userEnv, 'SETTING=late-edit');
           if (failure === 'retag-after-pull' || failure === 'backup-after-pull') mutableImage = retaggedImage;
         }
@@ -609,7 +613,11 @@ describe('retained update with actual metadata, pin validation and normal start'
       });
       return child;
     });
-    const updated = await new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull', randomUUID()).execute(urn, {});
+    const command = new UpdateAppCommand(moduleRef, docker, failure === 'backup-after-pull', randomUUID());
+    const reported: unknown[][] = [];
+    command.setProgressReporter(async (...said) => void reported.push(said));
+    const updated = await command.execute(urn, {});
+    if (pullOriginal) expect(reported).toContainEqual(['pulling_images', 50]);
     if (failure === 'pull') expect(updated.message).toBe('The app could not be downloaded. manifest unknown');
     if (failure === 'activation') expect(updated.message).toMatch(/^Port 8123 is already in use\. The new version did not start/);
     if (failure === 'override-after-stop' || failure === 'retag-after-pull') {

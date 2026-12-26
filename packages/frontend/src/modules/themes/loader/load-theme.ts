@@ -28,7 +28,7 @@ type Arrangement = {
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
 /** What stands around the windows, and around a question. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power'>;
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power' | 'progress'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -154,7 +154,7 @@ export async function loadTheme(
         (error) => onPageFailed(page, error),
       );
   }
-  const { shell, start, window: frame, question, power } = templates;
+  const { shell, start, window: frame, question, power, progress } = templates;
   const menus = Object.fromEntries(menuTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]]] : [])));
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
@@ -167,6 +167,7 @@ export async function loadTheme(
       asks,
       (question || power) && manifest.icons,
       power,
+      windows && progress,
     ]),
     source: { asset },
   };
@@ -175,14 +176,16 @@ export async function loadTheme(
     const { source } = chrome;
     // The icons of categories are many and small, so they only come when they are shown.
     const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
-    const [bars, frames, forms, box] = await Promise.all([
+    const [bars, frames, forms, box, operation] = await Promise.all([
       windows && shell && import('../shell/theme-shell'),
       windows && frame && import('../shell/window-frame'),
       (question || asks) && import('../shell/question'),
       power && import('../shell/power-box'),
+      windows && progress && import('../progress/progress-view'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
     if (power && box) chrome.power = box.createPowerBox({ ...parts, nodes: power });
+    if (progress && operation) chrome.progress = operation.createProgressView({ ...parts, nodes: progress });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
@@ -263,6 +266,7 @@ export async function loadTheme(
         ...(manifest.motion && { motion: manifest.motion }),
         ...(chrome.questions && { questions: chrome.questions }),
         ...(chrome.power && { power: chrome.power }),
+        ...(chrome.progress && { progress: chrome.progress }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(session.login && { login: session.login }),

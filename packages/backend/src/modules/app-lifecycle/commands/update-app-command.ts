@@ -139,7 +139,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         ? await dockerService.prepareStagedAppUpdate(appUrn, update.id, this.docker, { signal: this.job.signal })
         : await dockerService.prepareStagedAppUpdate(appUrn, update.id, this.docker);
       await this.reportProgress('pulling_images');
-      const pulled = await plan.pull();
+      const pulled = await plan.pull((percent) => void this.reportProgress('pulling_images', percent));
       await update.recordPulledImages(pulled);
       this.job?.check();
       if (!(await plan.isCurrent())) throw new Error('App overrides or storage changed while pulling the target images.');

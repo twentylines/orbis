@@ -48,6 +48,7 @@ function isTaskRecord(v: unknown): v is TaskRecord {
     (o.finishedAt === null || isTimestamp(o.finishedAt)) &&
     opt(o, 'attentionRevision', (value) => typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= 2147483647) &&
     opt(o, 'cancellable', (value) => typeof value === 'boolean') &&
+    opt(o, 'percent', (value) => typeof value === 'number' && value >= 0 && value <= 100) &&
     opt(o, 'error', (value) => typeof value === 'string' && value.length <= 600) &&
     opt(o, 'log', (value) => typeof value === 'string' && value.length <= 3000) &&
     opt(o, 'server', isServer)

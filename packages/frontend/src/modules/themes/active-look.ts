@@ -12,6 +12,7 @@ import type { Cover, SessionTemplate } from './session/session-cover';
 import type { LoginScreenProps } from './session/login-screen';
 import type { PowerBoxProps } from './shell/power-question';
 import type { ShellProps } from './shell/theme-shell';
+import type { ProgressViewProps } from './progress/progress-view';
 import type { FrameProps } from './workspace/window-parts';
 import type { LaneSceneProps } from '../memory-lane/lane-scene';
 
@@ -45,6 +46,8 @@ export type ThemeOfLook = {
   questions?: QuestionForm;
   /** The box that logs out, restarts or turns off. Without it Orbis draws its own. */
   power?: ComponentType<PowerBoxProps>;
+  /** What stands in the window of an operation. Without it Orbis fills it. */
+  progress?: ComponentType<ProgressViewProps>;
   /** What stands around the sign-in form. */
   login?: ComponentType<LoginScreenProps>;
   /** What covers the screen while a session, the server or an update begins or ends. */

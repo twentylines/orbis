@@ -1,6 +1,7 @@
 import { isMissing } from '@/common/read-private-file';
 import { isRecord, IMAGE_ID, sha256Hex, canonicalJson, UUID_V4 } from '@/common/values';
 import { readOrdinaryUpdateResult } from '../app-lifecycle/update-result';
+import { readPullProgress } from './pull-progress';
 import { activeAppServices } from './app-compose-profiles';
 import { readComposeServiceHashes } from './app-compose-hashes';
 import { APP_GENERATED_COMPOSE_FILENAME } from '@/common/constants';
@@ -484,7 +485,7 @@ export class DockerService {
         if (!options?.freshInstall || !(await isCurrent())) throw updateImageError();
         return structuredClone({ ...configuration, services: Object.fromEntries(servicesToPull) });
       },
-      pull: async () => {
+      pull: async (report?: (percent: number) => void) => {
         options?.signal?.throwIfAborted();
         if (pullingStarted) throw updateImageError();
         pullingStarted = true;
@@ -497,6 +498,7 @@ export class DockerService {
             pullEnvironment: { file: staged.env, user: original.env },
             localSocket: options?.freshInstall,
             signal: options?.signal,
+            hear: report && readPullProgress(report),
           });
           const ids = await inspectPulledImages(docker, requests, options?.signal);
           options?.signal?.throwIfAborted();
@@ -855,6 +857,7 @@ export class DockerService {
       appEnvironment?: true;
       redact?: (text: string) => string;
       localSocket?: true;
+      hear?: (text: string) => void;
     },
   ): Promise<{ success: boolean; stdout: string; stderr: string }> {
     const args = rawArgs.filter(Boolean);
@@ -887,7 +890,10 @@ export class DockerService {
       const receive = (output: Buffer[]) => (data: unknown) => {
         const chunk = Buffer.isBuffer(data) ? data : Buffer.from(String(data));
         if (options.privateOperation) {
-          if (output === stderr) output.splice(0, output.length, Buffer.concat([...output, chunk]).subarray(-16 * 1024));
+          if (output === stderr) {
+            output.splice(0, output.length, Buffer.concat([...output, chunk]).subarray(-16 * 1024));
+            options.hear?.(chunk.toString());
+          }
           return;
         }
         if (!options.redact && !args.includes('config')) this.logger.debug(`docker-compose: ${chunk.toString().trim()}`);

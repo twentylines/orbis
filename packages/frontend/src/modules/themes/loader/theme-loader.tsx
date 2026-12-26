@@ -1,5 +1,5 @@
 import toast from 'react-hot-toast';
-import { Button } from '@/components/ui/Button';
+import { NoticeAction } from '@/components/notifications/notice-action';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
 import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, type Who } from '../active-look';
 import { noteChoosing, orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
@@ -125,17 +125,16 @@ export function hideTheme() {
 export const tell = (message: string, action?: { label: string; press: () => void }) =>
   toast.error(
     <>
-      <p>{message}</p>
+      <p part="notification.text">{message}</p>
       {action ? (
-        <Button
-          variant="outline"
+        <NoticeAction
           onClick={() => {
             toast.dismiss(notice);
             action.press();
           }}
         >
           {action.label}
-        </Button>
+        </NoticeAction>
       ) : null}
     </>,
     { id: notice, duration: action ? Number.POSITIVE_INFINITY : 10_000 },

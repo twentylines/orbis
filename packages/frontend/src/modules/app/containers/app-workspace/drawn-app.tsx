@@ -7,6 +7,8 @@ import { useOpenedApps } from '@/desktop/app-launcher';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import type { PageModule } from '@/desktop/page-modules';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
+import { taskStep, workingApps, workingStates } from '@/desktop/app-task';
+import { useTasks } from '@/desktop/tasks';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { ShownModules, useShownModules } from '@/desktop/shown-modules';
 import { appRow } from '@/modules/themes/templates/theme-scope';
@@ -39,15 +41,16 @@ export default function DrawnApp({ info, app, metadata }: Props) {
     const section = appSections.find((entry) => entry.id === id);
     return section?.tab ? `${location.pathname}?tab=${section.tab === 'meta' ? metaTabId : section.tab}` : location.pathname;
   };
+  const task = workingApps(useTasks().data?.tasks).get(info.urn);
   if (!shown) return null;
 
   const isUserApp = extractAppUrn(info.urn as AppUrn).appStoreId === '_user';
   const found = app && installed ? ({ info, app, metadata } as unknown as InstalledApp) : undefined;
-  const here = found && appRow(found, { t, opened, pinned: preferences.workspace.pinnedApps });
+  const here = found && appRow(found, { t, opened, pinned: preferences.workspace.pinnedApps, task });
   const [category] = info.categories ?? [];
   const address = found && primaryAppAddress(appDestinations(found, userSettings, window.location.hostname, access), window.location.origin);
   const notices = {
-    working: app?.status === 'updating' || app?.status === 'backing_up',
+    working: workingStates.includes(app?.status ?? ''),
     settled: app?.status === 'running' || app?.status === 'stopped',
   };
   const contents: Record<(typeof appSections)[number]['id'], () => React.ReactNode> = {
@@ -117,6 +120,9 @@ export default function DrawnApp({ info, app, metadata }: Props) {
           'app.running': app?.status === 'running',
           'app.stopped': app?.status === 'stopped',
           'app.update': Boolean(found && hasAppUpdate(found)),
+          'app.busy': Boolean(task),
+          'app.step': task && taskStep(task),
+          'app.percent': task?.percent,
           'app.pinned': preferences.workspace.pinnedApps.includes(info.urn),
           'app.openable': app?.status === 'running' && Boolean(address),
         },

@@ -22,6 +22,10 @@ export type FrameProps = {
   /** Questions of this window stand here when the theme asks in a bar. */
   question: HTMLElement;
   bars: WindowBars;
+  /** Its picture, when it is not the one of the page. */
+  icon?: string;
+  /** False where Cancel is the way out. */
+  closes?: boolean;
 };
 
 /** The frame decides where a bar stands, also one that the page brings. */
@@ -73,6 +77,7 @@ export function WindowButtons({
   small,
   maximised,
   look,
+  closes = true,
 }: Omit<FrameProps, 'titleId' | 'handle' | 'body' | 'question' | 'bars'>) {
   return (
     <>
@@ -97,9 +102,11 @@ export function WindowButtons({
           {maximised ? <IconArrowsMinimize size={16} aria-hidden="true" /> : <IconArrowsMaximize size={16} aria-hidden="true" />}
         </button>
       )}
-      <button type="button" part="window.button.close" data-active={active} aria-label={`Close ${title}`} onClick={() => void workspace.close(id)}>
-        <IconX size={16} aria-hidden="true" />
-      </button>
+      {closes ? (
+        <button type="button" part="window.button.close" data-active={active} aria-label={`Close ${title}`} onClick={() => void workspace.close(id)}>
+          <IconX size={16} aria-hidden="true" />
+        </button>
+      ) : null}
     </>
   );
 }

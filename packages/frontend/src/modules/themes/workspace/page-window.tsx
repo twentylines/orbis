@@ -6,6 +6,7 @@ import { UNSAFE_LocationContext, UNSAFE_RouteContext } from 'react-router';
 import { RouterProvider } from 'react-router/dom';
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import type { WindowLook } from '@runtipi/common/schemas/theme/manifest';
+import { AppLogo } from '@/components/app-logo/app-logo';
 import { useAppWindowGeometry } from '@/desktop/app-window-geometry';
 import type { ResizeEdge } from '@/desktop/app-window-layout';
 import { DraftsContext, PageFrameContext, type CategoryView, type PageFrame } from '@/desktop/page-frame';
@@ -57,7 +58,7 @@ const newQuestion = () => {
   return question;
 };
 
-function PlainFrame(props: FrameProps) {
+export function PlainFrame(props: FrameProps) {
   const { item, workspace, titleId, active, small, maximised, handle, body, question } = props;
   const details = pageDetails(item.page);
   return (
@@ -74,7 +75,7 @@ function PlainFrame(props: FrameProps) {
         }}
       >
         <span part="window.icon" className="page-window-icon" aria-hidden="true">
-          {details ? <details.Icon size={16} stroke={1.8} /> : null}
+          {props.icon ? <AppLogo urn={props.icon} size={16} alt="" /> : details ? <details.Icon size={16} stroke={1.8} /> : null}
         </span>
         <WindowName item={item} titleId={titleId} />
         <WindowButtons {...props} />

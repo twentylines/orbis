@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { useStartupReady } from '@/components/startup/startup-boundary';
 import { useLocation } from 'react-router';
 import toast from 'react-hot-toast';
+import { NoticeAction } from '@/components/notifications/notice-action';
 import type { DesktopWindows, DesktopWindowId, DesktopWindowState } from '@runtipi/common/schemas/desktop-windows';
 import type { AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
@@ -648,9 +649,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
               ? 'Restored appearance could not be loaded. Retry before opening Home.'
               : 'Appearance could not be loaded. Using this browser’s settings.'}
           </p>
-          <button
-            type="button"
-            className="btn btn-outline-primary"
+          <NoticeAction
             onClick={() => {
               const target =
                 document.querySelector<HTMLElement>('.desktop-search-trigger, .desktop-auth input') ??
@@ -662,7 +661,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
             }}
           >
             Retry
-          </button>
+          </NoticeAction>
         </>,
         { id: LOAD_NOTICE, duration: Number.POSITIVE_INFINITY },
       );

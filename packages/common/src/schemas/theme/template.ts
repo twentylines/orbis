@@ -696,7 +696,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        const app = Boolean(kind && ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) || targetLists[kind]?.includes(inside ?? '')));
+        const app = Boolean(
+          kind &&
+            ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) ||
+              (name === 'progress' && (kind === 'app' || kind === 'task')) ||
+              targetLists[kind]?.includes(inside ?? '')),
+        );
         if (chosen === 'open-page') opensPages = true;
         if (part === 'checkbox' && !ticks.includes(chosen)) {
           report(written ?? tag, `A tick box cannot do "${chosen}".`, `It takes ${ticks.join(', ')}. Use a button for the rest.`);
@@ -1327,6 +1332,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         'Orbis adds them at the end of it, so that nothing is lost. Add them where they fit best.',
         'warning',
       );
+  }
+  if (name === 'progress') {
+    const offered = new Set(actionsIn(top));
+    for (const [action, problem, word] of [
+      ['cancel-task', 'Nothing here cancels the operation.', 'Cancel'],
+      ['close-window', 'Nothing here closes this window once it is over.', 'Close'],
+    ] as const)
+      if (!offered.has(action)) report(end, problem, `Add <part name="button" action="${action}">${word}</part>.`);
+    if (!usedParts.has('progress')) report(end, 'This window shows no progress.', 'Add <part name="progress" value="{task.percent}"/>.', 'warning');
   }
   if (name === 'power') {
     const offered = new Set(actionsIn(top));

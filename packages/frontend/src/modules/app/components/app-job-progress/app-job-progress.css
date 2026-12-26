@@ -16,6 +16,10 @@
   min-width: min(100%, 12rem);
   flex: 1 1 15rem;
 }
+.app-job-bar {
+  order: 1;
+  flex: 1 0 100%;
+}
 .app-job-copy > span,
 .app-job-copy > small {
   color: var(--tblr-secondary-color);
@@ -39,4 +43,8 @@
   flex-basis: 100%;
   max-width: 34rem;
   overflow-wrap: break-word;
+}
+.page-arrangement .app-job-progress {
+  margin-block: 0;
+  padding: 6px;
 }

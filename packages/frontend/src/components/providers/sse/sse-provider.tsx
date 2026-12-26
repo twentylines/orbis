@@ -11,9 +11,11 @@ import { useLocation, useNavigate } from 'react-router';
 import { useConnectionStore } from '@/stores/connection-store';
 import { preferenceChangeEvent } from '@/desktop/appearance-cache';
 import { openPages } from '@/desktop/open-pages';
+import { knownAppName } from '@/desktop/app-name';
 import { appEventAffectsQuery, eventChangesCatalogue } from '@/desktop/app-event-cache';
 import { useBrowserPresence } from '@/desktop/browser-presence';
 import { useAppContext } from '@/context/app-context';
+import { progressSays } from '@/modules/themes/progress/progress-store';
 import { AppNotification } from '@/components/notifications/app-notification';
 import { clientStatusHintEvent } from '@/components/recovery-progress/operation-status';
 import { createTelemetryReceiver } from '@/desktop/telemetry';
@@ -120,11 +122,12 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
         appStoreId === '_user' ? `/apps/${encodeURIComponent(appName)}` : `/apps/${encodeURIComponent(appStoreId)}/${encodeURIComponent(appName)}`;
       const notify = (kind: 'success' | 'error', key: string) => {
         publishThemeSound(kind === 'error' ? 'task.failed' : 'task.done');
+        if (progressSays(appUrn, event.replace(/_[a-z]+$/, ''))) return;
         toast[kind](
           (item) => (
             <AppNotification
-              message={t(key, { id: appName })}
-              reason={kind === 'error' ? error?.slice(0, 300) : undefined}
+              message={t(key, { id: knownAppName(queryClient, appUrn) ?? appName })}
+              reason={kind === 'error' ? error?.slice(0, 2000) : undefined}
               event={event}
               urn={appUrn}
               path={path}
@@ -132,7 +135,11 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
               onDismiss={() => toast.dismiss(item.id)}
             />
           ),
-          { duration: kind === 'error' ? 10_000 : 7000, icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined },
+          {
+            id: `app:${appUrn}`,
+            duration: kind === 'error' ? Number.POSITIVE_INFINITY : 7000,
+            icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined,
+          },
         );
       };
 
