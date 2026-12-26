@@ -60,6 +60,8 @@ const forOperators: ReadonlySet<string> = new Set([
   'suspend-orbis',
   'restart-server',
   'turn-off-server',
+  'restart-orbis',
+  'turn-off-orbis',
 ]);
 /** Ending the server belongs to Sentinel, which still answers while Orbis is away. It opens with the question already asked. */
 const inSentinel: Partial<Record<string, string>> = {
@@ -67,6 +69,8 @@ const inSentinel: Partial<Record<string, string>> = {
   'suspend-orbis': '#suspend',
   'restart-server': '#restart',
   'turn-off-server': '#shutdown',
+  'restart-orbis': '#restart-orbis',
+  'turn-off-orbis': '#stop-orbis',
 };
 /** What nothing but the shell or the window around it can do. */
 const shellOnly = (action: string) => action.startsWith('go-') || action.endsWith('-window') || action.includes('-windows');
@@ -251,6 +255,8 @@ export function useTemplateActions(given?: ShellActions): {
         case 'suspend-orbis':
         case 'restart-server':
         case 'turn-off-server':
+        case 'restart-orbis':
+        case 'turn-off-orbis':
           return user.operator ? () => window.location.assign(`/recovery/${inSentinel[action]}`) : undefined;
         default:
           return shell[action as ActionName];

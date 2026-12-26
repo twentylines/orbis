@@ -95,7 +95,7 @@ const options = {
 type Action = keyof typeof actions;
 type Selection = keyof typeof options;
 /** What a link into Sentinel may open. Each one still asks before it does anything. */
-const linked: readonly Selection[] = ['versions', 'suspend', 'restart', 'shutdown'];
+const linked: readonly Selection[] = ['versions', 'suspend', 'restart', 'shutdown', 'restart-orbis', 'stop-orbis'];
 
 const resetSteps: Record<string, string | undefined> = {
   checking: 'Checking the database…',

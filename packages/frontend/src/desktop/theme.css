@@ -400,9 +400,12 @@ body:has(.orbis-theme) .modal-footer {
 body:has(.orbis-theme) .modal-header {
   padding-block: 16px;
 }
-body:has(.orbis-theme) .text-muted {
+body:has(.orbis-theme) .text-muted:where(:not([data-orbis-theme] [part])) {
   /* biome-ignore lint/complexity/noImportantStyles: Tabler marks this muted utility important. */
   color: var(--desktop-context-muted, var(--desktop-muted)) !important;
+}
+:where([data-orbis-theme]) :where(.text-muted, .text-secondary):where([part]) {
+  color: var(--desktop-context-muted, var(--desktop-muted));
 }
 body:has(.orbis-theme) .dropdown-item {
   color: var(--desktop-ink);

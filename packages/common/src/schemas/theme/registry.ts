@@ -1126,6 +1126,8 @@ export const actions = {
   'suspend-orbis': { target: null, about: 'Pauses Orbis to free memory, after a question in Sentinel. Apps keep running.' },
   'restart-server': { target: null, about: 'Restarts the server, after a question in Sentinel.' },
   'turn-off-server': { target: null, about: 'Turns the server off, after a question in Sentinel.' },
+  'restart-orbis': { target: null, about: 'Restarts Orbis alone, after a question in Sentinel. The server and its apps stay on.' },
+  'turn-off-orbis': { target: null, about: 'Turns Orbis alone off, after a question in Sentinel. The server and its apps stay on.' },
   'confirm-choice': { target: null, in: ['power'], about: 'Does what <slot name="choice"/> shows.' },
   cancel: { target: null, in: ['power'], about: 'Closes this box.' },
   'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
