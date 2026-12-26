@@ -12,7 +12,6 @@ import isURL from 'validator/lib/isURL';
 import { type } from 'arktype';
 import './user-settings-form.css';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
-import { TimeZoneSuspense } from '@/components/timezone-selector/timezone.suspense';
 import { useSettingsPreferenceActivity } from '../../pages/settings-save';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import type { useGeneralSettingToggles } from '../../hooks/use-general-setting-toggles';
@@ -232,7 +231,15 @@ export const UserSettingsForm = (props: IProps) => {
             name="timeZone"
             defaultValue="Etc/GMT"
             render={({ field: { onChange, value } }) => (
-              <Suspense fallback={<TimeZoneSuspense />}>
+              <Suspense
+                fallback={
+                  <Select>
+                    <SelectTrigger className="mb-3" name="timezone" label={t('TIMEZONE_SELECTOR_LABEL')}>
+                      <SelectValue placeholder={t('TIMEZONE_SELECTOR_PLACEHOLDER')} />
+                    </SelectTrigger>
+                  </Select>
+                }
+              >
                 <div id="setting-time-zone">
                   <TimeZoneSelector
                     onChange={(next) => {
