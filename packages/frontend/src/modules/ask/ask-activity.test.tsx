@@ -138,3 +138,38 @@ it('says what is done now in the words of the assistant, long enough to be read'
   act(() => vi.advanceTimersByTime(500));
   expect(screen.getByText('Check the snapshots')).toBeVisible();
 });
+
+it('glides from where it stood when a finished step pushes the line down', () => {
+  let resized = () => {};
+  let top = 69;
+  const animate = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(() => top);
+  Element.prototype.animate = animate;
+  try {
+    render(<Now step="Reading disks" />);
+    resized();
+    expect(animate).not.toHaveBeenCalled();
+    top = 115;
+    resized();
+    expect(animate).toHaveBeenCalledExactlyOnceWith({ translate: ['0 -46px', '0 0'] }, expect.anything());
+    document.documentElement.dataset.orbisMotion = 'reduced';
+    top = 161;
+    resized();
+    expect(animate).toHaveBeenCalledOnce();
+  } finally {
+    delete document.documentElement.dataset.orbisMotion;
+    Reflect.deleteProperty(Element.prototype, 'animate');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
+});
