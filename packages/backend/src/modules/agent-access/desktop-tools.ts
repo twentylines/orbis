@@ -537,7 +537,8 @@ function changeIcons(desk: Desk, input: Input): Planned {
     if (wanted === undefined) {
       const binned = now().filter((one) => one.binned);
       if (does !== 'restore' && does !== 'empty-bin') throw new ToolError('Name the icon: an app or a link.');
-      if (!binned.length) throw new ToolError('The Recycle Bin is empty, so there is nothing to put back.');
+      if (!binned.length)
+        throw new ToolError('The Recycle Bin is empty, so there is nothing to put back. get_desktop with show icons lists what is on the desktop.');
       if (does === 'restore') for (const { id } of binned) back(id);
       else icons.removed = Object.fromEntries(Object.entries(icons.removed ?? {}).map(([id, entry]) => [id, { ...entry, gone: true as const }]));
       continue;
@@ -547,7 +548,7 @@ function changeIcons(desk: Desk, input: Input): Planned {
     const { id } = icon;
     const shown = now().find((one) => one.id === id);
     if (does === 'remove') {
-      if (!shown) throw new ToolError(`${icon.name} has no icon on the desktop.`);
+      if (!shown) throw new ToolError(`${icon.name} has no icon on the desktop. get_desktop with show icons lists them.`);
       if (!shown.binned) icons.removed = { ...icons.removed, [id]: { at: Date.now(), ...(icon.made !== undefined && { made: icon.made }) } };
       continue;
     }
@@ -560,7 +561,7 @@ function changeIcons(desk: Desk, input: Input): Planned {
     if (column === undefined || row === undefined) throw new ToolError('Give column and row together. Both start with 1 at the top left.');
     const cell: [number, number] = [Number(column), Number(row)];
     const there = now().find((one) => one.id !== id && !one.binned && same(one.place, cell));
-    if (there) throw new ToolError(`${there.name} stands there already. Move it first or choose another place.`);
+    if (there) throw new ToolError(`${there.name} stands there already. Move it first with do place, or choose another place.`);
     icons.places = { ...icons.places, [id]: cell };
   }
   workspace.desktopIcons = icons;

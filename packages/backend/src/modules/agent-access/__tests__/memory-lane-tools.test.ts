@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ToolError } from '../agent-input';
 import { deskWorld } from './desk-world';
 
 type Values = Record<string, unknown>;
@@ -151,6 +152,12 @@ it('puts an app or one file back only after the check that the person saw', asyn
   expect(await desk.use('get_memory_lane')).toMatchObject({
     putting_back: { cancel: { run_orbis_action: { action: 'cancel_system_restore', params: { id: 'back-1' } } } },
   });
+});
+
+it('keeps the reason of the server and adds the next step', async () => {
+  desk.api.post = () => Promise.reject(new ToolError('The disk is busy.'));
+  await expect(desk.use('schedule_memory_lane', { every: 'day' })).rejects.toThrow('The disk is busy. get_memory_lane shows');
+  await expect(desk.use('browse_memory_lane', { app: 'immich' })).rejects.toThrow('The disk is busy. get_memory_lane shows');
 });
 
 it('finds anything on the server by name', async () => {

@@ -81,6 +81,13 @@ async function readLane(api: AgentApi): Promise<Lane> {
     'Memory Lane needs a newer Orbis service on this server. Look for an update with get_updates. Until then back up one app with back_up_app.',
   );
 }
+/** The Host says why it refused. This adds where the assistant sees what it can do about it. */
+export function withNextStep(error: unknown): never {
+  if (error instanceof ToolError && !/get_memory_lane/.test(error.message))
+    throw new ToolError(`${error.message} get_memory_lane shows the state and what helps.`);
+  throw error;
+}
+const send = (api: AgentApi, action: string, body?: Input) => api.post(`${route}${action}`, {}, body).catch(withNextStep);
 const appsOf = async (api: AgentApi) =>
   ((await api.get('/apps/installed')) as { installed: InstalledApp[] }).installed.map(({ info }) => ({
     id: String(info.urn),
@@ -310,7 +317,7 @@ async function browse(input: Input, api: AgentApi) {
       hint: 'Give app to see its files.',
     };
   const folder = String(input.folder ?? '').replace(/^\/+|\/+$/g, '');
-  const { items, more } = (await api.post(`${route}/browse`, {}, { moment: moment.id, ...(urn && { app: urn }), path: folder })) as {
+  const { items, more } = (await send(api, '/browse', { moment: moment.id, ...(urn && { app: urn }), path: folder })) as {
     items: { name: string; kind: string; size: number; changed: number }[];
     more: boolean;
   };
@@ -402,7 +409,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
       'Adds a moment of the whole server to Memory Lane: Orbis and every app. Use it for "back up now". For one app alone use back_up_app. Follow it with get_memory_lane.',
     run: async (_input, { api }) => {
       requireReady(await readLane(api));
-      const lane = (await api.post(route)) as Lane;
+      const lane = (await send(api, '')) as Lane;
       if (!lane.run) return { verified: false, message: 'Orbis did not say that a backup started. Look at get_memory_lane.' };
       return {
         verified: true,
@@ -425,7 +432,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
     run: async (input, { api }) => {
       const before = await readLane(api);
       const wanted = nextSchedule(before, input);
-      await api.post(`${route}/schedule`, {}, wanted);
+      await send(api, '/schedule', wanted);
       const now = await readLane(api);
       const verified = scheduleWords(now.schedule) === scheduleWords(wanted);
       const wrong = trouble(now);

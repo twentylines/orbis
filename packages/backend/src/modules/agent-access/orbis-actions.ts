@@ -8,7 +8,7 @@ import type { Tool } from './agent-tools';
 
 import { dashboardActions, type Action } from './dashboard-actions';
 import type { AgentApi } from './agent-api';
-import { laneAnswer, restoreRows } from './memory-lane-tools';
+import { laneAnswer, restoreRows, withNextStep } from './memory-lane-tools';
 import { revisionOf } from '@/common/revision';
 
 const read = (route: string, ...query: string[]): Action => ({ method: 'GET', route, query });
@@ -189,11 +189,9 @@ export async function actionEffects(input: Input, api: AgentApi) {
   if (name === 'restore_settings_backup') rows.push({ label: 'Undo', value: 'Use undo_settings_restore with the completed restore id.' });
   if (action.loss) rows.push({ label: 'Data', value: 'Data may be deleted or replaced.' });
   if (name === 'memory_lane_restore_app' || name === 'memory_lane_restore_server') {
-    const check = await api.post(
-      '/system-backups/history/check',
-      {},
-      { moment: data.moment, app: data.app, ...(data.path !== undefined && { path: data.path }) },
-    );
+    const check = await api
+      .post('/system-backups/history/check', {}, { moment: data.moment, app: data.app, ...(data.path !== undefined && { path: data.path }) })
+      .catch(withNextStep);
     if (!isRecord(check) || check.moment !== data.moment || check.app !== (data.app ?? null) || check.path !== data.path)
       throw new ToolError('This moment changed. Read get_memory_lane and choose it again.');
     const unsafe = check.withoutSafety === true;
@@ -301,8 +299,11 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       if (name === 'withdraw_theme') values.reason ??= null;
       const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;
       const result = await api.call(action.method, path, body).catch((error: unknown) => {
-        if (!(error instanceof ToolError) || !action.privateFields?.includes('password') || !/password|sign in|code/i.test(error.message))
+        if (!(error instanceof ToolError)) throw error;
+        if (!action.privateFields?.includes('password') || !/password|sign in|code/i.test(error.message)) {
+          if (name.startsWith('memory_lane_')) withNextStep(error);
           throw error;
+        }
         throw new ToolError(
           `${error.message} Ask with ask_person, forAction ${name}, for the secret field password, and totpCode if the account uses codes. Then send this action again with proof {"password":"{{secret:name}}"}.`,
         );
