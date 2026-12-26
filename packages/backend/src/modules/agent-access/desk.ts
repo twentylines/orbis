@@ -27,18 +27,16 @@ import { HIDDEN } from './agent-secrets';
 import { atPaths, changedValues, checkedDesktop, without, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
 import {
   colourRows,
-  changedLook,
   colourState,
-  lookParts,
   learnCopies,
   type LookDesk,
-  type LookParts,
   type LookState,
   readLookState,
   saveThemeColours,
   saveWornTheme,
-  knownLook,
   lookBack,
+  selectionPaths,
+  undoLook,
 } from './look-state';
 import { readBack } from './read-back';
 import { validate } from './tool-fields';
@@ -395,12 +393,11 @@ const homeBack = type({
 const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'home?': homeBack, 'look?': 'object' });
 
 /** Everything the interface could save, as a call that takes back what `now` has over `before`. */
-function undoOf(before: State, now: State) {
-  const values = [
-    ...changedValues(before.preferences, now.preferences).filter(({ path }) => path[0] !== 'colours'),
-    // The colours of a theme that was copied for this stay with the copy.
-    ...changedLook(before, now).filter(({ path, ...value }) => path[1] !== 'themes' || value.before !== undefined),
-  ];
+function undoOf(before: Desk, now: State) {
+  const values = changedValues(before.preferences, now.preferences).filter(
+    ({ path }) => path[0] !== 'colours' && !selectionPaths.some((one) => startsWith(path, one)),
+  );
+  const look = undoLook(before, now);
   const lists = values.filter(
     ({ before, after }) => Array.isArray(after) && after.every((item) => typeof item === 'string') && (before === undefined || Array.isArray(before)),
   );
@@ -408,7 +405,7 @@ function undoOf(before: State, now: State) {
     values.filter((one) => !lists.includes(one)).map(({ path, after }) => [JSON.stringify(path), revisionOf([after])]),
   );
   const cleared = values.filter((value) => value.before === undefined).map(({ path }) => path);
-  const { look, ...kept } = atPaths(values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value })));
+  const kept = atPaths(values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value })));
   const [was, is] = [before.home.widgets, now.home.widgets];
   const put = was.filter((one) => !is.some((other) => same(one, other)));
   const remove = is.filter(({ key }) => !was.some((one) => one.key === key)).map(({ key }) => key);
@@ -420,7 +417,7 @@ function undoOf(before: State, now: State) {
       ...(lists.length && { appliedLists: atPaths(lists.map(({ path, after }) => ({ path, value: after }))) }),
       ...(Object.keys(kept).length && { preferences: kept }),
       ...(cleared.length && { clear: cleared }),
-      ...(look !== undefined && { look }),
+      ...(look && { look }),
       ...(!same(before.home, now.home) && {
         home: {
           expected: is,
@@ -517,10 +514,7 @@ const partNames: [RegExp, string][] = [
 const partName = (path: readonly PropertyKey[]) => partNames.find(([known]) => known.test(path.join('.')))?.[1] ?? path.join('.');
 
 /** Only together do these make sense, so a later choice for one of them keeps all of them. */
-const together: string[][][] = [
-  [['wallpaperMode'], ['wallpaperPreset'], ['wallpaper']],
-  [['preset'], ['look', 'theme'], ['look', 'chosen'], ['appearance', 'themeColour'], ['appearance', 'accent'], ['appearance', 'wallpaperColours']],
-];
+const together = [['wallpaperMode'], ['wallpaperPreset'], ['wallpaper']];
 const startsWith = (path: readonly unknown[], start: readonly string[]) => start.every((key, index) => path[index] === key);
 /** Leaves out of an undo what somebody changed since the edit it takes back. */
 function stillOurs(sent: Record<string, unknown>, cleared: readonly string[][], expected: Record<string, unknown>, now: object) {
@@ -536,7 +530,7 @@ function stillOurs(sent: Record<string, unknown>, cleared: readonly string[][], 
       throw new ToolError('Send the original undo arguments.');
     const actual = path.reduce<unknown>((source, key) => (isRecord(source) && Object.hasOwn(source, key) ? source[key] : undefined), now);
     if (revisionOf([actual]) === version) continue;
-    later.push(path, ...together.filter((group) => group.some((one) => startsWith(path, one))).flat());
+    later.push(path, ...(together.some((one) => startsWith(path, one)) ? together : []));
   }
   return {
     sent: later.reduce(without, sent),
@@ -559,25 +553,17 @@ export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, 
     backSchema,
     Object.fromEntries(['preferences', 'clear', 'home', 'look'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))),
     'Send the arguments of `undo` exactly as the result had them.',
-  ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer; look?: Record<string, unknown> };
+  ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer; look?: object };
   const { preset } = given.preferences ?? {};
   if (!isUndo && preset !== undefined && desk.decided.includes('palette'))
     throw new ToolError('The theme in use brings its own colours. choose_look with the name of the preset switches to it.');
-  const { look: wantedLook, note: gone } = await knownLook(api, desk, given.look);
-  const ours = stillOurs(
-    { ...given.preferences, ...(wantedLook && { look: wantedLook }) },
-    given.clear ?? [],
-    isUndo && isRecord(input.expected) ? input.expected : {},
-    { ...desk.preferences, look: lookParts(desk) },
-  );
-  let { conflict } = ours;
-  const { look, ...previous } = ours.sent;
-  const clear = ours.clear.filter(([part]) => part !== 'look');
-  const back = lookBack(
-    desk,
-    look as LookParts | undefined,
-    ours.clear.filter(([part]) => part === 'look'),
-  );
+  const back = await lookBack(api, desk, given.look);
+  const {
+    sent: previous,
+    clear,
+    ...ours
+  } = stillOurs(given.preferences ?? {}, given.clear ?? [], isUndo && isRecord(input.expected) ? input.expected : {}, desk.preferences);
+  let conflict = ours.conflict || back.conflict;
   const restored = given.home
     ? placedBack(desk.home, given.home, () => {
         conflict = true;
@@ -590,7 +576,6 @@ export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, 
       ? { ...desk.preferences, ...choosePreset(desk.preferences, preset as ColourPreset) }
       : desk.preferences;
   const preferences = desktopChanges(sent, start, decidedFor(back, desk), clear) as Preferences;
-  if (back.colours) preferences.colours = back.colours;
   const ignored = changedValues(withChanges(sent, start), preferences).filter(
     ({ path }) => path[0] !== 'colours' && !clear.some((one) => startsWith(path, one)),
   );
@@ -600,12 +585,12 @@ export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, 
   const note = [
     conflict && 'Some values changed since the original edit. Their newer values were kept.',
     parts && `The current theme decides this itself, so it stays: ${parts}.`,
-    gone,
-    back.note,
+    ...back.notes,
   ]
     .filter(Boolean)
     .join(' ');
-  return { next: { theme: back.theme, recolour: back.recolour, preferences, home: restored }, ...(note && { note }) };
+  const { theme, recolour } = back;
+  return { next: { theme, recolour, preferences: given.look ? back.wear(preferences) : preferences, home: restored }, ...(note && { note }) };
 }
 
 /** The runner keeps 4000 characters of an answer, and an undo that is cut off is worthless. */
@@ -618,7 +603,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   const asked = changedValues(stateOf(desk), stateOf(wanted));
   const saveHome = (content: WidgetPlaceContent, revision: string) =>
     api.put('/widgets/places/home', {}, content, { 'if-match': revision }) as Promise<{ revision: string }>;
-  const savePreferences = (from: Preferences, to: Preferences, isBack = false) => {
+  const savePreferences = (from: Preferences, to: Preferences) => {
     const { colours = noOwnColours, ...preferences } = to;
     const fields = changedValues(from, to).map(({ path }) =>
       path.slice(0, ['workspace', 'appearance', 'windows'].includes(path[0] ?? '') ? 2 : 1).join('.'),
@@ -628,12 +613,13 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
       {},
       { ...preferences, ...(fields.includes('colours') || to.colours ? { colours } : {}) },
       {
-        ...(!isBack && { 'if-match': revisionOf(from), 'x-orbis-workspace-revision': revisionOf(from.workspace) }),
+        'if-match': revisionOf(from),
+        'x-orbis-workspace-revision': revisionOf(from.workspace),
         'x-orbis-preference-fields': [...new Set(fields.map((field) => field.replace(/^colours\..*/, 'colours')))].join(' '),
         'x-orbis-reset-generation': String(desk.generation),
         'x-orbis-unsplash-selection': String(from.appearance?.wallpaperUnsplash ?? 'none'),
       },
-    );
+    ) as Promise<Preferences>;
   };
   // A look is kept in several places. One half of a change would be worse than none.
   const back: (() => Promise<unknown>)[] = [];
@@ -645,8 +631,8 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     }
     const isElsewhere = back.length > 0 || !same(wanted.theme, desk.theme);
     if (!isElsewhere || !same(wanted.preferences, desk.preferences)) {
-      await savePreferences(desk.preferences, wanted.preferences);
-      back.push(() => savePreferences(wanted.preferences, desk.preferences, true));
+      const saved = await savePreferences(desk.preferences, wanted.preferences);
+      back.push(() => savePreferences(saved, desk.preferences));
     }
     await saveWornTheme(api, desk, wanted);
   } catch (error) {
@@ -680,7 +666,9 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   const answer = {
     verified,
     changed,
-    ...(verified && !changed ? { message: 'It was already like this. It was saved again, and open browsers show it anew.' } : message && { message }),
+    ...(verified && !changed && !note
+      ? { message: 'It was already like this. It was saved again, and open browsers show it anew.' }
+      : message && { message }),
     now: lookRows(desk, now, desk).map(({ label, value }) => `${label}: ${value.split(' → ').at(-1)}`),
     ...(fits && { undo }),
     ...(notes && { note: notes }),

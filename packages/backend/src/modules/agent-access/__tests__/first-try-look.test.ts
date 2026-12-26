@@ -1,8 +1,14 @@
-import { colourPresetLabels } from '@runtipi/common/schemas/colour-palette';
+import { deskWorld } from './desk-world';
 import type { ColoursView } from '@runtipi/common/schemas/look-change';
 import { contrast, lchOf, rgbOf } from '@runtipi/common/schemas/colour-maths';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { deskWorld } from './desk-world';
+import { builtInPalettes, colourPresetLabels } from '@runtipi/common/schemas/colour-palette';
+import { addPreset, choosePreset, editPreset } from '@runtipi/common/schemas/colour-presets';
+import { sameJson } from '@/common/values';
+import { hideSecretsDeep } from '../agent-secrets';
+import { readDesk, saveDesk } from '../desk';
+import { lookChanging } from '../look-tools';
+import { folder } from '../../themes/__tests__/theme-package.fixture';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.unmock('node:fs');
 vi.unmock('node:fs/promises');
@@ -105,7 +111,7 @@ it('keeps a look that the person chose since then', async () => {
   const made = await desk.use('choose_look', { look: 'Ocean' });
   await desk.themes.choose(1, { theme: null });
   await save({ preset: 'amber' });
-  expect((await desk.undo(made)).note).toContain('Their newer values were kept');
+  expect((await desk.undo(made)).note).toContain('A newer look was chosen since then');
   expect((await look()).showing).toBe('Amber');
 
   const copy = await desk.use('change_colour_presets', { preset: 'Ocean', do: 'duplicate', name: 'Sea' });
@@ -140,7 +146,9 @@ it('takes back the colours of a theme copy only while they are the ones it gave'
   worked(await desk.use('choose_look', { look: 'Ocean' }));
   worked(await desk.undo(green));
   expect(await accent()).toBe(purpleAccent);
+  await desk.copies.recolour('orbis-xp-copy', { light: { accent: '#aa0000' } });
   expect((await desk.undo(green)).note).toContain('Their newer values were kept');
+  expect(await accent()).toBe('#aa0000');
   expect((await look()).showing).toBe('Ocean');
 });
 
@@ -200,4 +208,160 @@ it('says so at once when the theme decides all of a change, instead of asking ab
   );
   const both = await desk.plan('save_desktop_preferences', { revision, preferences: { ...change, serverName: 'Attic' } });
   expect(both.effects).toContainEqual({ label: 'Used', value: 'The current theme decides this itself, so it stays: wallpaper.' });
+});
+
+const presetNamed = async (name: string) => (await desk.preferences.read(1)).colours?.presets.find((preset) => preset.name === name);
+/** What a person does in the browser. */
+const paint = async (name: string, accent: string) => {
+  const saved = await desk.preferences.read(1);
+  const preset = await presetNamed(name);
+  if (!saved.colours || !preset) throw new Error(`No ${name}`);
+  await save({ colours: editPreset(saved.colours, preset.id, { light: { accent } }).colours });
+};
+const plannedBefore = async (tool: string, input: Values) => {
+  const before = await readDesk(desk.api);
+  const planned = await lookChanging[tool]?.plan(before, input, desk.api);
+  if (!planned) throw new Error(`No ${tool}`);
+  return () => saveDesk(desk.api, before, planned.next);
+};
+const violet = { colour: '#7c3aed', name: 'Violet' };
+
+it('makes it purple, changes more, and brings Graphite back', async () => {
+  await save({ preset: 'graphite' });
+  const steps = [
+    await desk.use('change_colours', { colour: '#7c3aed', name: 'Purple' }),
+    await desk.use('change_colours', { dark: { accent: '#ff88cc' } }),
+    await desk.use('change_colours', { light: { background: '#ffe0f0' } }),
+    await desk.use('change_colour_presets', { preset: 'Purple', do: 'rename', name: 'Pink' }),
+  ];
+  for (const step of [...steps].reverse()) worked(await desk.undo(step));
+  expect(await look()).toMatchObject({ showing: 'Graphite', colours: builtInPalettes('graphite') });
+  await desk.use('change_colours', { colour: '#7c3aed', name: 'Purple' });
+  await desk.use('change_colours', { dark: { accent: '#ff88cc' } });
+  worked(await desk.use('choose_look', { look: 'my Graphite' }));
+  expect(await look()).toMatchObject({ showing: 'Graphite', colours: builtInPalettes('graphite') });
+});
+
+describe('a look that other people change too', () => {
+  it('keeps what somebody saved between a change and its failure', async () => {
+    await desk.installTheme();
+    await desk.use('choose_look', { look: 'xp' });
+    desk.world.refuse = '/themes/mine';
+    desk.world.meanwhile = async () => {
+      const saved = await desk.preferences.read(1);
+      const added = addPreset(saved.colours, { name: 'Later', base: 'frost', ...builtInPalettes('frost') });
+      await save({ colours: added.colours });
+    };
+    const answer = await desk.use('change_colours', { preset: 'Ocean', ...violet });
+    expect(answer).toMatchObject({ verified: false, partial: true });
+    expect(await presetNamed('Later')).toBeDefined();
+  });
+  it('never paints over new colours of a theme copy', async () => {
+    await desk.installTheme();
+    await desk.use('choose_look', { look: 'xp' });
+    await desk.use('change_colours', { colour: '#7c3aed' });
+    const go = await plannedBefore('change_colours', { light: { accent: '#116633' } });
+    await desk.copies.recolour('orbis-xp-copy', { light: { border: '#cecece' } });
+    await expect(go()).rejects.toThrow('changed meanwhile');
+    expect((await desk.copies.colours('orbis-xp-copy')).palettes.light.border).toBe('#cecece');
+  });
+  it('installs no second copy when somebody was first, and none of a theme that was updated', async () => {
+    await desk.installTheme();
+    await desk.use('choose_look', { look: 'xp' });
+    const go = await plannedBefore('change_colours', { colour: '#7c3aed' });
+    await desk.copies.copy('orbis-xp');
+    await expect(go()).rejects.toThrow('Another copy was made meanwhile');
+    expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp', 'orbis-xp-copy']);
+    await expect(desk.copies.copy('orbis-xp', null, { digest: 'a'.repeat(64) })).rejects.toThrow('changed meanwhile');
+  });
+  it('asks again when the preset or the theme of a card changed', async () => {
+    await desk.use('change_colours', violet);
+    await desk.use('choose_look', { look: 'Ocean' });
+    const input = { preset: 'Violet', do: 'delete' };
+    const card = await desk.plan('change_colour_presets', input);
+    expect(sameJson(card, await desk.plan('change_colour_presets', input))).toBe(true);
+    await paint('Violet', '#123456');
+    expect(sameJson(card, await desk.plan('change_colour_presets', input))).toBe(false);
+    await desk.installTheme();
+    const theme = await desk.plan('choose_look', { look: 'Orbis XP' });
+    const [{ digest } = { digest: '' }] = (await desk.themes.installed()).themes;
+    await desk.themes.remove('orbis-xp', digest);
+    await desk.themes.install(
+      folder('orbis-xp', '1.0.1', {
+        'theme.json': JSON.stringify({ api: 1, id: 'orbis-xp', name: 'Orbis XP', version: '1.0.1', tokens: { surface: '#ece9d8' } }),
+      }),
+      'file',
+    );
+    expect(sameJson(theme, await desk.plan('choose_look', { look: 'Orbis XP' }))).toBe(false);
+  });
+});
+
+describe('an undo', () => {
+  it('brings back a preset that was deleted meanwhile', async () => {
+    await desk.use('change_colours', violet);
+    const before = (await look()).colours;
+    const away = await desk.use('choose_look', { look: 'Ocean' });
+    await desk.use('change_colour_presets', { preset: 'Violet', do: 'delete' });
+    const answer = worked(await desk.undo(away));
+    expect(answer.note).toContain('Violet had been deleted');
+    expect(await look()).toMatchObject({ preset: 'Violet', colours: before });
+  });
+  it('says plainly that a theme is gone and what is nearest', async () => {
+    await save({ preset: 'graphite' });
+    await desk.installTheme();
+    await desk.use('choose_look', { look: 'xp' });
+    const purples = await desk.use('change_colours', { colour: '#7c3aed' });
+    await desk.themes.remove('orbis-xp');
+    await expect(desk.undo(purples)).rejects.toThrow(/Orbis XP is not installed any more.*Nothing was changed.*nearest look is Graphite/);
+    const red = await desk.use('change_colours', { light: { accent: '#aa0000' } });
+    await desk.themes.remove('orbis-xp-copy');
+    await expect(desk.undo(red)).rejects.toThrow(/Orbis XP copy is not installed any more/);
+  });
+  it('keeps a newer look and says so', async () => {
+    await save({ preset: 'graphite' });
+    const ocean = await desk.use('choose_look', { look: 'Ocean' });
+    await desk.use('change_colours', violet);
+    expect(await desk.undo(ocean)).toMatchObject({ changed: false, note: 'A newer look was chosen since then, so it stays.' });
+    expect((await look()).preset).toBe('Violet');
+  });
+  it('works when a theme turned from light to dark through its colours', async () => {
+    await desk.installTheme();
+    await desk.use('choose_look', { look: 'xp' });
+    await desk.use('change_colours', { colour: '#7c3aed' });
+    const before = await look();
+    const input = { light: { surface: '#000000' } };
+    expect((await desk.plan('change_colours', input)).effects).toContainEqual({ label: 'Light and dark', value: 'Light → Dark' });
+    const black = worked(await desk.use('change_colours', input));
+    expect(Object.keys((await look()).colours)).toEqual(['dark']);
+    worked(await desk.undo(black));
+    expect(await look()).toEqual(before);
+  });
+  it('survives the filter for secrets, whatever a preset is called', async () => {
+    await desk.use('change_colours', { ...violet, name: 'Secret Garden' });
+    const gone = await desk.use('change_colour_presets', { preset: 'Secret Garden', do: 'delete' });
+    const seen = hideSecretsDeep(gone) as Values;
+    expect(JSON.stringify(seen)).not.toContain('[hidden]');
+    worked(await desk.undo(seen));
+    expect((await look()).preset).toBe('Secret Garden');
+  });
+});
+
+it('means the built-in Graphite, whatever somebody calls a preset', async () => {
+  await desk.use('choose_look', { look: 'Ocean' });
+  await desk.use('change_colours', { colour: '#7c3aed', name: 'Graphite!' });
+  worked(await desk.use('choose_look', { look: 'Graphite' }));
+  expect((await look()).showing).toBe('Graphite');
+  worked(await desk.use('choose_look', { look: 'Graphite!' }));
+  expect((await look()).preset).toBe('Graphite!');
+});
+
+it('tells the colours that the dashboard shows', async () => {
+  const palettes = builtInPalettes('graphite');
+  const pale = { ...palettes, light: { ...palettes.light, text: palettes.light.surface } };
+  const { preset, colours } = addPreset(undefined, { name: 'Pale', base: 'graphite', ...pale });
+  await save(choosePreset({ preset: 'graphite', colours }, preset));
+  const { text, surface } = (await look()).colours.light ?? {};
+  expect(contrast(String(text), String(surface))).toBeGreaterThan(5);
+  const { look: card } = await desk.plan('choose_look', { look: 'Ocean' });
+  expect(card?.colours?.before.modes.light?.text).toBe(text);
 });

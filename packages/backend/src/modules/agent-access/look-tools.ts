@@ -20,7 +20,7 @@ import {
   shownPalettes,
   shownPreset,
 } from '@runtipi/common/schemas/colour-presets';
-import { nameOfCopy, themePalettesFrom } from '@runtipi/common/schemas/theme/recolour';
+import { inBoth, nameOfCopy, themePalettesFrom } from '@runtipi/common/schemas/theme/recolour';
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
@@ -58,9 +58,8 @@ async function chooseLook(desk: Desk, { look, scheme, mode }: Input): Promise<Pl
   const wanted = String(look ?? '').trim();
   const { colours, preset } = desk.preferences;
   if (look !== undefined) {
-    const own = colours?.presets.find(({ id, name }) => id === wanted || name.toLowerCase() === wanted.toLowerCase());
-    const isPlain = !own && (!wanted || plainLook.test(wanted));
-    const choice = own ?? (isPlain ? preset : findPreset(colours, wanted));
+    const isNamed = colours?.presets.some(({ name }) => name.toLowerCase() === wanted.toLowerCase());
+    const choice = !isNamed && (!wanted || plainLook.test(wanted)) ? preset : findPreset(colours, wanted);
     if (choice) {
       if (scheme !== undefined) throw new ToolError(`${presetName(choice)} is a colour preset. Only a theme has schemes, so leave out scheme.`);
       wearPreset(next, choice);
@@ -119,14 +118,11 @@ async function recolourTheme(desk: Desk, change: PaletteChange, colour: unknown,
   const shown = await learnColours(api, desk, desk.theme);
   if (!shown?.hasColours) return null;
   const next = stateOf(desk);
-  const [only] = shown.modes;
   // A theme that looks the same by day and by night takes the colours of either mode.
-  const single = shown.modes.length === 1 && only ? { ...change[only === 'light' ? 'dark' : 'light'], ...change[only] } : undefined;
-  const wanted = single ? { light: single, dark: single } : change;
+  const wanted = shown.modes.length === 1 ? inBoth(change, shown.modes[0]) : change;
   const start = typeof colour === 'string' ? themePalettesFrom(shown.palettes, colour) : shown.palettes;
-  const { palettes, fixes } = readableChange(shown.palettes, over(start, wanted), true);
+  const { palettes: painted, fixes } = readableChange(shown.palettes, over(start, wanted), true);
   const seen = fixes.filter(({ mode }) => shown.modes.includes(mode));
-  const painted = Object.fromEntries(shown.modes.map((mode) => [mode, palettes[mode]]));
   if (theme.isCopy) {
     next.recolour = { ...next.recolour, [id]: painted };
     return { next, note: joined(mended(seen), 'Pictures inside of the theme keep their colours.') };

@@ -442,7 +442,6 @@ export async function planOf(tool: string, input: Input, api: AgentApi): Promise
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
   const [described, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
-  const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
-  const downtime = Array.isArray(described) ? undefined : described.downtime;
-  return { effects, targets, ...(downtime !== undefined && { downtime }), ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
+  const plan = Array.isArray(described) ? { effects: described } : described;
+  return { ...plan, targets, ...(typeof seen === 'string' && { seen }) };
 }
