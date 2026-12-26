@@ -145,6 +145,7 @@ export async function deskWorld() {
         generation: 'none',
         expectedSelection: headers['x-orbis-unsplash-selection'],
         loaded: headers['if-match'],
+        workspace: headers['x-orbis-workspace-revision'],
         fields: headers['x-orbis-preference-fields'],
       });
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);

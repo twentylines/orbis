@@ -1,4 +1,5 @@
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
+import { appNetwork, appStatus } from './addresses';
 import { portNotice } from '../docker/published-ports';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
@@ -26,21 +27,9 @@ export async function installedResult(api: AgentApi, task: Pick<TaskRecord, 'app
   const name = String(info.name);
   const result = (task.portChanges ?? []).map((n) => portNotice(n, name));
   if (app?.status === 'running') {
-    const { userSettings } = (await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' })) as {
-      userSettings: Record<string, unknown>;
-    };
-    const host = String(userSettings.internalIp ?? '');
-    const ssl = userSettings.sslPort && userSettings.sslPort !== 443 ? `:${userSettings.sslPort}` : '';
-    const address =
-      app.openPort && !app.enableAuth && app.port && host
-        ? `${info.https ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${app.port}`
-        : app.exposedLocal && metadata.localSubdomain && userSettings.localDomain
-          ? `https://${metadata.localSubdomain}.${userSettings.localDomain}${ssl}`
-          : app.exposed && app.domain
-            ? `https://${app.domain}${ssl}`
-            : undefined;
-    const suffix = typeof info.url_suffix === 'string' && /^\/(?!\/)/.test(info.url_suffix) ? info.url_suffix : '/';
-    result.unshift(address && !info.no_gui ? `${name} is running at ${address}${suffix}` : `${name} is running.`);
+    const state = appStatus({ app, info, metadata }, { ...(await appNetwork(api)), tasks: new Map() });
+    const address = state.addresses[0]?.url;
+    result.unshift(address ? `${name} is running at ${address}` : `${name} is running.`);
   }
   return result.join(' ');
 }

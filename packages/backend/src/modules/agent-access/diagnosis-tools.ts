@@ -9,6 +9,8 @@ import type Dockerode from 'dockerode';
 import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { isRecord } from '@/common/values';
+import type { TaskRecord as AppTask } from '@runtipi/common/schemas/task-history';
+import { listeners, own, portNotice, reason } from '../docker/published-ports';
 import { appContainers } from '../docker/app-containers';
 import { joinLogFrames, readBoundedLog } from '../docker/container-logs';
 import { awaitedHelpers, hasFinished } from '../docker/finished-containers';
@@ -29,6 +31,7 @@ type TaskRecord = {
   updatedAt?: string;
   finishedAt?: string | null;
   error?: string;
+  portChanges?: AppTask['portChanges'];
 };
 type Cause = {
   code: string;
@@ -59,7 +62,7 @@ const appInput = {
 } as const;
 
 const DB_CONTAINER_NAME = /(?:^|[-_\s])(?:db|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|valkey)(?:$|[-_\d\s:])/i;
-const LIFECYCLE_ACTIONS = new Set(['start', 'stop', 'restart', 'install', 'update', 'restore', 'reset']);
+const LIFECYCLE_ACTIONS = new Set(['settings', 'start', 'stop', 'restart', 'install', 'update', 'restore', 'reset']);
 
 function validTimestamp(value: unknown): string | null {
   if (typeof value !== 'string' || !value || value.startsWith('0001-')) return null;
@@ -313,7 +316,7 @@ function causesOf(found: InstalledApp, failed: Container[], reason: string | und
     'port_in_use',
     'Another process is using a required port.',
     settings,
-    match(/\b(?:EADDRINUSE|address already in use|port(?: \d+)? (?:is )?already (?:allocated|in use))\b/i),
+    match(/\b(?:EADDRINUSE|address already in use|port(?: \d+)? (?:(?:is )?already (?:allocated|in use)|is used by [^\s]+))\b/i),
   );
   const disk = match(/\b(?:ENOSPC|no space left on device|disk full)\b/i);
   if (disk.length && typeof percent === 'number') disk.push(`The server disk is ${percent}% full.`);
@@ -387,6 +390,21 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
     (api.get('/system/load') as Promise<{ percentUsed: number }>).catch(() => null),
     appNetwork(api),
   ]);
+  let networkPorts: ReturnType<typeof listeners> | undefined;
+  async function holderOf(app: string, evidence: string[]) {
+    const match = /\bport (\d+) (?:is )?already|\bbind for [^\s]+:(\d+) failed/i.exec(evidence.join(' '));
+    if (!match) return;
+    const port = Number(match[1] ?? match[2]);
+    networkPorts ??= listeners();
+    const active = await networkPorts;
+    const holders = active?.listeners.filter((item) => item.port === port && !own(app as AppUrn, item));
+    const holder = holders?.length === 1 ? holders[0] : undefined;
+    if (!holder) return;
+    return reason(holder, async (urn) => {
+      const found = installed.find((entry) => entry.info.urn === urn) ?? ((await api.get('/apps/:urn', { urn })) as InstalledApp);
+      return typeof found.info.name === 'string' ? found.info.name : undefined;
+    });
+  }
   const rows = installed.map((found) => {
     const app = String(found.info.urn);
     const latest = latestTask(history?.tasks ?? [], found);
@@ -423,6 +441,11 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
       : undefined;
     const issue = data.status !== 'running' || failed.length > 0;
     const causes = issue ? causesOf(found, failed, lastFailedTask?.historical ? undefined : lastFailedTask?.reason, load?.percentUsed) : [];
+    const conflict = causes.find((c) => c.code === 'port_in_use');
+    if (conflict) {
+      const owner = await holderOf(data.app, conflict.evidence);
+      if (owner) conflict.evidence.push(clean(owner));
+    }
     const healthy = issue || found.app?.pendingRestart ? false : partial ? null : active.length > 0;
     function explain() {
       if (causes[0]) return causes[0].summary;
@@ -447,6 +470,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
         ? containers
         : failed.slice(0, 3).map(({ name, state, exitCode, exitMeaning, oomKilled }) => ({ name, state, exitCode, exitMeaning, oomKilled })),
       ...(lastFailedTask && { lastFailedTask }),
+      ...(latest?.portChanges?.length && { portChanges: latest.portChanges.map((notice) => portNotice(notice, String(data.name))) }),
       causes: urn ? causes : causes.slice(0, 2),
       ...(!healthy && { next }),
     };

@@ -1101,3 +1101,53 @@ it('does not call undetermined container health healthy or read uninspected logs
   expect(JSON.stringify(result)).not.toContain('private-override-value');
   expect(fixture.since).toBeUndefined();
 });
+
+it('uses the server port decision and names a unique current holder when Docker omitted it', async () => {
+  const port = await import('../../docker/published-ports');
+  const live = vi
+    .spyOn(port, 'listeners')
+    .mockResolvedValue({ addresses: [], listeners: [{ port: 53, address: '0.0.0.0', protocol: 'udp', program: 'dnsmasq' }] });
+  const stopped = async (error: string) =>
+    runDiagnosis(
+      { app: 'demo:runtipi' },
+      {
+        app: { status: 'stopped' },
+        tasks: [{ appUrn: 'demo:runtipi', id: 'bad', action: 'start', status: 'failed', finishedAt: '2026-12-26T12:00:00Z', error }],
+      },
+    );
+  try {
+    expect((await stopped('Port 53 is used by named. DNS requests need port 53.')).causes).toMatchObject([
+      { code: 'port_in_use', evidence: [expect.stringContaining('named')] },
+    ]);
+    expect(live).not.toHaveBeenCalled();
+    expect((await stopped('Port 53 is already in use.')).causes).toMatchObject([
+      { code: 'port_in_use', evidence: expect.arrayContaining(['Port 53 is used by dnsmasq.']) },
+    ]);
+  } finally {
+    live.mockRestore();
+  }
+});
+it('reports an automatic port change with the running address', async () => {
+  const result = await runDiagnosis(
+    { app: 'demo:runtipi' },
+    {
+      tasks: [
+        {
+          appUrn: 'demo:runtipi',
+          id: 'ok',
+          action: 'install',
+          status: 'succeeded',
+          portChanges: [{ from: 8079, to: 8080 }],
+          finishedAt: '2026-12-26T12:00:00Z',
+        },
+      ],
+      containers: [makeReading({})],
+      inspections: { 'c-web': makeInspect() },
+    },
+  );
+  expect(result).toMatchObject({
+    healthy: true,
+    addresses: expect.arrayContaining([expect.objectContaining({ url: 'http://10.1.2.3:8080/' })]),
+    portChanges: ['Port 8079 was in use, so Demo uses 8080.'],
+  });
+});

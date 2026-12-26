@@ -543,6 +543,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     if (!placed || !same(wanted.preferences, desk.preferences))
       await api.put('/desktop-preferences', {}, wanted.preferences, {
         'if-match': revisionOf(desk.preferences),
+        'x-orbis-workspace-revision': revisionOf(desk.preferences.workspace),
         'x-orbis-preference-fields': [
           ...new Set(
             changedValues(desk.preferences, wanted.preferences).map(({ path }) =>
