@@ -907,6 +907,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   padding: 24px;
   color: var(--desktop-muted);
 }
+:root:not([data-orbis-theme]) .desktop-section-unavailable {
+  padding-inline: 0;
+}
 .desktop-section-unavailable p {
   margin: 0;
 }

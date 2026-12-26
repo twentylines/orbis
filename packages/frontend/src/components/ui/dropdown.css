@@ -13,6 +13,9 @@
   box-shadow: none;
   font-size: 0.875rem;
   max-width: min(360px, calc(100vw - 32px));
+  max-height: var(--radix-dropdown-menu-content-available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   transform-origin: var(--radix-dropdown-menu-content-transform-origin, center top);
   opacity: 1;
   transform: translateY(0) scale(1);

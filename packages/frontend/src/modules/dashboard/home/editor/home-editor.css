@@ -403,8 +403,9 @@
   white-space: nowrap;
 }
 .home-pieces[data-apps] .home-piece-name {
-  max-width: none;
-  margin-inline: calc(-1 * min(14px, var(--home-pad)));
+  --name-reach: min(10px, var(--home-pad));
+  max-width: calc(100% + 2 * var(--name-reach));
+  margin-inline: calc(-1 * var(--name-reach));
 }
 .home-piece > small {
   max-width: 100%;

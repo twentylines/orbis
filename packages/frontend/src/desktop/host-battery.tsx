@@ -215,7 +215,7 @@ export function HostBatteryButton({ battery }: { battery: HostBattery }) {
           ref={panel}
           part="popover"
           className="orbis-dropdown-menu desktop-battery-panel"
-          style={{ ...position, maxHeight: `calc(100dvh - ${position.top}px - 16px)` }}
+          style={{ ...position.style, maxHeight: `calc(100dvh - ${position.taken}px - 16px)` }}
           aria-describedby={undefined}
         >
           <Dialog.Title part="popover.title" className="desktop-battery-title">

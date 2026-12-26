@@ -194,7 +194,7 @@ export const UserSettingsForm = (props: IProps) => {
   };
 
   return (
-    <form part="form" className="settings-general-form flex flex-col mt-2" onSubmit={(event) => event.preventDefault()}>
+    <form part="form" className="settings-general-form flex flex-col" onSubmit={(event) => event.preventDefault()}>
       <fieldset className="settings-save-fields">
         <div className="settings-general-toggles">
           <div className="settings-guest-dashboard">

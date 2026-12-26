@@ -41,6 +41,12 @@ export function waitForWorkspaceReady(surface: HTMLElement | null, ready: () => 
       essentialsReady = false;
       return;
     }
+    // An address that only leads on, like /time-machine, starts as Home and ends on another page.
+    if (!guest && !current.querySelector('.desktop-view-home') && current.querySelector('.desktop-view-app')) {
+      stop();
+      ready();
+      return;
+    }
     const home = guest ? document.querySelector('.desktop-guest') : current.querySelector('.workspace');
     if (!home && (current.classList.contains('desktop-fallback') || current.querySelector('.desktop-view-home .desktop-section-unavailable'))) {
       stop();

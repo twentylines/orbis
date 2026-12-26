@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { createAppQueryClient } from '@/lib/query-client';
 import { DesktopTaskPanel, TaskDetails } from './desktop-task-panel';
-import { panelPosition } from './use-panel-position';
+import { panelPlace, panelPosition } from './use-panel-position';
 import { groupTaskCentreAttempts, taskCentreRecords } from './task-centre-model';
 import { RestoreRequestsContext } from '@/modules/host-transfer/receiver-request-context';
 import type { IncomingRestoreRequest } from '@/modules/host-transfer/receiver-request-api';
@@ -220,6 +220,11 @@ test('phone and desktop positioning maintains outer gutters for the new panel wi
       expect(position.left + width).toBeLessThanOrEqual(viewport - 16);
       expect(position.top).toBe(72);
     }
+});
+
+test('a panel opened from a bar at the bottom of the screen stands above it', () => {
+  expect(panelPlace({ left: 20, top: 72 }, 20, 720)).toEqual({ style: { left: 20, top: 72 }, taken: 72 });
+  expect(panelPlace({ left: 20, top: 725 }, 692, 720)).toEqual({ style: { left: 20, bottom: 36 }, taken: 36 });
 });
 
 test('popup and full Tasks page use the same record aggregation and rendered view', async () => {

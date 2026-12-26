@@ -206,6 +206,9 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
   :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-preview-controls {
     padding-block-start: var(--desktop-route-header-space);
   }
+  :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .app-configuration-heading {
+    margin-block-start: -12px;
+  }
   :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
     margin-block-start: 0;
     padding-block-start: var(--desktop-route-header-space);

@@ -3,6 +3,7 @@ import { orbisReleaseChannelStatus } from '@runtipi/common/schemas/orbis-release
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
+import { preloadMarkdown } from '@/components/markdown/late-markdown';
 import { appContextQueryKey, getInstalledAppsOptions, userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { AppContextProvider } from '@/context/app-context';
 import { UserContextProvider } from '@/context/user-context';
@@ -11,7 +12,6 @@ import { installedOrbisBuildOptions, orbisReleaseHistoryOptions, orbisReleasesOp
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
 import { SentinelVersions, versionQueryKey } from '@/modules/settings/containers/sentinel-versions';
-import { preloadMarkdown } from '@/components/markdown/late-markdown';
 import { hostPackageInventoryOptions } from '@/desktop/host-package-inventory';
 import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
 import { OrbisUpdateNotice } from '@/desktop/orbis-update-notice';

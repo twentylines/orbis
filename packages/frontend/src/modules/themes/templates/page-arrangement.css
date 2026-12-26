@@ -113,6 +113,7 @@
   overflow: auto;
 }
 .page-table {
+  container: page-table / inline-size;
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -145,11 +146,20 @@
   border: 0;
 }
 :where(.page-table [part~="table.cell"]) {
-  max-width: 320px;
+  max-width: clamp(120px, 100cqi - 90px, 320px);
   padding: 1px 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A theme may draw the label as a box of its own; without a width the whole name would become an ellipsis. */
+:where(.page-table [part~="table.cell.label"]) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+:where(.page-table [part~="table.cell.icon"] + [part~="table.cell.label"]) {
+  max-width: calc(100% - 22px);
 }
 :where(.page-table) :is([part~="table.sort"], [part~="table.cell"])[data-number] {
   text-align: end;

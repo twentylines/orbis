@@ -47,22 +47,11 @@
     position: relative;
     z-index: 1;
   }
-  :root[data-orbis-header-glass="true"]
-    .desktop-route-page[data-route-section="tasks"]
-    .task-centre-page
-    :is(.task-scope, [data-surface="page"] .task-centre-heading)::before {
-    content: "";
-    position: absolute;
-    z-index: -1;
-    inset: 0;
-    pointer-events: none;
-    backdrop-filter: var(--desktop-header-blur);
-    mask-image: var(--desktop-header-mask);
-  }
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="tasks"] .task-centre-page [data-surface="page"] .task-centre-scroll {
     --task-centre-scroll-top: calc(var(--task-centre-page-top) + 12px);
     margin-block-start: calc(-1 * var(--task-centre-page-top));
     padding-block-start: var(--task-centre-scroll-top);
     scroll-padding-block-start: calc(var(--task-centre-page-top) + 8px);
+    mask-image: linear-gradient(to bottom, transparent calc(var(--task-centre-page-top) - 8px), black calc(var(--task-centre-page-top) + 8px));
   }
 }
