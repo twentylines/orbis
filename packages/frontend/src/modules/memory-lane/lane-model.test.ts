@@ -260,8 +260,9 @@ describe('putting back', () => {
     expect(canConfirm(agreed, true, 2)).toBe(true);
     const going = run(agreed, { type: 'confirm', now: 2, addFirst: false, operator: true });
     expect(going.step === 'going' && backRequest(going)).toEqual({ moment: id(2), reviewId: review(1), acceptWithoutSafety: true });
-    const adding = run(agreed, { type: 'confirm', now: 2, addFirst: true, operator: true }, { type: 'added', now: 3 });
-    expect(adding.step === 'going' && backRequest(adding).acceptWithoutSafety).toBe(true);
+    const noRoom = run(agreed, { type: 'confirm', now: 2, addFirst: true, operator: true });
+    expect(noRoom.step).toBe('going');
+    expect(noRoom.step === 'going' && backRequest(noRoom).acceptWithoutSafety).toBe(true);
     const withdrawn = run(agreed, { type: 'accept-unsafe', on: false });
     expect(run(withdrawn, { type: 'confirm', now: 2, addFirst: false, operator: true }).step).toBe('ready');
     const fresh = run(agreed, { type: 'check' }, { type: 'checked', check: { ...unsafe, reviewId: review(4) }, now: 3 });

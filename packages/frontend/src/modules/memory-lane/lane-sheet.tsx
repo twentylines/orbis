@@ -324,18 +324,20 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                     {gone.length ? ` Removes ${list(gone.map(source.appName))} with ${gone.length === 1 ? 'its' : 'their'} data.` : ''} Apps stop and
                     Orbis restarts.
                   </p>
-                  <Switch
-                    className="ml-switch-row"
-                    checked={lane.addFirst}
-                    disabled={step !== 'ready'}
-                    onCheckedChange={(on) => lane.setAddFirst(on)}
-                    label={
-                      <span className="ml-switch-text">
-                        <b>Add a moment first</b>
-                        <span>Keeps the server as it is now, so you can come back.</span>
-                      </span>
-                    }
-                  />
+                  {check.withoutSafety ? null : (
+                    <Switch
+                      className="ml-switch-row"
+                      checked={lane.addFirst}
+                      disabled={step !== 'ready'}
+                      onCheckedChange={(on) => lane.setAddFirst(on)}
+                      label={
+                        <span className="ml-switch-text">
+                          <b>Add a moment first</b>
+                          <span>Keeps the server as it is now, so you can come back.</span>
+                        </span>
+                      }
+                    />
+                  )}
                 </>
               ) : (
                 <>

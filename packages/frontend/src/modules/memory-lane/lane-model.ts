@@ -135,7 +135,7 @@ export function putBack(state: PutBack, event: PutBackEvent): PutBack {
       const unsafe = state.unsafe === true;
       if (valid.until <= event.now) return { step: 'expired', target, check: valid, added };
       if (added) return { step: 'going', target, check: valid, added, unsafe };
-      return target.app === null && event.addFirst
+      return target.app === null && event.addFirst && valid.withoutSafety !== true
         ? { step: 'adding', target, check: valid, unsafe }
         : { step: 'going', target, check: valid, unsafe };
     }
