@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { selectWallpaperColours } from './wallpaper-palette';
+import { selectWallpaperColours } from '@runtipi/common/schemas/wallpaper-palette';
 
 const sample = (...colours: { rgb: number[]; count: number }[]) =>
   new Uint8ClampedArray(colours.flatMap(({ rgb, count }) => Array.from({ length: count }, () => [...rgb, 255]).flat()));

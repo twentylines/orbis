@@ -188,10 +188,11 @@ function WallpaperPreview({ before, after }: NonNullable<LookChange['wallpaper']
 }
 
 /** What can be drawn of a change. Everything else stays in words. */
-export const hasPreview = (look: LookChange | undefined) => Boolean(look && (look.colours || look.wallpaper || drawnWindow(look.windows)));
+export const hasPreview = (look: LookChange | undefined) =>
+  Boolean(look && (look.photo || look.colours || look.wallpaper || drawnWindow(look.windows)));
 
 export function ApprovalPreview({ look, state }: { look: LookChange; state: AssistantAction['state'] }) {
-  const { colours, wallpaper, windows } = look;
+  const { colours, wallpaper, windows, photo } = look;
   if (state === 'running' || state === 'done') return colours ? <ColourPreview colours={colours} folded /> : null;
   if (state !== 'waiting') return null;
   const window = drawnWindow(windows);
@@ -199,7 +200,29 @@ export function ApprovalPreview({ look, state }: { look: LookChange; state: Assi
     <>
       {colours ? <ColourPreview colours={colours} folded={false} /> : null}
       {window ? <WindowPreview window={window} /> : null}
-      {wallpaper ? <WallpaperPreview {...wallpaper} /> : null}
+      {photo ? (
+        <Beside
+          picture={
+            <div className="ask-map">
+              <img src={wallpaperUrl(photo.image)} alt={photo.title} style={wallpaper && laid(wallpaper.after)} />
+            </div>
+          }
+          rows={[
+            { label: 'Wallpaper', value: <b>{photo.title}</b> },
+            { label: 'Photo by', value: photo.author },
+            {
+              label: photo.licence,
+              value: (
+                <a href={photo.source} target="_blank" rel="noopener noreferrer">
+                  Wikimedia Commons
+                </a>
+              ),
+            },
+          ]}
+        />
+      ) : wallpaper ? (
+        <WallpaperPreview {...wallpaper} />
+      ) : null}
     </>
   );
 }

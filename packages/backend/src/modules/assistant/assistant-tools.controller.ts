@@ -148,7 +148,8 @@ export class AssistantToolsController {
       reply.result.tools.push(...Object.entries(dialogs).map(describeInside));
       reply.result.tools.push({
         name: 'save_theme_draft',
-        description: 'Save a theme for preview. Only replace your own draft using its last digest as replaces.',
+        description:
+          'Save a new theme for review. To edit an installed theme, first clone_theme, then use onto with that draft and its digest as replaces. Keep its id, author and licence.',
         inputSchema: objectSchema(save?.input ?? {}, ['files']),
       });
       if ((await this.users.getFirstOperator())?.id === agent.userId)

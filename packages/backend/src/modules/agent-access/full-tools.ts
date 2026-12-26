@@ -250,6 +250,8 @@ export const localSettings = new Set([
   'get_widget_layout',
   'set_widget_layout',
   'get_desktop',
+  'search_wallpapers',
+  'clone_theme',
   'get_home',
   'change_windows',
   'change_home',

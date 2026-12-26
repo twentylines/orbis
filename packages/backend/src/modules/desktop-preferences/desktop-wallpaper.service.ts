@@ -8,6 +8,7 @@ import { imageDimensionsFromData } from 'image-dimensions';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { DesktopPreferencesService } from './desktop-preferences.service';
+import { previewPicture } from './wallpaper-search';
 import { WALLPAPER_LIMIT } from './desktop-wallpaper-limits';
 
 export { WALLPAPER_LIMIT };
@@ -69,10 +70,12 @@ export class DesktopWallpaperService {
 
   async read(userId: number, version?: string) {
     if (version !== undefined && !/^[a-f0-9]{64}$/.test(version)) throw new NotFoundException('Wallpaper not found.');
+    const preview = version && previewPicture(userId, version);
+    if (preview) return { ...metadata(preview, version), data: preview };
     try {
       const file = await this.file(userId);
-      for (const candidate of [file, `${file}.saved`]) {
-        const data = await this.readFile(candidate);
+      for (const candidate of [file, `${file}.saved`, `${file}.web`, `${file}.web.saved`]) {
+        const data = await this.readFile(candidate).catch(absent);
         if (!data) continue;
         const hash = sha256Hex(data);
         if (version !== undefined && version !== hash) continue;
@@ -95,10 +98,20 @@ export class DesktopWallpaperService {
     }
   }
 
+  savePicture(userId: number, hash: string) {
+    const data = previewPicture(userId, hash);
+    if (!data) throw new NotFoundException('This wallpaper preview expired. Search again.');
+    return this.store(userId, data, '.web');
+  }
+
   upload(userId: number, data: Buffer) {
+    return this.store(userId, data, '');
+  }
+
+  private store(userId: number, data: Buffer, suffix: string) {
     const info = metadata(data);
     return this.operations.run(userId, async () => {
-      const file = await this.file(userId, true);
+      const file = (await this.file(userId, true)) + suffix;
       const previous = await this.readFile(file).catch(absent);
       await this.readFile(`${file}.saved`).catch(absent);
       const selected = (await this.preferences.read(userId)).appearance?.wallpaperImage;
@@ -119,6 +132,7 @@ export class DesktopWallpaperService {
         const saved = await this.readFile(`${file}.saved`).catch(absent);
         if (current) await fs.unlink(file);
         if (saved) await fs.unlink(`${file}.saved`);
+        for (const suffix of ['.web', '.web.saved']) await fs.unlink(file + suffix).catch(absent);
       } catch (error) {
         if (!isMissing(error)) throw error;
       }

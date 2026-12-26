@@ -52,6 +52,14 @@ function versionOf(version = 'installed'): Version {
 export class ThemeDraftsController {
   constructor(private readonly drafts: ThemeDraftsService) {}
 
+  @Post('drafts/clone')
+  @HttpCode(200)
+  clone(@Body() body: unknown) {
+    if (!isRecord(body) || !themeIdSchema.allows(body.from) || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 40)
+      throw new BadRequestException('Choose an installed theme and a name up to 40 characters.');
+    return this.drafts.clone(body.from, body.name.trim());
+  }
+
   @Get('drafts')
   @Header('Cache-Control', 'private, no-store')
   async list() {
@@ -69,7 +77,9 @@ export class ThemeDraftsController {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
     });
     if (uploads?.length) return this.drafts.save(files, author(request), replaces);
-    const { files: complete, gone } = await this.drafts.completed(files, baseOf(onto));
+    const base = baseOf(onto);
+    if (ownDraft === true && base?.version === 'installed') throw new BadRequestException('Use clone_theme before editing installed files.');
+    const { files: complete, gone } = await this.drafts.completed(files, base, ownDraft === true);
     return { ...(await this.drafts.save(complete, author(request), replaces, ownDraft === true)), ...(gone.length ? { gone } : {}) };
   }
 

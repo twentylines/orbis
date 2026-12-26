@@ -15,7 +15,7 @@ import {
 import { readWallpaperImage, rememberBrowserWallpaper, wallpaperCacheEvent } from './wallpaper-cache';
 import './wallpaper.css';
 import { WallpaperTransition } from './wallpaper-transition';
-import { selectWallpaperColours } from './wallpaper-palette';
+import { selectWallpaperColours } from '@runtipi/common/schemas/wallpaper-palette';
 
 function presetPreview(source: string) {
   const preset = themePresets.find((key) => presetWallpaperSources[key] === source);

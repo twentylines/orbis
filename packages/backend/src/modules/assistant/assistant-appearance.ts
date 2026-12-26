@@ -44,12 +44,13 @@ export async function appearance(tool: keyof typeof reviews, id: string, api: Ag
       version: string;
       installed?: { digest: string; version: string } | null;
     };
+    if (draft.installed) throw new ToolError('A theme already uses this id. Use clone_theme for a separate draft.');
     if (!draft.ok) throw new ToolError('Correct the theme before installing it.');
     name = draft.name;
     digest = draft.digest;
-    replace = draft.installed?.digest;
+
     state = { digest, installed: draft.installed };
-    effects.push({ label: 'Installed version', value: `${draft.installed?.version ?? 'None'} → ${draft.version}` });
+    effects.push({ label: 'Installed version', value: `None → ${draft.version}` });
   } else {
     const draft = (await api.get('/widgets/drafts/:id', { id })) as {
       ok: boolean;

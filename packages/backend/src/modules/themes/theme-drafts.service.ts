@@ -1,7 +1,8 @@
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { syncDirectory } from '@/common/sync-directory';
-import { sha256Hex } from '@/common/values';
+import { isThemeCopy, nameOfCopy } from '@runtipi/common/schemas/theme/recolour';
+import { sameJson, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -77,6 +78,23 @@ export class ThemeDraftsService {
     return bytes;
   }
 
+  async clone(from: string, name: string) {
+    const known = await this.store.installed();
+    if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
+    const theme = known.themes.find((one) => one.id === from);
+    if (!theme) throw new NotFoundException('This theme is not installed.');
+    const taken = [...known.themes, ...(await this.list())];
+    if (taken.some((one) => one.name.toLowerCase() === name.toLowerCase())) throw new ConflictException('A theme or draft already has this name.');
+    const { id } = nameOfCopy(
+      theme,
+      taken.map((one) => one.id),
+    );
+    const files = await readPackage((await this.package(from, 'installed')).bytes);
+    const original = JSON.parse(Buffer.from(files.get('theme.json') ?? '').toString());
+    files.set('theme.json', Buffer.from(JSON.stringify({ ...original, id, name }, null, 2)));
+    return this.save(files, 'ai', undefined, true);
+  }
+
   /** An AI may only write over the draft of a person when `replaces` shows that it has read it. */
   async save(files: Map<string, Uint8Array>, from: ThemeDraft['from'], replaces?: string, ownDraft = false) {
     const checked = checkTheme(files);
@@ -99,6 +117,18 @@ export class ThemeDraftsService {
     await this.writes.run('drafts', async () => {
       const drafts = await this.list();
       const before = drafts.find((entry) => entry.id === id);
+      if (ownDraft) {
+        const known = await this.store.installed();
+        if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
+        if (known.themes.some((one) => one.id === id))
+          throw new ConflictException('Use clone_theme to make a separate copy of this installed theme.');
+        if (before && isThemeCopy({ id, source: 'file' })) {
+          const old = themeOf(checkTheme(await readPackage(await this.bytes(before))));
+          const next = themeOf(checked);
+          if (old && (old.name !== next?.name || !sameJson(old.author, next?.author) || old.licence !== next?.licence))
+            throw new ConflictException('Keep the copy’s name and the original author and licence.');
+        }
+      }
       if (ownDraft && (before?.from === 'person' || before?.digest !== replaces))
         throw new ConflictException('This draft belongs to someone else or changed meanwhile. Use another id.');
       if (from === 'ai' && before?.from === 'person' && before.digest !== replaces)
@@ -214,7 +244,7 @@ export class ThemeDraftsService {
    * Text cannot carry pictures, fonts and sounds, so those of the theme stay. With `onto` its other files stay too, and only
    * what was sent is new. `gone` names the texts of the theme that were not sent and do not stay.
    */
-  async completed(sent: Map<string, Uint8Array>, onto?: { id: string; version: Version }) {
+  async completed(sent: Map<string, Uint8Array>, onto?: { id: string; version: Version }, ownDraft = false) {
     const id = onto?.id ?? themeOf(checkTheme(sent))?.id;
     if (!id || !themeIdSchema.allows(id)) return { files: sent, gone: [] };
     const before = onto
@@ -222,6 +252,8 @@ export class ThemeDraftsService {
       : await this.package(id, 'draft')
           .catch(() => this.package(id, 'installed'))
           .catch(() => null);
+    if (ownDraft && onto && sent.has('theme.json') && themeOf(checkTheme(sent))?.id !== onto.id)
+      throw new ConflictException('Keep the id of the new draft.');
     const kept = [...(before ? await readPackage(before.bytes) : [])].filter(([name]) => !sent.has(name));
     const stays = (name: string) => onto !== undefined || name.startsWith('assets/');
     return {

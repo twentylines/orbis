@@ -1,3 +1,4 @@
+import { releasePicture } from '../desktop-preferences/wallpaper-search';
 import { type DesktopWidget, furthestDesktopWidget, maximumDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
 import { deskSizes } from '@runtipi/common/schemas/theme/basics';
 import { drawnPlaces, maximumPlacements, placeSizes, type WidgetPlacement } from '@runtipi/common/schemas/widgets';
@@ -11,7 +12,7 @@ import type { Effect } from './agent-effects';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
 import { learnColours, lookSeen, undoLook } from './look-state';
-import { type BuiltInPicture, hangPicture, lookChanging, lookReading } from './look-tools';
+import { applyWallpaper, naming, pictureChoice, lookChanging, lookReading } from './look-tools';
 import {
   barsView,
   type CardId,
@@ -151,23 +152,18 @@ function changeWindows(desk: Desk, input: Input): Planned {
   return { next, note: note.join(' ') };
 }
 
-function changeWallpaper(desk: Desk, input: Input): Planned {
+async function changeWallpaper(desk: Desk, input: Input, api: AgentApi): Promise<Planned> {
   const next = edit(desk);
   const { picture, fit, x, y, dim, blur } = input;
   if (!Object.keys(input).length) throw new ToolError('Say what to change: picture, fit, x, y, dim or blur.');
-  if (desk.decided.includes('wallpaper'))
-    throw new ToolError(
-      'The current theme brings its own background. Choose another theme or the Orbis look with choose_look first, then set the wallpaper.',
-    );
+  const chosen = picture ?? input.wallpaper;
+  if (picture !== undefined && input.wallpaper !== undefined) throw new ToolError('Choose just one picture.');
+  if (desk.decided.includes('wallpaper') && (!desk.theme.theme || !chosen || [fit, x, y, dim, blur].some((value) => value !== undefined)))
+    throw new ToolError('The current theme brings its own background and decides how it fits. Give just a wallpaper search id for a copy.');
+  await applyWallpaper(desk, next, chosen, input.name, api);
   const { preferences } = next;
   preferences.appearance ??= {};
   const { appearance } = preferences;
-  if (picture === 'uploaded') {
-    if (!desk.uploaded)
-      throw new ToolError('No picture was uploaded yet. Upload one with run_orbis_action upload_wallpaper, or choose a built-in one here.');
-    preferences.wallpaperMode = 'custom';
-    appearance.wallpaperImage = desk.uploaded;
-  } else if (picture !== undefined) hangPicture(preferences, picture as BuiltInPicture);
   Object.assign(
     appearance,
     Object.fromEntries(
@@ -658,8 +654,39 @@ export type Look = {
 const pixels = (what: string, minimum: number, maximum: number) => ({ type: 'integer' as const, minimum, maximum, description: what });
 const item = { type: 'string', maxLength: 200 } as const;
 
+const barFields = {
+  top: {
+    type: 'array',
+    maxItems: toolbarActionIds.length,
+    items: { type: 'string', enum: toolbarActionIds },
+    description: 'First to last. What is left out follows behind. mode is light and dark, connection the server address, logout signing out.',
+  },
+  bottom: { type: 'string', enum: ['bar', 'corner'], description: 'A bar, or a round button in the corner' },
+  hides: { type: 'string', enum: ['on scroll', 'never', 'automatic'], description: 'When the bottom bar gets out of the way' },
+} as const;
+const colours = lookChanging.change_colours as Look;
 const changing: Record<string, Look> = {
   ...lookChanging,
+  change_colours: {
+    ...colours,
+    input: {
+      ...colours.input,
+      bars: {
+        type: 'object',
+        properties: barFields,
+        description: 'Optional layout, only where the theme allows. Set raised in each palette for bar colour.',
+      },
+    },
+    plan: async (desk, input, api) => {
+      const planned = await colours.plan(desk, input, api);
+      if (isRecord(input.bars))
+        planned.next.preferences = changeBars(
+          { ...desk, preferences: planned.next.preferences, decided: planned.next.theme.theme ? desk.decided : [] },
+          input.bars,
+        ).next.preferences;
+      return planned;
+    },
+  },
   change_windows: {
     title: 'Change how apps open',
     description:
@@ -709,14 +736,7 @@ const changing: Record<string, Look> = {
     description:
       'The order of the top bar, and how the bottom bar looks and hides. Only name what changes. {top:["search","tasks"]} puts these first. {bottom:"corner", hides:"automatic"}.',
     input: {
-      top: {
-        type: 'array',
-        maxItems: toolbarActionIds.length,
-        items: { type: 'string', enum: toolbarActionIds },
-        description: 'First to last. What is left out follows behind. mode is light and dark, connection the server address, logout signing out.',
-      },
-      bottom: { type: 'string', enum: ['bar', 'corner'], description: 'A bar, or a round button in the corner' },
-      hides: { type: 'string', enum: ['on scroll', 'never', 'automatic'], description: 'When the bottom bar gets out of the way' },
+      ...barFields,
       add: { ...item, description: 'A widget for the top bar, by name' },
       remove: { ...item, description: 'Something to take out of the bars, by name' },
     },
@@ -724,13 +744,12 @@ const changing: Record<string, Look> = {
   },
   set_wallpaper: {
     title: 'Change the wallpaper',
-    description: `The picture behind everything and how it lies. Only name what changes. {picture:"ocean"} or {dim:30, blur:8}. For another picture upload it first with run_orbis_action upload_wallpaper.`,
+    description:
+      'Change the desktop wallpaper or how it fits. Use wallpaper with an id from search_wallpapers, even for a theme. A theme with its own background gets a new copy. Use change_colours for a whole look.',
     input: {
-      picture: {
-        type: 'string',
-        enum: [...pictures, 'match-colours', 'uploaded'],
-        description: 'A built-in one, the one that fits the colour preset, or the one that was uploaded',
-      },
+      picture: pictureChoice,
+      wallpaper: pictureChoice,
+      ...naming,
       fit: { type: 'string', enum: ['cover', 'contain'], description: 'Fill the screen, or show all of the picture' },
       x: pixels('Which part shows, percent across', 0, 100),
       y: pixels('Which part shows, percent down', 0, 100),
@@ -885,14 +904,18 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
         run: async (input: Input, { api }: { api: AgentApi }) => {
           const desk = await readDesk(api);
           const { next, note } = await plan(desk, input, api);
-          return saveDesk(api, desk, next, note);
+          try {
+            return await saveDesk(api, desk, next, note);
+          } finally {
+            releasePicture(api.userId, next.photo?.id);
+          }
         },
       },
     ]),
   ),
 };
 
-export type LookPlan = { effects: Effect[]; look?: LookChange; seen?: string };
+export type LookPlan = { newLook?: string; effects: Effect[]; look?: LookChange; seen?: string };
 export async function describeLook(api: AgentApi, desk: Desk, next: State, note?: string): Promise<LookPlan> {
   if (!next.copy) await learnColours(api, desk, next.theme).catch(() => undefined);
   const checked = checkedState(next, desk);
@@ -915,7 +938,13 @@ export const lookEffects: Record<string, (input: Input, api: AgentApi) => Promis
       async (input: Input, api: AgentApi) => {
         const desk = await readDesk(api);
         const { next, note } = await plan(desk, input, api);
-        return describeLook(api, desk, next, note);
+        const result = await describeLook(api, desk, next, note);
+        if (!input.name) {
+          const created =
+            next.copy ?? next.preferences.colours?.presets.find((one) => !desk.preferences.colours?.presets.some((old) => old.id === one.id));
+          if (created) result.newLook = String(input.suggestion ?? created.name);
+        }
+        return result;
       },
     ]),
   ),

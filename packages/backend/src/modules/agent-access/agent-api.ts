@@ -29,7 +29,7 @@ export class AgentApi {
   historyReviewId?: string;
   constructor(
     private readonly port: number,
-    private readonly userId: number,
+    readonly userId: number,
     private readonly agent: TicketAgent,
     private readonly translate: (message: string, values?: Record<string, string>) => string,
     private readonly beforeWrite?: () => Promise<void>,

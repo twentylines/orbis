@@ -8,6 +8,7 @@ export type WindowView = {
   opens: 'window' | 'tab' | 'maximized';
   bounds?: { x: number; y: number; width: number; height: number };
 };
+export type WallpaperPhoto = { id: string; title: string; author: string; licence: string; source: string; image: string };
 export type WallpaperView = {
   /** A built-in picture by its name, or where the picture comes from. */
   picture: string;
@@ -39,6 +40,7 @@ export type ColoursView = {
 type Change<T> = { before: T; after: T };
 /** What a person would see differently. Only the parts that change are there. Pictures of it are drawn by the browser. */
 export type LookChange = {
+  photo?: WallpaperPhoto;
   colours?: Change<ColoursView>;
   windows?: Change<WindowView[]> & { screen: { width: number; height: number } };
   wallpaper?: Change<WallpaperView>;

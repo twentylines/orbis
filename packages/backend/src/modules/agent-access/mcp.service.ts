@@ -1,3 +1,5 @@
+import { releasePicture } from '../desktop-preferences/wallpaper-search';
+import { askLookName } from './look-name';
 import { resultText } from './result-text';
 import { matchesAction } from './action-search';
 import { interruptible } from '@/common/interruptible';
@@ -49,6 +51,8 @@ const assistantTools = new Set([
   'disk_overview',
   'search_orbis',
   'get_look',
+  'search_wallpapers',
+  'clone_theme',
   'get_home',
   'get_desktop',
   'get_memory_lane',
@@ -72,7 +76,7 @@ const assistantTools = new Set([
   'install_orbis_update',
   'back_up_to_memory_lane',
 ]);
-const themeColourTools = new Set(['choose_look', 'change_colours', 'save_desktop_preferences']);
+const themeColourTools = new Set(['choose_look', 'change_colours', 'set_wallpaper', 'save_desktop_preferences']);
 const appOperations = new Set([
   'set_app_overrides',
   'create_custom_app',
@@ -291,8 +295,22 @@ export class McpService {
           if (hidesSetting(field) && typeof value === 'string') values.settings[key] = agent.secrets.setting(key, value, String(values.app));
         }
       }
+      if (name === 'clone_theme' && !values.name) {
+        const choice = await askLookName(agent.person, String(values.suggestion ?? `${values.from} copy`));
+        if (!choice.name) return answer(choice.stop ?? 'No name was chosen.');
+        values = { ...values, name: choice.name };
+      }
       if (agent.confirmed || (agent.person && tool.access !== 'view' && !prepares)) {
-        const plan = await planOf(name, values, api);
+        let plan = await planOf(name, values, api);
+        if (agent.person && plan.newLook) {
+          const choice = await askLookName(agent.person, plan.newLook);
+          if (!choice.name) {
+            if (choice.declined) releasePicture(agent.userId, plan.look?.photo?.id);
+            return answer(choice.stop ?? 'No name was chosen.');
+          }
+          values = { ...values, name: choice.name };
+          plan = await planOf(name, values, api);
+        }
         if (agent.person) return answer(await agent.person.suggest(name, values, plan, await subjectOf(values, api).catch(() => undefined)));
         if (!sameJson(plan, agent.confirmed)) throw new ToolError('What this would do has changed meanwhile. Ask for it again.');
       }

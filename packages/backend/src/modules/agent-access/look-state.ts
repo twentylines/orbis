@@ -8,7 +8,7 @@ import {
   shownPalettes,
   shownPreset,
 } from '@runtipi/common/schemas/colour-presets';
-import type { ColoursView } from '@runtipi/common/schemas/look-change';
+import type { ColoursView, WallpaperPhoto } from '@runtipi/common/schemas/look-change';
 import { modeOfSurface } from '@runtipi/common/schemas/theme/decides';
 import { pictureFor } from '@runtipi/common/schemas/theme/pictures';
 import { isThemeCopy, type Palettes } from '@runtipi/common/schemas/theme/recolour';
@@ -27,8 +27,9 @@ export type WornTheme = { theme: string | null; scheme: string | null; mode: 'li
 export type LookState = {
   theme: WornTheme;
   recolour: Record<string, Palettes>;
+  photo?: WallpaperPhoto;
   /** Made first, from the theme and the scheme it names. */
-  copy?: { id: string; name: string; from: string; scheme: string | null };
+  copy?: { id: string; name: string; from: string; scheme: string | null; image?: string };
 };
 export type DeskTheme = { id: string; name: string; digest: string; schemes: { id: string; name: string }[]; isCopy: boolean; problem?: string };
 export type LookDesk = { themes: DeskTheme[]; themeColours: Record<string, ThemeColours> };
@@ -98,7 +99,7 @@ export function colourState(state: Seen, desk: LookDesk): ColoursView {
   const name = (state.theme.theme === null && shownPreset(state.preferences)?.name) || lookName(state, desk);
   const { theme } = state.theme;
   const info = infoOf(state, desk);
-  if (theme === null || (info && !info.hasColours)) {
+  if (theme === null || (info && !info.hasColours && !(state.copy && state.recolour[theme]))) {
     return { name, ...(theme !== null && { theme }), modes: shownPalettes(state.preferences) };
   }
   const palettes = state.recolour[theme] ?? info?.palettes;
@@ -106,7 +107,9 @@ export function colourState(state: Seen, desk: LookDesk): ColoursView {
   const { own = '', all = [] } = info?.wallpapers ?? {};
   const chosen = info && pictureFor(all, own, info.usual.light, palettes.light);
   const picture = all.find(({ wallpaper }) => wallpaper === chosen);
-  const wallpaper = picture && { wallpaper: { name: picture.name, ...(picture.url && { url: picture.url }) } };
+  const wallpaper = state.photo
+    ? { wallpaper: { name: state.photo.title, url: `/api/desktop-preferences/wallpaper?version=${state.photo.image}` } }
+    : picture && { wallpaper: { name: picture.name, ...(picture.url && { url: picture.url }) } };
   if (info?.modes.length !== 1) return { name, theme, modes: palettes, ...wallpaper };
   // Its colours decide by themselves whether it is a light or a dark one.
   const mode = modeOfSurface(palettes.light.surface);
@@ -164,8 +167,12 @@ export async function saveThemeColours(api: AgentApi, desk: LookState & LookDesk
     digests.set(id, digest);
   };
   if (next.copy) {
-    const { from, id, scheme } = next.copy;
-    const { digest } = (await api.post('/themes/:id/copy', { id: from }, { scheme, as: id, digest: digests.get(from) })) as { digest: string };
+    const { from, id, scheme, name, image } = next.copy;
+    const { digest } = (await api.post(
+      '/themes/:id/copy',
+      { id: from },
+      { scheme, as: id, name, digest: digests.get(from), ...(image && { image }) },
+    )) as { digest: string };
     digests.set(id, digest);
     back.push(() => api.remove('/themes/:id', { id }, { digest: digests.get(id) }));
   }

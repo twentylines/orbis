@@ -22,6 +22,8 @@ import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { isFull, rootMode } from './assistant-command';
 import { automatic, similarity, backupRequired } from './assistant-policy';
+import { chooseYourself } from '../agent-access/look-name';
+import { releasePicture } from '../desktop-preferences/wallpaper-search';
 import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
 import { Secrets } from './assistant-secrets';
 import { ForbiddenException } from '@nestjs/common';
@@ -719,6 +721,7 @@ export class AssistantService implements OnModuleDestroy {
         if (part.type !== 'action' && part.type !== 'request') continue;
         if (part.state === 'waiting' && (part.at + suggestionLife <= Date.now() || conversation.suggestions[part.id]?.era !== era || !era)) {
           part.state = 'expired';
+          releasePicture(conversation.userId, conversation.suggestions[part.id]?.plan.look?.photo?.id);
           changed = true;
         }
         const pending = conversation.suggestions[part.id];
@@ -801,6 +804,7 @@ export class AssistantService implements OnModuleDestroy {
             } else if (p.type === 'action' && p.id === key) {
               if (p.state === 'waiting') {
                 p.state = 'expired';
+                releasePicture(userId, suggestion.plan.look?.photo?.id);
                 delete current.suggestions[key];
               }
               if (suggestion.stage === 'review' || suggestion.stage === 'task' || (suggestion.remote && suggestion.stage === 'dispatching')) {
@@ -1516,7 +1520,7 @@ export class AssistantService implements OnModuleDestroy {
         };
         if ((await this.currentMode(conversation)) === 'unattended' && !part.fields?.some((field) => field.isSecret)) {
           delete conversation.suggestions[part.id];
-          return 'Choose a safe option yourself. Ask only for a missing private value.';
+          return chooseYourself;
         }
         message.parts.push(part);
         await this.save(conversation);
@@ -1528,7 +1532,7 @@ export class AssistantService implements OnModuleDestroy {
         conversation.messages.some((m) => m.parts.some((p) => p.type === 'draft' && p.kind === 'theme' && p.digest === digest)),
       used: (tool: string, input: Record<string, unknown>, value: unknown) => {
         run.meter?.add(JSON.stringify([tool, input, value]));
-        if (tool === 'save_widget_draft' || tool === 'save_theme_draft') {
+        if (tool === 'save_widget_draft' || tool === 'save_theme_draft' || tool === 'clone_theme') {
           const draft = draftOf(tool, value);
           if (!draft) return;
           const earlier = message.parts.findIndex((part) => part.type === 'draft' && part.id === draft.id && part.kind === draft.kind);
@@ -2213,6 +2217,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         delete suggestion.stage;
         throw error;
       }
+      if (!confirm) releasePicture(userId, suggestion.plan.look?.photo?.id);
       if (!confirm && suggestion.remote) void this.remote(suggestion, action.id, 'stop').catch(() => undefined);
       if (confirm && dashboard) this.sessions.set(conversation, dashboard);
       if (confirm) await this.execute(conversation, message, action, suggestion, port);

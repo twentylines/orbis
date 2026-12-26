@@ -5,6 +5,9 @@ import { fromAny, fromPartial } from '@total-typescript/shoehorn';
 import type { WidgetEntry } from '@runtipi/common/schemas/widgets';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
+import { previewPicture } from '../../desktop-preferences/wallpaper-search';
+import { DesktopWallpaperService } from '../../desktop-preferences/desktop-wallpaper.service';
+import { ThemeDraftsService } from '../../themes/theme-drafts.service';
 import { DesktopPreferencesService } from '../../desktop-preferences/desktop-preferences.service';
 import { folder } from '../../themes/__tests__/theme-package.fixture';
 import { ThemeCopiesService } from '../../themes/theme-copies.service';
@@ -33,7 +36,11 @@ export async function deskWorld() {
   const places = new WidgetPlacesService(config, logger);
   const themes = new ThemeStoreService(config, logger);
   const copies = new ThemeCopiesService(config, themes);
+  const wallpapers = new DesktopWallpaperService(config, preferences);
+  const drafts = new ThemeDraftsService(config, themes, logger);
   const world = {
+    wallpapers,
+    drafts,
     preferences,
     themes,
     copies,
@@ -103,9 +110,11 @@ export async function deskWorld() {
     },
   };
   const post = async (route: string, values: Values = {}, body: Values = {}) => {
+    if (route === '/desktop-preferences/wallpaper/web') return wallpapers.savePicture(1, String(body.image));
+    if (route === '/themes/drafts/clone') return drafts.clone(String(body.from), String(body.name));
     if (route === '/themes/:id/copy') {
       world.writes.push(route);
-      return copies.copy(String(values.id), body.scheme as string | null, body);
+      return copies.copy(String(values.id), body.scheme as string | null, body, previewPicture(1, String(body.image)));
     }
     const answer = history[route.replace('/api', '').replace('/system-backups/history', '')];
     if (!answer) throw new Error(`No answer for ${route}`);
@@ -194,6 +203,7 @@ export async function deskWorld() {
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
   const api = fromPartial<AgentApi>({
+    userId: 1,
     get,
     put,
     post,
