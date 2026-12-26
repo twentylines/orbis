@@ -1,3 +1,4 @@
+import { installedResult } from '../agent-access/app-ports';
 import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
@@ -1577,6 +1578,10 @@ ${JSON.stringify({ requested, outcomes })}`;
           }
           action.state = task.status === 'succeeded' ? 'done' : task.status === 'unconfirmed' ? 'unsure' : 'failed';
           action.result = hideSecretLines(conversation.secrets?.capture(task.error ?? '') || `Task ${taskId} ${task.status}.`);
+          if (action.state === 'done' && 'appUrn' in task && (suggestion.tool === 'install_app' || task.portChanges?.length)) {
+            const result = await installedResult(this.api(port, conversation.userId), task).catch(() => undefined);
+            if (result) action.result = hideSecretLines(result).slice(0, 4000);
+          }
           delete action.isTask;
           suggestion.stage = 'resume';
           await this.save(conversation);
