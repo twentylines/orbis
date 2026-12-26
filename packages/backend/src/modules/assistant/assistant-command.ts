@@ -9,10 +9,13 @@ export const rootWarning = 'This can change or break anything on this server, an
 export const rootMode =
   'Commands as root require Full access in this conversation and the owner’s Commands as root switch in Settings > Integrations > Assistant.';
 
+export const privateCommandText = (text: string) =>
+  hideSecretLines(text.replace(/(--(?:password|token|secret|api-key|private-key)\s+)(?:"[^"]*"|'[^']*'|\S+)/gi, '$1[hidden]'));
+
 export function commandPlan(input: Input) {
   for (const value of [input.command, input.reason, input.changes, input.stdin]) {
     if (typeof value !== 'string') continue;
-    if (value !== hideSecretLines(value) || (value === input.command && value.includes('{{secret:')))
+    if (value !== privateCommandText(value) || (value === input.command && value.includes('{{secret:')))
       throw new ToolError('Keep credentials out of commands. Use private references in standard input.');
     if (
       value
@@ -38,7 +41,7 @@ export function commandPlan(input: Input) {
 }
 
 export async function auditCommand<T>(logger: LoggerService, user: number, client: string, input: Input, run: () => Promise<T>) {
-  const record = { user, client: hideSecretLines(client), access: input.access, command: hideSecretLines(String(input.command)) };
+  const record = { user, client: hideSecretLines(client), access: input.access, command: privateCommandText(String(input.command)) };
   const log = (exit: number | string) => logger.info(`Server command ${JSON.stringify({ ...record, at: new Date().toISOString(), exit })}`);
   log('started');
   try {

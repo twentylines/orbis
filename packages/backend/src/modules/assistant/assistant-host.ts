@@ -1,7 +1,7 @@
 import type { AssistantModel, AssistantChoice } from '@runtipi/common/schemas/assistant';
 import http from 'node:http';
 import path from 'node:path';
-import { hideSecretLines } from '../agent-access/agent-secrets';
+import { privateCommandText } from './assistant-command';
 import { isRecord } from '@/common/values';
 import type { FoundProgram } from './assistant-origin';
 
@@ -140,9 +140,16 @@ export async function powerRequest(body: { action: string; planId?: unknown } | 
   return whole(await open('/v1/orbis/power', body, within(15000, signal)), body ? 202 : 200);
 }
 
-export async function serverCommand(body: unknown, signal: AbortSignal) {
+export async function serverCommand(body: Record<string, unknown>, signal: AbortSignal) {
   const answer = await whole(await open('/v2/assistant/command', body, within(130000, signal)));
   if (!isRecord(answer) || typeof answer.exit !== 'number' || typeof answer.output !== 'string')
     throw new HostProblem('The Host could not confirm the result. Check the server before trying again.');
-  return { ...answer, exit: answer.exit, output: hideSecretLines(answer.output) };
+  let output = privateCommandText(answer.output);
+  const cut = JSON.stringify(output).length > 57000;
+  if (cut) output = `${output.slice(0, 4500)}\n[Middle of output omitted]\n${output.slice(-4500)}`;
+  const hint =
+    body.access === 'read' && answer.exit !== 0 && /read-only file system|operation not permitted|permission denied/i.test(output)
+      ? 'Read access cannot make changes. If a change is needed, submit a separate repair for approval.'
+      : undefined;
+  return { ...answer, exit: answer.exit, output, cut: cut || answer.cut === true, hint };
 }

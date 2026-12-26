@@ -29,12 +29,12 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     if (!reduction) return false;
   }
   if (personal && mode !== 'unattended') return false;
-  if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (tool === 'run_on_server') {
-    if (input.access !== 'read' || transfer || input.stdin !== undefined) return false;
+    if (suggestion.remote || input.access !== 'read' || transfer || input.stdin !== undefined) return false;
     action.similar = 'This exact read-only command';
     return mode !== 'ask' || always.includes(similarity(suggestion));
   }
+  if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (mode === 'full' || mode === 'unattended') return true;
   if (transfer) return false;
   const access = action.approval?.access;

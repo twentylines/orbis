@@ -256,6 +256,7 @@ beforeEach(async () => {
     asked.push(route);
     if (route === '/v2/assistant/command') {
       received(JSON.parse(body));
+      if (JSON.parse(body).command === 'sleep 20') return;
       response.end(JSON.stringify({ exit: 0, output: 'ready\nAPI_KEY=private-marker' }));
       return;
     }
@@ -2234,4 +2235,37 @@ it('checks a password separately from Full access and runs only the reviewed com
   expect(JSON.stringify(await read(id))).not.toContain('private-marker');
   expect((await send('POST', '/root', { allow: false })).ok).toBe(true);
   expect((await app.get(AssistantService).status(3)).allowsRoot).toBe(false);
+});
+
+it('revoking Commands as root closes the running Host request immediately', async () => {
+  await enable();
+  await send('POST', '/full', { allow: true });
+  await send('POST', '/root', { allow: true, password: 'confirm' });
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', { command: 'sleep 20', access: 'root', reason: 'Test cancellation', changes: 'Wait' });
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Check', program: 'claude:anna', mode: 'full' })).json()) as AssistantConversation;
+  const [card] = actions(await ended(id));
+  if (!card) throw Error('Missing root approval');
+  const running = decide(id, card.id, true);
+  await vi.waitFor(() => expect(received).toHaveBeenCalledWith(expect.objectContaining({ command: 'sleep 20' })));
+  await send('POST', '/root', { allow: false });
+  await running;
+  expect(actions(await ended(id))[0]?.state).toBe('unsure');
+});
+
+it.each(['auto', 'ask', 'unattended'])('names Full access without offering a root card in %s', async (mode) => {
+  await enable();
+  if (mode === 'unattended') await send('POST', '/unattended', { allow: true, password: 'confirm' });
+  let reply = '';
+  program = async ({ key }, say) => {
+    reply = (await use(key, 'run_on_server', { command: 'date', access: 'root', reason: 'Check', changes: 'None' })).text;
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Check', program: 'claude:anna', mode })).json()) as AssistantConversation;
+  expect(actions(await ended(id))).toEqual([]);
+  expect(reply).toContain('Full access');
+  expect(reply).toContain('Commands as root');
+  expect(received).not.toHaveBeenCalled();
 });
