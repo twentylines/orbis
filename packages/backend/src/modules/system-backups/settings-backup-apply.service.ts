@@ -13,6 +13,7 @@ import { notifyClientStatusChanged } from '@/common/restoration-status';
 import { acquireBackupMaintenance, backupMaintenanceActive, setSettingsRestoreRecoveryRequired } from '@/common/backup-maintenance';
 import { AuthService } from '../auth/auth.service';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
+import { extrasOf, withExtras } from '../desktop-preferences/desktop-preferences-extras';
 import { importThemes } from '../themes/theme-export';
 import { importSounds } from '../themes/sounds-export';
 import { ThemeSoundsService } from '../themes/theme-sounds.service';
@@ -229,6 +230,7 @@ export class SettingsBackupApplyService {
     const files: { relative: string; data: Buffer | null }[] = [];
     const notes: string[] = [];
     const patches: Partial<Record<SettingsPreferenceSection, unknown>> = {};
+    const extras: Record<string, unknown> = {};
     for (const item of value.parts) {
       const kind = item.part.kind;
       if (kind === 'settings' || kind === 'dashboard') {
@@ -257,6 +259,7 @@ export class SettingsBackupApplyService {
           continue;
         }
         patches[kind] = payload.desktop;
+        Object.assign(extras, extrasOf('themes', payload.extras ?? {}));
         const themes = await importThemes(this.themes, ownerId, 'state' in payload ? payload : undefined);
         files.push(...themes.files);
         notes.push(...themes.notes);
@@ -273,13 +276,12 @@ export class SettingsBackupApplyService {
         const widgets = await importWidgets({ library: this.widgetLibrary, places: this.widgetPlaces }, ownerId, saved);
         files.push(...widgets.files);
         notes.push(...widgets.notes);
+        Object.assign(extras, extrasOf('dashboard', widgets.desktop));
       }
     }
     if (Object.keys(patches).length) {
-      files.push({
-        relative: `desktop/${ownerId}.json`,
-        data: encode(mergeSettingsPreferences(await this.desktop.backupSnapshot(ownerId), patches)),
-      });
+      for (const kind of ['dashboard', 'themes'] as const) if (patches[kind]) patches[kind] = withExtras(patches[kind], extrasOf(kind, extras));
+      files.push(...(await this.desktop.filesOf(ownerId, mergeSettingsPreferences(await this.desktop.backupSnapshot(ownerId), patches))));
     }
     return { files, notes: notes.slice(0, 30) };
   }

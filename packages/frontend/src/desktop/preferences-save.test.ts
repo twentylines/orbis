@@ -34,6 +34,8 @@ const scenarios = [
   'load-failure-recovery',
   'user-session-lifetime',
   'two-clients-onboarding',
+  'two-clients-other-fields',
+  'unconfirmed-save',
   'two-clients-reset',
   'sleeping-client-reset',
   'queued-reset',
