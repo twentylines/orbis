@@ -2,6 +2,7 @@ import { readJson, type JsonNode } from './json.js';
 import { parseVersion } from './version.js';
 import { assetPath, createReport, untilTooMany, type Message, type Place, type Report } from './messages.js';
 import {
+  categoryNames,
   currentName,
   engineHere,
   iconNames,
@@ -9,6 +10,7 @@ import {
   limits,
   lists as knownLists,
   modules,
+  ownLimits,
   pages,
   presentation as choices,
   readEngine,
@@ -20,9 +22,15 @@ import {
   widgetIcons,
   widgetSizes,
   widgetTints,
+  flightTime,
+  windowBars,
+  windowFlights,
+  type WindowFlight,
+  windowSides,
   type DataName,
   type Engine,
   type ListName,
+  type OwnLimits,
   type PageName,
   type PresentationName,
   type SoundName,
@@ -30,6 +38,7 @@ import {
   type WidgetIcon,
   type WidgetSize,
   type WidgetTint,
+  type WindowBar,
 } from './registry.js';
 import { type AttentionRule, readAttention, widgetNames } from './widget-names.js';
 import { readWidgetSource, type WidgetSource } from './widget-source.js';
@@ -73,8 +82,23 @@ export type ThemeManifest = Description & {
   sounds: Partial<Record<SoundName, string>>;
   icons: Record<string, Icon>;
   wallpaper?: string;
+  limits: OwnLimits;
+  /** By page, by category such as "settings.customise", and "app" for one app. */
+  windows: Record<string, WindowLook>;
+  /** Left out where Orbis moves everything itself. */
+  motion?: Motion;
   /** Colour variants a person can choose. Each changes only what it names. */
   schemes: Scheme[];
+};
+export type Motion = { window: Exclude<WindowFlight, 'orbis'>; ms: number };
+export type WindowLook = {
+  title?: string;
+  width?: number;
+  height?: number;
+  /** Nobody can change its size. */
+  fixed?: boolean;
+  /** Which bars of window.html stay. */
+  bars?: WindowBar[];
 };
 export type Icon = { small: string; large: string };
 export type Scheme = { id: string; name: string; tokens: Tokens; dark: Tokens; wallpaper?: string };
@@ -106,7 +130,21 @@ const describing = [
   'changes',
 ];
 const fieldsOf: Record<FolderKind, readonly string[]> = {
-  theme: [...describing, 'tokens', 'dark', 'presentation', 'phone', 'tablet', 'sounds', 'icons', 'wallpaper', 'schemes'],
+  theme: [
+    ...describing,
+    'tokens',
+    'dark',
+    'presentation',
+    'phone',
+    'tablet',
+    'sounds',
+    'icons',
+    'wallpaper',
+    'limits',
+    'windows',
+    'motion',
+    'schemes',
+  ],
   widget: [...describing, 'sizes', 'tint', 'data', 'source', 'attention'],
 };
 const askable = [...widgetData, ...(Object.keys(knownLists) as ListName[]).filter((name) => !shellLists.includes(name))];
@@ -228,6 +266,9 @@ function readManifest(
       ),
       icons: Object.fromEntries(readNames(node('icons'), 'icon', iconNames, api, report, (item) => readIcon(item, report))),
       ...optional('wallpaper', readPicture(node('wallpaper'), report)),
+      limits: readOwnLimits(node('limits'), report),
+      windows: readWindows(node('windows'), report),
+      ...optional('motion', readMotion(node('motion'), report)),
       schemes: readSchemes(node('schemes'), api, report),
     };
     for (const [index, scheme] of manifest.schemes.entries()) {
@@ -416,6 +457,70 @@ function readIcon(entry: JsonNode, report: Report): Icon | undefined {
   }
   const paths = [small, large].map((item) => readAsset(item, ['png', 'webp'], report));
   return paths[0] && paths[1] ? { small: paths[0], large: paths[1] } : undefined;
+}
+
+function readFlag(entry: JsonNode, name: string, report: Report): boolean | undefined {
+  if (entry.type === 'boolean') return entry.value;
+  report(entry, `"${name}" is true or false.`, 'Write it without quotes.');
+  return undefined;
+}
+
+function readPixels(entry: JsonNode, name: string, least: number, most: number, report: Report): number | undefined {
+  if (entry.type === 'number' && entry.value >= least && entry.value <= most) return entry.value;
+  report(entry, `"${name}" is a number of pixels from ${least} to ${most}.`, `Write for example ${Math.round((least + most) / 2)}.`);
+  return undefined;
+}
+
+function readOwnLimits(entry: JsonNode | undefined, report: Report): OwnLimits {
+  const found: Record<string, number | boolean | undefined> = {};
+  for (const [name, { key, node }] of readObject(entry, 'limits', report)) {
+    const rule = Object.hasOwn(ownLimits, name) ? ownLimits[name as keyof typeof ownLimits] : undefined;
+    if (rule) found[name] = 'minimum' in rule ? readPixels(node, name, rule.minimum, rule.maximum, report) : readFlag(node, name, report);
+    else {
+      const near = suggest(name, Object.keys(ownLimits));
+      report(key, `There is no limit called "${name}".`, near ? `Did you mean "${near}"?` : `Use ${Object.keys(ownLimits).join(', ')}.`);
+    }
+  }
+  return Object.fromEntries(Object.entries(found).filter(([, value]) => value !== undefined));
+}
+
+const windowNames: readonly string[] = [...pages, 'app', ...categoryNames];
+function readWindows(entry: JsonNode | undefined, report: Report): Record<string, WindowLook> {
+  const found: [string, WindowLook][] = [];
+  for (const [name, { key, node }] of readObject(entry, 'windows', report)) {
+    if (!windowNames.includes(name)) {
+      const near = suggest(name, windowNames);
+      report(key, `There is no page called "${name}".`, near ? `Did you mean "${near}"?` : `Use ${pages.join(', ')}, app, or a category of a page.`);
+      continue;
+    }
+    const look: WindowLook = {};
+    for (const [field, { key: place, node: value }] of readObject(node, name, report)) {
+      if (field === 'title') Object.assign(look, optional('title', readText(value, field, 60, report)));
+      else if (field === 'width' || field === 'height') {
+        const [least, most] = windowSides[field];
+        Object.assign(look, optional(field, readPixels(value, field, least, most, report)));
+      } else if (field === 'fixed') Object.assign(look, optional('fixed', readFlag(value, field, report)));
+      else if (field === 'bars') look.bars = readChoices(value, field, windowBars, (bar) => bar, report);
+      else report(place, `"${field}" is not known in a window.`, 'It can hold title, width, height, fixed and bars.', 'warning');
+    }
+    found.push([name, look]);
+  }
+  return Object.fromEntries(found);
+}
+
+function readMotion(entry: JsonNode | undefined, report: Report): Motion | undefined {
+  let flight: WindowFlight = 'orbis';
+  let ms: number = flightTime.usual;
+  for (const [name, { key, node }] of readObject(entry, 'motion', report)) {
+    if (name === 'window') {
+      if (node.type === 'string' && Object.hasOwn(windowFlights, node.value)) flight = node.value as WindowFlight;
+      else report(node, '"window" is not a movement Orbis knows.', `Use ${Object.keys(windowFlights).join(', ')}.`);
+    } else if (name === 'ms') {
+      if (node.type === 'number' && node.value >= flightTime.minimum && node.value <= flightTime.maximum) ms = node.value;
+      else report(node, `"ms" is a number from ${flightTime.minimum} to ${flightTime.maximum}.`, `Write for example ${flightTime.usual}.`);
+    } else report(key, `"${name}" is not known in motion.`, 'It can hold window and ms.', 'warning');
+  }
+  return flight === 'orbis' ? undefined : { window: flight, ms };
 }
 
 function readSchemes(entry: JsonNode | undefined, api: number, report: Report): Scheme[] {

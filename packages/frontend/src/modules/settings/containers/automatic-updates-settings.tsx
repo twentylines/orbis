@@ -73,7 +73,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
       {status.isError ? (
         <p role="alert">
           Automatic update settings could not be read.{' '}
-          <button type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
+          <button part="button" type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
             Try again
           </button>
         </p>
@@ -86,8 +86,8 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
               <fieldset disabled={!orbis.checked || !ready} className="automatic-updates-modes">
                 <legend>When to update Orbis</legend>
                 {(['idle', 'scheduled'] as const).map((choice) => (
-                  <label key={choice}>
-                    <input type="radio" name={`${id}-mode`} checked={selectedMode === choice} onChange={() => changeMode(choice)} />
+                  <label key={choice} part="form.row">
+                    <input part="radio" type="radio" name={`${id}-mode`} checked={selectedMode === choice} onChange={() => changeMode(choice)} />
                     <span>{choice === 'idle' ? 'When Orbis is idle' : 'After the daily update time'}</span>
                   </label>
                 ))}
@@ -120,7 +120,7 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
             result.error ? (
               <InlineFeedback key={index === 0 ? 'mode' : 'time'}>
                 {result.error}{' '}
-                <button type="button" className="btn btn-outline-primary" onClick={result.retry}>
+                <button part="button" type="button" className="btn btn-outline-primary" onClick={result.retry}>
                   Retry
                 </button>
               </InlineFeedback>

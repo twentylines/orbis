@@ -7,14 +7,16 @@ import type { InstalledTheme } from './themes-api';
 import { ThemeSetting } from './theme-setting';
 import { ThemeStore } from './theme-store';
 
-const { answers, asked, user, tryLook, returnToOrbis } = vi.hoisted(() => ({
+const { answers, asked, user, update, tryLook, returnToOrbis } = vi.hoisted(() => ({
   answers: new Map<string, (init?: RequestInit) => Response>(),
   asked: [] as string[],
   user: { id: 7, operator: true },
+  update: vi.fn(),
   tryLook: vi.fn(async (_choice: unknown) => true),
   returnToOrbis: vi.fn(async () => true),
 }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user }) }));
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: {}, update }) }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
 vi.mock('../loader/theme-loader', () => ({ tryLook, returnToOrbis, followChoice: async () => undefined }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
@@ -131,4 +133,24 @@ test('without a list Settings still offers Default and says what is wrong', asyn
   show(<ThemeSetting />);
   expect(await screen.findByText('The installed themes could not be read.')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Theme/ }).textContent).toContain('Default');
+});
+
+test('operators choose what the Turn off box of a theme acts on, and only while a theme draws one', async () => {
+  installed(hills);
+  const control = () => screen.queryByRole('button', { name: /Turn off and Restart control/ });
+  const wear = (power?: () => null) =>
+    act(() => setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null, power } } as unknown as Look));
+  show(<ThemeSetting />);
+  expect(control()).toBeNull();
+  wear();
+  expect(control()).toBeNull();
+  wear(() => null);
+  expect(control()?.textContent).toContain('Orbis');
+  fireEvent.keyDown(control() as HTMLElement, { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: 'This server' }));
+  expect(update).toHaveBeenCalledWith({ powerControl: 'server' });
+  cleanup();
+  user.operator = false;
+  show(<ThemeSetting />);
+  expect(control()).toBeNull();
 });

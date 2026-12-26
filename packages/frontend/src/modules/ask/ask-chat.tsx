@@ -54,10 +54,12 @@ function Looks({ looks, busy, nameOf }: { looks: readonly AssistantLook[]; busy:
           const Glyph = glyphOf(`${tool} ${title}`.toLowerCase());
           return (
             <button
+              part="chat.source"
               // biome-ignore lint/suspicious/noArrayIndexKey: Tiles are only ever added at the end.
               key={index}
               type="button"
               disabled={!text}
+              aria-busy={reading || undefined}
               aria-expanded={text ? shown === index : undefined}
               aria-controls={text ? id : undefined}
               aria-label={reading ? `Reading ${name}` : subject ? `${name}, ${title}` : name}
@@ -77,7 +79,7 @@ function Looks({ looks, busy, nameOf }: { looks: readonly AssistantLook[]; busy:
       </div>
       {read ? (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Long readings need keyboard scrolling.
-        <section id={id} tabIndex={0} aria-label="What was read">
+        <section part="chat.reading" id={id} tabIndex={0} aria-label="What was read">
           <pre>{read}</pre>
         </section>
       ) : null}
@@ -150,18 +152,18 @@ function Permission({ action, pending, onDecide }: { action: AssistantAction; pe
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
   return (
-    <section className="ask-permission" aria-label={title}>
+    <section part="chat.permission" className="ask-permission" aria-label={title}>
       <div className="ask-permission-top">
         <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
-        <b>{title}</b>
+        <b part="chat.permission.title">{title}</b>
       </div>
       {open ? (
-        <dl>
+        <dl part="facts chat.permission.facts">
           {approval?.changes.length
             ? approval.changes.map(({ label, before, after }) => (
                 <div key={label}>
-                  <dt>{label}</dt>
-                  <dd>
+                  <dt part="facts.name">{label}</dt>
+                  <dd part="facts.value">
                     {before === null ? null : (
                       <>
                         <del>{before || 'Empty'}</del> to{' '}
@@ -174,14 +176,16 @@ function Permission({ action, pending, onDecide }: { action: AssistantAction; pe
             : details.map(({ label, value }, index) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
                 <div key={index}>
-                  <dt>{label}</dt>
-                  <dd tabIndex={value.length > 400 ? 0 : undefined}>{value}</dd>
+                  <dt part="facts.name">{label}</dt>
+                  <dd part="facts.value" tabIndex={value.length > 400 ? 0 : undefined}>
+                    {value}
+                  </dd>
                 </div>
               ))}
           {access.length ? (
             <div>
-              <dt>Access</dt>
-              <dd>
+              <dt part="facts.name">Access</dt>
+              <dd part="facts.value">
                 {access.join(', ')}
                 {approval?.access.complete === false ? ', and maybe more' : ''}
               </dd>
@@ -189,8 +193,8 @@ function Permission({ action, pending, onDecide }: { action: AssistantAction; pe
           ) : null}
           {effects.length ? (
             <div>
-              <dt>Effect</dt>
-              <dd>{effects.map((effect) => effect.replace(/\.$/, '')).join('. ')}.</dd>
+              <dt part="facts.name">Effect</dt>
+              <dd part="facts.value">{effects.map((effect) => effect.replace(/\.$/, '')).join('. ')}.</dd>
             </div>
           ) : null}
         </dl>
@@ -198,11 +202,11 @@ function Permission({ action, pending, onDecide }: { action: AssistantAction; pe
       {action.reviewing ? (
         <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
-        <div className="ask-answers">
-          <button type="button" data-yes="" disabled={pending} aria-label={`Allow: ${title}`} onClick={() => onDecide(action, true)}>
+        <div part="chat.permission.actions" className="ask-answers">
+          <button part="button" type="button" data-yes="" disabled={pending} aria-label={`Allow: ${title}`} onClick={() => onDecide(action, true)}>
             Allow
           </button>
-          <button type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
+          <button part="button" type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
             Decline
           </button>
         </div>
@@ -240,7 +244,7 @@ function Answer({
   const live = useRef(running);
   const blocks = blocksOf(parts);
   return (
-    <article aria-label="Answer" aria-busy={running}>
+    <article part="chat.answer" aria-label="Answer" aria-busy={running}>
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
@@ -260,9 +264,13 @@ function Answer({
           <Markdown key={index} className="ask-text" content={block.text} isPassive hasWords={live.current} />
         ) : null,
       )}
-      {state === 'stopped' && !problem ? <p className="ask-note">Stopped</p> : null}
+      {state === 'stopped' && !problem ? (
+        <p part="chat.note" className="ask-note">
+          Stopped
+        </p>
+      ) : null}
       {problem ? (
-        <p className="ask-note" role="alert">
+        <p part="chat.note" className="ask-note" role="alert">
           <IconAlertTriangle size={18} aria-hidden="true" />
           {problem}
         </p>
@@ -291,12 +299,12 @@ export function AskChat({
   onDecide: Decide;
 }) {
   return (
-    <div className="ask-chat" role="log" aria-label="Conversation">
+    <div part="chat" className="ask-chat" role="log" aria-label="Conversation">
       {/* The place in the conversation is the key, so a question stays the same element when the server answers. */}
       {[...messages, ...(sent ? [sent] : [])].map((message, index) =>
         typeof message === 'string' || message.role === 'person' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Messages are only ever added at the end.
-          <p key={`message-${index}`} className="ask-question" data-new={index >= from || undefined}>
+          <p part="chat.question" key={`message-${index}`} className="ask-question" data-new={index >= from || undefined}>
             {typeof message === 'string' ? message : message.parts.map((part) => (part.type === 'text' ? part.text : ''))}
           </p>
         ) : (
@@ -304,7 +312,7 @@ export function AskChat({
         ),
       )}
       {problem ? (
-        <p className="ask-note" role="alert">
+        <p part="chat.note" className="ask-note" role="alert">
           <IconAlertTriangle size={18} aria-hidden="true" />
           {problem}
         </p>

@@ -91,7 +91,7 @@ export function AppUpdateSchedule({ schedule, pending }: { schedule: ReturnType<
       {status.isError && (
         <p role="alert">
           The schedule could not be loaded.{' '}
-          <button type="button" className="btn btn-secondary" onClick={() => void status.refetch()}>
+          <button part="button" type="button" className="btn btn-secondary" onClick={() => void status.refetch()}>
             Retry
           </button>
         </p>

@@ -234,6 +234,7 @@ export function WallpaperSettings() {
             <div className="appearance-wallpapers">
               {visibleThemePresets.map((preset) => (
                 <button
+                  part="list.item"
                   key={preset}
                   type="button"
                   className="appearance-wallpaper"
@@ -255,11 +256,12 @@ export function WallpaperSettings() {
                       style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 'inherit' }}
                     />
                   </span>
-                  <strong>{presetLabels[preset]}</strong>
+                  <strong part="list.item.label">{presetLabels[preset]}</strong>
                 </button>
               ))}
               {uploaded ? (
                 <button
+                  part="list.item"
                   type="button"
                   className="appearance-wallpaper"
                   disabled={busy}
@@ -272,12 +274,12 @@ export function WallpaperSettings() {
                       <img key={uploadedPreview.source} src={uploadedPreview.source} alt="" onError={uploadedPreview.unavailable} />
                     ) : null}
                   </span>
-                  <strong>Uploaded image</strong>
+                  <strong part="list.item.label">Uploaded image</strong>
                 </button>
               ) : null}
             </div>
             <div className="appearance-actions">
-              <button type="button" disabled={busy} aria-describedby="wallpaper-upload-status" onClick={() => input.current?.click()}>
+              <button part="button" type="button" disabled={busy} aria-describedby="wallpaper-upload-status" onClick={() => input.current?.click()}>
                 <IconUpload size={18} aria-hidden="true" />
                 <span className="orbis-control-label">
                   {operation === 'checking'
@@ -290,7 +292,7 @@ export function WallpaperSettings() {
                 </span>
               </button>
               {uploaded || value.wallpaperImage ? (
-                <button type="button" disabled={busy} onClick={() => void remove()}>
+                <button part="button" type="button" disabled={busy} onClick={() => void remove()}>
                   <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
                   <span className="orbis-control-label">Remove uploaded image</span>
                 </button>
@@ -320,6 +322,7 @@ export function WallpaperSettings() {
               </output>
               {infoError && !busy ? (
                 <button
+                  part="button"
                   type="button"
                   onClick={() => {
                     setMessage('');
@@ -334,10 +337,20 @@ export function WallpaperSettings() {
             <fieldset className="appearance-wallpaper-controls" disabled={busy}>
               <legend>Image layout</legend>
               <SelectionGroup className="appearance-choice">
-                <button type="button" aria-pressed={value.wallpaperFit === 'cover'} onClick={() => updateAppearance({ wallpaperFit: 'cover' })}>
+                <button
+                  part="button"
+                  type="button"
+                  aria-pressed={value.wallpaperFit === 'cover'}
+                  onClick={() => updateAppearance({ wallpaperFit: 'cover' })}
+                >
                   <span className="orbis-control-label">Fill screen</span>
                 </button>
-                <button type="button" aria-pressed={value.wallpaperFit === 'contain'} onClick={() => updateAppearance({ wallpaperFit: 'contain' })}>
+                <button
+                  part="button"
+                  type="button"
+                  aria-pressed={value.wallpaperFit === 'contain'}
+                  onClick={() => updateAppearance({ wallpaperFit: 'contain' })}
+                >
                   <span className="orbis-control-label">Fit whole image</span>
                 </button>
               </SelectionGroup>
@@ -369,6 +382,7 @@ export function WallpaperSettings() {
                 />
               </div>
               <button
+                part="button"
                 type="button"
                 onClick={() => updateAppearance({ wallpaperFit: 'cover', wallpaperX: 50, wallpaperY: 0, wallpaperDim: 0, wallpaperBlur: 0 })}
               >

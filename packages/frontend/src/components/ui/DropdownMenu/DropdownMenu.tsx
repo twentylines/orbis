@@ -40,8 +40,8 @@ const DropdownMenu = ({
 
 const DropdownMenuTrigger = DropdownMenuPrimitive.Trigger;
 
-export function DropdownMenuChevron() {
-  return <IconChevronDown className="orbis-menu-chevron" size={18} stroke={1.75} aria-hidden="true" />;
+export function DropdownMenuChevron({ part }: { part?: string }) {
+  return <IconChevronDown part={part} className="orbis-menu-chevron" size={18} stroke={1.75} aria-hidden="true" />;
 }
 
 const DropdownMenuGroup = DropdownMenuPrimitive.Group;

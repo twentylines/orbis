@@ -2,7 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type Keyboar
 import type { DesktopWindowBounds } from '@runtipi/common/schemas';
 import type { WindowArea } from './window-geometry';
 import { initialAppBounds, restoreAppBounds } from './app-opening';
-import { appSnapTarget, clampAppBounds, resizeAppBounds, splitAppBounds, type AppWindowMode, type ResizeEdge } from './app-window-layout';
+import {
+  appSnapTarget,
+  clampAppBounds,
+  resizeAppBounds,
+  splitAppBounds,
+  type AppWindowMode,
+  type ResizeEdge,
+  type SmallestWindow,
+} from './app-window-layout';
 
 type Gesture = {
   kind: 'move' | 'resize';
@@ -22,6 +30,7 @@ export function useAppWindowGeometry({
   saved,
   categories,
   canSnap = true,
+  minimum,
   moveTarget,
   save,
   place,
@@ -33,12 +42,15 @@ export function useAppWindowGeometry({
   saved?: DesktopWindowBounds;
   categories?: string[];
   canSnap?: boolean;
+  minimum?: SmallestWindow | undefined;
   moveTarget: RefObject<HTMLElement | null>;
   save: (bounds: DesktopWindowBounds) => void;
   place: (mode: AppWindowMode) => void;
   onDetachChange: (detached: boolean) => void;
 }) {
-  const [floating, setFloating] = useState(() => initialAppBounds(area, saved, categories));
+  const [floating, setFloating] = useState(() =>
+    saved && minimum ? clampAppBounds(saved, area, minimum) : initialAppBounds(area, saved, categories),
+  );
   const [draft, setDraft] = useState<DesktopWindowBounds | null>(null);
   const [gestureKind, setGestureKind] = useState<Gesture['kind'] | null>(null);
   const [preview, setPreview] = useState<SnapTarget>(null);
@@ -50,7 +62,7 @@ export function useAppWindowGeometry({
   const detached = useRef(false);
   const detachChanged = useRef(onDetachChange);
   detachChanged.current = onDetachChange;
-  const placed = mode === 'floating' ? clampAppBounds(floating, area) : mode === 'maximized' ? area : splitAppBounds(mode, area, ratio);
+  const placed = mode === 'floating' ? clampAppBounds(floating, area, minimum) : mode === 'maximized' ? area : splitAppBounds(mode, area, ratio);
   const bounds = draft ?? placed;
   const clearTranslation = useCallback(() => {
     translatedElement.current?.style.removeProperty('translate');
@@ -111,7 +123,7 @@ export function useAppWindowGeometry({
       detachChanged.current(true);
     }
     if (gesture.current) gesture.current.changed = true;
-    const clamped = clampAppBounds(next, area);
+    const clamped = clampAppBounds(next, area, minimum);
     const previous = latest.current;
     if (
       target.current === nextTarget &&
@@ -174,7 +186,7 @@ export function useAppWindowGeometry({
       const next =
         active.kind === 'move'
           ? { ...active.bounds, x: active.bounds.x + dx, y: active.bounds.y + dy }
-          : resizeAppBounds(active.bounds, active.edge, dx, dy, area);
+          : resizeAppBounds(active.bounds, active.edge, dx, dy, area, minimum);
       change(next, canSnap && active.kind === 'move' ? appSnapTarget(next, { x: dx, y: dy }, area) : null);
     },
     onPointerUp: (event: PointerEvent<HTMLElement>) => {
@@ -204,7 +216,7 @@ export function useAppWindowGeometry({
     const dx = (direction[0] ?? 0) * step;
     const dy = (direction[1] ?? 0) * step;
     const before = latest.current ?? active.bounds;
-    change(active.kind === 'move' ? { ...before, x: before.x + dx, y: before.y + dy } : resizeAppBounds(before, active.edge, dx, dy, area));
+    change(active.kind === 'move' ? { ...before, x: before.x + dx, y: before.y + dy } : resizeAppBounds(before, active.edge, dx, dy, area, minimum));
   };
   return {
     bounds,
@@ -220,6 +232,10 @@ export function useAppWindowGeometry({
       }
     },
     cancel,
+    put: (next: DesktopWindowBounds) => {
+      setFloating(next);
+      save(next);
+    },
     move: pointer('move'),
     resize: (edge: ResizeEdge) => pointer('resize', edge),
   };

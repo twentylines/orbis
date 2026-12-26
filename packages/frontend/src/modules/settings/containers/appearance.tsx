@@ -25,6 +25,8 @@ import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
 import { useLook } from '@/modules/themes/active-look';
 import { useShownTheme } from '@/modules/themes/library/themes-api';
+import { SoundList } from '@/modules/interface-theme/sound-settings';
+import type { ThemeSounds } from '@/modules/interface-theme/theme-sound-engine';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 
 const presetDescriptions: Record<(typeof visibleThemePresets)[number], string> = {
@@ -88,17 +90,18 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
   );
 }
 
-function ThemeSoundSettings({ accountId }: { accountId: number }) {
+function ThemeSoundSettings({ accountId, theme }: { accountId: number; theme: { name: string; sounds: ThemeSounds } }) {
   const { enabled, volume, save } = useThemeSoundPreferences(accountId);
   return (
     <section className="appearance-section" aria-labelledby="appearance-theme-sounds" data-theme-sound-settings="">
       <div>
         <h2 id="appearance-theme-sounds">Theme sounds</h2>
-        <p>Allow supported themes to play sounds for this account in this browser.</p>
+        <p>Play the sounds of your theme in this browser, or choose your own.</p>
       </div>
       <div className="appearance-material-controls">
         <Switch label="Play theme sounds" checked={enabled} onCheckedChange={(checked) => save(checked, volume)} />
         {enabled ? <AppearanceRange label="Theme sound volume" value={volume} max={100} onChange={(next) => save(true, next)} /> : null}
+        {enabled ? <SoundList accountId={accountId} theme={theme} /> : null}
       </div>
     </section>
   );
@@ -107,7 +110,7 @@ function ThemeSoundSettings({ accountId }: { accountId: number }) {
 export const Appearance = () => {
   const { preferences, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
   const themed = useShownTheme() !== null;
-  const sounds = useLook()?.theme?.sounds;
+  const theme = useLook()?.theme;
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { name, setName, acknowledge: acknowledgeName } = usePreferenceNameDraft(preferences.serverName);
@@ -181,6 +184,7 @@ export const Appearance = () => {
           <div>
             <input
               id="desktop-server-name"
+              part="field"
               aria-labelledby="appearance-server-name"
               aria-invalid={nameInvalid || undefined}
               aria-describedby={nameInvalid ? 'appearance-server-name-error' : undefined}
@@ -218,7 +222,7 @@ export const Appearance = () => {
       <div id="setting-theme-packs">
         <ThemeSetting />
       </div>
-      {sounds ? <ThemeSoundSettings accountId={user.id} /> : null}
+      {theme ? <ThemeSoundSettings accountId={user.id} theme={{ name: theme.name, sounds: theme.sounds ?? {} }} /> : null}
       <section className="appearance-section" aria-labelledby="appearance-preset">
         <div>
           <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>
@@ -234,6 +238,7 @@ export const Appearance = () => {
               <button
                 key={value}
                 type="button"
+                part="list.item"
                 className={`appearance-preset appearance-preset-${value}`}
                 aria-pressed={
                   preferences.preset === value &&
@@ -248,8 +253,8 @@ export const Appearance = () => {
                   <span className="appearance-swatch-light" />
                   <span className="appearance-swatch-dark" />
                 </span>
-                <strong>{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
-                <small>{presetDescriptions[value]}</small>
+                <strong part="list.item.label">{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
+                <small part="list.item.detail">{presetDescriptions[value]}</small>
               </button>
             ))}
           </div>
@@ -286,7 +291,7 @@ export const Appearance = () => {
             onChange={(textScale) => updateAppearance({ textScale })}
           />
           <div className="appearance-actions">
-            <button type="button" onClick={() => updateAppearance({ textScale: 100 })}>
+            <button part="button" type="button" onClick={() => updateAppearance({ textScale: 100 })}>
               <span className="orbis-control-label">Reset text size</span>
             </button>
           </div>
@@ -300,10 +305,10 @@ export const Appearance = () => {
           <p>Compact fits more cards and rows by reducing spacing across Home, Apps, Store, Monitor and Settings. Text size stays the same.</p>
         </div>
         <SelectionGroup className="appearance-choice">
-          <button type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
+          <button part="button" type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
             <span className="orbis-control-label">Comfortable</span>
           </button>
-          <button type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
+          <button part="button" type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
             <span className="orbis-control-label">Compact</span>
           </button>
         </SelectionGroup>
@@ -314,10 +319,10 @@ export const Appearance = () => {
           <p>Export or import theme and workspace settings. Credentials and uploaded images are excluded.</p>
         </div>
         <div className="appearance-actions">
-          <button type="button" onClick={exportSettings}>
+          <button part="button" type="button" onClick={exportSettings}>
             <span className="orbis-control-label">Export settings</span>
           </button>
-          <button type="button" onClick={() => inputRef.current?.click()}>
+          <button part="button" type="button" onClick={() => inputRef.current?.click()}>
             <span className="orbis-control-label">Import settings</span>
           </button>
           <input

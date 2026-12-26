@@ -39,7 +39,7 @@ export const InstallFormField = (props: IProps) => {
           <Tooltip className="tooltip" id={`${controlId}-hint`}>
             {field.hint}
           </Tooltip>
-          <span className="ms-1 form-help" data-tooltip-id={`${controlId}-hint`}>
+          <span part="form.help" className="ms-1 form-help" data-tooltip-id={`${controlId}-hint`}>
             ?
           </span>
         </>

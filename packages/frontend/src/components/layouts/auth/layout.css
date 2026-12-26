@@ -77,3 +77,20 @@
   background: rgb(from var(--desktop-surface) r g b / var(--orbis-auth-opacity, 0.9));
   backdrop-filter: var(--desktop-glass-filter, blur(24px));
 }
+
+.desktop-auth:not(.desktop-auth-setup):has(> .desktop-auth-theme) {
+  display: block;
+  padding: 0;
+}
+.desktop-auth-theme {
+  position: relative;
+  display: grid;
+  grid-template: minmax(100dvh, auto) / minmax(0, 1fr);
+}
+.desktop-auth-form {
+  min-width: 0;
+}
+.desktop-auth-form .text-secondary {
+  /* biome-ignore lint/complexity/noImportantStyles: The shared class would keep its colour on the background of a theme. */
+  color: inherit !important;
+}

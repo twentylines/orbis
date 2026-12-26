@@ -11,10 +11,10 @@
   <if data="updates.available" above="0">
     <if data="widget.size" is="small">
       <part name="widget.header" icon="updates">Updates</part>
-      <if data="updates" above="0">
+      <if data="theme" is="flint"><part name="list"><repeat items="updates" limit="7"><part name="group"><part name="icon" icon="{icon}" /><part name="name">{title}</part><part name="line">{version}</part></part></repeat><if data="updates.system" above="0"><part name="group"><part name="icon" icon="server" /><part name="name">System packages</part><part name="line">{updates.system} to install</part></part></if></part></if><if data="theme" is="flint" not><if data="updates" above="0">
         <part name="icons" kind="stack"><repeat items="updates" limit="4"><part name="icon" icon="{icon}" label="{title}" /></repeat></part>
       </if>
-      <if data="updates" is="0"><part name="icon" icon="server" /></if>
+      <if data="updates" is="0"><part name="icon" icon="server" /></if></if>
       <part name="widget.foot">
       <part name="group" kind="apart">
         <part name="value" value="{updates.available}" detail="ready to install" />
@@ -23,7 +23,7 @@
     </part>
     </if>
     <if data="widget.size" is="medium">
-      <part name="columns">
+      <if data="theme" is="flint"><part name="list"><part name="group"><part name="line">Name</part><part name="line">Version</part></part><repeat items="updates" limit="9"><part name="group"><part name="icon" icon="{icon}" /><part name="name">{title}</part><part name="line">{version}</part></part></repeat><if data="updates.system" above="0"><part name="group"><part name="icon" icon="server" /><part name="name">System packages</part><part name="line">{updates.system} to install</part></part></if></part><part name="widget.foot"><part name="group" kind="apart"><part name="value" value="{updates.available}" detail="ready to install" /><part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates" /></part></part></if><if data="theme" is="flint" not><part name="columns">
         <part name="column">
           <part name="group"><part name="icon" icon="updates" /><part name="name">Updates</part></part>
           <part name="widget.foot">
@@ -53,11 +53,11 @@
             </if>
           </ul>
         </part>
-      </part>
+      </part></if>
     </if>
     <if data="widget.size" is="large">
       <part name="widget.header" icon="updates">Updates</part>
-      <ul>
+      <if data="theme" is="flint"><part name="list"><part name="group"><part name="line">Name</part><part name="line">Version</part></part><repeat items="updates" limit="20"><part name="group"><part name="icon" icon="{icon}" /><part name="name">{title}</part><part name="line">{version}</part></part></repeat><if data="updates.system" above="0"><part name="group"><part name="icon" icon="server" /><part name="name">System packages</part><part name="line">{updates.system} to install</part></part></if></part></if><if data="theme" is="flint" not><ul>
         <repeat items="updates" limit="5">
           <li>
             <part name="group">
@@ -74,7 +74,7 @@
             </part>
           </li>
         </if>
-      </ul>
+      </ul></if>
       <part name="widget.foot">
       <part name="group" kind="apart">
         <part name="value" value="{updates.available}" detail="ready to install" />

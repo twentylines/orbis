@@ -392,10 +392,10 @@ export function ClusterSettings() {
           <div className="cluster-settings-paired">
             <ul className="cluster-settings-servers">
               {rows.map((server, index) => (
-                <li key={server.id}>
-                  <IconServer size={22} aria-hidden="true" />
+                <li part="card" key={server.id}>
+                  <IconServer part="card.icon" size={22} aria-hidden="true" />
                   <div>
-                    <strong>{server.local ? preferences.serverName : server.name}</strong>
+                    <strong part="card.title">{server.local ? preferences.serverName : server.name}</strong>
                     {server.local || !states[index] ? <span>This server</span> : <ServerStateLabel state={states[index]} />}
                     {server.local || !server.url ? null : <span>{server.url.replace(/^https:\/\//i, '')}</span>}
                     {server.url.toLowerCase().startsWith('http://') ? (
@@ -536,7 +536,7 @@ export function ClusterSettings() {
               maxLength={6}
             />
             {pairing.error ? <InlineFeedback className="cluster-pair-error">{pairing.error}</InlineFeedback> : null}
-            <div className="cluster-pair-actions">
+            <div part="form.actions" className="cluster-pair-actions">
               <Button type="button" variant="outline" disabled={busy} onClick={closePairing}>
                 Cancel
               </Button>
@@ -563,6 +563,7 @@ export function ClusterSettings() {
             <div className="cluster-settings-input-action">
               <input
                 id="cluster-name"
+                part="field"
                 disabled={busy}
                 value={clusterName}
                 onChange={(event) => setClusterName(event.target.value)}

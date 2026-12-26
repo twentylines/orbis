@@ -16,7 +16,7 @@ export function AutosavedSettingSwitch({
   className?: string;
   showStatus?: boolean;
 }) {
-  useSettingsPreferenceActivity(toggle.pending, toggle.saved, Boolean(toggle.error));
+  useSettingsPreferenceActivity(toggle.pending, toggle.saved, Boolean(toggle.retry));
   return (
     <div>
       <Switch
@@ -33,7 +33,7 @@ export function AutosavedSettingSwitch({
         <p role="alert">
           {toggle.error}{' '}
           {toggle.retry ? (
-            <button type="button" className="btn btn-outline-primary" onClick={toggle.retry}>
+            <button part="button" type="button" className="btn btn-outline-primary" onClick={toggle.retry}>
               Try again
             </button>
           ) : null}

@@ -41,7 +41,7 @@ function UpdateChoices({ appUrn, name, unfinished, inTask }: Props & { unfinishe
   const button = (wanted: typeof choice, label: string) => {
     const props = { disabled: finish.isPending, onClick: () => ask(wanted) };
     return inTask ? (
-      <button type="button" {...props}>
+      <button part="button" type="button" {...props}>
         {label}
       </button>
     ) : (

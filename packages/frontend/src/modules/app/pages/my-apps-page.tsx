@@ -46,6 +46,8 @@ import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-con
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
+import { ShownModules, useShownModules } from '@/desktop/shown-modules';
+import { appsSection, appsSections } from './apps-sections';
 import { useStorePreview } from './store-preview-context';
 import { appsReturnPath } from './store-preview-navigation';
 import { appDestinations } from '@/desktop/app-destinations';
@@ -75,6 +77,8 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   const opened = useOpenedApps();
   const visible = useWindowVisible();
   const location = useLocation();
+  const current = appsSection(location.search);
+  const shown = useShownModules('apps', current);
   const preview = useStorePreview();
   const containers = useContainerTelemetry('health');
   const { data: apps } = useSuspenseQuery({
@@ -194,11 +198,18 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
       {empty ? null : (
         <RouteHeaderToolbar>
           <section className="app-library-add-actions" aria-label="Add to your library">
-            <button type="button" className="btn" onClick={() => navigate('/apps/create')}>
+            <button part="button" type="button" className="btn" onClick={() => navigate('/apps/create')}>
               <IconLayoutGridAdd size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add custom app</span>
             </button>
-            <button type="button" className="btn" onPointerEnter={addLinkDialog.preload} onFocus={addLinkDialog.preload} onClick={openLink}>
+            <button
+              part="button"
+              type="button"
+              className="btn"
+              onPointerEnter={addLinkDialog.preload}
+              onFocus={addLinkDialog.preload}
+              onClick={openLink}
+            >
               <IconLinkPlus size={18} aria-hidden="true" />
               <span className="orbis-control-label">Add external link</span>
             </button>
@@ -255,20 +266,45 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
     </div>
   );
   const dockerApps = <DockerAppsSection key="docker-apps" filters={filters} target={location.hash} />;
+  const pairedApps = paired.length ? (
+    <Suspense fallback={null}>
+      <PairedServerApps lists={lists} filters={filters} />
+    </Suspense>
+  ) : null;
+  const linkDialog = addLinkOpened ? (
+    <Suspense fallback={null}>
+      <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
+    </Suspense>
+  ) : null;
+
+  if (shown) {
+    const parts = { library, docker: dockerApps, paired: pairedApps };
+    return (
+      <>
+        <ShownModules
+          page="apps"
+          shown={shown}
+          modules={appsSections.map(({ id, label }) => ({
+            id,
+            label,
+            available: parts[id] !== null,
+            headed: true,
+            render: () => <div className="orbis-app-library">{parts[id]}</div>,
+          }))}
+          current={current}
+          open={(id) => void navigate(`/apps?section=${id}`)}
+          back={{ label: 'All apps', run: () => void navigate('/apps') }}
+        />
+        {linkDialog}
+      </>
+    );
+  }
 
   return (
     <div className={clsx('orbis-app-library', { 'is-empty': !paired.length && installed.length === 0 })}>
       {!paired.length && installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
-      {paired.length ? (
-        <Suspense fallback={null}>
-          <PairedServerApps lists={lists} filters={filters} />
-        </Suspense>
-      ) : null}
-      {addLinkOpened ? (
-        <Suspense fallback={null}>
-          <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
-        </Suspense>
-      ) : null}
+      {pairedApps}
+      {linkDialog}
     </div>
   );
 }

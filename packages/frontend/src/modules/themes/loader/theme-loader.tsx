@@ -1,4 +1,3 @@
-import type { PageName } from '@runtipi/common/schemas/theme/registry';
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
@@ -20,7 +19,7 @@ let finish: (() => void) | undefined;
 let trial: AbortController | undefined;
 type Named = ThemeChoice & { look: LookAddress };
 
-const failedPage = (page: PageName, error: unknown) => {
+const failedPage = (page: string, error: unknown) => {
   console.error(`The page ${page} of this theme broke, so Orbis arranges it.`, error);
   const look = currentLook();
   if (!look?.theme) return;
@@ -28,14 +27,20 @@ const failedPage = (page: PageName, error: unknown) => {
   setLook({ ...look, theme: { ...look.theme, pages } });
 };
 const load = (choice: Named, signal: AbortSignal, complete = false) =>
-  loadTheme(choice, { signal, complete, before: shown?.arrangement, onPageFailed: failedPage });
+  loadTheme(choice, { signal, complete, before: shown, onPageFailed: failedPage });
 
 /** Whatever was on its way stops when another look is shown or the session ends, and an offer that nobody took goes. */
 let waiting = new AbortController();
 const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
 function guard() {
-  if (shown) showWayBack({ name: shown.look.theme?.name ?? '', sentinel: manages, toOrbis: () => void returnToOrbis() });
+  if (shown)
+    showWayBack({
+      name: shown.look.theme?.name ?? '',
+      sentinel: manages,
+      mark: shown.placesWayBack && whose === 'mine',
+      toOrbis: () => void returnToOrbis(),
+    });
   else hideWayBack();
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */
@@ -188,7 +193,7 @@ export async function followChoice(choice: ThemeChoice & { manage?: boolean }, {
   offerLook({ ...choice, look }, `${look.name} ${look.version} is ready.`, 'Show it');
 }
 /** What the look of Orbis is, in the terms of a theme. Changing to it takes nothing off the screen. */
-const plainShape = JSON.stringify([false, null, '[]']);
+const plainShape = JSON.stringify([false, null, '[]', null]);
 
 /** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. False when somebody stays because of unsaved work. */
 export async function returnToOrbis() {

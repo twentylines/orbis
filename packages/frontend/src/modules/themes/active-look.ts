@@ -1,9 +1,17 @@
-import type { PageName, SoundName } from '@runtipi/common/schemas/theme/registry';
+import type { Motion, WindowLook } from '@runtipi/common/schemas/theme/manifest';
+import type { SoundName } from '@runtipi/common/schemas/theme/registry';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
+import type { QuestionForm } from '@/components/ui/Dialog/question-form';
 import type { ColourMode } from '@/desktop/colour-mode';
 import type { CategoryView } from '@/desktop/page-frame';
 import type { PageArrangement } from '@/desktop/page-modules';
+import type { ComponentType } from 'react';
+import type { Cover, SessionTemplate } from './session/session-cover';
+import type { LoginScreenProps } from './session/login-screen';
+import type { PowerBoxProps } from './shell/power-question';
+import type { ShellProps } from './shell/theme-shell';
+import type { FrameProps } from './workspace/window-parts';
 
 export type ThemeOfLook = {
   name: string;
@@ -18,7 +26,25 @@ export type ThemeOfLook = {
   appearance: (personal: DesktopAppearance) => DesktopAppearance;
   /** Null is the plain background colour, undefined leaves the wallpaper of the account. */
   wallpaper?: string | null;
-  pages: Partial<Record<PageName, PageArrangement>>;
+  pages: Partial<Record<string, PageArrangement>>;
+  /** Bars, icons and the start menu around the windows. Without it Orbis draws a plain taskbar. */
+  shell?: ComponentType<ShellProps>;
+  /** The title bar and everything else between the edge of a page window and its page. */
+  window?: ComponentType<FrameProps>;
+  /** Name, size and bars of its windows, by page, by category or as "app". */
+  windows?: Record<string, WindowLook>;
+  /** Set when the theme moves things itself. Nothing of Orbis moves then. */
+  motion?: Motion;
+  /** How Orbis asks. Without it questions open from the button that asked. */
+  questions?: QuestionForm;
+  /** The box that logs out, restarts or turns off. Without it Orbis draws its own. */
+  power?: ComponentType<PowerBoxProps>;
+  /** What stands around the sign-in form. */
+  login?: ComponentType<LoginScreenProps>;
+  /** What covers the screen while a session, the server or an update begins or ends. */
+  screens?: Partial<Record<SessionTemplate, ComponentType<{ cover: Cover }>>>;
+  /** Shows that Orbis is suspended, with the button that wakes it. Without it the page leaves for the screen of Orbis. */
+  suspended?: () => void;
   /** Where its sounds are. They are only read for an account that wants to hear them. */
   sounds?: Partial<Record<SoundName, string>>;
   /** Its own pictures for icons of widgets, by their name in the contract. */

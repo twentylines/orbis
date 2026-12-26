@@ -119,7 +119,7 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
   return (
     <section className="settings-passkeys" aria-labelledby={`${formId}-heading`} data-dialog-focus-fallback tabIndex={-1}>
       <div className="settings-security-heading">
-        <IconFingerprint aria-hidden="true" />
+        <IconFingerprint part="section.icon" aria-hidden="true" />
         <h2 id={`${formId}-heading`}>Passkeys</h2>
       </div>
       <p className="text-muted">Sign in with your device, password manager or security key. Your password remains available.</p>

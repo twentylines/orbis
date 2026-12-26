@@ -230,6 +230,7 @@
   display: grid;
   grid-template-columns: 1fr 1fr;
   overflow: hidden;
+  width: 100%;
   height: 57px;
   border-radius: 6px;
   margin-bottom: 5px;
@@ -499,6 +500,12 @@
   border-radius: 50%;
   transform: translateX(-50%);
   background: var(--desktop-accent);
+}
+:root[data-orbis-theme] .appearance-range-slider > span {
+  display: none;
+}
+:root[data-orbis-theme] .appearance-range input {
+  appearance: auto;
 }
 .appearance-range[data-dragging] .appearance-range-track {
   transform: scaleY(1);

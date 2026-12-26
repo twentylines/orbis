@@ -3,12 +3,15 @@ import { createPortal } from 'react-dom';
 import { FramedLook, type Look } from './active-look';
 import type { LoadedTheme } from './loader/load-theme';
 import { loadTheme, themeStyleMark } from './loader/load-theme';
+import { limitMark } from './loader/own-limits';
 import type { LookAddress } from './theme-choice';
 import './theme-frame.css';
 
 const patience = 20_000;
 const sheetsOf = (from: Document) =>
-  [...from.querySelectorAll<HTMLElement>('link[rel="stylesheet"], style')].filter((sheet) => !sheet.hasAttribute(themeStyleMark));
+  [...from.querySelectorAll<HTMLElement>('link[rel="stylesheet"], style')].filter(
+    (sheet) => !sheet.hasAttribute(themeStyleMark) && !sheet.hasAttribute(limitMark),
+  );
 
 /** The page's own styles again, without the theme that is on the screen. */
 async function copyStyles(target: Document) {
@@ -73,6 +76,7 @@ export function ThemeFrame({ name, look, children }: Props) {
     if (!target) return;
     const running = new AbortController();
     let loaded: LoadedTheme | undefined;
+    let limited: ReturnType<LoadedTheme['limit']>;
     const draw = async () => {
       setProblem(undefined);
       target.head.replaceChildren();
@@ -81,10 +85,18 @@ export function ThemeFrame({ name, look, children }: Props) {
       if (address)
         loaded = await loadTheme(
           { theme: address.id, mode: null, scheme: null, look: address },
-          { signal: AbortSignal.any([running.signal, AbortSignal.timeout(patience)]), complete: false, onPageFailed: () => undefined },
+          {
+            signal: AbortSignal.any([running.signal, AbortSignal.timeout(patience)]),
+            complete: false,
+            onPageFailed: () => undefined,
+            elsewhere: true,
+          },
         );
       const atMost = (work: Promise<unknown>) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, patience))]);
       await atMost(styles);
+      if (running.signal.aborted) return loaded?.dispose();
+      limited = loaded?.limit(target);
+      await limited?.ready;
       if (running.signal.aborted) return loaded?.dispose();
       loaded?.dress(target);
       // Orbis takes another font for good when its own is not there at the first drawing.
@@ -100,6 +112,7 @@ export function ThemeFrame({ name, look, children }: Props) {
     });
     return () => {
       running.abort();
+      limited?.stop();
       setDrawn(undefined);
       loaded?.dispose();
     };

@@ -23,6 +23,7 @@ import {
   type TaskCentreView,
 } from './task-centre-model';
 import { useReducedMotion } from './motion-preferences';
+import { usePageFrame } from './page-frame';
 import type { PageModule } from './page-modules';
 import { ShownModules, useShownModules } from './shown-modules';
 import { activityIsHidden, canDismissActivity, completedActivity } from './task-centre-visibility';
@@ -47,6 +48,8 @@ type TaskPanelProps = {
   close: () => void;
   surface?: 'panel' | 'page';
   initialSource?: string;
+  /** The operation the address names. */
+  initialTask?: string | null;
   /** The module the address names, and how to go to another. */
   section?: string | null;
   onSection?: (id: TaskSection | null) => void;
@@ -442,6 +445,7 @@ export function DesktopTaskPanel({
   close,
   surface = 'panel',
   initialSource = 'all',
+  initialTask = null,
   section = null,
   onSection,
   attentionUnavailable,
@@ -465,7 +469,8 @@ export function DesktopTaskPanel({
   const [outcome, setOutcome] = useState('all');
   const [days, setDays] = useState('all');
   const [filtersOpen, setFiltersOpen] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
+  const [selected, setSelected] = useState<string | null>(initialTask);
+  const inUse = usePageFrame()?.inUse;
   const viewElement = useRef<HTMLDivElement>(null);
   const previousPanelHeight = useRef<number | null>(null);
   const body = useRef<HTMLDivElement>(null);
@@ -531,7 +536,8 @@ export function DesktopTaskPanel({
         body.current.scrollTop = 0;
         body.current.style.setProperty('--task-centre-exit-offset', `${-outgoingScroll.current}px`);
       }
-      body.current?.querySelector<HTMLElement>('[data-present="true"] .task-centre-detail-title')?.focus({ preventScroll: true });
+      if (inUse?.() !== false)
+        body.current?.querySelector<HTMLElement>('[data-present="true"] .task-centre-detail-title')?.focus({ preventScroll: true });
       return;
     }
     if (!restoreKey.current) return;
@@ -548,7 +554,7 @@ export function DesktopTaskPanel({
     (target ?? search.current)?.focus({ preventScroll: true });
     if (reduced) target?.scrollIntoView({ block: 'nearest' });
     else revealAfterSlide.current = target ?? null;
-  }, [selected, reduced]);
+  }, [selected, reduced, inUse]);
   useLayoutEffect(() => {
     if (!filtersOpen) return;
     const first = body.current?.querySelector<HTMLButtonElement>('[aria-label="Filter application or service"]');
@@ -849,7 +855,7 @@ export function DesktopTaskPanel({
             {selected ? (
               selectedRecord ? (
                 <TaskDetails owner={visibilityOwner} record={selectedRecord} close={close} back={back} />
-              ) : (
+              ) : loading ? null : (
                 <div part="empty" className="task-centre-empty">
                   <h3>Record no longer available</h3>
                   <p>It may have left the available history. Return to activity to refresh the list.</p>

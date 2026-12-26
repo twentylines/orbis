@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { useContext } from 'react';
 import { Outlet, useLocation, useMatches, useRevalidator } from 'react-router';
 import { DesktopRouteContent, hasOwnHeading } from '@/components/layouts/dashboard/route-content';
 import { Button } from '@/components/ui/Button';
@@ -6,9 +6,7 @@ import { PageTitle } from '@/components/page-title/page-title';
 import { ReloadOffer } from '@/desktop/reload-offer';
 import { RouteSurface } from '@/desktop/route-surface';
 import { pageAt, pageDetails } from './page-registry';
-
-/** The title of the window around a page, so that a category window is headed by its category. */
-export const WindowTitleContext = createContext('');
+import { WindowTitleContext } from './window-title';
 
 export function WindowPage() {
   const { pathname } = useLocation();

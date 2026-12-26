@@ -98,12 +98,12 @@ function Receiving({ value, busy, run }: { value: ClusterSyncSnapshot['receiving
         Choose what this paired server may receive. Customisation is applied only to your account here; accounts and security settings stay local.
       </p>
       {value.configured && !value.usesYourAccount ? (
-        <p className="cluster-sync-warning">
+        <p part="notice" data-level="warning" className="cluster-sync-warning">
           Current receiving choices use another local operator account. Confirming receiving binds customisation to your account.
         </p>
       ) : null}
       <Categories id={id} selected={selected} onChange={setSelected} disabled={busy} />
-      <div className="cluster-sync-actions">
+      <div part="form.actions" className="cluster-sync-actions">
         <Button type="submit" intent="primary" disabled={busy}>
           Confirm receiving
         </Button>
@@ -172,7 +172,9 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
         <span>{host.available ? (host.plan ? statusLabels[host.plan.status] : 'Choose settings to sync') : 'Unavailable · check connection'}</span>
       </div>
       {host.plan && !host.plan.trustCurrent ? (
-        <p className="cluster-sync-warning">Pairing changed. Enable receiving on this server again, then confirm the new sync choices.</p>
+        <p part="notice" data-level="warning" className="cluster-sync-warning">
+          Pairing changed. Enable receiving on this server again, then confirm the new sync choices.
+        </p>
       ) : null}
       {host.plan && !host.plan.usesYourAccount ? (
         <p>These choices use another admin account’s customisation. Confirm the sync choices to use your account.</p>
@@ -205,7 +207,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
             />
             {autoSync.pending || autoSync.saved ? <output>{autoSync.pending ? 'Saving…' : 'Saved'}</output> : null}
             {autoSync.error ? (
-              <p className="cluster-sync-warning" role="alert">
+              <p part="notice" data-level="warning" className="cluster-sync-warning" role="alert">
                 {autoSync.error}{' '}
                 {autoSync.retry ? (
                   <Button type="button" variant="outline" onClick={autoSync.retry}>
@@ -216,7 +218,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
             ) : null}
           </>
         ) : null}
-        <div className="cluster-sync-actions">
+        <div part="form.actions" className="cluster-sync-actions">
           <Button type="submit" intent="primary" disabled={busy || autoSync.pending || (enabled && !selected.length)}>
             Confirm sync choices
           </Button>
@@ -319,7 +321,7 @@ export function ClusterSyncSettings() {
         </p>
       </div>
       <div className="cluster-sync-content">
-        <div className="cluster-sync-actions">
+        <div part="form.actions" className="cluster-sync-actions">
           <Button
             type="button"
             variant="outline"
@@ -333,7 +335,7 @@ export function ClusterSyncSettings() {
         </div>
         {status.isPending ? <output>Reading settings sync…</output> : null}
         {status.isError || error ? (
-          <p className="cluster-sync-warning" role="alert">
+          <p part="notice" data-level="warning" className="cluster-sync-warning" role="alert">
             {error || status.error?.message}
           </p>
         ) : null}

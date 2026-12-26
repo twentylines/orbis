@@ -24,19 +24,21 @@ function task(status: TaskRecord['status'], index = 1): TaskRecord {
 }
 function render(overrides: Partial<Parameters<typeof DesktopTaskPanel>[0]> = {}) {
   return renderToStaticMarkup(
-    <MemoryRouter>
-      <DesktopTaskPanel
-        tasks={[]}
-        loading={false}
-        failed={false}
-        storageUnavailable={false}
-        pendingRequests={0}
-        criticalUpdate={false}
-        retry={mock()}
-        close={mock()}
-        {...overrides}
-      />
-    </MemoryRouter>,
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        <DesktopTaskPanel
+          tasks={[]}
+          loading={false}
+          failed={false}
+          storageUnavailable={false}
+          pendingRequests={0}
+          criticalUpdate={false}
+          retry={mock()}
+          close={mock()}
+          {...overrides}
+        />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
 }
 
@@ -238,4 +240,11 @@ test('filters sit below the activity summary and retain collapsed controls outsi
   expect(summary).toBeGreaterThan(-1);
   expect(filters).toBeGreaterThan(summary);
   expect(markup).toMatch(/aria-hidden="true" inert=""><div class="task-centre-disclosure-content"><div class="task-centre-filters">/);
+});
+
+test('an address opens the details of one operation, and never calls it gone before the history is read', () => {
+  const record = task('failed');
+  expect(render({ tasks: [record], surface: 'page', initialTask: `app:${record.id}` })).toContain('task-centre-detail-title');
+  expect(render({ loading: true, surface: 'page', initialTask: 'app:old' })).not.toContain('Record no longer available');
+  expect(render({ surface: 'page', initialTask: 'app:old' })).toContain('Record no longer available');
 });

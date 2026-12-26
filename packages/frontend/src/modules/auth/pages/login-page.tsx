@@ -12,6 +12,7 @@ import { clearNavigation } from '@/components/startup/navigation-recovery';
 import { routeSession } from '@/lib/route-session';
 import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/api-client/@tanstack/react-query.gen';
 import { preloadAppLogos } from '@/components/app-logo/app-logo';
+import { rememberArrival, rememberCoverPerson } from '@/modules/themes/session/session-cover';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { homeApps } from '@/desktop/workspace-apps';
 import { isTailscaleAddress, isTailscaleHostname } from '@/desktop/platform-access';
@@ -169,6 +170,7 @@ export default () => {
     // first workspace query. Never discard a memory-only credential or an
     // app's forward-auth exchange.
     if (!redirect_url && isTailscaleAddress(window.location.hostname) && canRestoreDashboardSession()) {
+      rememberArrival({ reason: 'logon' });
       window.location.replace(returnTo);
       return;
     }
@@ -226,6 +228,7 @@ export default () => {
     passkeyActive.current = true;
     const attempt = ++passkeyAttempt.current;
     setPasskeyPending(true);
+    rememberCoverPerson({ user: undefined });
     beginSignIn();
     const active = () => boot.isActive() && passkeyActive.current && passkeyAttempt.current === attempt;
     try {
@@ -298,9 +301,10 @@ export default () => {
   ) : null;
   const credentials = (
     <LoginForm
-      onSubmit={(values) =>
-        login.mutate({ body: { password: values.password, redirectUrl: redirect_url ?? undefined, username: values.username.trim() } })
-      }
+      onSubmit={(values) => {
+        rememberCoverPerson({ user: values.username.trim() });
+        login.mutate({ body: { password: values.password, redirectUrl: redirect_url ?? undefined, username: values.username.trim() } });
+      }}
       loading={login.isPending || passkeyPending}
       error={authError?.stage === 'credentials' ? authError.message : undefined}
       onEdit={() => setAuthError(null)}

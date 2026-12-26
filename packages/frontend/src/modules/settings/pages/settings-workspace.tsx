@@ -37,7 +37,7 @@ import {
   type SettingsSection,
 } from '../helpers/settings-catalogue';
 import './settings-page.css';
-import { SettingsSaveActions, SettingsSaveStatus } from './settings-save';
+import { SettingsSaveActions, SettingsSaveProblem, SettingsSaveStatus } from './settings-save';
 import { useSettingsPush } from './settings-push';
 
 const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
@@ -121,7 +121,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
         }
       }}
     >
-      <label data-pointer-focus={pointerFocus} className="settings-search-field" htmlFor={`${id}-search`}>
+      <label part="field" data-pointer-focus={pointerFocus} className="settings-search-field" htmlFor={`${id}-search`}>
         <IconSearch size={20} aria-hidden="true" />
         <input
           ref={search}
@@ -154,6 +154,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
         />
         {query ? (
           <button
+            part="button"
             type="button"
             aria-label="Clear settings search"
             onClick={() => {
@@ -181,6 +182,7 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
             {results.map((entry) => (
               <li key={entry.id}>
                 <button
+                  part="list.item"
                   type="button"
                   onClick={() => choose(entry)}
                   onKeyDown={(event) => {
@@ -201,8 +203,8 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
                   }}
                 >
                   <span>
-                    <strong>{entry.label}</strong>
-                    <small>{settingsSections.find((item) => item.id === entry.section)?.label}</small>
+                    <strong part="list.item.label">{entry.label}</strong>
+                    <small part="list.item.detail">{settingsSections.find((item) => item.id === entry.section)?.label}</small>
                   </span>
                 </button>
               </li>
@@ -252,6 +254,7 @@ export function SettingsWorkspace({
   access,
   browsing = false,
   targeted = false,
+  whole = false,
   onBrowse,
   onSection,
   onSetting,
@@ -261,6 +264,8 @@ export function SettingsWorkspace({
   access: SettingsAccess;
   browsing?: boolean;
   targeted?: boolean;
+  /** Shows the category as Orbis draws it. */
+  whole?: boolean;
   onBrowse?: () => void;
   onSection: (section: SettingsSection) => void;
   onSetting: (entry: SettingEntry) => void;
@@ -279,6 +284,9 @@ export function SettingsWorkspace({
   if (!index) shown.current = current;
   const active = shown.current;
   useSettingsPush(root, compact ? (index ? 'index' : active) : null, targeted);
+  const alone = compact && !index ? active : null;
+  const ownDrawing = usePageArrangement(`settings.${alone ?? ''}`);
+  const drawn = alone !== null && !whole ? ownDrawing : null;
   const [visited, setVisited] = useState<ReadonlySet<SettingsSection>>(() => new Set([active]));
   useEffect(() => {
     setVisited((previous) => retainSettingsSections(previous, active));
@@ -312,14 +320,14 @@ export function SettingsWorkspace({
                 <ActiveIcon size={19} stroke={1.8} />
               </span>
             ) : (
-              <button type="button" aria-label="All settings" onClick={onBrowse}>
+              <button part="button" type="button" aria-label="All settings" onClick={onBrowse}>
                 <IconChevronLeft size={22} aria-hidden="true" />
               </button>
             )}
             <h2>{settingsSections.find((entry) => entry.id === active)?.label}</h2>
           </div>
         ) : null}
-        <SettingsSaveActions />
+        {drawn ? null : <SettingsSaveActions />}
         {compact ? null : <SettingsSearch access={access} onSetting={onSetting} />}
         <SecureConnectionIndicator compact />
       </RouteHeaderToolbar>
@@ -329,9 +337,9 @@ export function SettingsWorkspace({
           <nav className="settings-sidebar" aria-label="Settings categories">
             <SelectionGroup className="settings-category-list">
               {sections.map(({ id, label, disabled, Icon = IconSettings }) => (
-                <button key={id} type="button" disabled={disabled} aria-pressed={active === id} onClick={() => onSection(id)}>
-                  <Icon size={20} stroke={1.75} aria-hidden="true" />
-                  <strong>{label}</strong>
+                <button part="category" key={id} type="button" disabled={disabled} aria-pressed={active === id} onClick={() => onSection(id)}>
+                  <Icon part="category.icon" size={20} stroke={1.75} aria-hidden="true" />
+                  <strong part="category.label">{label}</strong>
                 </button>
               ))}
             </SelectionGroup>
@@ -341,10 +349,19 @@ export function SettingsWorkspace({
           <Index className="settings-index" {...(arrangement ? { 'data-arranged': true } : { 'aria-label': 'Settings categories' })} hidden={!index}>
             <SettingsSearch access={access} onSetting={onSetting} />
             {arrangement ? (
-              <arrangement.View modules={modules} current={index && !browsing ? current : null} open={(id) => onSection(id as SettingsSection)} />
+              // Inside a window it stands above everything else, so it is only there while it is meant.
+              index || !frame?.place ? (
+                <arrangement.View
+                  modules={modules}
+                  current={index && !browsing ? current : null}
+                  open={(id) => onSection(id as SettingsSection)}
+                  above={<SettingsSaveProblem />}
+                />
+              ) : null
             ) : (
               sections.map(({ id, label, description, disabled, Icon = IconSettings }) => (
                 <button
+                  part="category"
                   key={id}
                   type="button"
                   className="settings-index-card"
@@ -352,21 +369,31 @@ export function SettingsWorkspace({
                   disabled={disabled}
                   onClick={() => onSection(id)}
                 >
-                  <span className="settings-index-icon">
+                  <span part="category.icon" className="settings-index-icon">
                     <Icon size={20} stroke={1.75} aria-hidden="true" />
                   </span>
                   <span>
-                    <strong>{label}</strong>
-                    <small>{description}</small>
+                    <strong part="category.label">{label}</strong>
+                    <small part="category.detail">{description}</small>
                   </span>
                 </button>
               ))
             )}
           </Index>
         ) : null}
-        <div className="settings-content" hidden={index}>
+        {drawn ? (
+          <drawn.View
+            key={active}
+            modules={modules}
+            current={null}
+            about={active}
+            open={(id) => onSection(id as SettingsSection)}
+            above={<SettingsSaveProblem />}
+          />
+        ) : null}
+        <div className="settings-content" hidden={index || drawn !== null}>
           {modules
-            .filter(({ id }) => !(index && separate) && !arrangement?.shows(id) && (visited.has(id) || id === active))
+            .filter(({ id }) => !(drawn && id === active) && !(index && separate) && !arrangement?.shows(id) && (visited.has(id) || id === active))
             .map((entry) => (
               <SettingsPanel
                 entering={!visited.has(entry.id)}

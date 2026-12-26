@@ -13,6 +13,8 @@ export default [
     route('monitor', './modules/dashboard/pages/monitor.tsx', { id: 'monitor' }),
     route('updates', './modules/updates/pages/updates.tsx', { id: 'updates' }),
     route('tasks', './modules/tasks/pages/tasks.tsx', { id: 'tasks' }),
+    route('search', './modules/ask/search-page.tsx', { id: 'search' }),
+    route('ask', './modules/ask/ask-page.tsx', { id: 'ask' }),
     route('time-machine', './modules/time-machine/time-machine-page.tsx', { id: 'time-machine' }),
 
     // App store routes

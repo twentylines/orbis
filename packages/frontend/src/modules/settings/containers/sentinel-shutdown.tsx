@@ -1,4 +1,7 @@
 import { readCachedAppearance } from '@/desktop/appearance-cache';
+import { leaveForGood } from '@/lib/departure';
+import { orbisAnswers } from '@/lib/orbis-answers';
+import { drawsCover, currentCover, rememberArrival, useSessionCover } from '@/modules/themes/session/session-cover';
 import { useEffect, useState } from 'react';
 import './sentinel-shutdown.css';
 
@@ -45,6 +48,34 @@ export function SentinelShutdown({ host, closeTab = false }: { host: boolean; cl
       clearTimeout(timer);
     };
   }, [preset, closeTab]);
+
+  useSessionCover(
+    state === 'review'
+      ? null
+      : {
+          template: 'shutdown',
+          reason: 'off',
+          target: host ? 'server' : 'orbis',
+          over: state === 'offline',
+          step: state === 'offline' ? (host ? 'Server offline' : 'Orbis is offline') : host ? 'Shutting down the server' : 'Shutting down Orbis',
+        },
+  );
+  // A theme says that Orbis comes back by itself. The screen of Orbis only tells how.
+  useEffect(() => {
+    const cover = currentCover();
+    if (state !== 'offline' || !cover || !drawsCover(cover)) return;
+    const stop = new AbortController();
+    const look = async () => {
+      const answers = await orbisAnswers(stop.signal);
+      if (stop.signal.aborted) return;
+      if (!answers) return void window.setTimeout(look, 3000);
+      rememberArrival({ reason: 'off' });
+      leaveForGood();
+      window.location.reload();
+    };
+    window.setTimeout(look, 3000);
+    return () => stop.abort();
+  }, [state]);
 
   const title = host ? 'Shutting down the server' : 'Shutting down Orbis';
   return (

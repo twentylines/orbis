@@ -1,7 +1,7 @@
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { getTemplateDiff, syncWithTemplate, type TemplateDiffDto } from '@/api-client';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogSection, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { TranslatableError } from '@/types/error.types';
@@ -101,7 +101,7 @@ export const TemplateSyncDialog = ({ appUrn, anchor, isOpen, onClose }: Template
             if (!busy && isOpen) syncMutation.mutate();
           }}
         />
-        <div className="orbis-dialog-section app-form-fields">
+        <DialogSection className="app-form-fields">
           <p>{t('APP_SYNC_WARNING')}</p>
           <Button type="button" variant="outline" size="sm" aria-expanded={showDiff} onClick={() => setShowDiff(!showDiff)}>
             {showDiff ? t('APP_SYNC_VIEW_OVERVIEW') : t('APP_SYNC_VIEW_DIFF')}
@@ -111,7 +111,7 @@ export const TemplateSyncDialog = ({ appUrn, anchor, isOpen, onClose }: Template
               <TemplateDiff label={t('APP_SYNC_TITLE')} original={diff.current || ''} template={diff.template || ''} />
             </Suspense>
           )}
-        </div>
+        </DialogSection>
       </AnchoredDialogContent>
     </Dialog>
   );

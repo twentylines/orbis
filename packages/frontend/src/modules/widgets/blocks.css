@@ -528,3 +528,20 @@
     animation: none;
   }
 }
+[part="chart.plot"]:has(> .block-live) {
+  position: relative;
+  overflow: hidden;
+}
+.block-live {
+  position: absolute;
+  inset: 0 0 0 auto;
+  block-size: 100%;
+  overflow: visible;
+}
+:where(.block-live [part="chart.line"]) {
+  visibility: visible;
+  stroke: var(--orbis-tint, var(--desktop-accent));
+}
+:where(.block-live [part="chart.area"]) {
+  fill: none;
+}

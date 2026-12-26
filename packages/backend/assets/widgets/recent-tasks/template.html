@@ -44,7 +44,7 @@
       </repeat>
       <part name="column">
         <part name="group"><part name="icon" icon="tasks" /><part name="name">Last tasks</part></part>
-        <ul>
+        <if data="theme" is="flint"><part name="list"><repeat items="tasks" limit="8"><part name="group"><part name="icon" icon="{icon}" tone="{level}" /><part name="name">{title}</part><part name="line">{status}</part></part></repeat></part></if><if data="theme" is="flint" not><ul>
           <repeat items="tasks" limit="3">
             <li>
               <part name="group">
@@ -53,7 +53,7 @@
               </part>
             </li>
           </repeat>
-        </ul>
+        </ul></if>
       </part>
     </part>
   </if>
@@ -81,7 +81,13 @@
 <if data="widget.size" is="large">
   <part name="widget.header" icon="tasks">Tasks</part>
   <if data="tasks" above="0">
-    <ul>
+    <if data="theme" is="flint"><if data="working" above="0"><ul><repeat items="working" limit="2">
+        <li>
+          <part name="group" kind="apart"><part name="name">{title} {name}</part><if data="percent"><part name="line">{percent}</part></if></part>
+          <part name="gauge" kind="bar" value="{percent}" label="{title} {name}" />
+          <part name="line">{step}</part>
+        </li>
+      </repeat></ul></if><part name="list"><part name="group"><part name="line">Name</part><part name="line">Status</part><part name="line">Time</part></part><repeat items="tasks" limit="20"><part name="group"><part name="icon" icon="{icon}" tone="{level}" /><part name="name">{title}</part><part name="line">{status}</part><part name="line">{time}</part></part></repeat></part></if><if data="theme" is="flint" not><ul>
       <repeat items="working" limit="2">
         <li>
           <part name="group" kind="apart"><part name="name">{title} {name}</part><if data="percent"><part name="line">{percent}</part></if></part>
@@ -98,7 +104,7 @@
           </part>
         </li>
       </repeat>
-    </ul>
+    </ul></if>
   </if>
   <if data="tasks" is="0">
     <part name="icon" icon="check" tone="success" />

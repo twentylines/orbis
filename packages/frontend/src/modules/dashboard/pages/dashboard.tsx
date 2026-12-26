@@ -13,6 +13,8 @@ import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 import { useDesktopWindows } from '@/desktop/window-viewport';
 import { AppTabIndicator } from '@/desktop/app-tab-indicator';
 import { useAppContext } from '@/context/app-context';
+import { usePageArrangement } from '@/desktop/page-modules';
+import { homeSections } from './home-sections';
 import { useTasks, taskIsActive, taskLabels, taskStates } from '@/desktop/tasks';
 import { IconApps, IconGripVertical, IconTrash, IconSettings, IconDownload, IconPencil, IconCheck } from '@tabler/icons-react';
 import { maximumPlacements } from '@runtipi/common/schemas/widgets';
@@ -56,6 +58,7 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
 
 function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const openApp = useAppLauncher();
+  const arrangement = usePageArrangement('home');
   const access = usePlatformAccess();
   const blockedEmbeds = useBlockedAppEmbeds();
   const { userSettings, user } = useAppContext();
@@ -298,7 +301,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           </div>
         </div>
         {apps.isLoadingError ? (
-          <div className="workspace-message" role="alert">
+          <div part="notice" data-level="error" className="workspace-message" role="alert">
             Applications could not be loaded.{' '}
             <button type="button" onClick={() => apps.refetch()}>
               Retry
@@ -339,7 +342,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           </div>
         ) : null}
         {installed.length > 0 && !homeIds.length ? (
-          <div className="workspace-message">
+          <div part="notice" className="workspace-message">
             <p>No pinned apps.</p>
             {editing ? null : (
               <button
@@ -508,6 +511,23 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
       />
     ),
   };
+
+  if (arrangement)
+    return (
+      <arrangement.View
+        modules={homeSections.map(({ id, label, card }) => ({
+          id,
+          label,
+          available: card ? !workspace.hidden.includes(card) : home.placed.length > 0,
+          headed: true,
+          render: () => (
+            <div className="workspace">
+              {card ? widgets[card] : home.placed.map((placed) => <Widget key={homeItem(placed)} id={placed.widget} size={placed.size} />)}
+            </div>
+          ),
+        }))}
+      />
+    );
 
   const resetLayout = () => {
     hasEdited.current = true;

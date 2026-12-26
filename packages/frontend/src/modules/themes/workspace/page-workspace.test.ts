@@ -4,6 +4,7 @@ import { discardThen, openPages } from '@/desktop/open-pages';
 import type { Draft } from '@/desktop/page-frame';
 import { leavingForGood } from '@/lib/departure';
 import { startWindowStack, topWindow } from '@/desktop/window-stack';
+import type { WindowNames } from './page-registry';
 import { createPageWorkspace, type BrowserRouter, type SavedWindow } from './page-workspace';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
@@ -15,8 +16,8 @@ afterEach(async () => {
 });
 
 type Ask = (titles: readonly string[]) => Promise<boolean>;
-type Extra = { saved?: SavedWindow[]; reloaded?: boolean; first?: string; sends?: Record<string, string> };
-async function start(at = '/dashboard', ask: Ask = async () => true, { saved = [], reloaded, first, sends = {} }: Extra = {}) {
+type Extra = { saved?: SavedWindow[]; reloaded?: boolean; first?: string; names?: WindowNames; sends?: Record<string, string> };
+async function start(at = '/dashboard', ask: Ask = async () => true, { saved = [], reloaded, first, names = {}, sends = {} }: Extra = {}) {
   const loads: string[] = [];
   const documentLoads: string[] = [];
   const failing = new Set<string>();
@@ -40,6 +41,7 @@ async function start(at = '/dashboard', ask: Ask = async () => true, { saved = [
     routes,
     opensInWindows: (page) => page === 'settings',
     ask,
+    names: () => names,
     store: { read: () => saved, write: (windows) => kept.splice(0, kept.length, ...windows) },
   });
   const detach = workspace.attach(browser as unknown as BrowserRouter, {
@@ -469,4 +471,15 @@ it('does not ask a second time when only the focus comes back to the tab', async
   await send('mousedown');
   expect(ask).toHaveBeenCalledTimes(2);
   tab.remove();
+});
+
+it('gives an app of the store the window of that app, before and after it is installed', async () => {
+  const desk = await start('/app-store', undefined, { names: { store: { title: 'Programs' }, app: { title: '{app.title} Properties' } } });
+  await desk.inside('store', '/app-store/main/radarr');
+  expect(desk.keys()).toEqual(['store', 'app.main/radarr']);
+  expect(desk.at('store')).toBe('/app-store');
+  expect(desk.window('app.main/radarr')).toMatchObject({ page: 'apps', app: 'main/radarr', title: '{app.title} Properties' });
+  await desk.inside('app.main/radarr', '/apps/main/radarr');
+  expect(desk.keys()).toEqual(['store', 'app.main/radarr']);
+  expect(desk.at('app.main/radarr')).toBe('/apps/main/radarr');
 });

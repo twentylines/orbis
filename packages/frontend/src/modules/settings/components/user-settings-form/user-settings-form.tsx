@@ -164,7 +164,9 @@ export const UserSettingsForm = (props: IProps) => {
       <Tooltip className="tooltip" anchorSelect={`.${name}-hint`}>
         {hint}
       </Tooltip>
-      <span className={`ms-1 form-help ${name}-hint`}>?</span>
+      <span part="form.help" className={`ms-1 form-help ${name}-hint`}>
+        ?
+      </span>
     </>
   );
   const textSetting = <K extends Exclude<Field, 'appDataPath' | 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig'>>(
@@ -191,7 +193,7 @@ export const UserSettingsForm = (props: IProps) => {
   };
 
   return (
-    <form className="settings-general-form flex flex-col mt-2" onSubmit={(event) => event.preventDefault()}>
+    <form part="form" className="settings-general-form flex flex-col mt-2" onSubmit={(event) => event.preventDefault()}>
       <fieldset className="settings-save-fields">
         <div className="settings-general-toggles">
           <div className="settings-guest-dashboard">
@@ -259,7 +261,7 @@ export const UserSettingsForm = (props: IProps) => {
         {advancedSettings && (
           <div>
             <div className="d-flex mb-2">
-              <IconAdjustmentsCode className="me-2" />
+              <IconAdjustmentsCode part="section.icon" className="me-2" />
               <h2 className="text-2xl font-bold mb-0">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE')}</h2>
             </div>
             <p className="mb-4">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE')}</p>

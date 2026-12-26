@@ -32,6 +32,7 @@ export const desktopPreferencesSchema = type({
   'windows?': desktopWindowsSchema,
   'appLaunch?': appLaunchSchema,
   'showLogicalProcessors?': 'boolean',
+  'powerControl?': type.enumerated('orbis', 'server'),
   'showStoreRecommendations?': 'boolean',
   'hiddenStoreRecommendationCategories?': type
     .enumerated('media', 'gaming', 'ai', 'finance', 'development', 'automation', 'utilities')

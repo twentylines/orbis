@@ -2,13 +2,17 @@
  * The way out of any look. It lives in its own closed tree in the top layer of the browser, so that no style of a theme
  * reaches, covers or hides it, and it works without React, because a look may have broken the page.
  */
-export type WayBack = { name: string; toOrbis: () => void; sentinel: boolean };
+/** `mark`: the theme has its own button for it, so this one only stays as a small mark. */
+export type WayBack = { name: string; mark?: boolean; toOrbis: () => void; sentinel: boolean };
 
 const style = `
 :host { all: initial; }
 * { box-sizing: border-box; font: 500 14px/1.4 system-ui, sans-serif; }
 .box { position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; }
 .handle { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.mark { width: 24px; height: 24px; background: none; border-color: transparent; }
+.mark svg { width: 12px; height: 12px; opacity: 0.6; }
+.mark:is(:hover, :focus-visible) svg { opacity: 1; }
 .panel { width: min(280px, calc(100vw - 16px)); padding: 16px; border-radius: 16px; background: #16211f; color: #f5f8f2; border: 1px solid #4c5c58; display: grid; gap: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .4); }
 .panel p { margin: 0; }
 .panel strong { font-weight: 700; }
@@ -45,7 +49,11 @@ export function freeHeight(root: Pick<Document, 'elementsFromPoint'> = document)
       [8, 24, 39].some((y) =>
         root
           .elementsFromPoint(width - x, height - up - y)
-          .some((element) => !element.closest('[data-orbis-way-back]') && element.closest('a, button, input, select, textarea, [role="button"]')),
+          .some(
+            (element) =>
+              !element.closest('[data-orbis-way-back]') &&
+              element.closest('a, button, input, select, textarea, [role="button"], [part~="taskbar"], [part~="start.menu"]'),
+          ),
       ),
     );
   for (let up = 0; up < Math.min(step * 5, height / 2); up += step) if (!taken(up)) return up;
@@ -82,13 +90,13 @@ function open() {
 }
 
 /** A theme may place its own control too, but only this one is out of its reach, so it always stays. */
-export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
+export function showWayBack({ name, mark, toOrbis, sentinel }: WayBack) {
   const { box, raise, shadow } = open();
   const panel = make('div', 'panel');
   panel.hidden = true;
   panel.setAttribute('role', 'group');
   panel.setAttribute('aria-label', 'Look');
-  const handle = button('', () => turn(panel.hidden), 'handle');
+  const handle = button('', () => turn(panel.hidden), mark ? 'handle mark' : 'handle');
   handle.innerHTML = logo;
   handle.setAttribute('aria-label', 'Change the look');
   const turn = (shown: boolean) => {
@@ -124,7 +132,8 @@ export function showWayBack({ name, toOrbis, sentinel }: WayBack) {
   };
   let size = '';
   const place = () => {
-    const now = `${window.innerWidth} ${window.innerHeight}`;
+    const bar = document.querySelector<HTMLElement>('[part~="taskbar"]');
+    const now = `${window.innerWidth} ${window.innerHeight} ${bar?.offsetHeight}`;
     if (now === size) return;
     size = now;
     box.style.translate = `0 -${freeHeight()}px`;

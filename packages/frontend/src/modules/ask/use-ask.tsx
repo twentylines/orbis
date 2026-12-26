@@ -36,7 +36,23 @@ const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyl
 export type AskView = 'search' | 'chat' | 'earlier';
 
 /** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
-export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope: AskScope; reduced: boolean; onLeave: () => void }) {
+export function useAsk({
+  open,
+  scope,
+  reduced,
+  onLeave,
+  home = 'search',
+  first = null,
+}: {
+  open: boolean;
+  scope: AskScope;
+  reduced: boolean;
+  onLeave: () => void;
+  /** Where it starts and goes back to. */
+  home?: AskView;
+  /** The conversation it starts with. */
+  first?: string | null;
+}) {
   const { user, assistantReady } = useAppContext();
   const client = useQueryClient();
   const refused = useRefusal();
@@ -46,8 +62,8 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
   const cluster = useContext(ClusterContext);
   const [text, setText] = useState('');
   const [selected, setSelected] = useState(0);
-  const [view, setView] = useState<AskView>('search');
-  const [id, setId] = useState<string | null>(null);
+  const [view, setView] = useState<AskView>(home);
+  const [id, setId] = useState(first);
   const [notice, setNotice] = useState<{ id: string; detail: string }>();
   const [removing, setRemoving] = useState<KnownApp>();
   const [deleting, setDeleting] = useState<string>();
@@ -182,7 +198,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
     doer.clear();
   };
   const fresh = () => {
-    setView('search');
+    setView(home);
     setId(null);
     setSent(undefined);
     setSelected(0);
@@ -190,6 +206,11 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
     ask.reset();
     decide.reset();
     stop.reset();
+  };
+  const openConversation = (next: string) => {
+    fresh();
+    setId(next);
+    setView('chat');
   };
   const busy = ask.isPending || running;
   const send = (question = text.trim() || suggestion) => {
@@ -279,11 +300,7 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
         setView('earlier');
         setSelected(0);
       },
-      conversation: ({ id: next }) => {
-        fresh();
-        setId(next);
-        setView('chat');
-      },
+      conversation: ({ id: next }) => openConversation(next),
     };
     (acts[todo.kind] as (one: AskAct) => void)(todo);
   };
@@ -346,6 +363,12 @@ export function useAsk({ open, scope, reduced, onLeave }: { open: boolean; scope
       setSelected(0);
     },
     hasEarlier: Boolean(list.data?.length),
+    conversations: list.data,
+    listProblem: list.error?.message,
+    current: id,
+    title: data?.title,
+    openConversation,
+    askDelete: setDeleting,
     /** What Enter does goes to an AI. */
     usesAi: ai && (view === 'chat' || (rows[at]?.id === 'ask' && (typed !== '' || view === 'search'))) && !doing,
     working: busy || flying,

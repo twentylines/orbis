@@ -2,16 +2,22 @@ import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { modules as contract } from '@runtipi/common/schemas/theme/registry';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { useState, type ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { PageArrangementsContext, type PageArrangement } from '@/desktop/page-modules';
 import { settingsSections, type SettingsSection } from '@/modules/settings/helpers/settings-catalogue';
 import { settingsModules, SettingsWorkspace } from '@/modules/settings/pages/settings-workspace';
 import { createPageArrangement } from './page-arrangement';
 
-vi.mock('./theme-scope', () => ({
-  useThemeScope: () => ({ types: { values: { 'server.name': 'text' }, lists: {} }, values: { 'server.name': serverName }, lists: {} }),
+vi.mock('./theme-scope', async () => {
+  const { themeTypes } = await vi.importActual<typeof import('./template-names')>('./template-names');
+  return { useThemeScope: (_: unknown, { lists }: { lists: object }) => ({ types: themeTypes, values: { 'server.name': serverName }, lists }) };
+});
+vi.mock('./page-readings', () => ({ liveNames: new Set(), usePageReadings: () => ({ values: {}, lists: {}, readings: 0 }) }));
+vi.mock('@/modules/widgets/template-actions', () => ({
+  pageAddress: (name: string) => `/${name.replace('.', '?section=')}`,
+  useTemplateActions: () => ({ press: () => undefined, able: () => false, question: null }),
 }));
-vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () => ({ press: () => undefined, question: null }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
 
 beforeEach(() => {
@@ -75,7 +81,7 @@ test('a template orders, groups and opens modules, and what it leaves out is und
     <module name="settings.security" as="icon" class="big"/>
     <module name="settings.about"/>
     <module name="settings.general" as="list"/>`);
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   const root = view.container.querySelector('.page-arrangement') as HTMLElement;
   expect(root.textContent).toContain('Settings of Attic');
   const more = root.querySelector('.page-more') as HTMLElement;
@@ -92,9 +98,32 @@ test('a template orders, groups and opens modules, and what it leaves out is und
   expect(view.getByRole('button', { name: /^Time Machine/ })).toHaveProperty('disabled', true);
 });
 
+test.each([
+  ['a list', '<repeat items="categories"><part name="list.item" action="open-page">{title}</part></repeat>'],
+  ['a table', '<table items="categories" action="open-page"><column field="title" label="Name"/></table>'],
+  [
+    'a choice with a button',
+    '<repeat items="categories" selects="none"><part name="list.item">{title}</part></repeat><chosen items="categories"><part name="button" action="open-page">Open</part></chosen>',
+  ],
+])('%s of the categories is not repeated under More, only what it cannot open', (_, template) => {
+  const view = render(<Settings arrangement={arrange(template)} />, { wrapper: MemoryRouter });
+  expect(names(view.container.querySelectorAll('.page-more [data-module]'))).toEqual(['time-machine']);
+});
+
+test('a list that opens nothing, or not all, leaves the rest under More', () => {
+  const some = render(
+    <Settings arrangement={arrange('<repeat items="categories" limit="2"><part name="list.item" action="open-page">{title}</part></repeat>')} />,
+    { wrapper: MemoryRouter },
+  );
+  expect(some.container.querySelectorAll('.page-more [data-module]')).toHaveLength(settingsSections.length - 2);
+  some.unmount();
+  const none = render(<Settings arrangement={arrange('<repeat items="categories"><p>{title}</p></repeat>')} />, { wrapper: MemoryRouter });
+  expect(none.container.querySelectorAll('.page-more [data-module]')).toHaveLength(settingsSections.length);
+});
+
 test('a module shown inside the page exists once, one that opens gets the page alone', async () => {
   const arrangement = arrange('<module name="settings.about"/><module name="settings.security" as="card"/><slot name="more"/>');
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   fireEvent.click(view.getByRole('button', { name: /^Security/ }));
   await vi.waitFor(() => expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull());
   expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true);
@@ -102,14 +131,14 @@ test('a module shown inside the page exists once, one that opens gets the page a
 });
 
 test('nothing changes without a template', () => {
-  const view = render(<Settings />);
+  const view = render(<Settings />, { wrapper: MemoryRouter });
   expect(view.container.querySelector('.settings-index, [data-module], [data-arranged]')).toBeNull();
   expect(view.getByRole('navigation', { name: 'Settings categories' }).className).toBe('settings-sidebar');
 });
 
 test('changing a condition before a group keeps its draft', () => {
   const arrangement = arrange('<if data="server.name"><p>{server.name}</p></if><div><module name="settings.security"/></div>');
-  const view = render(<Settings arrangement={arrangement} />);
+  const view = render(<Settings arrangement={arrangement} />, { wrapper: MemoryRouter });
   const draft = view.getByLabelText('Draft security');
   serverName = '';
   view.rerender(<Settings arrangement={arrangement} />);
@@ -118,9 +147,49 @@ test('changing a condition before a group keeps its draft', () => {
 });
 
 test('opening a category from More mounts only the visible panel', async () => {
-  const view = render(<Settings arrangement={arrange('<module name="settings.about"/>')} />);
+  const view = render(<Settings arrangement={arrange('<module name="settings.about"/>')} />, { wrapper: MemoryRouter });
   fireEvent.click(view.getByRole('button', { name: /^Security/ }));
   await vi.waitFor(() => expect(view.container.querySelector('.settings-index')?.hasAttribute('hidden')).toBe(true));
   expect(view.getAllByLabelText('Draft security')).toHaveLength(1);
   expect(view.getByLabelText('Draft security').closest('[hidden]')).toBeNull();
+});
+
+test('what a template opens with its own button is not listed again, and a place for the rest may stand in a closed tab', () => {
+  const linked = render(<Settings arrangement={arrange('<part name="button" action="open-page" target="settings.logs">Logs</part>')} />, {
+    wrapper: MemoryRouter,
+  });
+  const listed = names(linked.container.querySelectorAll('.page-more [data-module]'));
+  expect(listed).toContain('security');
+  expect(listed).not.toContain('logs');
+  cleanup();
+  const tabs = render(
+    <Settings arrangement={arrange('<tabs><tab label="One"><p>one</p></tab><tab label="Rest"><slot name="more"/></tab></tabs>')} />,
+    { wrapper: MemoryRouter },
+  );
+  expect(tabs.container.querySelector('.page-more')).toBeNull();
+  fireEvent.mouseDown(tabs.getByRole('tab', { name: 'Rest' }), { button: 0 });
+  expect(tabs.container.querySelector('.page-more')).toBeTruthy();
+});
+
+test('a chosen entry that grows is moved into view in its own list, and nothing around the list moves', () => {
+  const arrangement = arrange(
+    '<repeat items="categories" selects="none"><part name="list.item">{title}<if data="selected"> and its buttons</if></part></repeat>',
+  );
+  const view = render(
+    <div data-testid="around" style={{ overflowY: 'hidden' }}>
+      <div data-testid="list" style={{ overflowY: 'auto' }}>
+        <Settings arrangement={arrangement} />
+      </div>
+    </div>,
+    { wrapper: MemoryRouter },
+  );
+  const [list, around] = [view.getByTestId('list'), view.getByTestId('around')];
+  const entry = view.container.querySelectorAll<HTMLElement>('[data-choice]')[2] as HTMLElement;
+  const box = (top: number, bottom: number) => () => ({ top, bottom }) as DOMRect;
+  list.getBoundingClientRect = box(0, 100);
+  entry.getBoundingClientRect = () => (entry.textContent?.includes('buttons') ? box(80, 140)() : box(80, 100)());
+  fireEvent.click(entry);
+  expect(entry.textContent).toContain('buttons');
+  expect(list.scrollTop).toBe(40);
+  expect(around.scrollTop).toBe(0);
 });

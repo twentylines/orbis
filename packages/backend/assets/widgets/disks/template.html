@@ -42,7 +42,7 @@
     <repeat items="disks" limit="1">
       <part name="widget.header" icon="disk" detail="{percent} used">{title}</part>
       <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97"><part name="fact" kind="used" label="Used space">{used}</part><part name="fact" kind="free" label="Free space">{free}</part></part>
-      <if data="theme" is="daymoon"><part name="fact" label="Capacity">{total}</part></if><if data="theme" is="daymoon" not><part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part></if>
+      <if data="theme" is="daymoon"><part name="fact" label="Capacity">{total}</part></if><if data="theme" is="daymoon" not><if data="theme" is="flint"><part name="divider" /><part name="fact" label="Capacity">{total}</part><part name="fact" label="In use">{percent}</part></if><part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part></if>
     </repeat>
   </if>
   <if data="disks" is="2">
@@ -51,7 +51,7 @@
         <part name="column">
           <part name="gauge" kind="fill" value="{percent}" label="{title} used" warning="above 90" error="above 97"><part name="fact" kind="used" label="Used space">{used}</part><part name="fact" kind="free" label="Free space">{free}</part></part>
           <part name="group"><part name="icon" icon="disk" /><part name="name">{title}</part></part>
-          <if data="theme" is="daymoon"><part name="fact" label="Capacity">{total}</part></if><if data="theme" is="daymoon" not><part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part></if>
+          <if data="theme" is="daymoon"><part name="fact" label="Capacity">{total}</part></if><if data="theme" is="daymoon" not><if data="theme" is="flint"><part name="divider" /><part name="fact" label="Capacity">{total}</part><part name="fact" label="In use">{percent}</part></if><part name="widget.foot"><part name="value" value="{free}" detail="free of {total}" /></part></if>
         </part>
       </repeat>
     </part>

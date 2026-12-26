@@ -190,7 +190,7 @@ const SelectTrigger = ({ className, error, label, children, value: _value, onCle
           <span id={valueId} className="orbis-select-value">
             {children}
           </span>
-          <DropdownMenuChevron />
+          <DropdownMenuChevron part="select.icon" />
         </DropdownMenuTrigger>
       </div>
       {message && (
@@ -250,7 +250,7 @@ const SelectItem = ({ className, children, textValue, ...props }: ItemProps) => 
       <span part="menu.item.label" className="orbis-select-item-text">
         {text ? <WrapWords text={text} /> : children}
       </span>
-      <span className="orbis-select-item-indicator" aria-hidden="true">
+      <span part="menu.item.tick" className="orbis-select-item-indicator" aria-hidden="true">
         <Menu.ItemIndicator>
           <IconCheck size={20} />
         </Menu.ItemIndicator>

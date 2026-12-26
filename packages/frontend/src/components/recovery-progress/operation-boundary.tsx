@@ -58,6 +58,7 @@ import {
   type MaintenanceOperation,
 } from './operation-continuity';
 import { useOperationDeparture } from './use-operation-departure';
+import { rememberArrival, useSessionCover } from '@/modules/themes/session/session-cover';
 import { restorePresentation } from './restore-presentation';
 import {
   confirmResetSnapshot,
@@ -294,6 +295,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const continuity = useOperationDeparture(
     operationJob?.status === 'rolled-back' ? null : operationJob,
     bootReady || !snapshot || snapshot.state !== 'idle' || Boolean(snapshot.unavailable),
+    () => {
+      if (core) rememberArrival(core.phase === 'returned' ? { reason: 'update-undone', problem: core.message } : { reason: 'update' });
+    },
   );
   useEffect(() => {
     if (!visible || replaced) return;
@@ -797,7 +801,30 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             : server.state === 'checking' && !operation.current
               ? 'Checking server'
               : 'Restoring');
-  if (resetPhase === 'accepted' || (resetPhase === 'handoff' && observedReset.current) || resetSceneVisible(snapshot, observedReset.current))
+  const resetting =
+    resetPhase === 'accepted' || (resetPhase === 'handoff' && observedReset.current) || resetSceneVisible(snapshot, observedReset.current);
+  const sceneOpen = Boolean(pendingPreparation) || held || (!showChildren && !checkingArrival && snapshot !== null);
+  const undone = core?.phase === 'recovering' || core?.phase === 'returned';
+  useSessionCover(
+    // Whenever somebody has to read or decide something, the screen of Orbis stands alone.
+    sceneOpen &&
+      !resetting &&
+      !refused &&
+      !interrupted &&
+      !hostRecovery &&
+      kind !== 'restore' &&
+      (core || pendingPreparation || ['updating', 'downgrading'].includes(server.state))
+      ? {
+          template: 'shutdown',
+          reason: undone ? 'update-undone' : 'update',
+          target: 'orbis',
+          step: progressStatus ?? coreStage ?? title,
+          progress: download?.totalBytes ? (download.currentBytes / download.totalBytes) * 100 : undefined,
+          problem: (undone && core?.message) || (overdue ? 'This is taking longer than usual.' : undefined),
+        }
+      : null,
+  );
+  if (resetting)
     return (
       <>
         {resetRecovery ? (
@@ -844,7 +871,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         </OperationStartupContext.Provider>
       ) : null}
       <RecoveryScene
-        open={Boolean(pendingPreparation) || held || (!showChildren && !checkingArrival && snapshot !== null)}
+        open={sceneOpen}
         title={pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Reconnecting to Orbis' : title}
         status={progressStatus}
         variant={reconnecting && !core && !pendingPreparation ? 'restart' : kind}

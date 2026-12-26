@@ -6,7 +6,7 @@ import { leaveForGood } from '@/lib/departure';
 import { dropWindow, raiseWindow, topWindow, windowOrder } from '@/desktop/window-stack';
 import { createPageHistory, sameMark, type Mark, type PageHistory, type Popped } from './page-history';
 import { createPageRouter, type HistoryEntry, type PageRouterHandle } from './page-router';
-import { pagePath, windowTarget, type PageId, type PageLocation, type WindowTarget } from './page-registry';
+import { pagePath, windowTarget, type PageId, type PageLocation, type WindowNames, type WindowTarget } from './page-registry';
 
 export type PageWindow = WindowTarget & {
   /** `key` names what the window shows. This names the window itself: reopened, it is another one. */
@@ -17,6 +17,8 @@ export type PageWindow = WindowTarget & {
   unsaved: boolean;
   /** Where it was put. Without it the window chooses a place itself. */
   bounds?: DesktopWindowBounds;
+  /** Set when the windows were arranged, so that this one goes there. */
+  arranged?: DesktopWindowBounds;
   /** Counts up, so that each new window can start a little further down. */
   order: number;
 };
@@ -32,6 +34,9 @@ export type SavedWindow = { place: PageLocation; minimised: boolean; maximised: 
 export type WindowStore = { read: () => SavedWindow[]; write: (windows: SavedWindow[]) => void };
 const desktopPlace: PageLocation = { pathname: '/dashboard', search: '', hash: '' };
 
+/** How theme.json calls this window. */
+export const windowName = ({ page, category, app }: Pick<PageWindow, 'page' | 'category' | 'app'>) =>
+  app ? 'app' : category ? `${page}.${category}` : page;
 export const stackId = (id: string) => `page:${id}`;
 export const pageOfStack = (id: string | null) => (id?.startsWith('page:') ? id.slice(5) : null);
 const authPath = /^\/(?:login|register|reset-password|recovery)(?:\/|$)/;
@@ -48,15 +53,19 @@ const placeOf = ({ pathname, search, hash }: PageLocation): PageLocation => ({ p
 export function createPageWorkspace({
   routes,
   opensInWindows,
+  names = () => ({}),
   ask,
   store,
 }: {
   routes: RouteObject[];
   opensInWindows: (page: PageId) => boolean;
+  /** What the theme calls its windows. */
+  names?: () => WindowNames;
   /** Asked before windows with unsaved work go away. */
   ask: (titles: readonly string[]) => Promise<boolean>;
   store?: WindowStore;
 }) {
+  const targetOf = (location: PageLocation) => windowTarget(location, opensInWindows, names());
   let windows: readonly PageWindow[] = [];
   let history: PageHistory | null = null;
   let leave: Navigate = async () => undefined;
@@ -119,8 +128,8 @@ export function createPageWorkspace({
   const moved = (id: string, location: HistoryEntry, action: 'PUSH' | 'REPLACE' | 'POP') => {
     const target = find(id);
     if (!target) return;
-    const title = windowTarget(location, opensInWindows)?.title;
-    if (title) change(id, { title });
+    const title = targetOf(location)?.title;
+    if (title && !target.app) change(id, { title });
     const arrived = following.delete(id);
     if (current.window === target.instance) write(action === 'PUSH' && !arrived ? 'push' : 'replace', target);
   };
@@ -176,7 +185,7 @@ export function createPageWorkspace({
   const open = (location: PageLocation & { state?: unknown }, target: WindowTarget, back: Partial<PageWindow> = {}) => {
     const id = target.key;
     const handle = createPageRouter(routes, location, {
-      belongs: (next) => windowTarget(next, opensInWindows)?.key === id,
+      belongs: (next) => targetOf(next)?.key === id,
       openElsewhere: (next, options) => void navigate(next, options),
       step: (delta) => step(id, delta),
       moved: (next, action) => moved(id, next, action),
@@ -213,7 +222,7 @@ export function createPageWorkspace({
     if (typeof to === 'number') return history?.go(to);
     if (to === null) return leave(to, options);
     const location = placeOf(resolvePath(typeof to === 'string' ? parsePath(to) : to, place.pathname));
-    const target = windowTarget(location, opensInWindows);
+    const target = targetOf(location);
     if (!target) {
       if (!authPath.test(location.pathname) && !(await mayLeave())) return;
       return leave(to, options);
@@ -257,7 +266,7 @@ export function createPageWorkspace({
       publish();
       return true;
     }
-    const target = windowTarget(next, opensInWindows);
+    const target = targetOf(next);
     if (!target) {
       if (!unsavedOf().length || authPath.test(next.pathname)) return false;
       void mayLeave().then((agreed) => {
@@ -325,12 +334,12 @@ export function createPageWorkspace({
       history = createPageHistory(popped);
       const { pathname, search, hash } = window.location;
       const start = wanted ?? { pathname, search, hash };
-      const target = windowTarget(start, opensInWindows);
+      const target = targetOf(start);
       const saved = store?.read() ?? [];
       // A reload always comes back at Home. The windows know better where it was.
       const unasked = reloaded && !wanted && saved.length > 0 && createPath(start) === desktopPlace.pathname;
       for (const { place: at, ...back } of saved) {
-        const before = windowTarget(at, opensInWindows);
+        const before = targetOf(at);
         if (!before || find(before.key)) continue;
         if (!unasked && before.key === target?.key) open({ ...start, state: history.state() }, before, { ...back, minimised: false });
         else open(at, before, back);
@@ -400,6 +409,21 @@ export function createPageWorkspace({
       else focus(id);
     },
     maximise: (id: string, maximised: boolean) => change(id, { maximised }),
+    /** Lays windows out. None of them stays minimised or maximised. */
+    arrange(places: ReadonlyMap<string, DesktopWindowBounds>) {
+      publish(
+        windows.map((item) => {
+          const arranged = places.get(item.key);
+          return arranged ? { ...item, arranged, minimised: false, maximised: false } : item;
+        }),
+      );
+    },
+    /** What the page of this window is about, once it is known. */
+    named: (id: string, title: string) => change(id, { title }),
+    /** Reads one window again, or all of them. */
+    refresh(id?: string) {
+      for (const { key, handle } of windows) if (id === undefined || key === id) void handle.router.revalidate();
+    },
     /** The place and size a person gave it. */
     placed: (id: string, bounds: DesktopWindowBounds) => change(id, { bounds }),
     drafts: draftsOf,

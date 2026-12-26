@@ -1,15 +1,16 @@
-import { useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
+import { useContext, useLayoutEffect, useRef, useState, type ComponentProps, type RefObject } from 'react';
 import { DialogContent } from './Dialog';
 import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
 import { animateConfirmationSurface } from './confirmation-morph';
+import { QuestionFormContext } from './question-form';
 
 export function AnchoredDialogContent({
   anchor,
   point,
   action = false,
   alignChoices = false,
-  expand = true,
-  morph = expand,
+  expand: expands = true,
+  morph: morphs = expands,
   topLayer = true,
   closeDisabled = false,
   menuItem,
@@ -25,13 +26,19 @@ export function AnchoredDialogContent({
   topLayer?: boolean;
   menuItem?: RefObject<HTMLElement | null>;
 }) {
+  const form = useContext(QuestionFormContext);
+  const kind = props.kind ?? (action ? 'question' : 'dialog');
+  /** A theme may ask somewhere else, and shows every form as one. */
+  const beside = !form || (kind === 'question' && (form.shape === 'balloon' || form.shape === 'inline'));
+  const expand = expands && !form;
+  const morph = morphs && !form;
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
 
   const pointX = point?.x;
   const pointY = point?.y;
   useLayoutEffect(() => {
-    if (!panel || panel.dataset.state === 'closed') return;
+    if (!beside || !panel || panel.dataset.state === 'closed') return;
 
     const item = menuItem?.current;
     const opener = expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
@@ -170,18 +177,19 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [alignChoices, anchor, expand, menuItem, morph, panel, pointX, pointY, props.size, topLayer]);
+  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, props.size, topLayer]);
 
   return (
     <DialogContent
       {...props}
       ref={setPanel}
-      presentation="anchored"
-      kind={props.kind ?? (action ? 'question' : 'dialog')}
-      data-action-pill={action || undefined}
+      presentation={beside ? 'anchored' : 'dialog'}
+      size={props.size ?? (beside ? undefined : 'sm')}
+      kind={kind}
+      data-action-pill={(action && !form) || undefined}
       data-confirmation-morph={morph || undefined}
       data-painted-confirmation={morph || undefined}
-      hideClose={action || props.hideClose}
+      hideClose={(action && !(form && kind === 'dialog')) || props.hideClose}
       closeDisabled={closeDisabled}
       restoreFocusTo={anchor}
       onOpenAutoFocus={(event) => {

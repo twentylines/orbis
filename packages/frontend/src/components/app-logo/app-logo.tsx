@@ -89,7 +89,7 @@ type AppLogoProps = {
   url?: string;
   size?: number;
   className?: string;
-  /** Class names out of a template of a widget or theme. */
+  /** Class names out of a template of a widget or theme. They may give it another size. */
   own?: string;
   alt?: string;
   placeholder?: boolean;
@@ -129,7 +129,15 @@ function LogoImage({ urn, url, size = 80, className = '', own, alt = '', loading
       loading={loading ?? (prepared ? 'eager' : 'lazy')}
       data-startup-optional={startupOptional || undefined}
       draggable={false}
-      style={{ width: `var(--app-logo-size, ${size}px)`, height: `var(--app-logo-size, ${size}px)`, minWidth: `var(--app-logo-size, ${size}px)` }}
+      {...(own
+        ? {}
+        : {
+            style: {
+              width: `var(--app-logo-size, ${size}px)`,
+              height: `var(--app-logo-size, ${size}px)`,
+              minWidth: `var(--app-logo-size, ${size}px)`,
+            },
+          })}
       onLoad={() => rememberLogo(source)}
       onError={() => {
         if (source === fallbackLogo) return;

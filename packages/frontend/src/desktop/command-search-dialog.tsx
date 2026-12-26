@@ -232,7 +232,7 @@ export function CommandSearchDialog({
   }, [query]);
 
   const readBar = useCallback(() => {
-    const bounds = trigger.current?.closest('.desktop-system-bar')?.getBoundingClientRect();
+    const bounds = trigger.current?.closest('.desktop-system-bar, [data-search-place]')?.getBoundingClientRect();
     if (!bounds) return null;
     const viewport = window.visualViewport;
     return {

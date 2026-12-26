@@ -260,6 +260,7 @@ export class WidgetSourcesService {
       lists: {
         working: working.slice(0, listShapes.working.limit),
         tasks: tasks.slice(0, listShapes.tasks.limit).map((task) => ({
+          id: `task:${task.id}`,
           icon: task.appUrn,
           title: `${taskLabels[task.action]} ${nameOf(task)}`,
           status: taskStates[task.status],

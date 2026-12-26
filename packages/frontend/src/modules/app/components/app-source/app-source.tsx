@@ -25,10 +25,12 @@ function sourcePath(urn: string) {
 
 const useAppSources = (urn: string) => useQuery({ ...getAppSourcesOptions({ path: { urn } }), retry: false }).data?.sources ?? [];
 
-export function AppStoreName({ urn }: { urn: string }) {
+export function useStoreName(urn: string) {
   const source = useAppSources(urn).find((entry) => entry.urn === urn);
   return storeLabel(source?.store ?? urn.split(':')[1]);
 }
+
+export const AppStoreName = ({ urn }: { urn: string }) => useStoreName(urn);
 
 export function AppSourceSwitch({
   sources,

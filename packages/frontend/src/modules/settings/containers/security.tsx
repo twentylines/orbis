@@ -15,7 +15,7 @@ export const SecurityContainer = (props: { totpEnabled: boolean; username?: stri
     <div className="card-body settings-security">
       <section className="settings-group" aria-labelledby="settings-username-heading">
         <div className="settings-security-heading">
-          <IconUser aria-hidden="true" />
+          <IconUser part="section.icon" aria-hidden="true" />
           <h2 id="settings-username-heading">Username or email</h2>
         </div>
         <p className="text-muted">
@@ -30,7 +30,7 @@ export const SecurityContainer = (props: { totpEnabled: boolean; username?: stri
       </div>
       <section className="settings-group" aria-labelledby="settings-password-heading">
         <div className="settings-security-heading">
-          <IconKey aria-hidden="true" />
+          <IconKey part="section.icon" aria-hidden="true" />
           <h2 id="settings-password-heading">
             <WrapWords text={t('SETTINGS_SECURITY_CHANGE_PASSWORD_TITLE')} />
           </h2>
@@ -42,7 +42,7 @@ export const SecurityContainer = (props: { totpEnabled: boolean; username?: stri
       </section>
       <section className="settings-group" aria-labelledby="settings-two-factor-heading">
         <div className="settings-security-heading">
-          <IconLock aria-hidden="true" />
+          <IconLock part="section.icon" aria-hidden="true" />
           <h2 id="settings-two-factor-heading">
             <WrapWords text={t('SETTINGS_SECURITY_2FA_TITLE')} />
           </h2>

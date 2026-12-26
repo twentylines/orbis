@@ -74,6 +74,7 @@ describe('theme css', () => {
     ['[part="button"] { display: none }', '"button" cannot be hidden, because people need it.'],
     ['[part="login.form"] { opacity: 0 }', '"login.form" cannot be hidden, because people need it.'],
     ['[part="window"] { animation: spin 1s infinite }', 'This animation never stops.'],
+    ['[part="power.wake"] { animation: spin 1s infinite }', 'This light breathes too quickly.'],
     ['[part="window"] { animation: spin 5s 100 }', 'This animation runs longer than 10 seconds.'],
     ['[part="window"] { animation: spin calc(1s * 9999) }', 'The length of an animation has to be a plain number.'],
     ['[part="window"] { animation-duration: 4s }', '"animation-duration" is not allowed.'],
@@ -217,7 +218,7 @@ describe('templates', () => {
 
   it('lets a theme be something else than a desktop', () => {
     const console = `<div class="screen">
-      <slot name="windows"/><slot name="messages"/><slot name="questions"/>
+      <slot name="windows"/><slot name="messages"/>
       <repeat items="results" limit="9"><part name="start.item">{title} {detail}</part></repeat>
       <span>{server.name}$</span><part name="search.field"/>
       <part name="button" action="orbis-look">exit</part>
@@ -231,10 +232,36 @@ describe('templates', () => {
   it.each([
     ['window', '<part name="window.title"><part name="window.label">{window.title}</part><part name="window.controls"/></part><slot name="page"/>'],
     ['login', '<h2>{server.name}</h2><slot name="form"/>'],
-    ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.consequence}</p></if><slot name="answers"/>'],
+    ['question', '<p>{question.title}</p><if data="question.danger"><p>{question.text}</p></if><slot name="answers"/>'],
     ['startup', '<if data="session.reason" is="logon"><scene seconds="2">Hello</scene><scene>{user.name}</scene></if>'],
-    ['shutdown', '<p>{session.step}</p><if data="session.progress"><part name="progress" value="{session.progress}"/></if>'],
+    [
+      'shutdown',
+      `<p>{session.step}</p><if data="session.progress"><part name="progress" value="{session.progress}"/></if>
+      <if data="session.progress" not><part name="progress"/></if>
+      <if data="session.reason" is="suspend"><if data="session.over"><part name="power.wake"/></if></if>
+      <if data="session.failed"><p>{session.problem}</p><part name="button" action="open-sentinel">Open Sentinel</part></if>`,
+    ],
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
+    ['power', '<repeat items="choices"><p><part name="power.choice">{title}</part></p></repeat><part name="button" action="cancel">Cancel</part>'],
+    [
+      'power',
+      `<part name="power.title">Shut down</part><slot name="choice"/><p>{choice.detail}</p>
+      <part name="button" action="confirm-choice">OK</part><part name="button" action="cancel">Cancel</part>`,
+    ],
+    ...['', '-orbis', '-server'].map(
+      (target) =>
+        [
+          'power',
+          `<part name="power.title">{power.title}</part><part name="power.text">{power.text}</part>${[
+            'log-out',
+            'suspend-orbis',
+            `restart${target}`,
+            `turn-off${target}`,
+          ]
+            .map((action) => `<part name="power.choice" action="${action}">x</part>`)
+            .join('')}<part name="button" action="cancel">Cancel</part>`,
+        ] as const,
+    ),
   ] as const)('accepts a %s template', (name, source) => {
     expect(checkTemplate(source, name).messages).toEqual([]);
   });
@@ -252,6 +279,20 @@ describe('templates', () => {
     ['shutdown', '<scene seconds="900">a</scene>', 'seconds is a number from 0.2 to 12.'],
     ['shutdown', '<scene><scene>a</scene></scene>', 'A scene cannot stand inside another scene.'],
     ['shutdown', '<if data="session.reason" is="updat">x</if>', '"session.reason" is never "updat".'],
+    ['shutdown', '<if data="session.reason" is="off"><part name="power.wake"/></if>', 'There is nothing to press after "off".'],
+    ['shutdown', '<part name="button" action="power">x</part>', '"power" is not known here.'],
+    ['shutdown', '<p>Good night</p>', 'Nothing here wakes Orbis after Suspend.'],
+    ['power', '<repeat items="choices"><part name="power.choice">{title}</part></repeat>', 'Nothing here closes this box.'],
+    ['power', '<slot name="choice"/><part name="button" action="cancel">Cancel</part>', 'Nothing here does what the choice shows.'],
+    ['power', '<part name="button" action="confirm-choice">OK</part>', '"confirm-choice" has nothing to confirm.'],
+    [
+      'power',
+      '<part name="power.choice" action="log-out">Log out</part><part name="button" action="cancel">Cancel</part>',
+      'This box does not offer suspend-orbis, restart, turn-off.',
+    ],
+    ['start', '<part name="start.item" action="cancel">x</part>', '"cancel" is not known here.'],
+    ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],
+    ['startup', '<part name="progress" value=""/>', 'value="..." of "progress" is empty.'],
     ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],
     ['start', '<repeat items="apps" limit="900">{title}</repeat>', 'limit is a whole number from 1 to 60.'],
     ['start', '<part name="start.item">x</part>', '<part> needs action="...".'],
@@ -301,6 +342,8 @@ describe('theme.json', () => {
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "website": "javascript:alert(1)" }', 'This is not a web address.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "tokens": { "accent": "red;}" } }', '"accent" is not a colour.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "motion": { "window": "zoom" } }', '"window" is not a movement Orbis knows.'],
+    ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "motion": { "window": "titlebar", "ms": 5000 } }', '"ms" is a number from 40 to 1000.'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "presentation": { "pages": "windows" } }', '"pages" cannot be "windows".'],
     ['{ "api": 1, "id": "x", "name": "X", "version": "1.0.0", "sounds": { "navigation": "http://x/a.mp3" } }', 'This is not a file in assets.'],
   ])('explains %s', (source, message) => {
@@ -444,10 +487,15 @@ describe('a whole folder', () => {
     ]);
   });
 
-  it('says which templates are not shown yet', () => {
-    const { ok, messages } = folder({ 'theme.json': minimal, 'templates/page.home.html': '<p>x</p>', 'templates/page.tasks.html': '<p>x</p>' });
+  it('takes a template for every page, and for the page of one app', () => {
+    const { ok, messages } = folder({
+      'theme.json': minimal,
+      'templates/page.home.html': '<module name="home.widgets"/>',
+      'templates/page.apps.html': '<module name="apps.docker"/>',
+      'templates/page.app.html': '<p>{app.title}</p><module name="app.logs"/><part name="button" action="restart-app">Restart</part>',
+    });
     expect(ok).toBe(true);
-    expect(messages).toMatchObject([{ level: 'warning', file: 'templates/page.home.html', message: 'This Orbis does not show this template yet.' }]);
+    expect(messages).toEqual([]);
   });
 
   it.each([
@@ -621,4 +669,20 @@ it('does not count modules or slots hidden inside a progress bar', () => {
     const { messages } = checkTemplate(`<part name="progress" value="{cpu.percent}"><div>${child}</div></part>${child}`, 'page.settings');
     expect(messages.map(({ message }) => message)).toEqual(['A progress bar cannot show a module or slot.']);
   }
+});
+
+it('a control that does nothing is an error, with an action or something to open it is not', () => {
+  const errors = (source: string, name: 'start' | 'menu.desktop') => checkTemplate(source, name).messages.filter(({ level }) => level === 'error');
+  expect(errors('<part name="menu.item">Dummy</part>', 'menu.desktop')[0]?.message).toContain('Nothing happens here');
+  expect(errors('<part name="start.folder">Dummy</part>', 'start')[0]?.message).toContain('Nothing happens here');
+  const inside = '<part name="menu"><part name="menu.item" action="refresh">Again</part></part>';
+  expect(errors(`<part name="menu.item">More${inside}</part><part name="menu.separator"/>`, 'menu.desktop')).toEqual([]);
+  expect(errors('<part name="start.folder">Programs<part name="start.flyout"><slot name="programs"/></part></part>', 'start')).toEqual([]);
+});
+
+it('the menu of an app names what it leaves out', () => {
+  const { messages } = checkTemplate('<part name="menu.item" action="open-app">Open</part>', 'menu.app');
+  expect(messages.map(({ level }) => level)).toEqual(['warning']);
+  expect(messages[0]?.message).toContain('open-app-tab');
+  expect(messages[0]?.message).not.toContain('open-app,');
 });

@@ -26,7 +26,7 @@ export const AppStoresContainer = () => {
           </div>
           <div className="settings-store-update-controls">
             <AutomaticAppUpdateSwitch />
-            <Link className="btn btn-outline-primary" to="/settings?tab=updates&setting=store-app-updates">
+            <Link part="button" className="btn btn-outline-primary" to="/settings?tab=updates&setting=store-app-updates">
               More settings
             </Link>
           </div>
@@ -35,7 +35,7 @@ export const AppStoresContainer = () => {
       <section className="settings-group" aria-labelledby="settings-store-sources-heading">
         <div id="setting-store-sources" className="app-stores-settings-heading">
           <div className="app-stores-settings-title">
-            <IconBrandAppstore aria-hidden="true" />
+            <IconBrandAppstore part="section.icon" aria-hidden="true" />
             <h2 id="settings-store-sources-heading">{t('SETTINGS_APPSTORES_TITLE')}</h2>
           </div>
           <RefreshAppStoresButton />

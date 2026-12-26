@@ -75,7 +75,7 @@ export function HistoryHelp({ label, children }: { label: string; children: Reac
         onFocus={(event) => positionHelp(event.currentTarget)}
         onClick={(event) => positionHelp(event.currentTarget)}
       >
-        <span className="form-help" aria-hidden="true">
+        <span part="form.help" className="form-help" aria-hidden="true">
           ?
         </span>
       </button>

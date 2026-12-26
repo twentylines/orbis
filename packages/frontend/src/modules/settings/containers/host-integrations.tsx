@@ -51,7 +51,7 @@ function DockerIntegration() {
   const inventory = snapshot?.containers;
   const engineStatus = status.isPending ? 'Checking…' : snapshot?.dockerReachable ? 'Reachable' : 'Unavailable';
   return (
-    <section id="setting-docker-integrations" className="docker-integration" aria-labelledby="docker-integration-heading">
+    <section part="section" id="setting-docker-integrations" className="docker-integration" aria-labelledby="docker-integration-heading">
       <h2 id="docker-integration-heading" tabIndex={-1}>
         <IconBrandDocker size={26} aria-hidden="true" /> <span className="orbis-control-label">Docker Engine</span>
       </h2>

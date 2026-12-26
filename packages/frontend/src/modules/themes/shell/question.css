@@ -1,0 +1,81 @@
+.modal-content.orbis-dialog-content[data-question-form="bar"] {
+  inset: 0 0 auto;
+  width: 100%;
+  max-width: none;
+  max-height: 60vh;
+  transform: none;
+  animation-name: none;
+}
+.page-window-question {
+  flex: none;
+  min-width: 0;
+}
+.page-window-question > .modal-content.orbis-dialog-content[data-question-form="bar"] {
+  position: relative;
+  inset: auto;
+  z-index: 1;
+}
+.modal-content.orbis-dialog-content[data-question-form="sheet"] {
+  top: auto;
+  bottom: 0;
+  max-height: calc(100dvh - 32px);
+  transform: translateX(-50%);
+}
+.modal-content.orbis-dialog-content[data-question-form="sheet"][data-state="open"] {
+  animation-name: question-sheet-in;
+}
+.modal-content.orbis-dialog-content[data-question-form="sheet"][data-state="closed"] {
+  animation-name: question-sheet-out;
+}
+.question-place {
+  --orbis-dialog-gutter: 0px;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.question-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+@keyframes question-sheet-in {
+  from {
+    transform: translate(-50%, 100%);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes question-sheet-out {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translate(-50%, 100%);
+  }
+}
+/* The menu that asked stays open, so that the keyboard can go back to its entry. */
+:root:has(.orbis-dialog-content[data-state="open"]:is([data-question-form="dialog"], [data-question-form="sheet"], [data-question-form="bar"]))
+  [data-radix-popper-content-wrapper][data-aria-hidden="true"] {
+  visibility: hidden;
+}
+.orbis-dialog-end {
+  display: contents;
+}
+.orbis-dialog-bar {
+  flex: none;
+  min-width: 0;
+}
+.orbis-dialog-title-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.orbis-dialog-title-bar > .modal-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font: inherit;
+  color: inherit;
+}

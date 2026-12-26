@@ -48,7 +48,7 @@ export function ClusterCatalogue({ server }: { server: ClusterServer }) {
         <output>{catalogue.data ? `${catalogue.data.pages[0]?.total ?? 0} apps` : 'Loading catalogue…'}</output>
       </div>
       {catalogue.error ? (
-        <div className="workspace-message" role="alert">
+        <div part="notice" data-level="error" className="workspace-message" role="alert">
           <p>This server’s catalogue could not be loaded.</p>
           <Button onClick={() => void catalogue.refetch()}>Retry</Button>
         </div>

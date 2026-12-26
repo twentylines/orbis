@@ -82,6 +82,7 @@ export function DockerPower({ app, disabled, manage }: { app: DockerApp; disable
         const Icon = action === 'restart' ? IconRefresh : starting ? IconPlayerPlay : IconPlayerStop;
         return (
           <button
+            part="button"
             type="button"
             className="btn quiet"
             key={actions.length === 1 ? 'power' : action}

@@ -2,6 +2,8 @@ import { cleanup, render, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useRef } from 'react';
+import { PageFrameContext } from '@/desktop/page-frame';
+import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDockBackHost } from '@/desktop/dock-back';
 import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
@@ -80,4 +82,36 @@ test('the bar never offers a category that cannot be opened', async () => {
   card(view, 'Updates').click();
   await vi.waitFor(() => expect(offered).toContain('updates'));
   expect(offered).not.toContain('time-machine');
+});
+
+test('a theme draws one category in its own window, and its overview is not there with it', () => {
+  const draw = (name: string) => ({
+    View: ({ modules, about }: { modules: readonly { id: string; render: () => unknown }[]; about?: string }) => (
+      <div data-testid={name}>{about ? (modules.find(({ id }) => id === about)?.render() as never) : null}</div>
+    ),
+    shows: () => false,
+  });
+  const place = document.createElement('div');
+  const frame = { wide: false, categories: 'windows' as const, only: 'security', inUse: () => true, place };
+  const drawn = (whole: boolean) => (
+    <PageFrameContext.Provider value={frame}>
+      <PageArrangementsContext.Provider value={{ settings: draw('overview'), 'settings.security': draw('security') }}>
+        <SettingsWorkspace
+          current="security"
+          whole={whole}
+          access={{ operator: true }}
+          onSection={() => undefined}
+          onSetting={() => undefined}
+          panels={Object.fromEntries(settingsSections.map(({ id }) => [id, <input key={id} aria-label={`Draft ${id}`} />])) as never}
+        />
+      </PageArrangementsContext.Provider>
+    </PageFrameContext.Provider>
+  );
+  const view = render(drawn(false));
+  expect(within(view.getByTestId('security')).getByLabelText('Draft security')).toBeTruthy();
+  expect(view.getAllByLabelText('Draft security')).toHaveLength(1);
+  expect(view.queryByTestId('overview')).toBeNull();
+  view.rerender(drawn(true));
+  expect(view.queryByTestId('security')).toBeNull();
+  expect(view.getByLabelText('Draft security')).toBeTruthy();
 });

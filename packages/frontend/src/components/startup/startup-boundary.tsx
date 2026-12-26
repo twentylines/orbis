@@ -6,10 +6,10 @@ import { waitForStartupWallpaper, waitForStartupWallpapers } from './wallpaper-r
 import { transitionSessionAppearance } from './session-appearance';
 import { waitForWorkspaceReady } from './workspace-ready';
 import { startupPhaseDelay, waitForSignInDot, waitForStartupFormation, workspaceLandingDuration } from './startup-timing';
-import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { showSetupSpace } from './sign-in-onboarding';
 import { completeResetStartup, readResetStartupPhase } from './reset-startup';
 import { rememberLogout } from '@/desktop/session-motion';
+import { coverSession, sessionReady, takeRestarted, updateSessionCover } from '@/modules/themes/session/session-cover';
 import { beginSessionMorph, expandSessionMorph, type SessionMorph } from './session-morph';
 
 const StartupCompleteContext = createContext(false);
@@ -79,6 +79,8 @@ export function StartupBoundary({
   phaseRef.current = phase;
   const finished = useRef<Array<() => void>>([]);
   const begin = useCallback((transition: SessionTransition = 'signing-in', firstSetup?: boolean, stage?: string) => {
+    if (transition === 'signing-in')
+      coverSession({ template: 'startup', reason: 'logon', step: 'Loading your workspace', afterRestart: takeRestarted() });
     readinessResuming.current = false;
     expansionController.current?.abort();
     expansionController.current = null;
@@ -283,13 +285,17 @@ export function StartupBoundary({
     else delete root.dataset.orbisStartupLanding;
   }, [phase, homeLanding]);
   useLayoutEffect(() => {
+    updateSessionCover({
+      problem: workspaceSlow ? 'Your workspace could not finish loading. Check the connection and try again.' : undefined,
+      failed: workspaceSlow || undefined,
+    });
+  }, [workspaceSlow]);
+  useLayoutEffect(() => {
     if (phase === 'revealing') window.dispatchEvent(new Event('orbis-startup-reveal'));
   }, [phase]);
   useLayoutEffect(() => {
-    if (phase === 'revealing' && sessionTransition === 'signing-in') publishThemeSound('session.login');
-  }, [phase, sessionTransition]);
-  useLayoutEffect(() => {
     if (phase === 'complete') {
+      sessionReady();
       completeResetStartup();
       rememberLogout(false);
       restoreAuth.current?.();

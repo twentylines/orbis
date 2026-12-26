@@ -70,7 +70,7 @@ export function SettingsSaveProvider({
 
 export function SettingsSaveActions() {
   const context = useContext(SettingsSaveContext);
-  return <div className="settings-save-secondary-actions" ref={context?.setHeaderTarget} />;
+  return <div part="form.actions" className="settings-save-secondary-actions" ref={context?.setHeaderTarget} />;
 }
 
 export function settingsHeaderActionPortal(children: ReactNode, target: HTMLElement | null, visible: boolean) {
@@ -84,7 +84,7 @@ export function SettingsHeaderAction({ children }: { children: ReactNode }) {
 }
 
 export function useSettingsHeaderActionAvailable() {
-  return useContext(SettingsSaveContext) !== null;
+  return Boolean(useContext(SettingsSaveContext)?.headerTarget);
 }
 
 export function useSettingsPreferenceActivity(pending: boolean, saved: boolean, unsaved = false) {
@@ -144,6 +144,18 @@ export function SettingsDirtyIndicator({
       </AnimatePresence>
     </output>
   );
+}
+
+/** A page a theme draws has no heading for the state, so only what would be lost is said. */
+export function SettingsSaveProblem() {
+  const sync = useContext(SettingsSaveContext)?.sync;
+  return sync?.state === 'error' ? (
+    <output part="notice" data-level="warning">
+      {sync.cacheAvailable
+        ? 'Sync unavailable. Changes are saved in this browser only.'
+        : 'Sync unavailable. Changes will be lost when this page closes.'}
+    </output>
+  ) : null;
 }
 
 export function SettingsSaveStatus() {

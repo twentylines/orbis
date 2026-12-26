@@ -56,7 +56,7 @@ function useScopedServers() {
 }
 
 const ClusterUnavailable = ({ retry }: { retry: () => unknown }) => (
-  <p className="workspace-message" role="alert">
+  <p part="notice" data-level="error" className="workspace-message" role="alert">
     The server list could not be loaded. <Button onClick={() => void retry()}>Retry</Button>
   </p>
 );
@@ -179,7 +179,7 @@ export function ClusterHome() {
                 </div>
               </div>
               {failed.map(({ server, query }) => (
-                <div className="workspace-message" role="alert" key={server.id}>
+                <div part="notice" data-level="error" className="workspace-message" role="alert" key={server.id}>
                   {serverName(server)}: {query?.error?.message}{' '}
                   <button type="button" onClick={() => void query?.refetch()}>
                     Retry
@@ -203,7 +203,7 @@ export function ClusterHome() {
                   <span className="orbis-skeleton" />
                 </div>
               ) : failed.length ? null : (
-                <div className="workspace-message">
+                <div part="notice" className="workspace-message">
                   <p>{away ? 'Apps appear here when the server is back online.' : 'No apps installed.'}</p>
                 </div>
               )}
@@ -361,13 +361,13 @@ function ServerAppsSection({ list, filters, docker }: { list: ClusterServerApps;
         ) : null}
       </ServerHeading>
       {query?.isError ? (
-        <div className="workspace-message" role="alert">
+        <div part="notice" data-level="error" className="workspace-message" role="alert">
           <p>{query.error.message}</p>
           <Button onClick={() => void query.refetch()}>Retry</Button>
         </div>
       ) : null}
       {dockerFailed ? (
-        <div className="workspace-message" role="alert">
+        <div part="notice" data-level="error" className="workspace-message" role="alert">
           <p>
             Docker apps on {server.name}: {docker?.error?.message}
           </p>

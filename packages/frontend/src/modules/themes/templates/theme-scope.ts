@@ -1,70 +1,76 @@
 import type { TemplateScope } from '@runtipi/common/schemas/template-view';
-import { data as knownData, lists as knownLists, type ListName } from '@runtipi/common/schemas/theme/registry';
-import type { TemplateNode, Text } from '@runtipi/common/schemas/theme/template';
+import { lists as knownLists, type ListName } from '@runtipi/common/schemas/theme/registry';
+import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { sourceInfo, sourcesFor, type WidgetRow, type WidgetSourceName, type WidgetValue } from '@runtipi/common/schemas/widgets';
 import { useQueries, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
-import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import { useTranslation } from 'react-i18next';
+import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
-import { desktopNavigation } from '@/desktop/navigation';
+import { useOpenedApps } from '@/desktop/app-launcher';
+import type { OpenedApps } from '@/desktop/app-library';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
-import { pageIds, pagePath } from '../workspace/page-registry';
-
-const types: TemplateScope['types'] = {
-  values: Object.fromEntries(Object.entries(knownData).map(([name, { type }]) => [name, type])),
-  lists: Object.fromEntries(Object.entries(knownLists).map(([name, { fields }]) => [name, fields])),
-};
-
-/** Every value and list a template names, so that nothing else is read. */
-export function namesIn(nodes: readonly TemplateNode[]): Set<string> {
-  const names = new Set<string>();
-  const text = (pieces?: Text) => {
-    for (const piece of pieces ?? []) if (typeof piece !== 'string') names.add(piece.value);
-  };
-  const walk = (list: readonly TemplateNode[]) => {
-    for (const node of list) {
-      if (node.type === 'text') text(node.text);
-      if (node.type === 'element') {
-        text(node.alt);
-        const field = /^\{(.+)\}$/.exec(node.src ?? '')?.[1];
-        if (field) names.add(field);
-      }
-      if (node.type === 'part') {
-        text(node.target);
-        if (node.value) names.add(node.value);
-      }
-      if (node.type === 'repeat') names.add(node.items);
-      if (node.type === 'if') names.add(node.data);
-      if ('children' in node) walk(node.children);
-    }
-  };
-  walk(nodes);
-  return names;
-}
+import { usePlaceRows } from '../workspace/page-names';
+import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
-export type Given = { values?: Record<string, WidgetValue | undefined>; lists?: Partial<Record<ListName, WidgetRow[]>> };
+export type Given = {
+  values?: Record<string, WidgetValue | undefined>;
+  lists?: Partial<Record<ListName, WidgetRow[]>>;
+  /** Names somebody else reads. */
+  elsewhere?: ReadonlySet<string>;
+};
+const nothing: ReadonlySet<string> = new Set();
 
 const known = (values: Record<string, WidgetValue | undefined> = {}) =>
   Object.fromEntries(Object.entries(values).filter((entry): entry is [string, WidgetValue] => entry[1] !== undefined));
 
-const pageRows = (): WidgetRow[] =>
-  pageIds.flatMap((page) => {
-    const details = desktopNavigation.find(({ path }) => path === pagePath(page));
-    return details ? [{ id: `page:${page}`, title: details.label, icon: `page.${page}` }] : [];
-  });
+const newFor = 3 * 86_400_000;
+type Translate = (key: string, options: { defaultValue: string }) => string;
+export const categoryName = (category: string, t: Translate) =>
+  t(`APP_CATEGORY_${category.toUpperCase()}`, { defaultValue: category.replaceAll('-', ' ') });
+const stateWords = (status: string) => {
+  const words = status.replaceAll('_', ' ');
+  return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+};
+/** What a list and a menu know about one app. */
+export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translate; opened: OpenedApps; pinned: readonly string[] }): WidgetRow {
+  const { info, app } = found;
+  const [category] = info.categories;
+  return {
+    id: `app:${info.urn}`,
+    title: info.name,
+    icon: info.urn,
+    status: app.status,
+    state: stateWords(app.status),
+    running: app.status === 'running',
+    update: hasAppUpdate(found),
+    pinned: pinned.includes(info.urn),
+    new: !opened[info.urn] && Date.now() - app.createdAt < newFor,
+    ...(info.short_desc && { detail: info.short_desc }),
+    ...(info.version && { version: info.version }),
+    ...(category && { category: categoryName(category, t), categoryId: category }),
+  };
+}
+const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers', 'catalogue'];
 
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {
   const visible = useWindowVisible();
-  const { user, version } = useAppContext();
+  const { user, version, assistantReady } = useAppContext();
   const { preferences } = useDesktopPreferences();
   const names = useMemo(() => namesIn(nodes), [nodes]);
+  const { elsewhere = nothing } = given;
   const sources = useMemo(
-    () => sourcesFor([...names].filter((name) => name !== 'apps')).filter((name): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer'),
-    [names],
+    () =>
+      sourcesFor([...names].filter((name) => name !== 'apps' && name !== 'server.name' && !elsewhere.has(name))).filter(
+        (name): name is Exclude<WidgetSourceName, 'viewer'> => name !== 'viewer',
+      ),
+    [names, elsewhere],
   );
   const readings = useQueries({
     queries: sources.map((name) =>
@@ -72,40 +78,59 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
     ),
     combine: combineReadings,
   });
-  const wantsApps = names.has('apps') || names.has('pinned');
+  const places = usePlaceRows();
+  const { t } = useTranslation();
+  const opened = useOpenedApps();
+  const sounds = useThemeSoundPreferences(user.id).enabled;
+  const wantsApps = appLists.some((name) => names.has(name));
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: wantsApps, staleTime: 15_000 }).data?.installed;
   const now = useMinute(visible && (names.has('clock.time') || names.has('clock.date')));
   const { pinnedApps } = preferences.workspace;
   const apps = useMemo(
-    () =>
-      (wantsApps ? (installed ?? []) : [])
-        .filter(({ info }) => info.available)
-        .map(
-          ({ info, app }): WidgetRow => ({
-            id: `app:${info.urn}`,
-            title: info.name,
-            icon: info.urn,
-            status: app.status,
-            ...(info.short_desc && { detail: info.short_desc }),
-          }),
-        ),
-    [installed, wantsApps],
+    () => (wantsApps ? (installed ?? []) : []).filter(({ info }) => info.available).map((found) => appRow(found, { t, opened, pinned: pinnedApps })),
+    [installed, wantsApps, t, opened, pinnedApps],
   );
+  const links = useQuery({ ...getLinksOptions(), enabled: names.has('links'), staleTime: 60_000 }).data?.links;
+  const counts = new Map<string, WidgetRow>();
+  for (const { category, categoryId } of apps)
+    if (typeof categoryId === 'string') {
+      const before = counts.get(categoryId)?.count;
+      counts.set(categoryId, {
+        id: `category:${categoryId}`,
+        title: String(category),
+        icon: `store.${categoryId}`,
+        count: (typeof before === 'number' ? before : 0) + 1,
+      });
+    }
   return {
-    types,
+    types: themeTypes,
     values: {
       ...readings.values,
       'clock.time': now,
       'clock.date': now,
       'user.name': user.username,
+      'server.name': preferences.serverName,
       'server.address': window.location.host,
       'server.version': version.current,
+      'sounds.on': sounds,
+      'assistant.ready': assistantReady === true && user.operator === true,
       ...known(given.values),
     },
     lists: {
       ...readings.lists,
-      pages: pageRows(),
+      pages: places.filter(({ detail }) => !detail),
       apps,
+      frequent: apps
+        .filter(({ icon }) => opened[String(icon)])
+        .sort((left, right) => (opened[String(right.icon)] ?? 0) - (opened[String(left.icon)] ?? 0))
+        .slice(0, knownLists.frequent.limit),
+      categories: [...counts.values()].sort((left, right) => String(left.title).localeCompare(String(right.title))),
+      links: (links ?? []).map(({ id, title, description, iconUrl }) => ({
+        id: `link:${id}`,
+        title,
+        icon: `link:${iconUrl ?? ''}`,
+        ...(description && { detail: description }),
+      })),
       pinned: pinnedApps.flatMap((urn) => apps.filter(({ id }) => id === `app:${urn}`)),
       ...given.lists,
     },

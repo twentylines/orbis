@@ -50,6 +50,7 @@ import {
 } from './app-opening';
 import { useWindowVisible } from './window-visibility';
 import { discardThen } from './open-pages';
+import { reloadAppEvent } from './app-launch-event';
 import { useStackedWindow } from './window-stack';
 import { appFlyoutAnchor, placeAppWindowFlyout, type AppFlyoutPoint, type AppFlyoutPosition } from './app-window-flyout';
 import { appMinimizeCrossfade } from './app-window-transition';
@@ -484,6 +485,7 @@ export function AppWindow({
           <div part="window.controls" className="app-launcher-controls">
             <Button
               ref={helpButton}
+              part="button window.tool"
               className="app-launcher-close app-window-help-button"
               aria-label="Page not working?"
               aria-expanded={help}
@@ -500,6 +502,7 @@ export function AppWindow({
             </Button>
             <Button
               ref={settingsButton}
+              part="button window.tool"
               className="app-launcher-close"
               size="icon"
               aria-label="App settings"
@@ -523,6 +526,7 @@ export function AppWindow({
               <DropdownMenuTrigger asChild>
                 <Button
                   ref={layoutButton}
+                  part="button window.tool"
                   className="app-launcher-close"
                   size="icon"
                   aria-label="Window layout"
@@ -582,7 +586,13 @@ export function AppWindow({
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-            <Button className="app-launcher-close" size="icon" aria-label="Open app in new tab" onClick={() => discard(onTab)}>
+            <Button
+              part="button window.tool"
+              className="app-launcher-close"
+              size="icon"
+              aria-label="Open app in new tab"
+              onClick={() => discard(onTab)}
+            >
               <IconExternalLink size={19} aria-hidden="true" />
             </Button>
             <Button
@@ -794,6 +804,13 @@ const AppFrame = memo(function AppFrame({
     return () => window.clearTimeout(timer);
   }, [enabled, visible, boundary, awaitingLoad, loadKey]);
   const reload = () => setAttempt((value) => value + 1);
+  useEffect(() => {
+    const again = (event: Event) => {
+      if (event instanceof CustomEvent && event.detail === request.urn) setAttempt((value) => value + 1);
+    };
+    window.addEventListener(reloadAppEvent, again);
+    return () => window.removeEventListener(reloadAppEvent, again);
+  }, [request.urn]);
   const leaveHelp = () => (help ? onHelpClose() : helpTrigger?.focus({ preventScroll: true }));
   const warning = warningMode ? (
     <section

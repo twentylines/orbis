@@ -1,0 +1,84 @@
+.session-screen {
+  position: fixed;
+  inset: 0;
+  inline-size: 100%;
+  block-size: 100%;
+  max-inline-size: none;
+  max-block-size: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  color: var(--workspace-heading-ink, #fff);
+  background: var(--desktop-wallpaper-base, #05080e);
+  pointer-events: auto;
+}
+.session-screen:focus {
+  outline: none;
+}
+.session-screen::backdrop {
+  background: none;
+}
+.session-screen-stage {
+  position: absolute;
+  inset: 0;
+  overflow: auto;
+  isolation: isolate;
+}
+.session-scene {
+  block-size: 100%;
+}
+.session-screen-words {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.session-screen-ways {
+  position: absolute;
+  inset-inline-end: max(16px, env(safe-area-inset-right));
+  inset-block-end: max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  gap: 8px;
+}
+.session-screen-skip {
+  min-block-size: 40px;
+  padding: 0 16px;
+  border: 1px solid #5d6f6a;
+  border-radius: 10px;
+  color: #f5f8f2;
+  background: #16211f;
+  font:
+    500 14px / 1.4 system-ui,
+    sans-serif;
+  cursor: pointer;
+  animation: session-screen-skip 0.3s 1s backwards;
+}
+.session-screen-skip:focus-visible {
+  outline: 3px solid #7fd6c2;
+  outline-offset: 2px;
+  animation: none;
+}
+@keyframes session-screen-skip {
+  from {
+    opacity: 0;
+  }
+}
+.session-screen [part~="progress"][aria-busy="true"] > [part~="progress.bar"] {
+  inline-size: 30%;
+  animation: session-screen-busy 1.6s ease-in-out infinite alternate;
+}
+@keyframes session-screen-busy {
+  to {
+    translate: 233%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .session-screen [part~="progress"][aria-busy="true"] > [part~="progress.bar"] {
+    inline-size: 100%;
+    opacity: 0.6;
+    animation: none;
+  }
+}

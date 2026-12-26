@@ -1,0 +1,372 @@
+.theme-shell {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.page-workspace:has(> .theme-shell) {
+  grid-template-rows: minmax(0, 1fr);
+}
+.shell-windows {
+  flex: 1;
+  min-width: 0;
+  pointer-events: none;
+}
+.theme-shell [part~="desktop.icons"] {
+  position: fixed;
+  left: var(--shell-left);
+  top: var(--shell-top);
+  box-sizing: border-box;
+  width: var(--shell-width);
+  height: var(--shell-height);
+  overflow: hidden;
+}
+.theme-shell [part~="taskbar"] {
+  position: relative;
+  z-index: 100;
+  flex: none;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+}
+.shell-control {
+  appearance: none;
+  min-width: 0;
+  font: inherit;
+  color: inherit;
+  text-align: start;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+.shell-control[part~="start.item"],
+.shell-control[part~="start.folder"],
+.shell-control[part~="start.all"] {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+}
+[part~="tray.item.icon"] :is(img, svg) {
+  width: 100%;
+  height: 100%;
+}
+.shell-control img,
+.shell-control svg,
+.theme-shell [part~="window.icon"] :is(img, svg) {
+  display: block;
+  max-width: 100%;
+}
+.shell-field {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+}
+.start-menu-place {
+  position: fixed;
+  z-index: 110;
+  display: flex;
+  align-items: flex-end;
+  max-width: 100vw;
+}
+.start-menu {
+  box-sizing: border-box;
+  max-width: 100vw;
+  max-height: inherit;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+.start-flyouts {
+  display: contents;
+}
+.start-flyout {
+  position: fixed;
+  z-index: 1;
+  display: grid;
+  grid-auto-flow: column;
+  align-content: start;
+  box-sizing: border-box;
+  max-width: 100vw;
+  max-height: 100dvh;
+  overflow: auto;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+.start-menu-all {
+  width: 280px;
+}
+.start-menu-all > [part~="start.column"] {
+  grid-area: 1 / 1 / -1 / -1;
+}
+body:has(.theme-shell) .desktop-search-input {
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+  border-color: var(--desktop-line);
+}
+body:has(.theme-shell) .desktop-search-query {
+  align-items: center;
+}
+.start-apps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  max-height: inherit;
+  padding: 6px;
+}
+.start-apps-list {
+  min-height: 0;
+  max-height: min(60vh, 480px);
+  overflow-y: auto;
+}
+.theme-shell [part~="tray"] {
+  display: flex;
+  align-items: center;
+}
+.theme-shell [part~="tray.item"] {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  align-self: stretch;
+  gap: 2px;
+  padding: 0 2px;
+  line-height: 1;
+}
+[part~="tray.item.icon"] {
+  display: grid;
+  width: 16px;
+  height: 16px;
+  place-items: center;
+}
+.shell-connection-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--desktop-positive);
+}
+[data-level] > * > .shell-connection-dot {
+  background: var(--desktop-warning);
+}
+@media (pointer: coarse) {
+  .theme-shell [part~="tray.item"] {
+    min-width: 32px;
+    justify-content: center;
+  }
+}
+.shell-search-place {
+  position: fixed;
+  inset-inline: 0;
+  top: max(16px, 12vh);
+  box-sizing: border-box;
+  width: min(680px, calc(100vw - 24px));
+  height: 56px;
+  margin-inline: auto;
+  opacity: 0;
+  pointer-events: none;
+}
+@media (width < 760px) {
+  .start-menu-place {
+    inset-inline: 0;
+  }
+  .start-menu {
+    width: 100%;
+  }
+  .start-menu:has(+ .start-menu-all) {
+    display: none;
+  }
+}
+.power-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.power-choices [part~="power.choice"] {
+  display: grid;
+  flex: 1 1 9rem;
+  justify-items: center;
+  align-content: start;
+  gap: 4px;
+  padding: 16px 12px;
+  text-align: center;
+}
+.page-window-label {
+  flex: 1;
+  min-width: 0;
+}
+.page-window-label h2 {
+  margin: 0;
+  overflow: hidden;
+  font: inherit;
+  letter-spacing: inherit;
+  color: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.page-window-controls {
+  display: flex;
+  flex: none;
+}
+.page-window :is([part~="menubar.item"], [part~="toolbar.button"]).shell-control {
+  white-space: nowrap;
+}
+.page-window .shell-control[part~="toolbar.button"]:disabled {
+  cursor: default;
+}
+.page-window :is([part~="toolbar.button.icon"], [part~="window.address.icon"]) :is(img, svg) {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+[part~="window.address.icon"] {
+  width: 16px;
+  height: 16px;
+}
+.right-click-spot {
+  position: fixed;
+  width: 0;
+  height: 0;
+}
+[part~="menu.item"][data-kind="default"] {
+  font-weight: 700;
+}
+.right-click-menu [part~="menu.separator"]:is(:first-child, :last-child),
+.right-click-menu [part~="menu.separator"] + [part~="menu.separator"] {
+  display: none;
+}
+[part~="tray.item.count"] {
+  font-size: 11px;
+}
+.shell-messages {
+  display: none;
+}
+:root[data-notices] .orbis-notifications {
+  --notice-room: var(--notices-height);
+  inset: var(--notices-inset);
+  box-sizing: border-box;
+  grid-template-columns: minmax(0, 1fr);
+  place-content: start stretch;
+  width: var(--notices-width);
+  height: auto;
+  max-height: var(--notices-height);
+  margin: 0;
+  padding: 12px;
+}
+:root[data-notices="corner"] .orbis-notifications {
+  width: min(344px, var(--notices-width));
+  place-content: end stretch;
+}
+.clock-calendar {
+  box-sizing: border-box;
+  max-width: 100vw;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+.clock-calendar-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  white-space: nowrap;
+}
+.clock-calendar [part~="calendar"] {
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+.clock-calendar :is(th, td) {
+  min-width: 32px;
+  text-align: center;
+}
+:where([part~="menu.item.icon"], [part~="table.cell.icon"], [part~="toolbar.button.icon"], [part~="start.flyout"] [part~="start.item.icon"]) {
+  display: inline-block;
+  flex: none;
+  inline-size: 16px;
+  block-size: 16px;
+}
+:is([part~="menu.item.icon"], [part~="table.cell.icon"], [part~="toolbar.button.icon"], [part~="start.flyout"] [part~="start.item.icon"])
+  :is(img, svg) {
+  --app-logo-size: 100%;
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+}
+:where([part~="menu.item"][data-submenu])::after {
+  margin-inline-start: auto;
+  padding-inline-start: 12px;
+  content: "›";
+}
+.address-field {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-width: 0;
+}
+:where([part~="window.address"]) {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+:where([part~="window.address.open"]) {
+  position: absolute;
+  inset-block: 0;
+  inset-inline-end: 0;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  padding: 0;
+}
+.address-list {
+  position: fixed;
+  z-index: 2000;
+  box-sizing: border-box;
+  overflow-y: auto;
+  color: var(--desktop-ink);
+  background: var(--desktop-surface-solid, var(--desktop-surface));
+}
+:where(.address-entry) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 6px;
+  cursor: default;
+}
+:where(.address-entry)[data-highlighted] {
+  color: var(--desktop-accent-ink, #fff);
+  background: var(--desktop-accent);
+}
+/* A theme cuts off what does not fit, and trimmed text does not fit. */
+.start-menu-place [part~="start.item.label"] {
+  text-box: normal;
+}
+/* The room for the buttons of a page is always there, also without one. */
+:root[data-orbis-theme]:not(#o#o#o) [part~="form.actions"]:empty {
+  display: none;
+}
+/* However wide a theme makes the title and the tools of an app window, its close button stays inside. */
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-bar {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-heading {
+  min-width: 0;
+  flex-shrink: 1000;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.tool"] {
+  min-width: 0;
+  flex-shrink: 1000;
+  overflow: hidden;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.button.close"] {
+  flex-shrink: 0;
+}

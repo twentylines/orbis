@@ -1,3 +1,4 @@
+import type { WindowBar } from '@runtipi/common/schemas/theme/registry';
 import { createContext, useContext, useEffect, useId } from 'react';
 
 export type CategoryView = 'cards' | 'list' | 'icons' | 'windows';
@@ -9,6 +10,14 @@ export type PageFrame = {
   only?: string;
   /** Keys that belong to no control go to the window in use. */
   inUse: () => boolean;
+  /** The whole inside of the window, for a page a theme draws itself. */
+  place?: HTMLElement | null;
+  /** Where the frame has its bars. A page that brings one of its own puts it there. */
+  bars?: Partial<Record<WindowBar, HTMLElement>>;
+  /** Takes the place of a bar of the frame until the returned function is called. */
+  bringBar?: (bar: WindowBar) => () => void;
+  /** Something waits here. Shown only while the window is not in use. */
+  callFor?: () => void;
 };
 
 /** Set only for a page inside a themed window. Without it a page fills the screen, as in the default look. */

@@ -42,7 +42,7 @@ export const AppTile = memo(
             : null;
 
     return (
-      <div part="card app" {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
+      <div part="card app" data-app={info.urn} {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
         <div className="card-body d-flex gap-3 align-items-start app-tile-body">
           <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} url={logoUrl} size={60} />
           <div className="d-flex flex-column app-tile-copy">

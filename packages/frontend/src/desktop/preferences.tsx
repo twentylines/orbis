@@ -79,6 +79,8 @@ export type DesktopPreferences = {
   windows: DesktopWindows;
   appLaunch: AppLaunchPreferences;
   showLogicalProcessors?: boolean;
+  /** What Turn off and Restart in the box of a theme act on. Without it, Orbis alone. */
+  powerControl?: 'orbis' | 'server';
   appearance: DesktopAppearance;
   showStoreRecommendations: boolean;
   hiddenStoreRecommendationCategories: StoreRecommendationCategory[];
@@ -147,6 +149,7 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
     (candidate.windows === undefined || isDesktopWindows(candidate.windows)) &&
     (candidate.appLaunch === undefined || isAppLaunchPreferences(candidate.appLaunch)) &&
     (candidate.showLogicalProcessors === undefined || typeof candidate.showLogicalProcessors === 'boolean') &&
+    (candidate.powerControl === undefined || ['orbis', 'server'].includes(String(candidate.powerControl))) &&
     (candidate.showStoreRecommendations === undefined || typeof candidate.showStoreRecommendations === 'boolean') &&
     (candidate.hiddenStoreRecommendationCategories === undefined ||
       validHiddenRecommendationCategories(candidate.hiddenStoreRecommendationCategories)) &&
@@ -166,6 +169,7 @@ export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPr
   toolbarOrder: value.toolbarOrder ?? [...toolbarActionIds],
   appLaunch: value.appLaunch ?? defaultAppLaunch,
   showLogicalProcessors: value.showLogicalProcessors ?? true,
+  ...(value.powerControl && { powerControl: value.powerControl }),
   showStoreRecommendations: value.showStoreRecommendations ?? true,
   hiddenStoreRecommendationCategories: value.hiddenStoreRecommendationCategories ?? [],
   appearance: normaliseDesktopAppearance(value.appearance),
@@ -454,6 +458,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const colours = wallpaperColourOverrides(automaticColours);
       const personal = { ...displayed.appearance, ...desktopMaterialForMode(displayed.appearance, effectiveMode), ...colours };
       applyAppearanceRuntime(theme ? theme.appearance(personal) : personal, effectiveMode);
+      if (theme?.motion && root.dataset.orbisMotion === 'full') root.dataset.orbisMotion = 'theme';
     };
     transitionAppearance(
       apply,
@@ -852,7 +857,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         setWorkspaceLoading,
       }}
     >
-      <MotionPreferences reduced={displayed.appearance.motion === 'reduced' || displayed.appearance.lowEffects}>
+      <MotionPreferences reduced={displayed.appearance.motion === 'reduced' || displayed.appearance.lowEffects || Boolean(theme?.motion)}>
         {(isLoggedIn && (!initialLoadComplete || loadStateSession !== sessionEpoch)) || restoreReadiness === 'waiting' ? null : restoreReadiness ===
           'error' ? (
           <section

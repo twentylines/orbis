@@ -1,10 +1,11 @@
 import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
-import type { PageName, TemplateName } from '@runtipi/common/schemas/theme/registry';
+import { menuTemplates, type TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
-import type { Look } from '../active-look';
+import type { Look, ThemeOfLook } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
+import { followLimits } from './own-limits';
 import { paint, valueSheet } from './paint';
 
 export type ThemeFiles = {
@@ -17,24 +18,35 @@ export type ThemeFiles = {
 type Arrangement = {
   /** What it was made of. */
   text: string;
-  pages: Partial<Record<PageName, PageArrangement>>;
+  pages: Partial<Record<string, PageArrangement>>;
   /** Where its pictures are, which changes with the files of the theme. */
   source: { asset: (path: string) => string | undefined };
 };
+/** What covers the screen while a session begins or ends. */
+type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
+/** What stands around the windows, and around a question. */
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
+  chrome: Chrome;
+  session: SessionScreens;
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
+  /** It has a button of its own that goes back to Orbis. */
+  placesWayBack: boolean;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
   /** Puts its styles into a document, after what is there. */
   dress: (document: Document) => HTMLStyleElement[];
+  /** Keeps the own sizes of Orbis within the limits of the theme. */
+  limit: (document: Document) => ReturnType<typeof followLimits> | undefined;
   show: () => void;
   hide: () => void;
   dispose: () => void;
 };
 
+const sessionTemplates = ['startup', 'shutdown'] as const;
 const missingPicture = 'data:,';
 export const themeStyleMark = 'data-orbis-theme-style';
 
@@ -47,10 +59,13 @@ const widgetIcons = ({ icons }: ThemeManifest) => Object.entries(icons ?? {}).fi
 function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | null) {
   const used = new Set<string>();
   for (const [, path] of css.matchAll(/orbis-asset:(assets\/[\w./-]+)/g)) if (path) used.add(path);
-  for (const [, path] of JSON.stringify(templates).matchAll(/"src":"(assets\/[\w./-]+)"/g)) if (path) used.add(path);
+  for (const [, path] of JSON.stringify(templates).matchAll(/"(?:src|icon)":"(assets\/[\w./-]+)"/g)) if (path) used.add(path);
   for (const { small, large } of widgetIcons(manifest).map(([, icon]) => icon)) used.add(small).add(large);
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const font = mergeTokens(manifest, scheme).light.font;
+  if (templates.shell || templates.window)
+    for (const [name, icon] of Object.entries(manifest.icons))
+      if (name.startsWith('page.')) for (const path of [icon.small, icon.large]) used.add(path);
   for (const path of [chosen?.wallpaper ?? manifest.wallpaper, font]) if (typeof path === 'string' && path.startsWith('assets/')) used.add(path);
   return [...used];
 }
@@ -70,7 +85,15 @@ export async function loadTheme(
     complete,
     before,
     onPageFailed,
-  }: { signal: AbortSignal; complete: boolean; before?: Arrangement | undefined; onPageFailed: (page: PageName, error: unknown) => void },
+    elsewhere = false,
+  }: {
+    signal: AbortSignal;
+    complete: boolean;
+    before?: Pick<LoadedTheme, 'arrangement' | 'chrome' | 'session'> | undefined;
+    onPageFailed: (page: string, error: unknown) => void;
+    /** It is only drawn in a document of its own. */
+    elsewhere?: boolean;
+  },
 ): Promise<LoadedTheme> {
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
   const { manifest, templates } = files;
@@ -107,13 +130,11 @@ export async function loadTheme(
   const presentation = { ...manifest.presentation, ...(on === 'desktop' ? {} : manifest[on]) };
   // A phone has no room for windows unless the theme says how.
   const windows = (on === 'phone' ? manifest.phone.pages : presentation.pages) === 'window';
-  const arranged = Object.entries(templates).flatMap(([name, nodes]) =>
-    name.startsWith('page.') && nodes ? [[name.slice(5) as PageName, nodes] as const] : [],
-  );
-  const text = JSON.stringify(arranged);
+  const arranged = Object.entries(templates).flatMap(([name, nodes]) => (name.startsWith('page.') && nodes ? [[name.slice(5), nodes] as const] : []));
+  const text = JSON.stringify([arranged, arranged.length && manifest.icons]);
   let arrangement: Arrangement = { text, pages: {}, source: { asset } };
   // The same pages have to be the same components, or React would draw them anew and lose what somebody is typing.
-  if (before?.text === text) arrangement = before;
+  if (before?.arrangement.text === text) arrangement = before.arrangement;
   else if (arranged.length) {
     const { createThemePage } = await import('./theme-page');
     const { source, pages } = arrangement;
@@ -121,12 +142,57 @@ export async function loadTheme(
       pages[page] = createThemePage(
         page,
         nodes,
-        (path) => source.asset(path),
+        (path) => source.asset(path) ?? files.assets[path],
+        manifest.icons,
         (error) => onPageFailed(page, error),
       );
   }
+  const { shell, start, window: frame, question, power } = templates;
+  const menus = Object.fromEntries(menuTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]]] : [])));
+  const asks = presentation.questions;
+  const twice = presentation.open === 'double-click';
+  const corner = presentation.notifications === 'balloon';
+  const grouped = presentation.tasks === 'grouped';
+  let chrome: Chrome = {
+    text: JSON.stringify([
+      windows && [shell, start, frame, menus, manifest.icons, twice, corner, grouped],
+      question,
+      asks,
+      (question || power) && manifest.icons,
+      power,
+    ]),
+    source: { asset },
+  };
+  if (before?.chrome.text === chrome.text) chrome = before.chrome;
+  else {
+    const { source } = chrome;
+    // The icons of categories are many and small, so they only come when they are shown.
+    const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
+    const [bars, frames, forms, box] = await Promise.all([
+      windows && shell && import('../shell/theme-shell'),
+      windows && frame && import('../shell/window-frame'),
+      (question || asks) && import('../shell/question'),
+      power && import('../shell/power-box'),
+    ]);
+    if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
+    if (power && box) chrome.power = box.createPowerBox({ ...parts, nodes: power });
+    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
+    if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
+  }
+  const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
+  let session: SessionScreens = { text: JSON.stringify([covering, templates.login]), source: { asset } };
+  if (before?.session.text === session.text) session = before.session;
+  else {
+    const { source } = session;
+    if (templates.login) session.login = (await import('../session/login-screen')).createLoginScreen(templates.login, (path) => source.asset(path));
+    if (covering.length) {
+      const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
+      session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
+      if (templates.shutdown) session.suspended = showSuspended;
+    }
+  }
   const css = [
-    valueSheet(tokens, asset),
+    valueSheet(tokens, asset, manifest.limits, Boolean(manifest.motion)),
     files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
   ];
   const sounds = Object.fromEntries(
@@ -139,6 +205,13 @@ export async function loadTheme(
     }),
   );
   const sheets: HTMLStyleElement[] = [];
+  const limit = (target: Document) => (manifest.motion || Object.keys(manifest.limits ?? {}).length ? followLimits(target) : undefined);
+  let limited = elsewhere ? undefined : limit(document);
+  if (limited) {
+    await limited.ready;
+    if (signal.aborted) limited.stop();
+    signal.throwIfAborted();
+  }
   const { theme, mode, scheme } = choice;
   const dress = (target: Document) => {
     if (scheme) target.documentElement.dataset.themeScheme = scheme;
@@ -153,10 +226,14 @@ export async function loadTheme(
   };
   return {
     dress,
+    limit,
     address: choice.look,
     choice: { theme, mode, scheme },
     arrangement,
-    shape: JSON.stringify([windows, presentation.categories ?? null, text]),
+    chrome,
+    session,
+    placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
+    shape: JSON.stringify([windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
       windows,
@@ -177,19 +254,37 @@ export async function loadTheme(
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
         pages: arrangement.pages,
+        ...(chrome.shell && { shell: chrome.shell }),
+        ...(chrome.window && { window: chrome.window }),
+        ...(windows && { windows: manifest.windows }),
+        ...(manifest.motion && { motion: manifest.motion }),
+        ...(chrome.questions && { questions: chrome.questions }),
+        ...(chrome.power && { power: chrome.power }),
+        ...(session.screens && { screens: session.screens }),
+        ...(session.suspended && { suspended: session.suspended }),
+        ...(session.login && { login: session.login }),
         ...(Object.keys(sounds).length ? { sounds } : {}),
         ...(Object.keys(icons).length ? { icons } : {}),
       },
     },
     show() {
       arrangement.source.asset = asset;
+      chrome.source.asset = asset;
+      session.source.asset = asset;
+      limited ??= limit(document);
       if (!sheets.length) sheets.push(...dress(document));
     },
     hide() {
+      limited?.stop();
+      limited = undefined;
       for (const sheet of sheets.splice(0)) sheet.remove();
       if (document.querySelector(`style[${themeStyleMark}]`)) return;
       delete document.documentElement.dataset.themeScheme;
     },
-    dispose,
+    dispose() {
+      limited?.stop();
+      limited = undefined;
+      dispose();
+    },
   };
 }

@@ -12,6 +12,7 @@ import { useUserContext } from '@/context/user-context';
 import { useHostUpdateWatch } from '@/desktop/host-update-watch';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { rememberLogout } from '@/desktop/session-motion';
+import { coverSession, endSessionCover, updateSessionCover, useSessionCover } from '@/modules/themes/session/session-cover';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 
 export function useLogout() {
@@ -28,6 +29,7 @@ export function useLogout() {
     toast.dismiss();
     setLoggingOff(true);
     rememberLogout(true);
+    coverSession({ template: 'shutdown', reason: 'logout', step: 'Logging off' });
     startupSession.begin('logging-out');
     const exit = currentSessionMorphExit();
     try {
@@ -46,10 +48,12 @@ export function useLogout() {
       );
       const publicContext = response?.data?.isLoggedIn === false ? response.data : undefined;
       const guestDashboard = publicContext?.isGuestDashboardEnabled ?? isGuestDashboardEnabled;
+      updateSessionCover({ over: true });
       await endSession(publicContext);
       await navigate(guestDashboard ? '/dashboard' : '/login', { replace: true });
       void startupSession.finish();
     } catch {
+      endSessionCover();
       cancelDeparture();
       exit.cancel();
       rememberLogout(false);
@@ -77,8 +81,21 @@ export function RestartUpdateCover() {
     const timer = window.setTimeout(() => setRestartId(null), prefersReducedMotion() ? 0 : 420);
     return () => window.clearTimeout(timer);
   }, [pendingRestartId, restartAvailable, restartId]);
-  if (restartActive || restartId) {
-    const finished = !restartActive && restart?.available;
+  const finished = !restartActive && restart?.available;
+  const restarting = Boolean(restartActive || restartId);
+  const services = !restarting && unavailable && packageJob && ['queued', 'running'].includes(packageJob.state);
+  useSessionCover(
+    (restarting && restart?.job?.state !== 'failed') || services
+      ? {
+          template: 'shutdown',
+          reason: 'restart',
+          target: services ? 'orbis' : 'server',
+          step: services ? 'Restarting services' : finished ? 'Server reconnected' : 'Restarting your server',
+          ready: Boolean(restarting && finished),
+        }
+      : null,
+  );
+  if (restarting) {
     return (
       <RecoveryScene
         variant="restart"
@@ -96,7 +113,7 @@ export function RestartUpdateCover() {
       />
     );
   }
-  if (unavailable && packageJob && ['queued', 'running'].includes(packageJob.state)) {
+  if (services) {
     return <RecoveryScene variant="restart" indicator="restart" active title="Restarting services" detail="Orbis will reconnect automatically." />;
   }
   return null;

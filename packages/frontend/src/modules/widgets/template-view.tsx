@@ -3,8 +3,11 @@ import { createElement, Fragment, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Button } from '@/components/ui/Button';
 import { drawBlock } from './blocks';
+import './template-view.css';
 
 type Part = Extract<ViewNode, { type: 'part' }>;
+/** What only the page of a theme has: something to choose from. */
+export type PageNode = Extract<ViewNode, { type: 'tabs' | 'table' | 'choices' }>;
 export type Scene = Extract<ViewNode, { type: 'scene' }>;
 /** What stands behind a template. A widget knows its assets and actions, a theme adds the modules, slots and parts of its pages. */
 export type TemplateHost = {
@@ -12,12 +15,17 @@ export type TemplateHost = {
   asset: (path: string) => string | undefined;
   /** Answers what a click does, or nothing when the action cannot be done here. Its button is then left out. */
   press: (action: ViewAction) => (() => void) | undefined;
+  /** Whether a button that cannot be pressed now is drawn grey instead of being left out. */
+  grey?: (action: ViewAction) => boolean;
   module?: (node: Extract<ViewNode, { type: 'module' }>) => ReactNode;
+  /** Draws a named picture, such as the icon of a page. Without an answer it is the logo of an app. */
+  picture?: (name: string, alt: string, classes: string[]) => ReactNode | undefined;
   slot?: (node: Extract<ViewNode, { type: 'slot' }>) => ReactNode;
   /** Scenes beside each other play one after the other. */
   scenes?: (scenes: Scene[]) => ReactNode;
   /** Draws parts that need more than their place, for example a window button of the taskbar. */
   part?: (node: Part, children: ReactNode) => ReactNode | undefined;
+  page?: (node: PageNode) => ReactNode;
 };
 
 /** The checker turns the class names of a template into this attribute, so they never meet the classes of Orbis. */
@@ -26,30 +34,33 @@ export const own = (classes: readonly string[] = []): Record<`data-${string}`, s
 function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   const drawn = host.part?.(node, children);
   if (drawn !== undefined) return drawn;
-  const block = drawBlock(node, own(node.classes), children, node.press && host.press(node.press));
+  const press = node.press && host.press(node.press);
+  const grey = Boolean(node.press && !press && host.grey?.(node.press));
+  const block = drawBlock(node, own(node.classes), children, press, grey);
   if (block !== undefined) return block;
   if (node.press) {
-    const press = host.press(node.press);
-    return press ? (
-      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press}>
+    return press || grey ? (
+      <Button type="button" part={node.name} data-action={node.press.action} {...own(node.classes)} onClick={press} disabled={grey || undefined}>
         {children}
       </Button>
     ) : null;
   }
   if (node.name === 'progress') {
     const percent = node.percent ?? null;
+    const busy = node.percent === undefined;
     return (
       <div
         part="progress"
         className="template-progress"
         {...own(node.classes)}
         role="progressbar"
-        aria-label={percent === null ? 'Not known' : `${Math.round(percent)}%`}
+        aria-label={busy ? 'In progress' : percent === null ? 'Not known' : `${Math.round(percent)}%`}
+        aria-busy={busy || undefined}
         aria-valuemin={0}
         aria-valuemax={100}
         aria-valuenow={percent === null ? undefined : Math.round(percent)}
       >
-        <span part="progress.bar" style={{ inlineSize: `${percent ?? 0}%` }} />
+        <span part="progress.bar" style={busy ? undefined : { inlineSize: `${percent ?? 0}%` }} />
       </div>
     );
   }
@@ -74,12 +85,17 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
           <TemplateView nodes={node.children} host={host} />
         </div>
       );
+    case 'tabs':
+    case 'table':
+    case 'choices':
+      return host.page?.(node);
     case 'part':
       return drawPart(node, <TemplateView nodes={node.children} host={host} />, host);
     default: {
       if (!node.image) return createElement(node.tag, own(node.classes), <TemplateView nodes={node.children} host={host} />);
       const { src, alt } = node.image;
-      if (!src.startsWith('assets/')) return <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;
+      if (!src.startsWith('assets/'))
+        return host.picture?.(src, alt, node.classes) ?? <AppLogo urn={src} size={32} alt={alt} own={node.classes.join(' ')} />;
       const address = host.asset(src);
       return address ? <img src={address} alt={alt} {...own(node.classes)} draggable={false} /> : null;
     }

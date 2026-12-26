@@ -1,7 +1,7 @@
 .desktop.page-workspace {
   isolation: auto;
   display: grid;
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   box-sizing: border-box;
   height: var(--orbis-tab-height, 100dvh);
   min-height: 0;
@@ -16,7 +16,6 @@
   min-height: 0;
 }
 .page-window {
-  container: orbis-window / size;
   position: fixed;
   display: flex;
   flex-direction: column;
@@ -41,8 +40,13 @@
   color: var(--desktop-chrome-ink);
   background: var(--desktop-chrome);
   border-radius: 9px 9px 0 0;
+}
+.page-window-grip {
   touch-action: none;
   user-select: none;
+}
+.page-window-place {
+  display: contents;
 }
 .page-window-title h2 {
   flex: 1;
@@ -192,4 +196,15 @@
 }
 .page-window .settings-index > .settings-search {
   grid-column: 1 / -1;
+}
+.window-ghost {
+  position: fixed;
+  z-index: 1000;
+  overflow: hidden;
+  pointer-events: none;
+  animation-timing-function: linear;
+}
+.window-ghost > * {
+  width: 100%;
+  height: 100%;
 }
