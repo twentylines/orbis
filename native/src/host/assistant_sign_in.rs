@@ -176,6 +176,7 @@ pub struct SignIn {
     group: u32,
     given: Value,
     folder: Option<OwnedFd>,
+    seen: Option<[i64; 7]>,
 }
 
 impl SignIn {
@@ -196,6 +197,7 @@ impl SignIn {
             group,
             given,
             folder: None,
+            seen: None,
         })
     }
 
@@ -209,6 +211,7 @@ impl SignIn {
             group: 0,
             given: Value::Null,
             folder: None,
+            seen: None,
         })
     }
 
@@ -233,6 +236,7 @@ impl SignIn {
 
     /// The folder in the locked file system that holds the copy. It stays there as long as it is open here.
     pub fn watch(&mut self, folder: OwnedFd) {
+        self.seen = None;
         self.folder = Some(folder);
     }
 
@@ -242,6 +246,10 @@ impl SignIn {
             return Ok(false);
         }
         let Some(folder) = &self.folder else { return Ok(false) };
+        let stamp = super::assistant::stamp(&within(folder, self.kind.file)).ok();
+        if stamp.is_some() && stamp == self.seen {
+            return Ok(false);
+        }
         let name = std::ffi::CString::new(self.kind.file)?;
         let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC;
         let copy = unsafe { libc::openat(folder.as_raw_fd(), name.as_ptr(), flags) };
@@ -254,6 +262,7 @@ impl SignIn {
         };
         let now = self.kind.share(&now);
         if now == self.given {
+            self.seen = stamp;
             return Ok(false);
         }
         let _one = files::locked(&SAVING);
@@ -271,6 +280,7 @@ impl SignIn {
         })?;
         if saved {
             self.given = now;
+            self.seen = stamp;
         }
         Ok(saved)
     }
@@ -278,6 +288,7 @@ impl SignIn {
 
 impl Drop for SignIn {
     fn drop(&mut self) {
+        self.seen = None;
         if let Err(error) = self.take_back() {
             eprintln!("A renewed sign-in could not be saved: {error}");
         }
@@ -285,7 +296,7 @@ impl Drop for SignIn {
 }
 
 /// A file in a folder that is open, wherever that folder is now.
-fn within(folder: &File, name: &str) -> PathBuf {
+fn within(folder: &impl AsRawFd, name: &str) -> PathBuf {
     Path::new("/proc/self/fd")
         .join(folder.as_raw_fd().to_string())
         .join(name)
@@ -408,6 +419,24 @@ mod tests {
         fs::write(&path, claude("d", 40).to_string()).unwrap();
         drop(one);
         assert_eq!(at(&path), claude("d", 40), "the account renewed it itself meanwhile");
+    }
+
+    #[test]
+    fn a_replaced_copy_is_read_again_and_the_last_check_is_unconditional() {
+        let root = Folder::new("sign-in-changed");
+        let (mut one, path, copy) = sign_in(&root, &CLAUDE, &claude("a", 10));
+        assert!(!one.take_back().unwrap());
+        assert!(one.seen.is_some());
+        let replacement = root.join("new");
+        fs::write(&replacement, claude("b", 20).to_string()).unwrap();
+        fs::rename(&replacement, &copy).unwrap();
+        assert!(one.take_back().unwrap());
+        assert_eq!(at(&path), claude("b", 20));
+        fs::write(&copy, claude("c", 30).to_string()).unwrap();
+        one.seen = super::super::assistant::stamp(&copy).ok();
+        assert!(!one.take_back().unwrap());
+        drop(one);
+        assert_eq!(at(&path), claude("c", 30));
     }
 
     #[test]

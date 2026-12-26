@@ -186,7 +186,7 @@ struct Installed {
     hash: String,
 }
 
-fn stamp(path: &Path) -> io::Result<[i64; 7]> {
+pub(super) fn stamp(path: &Path) -> io::Result<[i64; 7]> {
     let info = fs::symlink_metadata(path)?;
     Ok([
         info.dev() as i64,
