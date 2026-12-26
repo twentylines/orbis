@@ -31,6 +31,7 @@ export type Desk = State & {
   decided: LookPart[];
   /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
   classic: boolean;
+  omitted?: number;
   apps: (Named & { made: number; status: string })[];
   widgets: (Named & { sizes: WidgetSize[]; data: string[] })[];
   links: Named[];
@@ -69,7 +70,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
     decidedParts(api),
     api.get('/widgets/places') as Promise<WidgetPlaces>,
     api.get('/widgets') as Promise<{ widgets: WidgetEntry[] }>,
-    api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>,
+    api.get('/apps/installed') as Promise<{ installed: InstalledApp[]; omitted?: number }>,
     (api.get('/links') as Promise<{ links: { id: number; title: string }[] }>).catch(() => ({ links: [] })),
     api.get('/desktop-preferences/wallpaper/info').catch(() => null),
   ]);
@@ -82,6 +83,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
     homeRevision: places.revisions.home,
     decided: theme.parts,
     classic: theme.classic,
+    omitted: installed.omitted,
     apps: installed.installed.map(({ app, info }) => ({
       id: String(info.urn),
       name: String(info.name),
