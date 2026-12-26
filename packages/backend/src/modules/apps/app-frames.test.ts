@@ -51,6 +51,18 @@ it('installs no route for a hidden app, external target, unrelated parent, or ma
   await expect(readFile(join(folder, 'traefik/dynamic/orbis-app-frames.yml'))).rejects.toThrow('ENOENT');
 });
 
+it('retires frame routes from a previous dashboard before serving app windows again', async () => {
+  const file = join(folder, 'traefik/dynamic/orbis-app-frames.yml');
+  const previous = await frames.prepare(urn, app, target, parent);
+  const restarted = new AppFrames(config, repository);
+  await restarted.reset();
+  await expect(readFile(file)).rejects.toThrow('ENOENT');
+  const probe = await restarted.prepare(urn, app, target, parent);
+  const routes = await readFile(file, 'utf8');
+  expect(routes).toContain(probe);
+  expect(routes).not.toContain(previous);
+});
+
 it('only accepts marked frame documents for the existing host while the app remains exposed', async () => {
   const probe = await frames.prepare(urn, app, target, parent);
   const routes = JSON.parse(await readFile(join(folder, 'traefik/dynamic/orbis-app-frames.yml'), 'utf8')).http;

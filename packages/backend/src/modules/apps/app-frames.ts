@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import { request } from 'node:https';
 import path from 'node:path';
@@ -135,6 +135,8 @@ export function carryDocument(
   incoming.pipe(upstream);
 }
 
+const routeFile = (dataDir: string) => path.join(dataDir, 'traefik', 'dynamic', 'orbis-app-frames.yml');
+
 export class AppFrames {
   private readonly key = randomBytes(24).toString('hex');
   private readonly probePath = `/.well-known/orbis-frame-${randomBytes(12).toString('hex')}`;
@@ -145,6 +147,11 @@ export class AppFrames {
     private readonly config: ConfigurationService,
     private readonly repository: AppsRepository,
   ) {}
+
+  async reset() {
+    const { directories } = this.config.getConfig();
+    if (directories) await rm(routeFile(directories.dataDir), { force: true });
+  }
 
   async prepare(urn: AppUrn, app: App, target: URL, parent: URL) {
     const { userSettings, directories } = this.config.getConfig();
@@ -161,7 +168,7 @@ export class AppFrames {
         const name = 'orbis-app-frames';
         const router = { rule, entryPoints: ['websecure'], service: 'dashboard@docker', tls: {}, middlewares: [name] };
         const middleware = { headers: { customRequestHeaders: { [marker]: this.key } } };
-        const file = path.join(directories.dataDir, 'traefik', 'dynamic', 'orbis-app-frames.yml');
+        const file = routeFile(directories.dataDir);
         await writeFile(`${file}.new`, JSON.stringify({ http: { routers: { [name]: router }, middlewares: { [name]: middleware } } }), {
           mode: 0o644,
         });
