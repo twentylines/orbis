@@ -69,7 +69,7 @@ export async function saveSettings(input: Values, api: AgentApi) {
   if (!Object.keys(undo).length) return readBack(changes, before, read);
   const receipt = await api.patch('/user-settings', {}, changes);
   const reversible = Object.values(undo).every((value) => value !== undefined && (typeof value !== 'string' || hidePaths(value) === value));
-  const result = { ...(isRecord(receipt) ? receipt : {}), ...(reversible && { undo: { tool: 'set_server_settings', arguments: undo } }) };
+  const result = isRecord(receipt) ? receipt : {};
   if (isRecord(receipt) && receipt.networkChange) {
     const progress = await api.get('/user-settings/network/:id', { id: receipt.networkChange }).catch(() => null);
     if (!isRecord(progress) || progress.state === 'running')
@@ -83,5 +83,10 @@ export async function saveSettings(input: Values, api: AgentApi) {
       };
   }
   const checked = await readBack(changes, before, read);
-  return { ...result, ...checked, addresses: checked.verified ? serverAddresses({ ...before, ...changes }) : undefined };
+  return {
+    ...result,
+    ...checked,
+    ...(reversible && checked.verified && { undo: { tool: 'set_server_settings', arguments: undo } }),
+    addresses: checked.verified ? serverAddresses({ ...before, ...changes }) : undefined,
+  };
 }

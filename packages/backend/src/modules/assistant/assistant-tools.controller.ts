@@ -151,7 +151,7 @@ export class AssistantToolsController {
         }
       reply.result.tools.push({
         name: 'list_servers',
-        description: 'List paired servers, roles, online status, versions and incoming assistant permissions.',
+        description: 'List paired servers, addresses, roles, online status, versions and incoming assistant permissions.',
         inputSchema: objectSchema({}),
       });
     }

@@ -18,7 +18,7 @@ export function fieldsOf(schema: Type<unknown>) {
 }
 
 export function mistakes(errors: ArkErrors) {
-  return errors.map((error) => `${error.path.join('.') || 'body'} must be ${error.expected}`);
+  return errors.map((error) => `${error.propString || 'body'} must be ${error.expected}`);
 }
 
 export function validate(schema: Type<unknown>, values: unknown, hint: string) {

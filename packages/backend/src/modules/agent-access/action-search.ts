@@ -26,6 +26,7 @@ export function matchesAction(search: unknown, name: string, route = '') {
       .trim();
   const query = plain(String(search ?? ''));
   if (!query || plain(name).includes(query) || (route && plain(route).includes(query))) return true;
+  if (!Object.hasOwn(aliases, name)) return false;
   const words = new Set(plain(`${name} ${aliases[name] ?? ''}`).split(' '));
   return query.split(/\s+/).every((word) => words.has(word) || words.has(`${word}s`));
 }

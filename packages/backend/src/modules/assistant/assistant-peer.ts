@@ -62,7 +62,7 @@ export async function servers(cluster: ClusterStateService): Promise<AssistantSe
   const state = await cluster.read();
   return Promise.all(
     state.peers.map(async (peer) => {
-      const server = { id: peer.id, name: peer.name, role: state.admin?.id === peer.id ? ('admin' as const) : ('member' as const) };
+      const server = { id: peer.id, url: peer.url, name: peer.name, role: state.admin?.id === peer.id ? ('admin' as const) : ('member' as const) };
       const info = await cluster.exchange<Input>(peer, { action: 'group', op: 'info' }).catch(() => null);
       if (info?.id === peer.id && typeof info.version === 'string' && accessSchema.allows(info.assistantFrom))
         return { ...server, online: true, version: info.version, assistantFrom: info.assistantFrom };

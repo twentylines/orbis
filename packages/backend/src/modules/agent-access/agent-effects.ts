@@ -13,6 +13,7 @@ import {
   type AppField,
   type InstalledApp,
   type Target,
+  appRepository,
   changedLink,
   changedSettings,
   customApp,
@@ -143,7 +144,7 @@ export const agentEffects: Record<string, Effects> = {
   install_app: async (input, api) => {
     const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');
-    if (input.repository !== metadata.repository) throw new ToolError('Read get_app again and pass on the repository it names.');
+    if (input.repository !== appRepository({ app, info, metadata })) throw new ToolError('Read get_app again and pass on the repository it names.');
     const form = requireKnownSettings(input.settings, info);
     if (form.exposed && !form.domain) throw new ToolError('An internet address needs a domain.');
     return [
@@ -162,13 +163,20 @@ export const agentEffects: Record<string, Effects> = {
   update_app: async (input, api) => {
     const { app, info, metadata } = await installed(input, api);
     if (!(Number(metadata.latestVersion) > Number(app.version))) throw new ToolError('This app has no update.');
+    const review: Effect[] = [];
     if (info.catalog_format === 'umbrel') {
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app });
-      if (isRecord(diff) && diff.accessReview) throw new ToolError(REVIEW_ACCESS);
+      if (isRecord(diff) && diff.accessReview) {
+        const access = diff.accessReview;
+        if (!isRecord(access) || !input.accessConfirmation || access.confirmation !== input.accessConfirmation || !Array.isArray(access.items))
+          throw new ToolError(`${REVIEW_ACCESS} Or read compose_changes and provide accessConfirmation after review.`);
+        review.push(row('New access', access.items));
+      }
     }
     const backup = await backsUpFirst(input, api);
     return [
       row('App', input.app),
+      ...review,
       change('Version', info.version, metadata.latestDockerVersion ?? 'latest'),
       row('Backup first', backup || input.back_up === false ? backup : switchedOff),
       ...(backup ? [row('Backups that are kept', kept(await backupLimit(app, api)))] : []),
@@ -197,7 +205,7 @@ export const agentEffects: Record<string, Effects> = {
         },
       ];
     });
-    if (!changed.length) throw new ToolError('These settings are already like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because these settings are already saved.');
     return [row('App', input.app), ...changed, row('Everything else', 'Stays as it is'), row('Used', 'After the next restart of the app')];
   },
   control_all_apps: async (input, api) => [row('Apps', listed(await withStatus(input, api)))],
@@ -275,7 +283,7 @@ export const agentEffects: Record<string, Effects> = {
     ] as const;
     if (!saved) return rows.map(([label, , value]) => row(label, label === 'On the guest dashboard' ? value === true : value));
     const changed = rows.filter(([, before, after]) => after !== undefined && shown(before) !== shown(after));
-    if (!changed.length) throw new ToolError('This link is already like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because this link already has these values.');
     const saw = (label: string, before: unknown) => (label === 'Address' || label === 'Picture' ? onlyPlace(before) : before);
     return [...changed.map(([label, before, after]) => change(label, saw(label, before), after)), row('Everything else', 'Stays as it is')];
   },
