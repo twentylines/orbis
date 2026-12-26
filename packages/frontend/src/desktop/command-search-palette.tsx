@@ -1,14 +1,15 @@
 import { useState, type CSSProperties } from 'react';
-import { choosePreset } from '@runtipi/common/schemas/colour-presets';
+import type { ColourPreset } from '@runtipi/common/schemas/colour-palette';
+import { choosePreset, type OwnPreset, presetName } from '@runtipi/common/schemas/colour-presets';
 import { useDesktopPreferences } from './preferences';
 import { useColourPresets } from './use-colour-presets';
-import { presetLabels, presetWallpaperColours, type ThemePreset } from './wallpaper-presets';
+import { presetWallpaperColours } from './wallpaper-presets';
 
-export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) {
+export function SearchPalette({ presets }: { presets: readonly (ColourPreset | OwnPreset)[] }) {
   const { preferences, commit, syncState } = useDesktopPreferences();
   const { choose, isShown } = useColourPresets();
-  const [attempt, setAttempt] = useState<ThemePreset | null>(null);
-  const select = (preset: ThemePreset) => {
+  const [attempt, setAttempt] = useState<ColourPreset | OwnPreset | null>(null);
+  const select = (preset: ColourPreset | OwnPreset) => {
     setAttempt(preset);
     choose(preset);
   };
@@ -22,7 +23,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
           <button
             part="button"
             type="button"
-            key={preset}
+            key={typeof preset === 'string' ? preset : `own ${preset.id}`}
             data-search-preset
             data-search-result
             onKeyDown={(event) => {
@@ -36,7 +37,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
               if (next < 0) document.getElementById('orbis-command-query')?.focus();
               else results[Math.min(next, results.length - 1)]?.focus();
             }}
-            aria-label={`Use ${presetLabels[preset]} colour preset`}
+            aria-label={`Use ${presetName(preset)} colour preset`}
             aria-pressed={isShown(preset)}
             disabled={syncState === 'loading'}
             onClick={() => select(preset)}
@@ -44,9 +45,13 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
             <span
               className="desktop-search-palette-swatch"
               aria-hidden="true"
-              style={{ '--search-palette-colour': presetWallpaperColours[preset].themeColour } as CSSProperties}
+              style={
+                {
+                  '--search-palette-colour': typeof preset === 'string' ? presetWallpaperColours[preset].themeColour : preset.light.accent,
+                } as CSSProperties
+              }
             />
-            <strong part="button.label">{preset === 'stone' ? 'Warm stone' : presetLabels[preset]}</strong>
+            <strong part="button.label">{presetName(preset)}</strong>
           </button>
         ))}
       </div>

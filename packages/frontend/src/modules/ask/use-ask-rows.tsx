@@ -33,7 +33,9 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { useSearchCalculation } from '@/desktop/search-calculator-result';
 import { searchPalettePresets } from '@/desktop/search-intent';
 import { searchSettingChoices } from '@/desktop/search-setting-choices';
-import { presetLabels, presetWallpaperColours } from '@/desktop/wallpaper-presets';
+import { presetName } from '@runtipi/common/schemas/colour-presets';
+import { useColourPresets } from '@/desktop/use-colour-presets';
+import { presetWallpaperColours } from '@/desktop/wallpaper-presets';
 import { storeLabel } from '@/modules/app/components/app-source/app-source';
 import { catalogueOffers } from '@/modules/app/helpers/catalogue-compatibility';
 import { settingsReviewPath, settingsSections } from '@/modules/settings/helpers/settings-catalogue';
@@ -97,6 +99,7 @@ export type AskScope = 'all' | 'apps';
 export function useAskRows(text: string, scope: AskScope, open: boolean) {
   const { user, userSettings } = useAppContext();
   const { preferences, resolvedMode, update } = useDesktopPreferences();
+  const colourPresets = useColourPresets();
   const { world, known, settings, sections, pending, failed } = useAskWorld(open);
   const opened = useOpenedApps();
   const query = text.trim();
@@ -108,7 +111,7 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
   const healthOf = useHealth(open && said.found.some((one) => one.kind === 'app' && one.state));
   const sum = useSearchCalculation(query, userSettings.timeZone, user.locale, open && scope === 'all');
   const decided = useDecided();
-  const presets = !decided.has('palette') && scope === 'all' && query ? searchPalettePresets(query) : [];
+  const presets = !decided.has('palette') && scope === 'all' && query ? searchPalettePresets(query, preferences.colours.presets) : [];
 
   const wish = said.found.find((one) => one.kind === 'store');
   const browse = !sum && query.length > 1 && (wish !== undefined || said.found.every((one) => one.kind === 'app' && !one.state));
@@ -280,17 +283,22 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
   if (!sum)
     for (const preset of presets)
       rows.push({
-        id: `preset:${preset}`,
-        label: preset === 'stone' ? 'Warm stone' : presetLabels[preset],
+        id: `preset:${typeof preset === 'string' ? preset : `own:${preset.id}`}`,
+        label: presetName(preset),
         detail: 'Colours of Orbis',
-        icon: <span className="ask-swatch" style={{ '--ask-swatch': presetWallpaperColours[preset].themeColour } as CSSProperties} />,
+        icon: (
+          <span
+            className="ask-swatch"
+            style={{ '--ask-swatch': typeof preset === 'string' ? presetWallpaperColours[preset].themeColour : preset.light.accent } as CSSProperties}
+          />
+        ),
         control: {
           kind: 'choice',
-          on: preferences.preset === preset && !preferences.appearance.themeColour && !preferences.appearance.wallpaperColours,
+          on: colourPresets.isShown(preset),
         },
         act: {
           kind: 'set',
-          set: () => update({ preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } }),
+          set: () => colourPresets.choose(preset),
         },
       });
   const offered = browse && settled === search ? (store.data?.data ?? []).filter((one) => catalogueOffers(one) && !known.has(one.urn)) : [];

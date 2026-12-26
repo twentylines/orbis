@@ -23,6 +23,7 @@ import { IconBrandDocker, IconMessageCircle, IconSearch, IconSettings, IconX } f
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   useCallback,
+  useContext,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -51,6 +52,7 @@ import { SearchCalculatorResult, useSearchCalculation } from './search-calculato
 import { copyText } from '@/lib/clipboard';
 import './command-search.css';
 import { Suspense } from 'react';
+import { DesktopPreferencesContext } from './preferences-context';
 import { appSearchIntent, availableAppCommands, searchPalettePresets } from './search-intent';
 import { SearchPalette } from './command-search-palette';
 import type { SearchAppAction } from './command-search-app-action';
@@ -157,6 +159,7 @@ export function CommandSearchDialog({
   const tailscale = access.detected;
   const http = typeof window !== 'undefined' && window.location.protocol === 'http:';
   const decided = useDecided();
+  const ownPresets = useContext(DesktopPreferencesContext)?.preferences.colours.presets ?? [];
   const settingsAccess = useMemo(
     () => ({
       operator: user.operator === true,
@@ -471,7 +474,7 @@ export function CommandSearchDialog({
   const match = createSearchMatcher(query);
   const intent = appSearchIntent(query);
   const appMatch = createSearchMatcher(intent?.query ?? query);
-  const presets = !decided.has('palette') && (scope === 'all' || scope === 'settings') ? searchPalettePresets(query) : [];
+  const presets = !decided.has('palette') && (scope === 'all' || scope === 'settings') ? searchPalettePresets(query, ownPresets) : [];
   const sections: SearchResult[] = desktopSearchSections
     .filter(
       ({ path }) =>
