@@ -16,7 +16,7 @@ import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
 import { shapeOf } from './lane-model';
-import { ago, dayLabel, nextLabel, scheduleLabel, serverClockOffset, size, time, utcLabel, whyLabel } from './lane-words';
+import { ago, dayLabel, nextLabel, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
@@ -71,10 +71,11 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (!history) return { tone: undefined, text: 'This server runs an older Orbis without Memory Lane. Update Orbis to use it.' };
     if (feedback) return { tone: 'danger', text: feedback };
     const { restore, run, place, moments } = history;
+    const subject = restore?.app ? [source.appName(restore.app), restore.path].filter(Boolean).join(' · ') : null;
     if (restore?.status === 'rolled-back')
       return {
         tone: 'warning',
-        text: `${restore.app ? source.appName(restore.app) : 'The server'} was not put back. ${restore.message}`,
+        text: `${subject ?? 'The server'} was not put back. ${restore.message}`,
         action: { label: 'Choose another', run: () => open(restore.app, null, restore.moment) },
       };
     if (history.locked)
@@ -111,14 +112,14 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       return {
         tone: undefined,
         text: run.message ? `Backing up · ${run.message.replace(/\.$/, '')}` : 'Backing up · apps keep running',
-        value: run.percent === null ? undefined : `${Math.min(99, Math.round(run.percent))}%`,
+        value: run.percent === null ? undefined : `${run.percent}%`,
         action: { label: 'Cancel', run: () => cancel(run.id) },
       };
     if (restore?.status === 'running')
       return {
         tone: undefined,
-        text: `Putting back ${restore.app ? source.appName(restore.app) : 'the whole server'}`,
-        value: restore.percent === null ? undefined : `${Math.min(99, Math.round(restore.percent))}%`,
+        text: `Putting back ${subject ?? 'the whole server'}`,
+        value: restore.percent === null ? undefined : `${restore.percent}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => cancel(restore.id) } : undefined,
       };
     if (
@@ -129,7 +130,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       const back = moments.find(({ id }) => id === restore.moment);
       return {
         tone: undefined,
-        text: `Put back ${restore.app ? source.appName(restore.app) : 'the whole server'}${back ? ` to ${dayLabel(back.at).toLowerCase()} ${time(back.at)}` : ''}`,
+        text: `Put back ${subject ?? 'the whole server'}${back ? ` to ${dayLabel(back.at).toLowerCase()} ${time(back.at)}` : ''}`,
         tail: ` · ${ago(restore.updatedAt * 1000)}`,
       };
     }
@@ -212,7 +213,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
               )}
               {chip(
                 'schedule',
-                `${scheduleLabel(history.schedule)}${serverClockOffset(history.schedule, history.next) === null ? '' : ' server time'}`,
+                `${scheduleLabel(history.schedule)}${history.schedule.every === 'never' ? '' : ` · ${serverClock(history.zone)}`}`,
                 IconClock,
               )}
               {history.locked
@@ -228,7 +229,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
             <div
               className="mls-bar"
               data-unknown={progress === null ? '' : undefined}
-              style={progress === null ? undefined : { width: `${Math.min(99, progress)}%` }}
+              style={progress === null ? undefined : { width: `${progress}%` }}
             />
           </div>
         )}
@@ -352,7 +353,6 @@ function Foot({
 function ScheduleDialog({ history, onDone }: { history: History; onDone: () => void }) {
   const { schedule: save } = useHistoryActions();
   const [draft, setDraft] = useState<HistorySchedule>(history.schedule);
-  const offset = serverClockOffset(history.schedule, history.next);
   const [problem, setProblem] = useState<string | null>(null);
   const hhmm = `${String(draft.hour).padStart(2, '0')}:${String(draft.minute).padStart(2, '0')}`;
   const clock = useTimeField({
@@ -423,9 +423,7 @@ function ScheduleDialog({ history, onDone }: { history: History; onDone: () => v
           <p className="mls-quiet">
             {draft.every === 'never'
               ? 'Moments are only added by hand and before updates.'
-              : offset === null
-                ? 'Apps keep running while a moment is saved.'
-                : `The time is on the server’s clock, ${utcLabel(offset)}. Apps keep running while a moment is saved.`}
+              : `Times follow the server clock · ${serverClock(history.zone)}. Each app stops briefly during a backup.`}
           </p>
           {problem ? (
             <p className="mls-problem" role="alert">

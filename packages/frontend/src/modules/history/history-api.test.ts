@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { checkMoment, goBack, readHistory, takeOut } from './history-api';
+import { checkMoment, goBack, readHistory, searchMoment, takeOut } from './history-api';
 
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const original = globalThis.fetch;
@@ -27,9 +27,10 @@ const history = {
   place: { folder: null, state: 'ready', sameDisk: true, freeBytes: 7 },
   keySaved: false,
   schedule: { every: 'day', day: 0, hour: 3, minute: 0 },
+  zone: { name: 'Asia/Singapore', offsetMinutes: 480 },
   next: 9,
   run: null,
-  moments: [{ id, at: 5, why: 'hand', whole: true, addedBytes: 3, apps: [{ urn: 'photos:store', complete: true }] }],
+  moments: [{ id, at: 5, why: 'hand', whole: true, addedBytes: 3, apps: [{ urn: 'photos:store', complete: true, bytes: 55 }] }],
   restore: null,
 };
 const taken = { id, message: '', percent: 10, createdAt: 1, updatedAt: 2, notes: [], status: 'running', name: '', bytes: 0 };
@@ -48,6 +49,7 @@ test('what would be replaced is read before', async () => {
     moment: id,
     app: null,
     until: 9,
+    withoutSafety: true,
     version: '1.0.0',
     installedVersion: '1.0.1',
     bytes: 5,
@@ -60,6 +62,8 @@ test('what would be replaced is read before', async () => {
   expect(calls[0]?.url).toBe('/api/system-backups/history/check');
   expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ moment: id });
   await expect(checkMoment(id, 'photos:store')).rejects.toThrow('Not enough space');
+  answers(Response.json({ ...check, withoutSafety: 'true' }));
+  await expect(checkMoment(id)).rejects.toThrow('unsupported history');
 });
 
 test('going back names one app or the whole server, and shows why it was refused', async () => {
@@ -74,6 +78,37 @@ test('going back names one app or the whole server, and shows why it was refused
   });
   answers(Response.json({ message: 'This moment is no longer in the history.' }, { status: 409 }));
   await expect(goBack(id)).rejects.toThrow('This moment is no longer in the history.');
+});
+
+test('a confirmation refusal identifies the field and keeps the reason the server gave', async () => {
+  for (const reason of ['password', 'totp']) {
+    const message = reason === 'password' ? 'The account password is incorrect.' : 'The authentication code is incorrect or expired.';
+    answers(Response.json({ statusCode: 403, reason, message }, { status: 403 }));
+    await expect(goBack(id)).rejects.toMatchObject({ status: 403, reason, message });
+  }
+});
+
+test('searching a moment and restoring one match keep the app and complete path', async () => {
+  const app = 'photos:store';
+  const path = 'data/album/photo';
+  const found = { items: [{ app, path, name: 'photo', kind: 'file' as const, size: 5, changed: 10 }], more: false };
+  const restore = {
+    id,
+    app,
+    path,
+    moment: id,
+    status: 'running',
+    message: 'Reading.',
+    updatedAt: 1,
+    percent: null,
+    canCancel: true,
+    safetyMoment: id,
+  };
+  answers(Response.json(found), Response.json({ ...history, restore }));
+  expect(await searchMoment(id, 'photo', new AbortController().signal)).toEqual(found);
+  expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ moment: id, name: 'photo', limit: 100 });
+  expect(await goBack(id, app, undefined, path)).toMatchObject({ restore });
+  expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ moment: id, app, path, confirmation: 'replace' });
 });
 
 test('a file nobody wants any more ends on the server, and a failed one says why', async () => {

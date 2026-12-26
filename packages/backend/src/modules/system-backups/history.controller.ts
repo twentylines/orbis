@@ -17,8 +17,10 @@ const schedule = type({
   minute: '0 <= number.integer <= 59',
 });
 const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
-const back = type({ '+': 'reject', moment: uuid, 'app?': app, confirmation: "'replace'", 'credentials?': 'object' });
-const look = type({ '+': 'reject', moment: uuid, 'app?': app });
+const search = type({ '+': 'reject', moment: uuid, name: '1 <= string <= 255', 'limit?': '1 <= number.integer <= 100' });
+const target = { moment: uuid, 'app?': app, 'path?': '1 <= string <= 4096' } as const;
+const back = type({ '+': 'reject', ...target, confirmation: "'replace'", 'credentials?': 'object' });
+const look = type({ '+': 'reject', ...target });
 const saved = type({ '+': 'reject', end: '1 <= string <= 20' });
 const unlock = type({ '+': 'reject', key: '1 <= string <= 100', credentials: 'object' });
 const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', credentials: 'object' });
@@ -28,6 +30,13 @@ function asked<T>(schema: (value: unknown) => T | type.errors, body: unknown): T
   const value = schema(body);
   if (value instanceof type.errors) throw new BadRequestException('Choose something from the history and try again.');
   return value;
+}
+
+function itemPath(app?: string, path?: string) {
+  if (path === undefined) return;
+  if (!app || !/^(data|volume\.[^/]+)\//.test(path) || path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\0')))
+    throw new BadRequestException('Choose a file or folder inside the app’s data.');
+  return path;
 }
 
 const urn = (value?: string) => (value === undefined ? undefined : castAppUrn(value));
@@ -62,24 +71,26 @@ export class HistoryController {
   @HttpCode(200)
   check(@Req() request: Request, @Body() body: unknown) {
     backupOperator(request);
-    const { moment, app } = asked(look, body);
-    return this.history.check(moment, urn(app));
+    const { moment, app, path } = asked(look, body);
+    return this.history.check(moment, urn(app), itemPath(app, path));
   }
 
   @Post('back')
   @HttpCode(202)
   @Throttle(few)
   goBack(@Req() request: Request, @Body() body: unknown) {
-    const { moment, app, credentials } = asked(back, body);
-    return this.history.goBack(backupOperator(request), request, moment, urn(app), optionalBackupCredentials(credentials));
+    const owner = backupOperator(request);
+    const { moment, app, path, credentials } = asked(back, body);
+    return this.history.goBack(owner, request, moment, urn(app), optionalBackupCredentials(credentials), itemPath(app, path));
   }
 
   @Post('forget')
   @HttpCode(200)
   @Throttle(few)
   forget(@Req() request: Request, @Body() body: unknown) {
+    const owner = backupOperator(request);
     const { moment, credentials } = asked(one, body);
-    return this.history.forget(backupOperator(request), request, moment, optionalBackupCredentials(credentials));
+    return this.history.forget(owner, request, moment, optionalBackupCredentials(credentials));
   }
 
   @Post('key')
@@ -102,16 +113,18 @@ export class HistoryController {
   @HttpCode(200)
   @Throttle(few)
   unlock(@Req() request: Request, @Body() body: unknown) {
+    const owner = backupOperator(request);
     const { key, credentials } = asked(unlock, body);
-    return this.history.unlock(backupOperator(request), backupCredentials(credentials), key);
+    return this.history.unlock(owner, backupCredentials(credentials), key);
   }
 
   @Post('place')
   @HttpCode(200)
   @Throttle(few)
   move(@Req() request: Request, @Body() body: unknown) {
+    const owner = backupOperator(request);
     const { folder, credentials } = asked(place, body);
-    return this.history.move(backupOperator(request), backupCredentials(credentials), folder);
+    return this.history.move(owner, backupCredentials(credentials), folder);
   }
 
   @Post('new')
@@ -119,6 +132,15 @@ export class HistoryController {
   @Throttle(few)
   beginNew(@Req() request: Request, @Body() body: unknown) {
     return this.history.beginNew(backupOperator(request), backupCredentials(body));
+  }
+
+  @Post('search')
+  @HttpCode(200)
+  search(@Req() request: Request, @Body() body: unknown) {
+    backupOperator(request);
+    const { moment, name, limit = 100 } = asked(search, body);
+    if (!name.trim() || name.includes('/')) throw new BadRequestException('Enter part of a file name.');
+    return this.history.search(moment, name.trim(), limit);
   }
 
   @Post('browse')
@@ -132,8 +154,9 @@ export class HistoryController {
   @Post('take')
   @HttpCode(202)
   take(@Req() request: Request, @Body() body: unknown) {
+    const owner = backupOperator(request);
     const { moment, app, path, credentials } = asked(spot, body);
-    return this.history.take(backupOperator(request), request, { moment, app: urn(app), path }, optionalBackupCredentials(credentials));
+    return this.history.take(owner, request, { moment, app: urn(app), path }, optionalBackupCredentials(credentials));
   }
 
   @Get('taken/:id')

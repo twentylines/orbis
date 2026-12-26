@@ -62,7 +62,7 @@ test('Presence-scoped retention keeps the entire last open tree through parent r
       <button type="button">Close</button>
     </>
   );
-  const cleared = <header>Backup &amp; recovery</header>;
+  const cleared = <header>Memory Lane</header>;
   expect(retainDialogChildren(snapshot, true, populated)).toBe(populated);
   expect(retainDialogChildren(snapshot, false, cleared)).toBe(populated);
   expect(renderToStaticMarkup(retainDialogChildren(snapshot, false, null))).toContain('Create backup');

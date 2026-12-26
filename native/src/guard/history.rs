@@ -43,11 +43,18 @@ impl Guard {
         let backups = &self.setup.backups;
         let (moment, app) = (text("moment"), text("app"));
         // Without one it is about the whole server, so a wrong one must not look like none.
-        let wrong = body.get("app").is_some_and(|app| !app.is_null() && !app.is_string());
+        let spot = || {
+            moment.map(|id| crate::history::browse::Spot {
+                moment: id.to_owned(),
+                app: app.map(str::to_owned),
+                path: String::new(),
+            })
+        };
+        let wrong = body.contains_key("path") || body.get("app").is_some_and(|app| !app.is_null() && !app.is_string());
         let result = match text("action")? {
             "history" => Ok(brief(backups.history())),
             _ if wrong => return Some(problem(400, "Choose one app or the whole server.")),
-            "review-moment" => backups.look_at(moment?, app),
+            "review-moment" => backups.look_at(spot()?),
             "go-back" if text("confirmation") == Some("GO BACK") => {
                 if let Some(busy) = self.updating(false) {
                     return Some(busy);
@@ -56,7 +63,7 @@ impl Guard {
                 if let Err(refused) = self.decided(from, body, app.is_none()) {
                     return Some(refused);
                 }
-                let begun = backups.go_back(moment?, app);
+                let begun = backups.go_back(spot()?);
                 return Some(match begun {
                     Ok(restore) => Response::json(202, &json!({ "jobId": restore["id"], "state": "accepted" })),
                     Err(error) => problem(409, &error.to_string()),
@@ -112,6 +119,7 @@ mod tests {
         assert!(with("confirmation", Value::Null).is_none());
         assert_eq!(with("recoveryToken", json!("x")).unwrap().0, 401);
         assert_eq!(with("app", json!(5)).unwrap().0, 400);
+        assert_eq!(with("path", json!("data/picture")).unwrap().0, 400);
         assert_eq!(
             with("app", Value::Null).unwrap().0,
             400,

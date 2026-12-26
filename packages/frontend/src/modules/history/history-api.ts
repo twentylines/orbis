@@ -31,7 +31,7 @@ const momentSchema = type({
   whole: 'boolean',
   /** How much space it needed. Moments share everything that did not change. */
   addedBytes: type(count).or('null'),
-  apps: type({ urn, complete: 'boolean' }).array(),
+  apps: type({ urn, complete: 'boolean', 'bytes?': type(count).or('null') }).array(),
 });
 export const historySchema = type({ available: 'false' }).or({
   available: 'true',
@@ -43,12 +43,15 @@ export const historySchema = type({ available: 'false' }).or({
   /** Whether somebody wrote the recovery key down, or null while there is none. */
   keySaved: 'boolean | null',
   schedule: scheduleSchema,
+  'zone?': type({ name: 'string | null', offsetMinutes: '-1440 <= number.integer <= 1440' }).or('null'),
   next: type(time).or('null'),
   run: type({ ...work, addedBytes: count }).or('null'),
   moments: momentSchema.array(),
   restore: type({
     id: uuid,
     moment: uuid,
+    'path?': 'string',
+    'safetyMoment?': type(uuid).or('null'),
     app: type(urn).or('null'),
     status: "'running' | 'succeeded' | 'rolled-back'",
     message: 'string <= 1024',
@@ -62,8 +65,20 @@ const folderSchema = type({
   items: type({ name: 'string', kind: "'folder' | 'file' | 'link'", size: count, changed: 'number.integer' }).array(),
   more: 'boolean',
 });
+const resultsSchema = type({
+  items: type({
+    name: 'string',
+    kind: "'file'",
+    app: type(urn).or('null'),
+    path: '1 <= string <= 4096',
+    size: count,
+    changed: 'number.integer',
+  }).array(),
+  more: 'boolean',
+});
 const checkSchema = type({
   moment: uuid,
+  'path?': 'string',
   app: type(urn).or('null'),
   /** After this it has to be checked again. */
   until: time,
@@ -74,6 +89,7 @@ const checkSchema = type({
   apps: type({ urn, at: time, bytes: count, complete: 'boolean', empty: 'boolean', replaces: 'boolean' }).array(),
   /** Apps that were added later. They and their data would be gone. */
   gone: type(urn).array(),
+  'withoutSafety?': 'boolean',
   /** What the moment does not include. */
   notes: 'string[]',
 });
@@ -83,6 +99,7 @@ export type HistorySnapshot = typeof historySchema.infer;
 export type HistoryMoment = typeof momentSchema.infer;
 export type HistorySchedule = typeof scheduleSchema.infer;
 export type HistoryCheck = typeof checkSchema.infer;
+export type HistoryResults = typeof resultsSchema.infer;
 export type HistoryFolder = typeof folderSchema.infer;
 export type TakenFile = typeof takenSchema.infer;
 /** A place in a moment. Without an app it belongs to Orbis itself, where only media can be opened. */
@@ -105,10 +122,10 @@ export const cancelHistoryWork = (id: string) => ask(historySchema, `/${id}/canc
 export const chooseSchedule = (schedule: HistorySchedule) => ask(historySchema, '/schedule', schedule);
 export const forgetMoment = (moment: string, credentials?: BackupCredentials) => ask(historySchema, '/forget', { moment, credentials });
 /** What going back would replace, or why it is refused. The server only goes back after this. */
-export const checkMoment = (moment: string, app?: string) => ask(checkSchema, '/check', { moment, app });
+export const checkMoment = (moment: string, app?: string, path?: string) => ask(checkSchema, '/check', { moment, app, path });
 /** The whole server, or only the data of one app. */
-export const goBack = (moment: string, app?: string, credentials?: BackupCredentials) =>
-  ask(historySchema, '/back', { moment, app, confirmation: 'replace', credentials });
+export const goBack = (moment: string, app?: string, credentials?: BackupCredentials, path?: string) =>
+  ask(historySchema, '/back', { moment, app, path, confirmation: 'replace', credentials });
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
 /** `end` is the last group of the key, which shows that it was really written down. */
 export const confirmRecoveryKey = (end: string) => ask(historySchema, '/key/saved', { end });
@@ -117,6 +134,8 @@ export const unlockHistory = (key: string, credentials: BackupCredentials) => as
 export const moveHistory = (folder: string | null, credentials: BackupCredentials) => ask(historySchema, '/place', { folder, credentials });
 /** Puts a history that nobody can open aside. Nothing is deleted. */
 export const beginNewHistory = (credentials: BackupCredentials) => ask(historySchema, '/new', credentials);
+export const searchMoment = (moment: string, name: string, signal: AbortSignal) =>
+  ask(resultsSchema, '/search', { moment, name, limit: 100 }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
 export const readFolder = (spot: HistorySpot, signal?: AbortSignal) => ask(folderSchema, '/browse', spot, signal);
 
 const pause = (signal: AbortSignal) =>

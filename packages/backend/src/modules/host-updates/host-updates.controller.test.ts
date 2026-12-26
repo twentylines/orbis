@@ -187,6 +187,39 @@ describe('host update authorization', () => {
   });
 
   let dataDir: string;
+  it('claims each restore once per operator across tabs', async () => {
+    dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'restore-notice-'));
+    try {
+      await fs.mkdir(path.join(dataDir, 'state'));
+      const controller = app.get(HostUpdatesController);
+      const claim = (id: number) => controller.completionNotice({ restore: true, id: 'result' }, { user: { id, operator: true } } as never);
+      const restoreNotice = {
+        id: 'result',
+        state: 'undone' as const,
+        reason: 'The disk is full.',
+        at: 42,
+        moment: 'older',
+        app: 'photos:store',
+        path: 'data/photo',
+        safetyMoment: 'result',
+      };
+      hostUpdates.status.mockResolvedValueOnce({ available: true }).mockResolvedValue({ available: true, restoreNotice });
+      expect(await claim(1)).toEqual({ show: false });
+      const status = (who: string) => request(app.getHttpServer()).get('/host-updates/status').set('Authorization', `Bearer ${who}`);
+      await status('guest-session').expect(403);
+      expect((await status('fixture-session').expect(200)).body.restoreNotice).toEqual(restoreNotice);
+      expect((await Promise.all([claim(1), claim(1)])).filter(({ show }) => show)).toHaveLength(1);
+      expect(await claim(2)).toEqual({ show: true });
+      await request(app.getHttpServer())
+        .post('/host-updates/completion-notice')
+        .set('Authorization', 'Bearer guest-session')
+        .send({ restore: true, id: 'result' })
+        .expect(403);
+    } finally {
+      await fs.rm(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it('only one browser claims a completed update after the correct image starts', async () => {
     dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'update-notice-'));
     const old = process.env.ORBIS_VERSION;

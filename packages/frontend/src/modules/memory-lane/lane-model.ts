@@ -73,7 +73,7 @@ export const flickTarget = (position: number, velocity: number, count: number) =
 
 // ---------- put back ----------
 
-export type Target = { moment: string; app: string | null };
+export type Target = { moment: string; app: string | null; path?: string };
 
 export type PutBack =
   | { step: 'what'; target: Target }
@@ -102,7 +102,8 @@ export type PutBackEvent =
 /** What the server answers when the check is too old. */
 export const CHECK_AGAIN = 'Check again what would be replaced.';
 
-const sameTarget = (check: HistoryCheck, target: Target) => check.moment === target.moment && (check.app ?? null) === target.app;
+const sameTarget = (check: HistoryCheck, target: Target) =>
+  check.moment === target.moment && (check.app ?? null) === target.app && check.path === target.path;
 
 export function putBack(state: PutBack, event: PutBackEvent): PutBack {
   const { target } = state;
@@ -180,7 +181,7 @@ export const WITHOUT_SAFETY = 'Orbis cannot keep a safety copy of the server fir
 
 /** The warning for going back without a safety copy, and the notes that remain about what is not included. */
 export function safetyOf(check: HistoryCheck) {
-  if ((check as HistoryCheck & { withoutSafety?: boolean }).withoutSafety !== true) return { warning: null, notes: check.notes };
+  if (check.withoutSafety !== true) return { warning: null, notes: check.notes };
   const warnings = check.notes.filter((note) => !/^Not included/i.test(note));
   return { warning: warnings.join(' ') || WITHOUT_SAFETY, notes: check.notes.filter((note) => /^Not included/i.test(note)) };
 }

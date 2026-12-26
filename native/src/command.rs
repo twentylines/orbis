@@ -94,7 +94,7 @@ fn collect(
             Ok(())
         });
     }
-    let mut child = Running(
+    let child = Running(
         command
             .args(arguments)
             .env_clear()
@@ -107,6 +107,28 @@ fn collect(
             .map_err(|error| io::Error::new(error.kind(), format!("{program} could not be started: {error}")))?,
         background_reap,
     );
+    wait(child, most, deadline, program)
+}
+
+pub fn answer(child: Child, limit: Duration) -> io::Result<Vec<u8>> {
+    let answer = wait(
+        Running(child, true),
+        16 << 20,
+        Instant::now() + limit,
+        "Reading the history",
+    )?;
+    if answer.status != Some(0) {
+        let reason = last_words(&answer.said);
+        return Err(refuse(if reason.is_empty() {
+            "Reading the history was interrupted."
+        } else {
+            &reason
+        }));
+    }
+    Ok(answer.text)
+}
+
+fn wait(mut child: Running, most: usize, deadline: Instant, program: &str) -> io::Result<Output> {
     let mut answers = child.0.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let mut complaints = child.0.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
     let (mut text, mut said) = (Vec::new(), Vec::new());

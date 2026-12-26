@@ -48,6 +48,22 @@ export class MainExceptionFilter implements ExceptionFilter {
       }
     }
 
+    if (
+      (status === HttpStatus.BAD_REQUEST || status === HttpStatus.FORBIDDEN) &&
+      request.authMethod === 'session' &&
+      request.user?.operator === true &&
+      /^\/(?:api\/)?system-backups\//.test(request.path) &&
+      (message === 'AUTH_ERROR_INVALID_PASSWORD' || message === 'AUTH_ERROR_TOTP_INVALID_CODE')
+    ) {
+      const password = message === 'AUTH_ERROR_INVALID_PASSWORD';
+      response.status(HttpStatus.FORBIDDEN).json({
+        statusCode: HttpStatus.FORBIDDEN,
+        message: password ? 'The account password is incorrect.' : 'The authentication code is incorrect or expired.',
+        reason: password ? 'password' : 'totp',
+        path: request.url,
+      });
+      return;
+    }
     response.status(status).json({
       statusCode: status,
       message,

@@ -1,9 +1,10 @@
+import type { Request } from 'express';
 import { sha256Hex, isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Post, Put, Query, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { HostUpdatesGuard } from './host-updates.guard';
 import { HostUpdatesService, type HostAppDataReview, type HostAppDataStatus } from './host-updates.service';
@@ -74,15 +75,20 @@ export class HostUpdatesController {
   }
 
   @Get('status')
+  @Header('Cache-Control', 'no-store')
   status() {
     return this.hostUpdates.status();
   }
 
-  // Multiple browsers can return together. Only one operator gets the completion notice.
   @Post('completion-notice')
   @HttpCode(200)
-  async completionNotice(@Body() body: { id?: string }) {
+  async completionNotice(@Body() body: { id?: string; restore?: boolean }, @Req() request?: Request) {
     const status = await this.hostUpdates.status();
+    if (body?.restore === true) {
+      const notice = status.restoreNotice;
+      if (!status.available || !notice?.id || notice.id !== body.id || !request?.user?.operator) return { show: false };
+      return this.claimNotice(`restore-notice-${sha256Hex(`${request.user.id}/${notice.id}`)}`);
+    }
     const job = status.job;
     if (
       !status.available ||
@@ -97,8 +103,11 @@ export class HostUpdatesController {
       job.targetTag !== process.env.ORBIS_VERSION
     )
       return { show: false };
-    const key = sha256Hex(job.id);
-    const file = path.join(this.config.get('directories').dataDir, 'state', `update-notice-${key}`);
+    return this.claimNotice(`update-notice-${sha256Hex(job.id)}`);
+  }
+
+  private async claimNotice(name: string) {
+    const file = path.join(this.config.get('directories').dataDir, 'state', name);
     try {
       await fs.writeFile(file, '', { flag: 'wx', mode: 0o600 });
       return { show: true };

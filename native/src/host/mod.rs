@@ -136,6 +136,7 @@ impl Host {
         let mut capabilities = packages::capabilities();
         capabilities.extend(["release-channels.v1", "history.v1"]);
         status["capabilities"] = capabilities.into();
+        status["restoreNotice"] = crate::restore::notice(&self.config.state);
         status["automaticPackages"] = packages::automatic();
         status
     }
@@ -298,8 +299,18 @@ impl Host {
             ("POST", "/v1/history/inspect" | "/v1/history/restore") => {
                 backups.recover_history(owner, body["history"].text(), id, path.ends_with("/restore"))
             }
-            ("POST", "/v1/history/check") => backups.look_at(id, body["app"].as_str()),
-            ("POST", "/v1/history/back") => backups.go_back(id, body["app"].as_str()),
+            ("POST", "/v1/history/search") => backups.search(body),
+            ("POST", "/v1/history/check" | "/v1/history/back" | "/v1/history/check-item" | "/v1/history/back-item") => {
+                let spot: crate::history::browse::Spot = spot()?;
+                if path.ends_with("-item") || body.get("path").is_some() {
+                    spot.item()?;
+                }
+                if path.starts_with("/v1/history/check") {
+                    backups.look_at(spot)
+                } else {
+                    backups.go_back(spot)
+                }
+            }
             ("POST", "/v1/history/forget") => backups.forget(id),
             ("POST", "/v1/history/key") => backups.history_key(),
             ("POST", "/v1/history/key/saved") => backups.history_key_saved(body["end"].text()),

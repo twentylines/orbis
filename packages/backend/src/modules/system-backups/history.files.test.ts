@@ -7,6 +7,8 @@ import { Test } from '@nestjs/testing';
 import type { NextFunction, Request, Response } from 'express';
 import request from 'supertest';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { MainExceptionFilter } from '@/common/error/exception.filter';
+import { TranslatableError } from '@/common/error/translatable-error';
 import { AuthGuard } from '../auth/auth.guard';
 import { HistoryController } from './history.controller';
 import { type HostHistory, HistoryService } from './history.service';
@@ -34,6 +36,7 @@ const run: HostBackup = {
 const history: HostHistory = {
   run,
   schedule: { every: 'day', day: 0, hour: 3, minute: 30 },
+  zone: { name: 'Asia/Kathmandu', offsetMinutes: 345 },
   next: 9000,
   moments: [
     {
@@ -91,6 +94,7 @@ beforeEach(async () => {
     Object.assign(req, { authMethod: 'session', user: { id: owner, operator: owner < 3 } });
     next();
   });
+  app.useGlobalFilters(new MainExceptionFilter({ warn: vi.fn(), error: vi.fn() } as never));
   await app.init();
 });
 
@@ -107,15 +111,29 @@ it('says what there is and what is going on', async () => {
   expect(body).toMatchObject({
     available: true,
     next: 9000,
+    zone: history.zone,
     run: { status: 'running', percent: 25, message: 'Reading what changed. Your apps keep running.' },
     keySaved: false,
     moments: [{ id: moment, whole: true, addedBytes: 12, apps: [{ urn: 'photos:store', complete: false }] }],
     restore: null,
   });
+  expect(body.moments[0].apps[0].bytes).toBeNull();
+  const photos = answer.moments[0]?.parts[1];
+  if (!photos) throw new Error('Missing test app.');
+  photos.bytes = 652;
+  expect((await get()).body.moments[0].apps[0].bytes).toBe(652);
+  expect(asked()).toEqual([]);
   host.status.mockResolvedValue({ capabilities: [] });
   expect((await get().expect(200)).body).toEqual({ available: false });
   owner = 3;
   await get().expect(403);
+});
+
+it('keeps estimated progress below completion until the work ends', async () => {
+  for (const done of [120, 160]) {
+    answer.run = { ...run, done };
+    expect((await get()).body.run.percent).toBe(99);
+  }
 });
 
 it('shows only restores that come from the history', async () => {
@@ -139,7 +157,15 @@ it('shows only restores that come from the history', async () => {
     message: 'The disk is full. Everything is as it was before.',
   });
   answer.restore = { ...restore, state: 'changing', backup: moment };
-  expect((await get()).body.restore).toMatchObject({ app: null, moment, percent: 3, canCancel: true });
+  expect((await get()).body.restore).toMatchObject({
+    app: null,
+    moment,
+    percent: 3,
+    canCancel: true,
+    message: 'Reading the data from that time. The server keeps running.',
+  });
+  answer.restore = { ...restore, state: 'changing', app: 'photos:store', percent: 100 };
+  expect((await get()).body.restore).toMatchObject({ message: 'Reading the data from that time. The app keeps running.', percent: 99 });
 });
 
 it('puts nothing back without the password, and never takes half a request', async () => {
@@ -204,10 +230,75 @@ it('tells what going back would replace without changing anything', async () => 
   ]);
 });
 
+it('searches only as an operator and bounds the number of matches', async () => {
+  for (const body of [{ name: '' }, { name: '  ' }, { name: '../x' }, { name: 'x', limit: 101 }, { name: 'x', limit: 0 }])
+    await post('/search', { moment, ...body }).expect(400);
+  await post('/search', { moment, name: ' picture ', limit: 7 }).expect(200);
+  expect(asked()).toEqual([['/search', { moment, name: 'picture', limit: 7 }]]);
+  owner = 3;
+  await post('/search', { moment, name: 'picture' }).expect(403);
+});
+
+it('checks and restores only the chosen app path with restore authorization', async () => {
+  const target = { moment, app: 'photos:store', path: 'data/album/one' };
+  const back = { ...target, confirmation: 'replace' };
+  for (const wrong of [{ app: undefined }, { path: 'data' }, { path: '' }, { path: 'data/../file' }, { path: 'data//file' }, { path: '/etc' }]) {
+    await post('/check', { ...target, ...wrong }).expect(400);
+    await post('/back', { ...back, ...wrong }).expect(400);
+  }
+  await post('/back', back).expect(403);
+  host.history.mockResolvedValueOnce({ apps: [], bytes: 15, notes: [], gone: [] });
+  expect((await post('/check', target).expect(200)).body).toMatchObject({ ...target, bytes: 15 });
+  const safetyMoment = randomUUID();
+  answer.restore = {
+    id: safetyMoment,
+    backup: moment,
+    app: target.app,
+    path: target.path,
+    safetyMoment,
+    state: 'changing',
+    step: 'open',
+    percent: null,
+    reason: null,
+    started: 1,
+    changed: 2,
+    early: true,
+  };
+  const result = await post('/back', { ...back, credentials: { password: 'right' } }).expect(202);
+  expect(result.body.restore).toMatchObject({ ...target, safetyMoment });
+  expect(auth.verifySensitiveAction).toHaveBeenCalledWith(1, 'right', undefined);
+  const wanted = { id: moment, app: target.app, path: target.path };
+  expect(asked()).toEqual([
+    ['/check-item', wanted],
+    ['/back-item', wanted],
+  ]);
+  owner = 3;
+  await post('/check', target).expect(403);
+  await post('/back', back).expect(403);
+});
+
 it('hears that the recovery key was written down', async () => {
   await post('/key/saved', { end: 'ABCD' }).expect(200);
   await post('/key/saved', { end: '' }).expect(400);
   expect(asked()).toEqual([['/key/saved', { end: 'ABCD' }]]);
+});
+
+it('tells an operator which proof failed without giving guests that information', async () => {
+  for (const [code, reason, message] of [
+    ['AUTH_ERROR_INVALID_PASSWORD', 'password', 'The account password is incorrect.'],
+    ['AUTH_ERROR_TOTP_INVALID_CODE', 'totp', 'The authentication code is incorrect or expired.'],
+  ] as const) {
+    auth.verifySensitiveAction.mockRejectedValueOnce(new TranslatableError(code, {}, 400));
+    const result = await post('/key', { password: 'wrong', totpCode: '000000' }).expect(403);
+    expect(result.body).toMatchObject({ statusCode: 403, reason, message });
+  }
+  owner = 3;
+  for (const route of ['/key', '/back', '/check', '/search', '/browse', '/take', '/forget', '/unlock', '/place', '/new']) {
+    const result = await post(route).expect(403);
+    expect(result.body.reason).toBeUndefined();
+  }
+  expect(auth.verifySensitiveAction).toHaveBeenCalledTimes(2);
+  expect(host.history).not.toHaveBeenCalled();
 });
 
 it('moves the history only with the password', async () => {

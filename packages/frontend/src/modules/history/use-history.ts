@@ -61,10 +61,10 @@ export function useHistoryActions() {
     }),
     beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),
     /** Its answer says what `goBack` would replace, and until when that may be used. */
-    check: useMutation({ mutationFn: ({ moment, app }: { moment: string; app?: string }) => checkMoment(moment, app) }),
+    check: useMutation({ mutationFn: ({ moment, app, path }: { moment: string; app?: string; path?: string }) => checkMoment(moment, app, path) }),
     goBack: useMutation({
-      mutationFn: ({ moment, app, credentials }: { moment: string; app?: string; credentials?: BackupCredentials }) =>
-        goBack(moment, app, credentials),
+      mutationFn: ({ moment, app, path, credentials }: { moment: string; app?: string; path?: string; credentials?: BackupCredentials }) =>
+        goBack(moment, app, credentials, path),
       ...settled,
     }),
   };
