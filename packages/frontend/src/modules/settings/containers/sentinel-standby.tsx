@@ -4,9 +4,10 @@ import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { coreJobIsActive, coreUpdatePhaseMessage, type CoreUpdateStatus } from '@/desktop/core-update-state';
 import { orbisAnswers } from '@/lib/orbis-answers';
 import { currentLook } from '@/modules/themes/active-look';
+import { noteAsleep, wasPressed } from '@/modules/themes/loader/saved-look';
 import { rememberArrival, useSessionCover } from '@/modules/themes/session/session-cover';
 import { useMutation, useQuery } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { sentinelReason, sentinelRequest } from './sentinel-access';
 
 const openSentinel = (
@@ -16,11 +17,28 @@ const openSentinel = (
 );
 const loadAgain = () => window.location.reload();
 const patience = 8000;
+const drawTime = 1500;
 const wakePatience = 20_000;
 
+/** Whether somebody can see and press the button a theme draws. */
+function canPress(button: Element | null) {
+  if (!button?.checkVisibility({ opacityProperty: true, visibilityProperty: true })) return false;
+  const { left, top, width, height } = button.getBoundingClientRect();
+  if (width < 24 || height < 24) return false;
+  const [x, y] = [left + width / 2, top + height / 2];
+  if (x < 0 || y < 0) return false;
+  // Below the edge of a small screen it can be scrolled to.
+  const there = document.elementFromPoint(x, y);
+  return there ? button.contains(there) : x < window.innerWidth;
+}
+
 /** Shown at every dashboard address while the dashboard cannot answer. The address stays, so a reload continues there. A theme draws it itself. */
-export function SentinelStandby({ reload = loadAgain }: { reload?: () => void }) {
+export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () => void; undress?: (() => void) | undefined }) {
   const [plain, setPlain] = useState(() => !currentLook()?.theme);
+  const showPlain = () => {
+    undress?.();
+    setPlain(true);
+  };
   const [waited, setWaited] = useState(false);
   useEffect(() => {
     const timer = setTimeout(() => setWaited(true), patience);
@@ -68,6 +86,19 @@ export function SentinelStandby({ reload = loadAgain }: { reload?: () => void })
       ? 'This is taking longer than usual. Your apps are still running.'
       : 'Your apps are still running.';
   const asleep = Boolean((suspended || (slept && !stopped)) && !updating);
+  const known = status.data !== undefined;
+  useEffect(() => {
+    if (known && !plain) noteAsleep(asleep);
+  }, [known, plain, asleep]);
+  const giveUp = useRef(showPlain);
+  giveUp.current = showPlain;
+  useEffect(() => {
+    if (plain || !asleep) return;
+    const timer = setTimeout(() => {
+      if (!canPress(document.querySelector('dialog.session-screen :is([part~="power.wake"], .wake-button)'))) giveUp.current();
+    }, drawTime);
+    return () => clearTimeout(timer);
+  }, [plain, asleep]);
   useEffect(() => {
     if (!health.data) return;
     if (currentLook()?.theme) rememberArrival({ reason: slept ? 'suspend' : updating ? 'update' : 'restart' });
@@ -79,6 +110,10 @@ export function SentinelStandby({ reload = loadAgain }: { reload?: () => void })
   const press = () => {
     if (!wake.isPending) wake.mutate();
   };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Only the press before this page could answer.
+  useLayoutEffect(() => {
+    if (wasPressed()) press();
+  }, []);
   useSessionCover(
     plain
       ? null
@@ -100,7 +135,7 @@ export function SentinelStandby({ reload = loadAgain }: { reload?: () => void })
             step: updating ? waitDetail : waitTitle,
             problem: unsure ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
           },
-    { wake: asleep ? press : undefined, skipped: () => setPlain(true), played: true },
+    { wake: asleep ? press : undefined, skipped: showPlain, played: true },
   );
   if (!plain) return null;
   if (asleep)

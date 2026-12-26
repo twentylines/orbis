@@ -4,10 +4,11 @@ import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document'
 import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, type Who } from '../active-look';
 import { noteChoosing, orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
 import { dropOtherFirstScreen, firstScreenIs, forgetFirstScreen, keepFirstScreen } from '../first-screen/first-screen';
+import { coverPerson } from '../session/session-cover';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { hasTrouble, watchEscape, watchTrouble } from './look-trouble';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
-import { saveLook } from './saved-look';
+import { noteAsleep, saveLook } from './saved-look';
 import { hideWayBack, showPreview, showWayBack } from './way-back';
 
 const notice = 'orbis-theme';
@@ -86,18 +87,29 @@ const forget = (theme: LoadedTheme | undefined) => {
 };
 
 /** For the page Sentinel shows while Orbis is suspended. */
-function keepForSuspension() {
-  if (!shown || previewing) return;
-  const { address, choice, keep } = shown;
-  const background = getComputedStyle(document.documentElement).getPropertyValue('--theme-background').trim();
-  void saveLook(whose, JSON.stringify([address.url, choice.scheme, choice.mode]), background, keep);
+async function keepForSuspension() {
+  const theme = shown;
+  if (!theme || previewing) return;
+  noteAsleep(false);
+  const { address, choice, keep } = theme;
+  const root = document.documentElement;
+  const { server } = coverPerson();
+  const key = JSON.stringify([address.url, choice.scheme, choice.mode, root.dataset.desktopMode, root.lang, server, 1]);
+  await saveLook(
+    key,
+    async () => {
+      const { makeSleepScreen } = await import('../first-screen/make-sleep-screen');
+      return makeSleepScreen({ ...(await keep()), server });
+    },
+    () => shown === theme && !previewing,
+  );
 }
 
 let renewal: number | undefined;
 /** The next page of this browser starts with what is on the screen now, before it has loaded anything. */
 export function renewFirstScreen(delay = 300) {
   window.clearTimeout(renewal);
-  renewal = window.setTimeout(() => void writeFirstScreen(), delay);
+  renewal = window.setTimeout(() => void Promise.all([writeFirstScreen(), keepForSuspension()]), delay);
 }
 async function writeFirstScreen() {
   const theme = shown;
@@ -207,8 +219,7 @@ export function finishStart() {
   const done = finish;
   finish = undefined;
   if (done) window.setTimeout(() => requestAnimationFrame(done), 2000);
-  renewFirstScreen(1500);
-  window.setTimeout(keepForSuspension, 1000);
+  renewFirstScreen(1000);
 }
 
 export function reportFailedStart(error: unknown) {
@@ -370,7 +381,6 @@ export async function wearLook(choice: Named | (SentChoice & { look: null })): P
     throw error;
   } finally {
     if (wearing === running) wearing = undefined;
-    if (shown && !session.aborted) window.setTimeout(keepForSuspension, 1000);
   }
 }
 
