@@ -1405,6 +1405,24 @@ pub mod tests {
     }
 
     #[test]
+    fn everything_that_is_mounted_has_a_place_and_nothing_else_is_there() {
+        let folder = Folder::new("places");
+        let file = folder.join("libc.so.6");
+        fs::write(&file, "secret").unwrap();
+        fs::create_dir_all(folder.join("certs/private")).unwrap();
+        let mount = |outside: PathBuf, inside: &str| (outside.display().to_string(), inside.to_owned());
+        let mounts = [mount(file, "/lib64/libc.so.6"), mount(folder.join("certs"), "/etc/ssl")];
+        let root = folder.join("root");
+        for _ in 0..2 {
+            places(&root, &mounts).unwrap();
+            assert_eq!(fs::read(root.join("lib64/libc.so.6")).unwrap(), b"");
+            assert!(children(&root.join("etc/ssl")).is_empty());
+            let mode = fs::metadata(root.join("etc")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o755);
+        }
+    }
+
+    #[test]
     fn managed_sign_in_stays_private_and_is_removed_with_the_program() {
         if !can_lock() {
             return;
