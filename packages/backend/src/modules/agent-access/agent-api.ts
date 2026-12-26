@@ -19,17 +19,22 @@ export function apiPath(route: string, values: Record<string, unknown> = {}, que
 }
 
 export class AgentApi {
+  historyReviewId?: string;
   constructor(
     private readonly port: number,
     private readonly userId: number,
     private readonly agent: TicketAgent,
     private readonly translate: (message: string, values?: Record<string, string>) => string,
+    private readonly beforeWrite?: () => Promise<void>,
+    private readonly signal?: AbortSignal,
   ) {}
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
   async call(method: Method, path: string, body?: unknown, extra: Headers = {}): Promise<unknown> {
+    if (method !== 'GET') await this.beforeWrite?.();
     const origin = `http://127.0.0.1:${this.port}`;
     const multipart = body instanceof FormData;
+    const timeout = AbortSignal.timeout(5 * 60_000);
     const response = await fetch(origin + path, {
       method,
       redirect: 'error',
@@ -40,7 +45,7 @@ export class AgentApi {
         ...(body === undefined || multipart ? {} : { 'content-type': 'application/json' }),
       },
       body: multipart ? body : JSON.stringify(body),
-      signal: AbortSignal.timeout(5 * 60_000),
+      signal: this.signal ? AbortSignal.any([this.signal, timeout]) : timeout,
     });
     const text = await response.text();
     let answer: unknown = text;

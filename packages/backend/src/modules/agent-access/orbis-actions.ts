@@ -190,6 +190,8 @@ export async function actionEffects(input: Input, api: AgentApi) {
     const check = await api.post('/system-backups/history/check', {}, { moment: data.moment, app: data.app });
     if (!isRecord(check) || check.moment !== data.moment || check.app !== (data.app ?? null)) throw new ToolError('Check the selected moment again.');
     if (check.withoutSafety) throw new ToolError('Orbis cannot make a safety copy. Review the restore in Memory Lane.');
+    if (typeof check.reviewId !== 'string') throw new ToolError('Check the selected moment again.');
+    api.historyReviewId = check.reviewId;
     rows.push({ label: 'Restore', value: JSON.stringify({ apps: check.apps, gone: check.gone, notes: check.notes, bytes: check.bytes }) });
   }
   return rows;
@@ -272,6 +274,7 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
         if (action.nested) values.credentials = credentials;
         else Object.assign(values, credentials);
       }
+      if (action.route === '/system-backups/history/back') values.reviewId = api.historyReviewId;
       if (name === 'memory_lane_place') values.folder ??= null;
       if (name === 'withdraw_theme') values.reason ??= null;
       const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;

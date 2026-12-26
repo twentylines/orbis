@@ -63,7 +63,11 @@ impl Guard {
                 if let Err(refused) = self.decided(from, body, app.is_none()) {
                     return Some(refused);
                 }
-                let begun = backups.go_back(spot()?);
+                let begun = backups.go_back(
+                    spot()?,
+                    text("reviewId").unwrap_or_default(),
+                    body.get("acceptWithoutSafety") == Some(&Value::Bool(true)),
+                );
                 return Some(match begun {
                     Ok(restore) => Response::json(202, &json!({ "jobId": restore["id"], "state": "accepted" })),
                     Err(error) => problem(409, &error.to_string()),

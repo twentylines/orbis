@@ -853,6 +853,7 @@ export class AssistantService implements OnModuleDestroy {
       secrets: conversation.secrets,
       dashboard: this.sessions.get(conversation),
       person: this.person(run),
+      signal: stop.signal,
     });
     stop.signal.addEventListener('abort', grant.revoke);
     let saved = Date.now();

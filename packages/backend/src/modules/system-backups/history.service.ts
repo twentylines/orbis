@@ -41,6 +41,7 @@ export type HostHistory = {
 
 /** What going back would replace. It has to be seen before anybody goes back, and counts until `until`. */
 export type HostLook = {
+  reviewId: string;
   until: number;
   orbis: string;
   installed: string;
@@ -168,15 +169,19 @@ export class HistoryService {
   }
 
   async check(moment: string, app?: AppUrn, path?: string) {
-    const { until, orbis, installed, bytes, apps, gone, notes, withoutSafety } = await this.host.history<HostLook>(path ? '/check-item' : '/check', {
-      id: moment,
-      app,
-      path,
-    });
+    const { reviewId, until, orbis, installed, bytes, apps, gone, notes, withoutSafety } = await this.host.history<HostLook>(
+      path ? '/check-item' : '/check',
+      {
+        id: moment,
+        app,
+        path,
+      },
+    );
     return {
       moment,
       app: app ?? null,
       ...(path && { path }),
+      reviewId,
       until,
       version: orbis,
       installedVersion: installed,
@@ -188,9 +193,14 @@ export class HistoryService {
     };
   }
 
-  async goBack(owner: number, request: Request, moment: string, app: AppUrn | undefined, credentials?: Credentials, path?: string) {
+  async goBack(
+    owner: number,
+    request: Request,
+    { moment, ...review }: { moment: string; app?: AppUrn; path?: string; reviewId: string; acceptWithoutSafety?: boolean },
+    credentials?: Credentials,
+  ) {
     await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
-    await this.host.history(path ? '/back-item' : '/back', { id: moment, app, path });
+    await this.host.history(review.path ? '/back-item' : '/back', { id: moment, ...review });
     return this.read();
   }
 
@@ -215,9 +225,9 @@ export class HistoryService {
   }
 
   /** Nothing is moved. The history from before stays where it is, and comes back when its place is chosen again. */
-  async move(owner: number, { password, totpCode }: Credentials, folder: string | null) {
+  async move(owner: number, { password, totpCode }: Credentials, folder: string | null, acceptSameDisk?: boolean) {
     await this.auth.verifySensitiveAction(owner, password, totpCode);
-    return this.describe(await this.host.history<HostHistory>('/place', { folder }));
+    return this.describe(await this.host.history<HostHistory>('/place', { folder, acceptSameDisk }));
   }
 
   /** The old one is put aside. It takes its key and a restic program to read it. */

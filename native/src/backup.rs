@@ -812,6 +812,7 @@ struct HistoryStamp {
 }
 
 struct Review {
+    spot: Spot,
     at: Instant,
     without_safety: bool,
 }
@@ -828,7 +829,7 @@ pub struct Backups {
     recovery: Mutex<HashMap<String, crate::history::recovery::Session>>,
     moments: Mutex<Option<(HistoryStamp, Value)>>,
     /// Moments that were checked, and for which app.
-    looks: Mutex<HashMap<Spot, Review>>,
+    looks: Mutex<HashMap<String, Review>>,
 }
 
 impl Backups {
@@ -1211,14 +1212,16 @@ impl Backups {
         })
     }
 
-    pub fn move_history(&self, folder: Option<&str>) -> io::Result<Value> {
+    pub fn move_history(&self, folder: Option<&str>, accept_same_disk: bool) -> io::Result<Value> {
         let mut roots = Vec::new();
+        let mut data = None;
         if folder.is_some() {
             let root = files::real(&self.store.root);
-            let data = app_data(&self.docker, &root)?;
+            let apps = app_data(&self.docker, &root)?;
             roots.extend(PARTS.into_iter().chain([MEDIA]).map(|part| root.join(part)));
-            roots.extend(linked(&data)?);
-            roots.extend([root, data]);
+            roots.extend(linked(&apps)?);
+            roots.extend([root, apps.clone()]);
+            data = Some(apps);
             for volume in self.docker.volumes()?["Volumes"].each() {
                 if volume["Driver"] == "local"
                     && volume["Options"]["device"].is_null()
@@ -1228,7 +1231,16 @@ impl Backups {
                 }
             }
         }
-        self.change_history(|root, state| keeper::settle_in(root, state, &roots, folder.map(Path::new)))
+        self.change_history(|root, state| {
+            keeper::settle_in(
+                root,
+                state,
+                &roots,
+                folder.map(Path::new),
+                data.as_deref(),
+                accept_same_disk,
+            )
+        })
     }
 
     pub fn begin_new_history(&self) -> io::Result<Value> {
@@ -1253,12 +1265,17 @@ impl Backups {
         found["until"] = json!(now() + REVIEWED.as_millis() as u64);
         let mut looks = files::locked(&self.looks);
         looks.retain(|_, review| review.at.elapsed() < REVIEWED);
-        let whole = spot.app.is_none() && spot.path.is_empty();
+        let id = crate::guard::identifier();
+        if looks.contains_key(&id) {
+            return Err(refuse("Check again what would be replaced."));
+        }
+        found["reviewId"] = json!(id);
         looks.insert(
-            spot,
+            id,
             Review {
+                spot,
                 at: Instant::now(),
-                without_safety: whole && found["withoutSafety"] == true,
+                without_safety: found["withoutSafety"] == true,
             },
         );
         Ok(found)
@@ -1463,7 +1480,7 @@ impl Backups {
     }
 
     /// Puts back the whole server as it was at a moment in the history, or what one stopped app stored.
-    pub fn go_back(&self, spot: Spot) -> io::Result<Value> {
+    pub fn go_back(&self, spot: Spot, review_id: &str, accept_without_safety: bool) -> io::Result<Value> {
         let (moment, app) = (spot.moment.as_str(), spot.app.as_deref());
         if !spot.path.is_empty() {
             spot.item()?;
@@ -1475,11 +1492,21 @@ impl Backups {
         if !found["parts"].each().any(|part| part["app"].as_str() == app) {
             return Err(refuse("This moment does not hold that. Choose another one."));
         }
-        let without_safety = files::locked(&self.looks)
-            .get(&spot)
-            .filter(|review| review.at.elapsed() < REVIEWED)
-            .map(|review| review.without_safety)
-            .ok_or_else(|| refuse("Check again what would be replaced."))?;
+        let without_safety = {
+            let mut looks = files::locked(&self.looks);
+            let review = looks
+                .get(review_id)
+                .filter(|review| review.spot == spot && review.at.elapsed() < REVIEWED)
+                .ok_or_else(|| refuse("Check again what would be replaced."))?;
+            if review.without_safety && !accept_without_safety {
+                return Err(refuse(
+                    "Confirm that you want to go back without a safety moment. Unsaved data will be lost.",
+                ));
+            }
+            let without = review.without_safety;
+            looks.remove(review_id);
+            without
+        };
         self.finish_tidying()?;
         let place = Place {
             state: self.state.clone(),

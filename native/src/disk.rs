@@ -82,6 +82,97 @@ pub fn same_tree(mounts: &[Mount], path: &Path, root: &Path) -> bool {
             .any(|mount| mount.device == one.device && mount.place.starts_with(root) && actual.starts_with(&mount.root))
 }
 
+pub fn same_disk(mounts: &[Mount], path: &Path, other: &Path) -> bool {
+    let Some((one, two)) = of(mounts, path).zip(of(mounts, other)) else {
+        return true;
+    };
+    let disk = |mount: &Mount| {
+        let mut block = Path::new("/sys/dev/block").join(&mount.device).canonicalize().ok()?;
+        if block.join("partition").exists() {
+            block.pop();
+        }
+        Some(block)
+    };
+    one.device == two.device
+        || (one.source.starts_with("/dev") && one.source == two.source)
+        || disk(one).zip(disk(two)).is_some_and(|(a, b)| a == b)
+}
+
+pub fn require_mounts(mounts: &[Mount], path: &Path) -> io::Result<()> {
+    let table = match fs::read_to_string("/etc/fstab") {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),
+        other => other?,
+    };
+    check_mounts(
+        mounts,
+        path,
+        &table,
+        &[
+            "/etc/systemd/system",
+            "/run/systemd/system",
+            "/run/systemd/transient",
+            "/run/systemd/generator",
+            "/usr/local/lib/systemd/system",
+            "/usr/lib/systemd/system",
+            "/lib/systemd/system",
+        ],
+    )
+}
+
+fn check_mounts(mounts: &[Mount], path: &Path, table: &str, directories: &[&str]) -> io::Result<()> {
+    let configured = table
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#'))
+        .filter_map(|line| line.split_whitespace().nth(1))
+        .map(|target| PathBuf::from(std::ffi::OsStr::from_bytes(&files::unescape(target, b'\\', 3, 8))))
+        .collect::<Vec<_>>();
+    for parent in path.ancestors() {
+        if mounts
+            .iter()
+            .any(|mount| mount.place == parent && mount.kind != "autofs")
+        {
+            continue;
+        }
+        let unit = format!("{}.mount", escape(parent));
+        let mut missing = configured.iter().any(|target| target == parent);
+        if unit.len() <= 255 {
+            for directory in directories {
+                if Path::new(directory).join(&unit).try_exists()? {
+                    missing = true;
+                    break;
+                }
+            }
+        }
+        if missing {
+            return Err(refuse(format!(
+                "The backup disk at {} is configured but not mounted. Mount it before choosing this folder.",
+                parent.display()
+            )));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn configured_backup_mounts_must_be_present() {
+    let mounts = parse("1 0 8:1 / / rw - ext4 /dev/sda1 rw");
+    let path = Path::new("/mnt/a b/archive");
+    let table = r"UUID=123 /mnt/a\040b ext4 defaults";
+    assert!(
+        check_mounts(&mounts, path, table, &[])
+            .unwrap_err()
+            .to_string()
+            .contains("not mounted")
+    );
+    let server = crate::whole::Server::new("mount-unit");
+    server.write(r"mnt-a\x20b.mount", "[Mount]");
+    let dirs = [server.root.to_str().unwrap()];
+    assert!(check_mounts(&mounts, path, "", &dirs).is_err());
+    let mounted = parse(r"2 1 8:2 / /mnt/a\040b rw - ext4 /dev/sdb1 rw");
+    check_mounts(&mounted, path, table, &dirs).unwrap();
+}
+
 pub fn on_disk(mounts: &[Mount], path: &Path) -> bool {
     #[cfg(test)]
     if crate::fake::mounted().iter().any(|mount| path.starts_with(mount)) {

@@ -242,6 +242,7 @@ export class AssistantPeer {
         rights: [],
         port: this.port,
         secrets,
+        signal: stop.signal,
         person: {
           suggest: async () => {
             throw new ToolError('Review this change.');

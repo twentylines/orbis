@@ -1,3 +1,5 @@
+import { PassThrough } from 'node:stream';
+import { acquireBackupMaintenance } from '@/common/backup-maintenance';
 import fs from 'node:fs/promises';
 import files from 'node:fs';
 import { DATA_DIR } from '@/common/constants';
@@ -136,3 +138,56 @@ it('honours a selective host hold for all app mutations and leaves reads availab
     await fs.rm(root, { recursive: true });
   }
 });
+
+it.each(['list', 'inspect', 'create', 'start', 'stream', 'result', 'timeout'])(
+  'cancels Docker at %s and releases maintenance and the app marker',
+  async (stage) => {
+    const app = 'photos:store';
+    const stop = new AbortController();
+    const api = fromPartial<import('../../agent-access/agent-api').AgentApi>({
+      get: vi.fn().mockResolvedValue({ app: { id: 1 }, info: { urn: app } }),
+    });
+    const never = new Promise<never>(() => {});
+    const wait = (step: string, signal: AbortSignal, result: unknown) => {
+      if (stage === 'timeout' && step === 'start') return never;
+      if (stage !== step) return Promise.resolve(result);
+      expect(signal).toBeInstanceOf(AbortSignal);
+      queueMicrotask(() => stop.abort());
+      return never;
+    };
+    const row = {
+      Id: 'a'.repeat(64),
+      Names: ['/photos-web'],
+      State: 'running',
+      HostConfig: { NetworkMode: 'bridge' },
+      Labels: { 'runtipi.appurn': app, 'runtipi.managed': 'true', 'com.docker.compose.project': 'photos_store' },
+    };
+    const stream = new PassThrough();
+    const end = vi.spyOn(stream, 'end');
+    stream.once('data', () => {
+      if (stage === 'stream') stop.abort();
+      else stream.end();
+    });
+    const job = {
+      start: ({ abortSignal }: { abortSignal: AbortSignal }) => wait('start', abortSignal, stream),
+      inspect: ({ abortSignal }: { abortSignal: AbortSignal }) => wait('result', abortSignal, { ExitCode: 0 }),
+    };
+    const docker = fromPartial<import('dockerode')>({
+      listContainers: vi.fn().mockImplementation(({ abortSignal }) => wait('list', abortSignal, [row])),
+      getContainer: vi.fn().mockReturnValue({
+        inspect: ({ abortSignal }: { abortSignal: AbortSignal }) => wait('inspect', abortSignal, { HostConfig: {} }),
+        exec: ({ abortSignal }: { abortSignal: AbortSignal }) => wait('create', abortSignal, job),
+      }),
+      modem: { demuxStream: vi.fn() },
+    });
+    const apps = new AppTools(docker, '', '');
+    const input = { app, command: 'date', timeout: 1 };
+    if (stage === 'inspect') await expect(apps.plan('run_in_app', input, api, stop.signal)).rejects.toThrow();
+    else await expect(apps.run('run_in_app', input, api, new Secrets(), stop.signal)).rejects.toThrow(stage === 'timeout' ? 'timed out' : 'Stopped');
+    expect(stop.signal.aborted).toBe(stage !== 'timeout');
+    if (stage === 'stream') expect(end).toHaveBeenCalledWith('stop\n');
+    const release = await acquireBackupMaintenance(AbortSignal.timeout(500));
+    release();
+    expect(files.existsSync(path.join(DATA_DIR, 'state/app-changes', app))).toBe(false);
+  },
+);

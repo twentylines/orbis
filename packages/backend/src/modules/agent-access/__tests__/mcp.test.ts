@@ -54,6 +54,23 @@ const info = {
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Get('user-config/:urn')
+  overrides() {
+    return {};
+  }
+
+  @Put('user-config/:urn')
+  saveOverrides() {
+    received('saved');
+    return {};
+  }
+
+  @Post('user-config/:urn/enable')
+  enable(@Param('urn') urn: string) {
+    received(urn);
+    return {};
+  }
+
   @Post('custom-apps/:urn/image')
   @UseInterceptors(FileInterceptor('image'))
   picture(@Param('urn') urn: string, @UploadedFile() file: { mimetype: string; buffer: Buffer }) {
@@ -672,4 +689,49 @@ it('rejects a grant for a changed account and an expired dashboard session', asy
   expect((await permission(id, { serverCommands: true, password: 'right' })).ok).toBe(false);
   const authorization = agentTickets.issue(user.id, 'GET', '/api/agent-access', { ...agent, dashboard: { sessionId: 'expired', privateLan: true } });
   expect((await fetch(`${base}/agent-access`, { headers: { authorization } })).ok).toBe(false);
+});
+
+it('disallows publishing for a view connection but still allows removal', async () => {
+  const { id } = await keys.create(user, 'Viewer', 'view', 30);
+  await expect(keys.allow(user.id, id, 'publish-themes', true)).rejects.toThrow('Manage');
+  await keys.allow(user.id, id, 'publish-themes', false);
+});
+
+it('checks live app operations permission for every way to replace container configuration', async () => {
+  const { id, key } = await keys.create(user, 'Editor', 'full', 30);
+  const args = { app: 'demo:store', enabled: true };
+  const route = (action: string) => call(key, 'run_orbis_action', { action, confirmation: action, body: args });
+  const names = [
+    'create_custom_app',
+    'update_custom_app',
+    'update_app_config',
+    'sync_template',
+    'prepare_adoption',
+    'apply_adoption',
+    'tool.set_app_overrides',
+    'tool.add_app_store',
+    'tool.restore_app_backup',
+  ];
+  const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text).map((item: { action: string }) => item.action);
+  for (const name of names) {
+    expect(catalogue).not.toContain(name);
+    expect((await route(name)).text).toContain('Settings > Integrations > Permissions');
+  }
+  expect(catalogue).toContain('tool.get_app_overrides');
+  expect((await call(key, 'set_app_overrides', args)).error).toBe(true);
+  await keys.allow(user.id, id, 'app-operations', true);
+  const held = await keys.verify(`Bearer ${key}`);
+  expect((await route('tool.set_app_overrides')).error).toBe(false);
+  await keys.allow(user.id, id, 'app-operations', false);
+  if (!held) throw new Error();
+  const stale = await app.get(McpService).run('set_app_overrides', args, { ...held, port: Number(new URL(base).port) });
+  expect(stale.content[0]?.text).toContain('Settings > Integrations > Permissions');
+  expect(received).toHaveBeenCalledExactlyOnceWith(args.app);
+  const live = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
+  const changed = await app
+    .get(McpService)
+    .run('set_app_overrides', { ...args, env: 'A=1' }, { ...held, fullControl: live, port: Number(new URL(base).port) });
+  expect(changed.content[0]?.text).toContain('Settings > Integrations > Permissions');
+  expect(received.mock.calls).toEqual([[args.app], ['saved']]);
+  expect(live.mock.calls).toEqual([['app-operations'], ['app-operations']]);
 });

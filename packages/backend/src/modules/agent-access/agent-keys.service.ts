@@ -124,6 +124,8 @@ export class AgentKeysService implements OnModuleDestroy {
       if (!known) throw new NotFoundException('This AI app is no longer connected.');
       if (allowed && (!user?.operator || known.expiresAt <= Date.now() || known.account !== accountBinding(user)))
         throw new ConflictException('Connect this AI app again before allowing more access.');
+      if (allowed && right === 'publish-themes' && known.access === 'view')
+        throw new ConflictException('Connect with Manage or Full Control before allowing publishing.');
       if (allowed && right !== 'publish-themes' && known.access !== 'full')
         throw new ConflictException('Connect with Full Control before allowing these operations.');
       const rights = [...(known.rights ?? []).filter((entry) => entry !== right), ...(allowed ? [right] : [])];
