@@ -176,6 +176,7 @@ const declarations = (body: string): Declaration[] =>
     return at < 0 ? [] : [{ name: text.slice(0, at).trim().toLowerCase(), value: text.slice(at + 1).trim() }];
   });
 const isBackground = ({ name }: Declaration) => /^background(?:-color|-image)?$/.test(name);
+const selectorsOf = (head: string) => split(head.replace(/\/\*[\s\S]*?\*\//g, ''), ',').map(partOf);
 const partOf = (selector: string) => selector.trim().replace(/^:root(?:\[[^\]]*\]|:not\([^)]*\))*\s*/, '');
 /** What a part stands in: itself without its state, then what is around it. */
 function around(part: string): string {
@@ -198,7 +199,7 @@ function scenesOf(rules: Rule[], palettes: Palettes): Record<PaletteMode, Scene>
       if (body !== null && typeof body !== 'string') read(body, isDark);
       if (typeof body !== 'string') continue;
       const { names, behind, letters } = own[isDark ? 'dark' : 'light'];
-      const selectors = split(head.replace(/\/\*[\s\S]*?\*\//g, ''), ',').map(partOf);
+      const selectors = selectorsOf(head);
       for (const one of declarations(body)) {
         if (one.name.startsWith('--') && selectors.includes('')) names.push([one.name, one.value]);
         if (isBackground(one)) behind.push(...selectors.map((selector) => [selector, one.value] as const));
@@ -224,22 +225,101 @@ const coloursIn = (value: string, names: Map<string, string>, depth = 0): string
     const colour = readColour(found);
     return colour && !colour.alpha ? [hexOf(colour.rgb)] : [];
   });
+/**
+ * A sign-in page is drawn in several shades of one colour, and all its letters are white. No other letters would suit each of the shades,
+ * so a shade that became too close to the letters stays as deep as it was and takes only the new hue.
+ */
+function roomForLetters(before: Rule[], after: Rule[], was: Record<PaletteMode, Scene>, is: Record<PaletteMode, Scene>): Rule[] {
+  const moved = { light: new Map<string, string>(), dark: new Map<string, string>() };
+  const each = (old: Rule[], next: Rule[], dark: boolean, use: (old: string, body: string, head: string, mode: PaletteMode) => string): Rule[] =>
+    next.map(({ head, body }, index) => {
+      const same = old[index]?.body;
+      const isDark = dark || isDarkRule(head);
+      if (Array.isArray(body) && Array.isArray(same)) return { head, body: each(same, body, isDark, use) };
+      return { head, body: typeof body === 'string' && typeof same === 'string' ? use(same, body, head, isDark ? 'dark' : 'light') : body };
+    });
+  each(before, after, false, (old, body, _, mode) => {
+    const lettersOf = (text: string) => declarations(text).findLast(({ name }) => name === 'color')?.value ?? '';
+    const [then, now] = [lettersOf(old), lettersOf(body)].map((value) => readColour(value.replace(/\s*!important$/i, '')));
+    if (!then || !now) return body;
+    const [thenHex, nowHex] = [hexOf(then.rgb), hexOf(now.rgb)];
+    for (const { value } of declarations(body).filter(isBackground))
+      for (const [, name = ''] of value.matchAll(/var\(\s*(--[-\w]+)/g)) {
+        const [first, shade] = [was, is].map((scene) => readColour(scene[mode].names.get(name.toLowerCase()) ?? ''));
+        if (!first || !shade) continue;
+        const least = Math.min(contrast(thenHex, hexOf(first.rgb)), 4.5);
+        if (least < 3 || contrast(nowHex, hexOf(shade.rgb)) >= least) continue;
+        const [lightness, strength] = lchOf(first.rgb);
+        const [, chroma, hue] = lchOf(shade.rgb);
+        const deep = hexOf(rgbFromLch([lightness, chroma < 0.012 ? chroma : strength, hue]));
+        moved[mode].set(name.toLowerCase(), readableOn(deep, [nowHex], least));
+      }
+    return body;
+  });
+  if (!moved.light.size && !moved.dark.size) return after;
+  return each(before, after, false, (_, body, head, mode) =>
+    split(body, ';')
+      .map((text) => {
+        const at = text.indexOf(':');
+        const shade = selectorsOf(head).includes('') ? moved[mode].get(text.slice(0, at).trim().toLowerCase()) : undefined;
+        return shade ? `${text.slice(0, at)}: ${shade}` : text;
+      })
+      .join(';'),
+  );
+}
+const pictured = ['[part="desktop"]', '[part="lane"]'];
+/** Whether only the wallpaper lies behind a part. */
+function isOnPicture(part: string, scene: Scene): boolean {
+  const own = scene.behind.get(part) ?? '';
+  if (!part || pictured.includes(part) || /url\(/i.test(own) || coloursIn(own, scene.names).length) return false;
+  return pictured.includes(around(part)) || isOnPicture(around(part), scene);
+}
+/** The letters that a part takes over from one that lies on the wallpaper. */
+function lettersFromPicture(part: string, scene: Scene): string | undefined {
+  if (!part) return undefined;
+  const own = scene.letters.get(part);
+  if (own === undefined) return lettersFromPicture(around(part), scene);
+  return isOnPicture(part, scene) ? coloursIn(own, scene.names)[0] : undefined;
+}
+const settled = (value: string, names: Map<string, string>, depth = 0): string =>
+  value.replace(/var\(\s*(--[-\w]+)\s*\)/g, (found, name) => {
+    const known = names.get(name.toLowerCase());
+    return known === undefined || depth > 7 ? found : settled(known, names, depth + 1);
+  });
+/** A picture keeps its colours, so the letters and shadows on it do as well. */
+function asOnPicture(old: string, body: string, names: Map<string, string>) {
+  const before = split(old, ';');
+  return split(body, ';')
+    .map((text, at) => (/^\s*(?:color|text-shadow|filter)\s*:/i.test(text) ? settled(before[at] ?? text, names) : text))
+    .join(';');
+}
 /** Letters and what lies behind them can move apart from each other. Those that could be read before still can be afterwards. */
-function readableRules(before: Rule[], after: Rule[], was: Record<PaletteMode, Scene>, is: Record<PaletteMode, Scene>, dark = false): Rule[] {
+function readableRules(
+  before: Rule[],
+  after: Rule[],
+  was: Record<PaletteMode, Scene>,
+  is: Record<PaletteMode, Scene>,
+  picture: boolean,
+  dark = false,
+): Rule[] {
   return after.map(({ head, body }, index) => {
     const old = before[index]?.body;
     const isDark = dark || isDarkRule(head);
-    if (Array.isArray(body) && Array.isArray(old)) return { head, body: readableRules(old, body, was, is, isDark) };
+    if (Array.isArray(body) && Array.isArray(old)) return { head, body: readableRules(old, body, was, is, picture, isDark) };
     if (typeof body !== 'string' || typeof old !== 'string') return { head, body };
     const mode = isDark ? 'dark' : 'light';
-    const [selector = ''] = split(head.replace(/\/\*[\s\S]*?\*\//g, ''), ',').map(partOf);
+    const selectors = selectorsOf(head);
+    const [selector = ''] = selectors;
+    if (picture && pictured.includes(selector)) return { head, body };
+    if (picture && selectors.every((one) => isOnPicture(one, was[mode]))) return { head, body: asOnPicture(old, body, was[mode].names) };
+    const taken = picture && declarations(body).some(isBackground) ? lettersFromPicture(selector, was[mode]) : undefined;
     const seen = (text: string, { names, behind }: Scene) => {
       const own = declarations(text);
       const known = new Map([...names, ...own.filter(({ name }) => name.startsWith('--')).map(({ name, value }) => [name, value] as const)]);
       const letters = coloursIn(own.findLast(({ name }) => name === 'color')?.value ?? '', known);
       let under = own.filter(isBackground).flatMap(({ value }) => coloursIn(value, known));
       for (let part = selector; !under.length && part; part = around(part)) under = coloursIn(behind.get(part) ?? '', names);
-      return { letters: letters[0], under };
+      return { letters: letters[0] ?? taken, under };
     };
     const [then, now] = [seen(old, was[mode]), seen(body, is[mode])];
     // Letters never have to be read on every colour of a gradient or of a frame.
@@ -252,6 +332,7 @@ function readableRules(before: Rule[], after: Rule[], was: Record<PaletteMode, S
     const parts = [...behind].filter(([part]) => part.startsWith(selector.replace(/"\]$/, '.')) && around(part) === selector && !lettered.has(part));
     if (parts.some(([, value]) => coloursIn(value, names).some((colour) => contrast(letters, colour) >= 4.5))) return { head, body };
     const readable = readableOn(letters, under, 4.5);
+    if (taken) return { head, body: `${body.trimEnd().replace(/;?$/, ';')} color: ${readable};\n` };
     return {
       head,
       body: split(body, ';')
@@ -280,11 +361,14 @@ export function recolourTheme({ json, css }: Texts, from: Palettes, to: Palettes
   );
   const dark = { ...inherited, ...manifest.dark, ...given('dark') };
   const shifts = { light: shiftFor(from.light, to.light), dark: shiftFor(from.dark, to.dark) };
+  const hasPicture = Boolean(manifest.wallpaper) || tokens.background === undefined;
   const rules = rulesOf(css);
-  const recoloured = recolourRules(rules, shifts);
+  const was = scenesOf(rules, from);
+  const shifted = recolourRules(rules, shifts);
+  const recoloured = roomForLetters(rules, shifted, was, scenesOf(shifted, to));
   return {
     json: `${JSON.stringify({ ...manifest, tokens, ...(Object.keys(dark).length ? { dark } : {}) }, null, 2)}\n`,
-    css: writeRules(readableRules(rules, recoloured, scenesOf(rules, from), scenesOf(recoloured, to))),
+    css: writeRules(readableRules(rules, recoloured, was, scenesOf(recoloured, to), hasPicture)),
   };
 }
 
