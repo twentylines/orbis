@@ -106,6 +106,8 @@ pub struct Backup {
     pub reason: Option<String>,
     #[serde(default)]
     pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_place: Option<PathBuf>,
     #[serde(default)]
     pub media: bool,
     /// Stays on this server and opens without a password.
@@ -1049,8 +1051,13 @@ impl Backups {
         self.free()?;
         let _admitted = self.admitted()?;
         self.alone()?;
-        let usual = self.store.last_run().filter(|last| last.state == State::Ready);
+        let place = keeper::place(&self.store.root)?;
+        let usual = self
+            .store
+            .last_run()
+            .filter(|last| last.state == State::Ready && last.history_place.as_ref() == Some(&place));
         let mut backup = self.store.create(Origin::History, owner)?;
+        backup.history_place = Some(place);
         backup.media = true;
         backup.label = Some(why.to_owned());
         backup.total = usual.and_then(|last| last.total);
@@ -1075,8 +1082,13 @@ impl Backups {
             Ok(moments) => (moments, None),
             Err(error) => (json!([]), Some(error.to_string())),
         };
+        let place = keeper::place(&self.store.root).ok();
+        let run = self
+            .store
+            .last_run()
+            .filter(|run| run.state == State::Working || run.history_place == place);
         json!({
-            "run": self.store.last_run(),
+            "run": run,
             "schedule": schedule,
             "zone": crate::history::schedule::zone(clock),
             "next": schedule.next(clock).map(|next| next * 1000),

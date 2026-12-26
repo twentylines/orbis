@@ -2019,6 +2019,26 @@ fn creating_private_history_directories_on_the_system_disk_needs_consent() {
 }
 
 #[test]
+fn a_failed_history_run_belongs_to_the_folder_it_used() {
+    let server = Server::new("history-failure-place");
+    let backups = server.backups();
+    let disk = server.folder.join("usb");
+    backups.move_history(disk.to_str(), true).unwrap();
+    let away = server.folder.join("away");
+    fs::rename(&disk, &away).unwrap();
+    let failed = remember(&server, |id| server.worker().run("history", id));
+    assert_eq!(failed.state, crate::backup::State::Failed);
+    assert_eq!(backups.history()["run"]["id"], failed.id);
+    assert!(backups.move_history(None, false).unwrap()["run"].is_null());
+    assert!(server.backups().history()["run"].is_null());
+    fs::rename(&away, &disk).unwrap();
+    assert_eq!(
+        backups.move_history(disk.to_str(), false).unwrap()["run"]["id"],
+        failed.id
+    );
+}
+
+#[test]
 fn the_history_can_live_on_another_disk() {
     let server = Server::new("history-place");
     let run = |id: &str| server.worker().run("history", id);
