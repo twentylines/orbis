@@ -3,7 +3,7 @@ import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { ColourMode } from '@/desktop/colour-mode';
 import { staysPlain, type Who } from '../active-look';
 import { coverPerson } from '../session/session-cover';
-import { lastSeen } from '../theme-choice';
+import { lastSeen } from '../expected-theme';
 import { paint, valueSheet } from './paint';
 
 /** Everything the suspended screen of a theme needs. Sentinel serves its page then, and has no themes. */
