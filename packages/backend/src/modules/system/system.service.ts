@@ -72,7 +72,8 @@ export class SystemService {
     };
   }
 
-  public async getTelemetry() {
+  public async getTelemetry(forView: 'live' | 'history' = 'live') {
+    if (forView === 'live') this.refreshDisks();
     if (this.telemetryCache && Date.now() < this.telemetryCache.expiresAt) return this.telemetryCache.result;
     if (!this.telemetryInFlight) {
       const startedAt = Date.now();
@@ -274,7 +275,6 @@ export class SystemService {
 
   private async readTelemetry() {
     // Blocked filesystem or network probes must never hold the CPU/memory sample or launch duplicate probes.
-    this.refreshDisks();
     this.refreshNetwork();
     const host = await this.readHostSystem();
     const now = Date.now();

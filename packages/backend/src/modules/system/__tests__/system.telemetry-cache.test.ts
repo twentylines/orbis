@@ -66,6 +66,24 @@ describe('shared telemetry sampling', () => {
     expect(vi.getTimerCount()).toBe(0);
   });
 
+  it('leaves disks alone for history and starts the probe even on a live cache hit', async () => {
+    vi.useFakeTimers();
+    const disks = vi.spyOn(si, 'fsSize').mockResolvedValue([]);
+    const service = systemService({} as never, {} as never, {} as never);
+    Reflect.set(service, 'readHostSystem', async () => ({
+      source: 'legacy',
+      sample: { sampledAt: Date.now(), cpu: {}, memory: {} },
+    }));
+    Reflect.set(service, 'readRuntimeNetwork', async () => []);
+    for (let tick = 0; tick < 60; tick++) {
+      await vi.advanceTimersByTimeAsync(10_000);
+      await service.getTelemetry('history');
+    }
+    expect(disks).not.toHaveBeenCalled();
+    await service.getTelemetry();
+    expect(disks).toHaveBeenCalledTimes(1);
+  });
+
   it('publishes fresh samples while exactly one filesystem probe remains stuck', async () => {
     vi.useFakeTimers();
     const disks = vi.spyOn(si, 'fsSize').mockImplementation(() => new Promise<never>(() => {}));

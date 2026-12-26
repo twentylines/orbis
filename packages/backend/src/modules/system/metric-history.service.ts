@@ -157,7 +157,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
     await this.load();
     if (this.sampling.closed) return;
     try {
-      const sample = metricSample(await this.system.getTelemetry());
+      const sample = metricSample(await this.system.getTelemetry('history'));
       if (this.sampling.closed) return;
       if (!sample || sample.lastAt > Date.now() + 1000 || sample.lastAt < Date.now() - 60000) throw new Error('Telemetry sample is not current');
       this.collectorAvailable = true;
