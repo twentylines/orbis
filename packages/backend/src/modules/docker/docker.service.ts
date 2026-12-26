@@ -301,7 +301,7 @@ export class DockerService {
   }
 
   private async imagePinSource(appUrn: AppUrn) {
-    const { app } = await this.appsService.getApp(appUrn);
+    const app = await this.appsService.getInstalledApp(appUrn);
     const source = await this.appFilesManager.getSourceDockerComposeYaml(appUrn);
     const user = await this.appFilesManager.getUserComposeFile(appUrn);
     return {
@@ -314,7 +314,7 @@ export class DockerService {
   private async requirePinnedServices(appUrn: AppUrn, services: Record<string, string>) {
     const generated = await this.appFilesManager.getGeneratedDockerComposeYaml(appUrn);
     const user = await this.appFilesManager.getUserComposeFile(appUrn);
-    const { app } = await this.appsService.getApp(appUrn);
+    const app = await this.appsService.getInstalledApp(appUrn);
     const expected = new Set<string>();
     for (const content of [generated.content, (app?.userConfigEnabled ?? true) ? user.content : null]) {
       if (!content) continue;
@@ -491,9 +491,11 @@ export class DockerService {
     const project = appUrn.replace(':', '_');
     const original = await this.readUpdateOverrides(appUrn);
     const inputsSha256 = updateAuthorityHash(original);
-    const isCurrent = async () => JSON.stringify(await this.readUpdateOverrides(appUrn)) === JSON.stringify(original);
-    const saved = options?.stage ? (await options.stage.read()).freshPreparation?.pullPlan : undefined;
-    if (options?.stage && (options.stage.id !== transactionId || (await options.stage.read()).appUrn !== appUrn)) throw updateImageError();
+    const originalText = JSON.stringify(original);
+    const isCurrent = async () => JSON.stringify(await this.readUpdateOverrides(appUrn)) === originalText;
+    const state = await options?.stage?.read();
+    if (options?.stage && (options.stage.id !== transactionId || state?.appUrn !== appUrn)) throw updateImageError();
+    const saved = state?.freshPreparation?.pullPlan;
     if (saved && (!options?.freshInstall || saved.authoritySha256 !== inputsSha256)) throw updateImageError();
     const effective = saved
       ? structuredClone(saved.configuration)

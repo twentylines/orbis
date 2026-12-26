@@ -98,7 +98,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       if (this.accessConfirmation) await marketplace.stageAppUpdate(appUrn, update.targetDirectory, undefined, this.accessConfirmation);
       else await marketplace.stageAppUpdate(appUrn, update.targetDirectory);
       const [targetInfo, targetSource] = await Promise.all([
-        appFilesManager.getInstalledAppInfo(appUrn, update.targetDirectory),
+        appFilesManager.getInstalledAppInfo(appUrn, update.targetDirectory, { includeDescription: false }),
         appFilesManager.getSourceDockerComposeYaml(appUrn, update.targetDirectory),
       ]);
       const target = dynamicComposeSchemaYaml(targetSource.content);
