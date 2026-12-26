@@ -415,11 +415,14 @@ export const lookReading: Record<string, Omit<Tool, 'access'>> = {
       const desk = await readDesk(api);
       const { preferences, theme, themes } = desk;
       const { modes, ...shown } = colourState(desk, desk);
+      const saved = theme.mode ?? preferences.mode;
+      const mode = modes.light && !modes.dark ? 'light' : modes.dark && !modes.light ? 'dark' : saved;
       const worn = themes.find(({ id }) => id === theme.theme);
       return {
         showing: lookName(desk, desk),
         ...(sample && { sample: sample.colours }),
-        mode: theme.mode ?? preferences.mode,
+        mode,
+        ...(saved !== mode && { saved_mode: saved }),
         colours: modes,
         ...(worn
           ? {

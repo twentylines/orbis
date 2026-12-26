@@ -87,6 +87,17 @@ it('keeps an own photo unless it is asked for too', async () => {
   expect(both.look?.wallpaper).toMatchObject({ before: { picture: 'uploaded' }, after: { picture: 'match-colours' } });
 });
 
+it('reports the mode on screen and a different saved preference separately', async () => {
+  await save({ mode: 'dark' });
+  expect(await look()).toMatchObject({ mode: 'dark' });
+  expect(await look()).not.toHaveProperty('saved_mode');
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  expect(await look()).toMatchObject({ mode: 'light', saved_mode: 'dark' });
+  await desk.use('choose_look', { mode: 'light' });
+  expect(await look()).not.toHaveProperty('saved_mode');
+});
+
 it('make my theme purple, while a theme from a package shows', async () => {
   await desk.installTheme();
   await desk.use('choose_look', { look: 'xp' });
