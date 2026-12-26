@@ -72,6 +72,37 @@ export function preferencePayload<T extends { toolbarOrder?: ToolbarActionId[]; 
   return next as CompatiblePreferencePayload<T>;
 }
 
+export type HomeView = 'wide' | 'middle' | 'phone';
+export type SmallCard = 'applications' | 'activity' | 'storage';
+/** `w` is there for a card that is wider than its size, as cards of older layouts can be. */
+export type SavedTile = { id: string; x: number; w?: number };
+export type SavedView = { columns: number; tiles: SavedTile[] };
+/** Where the tiles of Home stand, by view. A view nobody arranged follows the order of the cards and widgets. */
+export type HomeGrid = { version: 1; small?: SmallCard[]; only?: Record<string, string> } & Partial<Record<HomeView, SavedView>>;
+
+const isSavedTile = (value: unknown): value is SavedTile => {
+  const { id, x, w } = (value ?? {}) as Record<string, unknown>;
+  return typeof id === 'string' && Number.isInteger(x) && (w === undefined || Number.isInteger(w));
+};
+const isSavedView = (value: unknown): value is SavedView => {
+  const { columns, tiles } = (value ?? {}) as Record<string, unknown>;
+  return [2, 3, 4, 6].includes(columns as number) && Array.isArray(tiles) && tiles.every(isSavedTile);
+};
+/** The server checks what it saves. This keeps a damaged copy in the browser from stopping Home. */
+export function readHomeGrid(value: unknown): HomeGrid | undefined {
+  const grid = value as HomeGrid | null | undefined;
+  if (!grid || grid.version !== 1) return undefined;
+  const { wide, middle, phone, small, only } = grid;
+  return {
+    version: 1,
+    ...(isSavedView(wide) && { wide }),
+    ...(isSavedView(middle) && { middle }),
+    ...(isSavedView(phone) && { phone }),
+    ...(Array.isArray(small) && small.length && { small }),
+    ...(only && typeof only === 'object' && Object.keys(only).length && { only }),
+  };
+}
+
 export function mergeWorkspaceOrder<T>(saved: readonly T[], movable: readonly T[], proposed: readonly T[]): T[] {
   const positions = new Set(movable);
   const order = new Set([...proposed.filter((id) => positions.has(id)), ...movable]);

@@ -1,4 +1,14 @@
-import { IconActivity, IconGauge, IconHome, IconLayoutGrid, IconRefresh, IconSettings, IconShoppingBag, type Icon } from '@tabler/icons-react';
+import {
+  IconActivity,
+  IconGauge,
+  IconHome,
+  IconLayoutGrid,
+  IconPencil,
+  IconRefresh,
+  IconSettings,
+  IconShoppingBag,
+  type Icon,
+} from '@tabler/icons-react';
 import { IconMemoryLane } from '@/modules/memory-lane/memory-lane-icon';
 import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
 
@@ -20,6 +30,7 @@ export const desktopNavigation: DesktopSection[] = [
 
 export const desktopSearchSections: DesktopSection[] = [
   ...desktopNavigation,
+  { path: '/dashboard?edit', label: 'Edit Home', Icon: IconPencil, keywords: 'add widgets tiles arrange move resize layout customise workspace' },
   {
     path: '/monitor?section=performance',
     label: 'Performance',

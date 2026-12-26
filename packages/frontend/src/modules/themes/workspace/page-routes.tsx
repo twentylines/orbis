@@ -22,6 +22,7 @@ const pages: RouteObject[] = [
   { id: 'updates', path: 'updates', ...lazyPage(() => import('@/modules/updates/pages/updates')) },
   { id: 'tasks', path: 'tasks', ...lazyPage(() => import('@/modules/tasks/pages/tasks')) },
   { id: 'search', path: 'search', ...lazyPage(() => import('@/modules/ask/search-page')) },
+  { id: 'bin', path: 'bin', ...lazyPage(() => import('@/modules/bin/bin-page')) },
   { id: 'ask', path: 'ask', ...lazyPage(() => import('@/modules/ask/ask-page')) },
   { id: 'time-machine', path: 'time-machine', ...lazyPage(() => import('@/modules/time-machine/time-machine-page')) },
   {

@@ -369,7 +369,7 @@ it('opens the review of a widget draft, and says so once it can be used', async 
   const review = within(await screen.findByRole('dialog', { name: 'Use this widget?' }));
   widgets = [{ id: 'hello', builtin: false, active: { manifest: null } }];
   await userEvent.click(await review.findByRole('button', { name: 'Use this widget' }));
-  expect(await screen.findByText('You can use this widget. Add it on Home under Edit, Layout options, Add widget.')).toBeTruthy();
+  expect(await screen.findByText('You can use this widget. Add it on Home: Edit Home, then Add.')).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Review Hello' })).toBeNull();
   expect(screen.queryByText('Good morning')).toBeNull();
   expect(sent('POST', '/widgets/drafts/hello/approve')).toHaveLength(1);

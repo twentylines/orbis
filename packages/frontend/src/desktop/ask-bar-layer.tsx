@@ -497,7 +497,7 @@ export function AskBarLayer({
       if (ask.view === 'chat') return;
       event.preventDefault();
       ask.move(event.key === 'ArrowDown' ? 1 : -1);
-    } else if (event.key === 'Backspace' && !event.currentTarget.value && !event.repeat && ask.view !== 'search') {
+    } else if (event.key === 'Backspace' && !event.currentTarget.value && !event.repeat && ask.view === 'earlier') {
       event.preventDefault();
       ask.fresh();
     }

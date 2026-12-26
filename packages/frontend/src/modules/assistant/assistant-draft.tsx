@@ -35,7 +35,7 @@ function WidgetDraft({ draft: { id, name, digest, at }, hasReview }: { draft: Dr
       ? 'This widget has mistakes to correct.'
       : 'This widget is a draft. It does nothing until you use it.'
     : widget
-      ? 'You can use this widget. Add it on Home under Edit, Layout options, Add widget.'
+      ? 'You can use this widget. Add it on Home: Edit Home, then Add.'
       : 'This draft is no longer there.';
   return (
     <section part="chat.permission" className="assistant-action" aria-label={name}>

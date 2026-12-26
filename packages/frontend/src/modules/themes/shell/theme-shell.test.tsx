@@ -2,6 +2,8 @@ import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import type { DesktopIcons } from '@/desktop/desktop-icons';
 import type { Look } from '../active-look';
 import type { PageWindow, PageWorkspace } from '../workspace/page-workspace';
 import { callFor } from '../workspace/attention';
@@ -16,6 +18,9 @@ const world = vi.hoisted(() => ({
   width: 1280,
   broken: false,
   press: vi.fn(),
+  discard: vi.fn(),
+  update: vi.fn(),
+  icons: undefined as DesktopIcons | undefined,
 }));
 vi.mock('@/desktop/app-launcher', () => ({
   AppLauncherProvider: () => null,
@@ -30,12 +35,20 @@ vi.mock('@/desktop/window-stack', () => ({
   startWindowStack: () => undefined,
   windowOrder: () => [],
 }));
+vi.mock('@/desktop/preferences', () => ({
+  useDesktopPreferences: () => ({
+    preferences: { workspace: { pinnedApps: ['films:s'], desktopIcons: world.icons } },
+    syncState: 'saved',
+    update: world.update,
+  }),
+}));
 vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, ClusterSwitcher: () => null, ClusterProvider: () => null }));
 vi.mock('@/desktop/command-search', () => ({ CommandSearch: () => null }));
 vi.mock('@/desktop/desktop-task-link', () => ({ DesktopTaskLink: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: false } }) }));
 vi.mock('./shell-search', () => ({ useSearchRows: () => ({ text: '', type: () => undefined, rows: [] }), SearchField: () => <input /> }));
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
+const iconRows = vi.hoisted(() => ['films', 'maps'].map((name) => ({ id: `app:${name}:s`, title: name })));
 vi.mock('../templates/theme-scope', () => ({
   useThemeScope: (_: unknown, { lists = {} }: { lists?: Record<string, { id: string }[]> } = {}) => {
     if (world.broken) throw new Error('A value nobody expected');
@@ -43,11 +56,12 @@ vi.mock('../templates/theme-scope', () => ({
       windows: { id: 'text', title: 'text', icon: 'image' },
       pages: { id: 'text', title: 'text', icon: 'image' },
       apps: { title: 'text' },
+      pinned: { id: 'text', title: 'text' },
     };
     return {
       types: { values: { 'user.name': 'text', 'clock.time': 'text' }, lists: names },
       values: { 'user.name': 'Ada', 'clock.time': '10:42' },
-      lists: { pages: [{ id: 'page:store', title: 'Store', icon: 'page.store' }], apps: [], ...lists },
+      lists: { pages: [{ id: 'page:store', title: 'Store', icon: 'page.store' }], apps: iconRows, pinned: iconRows.slice(0, 1), ...lists },
     };
   },
 }));
@@ -61,6 +75,7 @@ vi.mock('@/modules/widgets/template-actions', async () => {
       const around = useContext(ShellActionsContext);
       return {
         question: null,
+        discard: world.discard,
         ticked: () => undefined,
         press: ({ action, target }: { action: string; target?: string }) => (given ?? around)[action] ?? (() => world.press(action, target)),
       };
@@ -87,7 +102,7 @@ const shellOf = (shell = bar, start?: string, corner = false, grouped = false) =
     grouped,
   });
 };
-const client = new QueryClient();
+const client = new QueryClient({ defaultOptions: { queries: { enabled: false } } });
 const around = (Shell: ReturnType<typeof shellOf> | undefined, windows: PageWindow[] = none, logOut = vi.fn(async () => undefined)) => (
   <QueryClientProvider client={client}>
     <Around
@@ -279,4 +294,55 @@ test('messages come up at the tray or in the box of the theme, and go back to th
   view.rerender(around(undefined));
   expect(dataset.notices).toBeUndefined();
   expect(style.getPropertyValue('--notices-inset')).toBe('');
+});
+
+const iconsOf = (bin: string) => `<part name="desktop.icons"><part name="desktop.icon" action="open-page" target="home">Home</part>${bin}
+<repeat items="pinned"><part name="desktop.icon"><part name="desktop.icon.label">{title}</part></part></repeat></part><slot name="windows"/>
+<part name="taskbar"><part name="taskbar.start">Go</part></part>`;
+const withBin = iconsOf('<part name="desktop.icon" action="open-page" target="bin">Bin</part>');
+const installed = ['films', 'maps'].map((name, at) => ({ info: { urn: `${name}:s` }, app: { status: 'running', createdAt: 10 + at } }));
+const names = () => [...document.querySelectorAll('[data-icon]')].map((icon) => icon.getAttribute('data-icon'));
+
+test('a new app stands on a desktop with a bin, and no other desktop changes', () => {
+  client.setQueryData(getInstalledAppsOptions().queryKey, { installed } as never);
+  world.icons = { since: 10 };
+  const plain = render(around(shellOf(iconsOf(''))));
+  expect(names()).toEqual(['page:home', 'app:films:s']);
+  plain.unmount();
+  render(around(shellOf(withBin)));
+  expect(names()).toEqual(['page:home', 'page:bin', 'app:films:s', 'app:maps:s']);
+  expect(document.querySelector<HTMLElement>('[data-icon="app:maps:s"]')?.style.order).toBe('1');
+});
+
+test('an icon goes into the bin when it is dropped there, and asks first with the Delete key', () => {
+  world.icons = { since: 10, places: { 'app:maps:s': [1, 4] } };
+  render(around(shellOf(withBin)));
+  const icon = document.querySelector('[data-icon="app:maps:s"]') as HTMLElement;
+  const bin = document.querySelector('[data-icon="page:bin"]') as HTMLElement;
+  const home = document.querySelector('[data-icon="page:home"]') as HTMLElement;
+  for (const each of [icon, home]) Object.assign(each, { setPointerCapture: () => undefined, hasPointerCapture: () => false });
+  document.elementFromPoint = () => bin;
+  const drag = (from: HTMLElement, end: () => void) => {
+    fireEvent.pointerDown(from, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
+    fireEvent.blur(home);
+    fireEvent.pointerMove(window, { clientX: 90, clientY: 90 });
+    end();
+    fireEvent.click(from, { detail: 1 });
+  };
+  drag(icon, () => {
+    expect(document.querySelector('.shell-dragged')).not.toBeNull();
+    expect(bin.dataset.state).toBe('active');
+    fireEvent.keyDown(window, { key: 'Escape' });
+  });
+  expect(document.querySelector('.shell-dragged')).toBeNull();
+  expect(world.discard).not.toHaveBeenCalled();
+  drag(home, () => fireEvent.pointerUp(window, { clientX: 90, clientY: 90 }));
+  expect(world.discard).not.toHaveBeenCalled();
+  drag(icon, () => fireEvent.pointerUp(window, { clientX: 90, clientY: 90 }));
+  expect(world.discard).toHaveBeenCalledWith('app:maps:s');
+  expect(bin.dataset.state).toBeUndefined();
+  expect(icon.style.cursor).toBe('');
+  expect(world.press).not.toHaveBeenCalledWith('open-app', expect.anything());
+  fireEvent.keyDown(icon, { key: 'Delete' });
+  expect(world.press).toHaveBeenCalledWith('delete-icon', 'app:maps:s');
 });

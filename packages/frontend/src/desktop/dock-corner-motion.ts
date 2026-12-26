@@ -53,11 +53,12 @@ export function createDockCorner(dock: HTMLElement, options: DockMotionOptions) 
     const topLeft = backLeft - (dockGap + small) * topOut[key];
     return { backLeft, topLeft, trayLeft: topLeft - (dockGap + trayWidth[key]) * trayOut[key] };
   };
-  const apps = createDockTray(dock, (index) => {
+  const slot = (index: number) => {
     const bounds = dock.getBoundingClientRect();
     const { tile: size, inset, step } = traySize;
     return new DOMRect(bounds.left + place('target').trayLeft + inset + index * (size + step), bounds.top + centre().y - size / 2, size, size);
-  });
+  };
+  const apps = createDockTray(dock, slot, () => syncTray());
 
   const draw = () => {
     const out = open.value;

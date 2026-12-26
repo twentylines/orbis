@@ -1,4 +1,4 @@
-import { act, cleanup, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Ask } from '@/modules/ask/use-ask';
 import { AskBarLayer } from './ask-bar-layer';
@@ -119,4 +119,16 @@ it('stands there at full height after a reload, and is remembered only while it 
   expect(sessionStorage.getItem('orbis-ask-open:1')).toBe('c1');
   unmount();
   expect(sessionStorage.getItem('orbis-ask-open:1')).toBeNull();
+});
+
+it.each([
+  ['chat', true, 0],
+  ['chat', false, 0],
+  ['earlier', false, 1],
+] as const)('leaves only the list of earlier conversations with Backspace: %s, working %s', async (view, working, left) => {
+  const fresh = vi.fn();
+  state.ask = { ...idle, view, working, fresh } as unknown as Partial<Ask>;
+  render(layer());
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Backspace' });
+  expect(fresh).toHaveBeenCalledTimes(left);
 });
