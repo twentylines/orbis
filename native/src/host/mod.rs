@@ -134,7 +134,7 @@ impl Host {
             u64::MAX,
         );
         let mut capabilities = packages::capabilities();
-        capabilities.push("release-channels.v1");
+        capabilities.extend(["release-channels.v1", "history.v1"]);
         status["capabilities"] = capabilities.into();
         status["automaticPackages"] = packages::automatic();
         status
@@ -218,8 +218,14 @@ impl Host {
                 let desk = self.app_data.as_ref().ok_or_else(unknown);
                 answered(200, desk.and_then(|desk| desk.answer(method, path, &body)))
             }
+            (method, path) if path.starts_with("/v1/history") => answered(200, self.history(method, path, &body)),
             _ => Response::json(404, &json!({ "error": "This server cannot do that." })),
         }
+    }
+
+    fn known_backups(&self) -> io::Result<&Backups> {
+        let unknown = || packages::refuse("Orbis does not know where its data is. Run the Orbis install command.");
+        self.backups.as_ref().ok_or_else(unknown)
     }
 
     fn change_network(&self, order: Value) -> io::Result<Value> {
@@ -247,10 +253,7 @@ impl Host {
     }
 
     fn backup(&self, method: &str, path: &str, body: &Value) -> io::Result<Value> {
-        let backups = self
-            .backups
-            .as_ref()
-            .ok_or_else(|| packages::refuse("Orbis does not know where its data is. Run the Orbis install command."))?;
+        let backups = self.known_backups()?;
         let id = body["id"].text();
         let owner = body["owner"].as_u64().unwrap_or_default();
         let password = body["password"].as_str();
@@ -272,10 +275,40 @@ impl Host {
             ("POST", "/v1/backups/receive") => backups.receive(owner, body["from"].as_str()).map(told),
             ("POST", "/v1/backups/received") => backups.received(id).map(told),
             ("POST", "/v1/backups/check") => backups.check(id, password).map(told),
+            ("POST", "/v1/backups/inspect") => backups.inspect_file(id, body["seal"].text()),
             ("POST", "/v1/backups/restore") => backups.restore(id, body["seal"].text()),
             ("POST", "/v1/backups/restore/cancel") => backups.cancel_restore(id),
             ("POST", "/v1/backups/cancel") => backups.cancel(id).map(told),
             ("POST", "/v1/backups/remove") => backups.remove(id).map(|()| json!({ "removed": true })),
+            _ => Err(packages::refuse("This server cannot do that.")),
+        }
+    }
+
+    fn history(&self, method: &str, path: &str, body: &Value) -> io::Result<Value> {
+        let backups = self.known_backups()?;
+        let (id, owner) = (body["id"].text(), body["owner"].as_u64().unwrap_or_default());
+        let spot =
+            || serde_json::from_value(body.clone()).map_err(|_| packages::refuse("Choose something from the history."));
+        match (method, path) {
+            ("GET", "/v1/history") => Ok(backups.history()),
+            ("POST", "/v1/history") => backups.remember(owner, "hand").map(|run| json!(run)),
+            ("POST", "/v1/history/schedule") => backups.schedule(body),
+            ("POST", "/v1/history/find") => crate::history::recovery::find(body["folder"].as_str()),
+            ("POST", "/v1/history/open") => backups.open_history(owner, body["folder"].text(), body["key"].text()),
+            ("POST", "/v1/history/inspect" | "/v1/history/restore") => {
+                backups.recover_history(owner, body["history"].text(), id, path.ends_with("/restore"))
+            }
+            ("POST", "/v1/history/check") => backups.look_at(id, body["app"].as_str()),
+            ("POST", "/v1/history/back") => backups.go_back(id, body["app"].as_str()),
+            ("POST", "/v1/history/forget") => backups.forget(id),
+            ("POST", "/v1/history/key") => backups.history_key(),
+            ("POST", "/v1/history/key/saved") => backups.history_key_saved(body["end"].text()),
+            ("POST", "/v1/history/unlock") => backups.unlock_history(body["key"].text()),
+            ("POST", "/v1/history/place") => backups.move_history(body["folder"].as_str()),
+            ("POST", "/v1/history/new") => backups.begin_new_history(),
+            ("POST", "/v1/history/browse") => backups.browse(&spot()?),
+            ("POST", "/v1/history/take") => backups.take_out(owner, &spot()?).map(|taken| json!(taken)),
+            ("POST", "/v1/history/taken") => backups.taken(id).map(|taken| json!(taken)),
             _ => Err(packages::refuse("This server cannot do that.")),
         }
     }

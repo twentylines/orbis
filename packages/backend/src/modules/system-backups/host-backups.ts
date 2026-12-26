@@ -7,7 +7,7 @@ import { HostUpdatesService } from '../host-updates/host-updates.service';
 
 export type HostBackup = {
   id: string;
-  origin: 'made' | 'brought';
+  origin: 'made' | 'brought' | 'history' | 'taken';
   owner: number;
   state: 'waiting' | 'working' | 'ready' | 'failed' | 'cancelled';
   step: string;
@@ -43,7 +43,10 @@ export type HostBackup = {
 
 export type HostRestore = {
   id: string;
+  /** A backup file, or a moment in the history. */
   backup: string;
+  /** Only this app is put back, and Orbis keeps running. */
+  app?: string | null;
   state: 'changing' | 'undoing' | 'complete' | 'undone';
   step: string;
   percent: number | null;
@@ -63,6 +66,10 @@ export class HostBackups {
     private readonly config: ConfigurationService,
   ) {}
 
+  history<T>(action: '/find' | '/open' | '/inspect' | '/restore', body: object) {
+    return this.host.history<T>(action, body);
+  }
+
   list() {
     return this.host.backups<HostBackupList>('');
   }
@@ -73,7 +80,7 @@ export class HostBackups {
     return found;
   }
 
-  ask<T = HostBackup>(action: '' | 'receive' | 'received' | 'check' | 'restore' | 'restore/cancel' | 'cancel' | 'remove', body: object) {
+  ask<T = HostBackup>(action: '' | 'receive' | 'received' | 'check' | 'inspect' | 'restore' | 'restore/cancel' | 'cancel' | 'remove', body: object) {
     return this.host.backups<T>(action && `/${action}`, body);
   }
 
@@ -85,13 +92,17 @@ export class HostBackups {
     return path.join(this.directory, id, 'backup.orbis');
   }
 
-  async open(id: string) {
+  async open(id: string, start = 0) {
     const backup = await this.find(id, 'made');
     if (backup.state !== 'ready') throw new ConflictException('This backup is not ready yet.');
+    return this.stream(id, start);
+  }
+
+  async stream(id: string, start = 0) {
     const handle = await fs.open(this.file(id), 'r').catch(() => {
-      throw new NotFoundException('The file of this backup is gone.');
+      throw new NotFoundException('This file is gone.');
     });
     const { size } = await handle.stat();
-    return { stream: handle.createReadStream(), bytes: size };
+    return { stream: handle.createReadStream({ start }), bytes: size };
   }
 }

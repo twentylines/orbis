@@ -11,3 +11,5 @@ pub fn encode(bytes: &[u8], letters: &[u8; 64], padding: &str) -> String {
     }
     text
 }
+
+pub const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

@@ -1,6 +1,7 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::backup::Backups;
 use crate::docker::Docker;
 use crate::files;
 use crate::guard::Setup;
@@ -55,10 +56,14 @@ impl Config {
     }
 
     pub fn guard(self) -> Option<Setup> {
+        let (root, docker) = (self.root?, Docker::context(&self.context));
+        let program = std::env::current_exe().ok()?;
+        let own = Docker::at(docker.socket());
         Some(Setup {
-            root: self.root?,
+            backups: Backups::new(&root, self.state.clone(), own, Box::new(Systemd), program).apart(),
+            root,
             state: self.state,
-            docker: Docker::context(&self.context),
+            docker,
             units: Box::new(Systemd),
             grace: 30,
             certificates: "/run/orbis-guard/certificates.json".into(),

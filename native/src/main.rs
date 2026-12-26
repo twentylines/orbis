@@ -1,4 +1,4 @@
-use std::io;
+use std::io::{self, Read};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -16,7 +16,7 @@ use orbis::network::Network;
 use orbis::observer::Observer;
 use orbis::place::Place;
 use orbis::relocate::Mover;
-use orbis::restore::Restorer;
+use orbis::restore::{Restorer, Source};
 use orbis::seal::Key;
 use orbis::sentinel::{Entrance, Sentinel};
 use orbis::{cli, systemd, tls};
@@ -80,12 +80,13 @@ fn run_backup(arguments: &[String]) -> Outcome {
         state: config.state.clone(),
         docker: &docker,
     };
-    if action != "restore" {
-        return Ok(worker.run(action, id)?);
+    if action == "browse" {
+        let spot = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = orbis::history::browse::list(&root, &config.state, &spot)?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
     }
-    let key = Key::from(&worker.key(id)?).ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
     let place = Place {
-        state: config.state,
+        state: config.state.clone(),
         ..Place::default()
     };
     let restorer = Restorer {
@@ -95,7 +96,29 @@ fn run_backup(arguments: &[String]) -> Outcome {
         root: root.clone(),
         patience: Duration::from_secs(300),
     };
-    Ok(restorer.run(&Store::new(&root).read(id)?, &key)?)
+    if action == "inspect" {
+        let wanted: serde_json::Value = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let selected: orbis::history::recovery::Selection = serde_json::from_value(wanted["source"].clone())?;
+        let found = restorer.inspect(selected.open(wanted["moment"].as_str().unwrap_or_default())?, None)?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
+    if action == "look" {
+        let wanted: serde_json::Value = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = restorer.look(wanted["moment"].as_str().unwrap_or_default(), wanted["app"].as_str())?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
+    if action != "restore" && action != "go-back" {
+        return Ok(worker.run(action, id)?);
+    }
+    let key = worker.key(id)?;
+    if action == "go-back" && key != b"-" {
+        return Ok(restorer.run(&Source::External(id, &serde_json::from_slice(&key)?))?);
+    }
+    if action == "go-back" {
+        return Ok(restorer.run(&Source::Moment(id))?);
+    }
+    let key = Key::from(&key).ok_or(io::Error::from(io::ErrorKind::InvalidData))?;
+    Ok(restorer.run(&Source::File(&Store::new(&root).read(id)?, &key))?)
 }
 
 fn run_app_data(arguments: &[String]) -> Outcome {

@@ -134,5 +134,10 @@ it('tries again when a start could not be admitted, and forgets an app that no l
   start.start.mockRejectedValueOnce(new NotFoundException());
   await write({ ready: true, apps: ['gone:store'] });
   await service.startRestoredApps();
+  expect(module.get(TasksService).finish).toHaveBeenCalledWith(
+    expect.objectContaining({ appUrn: 'gone:store' }),
+    false,
+    expect.objectContaining({ error: expect.stringContaining('gone:store') }),
+  );
   expect(await read()).toBeNull();
 });

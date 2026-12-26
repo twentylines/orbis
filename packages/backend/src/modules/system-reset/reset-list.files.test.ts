@@ -38,7 +38,7 @@ const repository = path.resolve(import.meta.dirname, '../../../../..');
 function* sources(folder: string, ending: RegExp) {
   for (const name of fs.readdirSync(path.join(repository, folder), { recursive: true, encoding: 'utf8' }))
     if (ending.test(name) && !/\.test\.ts$|fixture|^(fake|whole)\.rs$/.test(name))
-      yield fs.readFileSync(path.join(repository, folder, name), 'utf8').split(/^mod tests/m)[0] ?? '';
+      yield fs.readFileSync(path.join(repository, folder, name), 'utf8').split(/^(?:pub\S* )?mod tests/m)[0] ?? '';
 }
 
 function used() {

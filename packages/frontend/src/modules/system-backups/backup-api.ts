@@ -54,7 +54,7 @@ export class BackupApiError extends Error {
   }
 }
 
-async function backupRefusal(response: Response) {
+export async function backupRefusal(response: Response) {
   const { status } = response;
   const text = status === 400 || status === 409 ? await readBoundedText(response, conflictBodyLimit).catch(() => '') : '';
   return new BackupApiError(status, safeBackupErrorMessage(status, text));
@@ -174,10 +174,12 @@ export function downloadBackup(
   id: string,
   credentials: Partial<BackupCredentials>,
   onError: (message: string) => void,
-  kind: 'backup' | 'settings' = 'backup',
+  kind: 'backup' | 'settings' | 'history' = 'backup',
 ): () => void {
   if (kind === 'settings' && !UUID_V4.test(id)) throw new Error('Choose a valid settings backup.');
-  const path = kind === 'settings' ? `/api/system-backups/settings-bundles/${id}/download` : endpoint(`/${id}/download`);
+  if (kind === 'history' && !UUID_V4.test(id)) throw new Error('Choose a file from the history.');
+  const places = { backup: '', settings: '/settings-bundles', history: '/history/taken' };
+  const path = kind === 'backup' ? endpoint(`/${id}/download`) : `${root}${places[kind]}/${id}/download`;
   if (!hasDashboardSessionAuthorization()) return submitBackupDownload(path, credentials, onError);
   return prepareBackupDownload(path, { kind, id }, credentials, onError);
 }
@@ -194,7 +196,7 @@ export function downloadAppBackup(urn: string, id: string, onError: (message: st
 
 function prepareBackupDownload(
   path: string,
-  archive: { kind: 'backup' | 'settings'; id: string } | { kind: 'app'; urn: string; id: string },
+  archive: { kind: 'backup' | 'settings' | 'history'; id: string } | { kind: 'app'; urn: string; id: string },
   credentials: Record<string, string | boolean>,
   onError: (message: string) => void,
 ) {

@@ -395,6 +395,9 @@ impl Fake {
             ("start" | "remove" | "rename", Some(reason)) => {
                 return Response::json(500, &json!({ "message": reason }));
             }
+            ("stop" | "kill", _) if refused(&format!("stop {id}")).is_some() => {
+                return Response::json(500, &json!({ "message": "stuck" }));
+            }
             ("start" | "restart", _) => {
                 let mut running = self.running.lock().unwrap();
                 running.retain(|one| *one != id);

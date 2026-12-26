@@ -16,7 +16,7 @@ export type TransferArchiveGrant = Readonly<{
   backupId: string;
   ready: Promise<{ bytes: number }>;
   progress: () => { stage: string; completedBytes: number; totalBytes: number | null };
-  open: () => Promise<{ stream: Readable; bytes: number }>;
+  open: (offset?: number) => Promise<{ stream: Readable; bytes: number }>;
   cancel: () => Promise<void>;
 }>;
 
@@ -106,16 +106,16 @@ export class SystemBackupsService {
     let backup = await this.host.ask('', { owner, password: passphrase });
     const { id } = backup;
     let revoked = false;
-    let used = false;
     let output: Readable | undefined;
     const requireValid = () => {
       if (revoked || Date.now() >= expiresAt) throw new ConflictException('The approved restore request expired.');
     };
     const cancel = async () => {
+      if (revoked) return;
       revoked = true;
       clearTimeout(timer);
       output?.destroy();
-      await this.cancel(id);
+      if (backup.state !== 'ready') await this.cancel(id);
     };
     const timer = setTimeout(() => void cancel().catch(() => undefined), Math.max(1, expiresAt - Date.now()));
     timer.unref();
@@ -137,14 +137,16 @@ export class SystemBackupsService {
         const { stage, completedBytes, totalBytes } = exportJob(backup);
         return { stage, completedBytes, totalBytes };
       },
-      open: async () => {
+      open: async (offset = 0) => {
         requireValid();
-        if (used) throw new ConflictException('This encrypted backup has already been claimed.');
-        used = true;
+        output?.destroy();
         await ready;
-        const opened = await this.host.open(id);
+        const opened = await this.host.open(id, offset);
+        if (revoked || Date.now() >= expiresAt) {
+          opened.stream.destroy();
+          requireValid();
+        }
         output = opened.stream;
-        output.once('close', () => clearTimeout(timer));
         return opened;
       },
       cancel,

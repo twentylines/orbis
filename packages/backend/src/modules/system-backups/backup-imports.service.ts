@@ -114,7 +114,7 @@ export class BackupImportsService {
       if (backup.state !== 'waiting' || backup.step !== 'upload') throw new ConflictException('This upload is over. Choose the backup file again.');
       const { bavail, bsize } = await fs.statfs(this.host.directory);
       if (total !== null && total + reserve > bavail * bsize)
-        throw new BadRequestException('There is not enough free storage to receive this backup.');
+        throw new BadRequestException(`Not enough space to receive the backup. ${total + reserve} bytes needed, ${bavail * bsize} bytes free.`);
       await this.store(this.host.file(id), source, upload, stop);
       received = await this.host.ask('received', { id });
     } finally {
@@ -137,8 +137,14 @@ export class BackupImportsService {
       if (upload.total !== null && upload.completed !== upload.total) throw new Error('The upload is not complete.');
       signal.throwIfAborted();
       await fs.rename(partial, file);
-    } catch {
+    } catch (error) {
       await fs.rm(partial, { force: true });
+      if (error instanceof BadRequestException) throw error;
+      if ((error as NodeJS.ErrnoException)?.code === 'ENOSPC') {
+        const { bavail, bsize } = await fs.statfs(this.host.directory);
+        const needed = upload.total === null ? '' : ` ${upload.total + reserve} bytes needed,`;
+        throw new BadRequestException(`The disk filled up.${needed} ${bavail * bsize} bytes free.`);
+      }
       throw new BadRequestException('The backup upload did not finish. Choose the file again.');
     }
   }
