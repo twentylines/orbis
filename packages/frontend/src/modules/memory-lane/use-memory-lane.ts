@@ -27,11 +27,16 @@ const message = (error: unknown) => (error instanceof Error && error.message ? e
  * The model every look of Memory Lane draws: the moments, where you are, what is open and the put-back flow.
  * A theme replaces the scene and keeps all of this.
  */
-export function useMemoryLane(source: LaneSource, options: { app?: string | null; onLeave: () => void }) {
+export function useMemoryLane(source: LaneSource, options: { app?: string | null; moment?: string | null; onLeave: () => void }) {
   const [scope, setScope] = useState<string | null>(options.app ?? null);
   const moments = source.history?.moments;
   const stops = useMemo(() => laneStops(moments ?? [], scope), [moments, scope]);
-  const [index, setIndex] = useState(() => (options.app && stops.length > 1 ? 1 : 0));
+  const [index, setIndex] = useState(0);
+  /** Where the lane travels to once it is open: the asked moment, or the newest of the asked app. */
+  const [start] = useState(() => {
+    const at = options.moment ? stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === options.moment) : -1;
+    return at > 0 ? at : options.app && stops.length > 1 ? 1 : 0;
+  });
   const travel = useRef(travelSpring()).current;
   const [view, setView] = useState<LaneView>('lane');
   const [filesApp, setFilesApp] = useState<string | null>(null);
@@ -239,6 +244,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     setIndex,
     travel,
     goTo,
+    start,
     scope,
     rescope,
     view,

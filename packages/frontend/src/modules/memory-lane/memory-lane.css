@@ -1,16 +1,5 @@
 /* biome-ignore-all lint/style/noDescendingSpecificity: Shot, panel and sheet selectors style separate surfaces of the lane. */
 /* biome-ignore-all lint/complexity/noImportantStyles: The lane sits over Tabler utilities and form styles that are !important or more specific, and reduced motion must win. */
-.ml-enter {
-  gap: 8px;
-  padding-left: 7px;
-}
-.ml-enter .ml-tile {
-  flex: none;
-}
-.ml-tile {
-  display: block;
-  flex: none;
-}
 
 html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   visibility: hidden !important;

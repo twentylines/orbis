@@ -1,3 +1,4 @@
+import './memory-lane-entry.css';
 import { Suspense, lazy, useRef, useState } from 'react';
 import { Button, type ButtonProps } from '@/components/ui/Button';
 import type { LaneSource } from './lane-source';
@@ -8,7 +9,7 @@ const MemoryLane = lazy(() => import('./memory-lane'));
 
 /** Opens Memory Lane, and gives the focus back to whatever opened it. */
 export function useMemoryLaneOpener(source: LaneSource) {
-  const [open, setOpen] = useState<{ app: string | null } | null>(null);
+  const [open, setOpen] = useState<{ app: string | null; moment: string | null } | null>(null);
   const trigger = useRef<HTMLElement | null>(null);
   const close = () => {
     setOpen(null);
@@ -18,13 +19,13 @@ export function useMemoryLaneOpener(source: LaneSource) {
     });
   };
   return {
-    open: (app: string | null = null, from?: HTMLElement | null) => {
+    open: (app: string | null = null, from?: HTMLElement | null, moment: string | null = null) => {
       trigger.current = from ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
-      setOpen({ app });
+      setOpen({ app, moment });
     },
     lane: open ? (
       <Suspense fallback={null}>
-        <MemoryLane source={source} app={open.app} onClose={close} />
+        <MemoryLane source={source} app={open.app} moment={open.moment} onClose={close} />
       </Suspense>
     ) : null,
   };

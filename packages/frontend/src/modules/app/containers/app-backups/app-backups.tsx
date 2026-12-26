@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/Button';
 import { TablePagination } from '@/components/ui/TablePagination/TablePagination';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { downloadAppBackup } from '@/modules/system-backups/backup-api';
+import { AppMemoryLane } from '@/modules/memory-lane/app-memory-lane';
 import type { AppBackup, AppInfo, AppStatus } from '@/types/app.types';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query';
@@ -127,6 +128,7 @@ export const AppBackups = ({ info, status }: Props) => {
           </Button>
         </div>
       </div>
+      <AppMemoryLane urn={info.urn} />
       {data.data.length ? (
         <ul className="app-backup-list">
           {data.data.map((backup) => (

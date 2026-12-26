@@ -514,6 +514,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (app) motion.current.held = [app.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' })];
       app?.setAttribute('inert', '');
       element.focus({ preventScroll: true });
+      if (laneRef.current.start) goTo(laneRef.current.start);
       return;
     }
     motion.current.spread.snap(0);
@@ -544,14 +545,15 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.held = [app.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1, fill: 'forwards' })];
       app.setAttribute('inert', '');
       motion.current.entering = false;
-      kick();
+      if (laneRef.current.start) goTo(laneRef.current.start, 220);
+      else kick();
     }, duration);
     element.focus({ preventScroll: true });
     return () => {
       window.clearTimeout(spreadTimer);
       window.clearTimeout(doneTimer);
     };
-  }, [render, kick]);
+  }, [render, kick, goTo]);
 
   useEffect(
     () => () => {

@@ -1,0 +1,29 @@
+.ml-enter {
+  gap: 8px;
+  padding-left: 7px;
+}
+.ml-tile {
+  display: block;
+  flex: none;
+}
+
+.ml-app-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 52px;
+  padding: 12px var(--tblr-card-cap-padding-x, 1rem);
+  border-bottom: 1px solid var(--tblr-border-color-translucent, var(--desktop-line));
+}
+.ml-app-row > p {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--desktop-muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ml-app-row > .btn {
+  flex: none;
+}

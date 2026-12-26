@@ -92,10 +92,9 @@ test('a template orders, groups and opens modules, and what it leaves out is und
   expect(names(more.querySelectorAll('[data-module]')).sort()).toEqual(
     settingsSections
       .map(({ id }) => id as string)
-      .filter((id) => !['security', 'about', 'general'].includes(id))
+      .filter((id) => !['security', 'about', 'general', 'time-machine'].includes(id))
       .sort(),
   );
-  expect(view.getByRole('button', { name: /^Time Machine/ })).toHaveProperty('disabled', true);
 });
 
 test.each([
@@ -107,18 +106,19 @@ test.each([
   ],
 ])('%s of the categories is not repeated under More, only what it cannot open', (_, template) => {
   const view = render(<Settings arrangement={arrange(template)} />, { wrapper: MemoryRouter });
-  expect(names(view.container.querySelectorAll('.page-more [data-module]'))).toEqual(['time-machine']);
+  expect(names(view.container.querySelectorAll('.page-more [data-module]'))).toEqual([]);
 });
 
 test('a list that opens nothing, or not all, leaves the rest under More', () => {
+  const offered = settingsSections.filter(({ id }) => id !== 'time-machine');
   const some = render(
     <Settings arrangement={arrange('<repeat items="categories" limit="2"><part name="list.item" action="open-page">{title}</part></repeat>')} />,
     { wrapper: MemoryRouter },
   );
-  expect(some.container.querySelectorAll('.page-more [data-module]')).toHaveLength(settingsSections.length - 2);
+  expect(some.container.querySelectorAll('.page-more [data-module]')).toHaveLength(offered.length - 2);
   some.unmount();
   const none = render(<Settings arrangement={arrange('<repeat items="categories"><p>{title}</p></repeat>')} />, { wrapper: MemoryRouter });
-  expect(none.container.querySelectorAll('.page-more [data-module]')).toHaveLength(settingsSections.length);
+  expect(none.container.querySelectorAll('.page-more [data-module]')).toHaveLength(offered.length);
 });
 
 test('a module shown inside the page exists once, one that opens gets the page alone', async () => {

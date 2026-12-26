@@ -1,4 +1,6 @@
 import { IconActivity, IconGauge, IconHome, IconLayoutGrid, IconRefresh, IconSettings, IconShoppingBag, type Icon } from '@tabler/icons-react';
+import { IconMemoryLane } from '@/modules/memory-lane/memory-lane-icon';
+import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
 
 type DesktopSection = { path: string; label: string; dockLabel?: string; Icon: Icon; keywords: string };
 
@@ -95,7 +97,12 @@ export const desktopSearchSections: DesktopSection[] = [
     keywords: 'app stores repositories sources catalogue suggestions',
   },
   { path: '/settings?tab=updates', label: 'Update settings', Icon: IconRefresh, keywords: 'automatic updates channel schedule' },
-  { path: '/settings?tab=backups', label: 'Backup & recovery', Icon: IconSettings, keywords: 'backup restore archive transfer' },
+  {
+    path: '/settings?tab=backups',
+    label: MEMORY_LANE,
+    Icon: IconMemoryLane,
+    keywords: 'backup restore archive transfer time machine history moments',
+  },
   { path: '/settings?tab=cluster', label: 'Cluster', Icon: IconSettings, keywords: 'pairing paired servers sync' },
   { path: '/settings?tab=about', label: 'About', Icon: IconSettings, keywords: 'software hardware version licenses' },
   { path: '/settings?tab=logs', label: 'System logs', Icon: IconActivity, keywords: 'orbis diagnostics' },

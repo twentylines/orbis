@@ -2,12 +2,10 @@ import { useContext, useEffect, useId, useLayoutEffect, useRef, useState, type R
 import { isComposingInput } from '@/lib/keyboard-input';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
-  IconArchive,
   IconBrush,
   IconBuildingStore,
   IconChevronLeft,
   IconFileText,
-  IconHistory,
   IconInfoCircle,
   IconLock,
   IconNetwork,
@@ -28,6 +26,7 @@ import { useDockSections } from '@/desktop/dock-sections';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
 import { SecureConnectionIndicator } from '@/components/secure-connection-indicator';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { IconMemoryLane } from '@/modules/memory-lane/memory-lane-icon';
 import {
   searchSettings,
   settingsSections,
@@ -45,8 +44,8 @@ const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
   customise: IconBrush,
   store: IconBuildingStore,
   updates: IconRefresh,
-  backups: IconArchive,
-  'time-machine': IconHistory,
+  backups: IconMemoryLane,
+  'time-machine': IconMemoryLane,
   security: IconShieldLock,
   https: IconLock,
   cluster: IconNetwork,
@@ -223,8 +222,7 @@ export function settingsModules(access: SettingsAccess, panels: Record<SettingsS
     label,
     description: detail,
     Icon: sectionIcons[id],
-    available: (id !== 'https' || access.http === true) && (id !== 'time-machine' || access.operator),
-    disabled: id === 'time-machine',
+    available: (id !== 'https' || access.http === true) && id !== 'time-machine',
     render: () => panels[id],
   }));
 }

@@ -78,7 +78,7 @@ test('a searched setting keeps the focus for its own field', async () => {
 
 test('the bar never offers a category that cannot be opened', async () => {
   const view = render(<Settings />);
-  expect(card(view, 'Time Machine').disabled).toBe(true);
+  expect(view.queryByText('Time Machine')).toBeNull();
   card(view, 'Updates').click();
   await vi.waitFor(() => expect(offered).toContain('updates'));
   expect(offered).not.toContain('time-machine');

@@ -1,4 +1,5 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
+import { MemoryLaneSettings } from '@/modules/memory-lane/memory-lane-settings';
 import { getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { updateUserSettings } from '@/api-client/sdk.gen';
 import { useAppContext } from '@/context/app-context';
@@ -77,13 +78,17 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     );
   if (section === 'backups')
     return (
-      <div id="setting-server-backups" className="settings-backup-groups">
-        <SettingsBundleSettings />
-        <SystemBackupsSettings downloadsOnly />
-        <div id="setting-server-transfer">
-          <HostTransferPanel contained />
-        </div>
-      </div>
+      <MemoryLaneSettings
+        older={
+          <div id="setting-server-backups" className="settings-backup-groups">
+            <SettingsBundleSettings />
+            <SystemBackupsSettings downloadsOnly />
+            <div id="setting-server-transfer">
+              <HostTransferPanel contained />
+            </div>
+          </div>
+        }
+      />
     );
   return (
     <div className="settings-general-form">

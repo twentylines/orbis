@@ -48,7 +48,7 @@ test('categories expose one navigation and only the visited category content ini
     <SettingsWorkspace current="general" access={{ operator: true }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
   );
   expect(markup).toContain('Settings categories');
-  expect(markup).toContain('Backup &amp; recovery');
+  expect(markup).toContain('Memory Lane');
   expect(markup).toContain('Customisation');
   expect(markup).not.toContain('<select');
   expect(markup).toContain('Draft general');
@@ -56,18 +56,19 @@ test('categories expose one navigation and only the visited category content ini
   expect(markup).not.toContain('More');
 });
 
-test('Time Machine has an accessible panel name without repeating the category heading', () => {
+test('Memory Lane has an accessible panel name without repeating the category heading', () => {
   const panels = Object.fromEntries(settingsSections.map(({ id }) => [id, <div key={id}>{id} content</div>])) as Record<
     SettingsSection,
     React.ReactNode
   >;
   const markup = renderToStaticMarkup(
-    <SettingsWorkspace current="time-machine" access={{ operator: true }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
+    <SettingsWorkspace current="backups" access={{ operator: true }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
   );
-  expect(markup).toContain('aria-label="Time Machine"');
-  expect(markup).not.toContain('<h2>Time Machine</h2>');
-  expect(markup).toContain('time-machine content');
-  expect(markup).not.toContain('backups content');
+  expect(markup).toContain('aria-label="Memory Lane"');
+  expect(markup).not.toContain('<h2>Memory Lane</h2>');
+  expect(markup).toContain('backups content');
+  expect(markup).not.toContain('updates content');
+  expect(markup).not.toContain('Time Machine');
 });
 
 function DialogVisibilityProbe() {

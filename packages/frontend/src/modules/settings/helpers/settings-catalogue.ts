@@ -1,10 +1,12 @@
 import { createSearchMatcher, normaliseSearch } from '@runtipi/common/search';
+import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
 export const settingsSections = [
   { id: 'general', label: 'General', detail: 'Server and network' },
   { id: 'customise', label: 'Customisation', detail: 'Colours and workspace' },
   { id: 'store', label: 'Store', detail: 'Sources and app updates' },
   { id: 'updates', label: 'Updates', detail: 'Releases and schedules' },
-  { id: 'backups', label: 'Backup & recovery', detail: 'Archives and transfers' },
+  { id: 'backups', label: MEMORY_LANE, detail: 'Moments, backups and transfers' },
+  /** Kept for the theme contract. Memory Lane took its place, so it is never offered. */
   { id: 'time-machine', label: 'Time Machine', detail: 'Saved restore points' },
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
@@ -32,7 +34,13 @@ export type SettingEntry = {
   review?: { id: 'reset-orbis' | 'reset-appearance' | 'create-backup' | 'restore-backup'; label: string };
 };
 export function resolveSettingsSection(value: string | null): SettingsSection {
-  const aliases: Record<string, SettingsSection> = { appearance: 'customise', settings: 'general', appstores: 'store', backup: 'backups' };
+  const aliases: Record<string, SettingsSection> = {
+    appearance: 'customise',
+    settings: 'general',
+    appstores: 'store',
+    backup: 'backups',
+    'memory-lane': 'backups',
+  };
   return (
     settingsSections.find((section) => section.id === value)?.id ?? (value && Object.hasOwn(aliases, value) ? aliases[value] : undefined) ?? 'general'
   );
@@ -375,6 +383,14 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     section: 'updates',
     anchor: 'setting-system-updates',
     aliases: 'ubuntu operating system packages apt automatic update',
+    operator: true,
+  },
+  {
+    id: 'memory-lane',
+    label: MEMORY_LANE,
+    section: 'backups',
+    anchor: 'setting-memory-lane',
+    aliases: 'time machine history moments snapshot go back put back restore schedule recovery key backup disk',
     operator: true,
   },
   {

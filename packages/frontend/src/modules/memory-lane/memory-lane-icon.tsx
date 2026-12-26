@@ -1,5 +1,5 @@
 import { forwardRef } from 'react';
-import type { Icon, IconProps } from '@tabler/icons-react';
+import type { IconProps } from '@tabler/icons-react';
 
 const paths = (
   <>
@@ -36,7 +36,7 @@ export const IconMemoryLane = forwardRef<SVGSVGElement, IconProps>(function Icon
       {paths}
     </svg>
   );
-}) as unknown as Icon;
+});
 
 export function MemoryLaneTile({ size = 28, className }: { size?: number; className?: string }) {
   const width = size <= 20 ? 2.4 : size <= 32 ? 2.1 : 1.9;
