@@ -8,6 +8,7 @@ mod assistant_sign_in;
 mod battery;
 pub mod counters;
 mod dbus;
+pub(crate) mod dns;
 mod doors;
 pub mod drives;
 mod listeners;
@@ -148,6 +149,15 @@ impl Host {
         let field = |name: &str| body[name].text();
         match (request.method.as_str(), request.path.as_str()) {
             ("POST", "/v1/app-windows") => answered(200, self.windows.open(&body)),
+            ("POST", "/v1/dns-port") if matches!(field("action"), "free" | "keep" | "release" | "status") => answered(
+                200,
+                dns::handle(
+                    &self.config.state,
+                    &Docker::context(&self.config.context),
+                    field("action"),
+                    field("app"),
+                ),
+            ),
             ("GET", "/v1/listeners") => answered(200, listeners::read(&Docker::context(&self.config.context))),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
@@ -372,6 +382,9 @@ impl Host {
         let own = Arc::clone(self);
         // Apps stopped by a backup that was cut short have to come back without anyone asking.
         std::thread::Builder::new().spawn(move || {
+            if let Err(error) = dns::handle(&own.config.state, &Docker::context(&own.config.context), "recover", "") {
+                eprintln!("Restoring DNS: {error}");
+            }
             if let Some(backups) = &own.backups {
                 backups.keep();
             }

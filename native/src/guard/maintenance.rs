@@ -299,7 +299,8 @@ impl Guard {
         let mut held = self.hold(shown, "Orbis was uninstalled during the restore.", true)?;
         self.still_decided(decided)?;
         held.remove_dashboard(&self.orbis())
-            .map_err(|error| refuse(format!("The dashboard could not be removed. {error}")))
+            .map_err(|error| refuse(format!("The dashboard could not be removed. {error}")))?;
+        crate::host::dns::handle(&self.setup.state, &self.setup.docker, "restore", "").map(|_| ())
     }
 
     /// Only looks. Nobody has decided anything yet, so nobody is waited for or ended, and what could not be seen without
