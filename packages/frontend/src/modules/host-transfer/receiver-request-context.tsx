@@ -143,7 +143,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
     toast(
       (notice) => (
         <span className="receiver-request-notice">
-          <span>Another server wants to take over everything from this one.</span>
+          <span>Another server wants to copy everything from this one.</span>
           <Button
             type="button"
             variant="outline"

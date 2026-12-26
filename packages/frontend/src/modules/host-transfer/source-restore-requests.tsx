@@ -24,7 +24,7 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
     ) ?? [];
   if (!requests || !records.length) return null;
   return (
-    <section className="receiver-request-card" aria-label="Servers that take over from this one">
+    <section className="receiver-request-card" aria-label="Servers that copy from this one">
       <h3>Moving to another server</h3>
       <ul className="receiver-request-list">
         {records.map((value) => (
