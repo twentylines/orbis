@@ -1,4 +1,4 @@
-import { dnsPort, freedDns, listeners, portConflict, publishedPorts, reason as portReason, own } from './published-ports';
+import { dnsPort, freedDns, listeners, portConflict, publishedPorts, reason as portReason, own, overlaps } from './published-ports';
 import { isMissing } from '@/common/read-private-file';
 import { isRecord, IMAGE_ID, sha256Hex, canonicalJson, UUID_V4 } from '@/common/values';
 import { readOrdinaryUpdateResult } from '../app-lifecycle/update-result';
@@ -221,10 +221,22 @@ function composeFailure(output: string) {
   return (lines.some((line) => line.trim()) ? lines.join('\n') : output).trim();
 }
 
+function refusedBinding(output: string) {
+  for (const line of output.split('\n').reverse()) {
+    if (!/(?:address already in use|port is already allocated)/.test(line)) continue;
+    const match = /(?:listen (tcp|udp)[46]? |Bind for |host port (?:for )?)(\[[^\]]*\]|[\d.]+):(\d+)(?:\/(tcp|udp))?/.exec(line);
+    if (match?.[2])
+      return {
+        port: Number(match[3]),
+        protocol: match[1] ?? match[4],
+        address: match[2].replace(/^\[|\]$/g, ''),
+        detail: line.trim(),
+      };
+  }
+}
+
 export function portInUse(reason: string) {
-  const port =
-    /(?:address already in use|port is already allocated)/.test(reason) &&
-    /(?:listen (?:tcp|udp)[46]? |Bind for |host port (?:for )?)(?:\[[^\]]*\]|[\d.]+):(\d+)/.exec(reason)?.[1];
+  const port = refusedBinding(reason)?.port;
   return port ? `Port ${port} is already in use.` : undefined;
 }
 
@@ -793,15 +805,14 @@ export class DockerService {
       const message = error instanceof Error ? error.message : CANNOT_START;
       const conflict = /^Port (\d+) is already in use\.$/.exec(message);
       if (conflict) {
-        const holder = (await listeners())?.find((l) => l.port === Number(conflict[1]) && !own(appUrn, l));
-        if (holder)
-          throw new Error(
-            await this.filteredFailure(
-              appUrn,
-              await portReason(holder, async (urn) => (await this.appFilesManager.getInstalledAppInfo(urn))?.name),
-              failed?.text,
-            ),
-          );
+        const binding = error instanceof Error && typeof error.cause === 'string' ? refusedBinding(error.cause) : undefined;
+        const holder = (await listeners())?.find(
+          (l) =>
+            !own(appUrn, l) && l.port === Number(conflict[1]) && (!binding || overlaps(l, { ...binding, protocol: binding.protocol ?? l.protocol })),
+        );
+        const reason = holder ? await portReason(holder, async (urn) => (await this.appFilesManager.getInstalledAppInfo(urn))?.name) : message;
+        const text = [failed?.text, binding?.detail].filter(Boolean).join('\n');
+        throw new Error(await this.filteredFailure(appUrn, reason, text));
       }
       const reason = message === CANNOT_START && failed?.reason ? `${message} ${failed.reason}` : message;
       throw new Error(await this.filteredFailure(appUrn, reason, failed?.text));
@@ -951,8 +962,9 @@ export class DockerService {
       if (options.privateOperation) {
         // Only what Docker itself says. Everything else could show settings of the app.
         const output = Buffer.concat(stderr).toString();
-        const reason = dockerRefusal(options.redact?.(output) ?? output);
-        if (reason?.startsWith('Port ')) throw new Error(reason);
+        const safe = options.redact?.(output) ?? output;
+        const reason = dockerRefusal(safe);
+        if (reason?.startsWith('Port ')) throw new Error(reason, { cause: refusedBinding(safe)?.detail });
         const what = options.privateOperation === 'pull' ? 'The app could not be downloaded.' : CANNOT_START;
         if (options.pullEnvironment && reason) {
           const values = await readEnvironment(options.pullEnvironment.file).catch(() => undefined);
@@ -962,8 +974,10 @@ export class DockerService {
       }
       this.logger.info(`Docker-compose exited with code ${exitCode}`);
       if (options.isCustomConfig) this.logger.warn('User-config detected, please make sure your configuration is correct before opening an issue');
-      const message = composeFailure(Buffer.concat(stderr).toString());
-      throw new Error(options.redact?.(message) ?? message);
+      const output = Buffer.concat(stderr).toString();
+      const message = composeFailure(output);
+      const detail = message.startsWith('Port ') ? refusedBinding(output)?.detail : undefined;
+      throw new Error(options.redact?.(message) ?? message, { cause: detail && (options.redact?.(detail) ?? detail) });
     }
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
   }

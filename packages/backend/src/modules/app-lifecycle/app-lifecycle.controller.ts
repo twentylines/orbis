@@ -2,6 +2,7 @@ import { AppPorts } from './services/app-ports';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import {
   BadRequestException,
+  Optional,
   Body,
   Controller,
   Delete,
@@ -42,7 +43,7 @@ export class AppLifecycleController {
     private readonly appLifecycleService: AppLifecycleService,
     private readonly installRecoveryReview: InstallRecoveryReviewService,
     private readonly jobs: AppJobService,
-    private readonly ports?: AppPorts,
+    @Optional() private readonly ports?: AppPorts,
   ) {}
 
   @Get(':urn/job')

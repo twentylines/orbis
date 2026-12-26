@@ -13,7 +13,7 @@ import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
 import { AppStoreRepository, appStoreIdentity } from '@/modules/app-stores/app-store.repository';
 import { appStoreLockKey } from '@/modules/app-stores/app-store-lock';
-import { ConflictException, HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
@@ -68,7 +68,7 @@ export class InstallAppHandler {
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
     private readonly jobs: AppJobService,
-    private readonly ports?: AppPorts,
+    @Optional() private readonly ports?: AppPorts,
   ) {}
 
   async execute(appUrn: AppUrn, params?: InstallAppParams): Promise<HandlerResult> {

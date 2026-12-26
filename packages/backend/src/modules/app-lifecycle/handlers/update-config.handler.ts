@@ -3,7 +3,7 @@ import { AppPorts } from '../services/app-ports';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { requireRevision } from '@/common/revision';
 import { LoggerService } from '@/core/logger/logger.service';
-import { ConflictException, HttpStatus, Injectable } from '@nestjs/common';
+import { ConflictException, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppFilesManager } from '../../apps/app-files-manager';
@@ -29,7 +29,7 @@ export class UpdateConfigHandler {
     private readonly appEventsQueue: AppEventsQueue,
     private readonly appFilesManager: AppFilesManager,
     private readonly validationService: AppValidationService,
-    private readonly ports?: AppPorts,
+    @Optional() private readonly ports?: AppPorts,
   ) {}
 
   async prepare(appUrn: AppUrn, params?: UpdateConfigParams) {
@@ -57,10 +57,12 @@ export class UpdateConfigHandler {
     }
 
     await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings');
-    await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id).catch((error) => {
+    try {
+      await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
+    } catch (error) {
       releasePorts(appUrn);
       throw error;
-    });
+    }
 
     const requestId = randomUUID();
 
