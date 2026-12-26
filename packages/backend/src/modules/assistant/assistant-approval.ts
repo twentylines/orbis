@@ -250,7 +250,7 @@ export async function approval(
   const irreversible =
     (tool === 'install_theme' && rows.some((r) => r.label === 'Installed version' && !r.value.startsWith('None → '))) ||
     (dataLoss && input.action !== 'restore_settings_backup') ||
-    (!named && !power && agentTools[tool]?.destructive === true);
+    (!named && !power && !plan.look && agentTools[tool]?.destructive === true);
   const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');

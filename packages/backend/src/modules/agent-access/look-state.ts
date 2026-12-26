@@ -113,7 +113,8 @@ export function colourRows(before: Seen, after: Seen, desk: LookDesk, drawn: boo
   const rows: Effect[] = [];
   const add = (label: string, from: string, to: string, isDrawn = false) =>
     from !== to && rows.push({ label, value: `${from} → ${to}`, ...(isDrawn && { drawn: true }) });
-  add('Look', was.name, is.name);
+  const isPainted = drawn && (['light', 'dark'] as const).some((mode) => is.modes[mode] && !sameJson(was.modes[mode], is.modes[mode]));
+  add('Look', was.name, is.name, isPainted);
   add('Light and dark', modeWords(before), modeWords(after));
   for (const mode of ['light', 'dark'] as const) {
     const [from, to] = [was.modes[mode], is.modes[mode]];
@@ -124,7 +125,9 @@ export function colourRows(before: Seen, after: Seen, desk: LookDesk, drawn: boo
     own(state)
       .map((preset) => preset.name)
       .join(', ') || 'None';
-  add('Own presets', names(before), names(after));
+  const added = own(after).filter(({ id }) => !own(before).some((one) => one.id === id));
+  const isNewOnly = own(after).length === own(before).length + 1 && added[0]?.id === after.preferences.colours?.chosen;
+  add('Own presets', names(before), names(after), isPainted && isNewOnly);
   for (const preset of own(after)) {
     const old = own(before).find(({ id }) => id === preset.id);
     const isShown = after.preferences.colours?.chosen === preset.id;
