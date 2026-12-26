@@ -156,9 +156,15 @@ function createFakePg() {
     const emitter = new EventEmitter();
     const client = Object.assign(emitter, {
       connect: vi.fn().mockResolvedValue(undefined),
-      query: vi.fn().mockResolvedValue({ rows: [] }),
+      query: vi.fn(async (sql: string) => {
+        if (!sql.startsWith('SELECT DISTINCT queue_name')) return { rows: [] };
+        const ready = [...jobs.values()].filter(
+          (job) => job.status === 'pending' || (job.status === 'processing' && (job.lease_expires_at ?? Number.POSITIVE_INFINITY) <= Date.now()),
+        );
+        return { rows: [...new Set(ready.map((job) => job.queue_name))].map((queue_name) => ({ queue_name })) };
+      }),
       end: vi.fn().mockResolvedValue(undefined),
-    });
+    }) as PgClientLike & EventEmitter;
     clients.push(client);
     return client;
   };
@@ -402,15 +408,37 @@ describe('PostgreSQL claim ownership and durable replies', () => {
       const handler = vi.fn(async (_job: unknown, reply: (response: unknown) => Promise<void>) => reply({ success: true, message: 'done' }));
       const claims = vi.spyOn(broker, '_claimNext');
       broker.createConsumer({ queue }, handler);
+      broker.createConsumer({ queue: 'repo-queue' }, handler);
       await new Promise((resolve) => setTimeout(resolve, 250));
       claims.mockClear();
+      const [listener] = fake.clients;
+      if (!listener) throw new Error('Missing listener');
+      const queries = vi.mocked(listener.query);
+      queries.mockClear();
       await new Promise((resolve) => setTimeout(resolve, 300));
-      expect(claims.mock.calls.length).toBeGreaterThanOrEqual(1);
-      expect(claims.mock.calls.length).toBeLessThanOrEqual(4);
+      expect(queries.mock.calls.length).toBeGreaterThanOrEqual(1);
+      expect(queries.mock.calls.length).toBeLessThanOrEqual(4);
+      expect(claims).not.toHaveBeenCalled();
 
-      vi.spyOn(broker as unknown as { wakeQueue: () => void }, 'wakeQueue').mockImplementation(() => undefined);
+      vi.spyOn(broker as unknown as { wakeQueue: () => void }, 'wakeQueue').mockImplementationOnce(() => undefined);
       fake.faults.notify = true;
       await expect(broker.request(queue, {})).resolves.toMatchObject({ body: { success: true } });
+    } finally {
+      await broker.close();
+    }
+  });
+
+  it('tries to claim jobs directly if the shared check fails', async () => {
+    const fake = createFakePg();
+    const broker = await fake.connect({ pollFallbackMs: 20 });
+    try {
+      const [listener] = fake.clients;
+      if (!listener) throw new Error('Missing listener');
+      vi.mocked(listener.query).mockRejectedValueOnce(new Error('Check failed'));
+      const claims = vi.spyOn(broker, '_claimNext');
+      broker.createConsumer({ queue }, vi.fn());
+      claims.mockClear();
+      await vi.waitFor(() => expect(claims).toHaveBeenCalled());
     } finally {
       await broker.close();
     }
