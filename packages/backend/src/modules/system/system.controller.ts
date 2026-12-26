@@ -14,13 +14,17 @@ import { DriveHealthService } from './drive-health.service';
 import { HostDeviceHistoryService } from './host-device-history.service';
 import { parseHostHistorySelection } from './host-device-history.model';
 import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/schemas';
-import { requireReleaseChannel } from './orbis-release-channel';
 import { OrbisReleaseChannelsService } from './orbis-release-channels.service';
 import { SentinelService } from './sentinel.service';
 import { InstalledSoftwareService } from './installed-software.service';
 
 @Controller('system')
 export class SystemController {
+  private requireChannel(channel: unknown): 'stable' | 'nightly' | undefined {
+    if (channel === undefined || channel === 'stable' || channel === 'nightly') return channel;
+    throw new BadRequestException('Choose a valid Orbis release channel.');
+  }
+
   constructor(
     private readonly systemService: SystemService,
     private readonly orbisReleases: OrbisReleaseService,
@@ -144,7 +148,7 @@ export class SystemController {
   @UseGuards(AuthGuard)
   @Get('/orbis-release')
   async latestOrbisRelease(@Query('channel') channel: unknown, @Res() response: Response) {
-    const selected = requireReleaseChannel(channel) ?? (await this.channels.read()).channel;
+    const selected = this.requireChannel(channel) ?? (await this.channels.read()).channel;
     const [release, installedStatus] = await Promise.all([this.orbisReleases.latest(selected), this.orbisReleases.installedStatus()]);
     const result = release && installedStatus ? { ...release, installedStatus } : release;
     response.json(result);
@@ -154,7 +158,7 @@ export class SystemController {
   @UseGuards(AuthGuard)
   @Get('/orbis-release-history')
   async orbisReleaseHistory(@Query('installed') installed: unknown, @Query('target') target: unknown, @Query('channel') channel: unknown) {
-    return this.orbisReleases.history(installed, target, requireReleaseChannel(channel) ?? (await this.channels.read()).channel);
+    return this.orbisReleases.history(installed, target, this.requireChannel(channel) ?? (await this.channels.read()).channel);
   }
 
   @Get('/certificate')
