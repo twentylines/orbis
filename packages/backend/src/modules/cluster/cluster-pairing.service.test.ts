@@ -1,6 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { HttpException } from '@nestjs/common';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { fromAny } from '@total-typescript/shoehorn';
 import { ClusterStateService } from './cluster-state.service';
@@ -144,7 +145,6 @@ it.each(['main', 'member', 'both', 'neither'])('recovers a committed pairing aft
   await a.pairing.approve(id, 1, { digits });
   const secret = (await b.state.read()).admin?.secret;
   expect(secret).toBeTruthy();
-  await expect(a.pairing.cancel(id, 1, false)).rejects.toThrow();
   await expect(b.pairing.cancel(id, 42, true)).rejects.toThrow();
   offline = true;
   vi.setSystemTime(expiresAt + 900_000);
@@ -157,18 +157,18 @@ it.each(['main', 'member', 'both', 'neither'])('recovers a committed pairing aft
   if (restart === 'main' || restart === 'both') {
     a.pairing.onModuleDestroy();
     a = server(address, 1);
-    a.pairing.onApplicationBootstrap();
+    await a.pairing.onApplicationBootstrap();
   }
   await vi.advanceTimersByTimeAsync(3000);
   expect((await a.state.read()).peers).toEqual([]);
   offline = false;
   lost = 'recover';
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(6000);
   expect(vi.mocked(post).mock.calls.at(-1)?.[1]).toMatch(/recover$/);
   await expect(vi.mocked(post).mock.results.at(-1)?.value).rejects.toThrow('Lost reply');
   expect((await a.state.read()).peers).toEqual([]);
   lost = undefined;
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(12000);
   await vi.waitFor(async () => expect((await a.state.read()).peers).toMatchObject([{ secret }]), { timeout: 500 });
   expect((await b.state.read()).admin?.secret).toBe(secret);
   await expect(ask()).rejects.toThrow('already paired');
@@ -182,8 +182,7 @@ it.each(['expire', 'cancel', 'restart', 'delayed'])('releases an undelivered con
   dropConfirm = true;
   await a.pairing.approve(id, 1, { digits });
   const sent = vi.mocked(post).mock.calls.at(-1)?.[2];
-  expect((await a.state.read()).confirming?.id).toBe(id);
-  await expect(a.state.leave()).rejects.toThrow('pairing');
+  expect((await a.state.read()).confirming?.[0]?.id).toBe(id);
   if (step === 'cancel') await b.pairing.cancel(id, 42, true);
   if (step === 'expire') vi.setSystemTime(expiresAt + 1);
   if (step === 'restart') {
@@ -205,7 +204,7 @@ it('rejects a changed request, a replayed query and a recovery reply for an olde
   await b.pairing.decide(id, 42, { ...credentials, digits }, true);
   lost = 'confirm';
   await a.pairing.approve(id, 1, { digits });
-  const pending = (await a.state.read()).confirming;
+  const pending = (await a.state.read()).confirming?.[0];
   expect(pending).toBeDefined();
   let answer: unknown;
   vi.mocked(post).mockImplementationOnce(async (_, endpoint, body) => {
@@ -219,15 +218,213 @@ it('rejects a changed request, a replayed query and a recovery reply for an olde
   await expect(b.pairing.recover({ ...query, id: (await a.state.read()).id }, address)).rejects.toThrow();
   await expect(b.pairing.recover(query, '192.168.1.32')).rejects.toThrow('already been used');
   vi.mocked(post).mockResolvedValueOnce(answer);
-  await vi.advanceTimersByTimeAsync(3000);
+  await vi.advanceTimersByTimeAsync(6000);
   expect((await a.state.read()).peers).toEqual([]);
-  expect((await a.state.read()).confirming).toEqual(pending);
-  await vi.advanceTimersByTimeAsync(3000);
+  expect((await a.state.read()).confirming).toEqual([pending]);
+  await vi.advanceTimersByTimeAsync(12000);
   await vi.waitFor(async () => expect((await a.state.read()).peers).toEqual([pending?.peer]));
   expect((await a.state.read()).confirming).toBeUndefined();
   const visible = JSON.stringify([vi.mocked(post).mock.calls, answer, await a.state.describe(), await b.state.describe()]);
   expect(visible).not.toContain(pending?.key);
   expect(visible).not.toContain(pending?.peer.secret);
+});
+
+async function interrupt() {
+  const request = await ask();
+  const { id, digits } = request;
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  lost = 'confirm';
+  await a.pairing.approve(id, 1, { digits });
+  lost = undefined;
+  return request;
+}
+
+it('ends the screen at expiry and keeps retrying until the member answers', async () => {
+  vi.useFakeTimers();
+  const { id, expiresAt } = await interrupt();
+  vi.setSystemTime(expiresAt);
+  expect(a.pairing.list(1).outgoing).toMatchObject([{ id, status: 'expired', message: expect.stringContaining('comes back') }]);
+  await expect(a.pairing.cancel(id, 1, false)).rejects.toThrow();
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).peers).toHaveLength(1));
+});
+
+it('cancels a lost confirmation after restart and retries the exact cancellation after another restart', async () => {
+  vi.useFakeTimers();
+  const { id } = await interrupt();
+  a.pairing.onModuleDestroy();
+  a = server(address, 1);
+  await a.pairing.onApplicationBootstrap();
+  await expect(a.pairing.cancel(id, 2, false)).rejects.toThrow();
+  expect(await a.pairing.cancel(id, 1, false)).toMatchObject({ status: 'cancelled' });
+  expect((await a.state.read()).confirming).toMatchObject([{ id, cancelled: true }]);
+  a.pairing.onModuleDestroy();
+  a = server(address, 1);
+  await a.pairing.onApplicationBootstrap();
+  b.pairing.onModuleDestroy();
+  b = server('192.168.1.31', 42);
+  lost = 'recover';
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await b.state.read()).role).toBe('standalone'));
+  await expect(vi.mocked(post).mock.results.at(-1)?.value).rejects.toThrow('Lost reply');
+  const packet = vi.mocked(post).mock.calls.at(-1)?.[2];
+  lost = undefined;
+  await vi.advanceTimersByTimeAsync(6000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
+  expect((await a.state.read()).peers).toEqual([]);
+  await pairAgain();
+  const member = await b.state.read();
+  await b.pairing.recover(packet, address);
+  expect((await b.state.read()).admin).toEqual(member.admin);
+});
+
+it('does not add the member when cancellation races a successful confirmation reply', async () => {
+  vi.useFakeTimers();
+  const { id, digits } = await ask();
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  vi.mocked(post)
+    .mockImplementationOnce((_, _path, body) => b.pairing.control('status', body, address))
+    .mockImplementationOnce(async (_, _path, body) => {
+      const reply = await b.pairing.control('confirm', body, address);
+      await a.pairing.cancel(id, 1, false);
+      return reply;
+    });
+  expect((await a.pairing.approve(id, 1, { digits })).status).toBe('cancelled');
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
+  expect((await a.state.read()).peers).toEqual([]);
+  expect((await b.state.read()).role).toBe('standalone');
+});
+
+it('allows leaving while a confirmation is unresolved and ignores a late reply', async () => {
+  vi.useFakeTimers();
+  await interrupt();
+  vi.mocked(post).mockImplementationOnce(async (_, _path, body) => {
+    const answer = await b.pairing.recover(body, address);
+    await a.state.leave();
+    return answer;
+  });
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).role).toBe('standalone'));
+  expect((await a.state.read()).confirming).toBeUndefined();
+  expect((await a.state.read()).peers).toEqual([]);
+});
+
+it.each([401, 404])('drops only the unresolved entry on HTTP %i', async (status) => {
+  vi.useFakeTimers();
+  await interrupt();
+  const member = await b.state.read();
+  await a.state.transaction((state) => {
+    state.peers.push({ id: 'existing', name: 'Shed', url: 'http://192.168.1.35', insecureLan: false, secret: 'a'.repeat(64) });
+  });
+  vi.mocked(post).mockRejectedValueOnce(new HttpException('Unknown request', status));
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
+  expect((await a.state.read()).peers).toMatchObject([{ id: 'existing' }]);
+  expect(await b.state.read()).toEqual(member);
+});
+
+it('retries the whole list on one timer with growing pauses capped at five minutes', async () => {
+  vi.useFakeTimers();
+  await interrupt();
+  await a.state.transaction((state) => {
+    const first = state.confirming?.[0];
+    if (!first) throw new Error('Missing confirmation');
+    state.confirming?.push({ ...first, id: state.id });
+  });
+  offline = true;
+  vi.mocked(post).mockClear();
+  for (const seconds of [3, 6, 12, 24, 48, 96, 192, 300, 300]) {
+    expect(vi.getTimerCount()).toBe(1);
+    await vi.advanceTimersByTimeAsync(seconds * 1000 - 1);
+    expect(post).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(post).toHaveBeenCalledTimes(2);
+    vi.mocked(post).mockClear();
+  }
+});
+
+it('allows new requests and keeps only the twelve newest unresolved confirmations', async () => {
+  vi.useFakeTimers();
+  const ids = [];
+  for (let index = 0; index < 18; index++) {
+    b.pairing.onModuleDestroy();
+    b = server('192.168.1.31', 42);
+    dropConfirm = true;
+    ids.push((await interrupt()).id);
+  }
+  expect((await a.state.read()).confirming?.map(({ id }) => id)).toEqual(ids.slice(-12));
+  expect(a.pairing.list(1).outgoing.filter((job) => job.status === 'approved')).toHaveLength(12);
+  b.pairing.onModuleDestroy();
+  b = server('192.168.1.31', 42);
+  dropConfirm = false;
+  await pairAgain();
+  expect((await a.state.read()).confirming).toBeUndefined();
+});
+
+it('pairs a different server while an earlier member is unreachable', async () => {
+  vi.useFakeTimers();
+  const { id } = await interrupt();
+  await a.state.transaction((state) => {
+    const old = state.confirming?.[0];
+    if (old) old.target = 'http://192.168.1.33';
+  });
+  b.pairing.onModuleDestroy();
+  b = server('192.168.1.32', 42);
+  await pairAgain();
+  expect((await a.state.read()).confirming).toMatchObject([{ id }]);
+});
+
+it('loads a saved cluster without pairing recovery fields', async () => {
+  const state = await a.state.read();
+  expect(state).not.toHaveProperty('confirming');
+  expect(state).not.toHaveProperty('pairingKey');
+  a.pairing.onModuleDestroy();
+  a = server(address, 1);
+  await a.pairing.onApplicationBootstrap();
+  expect(await a.state.read()).toEqual(state);
+  await pairAgain();
+});
+
+it.each(['peer', 'target', 'neither'])('prunes only unresolved entries matching the newly paired %s', async (match) => {
+  vi.useFakeTimers();
+  dropConfirm = true;
+  const { id } = await interrupt();
+  dropConfirm = false;
+  b.pairing.onModuleDestroy();
+  b = server('192.168.1.31', 42);
+  await a.state.transaction((state) => {
+    const old = state.confirming?.[0];
+    if (!old) throw new Error('Missing confirmation');
+    if (match !== 'peer') old.peer.id = state.id;
+    if (match !== 'target') old.target = 'http://192.168.1.33';
+  });
+  await pairAgain();
+  expect((await a.state.read()).confirming?.map((item) => item.id) ?? []).toEqual(match === 'neither' ? [id] : []);
+});
+
+it.each(['full', 'duplicate'])('undoes only the unresolved enrolment if the cluster is %s', async (reason) => {
+  vi.useFakeTimers();
+  await interrupt();
+  await a.state.transaction((state) => {
+    const pending = state.confirming?.[0];
+    if (!pending) throw new Error('Missing confirmation');
+    for (let i = 0; i < (reason === 'full' ? 12 : 1); i++) {
+      state.peers.push({
+        ...pending.peer,
+        id: reason === 'full' ? String(i) : pending.peer.id,
+        url: `http://192.168.2.${i + 1}`,
+        secret: 'a'.repeat(64),
+      });
+    }
+  });
+  const before = (await a.state.read()).peers;
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming?.[0]?.cancelled).toBe(true));
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
+  expect((await a.state.read()).peers).toEqual(before);
+  expect((await b.state.read()).role).toBe('standalone');
 });
 
 it('keeps a completed pairing when the main server goes offline past expiry', async () => {
@@ -239,7 +436,7 @@ it('keeps a completed pairing when the main server goes offline past expiry', as
   vi.setSystemTime(Date.now() + 86_400_000);
   b.pairing.onModuleDestroy();
   b = server('192.168.1.31', 42);
-  b.pairing.onApplicationBootstrap();
+  await b.pairing.onApplicationBootstrap();
   await vi.advanceTimersByTimeAsync(900_000);
   expect(await b.state.read()).toEqual(member);
   await expect(b.pairing.request({ version: 2, commit: ephemeral('cluster').commit }, address)).rejects.toThrow('already belongs');

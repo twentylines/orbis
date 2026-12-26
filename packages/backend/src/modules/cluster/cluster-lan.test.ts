@@ -114,7 +114,7 @@ it.each(['delivered', 'lost'])('pairs HTTP dashboards with the reply %s and lear
     }
     await a.post(`/outgoing/${id}/approve`, { digits }).expect(202);
     if (reply === 'lost') {
-      expect((await a.state.read()).confirming?.id).toBe(id);
+      expect((await a.state.read()).confirming?.[0]?.id).toBe(id);
       await vi.waitFor(async () => expect((await a.state.read()).peers).toHaveLength(1), { timeout: 6000 });
     }
     expect((await a.list()).body.outgoing[0].status).toBe('complete');

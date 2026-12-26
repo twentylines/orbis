@@ -38,7 +38,19 @@ const stateSchema = type({
   'receipts?': type({ pairing: 'string', id: 'string', task: 'string', tool: 'string', 'app?': 'string' }).array().atMostLength(256),
   'admin?': { id: 'string', name: 'string', secret: 'string' },
   'pairingKey?': 'string',
-  'confirming?': { id: 'string', target: 'string', key: 'string', peer: peerSchema },
+  'pairingRequest?': 'string',
+  'confirming?': type({
+    id: 'string',
+    target: 'string',
+    key: 'string',
+    peer: peerSchema,
+    owner: 'number',
+    digits: 'string',
+    expiresAt: 'number',
+    'cancelled?': 'boolean',
+  })
+    .array()
+    .atMostLength(12),
   peers: peerSchema.array().atMostLength(12),
   'invite?': { hash: 'string', expiresAt: 'number', 'ownerId?': 'number', 'authVersion?': '2' },
   'sent?': 'number.integer >= 0',
@@ -47,6 +59,24 @@ const stateSchema = type({
 });
 export type ClusterState = typeof stateSchema.infer;
 export type ClusterPeer = typeof peerSchema.infer;
+export type Confirmation = NonNullable<ClusterState['confirming']>[number];
+
+export function clearMembership(state: ClusterState) {
+  delete state.confirming;
+  delete state.pairingRequest;
+  state.role = 'standalone';
+  state.peers = [];
+  delete state.group;
+  delete state.replica;
+  delete state.receipts;
+  delete state.rollout;
+  delete state.access;
+  delete state.admin;
+  delete state.invite;
+  state.nonces = [];
+  delete state.received;
+}
+
 export function clusterName(value: unknown, fallback?: string): string {
   if (value === undefined && fallback) return fallback;
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 64 || /\p{Cc}/u.test(value)) {
@@ -292,19 +322,8 @@ export class ClusterStateService {
 
   leave() {
     return this.transaction((state) => {
-      if (state.confirming) throw new ConflictException('Wait for pairing to finish before deleting this cluster.');
       if (state.role === 'admin' && state.peers.length) throw new ConflictException('Remove paired servers before deleting this cluster.');
-      state.role = 'standalone';
-      state.peers = [];
-      delete state.group;
-      delete state.replica;
-      delete state.receipts;
-      delete state.rollout;
-      delete state.access;
-      delete state.admin;
-      delete state.invite;
-      state.nonces = [];
-      delete state.received;
+      clearMembership(state);
       return { left: true };
     });
   }
