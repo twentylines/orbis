@@ -16,7 +16,8 @@ export class AppsController {
   @ApiResponse({ type: MyAppsDto })
   async getInstalledApps(@Headers('x-orbis-context') context?: string) {
     const installed = await this.appsService.getInstalledApps({ includeDescription: context !== 'desktop' });
-    return MyAppsDto.parse({ installed }, { reportOnly: true });
+    const response = { installed };
+    return MyAppsDto.output.allows(response) ? response : MyAppsDto.parse(response, { reportOnly: true });
   }
 
   @Get('guest')
