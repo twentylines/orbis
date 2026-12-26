@@ -66,7 +66,6 @@ it('puts steps of the same kind into one line and shows what each of them did on
   expect(details.getByText('24G /var/lib')).toBeVisible();
   await user.click(details.getByRole('button', { name: /snapshots/ }));
   expect(details.getByText('Operation not permitted')).toBeVisible();
-  await user.click(details.getByRole('button', { name: 'Details' }));
   expect(details.getByText(/Exit status 1/)).toBeVisible();
 });
 
@@ -89,7 +88,6 @@ it('takes only the same command for a retry, and keeps the failed try with its e
   expect(warning()).toBeNull();
   await user.click(screen.getByRole('button', { name: '3 commands, 1 failed' }));
   await user.click(screen.getByRole('button', { name: /data ?, failed/ }));
-  await user.click(screen.getByRole('button', { name: 'Details' }));
   expect(screen.getByText(/No such file\s+Exit status 1/)).toBeVisible();
 });
 

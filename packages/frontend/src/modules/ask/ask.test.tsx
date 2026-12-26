@@ -193,7 +193,7 @@ it('offers to steer only while the answer takes something in, and moves the ques
 it('folds the raw text of an error that was handed over', () => {
   chat([{ id: 'p1', role: 'person', at: 0, parts: [{ type: 'text', text: errorQuestion('exit code 1: port in use', 'Start Gitea') }] }]);
   expect(screen.getByText('Start Gitea failed')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
+  expect(within(screen.getByRole('region', { name: 'Error' })).getByRole('button', { expanded: false })).toBeVisible();
   expect(screen.getByRole('log')).not.toHaveTextContent('```');
 });
 
@@ -201,7 +201,7 @@ it('gives the reason of a failed change in one sentence, and steps back once it 
   const failed = action({ id: 'f1', title: 'Change the menu', state: 'failed', result: 'Nothing was saved.\napps["a:b"].width must be removed' });
   const { unmount } = chat([message([failed])]);
   expect(screen.getByText('Nothing was saved.')).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
+  expect(within(screen.getByRole('region', { name: 'Error' })).getByRole('button', { expanded: false })).toBeVisible();
   unmount();
   chat([message([failed, action({ id: 'f2', title: 'Change the menu', state: 'done' })])]);
   expect(screen.queryByText('Nothing was saved.')).toBeNull();

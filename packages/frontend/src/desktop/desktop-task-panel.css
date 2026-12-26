@@ -496,13 +496,17 @@
   line-height: 1.5;
   overflow-wrap: break-word;
 }
-.task-centre-details > .error-details {
-  margin: 0 0 12px;
+.task-centre-details > .raw-error {
+  margin-bottom: 20px;
 }
 .task-centre-details > p {
   margin: 0 0 16px;
   line-height: 1.6;
   overflow-wrap: break-word;
+}
+.task-centre-details > .task-centre-reason {
+  margin-bottom: 12px;
+  overflow-wrap: anywhere;
 }
 .task-centre-stage strong {
   margin-inline-end: 8px;

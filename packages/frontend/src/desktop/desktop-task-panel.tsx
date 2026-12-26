@@ -8,6 +8,8 @@ import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
 import { AskError } from '@/components/error-details/ask-error';
 import { ErrorDetails } from '@/components/error-details/error-details';
+import { plainLine } from '@/components/error-details/plain-line';
+import { RawError } from '@/components/error-details/raw-error';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { SourceRestoreRequests } from '@/modules/host-transfer/source-restore-requests';
@@ -183,6 +185,7 @@ export function TaskDetails({
         : record.bucket === 'active'
           ? 'This is the latest reported operation state.'
           : 'This is the recorded result. Application health is checked separately.');
+  const { line, more } = plainLine(explanation);
   return (
     <article className="task-centre-details">
       <div part="status" className="task-centre-detail-status" {...outcomeMarks[record.outcome]} data-outcome={record.outcome}>
@@ -195,7 +198,7 @@ export function TaskDetails({
       <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
-      <ErrorDetails error={explanation} />
+      <p className="task-centre-reason">{line}</p>
       <div className="task-centre-detail-actions">
         {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
         {record.task?.action === 'update' && record.task.status === 'interrupted' && !record.task.server ? (
@@ -289,6 +292,7 @@ export function TaskDetails({
           <dd part="facts.value">{record.key}</dd>
         </div>
       </dl>
+      {more ? <RawError error={explanation} /> : null}
       {record.attempts.length > 1 ? (
         <section part="section" className="task-centre-attempts" aria-label="Attempt history">
           <h4 part="section.title">{record.attempts.length} attempts</h4>

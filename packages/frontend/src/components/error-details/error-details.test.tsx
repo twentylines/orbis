@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { PropsWithChildren } from 'react';
 import { appContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AskError } from './ask-error';
 import { ErrorDetails } from './error-details';
@@ -31,26 +31,25 @@ it('keeps plain reasons whole and cuts technical ones', () => {
   expect(plainLine('')).toEqual({ line: '', more: false });
 });
 
-it('opens the whole text and copies it', async () => {
-  render(<ErrorDetails error={docker} part="notification.text" />);
-  expect(screen.getByText('The app could not be started.').getAttribute('part')).toBe('notification.text');
-  const toggle = screen.getByRole('button', { name: 'Details' });
-  expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(screen.getByRole('button', { name: 'Copy' }).closest('[inert]')).toBeTruthy();
-  expect(screen.getByText(docker).closest('[inert]')).toBeTruthy();
-  fireEvent.click(toggle);
-  expect(screen.getByText(docker).closest('[inert]')).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
-  expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+it('keeps the raw text under the plain line, opens it at a press and copies it', async () => {
+  render(<ErrorDetails error={docker} />);
+  expect(screen.getByText('The app could not be started.')).toBeTruthy();
+  const raw = within(screen.getByRole('region', { name: 'Error' }));
+  const text = raw.getByRole('button', { name: docker });
+  expect(text.getAttribute('aria-expanded')).toBe('false');
+  fireEvent.click(text);
+  expect(text.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(raw.getByRole('button', { name: 'Copy error' }));
+  expect(await raw.findByRole('button', { name: 'Copied' })).toBeTruthy();
   expect(copyText).toHaveBeenCalledWith(docker);
 });
 
-it('says the given summary, and offers no details without more to say', () => {
+it('says the given summary, and shows no raw text without more to say', () => {
   const view = render(<ErrorDetails error={docker} summary="Port 53 is taken." />);
   expect(screen.getByText('Port 53 is taken.')).toBeTruthy();
-  expect(screen.getByRole('button', { name: 'Details' })).toBeTruthy();
+  expect(screen.getByRole('region', { name: 'Error' })).toBeTruthy();
   view.rerender(<ErrorDetails error="The disk is full." />);
-  expect(screen.queryByRole('button')).toBeNull();
+  expect(screen.queryByRole('region')).toBeNull();
 });
 
 const ready = (assistantReady: boolean) => {

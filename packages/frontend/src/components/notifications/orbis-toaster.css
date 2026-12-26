@@ -121,11 +121,21 @@
   padding-block: calc((38px - 1lh) / 2) 0;
   font-weight: 680;
 }
-.orbis-notification-message > [part~="notification.title"] + .error-details {
-  margin-top: 2px;
-  color: var(--desktop-menu-muted);
-  font-size: 0.875rem;
-  font-weight: 450;
+.orbis-notification button.orbis-notification-reason {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  text-align: start;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  user-select: text;
+  cursor: pointer;
 }
 .orbis-notification-message > .orbis-notification-actions {
   display: flex;
@@ -144,8 +154,11 @@
 :root:not([data-notices]) .orbis-notification:has(> .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions) {
   padding-bottom: calc(var(--notice-inset) - (44px - var(--notice-pill)) / 2);
 }
-:root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ :is(.error-details, [part~="notification.text"]) {
+:root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ [part~="notification.text"] {
   margin-top: var(--notice-inset);
+  color: var(--desktop-menu-muted);
+  font-size: 0.875rem;
+  font-weight: 450;
 }
 :root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions {
   margin-block: calc(var(--notice-inset) - (44px - var(--notice-pill)) / 2) 0;
