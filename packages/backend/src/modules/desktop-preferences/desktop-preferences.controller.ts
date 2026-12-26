@@ -17,7 +17,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { ApiResponse } from '@nestjs/swagger';
+import { ApiHeader, ApiResponse } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { DesktopPreferencesDto } from './desktop-preferences.dto';
 import { DesktopPreferencesService } from './desktop-preferences.service';
@@ -94,13 +94,17 @@ export class DesktopPreferencesController {
 
   @Put()
   @ApiResponse({ type: DesktopPreferencesDto })
+  @ApiHeader({ name: 'x-orbis-preference-fields', required: false, description: 'What changed, as in "density workspace.pinnedApps".' })
+  @ApiHeader({ name: 'if-match', required: false, description: 'The revision of the preferences this change was made from.' })
   put(
     @Req() request: Request,
     @Body() body: DesktopPreferencesDto,
     @Headers('x-orbis-reset-generation') generation?: string,
     @Headers('x-orbis-unsplash-selection') expectedSelection?: string,
+    @Headers('x-orbis-preference-fields') fields?: string,
+    @Headers('if-match') loaded?: string,
   ) {
     if (!request.user?.id) throw new UnauthorizedException();
-    return this.preferences.write(request.user.id, body, generation ?? null, expectedSelection);
+    return this.preferences.write(request.user.id, body, { generation: generation ?? null, expectedSelection, fields, loaded });
   }
 }

@@ -14,6 +14,7 @@ type Props = {
   frames: Frames;
   gestures: () => HomeGestures | undefined;
   open: boolean;
+  locked: boolean;
   place: DrawerPlace;
   /** Puts the drawer where it belongs. `shut` runs from 0 when it is open to 1. */
   arrange: (element: HTMLElement, shut: number) => void;
@@ -59,7 +60,7 @@ const Face = memo(function Face({ piece: { body, card, size, wide }, place: { fi
 });
 
 /** Everything that can still be put on Home, as it will look there. */
-export function HomeDrawer({ ref, frames, gestures, open, place, arrange, groups, apps, note, menu, onAdd, onAddApp, onClose }: Props) {
+export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange, groups, apps, note, menu, onAdd, onAddApp, onClose }: Props) {
   const drawer = useRef<HTMLElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const field = useRef<HTMLInputElement>(null);
@@ -135,7 +136,7 @@ export function HomeDrawer({ ref, frames, gestures, open, place, arrange, groups
       aria-label="Add to Home"
       id="home-drawer"
       data-sheet={place.sheet || undefined}
-      inert={!open}
+      inert={!open || locked}
       style={{ '--home-columns': place.columns, '--home-gap': `${place.gap * place.fit}px`, '--home-pad': `${place.pad}px` } as CSSProperties}
     >
       {shown ? (

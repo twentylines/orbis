@@ -49,6 +49,7 @@ function targetAllowed(relative: string, ownerId: number) {
   return (
     relative === 'settings.json' ||
     relative === `desktop/${ownerId}.json` ||
+    relative === `desktop-extras/${ownerId}.json` ||
     relative === `theme-settings/${ownerId}.json` ||
     relative === `wallpapers/${ownerId}.image` ||
     relative === `wallpapers/${ownerId}.image.saved` ||

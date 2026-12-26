@@ -65,6 +65,12 @@ export function choosePreset<Appearance extends Chosen>(current: ColourChoice<Ap
   };
 }
 
+/** Colours from a backup come first. Presets made since then stay as well. */
+export function joinedOwnColours(current: OwnColours, saved: OwnColours = noOwnColours): OwnColours {
+  const isKnown = ({ id, name }: OwnPreset) => saved.presets.some((one) => one.id === id || one.name.toLowerCase() === name.toLowerCase());
+  return { chosen: saved.chosen, presets: [...saved.presets, ...current.presets.filter((one) => !isKnown(one))].slice(0, maximumOwnPresets) };
+}
+
 /** What the older two colour settings made of a preset, so that editing goes on from what is on the screen. */
 function withEarlierColours(palettes: Record<PaletteMode, Palette>, appearance: Chosen = {}): Record<PaletteMode, Palette> {
   const { themeColour, accent } = appearance;

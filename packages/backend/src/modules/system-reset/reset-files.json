@@ -3,7 +3,7 @@
   "perAccount": [
     "desktop/{id}.json",
     "desktop/{id}.undo.json",
-    "looks/{id}.json",
+    "desktop-extras/{id}.json",
     "onboarding/{id}.json",
     "theme-settings/{id}.json",
     "theme-packs/{id}",

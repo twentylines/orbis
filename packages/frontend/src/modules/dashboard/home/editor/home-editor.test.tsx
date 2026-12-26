@@ -192,6 +192,77 @@ test('a Home changed elsewhere is replaced only after a question', async () => {
   expect(page.commit).toHaveBeenCalledTimes(1);
 });
 
+test('discarding after a Home was changed elsewhere writes nothing', async () => {
+  open();
+  press(tile('Clock'), 'Delete');
+  server.preferences = { ...server.preferences, workspace: { ...start.workspace, hidden: ['activity'] } };
+  fireEvent.click(button('Done'));
+  const question = await screen.findByRole('dialog', { name: 'Replace the newer Home?' });
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  server.preferences = { ...server.preferences, workspace: { ...start.workspace, hidden: ['storage'] } };
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent).toEqual([]);
+  expect(page.commit).not.toHaveBeenCalled();
+  expect(page.update).not.toHaveBeenCalled();
+});
+
+test('Done takes a half saved Home back when every step was undone', async () => {
+  page.commit.mockRejectedValueOnce(new Error('The disk is full.'));
+  open();
+  press(tile('Clock'), 'Delete');
+  fireEvent.click(button('Done'));
+  await screen.findByRole('alert');
+  server.places = sent[0]?.body as typeof places;
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent.map(({ body }) => body)).toEqual([{ widgets: [], order: ['applications', 'storage'] }, places]);
+  expect(page.commit).toHaveBeenCalledTimes(1);
+});
+
+test('a save whose answer got lost is taken back in both places, without what others changed since', async () => {
+  page.commit.mockImplementationOnce(async ({ workspace }) => {
+    server.preferences = { ...server.preferences, workspace: { ...workspace, pinnedApps: ['maps:store'] } };
+    throw new Error('Orbis did not answer.');
+  });
+  open();
+  press(tile('Recent operations'), 'Delete');
+  fireEvent.click(button('Done'));
+  await screen.findByRole('alert');
+  server.places = sent[0]?.body as typeof places;
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent.at(-1)?.body).toEqual(places);
+  expect(page.commit.mock.calls.at(-1)?.[0]).toEqual({ workspace: { ...start.workspace, pinnedApps: ['maps:store'] } });
+});
+
+test('nothing can be changed or thrown away while Home is saved', async () => {
+  const answer = Promise.withResolvers<void>();
+  page.commit.mockReturnValue(answer.promise);
+  open();
+  press(tile('Clock'), '+');
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(page.commit).toHaveBeenCalled());
+  const element = document.querySelector('[data-home-tile="storage"]');
+  expect((element?.parentElement as HTMLElement).inert).toBe(true);
+  press(element, 'Delete');
+  fireEvent.click(button('Undo'));
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(button('Done'));
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(document.querySelectorAll('[data-home-tile]')).toHaveLength(3);
+  await waitFor(() => expect(button('Done').getAttribute('aria-busy')).toBe('true'));
+  expect(['Undo', 'Cancel', 'Add'].map((name) => button(name).getAttribute('aria-disabled'))).toEqual(['true', 'true', 'true']);
+  await act(async () => answer.resolve());
+  expect(ended).toBe(true);
+  expect(page.commit).toHaveBeenCalledTimes(1);
+  expect((page.commit.mock.calls[0]?.[0] as { workspace: typeof workspace }).workspace.hidden).toEqual(['activity', 'attention']);
+  expect((element?.parentElement as HTMLElement).inert).toBe(false);
+});
+
 test('a tile is carried with the keys, and said out loud', async () => {
   open();
   const words = () => document.querySelector('#home-move-help + output')?.textContent;

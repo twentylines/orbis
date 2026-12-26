@@ -171,7 +171,12 @@ export async function deskWorld() {
     world.writes.push(route);
     if (route === '/themes/mine') return themes.choose(1, body);
     if (route === '/themes/:id/colours') return copies.recolour(String(values.id), (body as { colours: object }).colours);
-    if (route === '/desktop-preferences') return preferences.write(1, fromAny(body), 'none', headers['x-orbis-unsplash-selection']);
+    if (route === '/desktop-preferences')
+      return preferences.write(1, fromAny(body), {
+        generation: 'none',
+        ...(headers['x-orbis-unsplash-selection'] && { expectedSelection: headers['x-orbis-unsplash-selection'] }),
+        ...(headers['if-match'] && { loaded: headers['if-match'] }),
+      });
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
   const api = fromPartial<AgentApi>({

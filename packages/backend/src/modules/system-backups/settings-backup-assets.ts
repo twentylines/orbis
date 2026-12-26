@@ -1,4 +1,4 @@
-import { sha256Hex } from '@/common/values';
+import { isRecord, sha256Hex } from '@/common/values';
 import { requirePrivateDirectory, isMissing } from '@/common/read-private-file';
 import { createHash, randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
@@ -84,6 +84,8 @@ export async function writeSettingsAssetPart(options: {
   assets: Asset[];
   /** What the themes, the sounds or the widgets need to put their assets back. */
   state?: unknown;
+  /** What the published build does not know about the look. It refuses that in `desktop`, and never looks into the settings of the old theme packs. */
+  extras?: Record<string, unknown>;
   destination: string;
   passphrase: string;
   signal: AbortSignal;
@@ -101,7 +103,14 @@ export async function writeSettingsAssetPart(options: {
       version: 1,
       kind: options.kind,
       desktop: payload.desktop,
-      ...(options.kind === 'themes' ? { ...retiredThemes, state: options.state ?? retiredThemes.state } : {}),
+      ...(options.kind === 'themes'
+        ? {
+            ...retiredThemes,
+            state: options.state ?? retiredThemes.state,
+            ...(options.extras &&
+              Object.keys(options.extras).length && { themeSettings: { ...retiredThemes.themeSettings, extras: options.extras } }),
+          }
+        : {}),
       ...(options.kind === 'sounds' || options.kind === 'widgets' ? { state: options.state } : {}),
       assets: payload.assets.map(({ id, data }) => ({ id, bytes: data.length })),
     }),
@@ -257,7 +266,8 @@ export async function readSettingsAssetPart(options: {
         assets.push({ id: entry.id, data: await read(entry.bytes) });
       }
       if (position !== stat.size || !same(stat, await input.stat()) || !same(stat, await fs.lstat(plain))) throw fail();
-      const payload = validate(options.kind, header.desktop, assets);
+      const own = isRecord(header.themeSettings) ? header.themeSettings.extras : undefined;
+      const payload = { ...validate(options.kind, header.desktop, assets), ...(isRecord(own) && { extras: own }) };
       if (options.kind === 'themes') {
         if (isThemesState(header.state)) return { ...payload, state: header.state };
         if (header.state && typeof header.state === 'object' && 'formatVersion' in header.state && header.state.formatVersion === 2)

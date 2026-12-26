@@ -154,6 +154,7 @@ type RequestRecord = {
   signal: AbortSignal | null | undefined;
   generation: string | null;
   selection: string | null;
+  fields: string | null;
 };
 const requests: RequestRecord[] = [];
 let server = structuredClone(defaultDesktopPreferences);
@@ -183,7 +184,17 @@ function applyPreferencePut(r: RequestRecord) {
     return new Response('', { status: 409 });
   if (payload.appearance && !Object.hasOwn(payload.appearance, 'wallpaperUnsplash'))
     payload.appearance.wallpaperUnsplash = server.appearance.wallpaperUnsplash ?? null;
-  server = payload;
+  if (r.fields === null) server = payload;
+  else {
+    const next = structuredClone(server) as Record<string, unknown>;
+    for (const field of r.fields.split(' ')) {
+      const [name = '', child] = field.split('.');
+      if (child === undefined) {
+        if (Object.hasOwn(payload, name)) next[name] = payload[name];
+      } else next[name] = { ...(next[name] as object), [decodeURIComponent(child)]: payload[name][decodeURIComponent(child)] };
+    }
+    server = next as typeof server;
+  }
   return Response.json(server);
 }
 Object.assign(globalThis, {
@@ -195,6 +206,7 @@ Object.assign(globalThis, {
       signal: init?.signal,
       generation: new Headers(init?.headers).get('X-Orbis-Reset-Generation'),
       selection: new Headers(init?.headers).get('X-Orbis-Unsplash-Selection'),
+      fields: new Headers(init?.headers).get('X-Orbis-Preference-Fields'),
     };
     requests.push(r);
     const result = intercept?.(r);
@@ -580,6 +592,46 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(client('first').requiresOnboarding).toBe(false);
     expect(client('second').requiresOnboarding).toBe(false);
     expect(client('second').preferences.serverName).toBe('Shared server');
+  },
+  'two-clients-other-fields': async () => {
+    const pinnedApps = ['media:fixture'];
+    await act(async () => {
+      await client('first').commit({ density: 'compact', workspace: { ...client('first').preferences.workspace, pinnedApps } });
+      await client('second').commit({ serverName: 'Second' });
+    });
+    expect(server).toMatchObject({ density: 'compact', serverName: 'Second', workspace: { pinnedApps } });
+    server = { ...server, density: 'comfortable' };
+    await act(async () => {
+      client('second').updateAppearance({ dockPins: pinnedApps });
+      client('second').update({ workspace: { ...client('second').preferences.workspace, showAllApps: true } });
+    });
+    await act(async () => {
+      await Bun.sleep(350);
+    });
+    expect(puts().at(-1)?.fields).toBe('appearance.dockPins workspace.showAllApps');
+    expect(server).toMatchObject({ density: 'comfortable', appearance: { dockPins: pinnedApps }, workspace: { pinnedApps, showAllApps: true } });
+  },
+  'unconfirmed-save': async () => {
+    intercept = (request) => {
+      if (request.method !== 'PUT') return undefined;
+      applyPreferencePut(request);
+      return Promise.reject(new Error('The answer got lost.'));
+    };
+    await act(async () => {
+      controls.update({ density: 'compact' });
+    });
+    await act(async () => {
+      await Bun.sleep(350);
+    });
+    expect(server.density).toBe('compact');
+    intercept = undefined;
+    await act(async () => {
+      controls.update({ density: 'comfortable' });
+    });
+    await act(async () => {
+      await Bun.sleep(350);
+    });
+    expect(server.density).toBe('comfortable');
   },
   'two-clients-reset': async () => {
     await act(async () => {

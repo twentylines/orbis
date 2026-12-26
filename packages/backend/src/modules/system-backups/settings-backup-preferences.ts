@@ -1,5 +1,6 @@
 import { desktopAppearanceSchema } from '@runtipi/common/schemas';
 import { desktopMaterialFields, desktopModeMaterialKeys, hasDesktopMaterialOverrides } from '@runtipi/common/schemas/desktop-appearance';
+import { joinedOwnColours } from '@runtipi/common/schemas/colour-presets';
 import { desktopPreferencesSchema } from '../desktop-preferences/desktop-preferences.dto';
 import type { DesktopPreferences } from '../desktop-preferences/desktop-preferences.service';
 
@@ -8,7 +9,7 @@ const fields = {
   settings: ['serverName', 'showLogicalProcessors', 'powerControl', 'showStoreRecommendations', 'hiddenStoreRecommendationCategories'],
   dashboard: ['density', 'workspace', 'windows', 'appLaunch', 'toolbarOrder'],
   wallpapers: ['wallpaper', 'wallpaperMode', 'wallpaperPreset'],
-  themes: ['preset', 'mode'],
+  themes: ['preset', 'mode', 'colours'],
 } as const;
 const appearance = {
   settings: ['textScale', 'timeFormat', 'motion', 'transparency', 'lowEffects', 'oledDark'],
@@ -71,6 +72,7 @@ export function mergeSettingsPreferences(
     ) {
       patch.appearance = { ...patch.appearance, wallpaperUnsplash: null };
     }
+    if (section === 'themes' && next.colours) patch.colours = joinedOwnColours(next.colours, patch.colours);
     const restoredAppearance = patch.appearance;
     if (
       section === 'themes' &&

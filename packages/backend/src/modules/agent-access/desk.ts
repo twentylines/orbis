@@ -16,6 +16,7 @@ import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetEntry, WidgetPlaceContent, WidgetPlacement, WidgetPlaces } from '@runtipi/common/schemas/widgets';
 import { toolbarActionIds } from '@runtipi/common/schemas/workspace-layout';
 import { type } from 'arktype';
+import { revisionOf } from '@/common/revision';
 import { canonicalJson, isRecord } from '@/common/values';
 import type { DesktopPreferences } from '../desktop-preferences/desktop-preferences.service';
 import type { AgentApi } from './agent-api';
@@ -477,7 +478,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   const saveHome = (content: WidgetPlaceContent, revision: string) =>
     api.put('/widgets/places/home', {}, content, { 'if-match': revision }) as Promise<{ revision: string }>;
   const hasPresets = Boolean(desk.preferences.colours || wanted.preferences.colours);
-  const savePreferences = ({ colours = noOwnColours, ...preferences }: Preferences, selection: Preferences) =>
+  const savePreferences = ({ colours = noOwnColours, ...preferences }: Preferences, selection: Preferences, loaded?: Preferences) =>
     api.put(
       '/desktop-preferences',
       {},
@@ -485,6 +486,8 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
       {
         'x-orbis-reset-generation': String(desk.generation),
         'x-orbis-unsplash-selection': String(selection.appearance?.wallpaperUnsplash ?? 'none'),
+        // Somebody can save something between reading this and now.
+        ...(loaded && { 'if-match': revisionOf(loaded) }),
       },
     );
   // A look is kept in several places. One half of a change would be worse than none.
@@ -497,7 +500,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     }
     const isElsewhere = back.length > 0 || !same(wanted.theme, desk.theme);
     if (!isElsewhere || !same(wanted.preferences, desk.preferences)) {
-      await savePreferences(wanted.preferences, desk.preferences);
+      await savePreferences(wanted.preferences, desk.preferences, desk.preferences);
       back.push(() => savePreferences(desk.preferences, wanted.preferences));
     }
     await saveWornTheme(api, desk, wanted);
