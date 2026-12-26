@@ -98,12 +98,13 @@ export function useTemplateActions(given?: ShellActions): {
   const { apps: opened, openAs } = useOpenApps();
   const access = usePlatformAccess();
   const { user, userSettings, assistantReady } = useAppContext();
-  const asks = assistantReady === true && user.operator;
   const { preferences, update, resolvedMode } = useDesktopPreferences();
   const decided = useDecided();
   const around = useContext(ShellActionsContext);
   const shell = given ?? around;
   const outer = useContext(AskAppContext);
+  // Its window in a theme says what is missing and leads there.
+  const asks = user.operator && (assistantReady === true || Boolean(outer));
   const [asked, askHere] = useState<AppQuestion>();
   const { workspace } = preferences;
   const servers = useContext(ClusterContext)?.data?.servers;
@@ -265,7 +266,7 @@ export function useTemplateActions(given?: ShellActions): {
             if (workspace.desktopIcons?.places) icons.save(withoutPlaces(workspace.desktopIcons));
           };
         case 'open-assistant':
-          return asks ? () => openAssistant() : undefined;
+          return asks ? () => openAssistant(written, { now: Boolean(written) }) : undefined;
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':

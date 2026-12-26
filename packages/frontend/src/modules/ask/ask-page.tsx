@@ -9,6 +9,7 @@ import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
+import { rememberFirst } from '@/modules/themes/first-address';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
@@ -32,6 +33,7 @@ function ToTopBar() {
     // The bar listens once the whole page is there.
     const timer = window.setTimeout(() => {
       openAssistant();
+      rememberFirst();
       void navigate('/dashboard', { replace: true });
     });
     return () => window.clearTimeout(timer);
@@ -65,8 +67,8 @@ function AskWindow() {
 
   const fill = useRef<() => void>(undefined);
   fill.current = () => {
-    const { question, conversation, report } = takeWish();
-    if (report) {
+    const { question, conversation, now, report } = takeWish();
+    if (report || (now && question && ask.ai)) {
       ask.report(question, report);
       setListed(false);
     } else if (conversation) {
@@ -100,7 +102,12 @@ function AskWindow() {
     before.current = { waits, working: ask.working };
   }, [waits, ask.working, call]);
 
-  if (!ask.ai) return <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />;
+  if (!ask.ai)
+    return (
+      <Whole>
+        <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />
+      </Whole>
+    );
 
   const open = (id: string) => {
     ask.openConversation(id);

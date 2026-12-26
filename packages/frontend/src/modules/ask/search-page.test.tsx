@@ -17,6 +17,9 @@ const world = vi.hoisted(() => ({
   text: '',
   ran: [] as number[],
   asked: [] as string[],
+  now: [] as (boolean | undefined)[],
+  pending: false,
+  couldAsk: false,
   doing: undefined as unknown,
   yes: 0,
 }));
@@ -32,13 +35,20 @@ vi.mock('./use-ask', async () => {
         run: (at: number) => world.ran.push(at),
         empty: 'Nothing found',
         doing: world.doing,
+        pending: world.pending,
+        couldAsk: world.couldAsk,
         yes: () => world.yes++,
         no: () => undefined,
       };
     },
   };
 });
-vi.mock('../assistant/assistant-access', () => ({ openAssistant: (question = '') => world.asked.push(question) }));
+vi.mock('../assistant/assistant-access', () => ({
+  openAssistant: (question = '', { now }: { now?: boolean } = {}) => {
+    world.asked.push(question);
+    world.now.push(now);
+  },
+}));
 vi.mock('@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog', () => ({ UninstallDialog: () => null }));
 vi.mock('@/modules/app/components/dialogs/confirm-dialog', () => ({
   ConfirmDialog: ({ isOpen, title, submitLabel, onConfirm }: { isOpen: boolean; title: ReactNode; submitLabel: string; onConfirm: () => void }) =>
@@ -91,7 +101,7 @@ const field = () => screen.getByRole<HTMLInputElement>('combobox', { name: 'Sear
 const names = () => screen.queryAllByRole('option').map((row) => row.querySelector('[part="list.item.label"]')?.textContent);
 
 beforeEach(() => {
-  Object.assign(world, { rows: [page, ask], ran: [], asked: [], doing: undefined, yes: 0 });
+  Object.assign(world, { rows: [page, ask], ran: [], asked: [], now: [], pending: false, couldAsk: false, doing: undefined, yes: 0 });
   setLook({
     id: 'hills',
     windows: true,
@@ -107,7 +117,7 @@ afterEach(() => {
 it('calls pages as the theme does, and finds them by both words', async () => {
   open();
   await userEvent.type(field(), 'settings');
-  expect(names()).toEqual(['Control Panel', 'Ask']);
+  expect(names()).toEqual(['Control Panel', 'Ask Orbis: settings']);
   await userEvent.clear(field());
   await userEvent.type(field(), 'my serv');
   expect(names()[0]).toBe('My Server');
@@ -118,6 +128,36 @@ it('does the marked result, and hands a question to the assistant instead of ask
   await userEvent.type(field(), 'settings{Enter}{ArrowDown}{Enter}');
   expect(world.ran).toEqual([0]);
   expect(world.asked).toEqual(['settings']);
+  expect(world.now).toEqual([true]);
+});
+
+it('asks Orbis with Enter when nothing fits, and not while something may still fit', async () => {
+  world.rows = [ask];
+  world.pending = true;
+  open();
+  await userEvent.type(field(), 'why is it slow{Enter}');
+  expect(names()).toEqual(['Ask Orbis: why is it slow']);
+  expect(world.asked).toEqual([]);
+  world.pending = false;
+  await userEvent.type(field(), '?{Enter}');
+  expect(world.asked).toEqual(['why is it slow?']);
+});
+
+it('puts a question before a page only the theme calls so', async () => {
+  world.rows = [ask, page];
+  open();
+  await userEvent.type(field(), 'my serv');
+  expect(names()).toEqual(['Ask Orbis: my serv', 'My Server', 'Control Panel']);
+});
+
+it('offers the way to an AI tool while there is none', async () => {
+  world.rows = [page];
+  world.couldAsk = true;
+  open();
+  expect(names()).toEqual([]);
+  await userEvent.type(field(), 'help{ArrowUp}{Enter}');
+  expect(screen.getByText('Set up an AI tool first')).toBeTruthy();
+  expect(world.asked).toEqual(['help']);
 });
 
 it('goes on with its words after a reload, and takes the line again when somebody searches', async () => {
