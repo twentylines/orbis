@@ -31,6 +31,7 @@ use crate::files;
 use crate::json::Json;
 
 pub(super) mod command;
+pub use command::work as command_work;
 mod control;
 mod install;
 mod login;
