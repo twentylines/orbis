@@ -5574,6 +5574,20 @@
         ]
       }
     },
+    "/api/themes/guide": {
+      "get": {
+        "operationId": "themesGuide",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "Themes"
+        ]
+      }
+    },
     "/api/themes/mine": {
       "get": {
         "operationId": "themesMine",

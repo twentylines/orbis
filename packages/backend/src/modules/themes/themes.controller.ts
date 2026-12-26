@@ -25,6 +25,7 @@ import {
   UseInterceptors,
 } from '@nestjs/common';
 import { SkipThrottle } from '@nestjs/throttler';
+import { isThemeTopic, themeTopics } from '@runtipi/common/schemas/theme/guide';
 import { formatMessage, type Message } from '@runtipi/common/schemas/theme/messages';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
@@ -35,7 +36,7 @@ import { baseOf } from './theme-drafts.controller';
 import { ThemeDraftsService } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
 import { versionSchema, withdrawnSchema } from './theme-schemas';
-import { themeGuide } from './theme-guide';
+import { themeGuide, themeGuideTopic } from './theme-guide';
 import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard, ThemeLocalGuard } from './themes.guard';
@@ -107,6 +108,14 @@ export class ThemesController {
   @UseGuards(AuthGuard)
   reference() {
     return themeGuide();
+  }
+
+  @Get('guide')
+  @UseGuards(AuthGuard)
+  guide(@Query('topic') topic?: string) {
+    if (topic !== undefined && !isThemeTopic(topic))
+      throw new BadRequestException(`The guide has the topics ${Object.keys(themeTopics).join(', ')}.`);
+    return themeGuideTopic(topic);
   }
 
   @Get('mine')

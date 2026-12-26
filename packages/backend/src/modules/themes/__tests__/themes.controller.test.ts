@@ -7,6 +7,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { ThrottlerModule } from '@nestjs/throttler';
+import { themeTopics } from '@runtipi/common/schemas/theme/guide';
 import type { NextFunction, Request, Response } from 'express';
 import supertest from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -461,5 +462,19 @@ describe('publishing', () => {
     const { body } = await call('get', '/api/themes/reference', 'agent').expect(200);
     expect(body.reference).toContain('theme.json');
     expect(body.limits).toMatchObject({ files: 256, oneTextFile: '256 KB' });
+  });
+
+  it('has a short guide that gives each topic on request, within one answer of a tool', async () => {
+    const guide = async (topic = '') => (await call('get', `/api/themes/guide${topic}`, 'agent').expect(200)).body;
+    const start = await guide();
+    expect(start).toMatchObject({ limits: { files: 256 }, assets: expect.any(String) });
+    expect(JSON.stringify(start).length).toBeLessThan(6000);
+    for (const topic of Object.keys(themeTopics)) {
+      const answer = await guide(`?topic=${topic}`);
+      expect(start.text).toContain(`- ${topic}: `);
+      expect(JSON.stringify(answer).length).toBeLessThan(30_000);
+      expect('publishing' in answer).toBe(topic === 'extras');
+    }
+    for (const topic of ['nothing', 'toString', '']) await call('get', `/api/themes/guide?topic=${topic}`, 'agent').expect(400);
   });
 });

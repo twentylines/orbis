@@ -4283,6 +4283,17 @@ export type ThemesReferenceResponses = {
     200: unknown;
 };
 
+export type ThemesGuideData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/themes/guide';
+};
+
+export type ThemesGuideResponses = {
+    200: unknown;
+};
+
 export type ThemesMineData = {
     body?: never;
     path?: never;

@@ -1,4 +1,5 @@
 import { isRecord } from '@/common/values';
+import { themeTopics } from '@runtipi/common/schemas/theme/guide';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
@@ -59,8 +60,9 @@ export const themeTools: Record<string, Tool> = {
     access: 'view',
     title: 'Theme guide',
     description:
-      'Everything needed to write a theme: the files, names, parts, templates and limits, and how findings of the check look. Read it first.',
-    run: (_input, { api }) => api.get('/themes/reference'),
+      'How to write a theme, in short. Read it first, without a topic: the files, how they work together and a complete example. Then only the topics you need.',
+    input: { topic: { type: 'string', enum: Object.keys(themeTopics) } },
+    run: ({ topic }, { api }) => api.get('/themes/guide', {}, topic === undefined ? {} : { topic: String(topic) }),
   },
   get_theme: {
     access: 'view',
