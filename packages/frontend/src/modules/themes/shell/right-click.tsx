@@ -21,6 +21,7 @@ import { appRow, useThemeScope } from '../templates/theme-scope';
 import { useWidgetMenu } from './desk-widgets-here';
 import { binIcon, chosenWith } from './icon-drag';
 import { canGo, type IconSelection } from './icon-selection';
+import { watchLongPress } from './long-press';
 import { drawMenuPart } from './menu-lines';
 import { SmallPictures } from './pictures';
 import { spotOf, targetOf, type Found, type MenuName } from './right-click-spots';
@@ -170,7 +171,11 @@ export function RightClick({
       setSpot({ ...several(found, target), at: event.timeStamp, x, y });
     };
     document.addEventListener('contextmenu', open);
-    return () => document.removeEventListener('contextmenu', open);
+    const stop = watchLongPress((target) => Boolean(spotOf(target)));
+    return () => {
+      stop();
+      document.removeEventListener('contextmenu', open);
+    };
   }, []);
   if (!spot) return null;
   const window_ = spot.window === undefined ? undefined : windowOf(spot.window);

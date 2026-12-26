@@ -429,9 +429,12 @@ body:has(.theme-shell) .desktop-search-query {
 :root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.button.close"] {
   flex-shrink: 0;
 }
-.theme-shell :is([part~="desktop.icons"], [part~="taskbar"]) {
+/* A long press opens a menu here, not the loupe and the preview of a browser. */
+.theme-shell :is(.shell-desktop, [part~="desktop.icons"], [part~="taskbar"]),
+body:has(.theme-shell) :is(.start-menu, .start-flyout, .right-click-menu, [data-app]) {
   -webkit-user-select: none;
   user-select: none;
+  -webkit-touch-callout: none;
 }
 .theme-shell [part~="desktop.icons"]:has([data-icon="page:bin"]) [data-icon] {
   touch-action: pinch-zoom;

@@ -8,6 +8,9 @@ export type DragSteps = {
   end: (event?: globalThis.PointerEvent) => void;
 };
 const restMs = 350;
+const followed = new Set<number>();
+/** Somebody carries something with this pointer, or may begin to. */
+export const isFollowed = (pointerId: number) => followed.has(pointerId);
 
 /** Follows one pointer from the press to the end. Escape, another window and a cancelled touch give up. Returns a way to give up from outside. */
 export function followDrag(element: HTMLElement, { pointerId, pointerType, clientX, clientY }: Down, { hold = false, begin, move, end }: DragSteps) {
@@ -17,7 +20,8 @@ export function followDrag(element: HTMLElement, { pointerId, pointerType, clien
   const listening = new AbortController();
   const on = { signal: listening.signal, capture: true };
   let [rested, moved, over] = [false, false, false];
-  const timer = waits
+  followed.add(pointerId);
+  const timer = touch
     ? setTimeout(() => {
         rested = true;
       }, restMs)
@@ -25,6 +29,7 @@ export function followDrag(element: HTMLElement, { pointerId, pointerType, clien
   const finish = (event?: globalThis.PointerEvent) => {
     if (over) return;
     over = true;
+    followed.delete(pointerId);
     clearTimeout(timer);
     listening.abort();
     if (element.hasPointerCapture(pointerId)) element.releasePointerCapture(pointerId);
@@ -53,14 +58,16 @@ export function followDrag(element: HTMLElement, { pointerId, pointerType, clien
       const lets = rested && !moved;
       finish(event);
       // The menu of a long press comes when the finger leaves, so that the finger can also carry the icon away.
-      if (lets) element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY }));
+      if (!lets) return;
+      swallowTap();
+      element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX, clientY }));
     },
     on,
   );
   window.addEventListener('pointercancel', () => finish(), on);
   // Otherwise the browser takes a quick drag for a flick and swallows the next tap.
   window.addEventListener('touchmove', (event) => (moved || rested) && event.cancelable && event.preventDefault(), { ...on, passive: false });
-  if (waits)
+  if (touch)
     window.addEventListener(
       'contextmenu',
       (event) => {
@@ -92,4 +99,12 @@ export function swallowClick() {
   const page = window;
   page.addEventListener('click', stop, { capture: true, once: true });
   setTimeout(() => page.removeEventListener('click', stop, { capture: true }), 60);
+}
+
+/** Neither is letting go after a long press. */
+export function swallowTap() {
+  const stop = (event: TouchEvent) => event.cancelable && event.preventDefault();
+  const page = window;
+  page.addEventListener('touchend', stop, { capture: true, once: true, passive: false });
+  setTimeout(() => page.removeEventListener('touchend', stop, { capture: true }), 60);
 }
