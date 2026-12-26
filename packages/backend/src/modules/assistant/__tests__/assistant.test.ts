@@ -3604,3 +3604,31 @@ it('binds private standard input to the reviewed command and withholds it until 
   expect(JSON.stringify(calls.filter(({ op }) => op !== 'execute'))).not.toContain(value);
   expect(JSON.stringify(answers)).not.toContain(value);
 });
+
+it('answers from Core without a provider, keeps history private to this user and sends an immediate repeat to the model', async () => {
+  const text = 'Which apps are installed?';
+  expect((await send('POST', '/messages', { text, program: 'claude:anna' })).status).toBe(409);
+  await enable();
+  hangs = true;
+  asked = [];
+  const { id } = await ask(text);
+  const message = await ended(id);
+  expect(message).toMatchObject({ state: 'done', parts: [{ type: 'view', view: { kind: 'facts' } }] });
+  expect(asked).toEqual([]);
+  const saved = JSON.parse(await fs.readFile(path.join(folder, 'state/assistant', `${id}.json`), 'utf8'));
+  expect(saved.answeredByOrbis).toEqual({ [message.id]: saved.messages[0].id });
+  expect(await read(id)).not.toHaveProperty('answeredByOrbis');
+  await expect(app.get(AssistantService).read(id, 4)).rejects.toThrow();
+  hangs = false;
+  await ask('What apps do I have installed now?', id);
+  await ended(id);
+  expect(questions).toHaveLength(1);
+  expect(questions[0]?.question).toContain(text);
+  expect(questions[0]?.question).toContain('photos:store');
+  await ask('Which apps are running?', id);
+  await ended(id);
+  expect(questions).toHaveLength(1);
+  await ask('Is Photos running well?', id);
+  await ended(id);
+  expect(questions).toHaveLength(2);
+});

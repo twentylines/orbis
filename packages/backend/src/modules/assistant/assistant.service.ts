@@ -1,3 +1,4 @@
+import { instantAnswer } from './assistant-instant';
 import { FirstSetup, setupTarget } from './assistant-setup';
 import { Optional } from '@nestjs/common';
 import { AssistantOverview } from './assistant-overview';
@@ -1165,6 +1166,11 @@ export class AssistantService implements OnModuleDestroy {
       await this.save(conversation);
       if (conversation.messages.length === 2)
         pruning = this.forgetOldest(conversation.userId).catch((error) => this.logger.error('Could not remove old conversations', error));
+      if (!run.manual && !run.resuming && (await instantAnswer(conversation, asked, run.port, this.cluster, stop.signal).catch(() => false))) {
+        finished = true;
+        return;
+      }
+      stop.signal.throwIfAborted();
       const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
       const choice = {
