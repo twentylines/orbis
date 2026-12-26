@@ -93,7 +93,7 @@ import {
   maximumConversation,
   maximumConversations,
 } from './assistant-store';
-import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
+import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, rules, turn } from './assistant-text';
 
 const instructions = (mode: AssistantMode, rootAt?: number) =>
   `${rules}\nCurrent mode: ${mode}. Commands as root on this server: ${rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`;
@@ -878,6 +878,7 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, async (current) => {
       if (this.runs.has(id)) throw new ConflictException('Wait for this answer to finish before summarising.');
       if (!current.choice || !canCompact(current)) throw new ConflictException('There is too little to summarise. Keep talking first.');
+      this.standby.cancel();
       return this.ask(userId, { conversation: id, ...current.choice, text: '' }, port, { manual: true });
     });
   }
@@ -1192,8 +1193,31 @@ export class AssistantService implements OnModuleDestroy {
         return;
       }
       run.meter = new ContextMeter(conversation, message, conversation.context ?? estimate(request.question));
-      const standby = place ? this.standby.take(place, startup, stop.signal) : undefined;
-      for await (const event of askHost(request, stop.signal, standby)) {
+      let clean =
+        !run.resuming && !conversation.memory && !message.parts.length && conversation.mode !== 'full' && conversation.mode !== 'unattended';
+      const keep =
+        place && clean
+          ? this.standby.continuation({ ...place, conversation: conversation.id }, startup, request.question, () => {
+              if (
+                !clean ||
+                stop.signal.aborted ||
+                revision !== this.standby.revision ||
+                !message.parts.length ||
+                message.parts.some((p) => p.type !== 'text') ||
+                Object.keys(conversation.suggestions).length ||
+                conversation.queued?.length
+              )
+                return;
+              const rows = conversation.messages
+                .map(turn)
+                .filter((row) => row.text)
+                .map((row) => JSON.stringify(row));
+              return `The conversation so far, one message per line:\n${rows.join('\n')}\n\n`;
+            })
+          : undefined;
+      const standby = place ? this.standby.take(place, startup, stop.signal, keep?.next) : undefined;
+      for await (const event of askHost(request, stop.signal, standby, keep)) {
+        if (event.compacted || event.compacting || event.steered || event.rejected || event.fallback || event.failed) clean = false;
         stop.signal.throwIfAborted();
         if (event.steer) run.steer = event.steer;
         if (event.compacting !== undefined || event.compacted) run.compacting = !!event.compacting;
@@ -1258,6 +1282,7 @@ export class AssistantService implements OnModuleDestroy {
           }
           const text = last?.type === 'text' ? last.text + event.text : event.text;
           const safe = conversation.secrets?.mask(text) ?? text;
+          if (text !== safe) clean = false;
           if (last?.type === 'text') last.text = safe;
           else message.parts.push({ type: 'text', text: safe });
         }
@@ -1298,6 +1323,7 @@ export class AssistantService implements OnModuleDestroy {
         message.problem = 'This answer could not be saved. Check the free space of this server.';
         this.logger.error('A conversation with the assistant could not be saved', error);
       });
+      if (!advance || message.problem) this.standby.cancel();
       this.runs.delete(conversation.id);
       run.changed.complete();
       if (advance && !message.problem) {

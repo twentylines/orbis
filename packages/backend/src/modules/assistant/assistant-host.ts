@@ -26,6 +26,7 @@ export type HostEvent = {
   text?: string;
   paragraph?: true;
   done?: true;
+  kept?: string;
   failed?: string;
   said?: string;
 };
@@ -122,7 +123,7 @@ type Place = { userId: number; sessionId: string; conversation?: string };
 
 export class Standby {
   revision = 0;
-  private waiting?: { id: string; place: Place; startup: Startup; stop: AbortController };
+  private waiting?: { id: string; place: Place; startup: Startup; stop: AbortController; prefix?: string };
 
   constructor(private readonly connected: (place: Place) => boolean) {}
 
@@ -172,10 +173,40 @@ export class Standby {
     );
   }
 
-  take(place: Place, startup: Startup, signal: AbortSignal) {
+  continuation(place: Place, startup: Startup, question: string, history: () => string | undefined) {
+    const revision = this.revision;
+    const prefix = this.matches(place, startup) ? this.waiting?.prefix : undefined;
+    const next = prefix && question.startsWith(prefix) ? question.slice(prefix.length) : undefined;
+    if (prefix && !next) this.cancel();
+    return {
+      next,
+      hold: (id: string, response: http.IncomingMessage, stop: AbortController) => {
+        if (this.revision !== revision || this.waiting || !this.current(place) || stop.signal.aborted) return false;
+        const prefix = history();
+        if (!prefix) return false;
+        if (response.destroyed) return false;
+        response.once('error', () => stop.abort());
+        this.waiting = { id, place, startup, stop, prefix };
+        const end = Date.now() + 120_000;
+        const watch = setInterval(() => {
+          if (Date.now() >= end || !this.current(place)) stop.abort();
+        }, 250);
+        const release = () => {
+          clearInterval(watch);
+          if (this.waiting?.id === id) this.waiting = undefined;
+        };
+        response.once('close', release);
+        response.once('end', release);
+        stop.signal.addEventListener('abort', release, { once: true });
+        return true;
+      },
+    };
+  }
+
+  take(place: Place, startup: Startup, signal: AbortSignal, next?: string) {
     const pending = this.waiting;
     if (!pending) return;
-    if (pending.stop.signal.aborted || !this.current(place) || !this.matches(place, startup)) {
+    if ((pending.prefix && !next) || pending.stop.signal.aborted || !this.current(place) || !this.matches(place, startup)) {
       this.waiting = undefined;
       pending.stop.abort();
       return;
@@ -186,9 +217,14 @@ export class Standby {
   }
 }
 
-/** The program lives as long as this connection, so whoever stops reading also stops the program. */
-export const askHost = (question: HostQuestion, signal: AbortSignal, standby?: string) =>
-  events<HostEvent>('answer', { ...question, live: !!question.key, standby }, signal);
+type Continuation = ReturnType<Standby['continuation']>;
+export const askHost = (question: HostQuestion, signal: AbortSignal, standby?: string, keep?: Continuation) =>
+  events<HostEvent>(
+    'answer',
+    { ...question, live: !!question.key, standby, keep: keep ? true : undefined, next: standby ? keep?.next : undefined },
+    signal,
+    keep,
+  );
 export const steerHost = (id: string, text: string, signal: AbortSignal) =>
   open('/v1/assistant/steer', { id, text }, within(5000, signal)).then(whole);
 export type Invitation = { id: string; url: string; userCode?: string };
@@ -202,18 +238,39 @@ export const readModels = async (program: string, sha256: string, refresh: boole
     refresh?: boolean;
   };
 
-async function* events<T>(endpoint: string, question: unknown, signal: AbortSignal): AsyncGenerator<T> {
-  const response = await open(`/v1/assistant/${endpoint}`, question, signal);
-  if (response.statusCode !== 200) {
-    await whole(response);
-    return;
-  }
-  let rest = '';
-  for await (const chunk of response.setEncoding('utf8')) {
-    const lines = (rest + chunk).split('\n');
-    rest = lines.pop() ?? '';
-    if (rest.length > maximumLine) throw new HostProblem('The Orbis host service sent more than Orbis accepts.');
-    for (const line of lines) if (line) yield JSON.parse(line) as T;
+async function* events<T>(endpoint: string, question: unknown, signal: AbortSignal, keep?: Continuation): AsyncGenerator<T> {
+  const stop = new AbortController();
+  const abort = () => stop.abort();
+  signal.throwIfAborted();
+  signal.addEventListener('abort', abort, { once: true });
+  let held = false;
+  let response: http.IncomingMessage | undefined;
+  try {
+    response = await open(`/v1/assistant/${endpoint}`, question, stop.signal);
+    if (response.statusCode !== 200) {
+      await whole(response);
+      return;
+    }
+    let rest = '';
+    for await (const chunk of response.setEncoding('utf8').iterator({ destroyOnReturn: false })) {
+      const lines = (rest + chunk).split('\n');
+      rest = lines.pop() ?? '';
+      if (rest.length > maximumLine) throw new HostProblem('The Orbis host service sent more than Orbis accepts.');
+      for (const line of lines)
+        if (line) {
+          const value = JSON.parse(line);
+          if (keep && value.done === true && typeof value.kept === 'string') {
+            held = keep.hold(value.kept, response, stop);
+            if (held) response.resume();
+            yield value as T;
+            return;
+          }
+          yield value as T;
+        }
+    }
+  } finally {
+    signal.removeEventListener('abort', abort);
+    if (!held) response?.destroy();
   }
 }
 
