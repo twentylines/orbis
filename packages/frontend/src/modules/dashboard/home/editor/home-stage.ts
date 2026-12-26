@@ -199,7 +199,9 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
     /** The tile somebody holds. It follows the hand, not its place. */
     hold(id: string | undefined) {
       held = id;
-      if (id === undefined) return;
+      if (id === undefined) return void frames.rest(() => held === undefined && grid.style.removeProperty('z-index'));
+      // A smaller Home is a layer of its own, and what is carried out of the drawer must not slide below it.
+      if (scale() !== 1) grid.style.zIndex = '14';
       const figure = figures.get(id);
       if (figure) figure.lift.target = 103.5;
     },
@@ -297,7 +299,7 @@ export function createHomeStage(grid: HTMLElement, columns: number, frames: Fram
         figure.element.querySelector('.home-old')?.remove();
         for (const name of ['translate', 'scale']) figure.element.style.removeProperty(name);
       }
-      for (const name of ['transform', 'margin-bottom']) grid.style.removeProperty(name);
+      for (const name of ['transform', 'margin-bottom', 'z-index']) grid.style.removeProperty(name);
     },
   };
 }

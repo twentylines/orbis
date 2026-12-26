@@ -42,7 +42,7 @@
   --desktop-content-fill: var(--desktop-surface);
   --desktop-chrome: var(--orbis-chrome, var(--desktop-base-chrome));
   --desktop-dock-surface: var(--orbis-dock-surface, var(--desktop-chrome));
-  --desktop-dock-tone: rgb(from var(--desktop-surface) r g b / 1);
+  --desktop-dock-tone: rgb(from var(--desktop-surface) r g b / max(alpha, 0.9));
   --desktop-dock-tone-ink: var(--desktop-ink);
   --desktop-muted: var(--orbis-muted, var(--desktop-base-muted));
   --desktop-accent: var(--orbis-accent, var(--desktop-base-accent));
@@ -286,8 +286,8 @@ html[data-desktop-preset="blush"] {
 }
 
 html[data-desktop-mode="dark"] {
-  --desktop-dock-tone: color-mix(in oklab, var(--desktop-accent) 92%, rgb(from var(--desktop-surface) r g b / 1));
-  --desktop-dock-tone-ink: rgb(from var(--desktop-surface) r g b / 1);
+  --desktop-dock-tone: color-mix(in oklab, var(--desktop-accent) 92%, rgb(from var(--desktop-surface) r g b / max(alpha, 0.9)));
+  --desktop-dock-tone-ink: rgb(from var(--desktop-surface) r g b / max(alpha, 0.9));
   --desktop-search-menu-filter: var(--desktop-glass-chrome-filter);
   --desktop-default-chrome-filter: blur(14px) saturate(1.2);
   --desktop-menu-muted: var(--orbis-menu-muted, var(--desktop-chrome-ink));
