@@ -12,7 +12,8 @@ export function prepareAssistant({ program, model, effort, mode, conversation }:
   const now = Date.now();
   if (now - (last.get(key) ?? Number.NEGATIVE_INFINITY) < every) return;
   last.set(key, now);
-  sendJson('/api/assistant/prepare', { body: { program, model, effort, mode, ...(conversation ? { conversation } : {}) }, keepalive: true }).catch(
-    () => undefined,
-  );
+  sendJson('/api/assistant/prepare', {
+    body: { program, model: model || undefined, effort: effort || undefined, mode, conversation },
+    keepalive: true,
+  }).catch(() => undefined);
 }
