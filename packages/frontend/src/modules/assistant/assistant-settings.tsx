@@ -310,7 +310,7 @@ export function AssistantSettings() {
               ))}
               {forbid.error ? <InlineFeedback>{forbid.error.message}</InlineFeedback> : null}
               <p className="assistant-privacy">
-                Your questions and what the assistant looks up go to the company of the tool, and count against the plan of the account.
+                Your questions and what the assistant looks up are sent to Anthropic or OpenAI, and use your plan there.
               </p>
             </>
           )}
