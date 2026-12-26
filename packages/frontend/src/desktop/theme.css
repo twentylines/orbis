@@ -601,7 +601,7 @@ body[data-has-orbis-theme] .alert:has(> .alert-icon) {
   align-items: center;
   gap: 8px 12px;
 }
-body[data-has-orbis-theme] .alert:has(> .alert-icon) > :not(.alert-icon) {
+body[data-has-orbis-theme] :is(.alert > *):not(.alert-icon):is(.alert-icon ~ *, :has(~ .alert-icon)) {
   grid-column: 2;
   min-width: 0;
   margin: 0;

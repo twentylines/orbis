@@ -156,7 +156,7 @@ section h2:where([part="widget.title"]) {
 :where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge"]:not([data-second])) {
   --side: calc(84 * var(--orbis-u));
 }
-:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge.icon"] > *) {
+:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge.icon"] > :is(svg, img)) {
   inline-size: calc(30 * var(--orbis-u));
   block-size: calc(30 * var(--orbis-u));
 }
