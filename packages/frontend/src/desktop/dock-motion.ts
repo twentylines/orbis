@@ -290,11 +290,16 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     }
   };
 
+  const toolSizes = new ResizeObserver(() => layout());
   const update = (next: DockMotionState) => {
     const previous = state;
     const same = (Object.keys(next) as (keyof DockMotionState)[]).every((key) => previous[key] === next[key]);
     if (same) return;
     state = next;
+    if (next.tools !== previous.tools) {
+      if (next.tools) toolSizes.observe(tools);
+      else toolSizes.disconnect();
+    }
     if (previous.collapsed && !next.collapsed) expandedAt = performance.now();
     if (next.selected >= 0 && (next.selected !== previous.selected || lead.target !== next.selected)) {
       if (previous.selected < 0) {
@@ -411,7 +416,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   stage.hover(items, apps, wake, { pop: () => !drag, lift: () => !state.collapsed });
 
   const refresh = stage.watch(
-    [...items.map(({ label }) => label), tools],
+    items.map(({ label }) => label),
     () => {
       measure();
       layout(true);
@@ -429,6 +434,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     update,
     start(initial: DockMotionState) {
       state = initial;
+      if (initial.tools) toolSizes.observe(tools);
       if (initial.selected >= 0) {
         lead.snap(initial.selected);
         trail.snap(initial.selected);
@@ -440,6 +446,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     },
     dispose() {
       window.clearTimeout(resync);
+      toolSizes.disconnect();
       frames.disconnect();
       apps.dispose();
       stage.clear();
