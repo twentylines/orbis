@@ -137,8 +137,8 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
-        // The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
+      if (shutdown || coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
+        // After a shutdown there is nothing to reload from. The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }
       try {
@@ -155,7 +155,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return () => {
       window.removeEventListener('vite:preloadError', handlePreloadError);
     };
-  }, []);
+  }, [shutdown]);
 
   return (
     <html
