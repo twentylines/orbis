@@ -65,6 +65,7 @@ export async function installFreshApp(input: {
   requestId: string;
   ownership: InstallRequestOwnership;
   retried?: boolean;
+  previous?: string;
   form: AppEventFormInput;
   report: (phase: TaskPhase, percent?: number) => Promise<void>;
   error: (error: unknown) => Promise<{ success: false; message: string }>;
@@ -111,10 +112,15 @@ export async function installFreshApp(input: {
   };
   try {
     const { app, ledger } = await freshOwner();
-    await cleanPreviousInstall(input.docker, input.appUrn, async () => {
-      await freshOwner();
-      if (!(await freshInstallCandidate(freshPaths))) throw fail();
-    });
+    await cleanPreviousInstall(
+      input.docker,
+      input.appUrn,
+      async () => {
+        await freshOwner();
+        if (!(await freshInstallCandidate(freshPaths))) throw fail();
+      },
+      input.previous,
+    );
     await input.report('preparing');
     changed = true;
     await directory(paths.appInstalledDir, 0o750);

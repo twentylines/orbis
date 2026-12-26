@@ -244,6 +244,7 @@ export async function approval(
   if (tool === 'install_app') {
     changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
     if (
+      !plan.seen &&
       !plan.targets.length &&
       !suggestion.personal &&
       access.complete &&

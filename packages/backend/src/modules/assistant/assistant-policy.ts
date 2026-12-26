@@ -19,8 +19,9 @@ export function dangerousRequest(input: Record<string, unknown>) {
   return dangerous(request);
 }
 
-export function requiresConfirmation({ tool, input, transfer, remote }: Suggestion) {
+export function requiresConfirmation({ tool, input, transfer, remote, plan }: Suggestion) {
   if (remote) return remote.requiresConfirmation !== false;
+  if (tool === 'install_app' && plan.seen) return true;
   if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return true;
   if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
