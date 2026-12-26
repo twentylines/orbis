@@ -136,9 +136,9 @@ impl System {
     }
 
     /// The only package this may install without a review, with a fixed command.
-    fn missing_tool(&self) -> Option<Vec<String>> {
+    fn setup_command(&self) -> Option<Vec<String>> {
         let command = if self.is(&RPM) {
-            "/usr/bin/dnf -y --setopt=install_weak_deps=False install -- PackageKit"
+            "/usr/bin/dnf -y --setopt=install_weak_deps=False install PackageKit"
         } else if self.is(&ARCH) {
             "/usr/bin/pacman -S --needed --noconfirm -- packagekit"
         } else if self.is(&ROLLING_SUSE) || self.is(&["opensuse-leap"]) {
@@ -146,7 +146,11 @@ impl System {
         } else {
             return None;
         };
-        let command = words(command);
+        Some(words(command))
+    }
+
+    fn missing_tool(&self) -> Option<Vec<String>> {
+        let command = self.setup_command()?;
         (self.manager().is_err()
             && !packagekit::present()
             && Path::new(&command[0]).is_file()
@@ -1084,6 +1088,22 @@ mod tests {
         assert!(ask("mageia", "", kit()).unwrap().contains("by itself"));
         let missing = "Install PackageKit to update this system from Orbis.";
         assert_eq!(ask("fedora", "", Err(refuse(missing))).as_deref(), Some(missing));
+    }
+
+    #[test]
+    fn packagekit_install_works_with_dnf4_and_dnf5() {
+        for system in ["ID=fedora", "ID=rocky\nID_LIKE=rhel"] {
+            assert_eq!(
+                System::parse(system).setup_command().unwrap(),
+                [
+                    "/usr/bin/dnf",
+                    "-y",
+                    "--setopt=install_weak_deps=False",
+                    "install",
+                    "PackageKit"
+                ]
+            );
+        }
     }
 
     #[test]
