@@ -675,6 +675,7 @@ export class AssistantService implements OnModuleDestroy {
     for (const message of conversation.messages) {
       if (message.state === 'running' && this.runs.get(conversation.id)?.message !== message) {
         message.state = 'stopped';
+        message.parts = message.parts.filter((part) => part.type !== 'view' || !part.isPending);
         for (const part of message.parts)
           if (part.type === 'compaction' && part.state === 'running') {
             part.state = 'failed';

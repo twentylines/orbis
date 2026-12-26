@@ -1,0 +1,133 @@
+import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
+import { fromAny, fromPartial } from '@total-typescript/shoehorn';
+import { expect, it } from 'vitest';
+import type { AgentApi } from '../../agent-access/agent-api';
+import { Secrets } from '../assistant-secrets';
+import { showView } from '../assistant-view';
+import { fillView, type Peer, ranked, writtenView } from '../assistant-view-sources';
+
+const GB = 1024 ** 3;
+const app = (id: string, name: string, status = 'running', version = 1) => ({
+  app: { status, port: 8096, openPort: true, version, createdAt: 1, config: {} },
+  info: { urn: `${id}:store`, name, version: '1.0', port: 8096, form_fields: [] },
+  metadata: { latestVersion: 2, latestDockerVersion: '2.0' },
+});
+const task = (id: string, more: object) => ({ id, appUrn: `${id}:store`, createdAt: '2026-01-01', updatedAt: '2026-01-01', ...more });
+const container = (id: string, cpuPercent: number, more: object = {}) => ({
+  appUrn: `${id}:store`,
+  name: id,
+  health: 'healthy',
+  cpuPercent,
+  memoryBytes: cpuPercent * GB,
+  receivedBytes: GB,
+  transmittedBytes: GB,
+  ...more,
+});
+const read: Record<string, unknown> = {
+  '/apps/installed': { installed: [app('films', 'Films', 'stopped'), app('photos', 'Photos', 'running', 2), app('notes', 'Notes', 'stopped', 2)] },
+  '/tasks': {
+    tasks: [
+      task('films', { action: 'start', status: 'failed', error: 'Port 8096 is already used by Plex.\nat bind' }),
+      task('notes', { action: 'stop', status: 'succeeded' }),
+    ],
+  },
+  '/system/containers': { available: true, containers: [container('photos', 2), container('photos', 1, { name: 'db' }), container('films', 0)] },
+  '/system/load': { cpuLoad: 6.4, percentUsedMemory: 35, percentUsed: 57 },
+  '/system/installed-software': { osName: 'Debian', osVersion: '13', dockerVersion: '29.1' },
+  '/system/build': { version: '0.9.15' },
+};
+const settings = { internalIp: '10.0.0.2', listenIp: '0.0.0.0', port: 80, sslPort: 443, localDomain: 'home.lan' };
+const message = (parts: unknown[] = []) => fromAny<AssistantMessage, unknown>({ id: 'answer', role: 'assistant', at: 1, parts });
+async function show(
+  source: string,
+  { routes = {}, parts, ...more }: { routes?: object; parts?: unknown[]; app?: string; rows?: unknown; peer?: () => Promise<Peer> } = {},
+) {
+  const known = { ...read, ...routes } as Record<string, unknown>;
+  const api = fromPartial<AgentApi>({ get: async (route: string) => known[route] ?? {}, call: async () => ({ userSettings: settings, user: {} }) });
+  const answer = message(parts);
+  const filled = await fillView(source, { api, message: answer, ...more });
+  const { shown } = JSON.parse(showView(answer, { title: filled.title }, new Secrets(), undefined, filled.source)) as { shown: string };
+  const part = answer.parts.at(-1);
+  if (part?.type !== 'view') throw new Error('no view');
+  return { shown: shown.replaceAll('\u00a0', ' '), view: part.view, rows: part.view.lists['own.rows'] ?? [] };
+}
+
+it('puts the apps that need somebody first and says why they stopped', async () => {
+  const { rows, view } = await show('apps');
+  expect(view.kind).toBe('apps');
+  expect(rows).toMatchObject([
+    { title: 'Films', level: 'error', line: 'Port 8096 is already used by Plex.', action: 'start' },
+    { title: 'Notes', level: 'success', state: 'Off', action: 'start' },
+    { title: 'Photos', level: 'success', state: 'Running' },
+  ]);
+  const { rows: ill } = await show('apps', {
+    app: 'photos:store',
+    routes: { '/system/containers': { available: true, containers: [container('photos', 1, { health: 'unhealthy' })] } },
+  });
+  expect(ill).toMatchObject([{ title: 'Photos', level: 'warning', action: 'logs' }]);
+  await expect(show('apps', { app: 'nothing:store' })).rejects.toThrow('not installed');
+});
+
+it('adds up the containers of an app and keeps the small ones in one row', async () => {
+  expect((await show('cpu')).rows).toEqual([{ title: 'Photos', icon: 'photos:store', value: 3, share: 100 }]);
+  expect((await show('memory')).shown).toContain('3 GB');
+  const rows = ranked(Array.from({ length: 10 }, (_, index) => ({ title: `App ${index}`, value: index + 1 })));
+  expect(rows).toHaveLength(7);
+  expect(rows.at(-1)).toMatchObject({ title: '4 others', value: 10, share: 100 });
+  await expect(show('cpu', { routes: { '/system/containers': { available: false } } })).rejects.toThrow('Docker');
+});
+
+it('tells a fine backup from one that needs somebody', async () => {
+  const lane = (more: object) => ({
+    routes: {
+      '/system-backups/history': {
+        available: true,
+        moments: [
+          { at: 1e12, apps: [{ complete: false }] },
+          { at: 9e11, apps: [] },
+        ],
+        ...more,
+      },
+    },
+  });
+  const fine = await show('backups', lane({ next: 2e12, place: { state: 'ready', freeBytes: GB } }));
+  expect(fine.view.values).toMatchObject({ 'own.level': 'success', 'own.last': 1e12, 'own.kept': 2 });
+  expect(fine.view.lists['own.moments']).toMatchObject([{ level: 'success' }, { level: 'warning' }]);
+  expect((await show('backups', lane({ place: { state: 'away' } }))).shown).toContain('The disk is not connected');
+  expect((await show('backups', lane({ moments: [] }))).shown).toContain('No backup yet');
+});
+
+it('writes updates and what this answer changed as before and after', async () => {
+  const { rows, view } = await show('updates');
+  expect(rows).toMatchObject([{ title: 'Films', before: '1.0', after: '2.0' }]);
+  expect(view.values['own.action']).toBe('update');
+  const parts = [{ type: 'action', state: 'done', approval: { changes: [{ label: 'Port', before: '80', after: '8080' }] } }];
+  expect((await show('changes', { parts })).rows).toMatchObject([{ title: 'Port', before: '80', after: '8080' }]);
+  await expect(show('changes', { parts: [{ ...parts[0], state: 'failed' }] })).rejects.toThrow('Nothing was changed');
+});
+
+it('describes this server, a paired one and one that is away', async () => {
+  expect((await show('server')).view.values).toMatchObject({ 'own.name': 'This server', 'own.address': '10.0.0.2', 'own.cpu': 6.4 });
+  const about = { name: 'Hades', url: 'http://10.0.0.3/' };
+  const rows = [
+    { title: 'Model', value: 'OptiPlex' },
+    { title: 'Docker', value: 'a guess' },
+    { title: 'Memory', value: '32 GB' },
+  ];
+  const paired = await show('server', { rows, peer: async () => ({ ...about, latency: 3, read: { software: { dockerVersion: '29.1' } } }) });
+  expect(paired.view.values).toMatchObject({ 'own.model': 'OptiPlex', 'own.latency': 3, 'own.state': 'Online' });
+  expect(paired.rows).toMatchObject([
+    { title: 'Memory', value: '32 GB' },
+    { title: 'Docker', value: '29.1' },
+  ]);
+  const away = await show('server', { peer: async () => about });
+  expect(away.view.values).toMatchObject({ 'own.state': 'Offline', 'own.level': 'error', 'own.address': '10.0.0.3' });
+  expect(away.rows).toEqual([]);
+});
+
+it('draws the rows of the AI, and refuses bars without numbers', () => {
+  expect(writtenView('facts', [{ title: 'People', value: 3 }], undefined).data).toMatchObject({ rows: [{ title: 'People', value: '3' }] });
+  expect(() => writtenView('bars', [{ title: 'Photos', value: '3 GB' }], 'bytes')).toThrow('number');
+  expect(() => writtenView('bars', [{ value: 3 }], 'bytes')).toThrow('title');
+  expect(() => writtenView('facts', [], undefined)).toThrow('Send rows');
+});

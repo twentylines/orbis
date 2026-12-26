@@ -2017,6 +2017,29 @@ it('draws and replaces a view in place, returns corrections and keeps only a sho
   expect(questions.at(-1)?.question).not.toContain(template);
 });
 
+it('holds the place of a view while its numbers are read, and leaves nothing behind when they cannot be', async () => {
+  await enable();
+  const replies: Awaited<ReturnType<typeof use>>[] = [];
+  program = async ({ key }, say) => {
+    replies.push(await use(key, 'show_view', { source: 'changes' }));
+    replies.push(await use(key, 'show_view', { source: 'server', peer: 'nobody' }));
+    replies.push(await use(key, 'show_view', { source: 'server' }));
+    replies.push(await use(key, 'show_view', { title: 'Longest', kind: 'bars', rows: [{ title: 'One', value: 3 }] }));
+    say({ done: true });
+  };
+  const { id } = await ask('How is this server?');
+  const { parts } = await ended(id);
+  expect(replies.map((r) => r.error)).toEqual([true, true, false, false]);
+  expect(replies[0]?.text).toContain('Nothing was changed');
+  expect(replies[1]?.text).toContain('list_servers');
+  const views = parts.filter((part) => part.type === 'view');
+  expect(views).toMatchObject([
+    { title: 'Server', view: { kind: 'server' } },
+    { title: 'Longest', view: { kind: 'bars' } },
+  ]);
+  expect(views.some((part) => part.isPending)).toBe(false);
+});
+
 it('says what is being read while it is read, and how long it took', async () => {
   await enable();
   const log = Promise.withResolvers<{ text: string; truncated: boolean }>();

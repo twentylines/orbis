@@ -56,6 +56,20 @@ describe('the kinds of answers a theme paints', () => {
     for (const one of ['answers in 3 ms', '6%', 'Intel UHD 630']) expect(here).toContain(one);
   });
 
+  it('leaves out what is not known, also when it is given as undefined', () => {
+    const said = words('server', {
+      name: 'Hades',
+      level: 'success',
+      state: 'Online',
+      model: undefined,
+      latency: undefined,
+      url: undefined,
+      rows: [],
+    });
+    expect(said).toContain('Online');
+    expect(said).not.toContain('answers in');
+  });
+
   it('says nothing about a backup that does not exist yet', () => {
     const none = words('backups', { level: 'warning', line: 'No backup yet', kept: 0, moments: [] });
     expect(none).toContain('No backup yet');
