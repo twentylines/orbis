@@ -29,17 +29,16 @@ import { widgetReference } from './widget-guide.js';
 
 const table = (rows: (readonly string[])[]) => rows.map((row) => `- ${row.filter(Boolean).join(': ')}`).join('\n');
 
-/** Everything a person or an AI needs to write a theme or a widget, made from the registry so that it is never out of date. */
-export function referenceText() {
-  return `# Daymoon Engine — Orbis themes and widgets, version ${engineVersion}
+/** Made from the registry, so that it is never out of date. */
+export const sections = {
+  about: () => `# Daymoon Engine — Orbis themes and widgets, version ${engineVersion}
 
 A theme is a folder. Only theme.json is required, with api, id, name and version. Orbis finds the rest by name:
 theme.css, templates/<name>.html and files in assets. A widget is a folder with widget.json, template.html, and widget.css if it needs one.
 No scripts, no addresses outside the folder.
 "api" is the Daymoon Engine the folder was made for: ${contractVersion}, or a version such as "1.2" in quotes when it uses names added in 1.2. Orbis with a
-newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
-
-## Smallest theme
+newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.`,
+  smallest: () => `## Smallest theme
 
 theme.json
 {
@@ -51,36 +50,29 @@ theme.json
 }
 
 theme.css
-[part="window.title"][active] { background: linear-gradient(#0a5be0, #0a45b8); color: #fff }
-
-## Tokens (theme.json "tokens", and "dark" for dark mode; in theme.css as var(--accent))
+[part="window.title"][active] { background: linear-gradient(#0a5be0, #0a45b8); color: #fff }`,
+  tokens: () => `## Tokens (theme.json "tokens", and "dark" for dark mode; in theme.css as var(--accent))
 ${table(Object.entries(tokens).map(([name, { type, about }]) => [name, `${type}. ${about}`]))}
 
 More for theme.css, set by Orbis: ${Object.entries(shellValues)
     .map(([name, about]) => `var(--${name}) ${about}`)
-    .join(' ')}
-
-## Colour schemes (theme.json "schemes")
+    .join(' ')}`,
+  schemes: () => `## Colour schemes (theme.json "schemes")
 [{ "id": "sage", "name": "Sage", "tokens": { "accent": "#75854a" }, "dark": {}, "wallpaper": "assets/sage.webp" }]
-Each changes only what it names. In theme.css: :root[scheme="sage"] { --own-name: value }. "wallpaper" also exists for the whole theme.
-
-## Choices (theme.json "presentation", with "phone" and "tablet" for what differs there)
+Each changes only what it names. In theme.css: :root[scheme="sage"] { --own-name: value }. "wallpaper" also exists for the whole theme.`,
+  choices: () => `## Choices (theme.json "presentation", with "phone" and "tablet" for what differs there)
 ${table(Object.entries(presentation).map(([name, { about, values }]) => [name, `${values.join(' | ')}. ${about}`]))}
-categories also takes one value per page: { "settings": "windows", "home": "icons" }.
-
-## Movements (theme.json "motion")
+categories also takes one value per page: { "settings": "windows", "home": "icons" }.`,
+  movements: () => `## Movements (theme.json "motion")
 { "window": "titlebar", "ms": 240 }
 ${table(Object.entries(windowFlights))}
-Without "motion" it is "orbis". Your own animations in theme.css always work. Nobody sees any of them who asked for less motion.
-
-## Own sizes of Orbis (theme.json "limits")
-${table(Object.entries(ownLimits).map(([name, rule]) => [name, `${'minimum' in rule ? `${rule.minimum} to ${rule.maximum} pixels. ` : 'true | false. '}${rule.about}`]))}
-
-## Windows (theme.json "windows")
+Without "motion" it is "orbis". Your own animations in theme.css always work. Nobody sees any of them who asked for less motion.`,
+  sizes: () => `## Own sizes of Orbis (theme.json "limits")
+${table(Object.entries(ownLimits).map(([name, rule]) => [name, `${'minimum' in rule ? `${rule.minimum} to ${rule.maximum} pixels. ` : 'true | false. '}${rule.about}`]))}`,
+  windows: () => `## Windows (theme.json "windows")
 { "settings.security": { "title": "Private Access", "width": 420, "height": 460, "fixed": true, "bars": ["menubar"] } }
-By page, by category, or "app" for the window of one app, whose title may hold {app.title}. The title of a page or category is its name everywhere: under icons, in lists, in search and in the address. "bars" says which of ${windowBars.join(', ')} stay.
-
-## Parts (theme.css: [part="name"][state])
+By page, by category, or "app" for the window of one app, whose title may hold {app.title}. The title of a page or category is its name everywhere: under icons, in lists, in search and in the address. "bars" says which of ${windowBars.join(', ')} stay.`,
+  parts: () => `## Parts (theme.css: [part="name"][state])
 ${table(
   Object.keys(parts).map((name) => {
     const info = partInfo(name);
@@ -96,9 +88,8 @@ ${table([['Dark mode', ':root[dark] { --own-name: value }, and [part="..."] uses
 At most ${limits.cssRules} rules. z-index from -1 to ${limits.zIndex}, blur up to ${limits.blur}px. Animations use transform and opacity and end within ${limits.animationSeconds} seconds;
 only progress, startup and power.wake may repeat without end. No !important, @import, nesting or position: fixed.
 No hover tooltips: no title="...", and no words that appear when something is pointed at. Show the words, or give the picture alt="...", which names it for
-screen readers. Charts still show their values at the pointer.
-
-## Templates
+screen readers. Charts still show their values at the pointer.`,
+  templates: () => `## Templates
 Files in templates: ${filesOf(templateNames.filter((name) => name !== 'widget'))}. A widget has template.html.
 <name> of a page is ${pages.join(', ')}, app (one app), or a category such as settings.security.
 Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file.
@@ -137,24 +128,20 @@ ${table(
       ],
     ];
   }),
-)}
-
-## Slots
-${table(Object.entries(slots).map(([name, { about, required, in: where }]) => [name, `${filesOf(where)}. ${about}${required ? ' Required.' : ''}`]))}
-
-## Actions (<part name="button" action="..." target="...">)
-${table(Object.entries(actions).map(([name, { about, target }]) => [name, `${about}${target ? ` target: ${target}.` : ''}`]))}
-
-## Values
+)}`,
+  slots: () => `## Slots
+${table(Object.entries(slots).map(([name, { about, required, in: where }]) => [name, `${filesOf(where)}. ${about}${required ? ' Required.' : ''}`]))}`,
+  actions: () => `## Actions (<part name="button" action="..." target="...">)
+${table(Object.entries(actions).map(([name, { about, target }]) => [name, `${about}${target ? ` target: ${target}.` : ''}`]))}`,
+  values: () => `## Values
 ${table(
   Object.keys(data).map((name) => {
     const info = valueInfo(name);
     const where = info?.in && filesOf(info.in).length < 120 ? ` Only in ${filesOf(info.in)}.` : '';
     return [name, `${info?.type}. ${info?.about}${info?.values ? ` One of ${info.values.join(', ')}.` : ''}${where}`];
   }),
-)}
-
-## Lists
+)}`,
+  lists: () => `## Lists
 ${table(
   Object.entries(lists).map(([name, { about, fields }]) => [
     name,
@@ -162,9 +149,8 @@ ${table(
       .map((field) => `{${field}}`)
       .join(' ')}.`,
   ]),
-)}
-
-## Store page (theme.json or widget.json, all optional)
+)}`,
+  store: () => `## Store page (theme.json or widget.json, all optional)
 {
   "author": { "name": "Your name", "url": "https://example.com" },
   "licence": "CC0-1.0",
@@ -178,17 +164,18 @@ ${table(
   "changes": [{ "version": "1.0.0", "date": "2026-12-25", "notes": "First version." }]
 }
 In widget.json "icon" is a name such as "disk", not a picture. Icons are listed under "Blocks of a widget".
-README.md is the long description. Orbis counts screens, sounds, icons and colour schemes itself.
+README.md is the long description. Orbis counts screens, sounds, icons and colour schemes itself.`,
+  widgets: () => widgetReference(),
+  modules: () => `## Modules
+${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}`,
+  sounds: () => `## Sounds (theme.json "sounds", mp3, ogg or wav)
+${table(Object.entries(sounds))}`,
+  icons: () => `## Icons (theme.json "icons", png or webp, or { "small": "...", "large": "..." })
+${iconNames.join(', ')}`,
+} as const;
 
-${widgetReference()}
-
-## Modules
-${table(Object.entries(modules).map(([name, { about }]) => [name as ModuleName, about]))}
-
-## Sounds (theme.json "sounds", mp3, ogg or wav)
-${table(Object.entries(sounds))}
-
-## Icons (theme.json "icons", png or webp, or { "small": "...", "large": "..." })
-${iconNames.join(', ')}
-`;
-}
+/** Everything a person or an AI needs to write a theme or a widget. */
+export const referenceText = () =>
+  `${Object.values(sections)
+    .map((section) => section())
+    .join('\n\n')}\n`;

@@ -1,6 +1,7 @@
 import { formatBytes } from '@/lib/format-bytes';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
-import { useId, useRef, useState, type MouseEvent } from 'react';
+import { starterId, starterTheme } from '@runtipi/common/schemas/theme/starter';
+import { useEffect, useId, useRef, useState, type MouseEvent } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
@@ -9,22 +10,28 @@ import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dia
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { focusQuietly, OwnTheme, ThemeGuideLink } from './own-theme';
 import { ThemePicture } from './theme-picture';
 import {
+  filesOfFolder,
   followNow,
   themeRequests,
+  ThemeRefused,
   usable,
   useInstalledThemes,
   useShownTheme,
   useStoreThemes,
   useThemeChanges,
   type InstalledTheme,
+  type Replacement,
+  type SentTheme,
 } from './themes-api';
 import './themes.css';
 
 type Author = string | InstalledTheme['author'];
 const nameOf = (author: Author) => (typeof author === 'string' ? author : author?.name);
 type Removal = { theme: InstalledTheme; point?: ConfirmationPoint; open: boolean };
+type Exchange = { theme: SentTheme; installed: Replacement; open: boolean };
 
 export function ThemeStore({ search = '' }: { search?: string }) {
   const id = useId();
@@ -36,6 +43,10 @@ export function ThemeStore({ search = '' }: { search?: string }) {
   const { busy, problem, run, use } = useThemeChanges();
   const [message, setMessage] = useState('');
   const [removal, setRemoval] = useState<Removal | null>(null);
+  const [exchange, setExchange] = useState<Exchange | null>(null);
+  /** Copies that came from here: the next version of a folder follows without a question. */
+  const own = useRef(new Set<string>());
+  const fileButton = useRef<HTMLButtonElement>(null);
   const picker = useRef<HTMLInputElement>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const manage = user.operator && installed.data?.manage === true;
@@ -48,16 +59,34 @@ export function ThemeStore({ search = '' }: { search?: string }) {
     setMessage('');
     if (await run(name, action)) setMessage(done);
   };
+  /** The buttons can be a long way below what they have to say. */
+  const news = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (problem || message) news.current?.scrollIntoView({ block: 'nearest' });
+  }, [problem, message]);
   const close = () => setRemoval((current) => current && { ...current, open: false });
-  const add = (file?: File) => {
-    if (!file) return;
+  const add = (read: () => SentTheme, replace?: string) => {
     setMessage('');
     void run('add', async () => {
-      const { theme, withdrawn } = await themeRequests.add(file);
-      if (shown) await followNow();
+      const sent = read();
+      const answer = await themeRequests.add(sent, replace).catch((error) => {
+        if (!(error instanceof ThemeRefused && error.installed)) throw error;
+        if (own.current.has(error.installed.digest)) return themeRequests.add(sent, error.installed.digest);
+        setExchange({ theme: sent, installed: error.installed, open: true });
+      });
+      if (!answer) return;
+      const { theme, withdrawn } = answer;
+      own.current.add(theme.digest);
+      if (shown?.id === theme.id) await followNow();
       setMessage(`${theme.name} ${theme.version} was added.${withdrawn ? ` It stays off: ${withdrawn}` : ''}`);
     });
   };
+  const create = (name: string) => {
+    const taken = [...(installed.data?.themes ?? []), ...(store.data?.themes ?? [])].map((theme) => theme.id);
+    const made = starterId(name, taken);
+    add(() => starterTheme(made, name));
+  };
+  const keep = () => setExchange((current) => current && { ...current, open: false });
   const failed =
     installed.data?.problem ??
     (installed.error ? 'The installed themes could not be read. Try again.' : null) ??
@@ -73,7 +102,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
         <div className="theme-packs-toolbar">
           <span>{shown ? `Using ${shown.name}.` : 'Using Default.'}</span>
           {manage ? (
-            <Button type="button" disabled={busy !== null} onClick={() => picker.current?.click()}>
+            <Button ref={fileButton} type="button" disabled={busy !== null} onClick={() => picker.current?.click()}>
               Add from a file
             </Button>
           ) : null}
@@ -102,22 +131,29 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             aria-label="Theme file"
             hidden
             onChange={(event) => {
-              add(event.target.files?.[0]);
+              const file = event.target.files?.[0];
               event.target.value = '';
+              anchor.current = fileButton.current;
+              if (file) add(() => file);
             }}
           />
         </div>
-        {problem ? (
-          <InlineFeedback>
-            {problem.message}
-            {problem.messages.length > 1 ? (
-              <details className="theme-problems">
-                <summary>All {problem.messages.length} findings</summary>
-                <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
-              </details>
-            ) : null}
-          </InlineFeedback>
-        ) : null}
+        <div ref={news} className="theme-packs-news">
+          {problem ? (
+            <InlineFeedback>
+              {problem.message}
+              {problem.messages.length > 1 ? (
+                <details className="theme-problems">
+                  <summary>All {problem.messages.length} findings</summary>
+                  <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
+                </details>
+              ) : null}
+            </InlineFeedback>
+          ) : null}
+          <output className="theme-packs-message" aria-live="polite">
+            {message}
+          </output>
+        </div>
         {failed ? (
           <InlineFeedback variant="warning" role="status">
             {failed}
@@ -132,9 +168,6 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             ) : null}
           </InlineFeedback>
         ) : null}
-        <output className="theme-packs-message" aria-live="polite">
-          {message}
-        </output>
         {here.length || there.length ? (
           <div className="theme-packs-grid">
             {here.map((theme) => {
@@ -179,6 +212,11 @@ export function ThemeStore({ search = '' }: { search?: string }) {
                         onClick={() => void change(`allow ${theme.id}`, () => themeRequests.allow(theme.id), `${theme.name} can be used again.`)}
                       >
                         Allow again
+                      </button>
+                    ) : null}
+                    {manage && theme.source === 'file' ? (
+                      <button type="button" disabled={busy !== null} onClick={() => void run('download', () => themeRequests.download(theme))}>
+                        Download
                       </button>
                     ) : null}
                     {manage ? (
@@ -233,12 +271,38 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             {wanted ? 'No themes match your search.' : store.data?.available ? 'No themes in the store yet.' : 'No themes are installed.'}
           </p>
         )}
-        <Button asChild>
-          <a href="https://github.com/twentylines/orbis-themes#readme" target="_blank" rel="noopener noreferrer">
-            Create your own
-          </a>
-        </Button>
+        {manage ? (
+          <OwnTheme
+            busy={busy !== null}
+            onCreate={create}
+            onFolder={(files, from) => {
+              anchor.current = from;
+              add(() => filesOfFolder(files));
+            }}
+          />
+        ) : (
+          <ThemeGuideLink>Create your own</ThemeGuideLink>
+        )}
       </div>
+      <Dialog open={visible && exchange?.open === true} onOpenChange={(open) => (open ? undefined : keep())}>
+        {exchange ? (
+          <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning" onCloseAutoFocus={focusQuietly(anchor)}>
+            <DialogHeader>
+              <DialogTitle>Replace {exchange.installed.name}?</DialogTitle>
+            </DialogHeader>
+            <DialogDescription>{`Version ${exchange.installed.version} is installed. Its files are replaced with yours.`}</DialogDescription>
+            <ActionConfirmationChoices
+              confirmLabel="Replace"
+              cancelLabel="Cancel"
+              onCancel={keep}
+              onConfirm={() => {
+                keep();
+                add(() => exchange.theme, exchange.installed.digest);
+              }}
+            />
+          </AnchoredDialogContent>
+        ) : null}
+      </Dialog>
       <Dialog modal={false} open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
         {removal ? (
           <AnchoredDialogContent action anchor={anchor} point={removal.point} size="sm" data-action-tint="warning">

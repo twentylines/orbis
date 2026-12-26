@@ -1,16 +1,29 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
 import type { ShellActions } from '@/modules/widgets/template-actions';
 import { createPowerBox } from './power-box';
 
-const world = vi.hoisted(() => ({ operator: true, control: undefined as 'orbis' | 'server' | undefined, sentinel: vi.fn() }));
+const world = vi.hoisted(() => ({
+  operator: true,
+  control: undefined as 'orbis' | 'server' | undefined,
+  sentinel: vi.fn(),
+  request: vi.fn(async () => new Response(null, { status: 503 })),
+}));
+vi.mock('@/lib/dashboard-json', () => ({ sendJson: world.request }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { powerControl: world.control } }) }));
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
 vi.mock('../templates/theme-scope', async () => {
   const { themeTypes } = await vi.importActual<typeof import('../templates/template-names')>('../templates/template-names');
-  return { useThemeScope: (_: unknown, given: { values: object; lists: object }) => ({ types: themeTypes, ...given }) };
+  const { powerWords } = await vi.importActual<typeof import('../templates/power-words')>('../templates/power-words');
+  return {
+    useThemeScope: (_: unknown, { values, lists }: { values: object; lists: object }) => ({
+      types: themeTypes,
+      values: { ...powerWords(world.operator ? (world.control ?? 'orbis') : null), ...values },
+      lists,
+    }),
+  };
 });
 vi.mock('@/modules/widgets/template-actions', () => ({
   useTemplateActions: (shell: ShellActions) => ({
@@ -43,7 +56,7 @@ test.each([
   [undefined, 'orbis', 'Turn off Orbis', 'Your apps keep running.'],
   ['orbis', 'orbis', 'Turn off Orbis', 'Your apps keep running.'],
   ['server', 'server', 'Turn off this server', 'Turn off and Restart stop all apps.'],
-] as const)('with %s chosen, Restart and Turn off act on %s and the box says so', (control, target, title, text) => {
+] as const)('with %s chosen, Restart and Turn off act on %s and the box says so', async (control, target, title, text) => {
   world.control = control;
   show(all);
   screen.getByText(title);
@@ -54,11 +67,25 @@ test.each([
     ['Turn off', `turn-off-${target}`],
   ] as const) {
     fireEvent.click(screen.getByRole('button', { name }));
-    expect(world.sentinel).toHaveBeenLastCalledWith(action);
+    await waitFor(() => expect(world.sentinel).toHaveBeenLastCalledWith(action));
   }
+  expect(world.request).toHaveBeenCalledTimes(target === 'orbis' ? 3 : 1);
   fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
   expect(logOut).toHaveBeenCalledOnce();
   expect(close).toHaveBeenCalledTimes(4);
+});
+
+test('Turn off ends Orbis without a second question, in every tab', async () => {
+  world.request.mockResolvedValueOnce(Response.json({ state: 'accepted' }, { status: 202 }));
+  const said = vi.fn();
+  const channel = new BroadcastChannel('orbis-power');
+  channel.onmessage = ({ data }) => said(data);
+  show(all);
+  fireEvent.click(screen.getByRole('button', { name: 'Turn off' }));
+  await waitFor(() => expect(said).toHaveBeenCalledWith('stop-orbis'));
+  channel.close();
+  expect(world.request).toHaveBeenCalledWith('/api/host-updates/orbis/power', { body: { action: 'shutdown' }, timeout: 15_000 });
+  expect(world.sentinel).not.toHaveBeenCalled();
 });
 
 test('a button for one of the two ignores the setting', () => {

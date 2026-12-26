@@ -51,7 +51,9 @@ const show = (page: React.ReactNode) =>
   );
 const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
 
+const scrolled = vi.fn();
 beforeEach(() => {
+  Element.prototype.scrollIntoView = scrolled;
   answers.set('GET /api/themes/catalogue', () => Response.json({ available: false, problem: null, themes: [] }));
   answers.set('GET /api/themes/sign-in', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
 });
@@ -60,6 +62,7 @@ afterEach(() => {
   act(() => setLook(null));
   answers.clear();
   asked.length = 0;
+  scrolled.mockClear();
   user.operator = true;
   tryLook.mockReset().mockResolvedValue(true);
   returnToOrbis.mockReset().mockResolvedValue(true);
@@ -176,4 +179,90 @@ test('operators choose what the Turn off box of a theme acts on, and only while 
   user.operator = false;
   show(<ThemeSetting />);
   expect(control()).toBeNull();
+});
+
+const newest = { ...hills, version: '1.1.0', digest: 'd'.repeat(64) };
+const adds = (answer: (body: unknown, replace: string | null) => Response) => {
+  const seen: { body: unknown; replace: string | null }[] = [];
+  const reply = (replace: string | null) => (init?: RequestInit) => {
+    const body = init?.body instanceof FormData ? [...init.body.keys()] : JSON.parse(String(init?.body));
+    seen.push({ body, replace });
+    return answer(body, replace);
+  };
+  answers.set('POST /api/themes', reply(null));
+  for (const digest of ['a', 'd']) answers.set(`POST /api/themes?replace=${digest.repeat(64)}`, reply(digest));
+  return seen;
+};
+const inFolder = (path: string) => Object.defineProperty(new File(['{}'], 'x'), 'webkitRelativePath', { value: `my-hills/${path}` });
+const chooseFolder = (...paths: string[]) => fireEvent.change(screen.getByLabelText('Theme folder'), { target: { files: paths.map(inFolder) } });
+const isThere = ({ version, digest }: InstalledTheme) =>
+  Response.json(
+    { message: `Hills ${version} is installed.`, installed: { id: 'hills', name: 'Hills', version, source: 'file', digest } },
+    { status: 409 },
+  );
+
+test('Create your own installs a small theme under a free id', async () => {
+  installed(hills);
+  const seen = adds(() => Response.json({ theme: { id: 'hills-2', name: 'Hills', version: '1.0.0', digest: 'e'.repeat(64) } }));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  press('Create your own');
+  press('Create');
+  expect(seen).toHaveLength(0);
+  fireEvent.change(await screen.findByLabelText('Name'), { target: { value: ' Hills ' } });
+  press('Create');
+  expect(await screen.findByText('Hills 1.0.0 was added.')).toBeTruthy();
+  const { files } = seen[0]?.body as { files: Record<string, string> };
+  expect(JSON.parse(files['theme.json'] ?? '')).toMatchObject({ id: 'hills-2', name: 'Hills' });
+});
+
+test('a folder asks before it replaces a theme, then follows its own changes without asking', async () => {
+  installed(hills);
+  let now = hills;
+  const seen = adds((_body, replace) => {
+    if (replace !== now.digest[0]) return isThere(now);
+    now = newest;
+    return Response.json({ theme: { id: 'hills', name: 'Hills', version: newest.version, digest: newest.digest } });
+  });
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  chooseFolder('theme.json', 'templates/start.html', '.git/config');
+  await screen.findByText('Replace Hills?');
+  press('Cancel');
+  expect(seen).toEqual([{ body: ['theme.json', 'templates/start.html'], replace: null }]);
+  chooseFolder('theme.json');
+  await screen.findByText('Replace Hills?');
+  press('Replace');
+  await screen.findByText('Hills 1.1.0 was added.');
+  expect(seen.map(({ replace }) => replace)).toEqual([null, null, 'a']);
+  chooseFolder('theme.json');
+  await waitFor(() => expect(seen.map(({ replace }) => replace)).toEqual([null, null, 'a', null, 'd']));
+  expect(screen.queryByText('Replace Hills?')).toBeNull();
+});
+
+test('a folder that is no theme, or a theme with a mistake, changes nothing and says why', async () => {
+  installed(hills);
+  const seen = adds(() => Response.json({ message: 'theme.json: "name" is missing.', messages: [] }, { status: 400 }));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  chooseFolder('photo.jpg', 'inside/theme.json');
+  expect(await screen.findByText(/has no theme\.json/)).toBeTruthy();
+  expect(seen).toHaveLength(0);
+  chooseFolder('theme.json');
+  expect(await screen.findByText('theme.json: "name" is missing.')).toBeTruthy();
+  expect(scrolled).toHaveBeenCalledTimes(2);
+});
+
+test('only a theme from a file can be downloaded, and only operators make themes', async () => {
+  installed(hills, { ...hills, id: 'lakes', name: 'Lakes', source: 'catalogue' });
+  show(<ThemeStore />);
+  await screen.findByText('Lakes');
+  expect(screen.getAllByRole('button', { name: 'Download' })).toHaveLength(1);
+  cleanup();
+  user.operator = false;
+  installed(hills);
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  expect(screen.getByRole('link', { name: 'Create your own' })).toBeTruthy();
+  expect(screen.queryByRole('button', { name: /Create|folder|Download/ })).toBeNull();
 });

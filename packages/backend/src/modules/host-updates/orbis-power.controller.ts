@@ -15,8 +15,10 @@ export class OrbisPowerController {
   @ApiExcludeEndpoint()
   @HttpCode(202)
   orbisPower(@Req() request: Request, @Body() body: unknown) {
-    if (!request.agent?.fullControl) throw new ForbiddenException('Full Control is required.');
+    const person = !request.agent && Boolean(request.dashboardSessionId);
+    if (!person && !request.agent?.fullControl) throw new ForbiddenException('Full Control is required.');
     if (!isRecord(body) || Object.keys(body).length !== 1) throw new BadRequestException('Choose one power action.');
+    if (person && body.action === 'poweroff') throw new ForbiddenException('Turn the server off in Sentinel.');
     return this.hostUpdates.orbisPower(body.action);
   }
 }

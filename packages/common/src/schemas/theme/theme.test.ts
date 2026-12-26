@@ -242,6 +242,8 @@ describe('templates', () => {
       <if data="session.failed"><p>{session.problem}</p><part name="button" action="open-sentinel">Open Sentinel</part></if>`,
     ],
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
+    ['start', '<if data="power.target" is="server"><p>{power.text}</p></if><part name="start.item" action="power">{power.title}</part>'],
+    ['menu.desktop', '<part name="menu.item" action="power">{power.title}</part>'],
     ['power', '<repeat items="choices"><p><part name="power.choice">{title}</part></p></repeat><part name="button" action="cancel">Cancel</part>'],
     [
       'power',

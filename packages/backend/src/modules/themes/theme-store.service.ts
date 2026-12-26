@@ -236,7 +236,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       this.loaded.delete(digest);
       return stopped;
     });
-    return { theme: { id, name, version }, messages: checked.messages, ...(withdrawn ? { withdrawn: withdrawn.reason } : {}) };
+    return { theme: { id, name, version, digest }, messages: checked.messages, ...(withdrawn ? { withdrawn: withdrawn.reason } : {}) };
   }
 
   async remove(id: string) {

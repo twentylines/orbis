@@ -9,12 +9,15 @@ import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack
 import { useAppContext } from '@/context/app-context';
 import { useOpenedApps } from '@/desktop/app-launcher';
 import type { OpenedApps } from '@/desktop/app-library';
+import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
+import { orbisRelease } from '@/desktop/orbis-version';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
 import { usePlaceRows } from '../workspace/page-names';
+import { powerWords } from './power-words';
 import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
@@ -61,7 +64,7 @@ const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', '
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {
   const visible = useWindowVisible();
-  const { user, version, assistantReady } = useAppContext();
+  const { user, assistantReady } = useAppContext();
   const { preferences } = useDesktopPreferences();
   const names = useMemo(() => namesIn(nodes), [nodes]);
   const { elsewhere = nothing } = given;
@@ -82,6 +85,8 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const { t } = useTranslation();
   const opened = useOpenedApps();
   const sounds = useThemeSoundPreferences(user.id).enabled;
+  const build = useQuery({ ...installedOrbisBuildOptions(), enabled: visible && names.has('server.version'), staleTime: Number.POSITIVE_INFINITY })
+    .data?.version;
   const wantsApps = appLists.some((name) => names.has(name));
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: wantsApps, staleTime: 15_000 }).data?.installed;
   const now = useMinute(visible && (names.has('clock.time') || names.has('clock.date')));
@@ -111,8 +116,9 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'user.name': user.username,
       'server.name': preferences.serverName,
       'server.address': window.location.host,
-      'server.version': version.current,
+      ...(build && { 'server.version': orbisRelease(build).replace('Orbis ', '') }),
       'sounds.on': sounds,
+      ...powerWords(user.operator ? (preferences.powerControl ?? 'orbis') : null),
       'assistant.ready': assistantReady === true && user.operator === true,
       ...known(given.values),
     },

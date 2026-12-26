@@ -1,3 +1,4 @@
+import { themeGuideText, type ThemeTopic } from '@runtipi/common/schemas/theme/guide';
 import { referenceText } from '@runtipi/common/schemas/theme/reference';
 import { assetTypes, limits } from '@runtipi/common/schemas/theme/registry';
 import { maximumPackage } from './theme-files';
@@ -32,3 +33,11 @@ export const themeGuide = () => ({
     ],
   },
 });
+
+/** What an AI reads: how a theme is built, then one topic at a time. Publishing comes with the topic that has the page in the store. */
+export function themeGuideTopic(topic?: ThemeTopic) {
+  const { limits, assets, publishing } = themeGuide();
+  const text = themeGuideText(topic);
+  if (!topic) return { text, limits, assets };
+  return topic === 'extras' ? { text, publishing } : { text };
+}
