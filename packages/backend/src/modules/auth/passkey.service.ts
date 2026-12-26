@@ -170,6 +170,27 @@ export class PasskeyService {
       await this.recheckCredentialAccount(user, req);
     };
   }
+  async signIn(userId: number) {
+    const [accounts, user, state] = await Promise.all([
+      this.users.signInAccounts(),
+      this.users.getUserById(userId),
+      this.store.snapshot().catch(() => null),
+    ]);
+    if (!user?.operator) throw new ForbiddenException();
+    const own = state?.users[userId];
+    return {
+      accounts,
+      currentUser: user.username,
+      guestDashboard: this.config.get('userSettings').guestDashboard,
+      passkeys: state
+        ? {
+            ...accountPolicy(own, user),
+            devices: (own?.credentials ?? []).map(({ name, createdAt, lastUsedAt }) => ({ name, createdAt, lastUsedAt })),
+          }
+        : null,
+    };
+  }
+
   async list(req: Request) {
     const { userId } = this.browser(req);
     try {

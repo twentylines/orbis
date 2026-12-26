@@ -17,6 +17,10 @@ export class UserRepository {
   onCredentialsCommitted?: () => Promise<void>;
   constructor(@Inject(DATABASE) private readonly database: Database) {}
 
+  signInAccounts() {
+    return this.db.select({ username: user.username, operator: user.operator, totpEnabled: user.totpEnabled }).from(user);
+  }
+
   private get db() {
     const scope = this.transactions.getStore();
     if (scope && (!scope.active || !scope.lease.active)) throw new CredentialWriterError('stale');

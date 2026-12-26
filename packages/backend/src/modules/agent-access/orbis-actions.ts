@@ -1,8 +1,17 @@
+import { appContext, appStatus } from './addresses';
+import type { InstalledApp } from './agent-tools';
+import { matchesAction } from './action-search';
+import { taskAttentionKey, taskAttentionLedgerSchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
+import { validate } from './tool-fields';
+import { normalizeNewUsername } from '../auth/username';
+import { createCustomAppSchema, updateCustomAppSchema, updateAppMetadataDto } from '../custom-apps/dto/custom-apps.dto';
+import { FinishUpdateBody } from '../app-lifecycle/dto/app-lifecycle.dto';
+import { parse } from 'yaml';
 import { Secrets } from '../assistant/assistant-secrets';
 import { isRecord } from '@/common/values';
 import { apiPath } from './agent-api';
 import { checkInput, objectSchema, ToolError } from './agent-input';
-import { HIDDEN, hideSecretLines } from './agent-secrets';
+import { HIDDEN, hideSecretLines, onlyPlace, hideSecretSettings } from './agent-secrets';
 import type { Tool } from './agent-tools';
 
 import { dashboardActions, type Action } from './dashboard-actions';
@@ -17,6 +26,35 @@ const remove = (route: string): Action => ({ method: 'DELETE', route });
 
 export const actions: Record<string, Action> = {
   ...dashboardActions,
+  health: read('/health'),
+  user_context: read('/user-context'),
+  assistant_enabled: read('/assistant/enabled'),
+  failed_install_form: read('/app-lifecycle/:urn/jobs/:requestId/install-form'),
+  theme_reference: read('/themes/reference'),
+  sign_in_theme: read('/themes/sign-in'),
+  theme_package: read('/themes/packages/:id'),
+  theme_submission: read('/themes/publishing/:id/request'),
+  widget_details: read('/widgets/own/:id'),
+  widget_source: read('/widgets/sources/:name'),
+  widget_data: read('/widgets/own/:id/data'),
+  exchange_rates: read('/system/exchange-rates'),
+  guest_apps: read('/apps/guest'),
+  guest_links: read('/links/guest'),
+  enabled_stores: read('/marketplace/enabled'),
+  app_job: read('/app-lifecycle/:urn/job', 'requestId'),
+  install_recovery: read('/app-lifecycle/:urn/install-recovery'),
+  app_config: read('/apps/:urn/config'),
+  compose_changes: read('/apps/:urn/compose-diff'),
+  config_changes: read('/apps/:urn/config-diff'),
+  app_embedding: read('/apps/:urn/embedding-compatibility', 'destination', 'parentOrigin', 'refresh'),
+  docker_embedding: read('/docker-apps/:id/embedding-compatibility', 'destination', 'parentOrigin'),
+  paired_access: read('/cluster/platform-access/apps'),
+  paired_status: {
+    ...read('/cluster/servers/:id/read/:resource', 'range', 'device'),
+    description:
+      'Paired inventory and monitoring. Choose resource apps, build, release, update-status, docker-apps, drives, containers, telemetry, history, host-telemetry, host-sensors, host-processes or host-history.',
+  },
+  settings_download_info: read('/system-backups/settings-bundles/:id/download-info'),
   server_telemetry: read('/system/host-telemetry'),
   dashboard_telemetry: read('/system/telemetry'),
   resource_history: read('/system/history', 'range'),
@@ -24,7 +62,10 @@ export const actions: Record<string, Action> = {
   docker_integrations: read('/system/docker-integrations'),
   sentinel_status: read('/system/sentinel'),
   platform_access: read('/system/platform-access'),
-  app_access: read('/system/platform-access/apps'),
+  app_access: {
+    ...read('/system/platform-access/apps'),
+    description: 'Private Tailscale HTTPS URLs by app with readiness or the reason access is unavailable.',
+  },
   network_change: read('/user-settings/network/:id'),
   nearby_status: read('/nearby-discovery'),
   nearby_interfaces: read('/nearby-discovery/interfaces'),
@@ -78,8 +119,8 @@ export const actions: Record<string, Action> = {
     '{appUrn, installId, reviewId, sourceWritersStopped: true} only after review and stopping all writers',
   ),
   cancel_adoption: post('/docker-apps/:id/adoption/cancel', '{appUrn, reviewId}'),
-  task_alerts: read('/tasks/attention'),
-  acknowledge_alerts: post('/tasks/attention', '{keys: observed task alert keys[]}'),
+  task_alerts: { ...read('/tasks/attention'), description: 'Unacknowledged task failures and alert keys, plus acknowledged keys.' },
+  acknowledge_alerts: post('/tasks/attention', '{keys: observed task alert keys[] from task_alerts}'),
   wallpaper_info: read('/desktop-preferences/wallpaper/info'),
   remove_wallpaper: remove('/desktop-preferences/wallpaper'),
   system_backups: read('/system-backups'),
@@ -93,11 +134,11 @@ export const actions: Record<string, Action> = {
   settings_imports: read('/system-backups/settings-bundles/imports'),
   settings_restores: read('/system-backups/settings-bundles/restores'),
   backup_transfers: read('/system-backups/transfers/requests'),
-  cluster: read('/cluster'),
+  cluster: { ...read('/cluster'), description: 'Local server and paired server names, addresses, roles, arrangement and incoming assistant rights.' },
   create_cluster: post('/cluster/create', '{name, serverName}'),
   rename_cluster: put('/cluster', '{name, serverName}'),
   leave_cluster: remove('/cluster/membership'),
-  remove_cluster_server: remove('/cluster/servers/:id'),
+  remove_cluster_server: { ...remove('/cluster/servers/:id'), query: ['forget'] },
   cluster_sync: read('/cluster/settings-sync'),
   sync_receiving: put('/cluster/settings-sync/receiving', '{revision, categories} from cluster_sync'),
   sync_plan: put('/cluster/settings-sync/plans/:id', '{revision, categories, automatic, expected} from cluster_sync'),
@@ -151,14 +192,62 @@ function prepare(input: Input, inside: boolean) {
     throw new ToolError('Keep credentials out of action bodies. Use private fields in Ask Orbis.');
   if (JSON.stringify(data).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (JSON.stringify([data, params, input.query]).includes('{{secret:')) throw new ToolError('Use private references only in proof.');
+  if (
+    name === 'paired_status' &&
+    ![
+      'apps',
+      'build',
+      'release',
+      'update-status',
+      'docker-apps',
+      'drives',
+      'containers',
+      'telemetry',
+      'history',
+      'host-telemetry',
+      'host-processes',
+      'host-sensors',
+      'host-history',
+    ].includes(String(params.resource))
+  )
+    throw new ToolError('Choose a resource from the paired_status description.');
+  if (name === 'acknowledge_alerts') {
+    data.version ??= 1;
+    validate(taskAttentionLedgerSchema, data, 'Use keys from task_alerts.');
+  }
+  if (name === 'finish_update') validate(FinishUpdateBody.schema, data, 'Use the requestId and back choice returned by unfinished_update.');
+  if (name === 'create_custom_app') validate(createCustomAppSchema, data, 'Supply a name and Orbis Compose config.');
+  if (name === 'update_custom_app') validate(updateCustomAppSchema, data, 'Use a complete Orbis Compose config with services.');
+  if (name === 'custom_app_metadata') validate(updateAppMetadataDto, data, 'Supply data as a JSON string.');
+  if (name === 'update_app_config') {
+    try {
+      parse(String(data.config));
+    } catch {
+      throw new ToolError('The Compose file is not valid YAML. Check indentation and service names.');
+    }
+  }
+  if (name === 'change_username' && !normalizeNewUsername(String(data.newUsername))) throw new ToolError('Choose a valid username or email address.');
+  if (name === 'set_account_security' && Object.keys(data).length === 1) throw new ToolError('Choose a capture or restore authentication setting.');
   if (name === 'change_ai_right' && Object.keys(data).length !== 1) throw new ToolError('Change one right at a time.');
   if (name === 'memory_lane_restore_app' && !/^[^/:\s.][^/:\s]*:[^/:\s.][^/:\s]*$/.test(String(data.app)))
     throw new ToolError('Choose one app by name:store.');
   return { name, action, path, data, params, proof };
 }
 
+async function accountPolicy(api: AgentApi, values: Input, proof: unknown) {
+  const before = await api.get('/account-security');
+  if (!isRecord(before) || values.expectedRevision !== before.revision)
+    throw new ToolError('Read account_security again and send its current revision.');
+  for (const key of ['requireCaptureAuthentication', 'requireRestoreAuthentication']) {
+    values[key] ??= before[key] ?? false;
+    if (before[key] && !values[key] && (!isRecord(proof) || !proof.password))
+      throw new ToolError('Use ask_person with forAction set_account_security for the password before relaxing authentication.');
+  }
+}
+
 export async function actionEffects(input: Input, api: AgentApi) {
   const { name, action, params, data } = prepare(input, true);
+  if (name === 'set_account_security') await accountPolicy(api, data, input.proof);
   const rows = [{ label: 'Action', value: name.replaceAll('_', ' ') }];
   for (const [label, value] of Object.entries({ ...params, ...data })) {
     rows.push({ label, value: label === 'base64' ? `File digest ${revisionOf(value)}` : typeof value === 'string' ? value : JSON.stringify(value) });
@@ -227,19 +316,10 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
     prepares: true,
     run: async ({ search }, { inside }) =>
       Object.entries(actions)
-        .filter(
-          ([name, action]) =>
-            (inside ? !externalOnly.has(name) : !action.dashboard) &&
-            [name, action.route].some((value) =>
-              value.replaceAll(/[-/]/g, '_').includes(
-                String(search ?? '')
-                  .toLowerCase()
-                  .replaceAll(' ', '_'),
-              ),
-            ),
-        )
+        .filter(([name, action]) => (inside ? !externalOnly.has(name) : !action.dashboard) && matchesAction(search, name, action.route))
         .map(([action, definition]) => ({
           action,
+          description: definition.description,
           params: parameters(definition.route),
           query: definition.query,
           body: definition.body,
@@ -265,8 +345,10 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
     prepares: (input) => safeRead(actionFor(input)),
     destructive: true,
     run: async (input, { api, inside, resolveProof }) => {
-      const { name, action, path, data, proof } = prepare(input, !!inside);
+      const { name, action, path, data, proof, params } = prepare(input, !!inside);
       const values = { ...data };
+      if (name === 'set_account_security') await accountPolicy(api, values, proof);
+
       if (Object.keys(proof).length) {
         if (!resolveProof) throw new ToolError('Ask for private values in Orbis.');
         const { key, ...credentials } = resolveProof();
@@ -278,9 +360,41 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       if (name === 'memory_lane_place') values.folder ??= null;
       if (name === 'withdraw_theme') values.reason ??= null;
       const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;
+      if (name === 'task_alerts') {
+        const [ledger, history] = await Promise.all([api.call(action.method, path), api.get('/tasks')]);
+        if (!isRecord(ledger) || !Array.isArray(ledger.keys) || !isRecord(history) || !Array.isArray(history.tasks))
+          throw new ToolError('Task alerts could not be read. Try list_tasks.');
+        const seen = new Set(ledger.keys);
+        return {
+          ...ledger,
+          open: (history.tasks as TaskRecord[]).flatMap((task) => {
+            const key = taskAttentionKey(task);
+            return key && !seen.has(key)
+              ? [{ key, app: task.appUrn, status: task.status, action: task.action, error: task.error && hideSecretLines(task.error) }]
+              : [];
+          }),
+        };
+      }
       const result = await api.call(action.method, path, body);
-      if (name === 'template_changes' && isRecord(result)) {
-        for (const field of ['template', 'current']) if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
+      if (name === 'guest_apps' && isRecord(result) && Array.isArray(result.installed)) {
+        const context = await appContext(api);
+        return (result.installed as InstalledApp[]).map((found) => ({
+          app: found.info.urn,
+          name: found.info.name,
+          status: found.app?.status,
+          ...appStatus(found, context),
+        }));
+      }
+      if (name === 'guest_links' && isRecord(result) && Array.isArray(result.links))
+        return result.links.map(({ url, iconUrl, ...link }) => ({ ...link, url: onlyPlace(url), iconUrl: onlyPlace(iconUrl) }));
+      if (name === 'failed_install_form' && isRecord(result) && isRecord(result.form)) {
+        const app = await api.get('/apps/:urn', params);
+        if (!isRecord(app) || !isRecord(app.info)) throw new ToolError('Read get_app for the current form.');
+        return { form: hideSecretSettings(result.form, Array.isArray(app.info.form_fields) ? app.info.form_fields : []) };
+      }
+      if (['template_changes', 'config_changes', 'compose_changes', 'app_config'].includes(name) && isRecord(result)) {
+        for (const field of ['template', 'current', 'new', 'config'])
+          if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
       }
       if (name.startsWith('tailscale_') && isRecord(result))
         return { phase: result.phase, ...(!!result.url && { next: 'Finish sign-in on the Orbis network page.' }) };
