@@ -1,3 +1,4 @@
+import { deferredSchema } from '@/common/deferred-schema';
 import { sha256Hex, isRecord } from '@/common/values';
 import { createPrivateFile } from '@/common/write-private-file';
 import { readPrivateFile, requirePrivateDirectory } from '@/common/read-private-file';
@@ -9,7 +10,7 @@ import { validateSettingsPreferencePatch } from './settings-backup-preferences';
 
 const maximum = 1024 * 1024;
 const fail = () => new Error('The settings backup contents could not be verified. No settings were restored.');
-const serverSchema = settingsSchema.omit('themeBase', 'themeColor').partial().onDeepUndeclaredKey('reject');
+const serverSchema = deferredSchema(() => settingsSchema.omit('themeBase', 'themeColor').partial().onDeepUndeclaredKey('reject'));
 
 export function settingsJsonPayload(kind: 'settings' | 'dashboard', value: unknown) {
   if (kind !== 'settings' && kind !== 'dashboard') throw fail();

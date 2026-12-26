@@ -1,3 +1,4 @@
+import { deferredSchema } from '@/common/deferred-schema';
 import { desktopAppearanceSchema } from '@runtipi/common/schemas';
 import { desktopMaterialFields, desktopModeMaterialKeys, hasDesktopMaterialOverrides } from '@runtipi/common/schemas/desktop-appearance';
 import { joinedOwnColours } from '@runtipi/common/schemas/colour-presets';
@@ -19,8 +20,8 @@ const appearance = {
 } as const;
 const sections = ['settings', 'dashboard', 'wallpapers', 'themes'] as const;
 const fail = () => new Error('The desktop backup contains unsupported preferences. No settings were restored.');
-const full = desktopPreferencesSchema.onDeepUndeclaredKey('reject');
-const partial = full.partial();
+const full = deferredSchema(() => desktopPreferencesSchema.onDeepUndeclaredKey('reject'));
+const partial = deferredSchema(() => full.partial());
 
 export function validateSettingsPreferencePatch(section: SettingsPreferenceSection, value: unknown): Partial<DesktopPreferences> {
   if (!sections.includes(section)) throw fail();
