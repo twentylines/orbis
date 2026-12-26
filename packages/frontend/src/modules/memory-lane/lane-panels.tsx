@@ -18,6 +18,7 @@ import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { Input } from '@/components/ui/Input';
 import type { HistoryFolder, TakenFile } from '../history/history-api';
+import { safetyOf } from './lane-model';
 import { NotIncluded } from './lane-sheet';
 import { dayLabel, longDate, shapeLabel, size, time, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
@@ -179,7 +180,8 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
           </p>
         ) : null}
         {reason ? <p className="ml-muted ml-small">Sizes are not shown: {reason}</p> : null}
-        {check ? <NotIncluded notes={check.notes} /> : null}
+        {check && safetyOf(check).warning ? <p className="ml-problem ml-no-safety">{safetyOf(check).warning}</p> : null}
+        {check ? <NotIncluded notes={safetyOf(check).notes} /> : null}
       </div>
       <footer className="ml-panel-foot">
         <MomentActions lane={lane} inside />

@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
-import { canClose, canConfirm, replacedApps, targetsOf, type PutBack } from './lane-model';
+import { canClose, canConfirm, replacedApps, safetyOf, targetsOf, type PutBack } from './lane-model';
 import { dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 
@@ -238,7 +238,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                 </ul>
               </div>
             ) : null}
-            {check && state.step !== 'expired' ? <NotIncluded notes={check.notes} /> : null}
+            {check && state.step !== 'expired' ? <NotIncluded notes={safetyOf(check).notes} /> : null}
           </div>
         </section>
         {confirming ? (
@@ -280,6 +280,14 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                   </p>
                 </>
               )}
+              {check && safetyOf(check).warning ? (
+                <p className="ml-problem ml-no-safety" role="alert">
+                  <IconAlertTriangle size={16} aria-hidden="true" />
+                  <span>
+                    <b>No safety copy.</b> {safetyOf(check).warning}
+                  </span>
+                </p>
+              ) : null}
               {proof && (step === 'ready' || retry) ? (
                 <div className="ml-proof">
                   <Input name="password" label="Your account password" type="password" autoComplete="current-password" maxLength={1024} />

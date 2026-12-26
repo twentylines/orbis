@@ -175,4 +175,14 @@ export function replacedApps(check: HistoryCheck) {
   };
 }
 
+/** What Orbis says when it cannot keep a safety copy of the present first. The server adds it as a note to the check. */
+export const WITHOUT_SAFETY = 'Orbis cannot keep a safety copy of the server first. If you continue, data that cannot be saved will be lost.';
+
+/** The warning for going back without a safety copy, and the notes that remain about what is not included. */
+export function safetyOf(check: HistoryCheck) {
+  if ((check as HistoryCheck & { withoutSafety?: boolean }).withoutSafety !== true) return { warning: null, notes: check.notes };
+  const warnings = check.notes.filter((note) => !/^Not included/i.test(note));
+  return { warning: warnings.join(' ') || WITHOUT_SAFETY, notes: check.notes.filter((note) => /^Not included/i.test(note)) };
+}
+
 export const restoreRunning = (restore: Restore | null | undefined) => restore?.status === 'running';

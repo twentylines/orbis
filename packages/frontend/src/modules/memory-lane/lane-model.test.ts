@@ -16,6 +16,8 @@ import {
   targetsOf,
   wheelTravel,
   type PutBack,
+  safetyOf,
+  WITHOUT_SAFETY,
 } from './lane-model';
 
 const id = (n: number) => `aaaaaaaa-aaaa-4aaa-8aaa-${String(n).padStart(12, '0')}`;
@@ -184,6 +186,18 @@ describe('putting back', () => {
     expect(run(afterAdding, { type: 'confirm', now: 100, addFirst: true, operator: true })).toMatchObject({ step: 'expired', added: true });
     const noCheck: PutBack = { step: 'refused', target: whole, check: null, reason: 'x' };
     expect(canConfirm(noCheck, true, 1)).toBe(false);
+  });
+
+  test('without a safety copy the warning is pulled out of the notes, with a plain fallback', () => {
+    const notes = [
+      'Not included: bind mounts.',
+      'Orbis could not save everything on this server. The disk is full. If you continue, any data Orbis cannot save will be lost.',
+    ];
+    expect(safetyOf(check({ notes }))).toEqual({ warning: null, notes });
+    const unsafe = safetyOf({ ...check({ notes }), withoutSafety: true } as HistoryCheck);
+    expect(unsafe.warning).toContain('The disk is full.');
+    expect(unsafe.notes).toEqual(['Not included: bind mounts.']);
+    expect(safetyOf({ ...check({ notes: [] }), withoutSafety: true } as HistoryCheck).warning).toBe(WITHOUT_SAFETY);
   });
 
   test('somebody who is not an operator cannot confirm', () => {
