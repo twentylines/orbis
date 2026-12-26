@@ -127,4 +127,51 @@ export const moveIcon = (icons: DesktopIcons, id: string, wanted: Cell, now: Rea
   const { places, ...kept } = keepPlaces(icons, now);
   return { ...kept, places: { ...places, [id]: freeCell(wanted, others, grid) } };
 };
+const reach = 2;
+/** Moves icons together. They keep their arrangement where there is room for it close by, otherwise each takes the free cell closest to its own. */
+export function moveIcons(icons: DesktopIcons, ids: readonly string[], wanted: Cell, now: ReadonlyMap<string, Cell>, grid: IconGrid): DesktopIcons {
+  const group = ids.flatMap((id): [string, Cell][] => {
+    const cell = now.get(id);
+    return cell ? [[id, cell]] : [];
+  });
+  const lead = now.get(ids[0] ?? '');
+  if (!lead) return icons;
+  const moving = new Set(ids);
+  const others = [...now].flatMap(([id, cell]) => (moving.has(id) ? [] : [cell]));
+  const used = new Set([...others, ...(grid.blocked ?? [])].map((cell) => cell.join()));
+  const [columns, rows] = [group.map(([, [column]]) => column), group.map(([, [, row]]) => row)];
+  const [left, right] = [1 - Math.min(...columns), grid.columns - Math.max(...columns)];
+  const [up, down] = [1 - Math.min(...rows), grid.rows - Math.max(...rows)];
+  const across = Math.max(left, Math.min(wanted[0] - lead[0], right));
+  const along = Math.max(up, Math.min(wanted[1] - lead[1], down));
+  const moved = ([column, row]: Cell, x: number, y: number): Cell => [column + x, row + y];
+  let best: [number, number] | undefined;
+  let least = Number.POSITIVE_INFINITY;
+  for (let x = Math.max(left, across - reach); x <= Math.min(right, across + reach); x += 1)
+    for (let y = Math.max(up, along - reach); y <= Math.min(down, along + reach); y += 1) {
+      const far = Math.hypot(x - across, y - along);
+      if (far > reach || far >= least || group.some(([, cell]) => used.has(moved(cell, x, y).join()))) continue;
+      best = [x, y];
+      least = far;
+    }
+  const [x, y] = best ?? [across, along];
+  const { places, ...kept } = keepPlaces(icons, now);
+  const next = { ...places };
+  const taken = [...others];
+  const homeless: [string, Cell][] = [];
+  for (const [id, cell] of group) {
+    const target = moved(cell, x, y);
+    if (used.has(target.join())) homeless.push([id, target]);
+    else {
+      next[id] = target;
+      taken.push(target);
+    }
+  }
+  for (const [id, target] of homeless) {
+    const cell = freeCell(target, taken, grid);
+    next[id] = cell;
+    taken.push(cell);
+  }
+  return { ...kept, places: next };
+}
 export const withoutPlaces = ({ places: _places, ...icons }: DesktopIcons): DesktopIcons => icons;

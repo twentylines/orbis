@@ -8,6 +8,7 @@ import {
   isRemoved,
   keepPlaces,
   moveIcon,
+  moveIcons,
   removeIcon,
   restoreIcon,
   showApp,
@@ -115,4 +116,33 @@ test('the widgets of the desktop are kept apart from the icons, and an empty lis
   expect(isPreferences(withWidgets([{ ...one, size: 'huge' }]))).toBe(false);
   expect(normalisePreferences(withWidgets([]) as typeof start).workspace.desktopWidgets).toEqual([]);
   expect(normalisePreferences(start).workspace.desktopWidgets).toBeUndefined();
+});
+
+test('icons moved together keep their arrangement, stay on the screen and never share a cell', () => {
+  const now = cells({ a: [1, 1], b: [1, 2], c: [2, 2], other: [6, 5] });
+  const moved = (wanted: Cell, more: { blocked?: Cell[] } = {}, on = grid) =>
+    moveIcons({ since: 1 }, ['a', 'b', 'c'], wanted, now, { ...on, ...more }).places;
+  expect(moved([4, 4])).toEqual({ a: [4, 4], b: [4, 5], c: [5, 5], other: [6, 5] });
+  expect(moved([10, 8])).toMatchObject({ a: [9, 7], b: [9, 8], c: [10, 8] });
+  const beside = moved([5, 4]);
+  expect(beside).toMatchObject({ other: [6, 5] });
+  const [a, b, c] = [beside?.a, beside?.b, beside?.c] as [Cell, Cell, Cell];
+  expect([b[0] - a[0], b[1] - a[1], c[0] - a[0], c[1] - a[1]]).toEqual([0, 1, 1, 1]);
+  const under = Array.from({ length: 80 }, (_none, at): Cell => [(at % 10) + 1, Math.floor(at / 10) + 1]).filter(
+    ([column, row]) => column > 2 && (column + row) % 2,
+  );
+  const spread = moved([6, 4], { blocked: under });
+  const taken = Object.values(spread ?? {}).map((cell) => cell.join());
+  expect(new Set(taken).size).toBe(4);
+  expect(under.some((cell) => taken.slice(0, 3).includes(cell.join()))).toBe(false);
+});
+
+test('one icon moved alone lands where it always did', () => {
+  const now = cells({ a: [1, 1], b: [4, 4] });
+  for (const wanted of [
+    [4, 4],
+    [3, 2],
+    [10, 8],
+  ] as Cell[])
+    expect(moveIcons({ since: 1 }, ['a'], wanted, now, grid)).toEqual(moveIcon({ since: 1 }, 'a', wanted, now, grid));
 });

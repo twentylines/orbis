@@ -448,6 +448,22 @@ body:has(.theme-shell) .desktop-search-query {
   margin: 0;
   pointer-events: none;
 }
+/* Above the icons and the widgets, below every window and the bar. */
+.shell-selection {
+  position: fixed;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+.theme-shell .shell-selection[hidden] {
+  display: none;
+}
+:where([part~="desktop.selection"]) {
+  background: color-mix(in srgb, var(--desktop-accent) 25%, transparent);
+  border: 1px solid var(--desktop-accent);
+}
+.theme-shell [part~="desktop.icons"]:focus {
+  outline: none;
+}
 /* The icons lie above the widgets, but only the icons themselves are in the way of the pointer. */
 .desktop-widgets {
   position: fixed;

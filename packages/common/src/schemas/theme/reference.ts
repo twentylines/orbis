@@ -39,7 +39,7 @@ No scripts, no addresses outside the folder.
 "api" is the Daymoon Engine the folder was made for: ${contractVersion}, or a version such as "1.2" in quotes when it uses names added in 1.2. Orbis with a
 newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
 New in 1.1: progress.html with its values and actions, session.waking, login.first, session.reason reconnect, and the parts loading, lane, lane.moment, lane.timeline and lane.panel.
-New in 1.2: widgets on the desktop, with the slot widgets, the parts desktop.widgets and desktop.widget, menu.widget.html, the dialog [add-widget], widget.title, widget.sizes, and the actions add-widget, size-widget, refresh-widget and remove-widget.`,
+New in 1.2: widgets on the desktop, with the slot widgets, the parts desktop.widgets and desktop.widget, menu.widget.html, the dialog [add-widget], widget.title, widget.sizes, and the actions add-widget, size-widget, refresh-widget and remove-widget; the part desktop.selection, icon.count and bin.selected for choosing several icons.`,
   smallest: () => `## Smallest theme
 
 theme.json

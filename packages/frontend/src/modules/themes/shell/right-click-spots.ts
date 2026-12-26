@@ -1,7 +1,17 @@
 import type { menuTemplates } from '@runtipi/common/schemas/theme/registry';
 
 export type MenuName = (typeof menuTemplates)[number];
-export type Found = { name: MenuName; app?: string; window?: string; icon?: string; title?: string; removed?: boolean; widget?: string };
+export type Found = {
+  name: MenuName;
+  app?: string;
+  window?: string;
+  icon?: string;
+  /** All of them, when several are chosen. */
+  icons?: string[];
+  title?: string;
+  removed?: boolean;
+  widget?: string;
+};
 
 /** Somewhere the menu of the browser is the one that helps. An app in its frame never gets here. */
 const fields = 'input, textarea, select, [contenteditable="true"], [contenteditable=""], iframe';

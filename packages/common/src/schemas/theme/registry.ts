@@ -393,10 +393,14 @@ const named = {
   },
   'desktop.icon': {
     about:
-      'One icon on the desktop. With one that opens the page bin, icons can be moved, new apps get one, and an icon dropped there or deleted goes into the Recycle Bin.',
+      'One icon on the desktop. With one that opens the page bin, icons can be moved, new apps get one, and an icon dropped there or deleted goes into the Recycle Bin. Several can be [selected] and moved at once.',
     states: ['selected', 'dragging', 'app', 'link', ...status],
     pieces: ['icon', 'label'],
     template: { in: shell, control: true, attributes: ['action', 'target'] },
+  },
+  'desktop.selection': {
+    about:
+      'The box somebody draws over the empty desktop to choose several icons, below every window. Without rules it is drawn in the accent colour.',
   },
   'desktop.widgets': { about: 'The area that holds the widgets of the desktop, where <slot name="widgets"/> stands.' },
   'desktop.widget': {
@@ -914,12 +918,19 @@ export const data = {
   'app.desktop': { type: 'flag', in: ['menu.app'], about: 'Its icon stands on the desktop.' },
   'app.here': { type: 'flag', in: ['menu.app'], about: 'The menu belongs to its icon on the desktop.' },
   'icon.title': { type: 'text', in: ofIcon, about: 'The name of the icon this is about.' },
-  'icon.fixed': { type: 'flag', in: ofIcon, about: 'It opens a page of Orbis, so it always stays on the desktop.' },
+  'icon.count': {
+    type: 'number',
+    in: ofIcon,
+    about:
+      'How many icons this is about. With more than one, open-icon and delete-icon or restore-icon work on all of them, and what does not fit all is left out.',
+  },
+  'icon.fixed': { type: 'flag', in: ofIcon, about: 'It opens a page of Orbis, so it always stays on the desktop. With several, one of them does.' },
   'icon.bin': { type: 'flag', in: ofIcon, about: 'It is the Recycle Bin.' },
   'icon.removed': { type: 'flag', in: ofIcon, about: 'It lies in the Recycle Bin.' },
   'widget.title': { type: 'text', in: ofWidget, about: 'The name of the widget this is about.' },
   'widget.sizes': { type: 'number', in: ofWidget, about: 'How many sizes it has.' },
   'bin.full': { type: 'flag', in: themeOnly, about: 'Icons lie in the Recycle Bin.' },
+  'bin.selected': { type: 'number', in: ['page.bin'], about: 'How many of them somebody has chosen. restore-icon puts all of these back.' },
   'bin.count': { type: 'number', in: themeOnly, about: 'How many icons lie in the Recycle Bin.' },
   'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
   'app.detail': { type: 'text', in: onApp, about: 'What it is, in one line.' },

@@ -4,7 +4,7 @@ import type { ActionName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useTranslation } from 'react-i18next';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -19,7 +19,8 @@ import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view
 import { useFormat } from '../templates/page-arrangement';
 import { appRow, useThemeScope } from '../templates/theme-scope';
 import { useWidgetMenu } from './desk-widgets-here';
-import { binIcon } from './icon-drag';
+import { binIcon, chosenWith } from './icon-drag';
+import { canGo, type IconSelection } from './icon-selection';
 import { drawMenuPart } from './menu-lines';
 import { SmallPictures } from './pictures';
 import { spotOf, targetOf, type Found, type MenuName } from './right-click-spots';
@@ -129,16 +130,30 @@ export function RightClick({
   host,
   windowOf,
   actions,
+  selection,
+  hasBin = false,
 }: {
   menus: Menus;
   host: Pick<TemplateHost, 'asset' | 'picture'>;
   windowOf: (id: string) => MenuWindow | undefined;
   /** What the desktop itself can do. */
   actions?: ShellActions | undefined;
+  selection?: IconSelection | undefined;
+  hasBin?: boolean;
 }) {
   const [spot, setSpot] = useState<Spot>();
   const before = useRef<HTMLElement | null>(null);
   const newest = useRef(0);
+  const several = useEffectEvent((found: Found, target: Element): Found => {
+    const entry = target.closest<HTMLElement>('[data-pick], [data-removed]');
+    if (!entry) return found;
+    const pick = entry.dataset.pick;
+    const icons = pick === undefined ? chosenWith(entry) : (selection?.group(pick) ?? []);
+    if (icons.length > 1)
+      return { name: 'menu.icon', icon: found.icon ?? '', icons, title: `${icons.length} icons`, ...(!pick && { removed: true }) };
+    if (pick !== undefined) selection?.set([pick]);
+    return found;
+  });
   useEffect(() => {
     const open = (event: MouseEvent) => {
       if (event.defaultPrevented) return;
@@ -152,7 +167,7 @@ export function RightClick({
       const box = target.getBoundingClientRect();
       // The menu key has no place of its own in some browsers.
       const [x, y] = event.clientX || event.clientY ? [event.clientX, event.clientY] : [box.left + box.width / 2, box.top + box.height / 2];
-      setSpot({ ...found, at: event.timeStamp, x, y });
+      setSpot({ ...several(found, target), at: event.timeStamp, x, y });
     };
     document.addEventListener('contextmenu', open);
     return () => document.removeEventListener('contextmenu', open);
@@ -160,7 +175,7 @@ export function RightClick({
   if (!spot) return null;
   const window_ = spot.window === undefined ? undefined : windowOf(spot.window);
   if (spot.name === 'menu.window' && !window_) return null;
-  const shown = { spot, host, actions, window: window_, before, newest, close: () => setSpot(undefined) };
+  const shown = { spot, host, actions, selection, hasBin, window: window_, before, newest, close: () => setSpot(undefined) };
   const nodes = menus[spot.name];
   const plain = <OpenMenu {...shown} nodes={defaultMenus[spot.name]} />;
   if (!nodes) return <div key={spot.at}>{plain}</div>;
@@ -176,6 +191,8 @@ function OpenMenu({
   nodes,
   host,
   actions,
+  selection,
+  hasBin,
   window: about,
   before,
   newest,
@@ -185,6 +202,8 @@ function OpenMenu({
   nodes: readonly TemplateNode[];
   host: Pick<TemplateHost, 'asset' | 'picture'>;
   actions: ShellActions | undefined;
+  selection: IconSelection | undefined;
+  hasBin: boolean;
   window: MenuWindow | undefined;
   before: { current: HTMLElement | null };
   newest: { current: number };
@@ -200,6 +219,13 @@ function OpenMenu({
   const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps, task: workingApps(tasks).get(found.info.urn) });
   const { press, ticked } = useTemplateActions(about?.actions ?? actions);
   const widget = useWidgetMenu(spot.widget);
+  const { icons } = spot;
+  const allGo = Boolean(icons?.every(canGo) && (hasBin || spot.removed));
+  /** Only what makes sense for all of them. */
+  const runAll = (action: string, all: string[]) => {
+    if (action === 'open-icon' && !spot.removed) return () => selection?.open(all);
+    return allGo && action === (spot.removed ? 'restore-icon' : 'delete-icon') ? press({ action, target: all.join(' ') }) : undefined;
+  };
   const every = spot.name === 'menu.app' ? withEveryAction(nodes) : nodes;
   const openable = Boolean(urn && press({ action: 'open-app-tab', target: urn }));
   const scope = useThemeScope(every, {
@@ -224,9 +250,10 @@ function OpenMenu({
       }),
       ...(spot.name === 'menu.icon' && {
         'icon.title': spot.title,
+        'icon.count': icons?.length ?? 1,
         'icon.removed': spot.removed === true,
-        'icon.bin': spot.icon === binIcon,
-        'icon.fixed': spot.icon?.startsWith('page:') === true,
+        'icon.bin': !icons && spot.icon === binIcon,
+        'icon.fixed': icons ? !allGo : spot.icon?.startsWith('page:') === true,
       }),
       ...(spot.name === 'menu.widget' && { 'widget.title': widget.title ?? spot.title, 'widget.sizes': widget.sizes }),
     },
@@ -237,13 +264,11 @@ function OpenMenu({
     if (!action) return undefined;
     const aboutIcon = action.action.endsWith('-icon') && (spot.icon ?? (spot.app && `app:${spot.app}`));
     const target = action.target ?? (aboutIcon || (spot.name === 'menu.app' ? spot.app : undefined));
-    const done =
-      (spot.widget && widget.run(action)) ||
-      (action.action === 'open-icon'
-        ? spot.removed
-          ? undefined
-          : pressOf({ row: { id: spot.icon ?? '' } }, { press })
-        : press({ action: action.action, ...(target && { target }) }));
+    const alone = () => {
+      if (action.action !== 'open-icon') return press({ action: action.action, ...(target && { target }) });
+      return spot.removed ? undefined : pressOf({ row: { id: spot.icon ?? '' } }, { press });
+    };
+    const done = icons ? runAll(action.action, icons) : (spot.widget && widget.run(action)) || alone();
     return (
       done &&
       (() => {
@@ -258,7 +283,7 @@ function OpenMenu({
     part: (node, children) =>
       drawMenuPart(node, children, menuHost, (line) => ({
         run: run(line),
-        grey: line.press?.action === 'empty-bin',
+        grey: !icons && line.press?.action === 'empty-bin',
         ticked: line.press && (widget.ticked(line.press) ?? ticked(line.press)),
       })),
   };

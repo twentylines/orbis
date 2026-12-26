@@ -22,6 +22,8 @@ export type PageState = {
   tabs?: Record<number, number>;
   /** The id of the chosen entry of a list. */
   chosen?: Record<string, string>;
+  /** Every chosen entry of a list that takes several, the one above among them. */
+  several?: Record<string, readonly string[]>;
   sorted?: Record<string, Sorting>;
   found?: Record<string, { text?: string; category?: string }>;
   /** Modules this page does not have now. A tab that holds nothing else is left out. */
@@ -147,7 +149,7 @@ function compare(left: WidgetValue | undefined, right: WidgetValue | undefined, 
 
 /** The entries of the lists of a page as somebody searched, sorted and chose them. */
 function pageLists(nodes: readonly TemplateNode[], scope: TemplateScope) {
-  const { chosen = {}, sorted = {}, found = {} } = scope.page ?? {};
+  const { chosen = {}, several = {}, sorted = {}, found = {} } = scope.page ?? {};
   const first: Record<string, Sorting> = {};
   const atOnce = new Set<string>();
   const walk = (list: readonly TemplateNode[]) => {
@@ -178,11 +180,12 @@ function pageLists(nodes: readonly TemplateNode[], scope: TemplateScope) {
   /** Somebody's choice, as long as it is on the page. */
   const pick = (name: string): string | undefined => {
     const list = rows(name);
-    const wanted = own(chosen, name);
-    if (wanted !== undefined && list.some((row, at) => idOf(row, at) === wanted)) return wanted;
+    const wanted = [own(chosen, name), ...[...(own(several, name) ?? [])].reverse()].find((id) => list.some((row, at) => idOf(row, at) === id));
+    if (wanted !== undefined) return wanted;
     return atOnce.has(name) && list[0] ? idOf(list[0], 0) : undefined;
   };
-  return { rows, sortOf, pick };
+  const isChosen = (name: string, id: string, picked = pick(name)) => id === picked || Boolean(own(several, name)?.includes(id));
+  return { rows, sortOf, pick, isChosen };
 }
 
 /** The tab of each row of tabs that is open now, without what the others hold, so that nothing is read for them. */
@@ -261,7 +264,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
             .flatMap((entry, position) => {
               if (!selects) return walk(node.children, entry, `${key}.${position}.`);
               const id = idOf(entry, position);
-              const chosen = id === picked;
+              const chosen = page.isChosen(items, id, picked);
               const marked = { types: { ...entry.types, selected: 'flag' as const }, values: { ...entry.values, selected: chosen } };
               return walk(node.children, marked, `${key}.${id}.`, { items, id, chosen });
             });
@@ -340,7 +343,11 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
       ...(action && { action }),
       rows: page.rows(items).map((row, at) => {
         const id = idOf(row, at);
-        return { row: row.values, choice: { items, id, chosen: id === picked }, cells: columns.map((column) => cell(column, row)) };
+        return {
+          row: row.values,
+          choice: { items, id, chosen: Boolean(node.selects) && page.isChosen(items, id, picked || undefined) },
+          cells: columns.map((column) => cell(column, row)),
+        };
       }),
     };
   };

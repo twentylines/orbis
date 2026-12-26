@@ -341,7 +341,7 @@ test('an icon goes into the bin when it is dropped there, and asks first with th
   drag(home, () => fireEvent.pointerUp(window, { clientX: 90, clientY: 90 }));
   expect(world.discard).not.toHaveBeenCalled();
   drag(icon, () => fireEvent.pointerUp(window, { clientX: 90, clientY: 90 }));
-  expect(world.discard).toHaveBeenCalledWith('app:maps:s');
+  expect(world.discard).toHaveBeenCalledWith(['app:maps:s']);
   expect(bin.dataset.state).toBeUndefined();
   expect(icon.style.cursor).toBe('');
   expect(world.press).not.toHaveBeenCalledWith('open-app', expect.anything());
@@ -384,7 +384,7 @@ test('an entry of the open bin can be carried to the desktop, and only there', (
   carry(bare, letGo, 'touch');
   expect(world.takeBack).not.toHaveBeenCalled();
   carry(bare, letGo);
-  expect(world.takeBack).toHaveBeenCalledWith('app:maps:s', { x: 300, y: 200 });
+  expect(world.takeBack).toHaveBeenCalledWith(['app:maps:s'], { x: 300, y: 200 });
   expect(copy()).toBeUndefined();
   bin.remove();
   bare.remove();

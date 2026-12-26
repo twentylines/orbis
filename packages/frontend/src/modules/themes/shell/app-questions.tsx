@@ -15,6 +15,7 @@ import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compati
 import { placeName, useWindowNames } from '../workspace/page-names';
 import { AddWidgetDialog } from './add-widget-dialog';
 import type { AppQuestion } from '@/modules/widgets/template-actions';
+import { staying, type IconQuestion as IconQuestions } from './icon-actions';
 
 /** The same questions the page of an app asks, for menus and icons that stand outside of it. */
 export default function AppQuestions({ question, close }: { question: AppQuestion; close: () => void }) {
@@ -24,7 +25,8 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   if (question.kind === 'add-link') return <AddLinkDialog anchor={none} isOpen onClose={close} />;
   if (question.kind === 'add-widget') return <AddWidgetDialog close={close} />;
   if (question.kind === 'update-all') return <UpdateAllDialog anchor={none} isOpen onClose={close} />;
-  if (question.kind === 'delete-icon' || question.kind === 'empty-bin') return <IconQuestion question={question} close={close} />;
+  if (question.kind === 'delete-icon' || question.kind === 'delete-icons' || question.kind === 'empty-bin')
+    return <IconQuestion question={question} close={close} />;
   const { info, app, metadata } = question.app;
   switch (question.kind) {
     case 'uninstall':
@@ -58,7 +60,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   }
 }
 
-function IconQuestion({ question, close }: { question: Extract<AppQuestion, { kind: 'delete-icon' | 'empty-bin' }>; close: () => void }) {
+function IconQuestion({ question, close }: { question: Extract<AppQuestion, { kind: IconQuestions['kind'] }>; close: () => void }) {
   const store = placeName(useWindowNames(), 'store');
   const run = () => {
     question.run();
@@ -66,6 +68,16 @@ function IconQuestion({ question, close }: { question: Extract<AppQuestion, { ki
   };
   const shared = { intent: 'danger' as const, size: 'sm' as const, isOpen: true, onClose: close, onConfirm: run };
   const plain = { ...shared, submitLabel: 'Yes', cancelLabel: 'No' };
+  if (question.kind === 'delete-icons') {
+    const { count, installed, stay } = question;
+    return (
+      <ConfirmDialog {...plain} title={count === 1 ? 'Confirm File Delete' : 'Confirm Multiple File Delete'}>
+        Are you sure you want to send {count === 1 ? 'this item' : `these ${count} items`} to the Recycle Bin?
+        {installed ? ' No program is uninstalled.' : null}
+        {stay.length ? ` ${staying(stay)}` : null}
+      </ConfirmDialog>
+    );
+  }
   if (question.kind === 'delete-icon' && !question.installed)
     return (
       <ConfirmDialog {...plain} title="Confirm File Delete">
