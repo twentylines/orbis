@@ -1,5 +1,16 @@
 import type { AppLaunchPreferences } from '@runtipi/common/schemas';
-import type { BarsView, HomeTileView, HomeView, IconView, LookChange, WallpaperView, WindowView } from '@runtipi/common/schemas/look-change';
+import {
+  type BarsView,
+  drawnWindow,
+  type HomeTileView,
+  type HomeView,
+  type IconView,
+  type LookChange,
+  type WallpaperView,
+  type WindowView,
+} from '@runtipi/common/schemas/look-change';
+import { choosePreset, noOwnColours } from '@runtipi/common/schemas/colour-presets';
+import { type ColourPreset, colourPresets } from '@runtipi/common/schemas/colour-palette';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetEntry, WidgetPlaceContent, WidgetPlacement, WidgetPlaces } from '@runtipi/common/schemas/widgets';
@@ -13,6 +24,18 @@ import { ToolError } from './agent-input';
 import type { InstalledApp } from './agent-tools';
 import { HIDDEN } from './agent-secrets';
 import { atPaths, changedValues, checkedDesktop, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
+import {
+  colourRows,
+  colourState,
+  learnCopies,
+  type LookDesk,
+  type LookState,
+  readLookState,
+  saveThemeColours,
+  saveWornTheme,
+  undoOfLook,
+  withLookBack,
+} from './look-state';
 import { readBack } from './read-back';
 import { validate } from './tool-fields';
 
@@ -20,21 +43,22 @@ export type Workspace = NonNullable<DesktopPreferences['workspace']>;
 export type CardId = Workspace['order'][number];
 export type Preferences = DesktopPreferences & { workspace: Workspace; appLaunch: AppLaunchPreferences };
 /** All that decides how the desktop of one account looks. */
-export type State = { preferences: Preferences; home: WidgetPlaceContent };
+export type State = LookState & { preferences: Preferences; home: WidgetPlaceContent };
 export type Named = { id: string; name: string };
-export type Desk = State & {
-  generation: unknown;
-  revision: string;
-  homeRevision: string;
-  decided: LookPart[];
-  /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
-  classic: boolean;
-  apps: (Named & { made: number; status: string })[];
-  widgets: (Named & { sizes: WidgetSize[]; data: string[] })[];
-  links: Named[];
-  /** Names the picture that was uploaded, chosen or not. */
-  uploaded?: string | undefined;
-};
+export type Desk = State &
+  LookDesk & {
+    generation: unknown;
+    revision: string;
+    homeRevision: string;
+    decided: LookPart[];
+    /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
+    classic: boolean;
+    apps: (Named & { made: number; status: string })[];
+    widgets: (Named & { sizes: WidgetSize[]; data: string[] })[];
+    links: Named[];
+    /** Names the picture that was uploaded, chosen or not. */
+    uploaded?: string | undefined;
+  };
 
 export const cards: Record<CardId, { name: string; sizes: readonly WidgetSize[]; about: string }> = {
   applications: { name: 'Applications', sizes: ['medium', 'large'], about: 'the pinned apps' },
@@ -58,13 +82,16 @@ const oldPictures: Record<string, string> = { sandstone: 'stone', tidal: 'ocean'
 export const fullSize = { x: 0, y: 0, width: 8192, height: 8192 };
 const isFull = (bounds?: { width: number; height: number }) => Boolean(bounds && bounds.width >= 8192 && bounds.height >= 8192);
 
+/** A copy of all that can change. */
+export const stateOf = ({ preferences, home, theme, recolour }: State): State => structuredClone({ preferences, home, theme, recolour });
 export const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 export const tileId = (key: string) => `w:${key}`;
 
 export async function readDesk(api: AgentApi): Promise<Desk> {
-  const [saved, theme, places, library, installed, links, picture] = await Promise.all([
+  const [saved, theme, look, places, library, installed, links, picture] = await Promise.all([
     desktop(api),
     decidedParts(api),
+    readLookState(api),
     api.get('/widgets/places') as Promise<WidgetPlaces>,
     api.get('/widgets') as Promise<{ widgets: WidgetEntry[] }>,
     api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>,
@@ -72,6 +99,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
     api.get('/desktop-preferences/wallpaper/info').catch(() => null),
   ]);
   return {
+    ...look,
     preferences: saved.preferences as Preferences,
     generation: saved.generation,
     revision: saved.revision,
@@ -111,7 +139,7 @@ const tile = (state: State, desk: Desk, id: string): HomeTileView | undefined =>
   };
 };
 /** What is on Home, in the order it is read. An arranged wide Home decides it, as on a desktop screen. */
-export function homeIds({ preferences: { workspace }, home }: State): string[] {
+export function homeIds({ preferences: { workspace }, home }: Pick<State, 'preferences' | 'home'>): string[] {
   const shown = workspace.order.filter((id) => !workspace.hidden.includes(id));
   const here = [...shown, ...home.widgets.map(({ key }) => tileId(key))];
   const saved = workspace.grid?.wide?.tiles.map(({ id }) => id) ?? home.order ?? [];
@@ -212,7 +240,10 @@ export function lookChange(before: State, after: State, desk: Desk): LookChange 
     return same(from, to) ? undefined : { before: from, after: to };
   };
   const windows = change(windowsView);
+  const colours = change(colourState);
   const parts = {
+    // A new name alone is nothing to look at.
+    colours: colours && !same(colours.before.modes, colours.after.modes) && Object.keys(colours.after.modes).length ? colours : undefined,
     windows: windows && { ...windows, screen },
     wallpaper: change(wallpaperView),
     home: change(homeView),
@@ -244,6 +275,12 @@ const tileWords = (one?: HomeTileView) => (one ? `${sizeNames[one.size]}${one.on
 /** What the browser does not draw anywhere, or what the other rows say already. */
 const said = [
   'appLaunch',
+  'preset',
+  'mode',
+  'colours',
+  'appearance.themeColour',
+  'appearance.accent',
+  'appearance.wallpaperColours',
   'wallpaper',
   'wallpaperMode',
   'wallpaperPreset',
@@ -264,9 +301,10 @@ const plain = (value: unknown) =>
 
 /** The same change in words, one row for each thing that ends up differently. */
 export function lookRows(before: State, after: State, desk: Desk): Effect[] {
-  const { windows, wallpaper, home, bars, icons } = lookChange(before, after, desk);
-  const rows: Effect[] = [];
-  const add = (label: string, from: string, to: string) => from !== to && rows.push({ label, value: `${from} → ${to}` });
+  const { colours, windows, wallpaper, home, bars, icons } = lookChange(before, after, desk);
+  const rows: Effect[] = colourRows(before, after, desk, Boolean(colours));
+  const add = (label: string, from: string, to: string, drawn = false) =>
+    from !== to && rows.push({ label, value: `${from} → ${to}`, ...(drawn && { drawn }) });
   const each = <T>(from: readonly T[], to: readonly T[], key: (one: T) => string, show: (id: string, was?: T, is?: T) => void) => {
     for (const id of new Set([...from, ...to].map(key)))
       show(
@@ -280,12 +318,12 @@ export function lookRows(before: State, after: State, desk: Desk): Effect[] {
       windows.before,
       windows.after,
       (one) => one.app ?? '',
-      (_id, was, is) => add(`${(is ?? was)?.name} open`, windowWords(was), windowWords(is)),
+      (_id, was, is) => add(`${(is ?? was)?.name} open`, windowWords(was), windowWords(is), Boolean(drawnWindow(windows))),
     );
   if (wallpaper) {
     const { before: was, after: is } = wallpaper;
-    if (was.picture === is.picture && was.image !== is.image) rows.push({ label: 'Wallpaper', value: 'Another picture of yours' });
-    add('Wallpaper', pictureWords(was.picture), pictureWords(is.picture));
+    if (was.picture === is.picture && was.image !== is.image) rows.push({ label: 'Wallpaper', value: 'Another picture of yours', drawn: true });
+    add('Wallpaper', pictureWords(was.picture), pictureWords(is.picture), true);
     add('Wallpaper fit', was.fit === 'cover' ? 'Fills the screen' : 'Shows all of it', is.fit === 'cover' ? 'Fills the screen' : 'Shows all of it');
     add('Wallpaper position', `${was.x}% across, ${was.y}% down`, `${is.x}% across, ${is.y}% down`);
     add('Wallpaper dimming', `${was.dim}%`, `${is.dim}%`);
@@ -326,30 +364,34 @@ export function lookRows(before: State, after: State, desk: Desk): Effect[] {
   return rows;
 }
 
+/** What another theme decides is known only when it shows, so nothing is held back then. */
+const decidedFor = (next: LookState, desk: Desk) => (same(next.theme, desk.theme) ? desk.decided : []);
 /** Refuses what the server would refuse, before anybody is asked. */
 export function checkedState(next: State, desk: Desk): State {
-  const preferences = checkedDesktop(next.preferences) as Preferences;
-  if (!same(withSaved(preferences, desk.preferences, desk.decided), preferences))
+  const { colours, ...rest } = next.preferences;
+  const preferences = checkedDesktop({ ...rest, ...(colours?.presets.length && { colours }) }) as Preferences;
+  const decided = decidedFor(next, desk);
+  if (!same(withSaved(preferences, desk.preferences, decided), preferences))
     throw new ToolError(
-      'The current theme decides this itself, so nothing was changed. Choose another theme or the Orbis look with set_theme first.',
+      'The current theme decides this itself, so nothing was changed. Choose another theme or the Orbis look with choose_look first.',
     );
   return { ...next, preferences };
 }
 
 export const undoHint = 'To put it back, call the tool in `undo` of the result.';
 
-const stateOf = ({ preferences, home }: State) => ({ preferences, home });
 const homeBack = type({
   keys: 'string[]',
   'put?': type('object').as<WidgetPlacement>().array(),
   'remove?': 'string[]',
   'order?': 'string[]',
 }).onUndeclaredKey('reject');
-const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'home?': homeBack });
+const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'home?': homeBack, 'look?': 'object' });
 
 /** Everything the interface could save, as a call that takes back what `now` has over `before`. */
 function undoOf(before: State, now: State) {
-  const values = changedValues(before.preferences, now.preferences);
+  const values = changedValues(before.preferences, now.preferences).filter(({ path }) => path[0] !== 'colours');
+  const look = undoOfLook(before, now);
   const cleared = values.filter((value) => value.before === undefined).map(({ path }) => path);
   const kept = values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value }));
   const [was, is] = [before.home.widgets, now.home.widgets];
@@ -361,6 +403,7 @@ function undoOf(before: State, now: State) {
       undo: true,
       ...(kept.length && { preferences: atPaths(kept) }),
       ...(cleared.length && { clear: cleared }),
+      ...(look && { look }),
       ...(!same(before.home, now.home) && {
         home: {
           keys: was.map(({ key }) => key),
@@ -380,10 +423,11 @@ function placedBack({ widgets }: WidgetPlaceContent, { keys, put = [], remove = 
 }
 
 /** What save_desktop_preferences was sent, over what is saved. */
-export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: State; note?: string | undefined } {
+export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, unknown>): Promise<{ next: State; note?: string | undefined }> {
   if (JSON.stringify(input).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (input.undo !== true) {
-    if (input.home !== undefined || input.clear !== undefined) throw new ToolError('home and clear belong to an undo. Change Home with change_home.');
+    if (['home', 'clear', 'look'].some((key) => input[key] !== undefined))
+      throw new ToolError('home, clear and look belong to an undo. Change Home with change_home and the colours with choose_look or change_colours.');
     if (input.revision !== desk.revision) throw new ToolError('The desktop changed. Read get_desktop_preferences again and send its new revision.');
     if (!isRecord(input.preferences)) throw new ToolError('Send what changes in preferences.');
   }
@@ -391,20 +435,34 @@ export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: St
     preferences: sent = {},
     clear = [],
     home,
+    look,
   } = validate(
     backSchema,
-    Object.fromEntries(['preferences', 'clear', 'home'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))),
+    Object.fromEntries(['preferences', 'clear', 'home', 'look'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))),
     'Send the arguments of `undo` exactly as the result had them.',
-  ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer };
-  const preferences = desktopChanges(sent, desk.preferences, desk.decided, clear) as Preferences;
-  const ignored = changedValues(withChanges(sent, desk.preferences), preferences).filter(
-    ({ path }) => !clear.some((one) => one.every((key, index) => path[index] === key)),
+  ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer; look?: object };
+  const { preset } = sent;
+  if (input.undo !== true && preset !== undefined && desk.decided.includes('palette'))
+    throw new ToolError('The theme in use brings its own colours. choose_look with the name of the preset switches to it.');
+  const back = await withLookBack(api, desk, look);
+  const isReadSentBack = preset === desk.preferences.preset && Object.keys(desk.preferences).every((key) => key === 'colours' || key in sent);
+  const start =
+    input.undo !== true && !isReadSentBack && colourPresets.some((one) => one === preset)
+      ? { ...desk.preferences, ...choosePreset(desk.preferences, preset as ColourPreset) }
+      : desk.preferences;
+  const preferences = desktopChanges(sent, start, decidedFor(back, desk), clear) as Preferences;
+  if (back.colours) preferences.colours = back.colours;
+  const ignored = changedValues(withChanges(sent, start), preferences).filter(
+    ({ path }) => path[0] !== 'colours' && !clear.some((one) => one.every((key, index) => path[index] === key)),
   );
+  const notes = [
+    ignored.length &&
+      `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with choose_look first.`,
+    back.note,
+  ].filter(Boolean);
   return {
-    next: { preferences, home: home ? placedBack(desk.home, home) : desk.home },
-    ...(ignored.length && {
-      note: `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with set_theme first.`,
-    }),
+    next: { theme: back.theme, recolour: back.recolour, preferences, home: home ? placedBack(desk.home, home) : desk.home },
+    ...(notes.length && { note: notes.join(' ') }),
   };
 }
 
@@ -418,16 +476,33 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   const asked = changedValues(stateOf(desk), stateOf(wanted));
   const saveHome = (content: WidgetPlaceContent, revision: string) =>
     api.put('/widgets/places/home', {}, content, { 'if-match': revision }) as Promise<{ revision: string }>;
-  const placed = same(wanted.home, desk.home) ? undefined : await saveHome(wanted.home, desk.homeRevision);
-  try {
-    if (!placed || !same(wanted.preferences, desk.preferences))
-      await api.put('/desktop-preferences', {}, wanted.preferences, {
+  const hasPresets = Boolean(desk.preferences.colours || wanted.preferences.colours);
+  const savePreferences = ({ colours = noOwnColours, ...preferences }: Preferences, selection: Preferences) =>
+    api.put(
+      '/desktop-preferences',
+      {},
+      { ...preferences, ...(hasPresets && { colours }) },
+      {
         'x-orbis-reset-generation': String(desk.generation),
-        'x-orbis-unsplash-selection': String(desk.preferences.appearance?.wallpaperUnsplash ?? 'none'),
-      });
+        'x-orbis-unsplash-selection': String(selection.appearance?.wallpaperUnsplash ?? 'none'),
+      },
+    );
+  // A look is kept in several places. One half of a change would be worse than none.
+  const back: (() => Promise<unknown>)[] = [];
+  try {
+    await saveThemeColours(api, desk, wanted, back);
+    if (!same(wanted.home, desk.home)) {
+      const { revision } = await saveHome(wanted.home, desk.homeRevision);
+      back.push(() => saveHome(desk.home, revision));
+    }
+    const isElsewhere = back.length > 0 || !same(wanted.theme, desk.theme);
+    if (!isElsewhere || !same(wanted.preferences, desk.preferences)) {
+      await savePreferences(wanted.preferences, desk.preferences);
+      back.push(() => savePreferences(desk.preferences, wanted.preferences));
+    }
+    await saveWornTheme(api, desk, wanted);
   } catch (error) {
-    // Home is kept in two places. One half of a change would be worse than none.
-    if (placed) await saveHome(desk.home, placed.revision).catch(() => undefined);
+    for (const step of back.reverse()) await step().catch(() => undefined);
     throw error;
   }
   let now: Desk | undefined;
@@ -436,6 +511,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     stateOf(desk),
     async () => {
       now = await readDesk(api);
+      await learnCopies(api, now, now, Object.keys(wanted.recolour));
       return stateOf(now);
     },
   );

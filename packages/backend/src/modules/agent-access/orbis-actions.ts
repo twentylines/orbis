@@ -13,7 +13,7 @@ import { parse } from 'yaml';
 import { Secrets } from '../assistant/assistant-secrets';
 import { isRecord } from '@/common/values';
 import { apiPath } from './agent-api';
-import { readDesk, saveDesk } from './desk';
+import { readDesk, saveDesk, stateOf } from './desk';
 import { checkInput, objectSchema, ToolError } from './agent-input';
 import { HIDDEN, hideSecretLines, onlyPlace, hideSecretSettings } from './agent-secrets';
 import type { Tool } from './agent-tools';
@@ -360,7 +360,7 @@ async function chosenPicture(api: AgentApi, result: unknown) {
   if (hash) preferences.wallpaperMode = 'custom';
   if (!hash && !preferences.appearance?.wallpaperImage) return { ...(isRecord(result) && result), removed: true };
   preferences.appearance = { ...preferences.appearance, wallpaperImage: hash };
-  return saveDesk(api, desk, { preferences, home: desk.home }, hash ? undefined : 'The picture itself is gone. An undo cannot bring it back.');
+  return saveDesk(api, desk, { ...stateOf(desk), preferences }, hash ? undefined : 'The picture itself is gone. An undo cannot bring it back.');
 }
 
 function publicAnswer(result: unknown): unknown {

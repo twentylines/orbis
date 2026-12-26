@@ -606,7 +606,7 @@ it('saves one desktop change at the first attempt, and explains a wrong one', as
     'Orbis did not understand all of this change, so nothing was saved.',
     'appLaunch.apps["notes:store"].x must be removed',
     'appLaunch.apps["notes:store"].y must be removed',
-    expect.stringContaining('get_theme_guide'),
+    expect.stringContaining('change_colours'),
   ]);
   expect((await call(key, 'save_desktop_preferences', { preferences: { accent: '#7c3aed' }, revision })).text).toContain(
     'accent is not a preference',

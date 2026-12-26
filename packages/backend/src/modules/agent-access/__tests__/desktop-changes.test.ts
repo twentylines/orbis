@@ -54,7 +54,7 @@ it('describes every preference that does something with the checks of the route'
 it('refuses a change that cannot work before anybody is asked, and says what to do instead', () => {
   const lightMaterial = { background: '#F6F0FA', surface: '#EDE2F4' };
   expect(() => desktopChanges({ appearance: { lightMaterial } }, saved, [])).toThrow(
-    /^Orbis did not understand all of this change, so nothing was saved\.\nappearance\.lightMaterial.*get_theme_guide first\.$/s,
+    /^Orbis did not understand all of this change, so nothing was saved\.\nappearance\.lightMaterial.*choose_look and change_colours\.$/s,
   );
   expect(desktopChanges({ appearance: { textScale: 120 } }, saved, []).appearance).toMatchObject({ textScale: 120 });
 });

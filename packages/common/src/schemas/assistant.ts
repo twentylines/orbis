@@ -7,7 +7,8 @@ export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | '
 export type AssistantApproval = {
   tool: string;
   target: { kind: 'app' | 'theme' | 'widget' | 'file' | 'server' | 'link' | 'store' | 'drive'; id: string; name: string };
-  changes: { label: string; before: string | null; after: string }[];
+  /** `drawn` changes are in the picture that `look` gives. */
+  changes: { label: string; before: string | null; after: string; drawn?: true }[];
   access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean };
   effects: { restart: boolean; downtime: boolean; dataLoss: boolean; irreversible: boolean; disconnect: boolean; warnings: string[] };
   revision: string;

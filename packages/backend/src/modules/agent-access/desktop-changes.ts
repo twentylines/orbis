@@ -36,7 +36,8 @@ function usable(fields: Values, at: string[] = []): Values {
   );
 }
 /** Every preference that can be saved and does something, from the checks of the route itself. */
-export const changeable: Values = usable(fieldsOf(desktopPreferencesSchema));
+const { colours: _ownColours, ...fields } = usable(fieldsOf(desktopPreferencesSchema));
+export const changeable: Values = fields;
 
 /** One value that differs. Without `before` or `after` it was not there. */
 export type ChangedValue = { path: string[]; before?: unknown; after?: unknown };
@@ -78,7 +79,7 @@ export function withChanges(sent: Values, saved: Values): Values {
 }
 
 const hint =
-  'Send only what `fields` of get_desktop_preferences describes. Own colours for backgrounds, surfaces, text or borders are not preferences: they need a theme, so read get_theme_guide first.';
+  'Send only what `fields` of get_desktop_preferences describes. Colours, presets and themes have their own tools: choose_look and change_colours.';
 /** Checked here, so that nobody is asked to allow a change that cannot work. */
 export function checkedDesktop(next: Values, unknown: string[] = []): Values {
   const checked = desktopPreferencesSchema(next);
@@ -104,15 +105,17 @@ export function desktopChanges(sent: Values, saved: Values, decided: readonly Lo
   return next;
 }
 
-const lookOnly = new Set(['appLaunch', 'toolbarOrder', 'wallpaper', 'wallpaperMode', 'wallpaperPreset', 'workspace']);
-/** Whether it changes only windows, bars, Home, wallpaper and icons. */
+const lookOnly = new Set(['appLaunch', 'preset', 'mode', 'toolbarOrder', 'wallpaper', 'wallpaperMode', 'wallpaperPreset', 'workspace']);
+/** Whether it changes only what the tools for the look change. */
 export function onlyLook({ preferences, clear }: Values): boolean {
   if (preferences !== undefined && !isRecord(preferences)) return false;
   const sent = Object.entries(preferences ?? {}).flatMap(([key, value]) =>
     key === 'appearance' && isRecord(value) ? Object.keys(value).map((name) => [key, name]) : [[key]],
   );
   return [...sent, ...(Array.isArray(clear) ? clear : [])].every(
-    (path) => Array.isArray(path) && (lookOnly.has(path[0]) || (path[0] === 'appearance' && /^(?:wallpaper|dock)/.test(String(path[1])))),
+    (path) =>
+      Array.isArray(path) &&
+      (lookOnly.has(path[0]) || (path[0] === 'appearance' && /^(?:wallpaper|dock|accent$|themeColour$)/.test(String(path[1])))),
   );
 }
 

@@ -10,6 +10,7 @@ const example = Object.entries(starterTheme('green-hills', 'Green hills'))
 const start = () => `# Themes for Orbis (Daymoon Engine ${engineVersion})
 
 A theme is a folder of text files. Orbis keeps what everything does, the theme decides how it looks, where it stands and how it opens.
+For other colours alone nobody needs a new theme: an assistant changes them with change_colours, also those of an installed theme.
 Each file is one layer. Only theme.json is required, and what a theme leaves out stays as Orbis draws it.
 
 - theme.json: "api": ${contractVersion}, "id", "name", "version". Then as needed: "tokens" and "dark" (colours, corners, font), "schemes" (more colours to choose from),

@@ -2,6 +2,7 @@
   "always": ["themes"],
   "perAccount": [
     "desktop/{id}.json",
+    "desktop/{id}.undo.json",
     "looks/{id}.json",
     "onboarding/{id}.json",
     "theme-settings/{id}.json",

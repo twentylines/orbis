@@ -35,7 +35,7 @@ const direct: Record<string, string[]> = {
   get_app_overrides: ['GET user-config/:urn'],
   get_desktop_preferences: ['GET desktop-preferences', 'GET desktop-preferences/onboarding'],
   list_themes: ['GET themes', 'GET themes/drafts', 'GET themes/publishing'],
-  get_current_theme: ['GET themes/mine'],
+  get_look: ['GET themes/mine', 'GET themes/:id/colours'],
   get_theme_guide: ['GET themes/guide'],
   get_theme: ['GET themes/packages/:id/files'],
   review_theme_draft: ['GET themes/drafts/:id'],
@@ -66,7 +66,8 @@ const direct: Record<string, string[]> = {
   install_widget: ['POST widgets/drafts/:id/approve'],
   remove_widget: ['DELETE widgets/own/:id'],
   set_app_overrides: ['PUT user-config/:urn', 'POST user-config/:urn/enable', 'POST user-config/:urn/disable'],
-  set_theme: ['PUT themes/mine'],
+  choose_look: ['PUT themes/mine'],
+  change_colours: ['POST themes/:id/copy', 'PUT themes/:id/colours'],
   check_theme: ['POST themes/check'],
   install_store_theme: ['POST themes/catalogue/:id'],
   remove_theme: ['DELETE themes/:id'],
@@ -307,7 +308,7 @@ const themesAndColours = {
     'theme-colour',
     'accent-colour',
   ],
-  set_theme: ['theme-packs'],
+  choose_look: ['theme-packs'],
 };
 const serverSettings = {
   reset_server: ['system-reset'],

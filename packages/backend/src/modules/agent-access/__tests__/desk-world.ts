@@ -6,11 +6,15 @@ import type { WidgetEntry } from '@runtipi/common/schemas/widgets';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { DesktopPreferencesService } from '../../desktop-preferences/desktop-preferences.service';
+import { folder } from '../../themes/__tests__/theme-package.fixture';
+import { ThemeCopiesService } from '../../themes/theme-copies.service';
+import { lookAddress, ThemeStoreService } from '../../themes/theme-store.service';
 import { WidgetPlacesService } from '../../widgets/widget-places.service';
 import type { AgentApi } from '../agent-api';
 import { planOf } from '../agent-effects';
 import { checkInput } from '../agent-input';
 import { agentTools } from '../agent-tools';
+import { LookHistory } from '../look-history';
 
 type Values = Record<string, unknown>;
 const widget = (id: string, name: string, data: string[] = []): WidgetEntry =>
@@ -25,11 +29,16 @@ export const app = (urn: string, name: string, createdAt: number) => ({
 export async function deskWorld() {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-desk-'));
   const config = fromPartial<ConfigurationService>({ get: () => fromAny({ dataDir }) });
-  const logger = fromAny<LoggerService, object>({ error: () => undefined });
+  const logger = fromAny<LoggerService, object>({ error: () => undefined, warn: () => undefined });
   const preferences = new DesktopPreferencesService(config);
   const places = new WidgetPlacesService(config, logger);
+  const themes = new ThemeStoreService(config, logger);
+  const copies = new ThemeCopiesService(config, themes);
+  const steps = new LookHistory(config, logger);
   const world = {
     preferences,
+    themes,
+    copies,
     places,
     decides: [] as string[],
     bin: false,
@@ -92,13 +101,17 @@ export async function deskWorld() {
       return lane;
     },
   };
-  const post = async (route: string, _values: unknown = {}, body: Values = {}) => {
+  const post = async (route: string, values: Values = {}, body: Values = {}) => {
+    if (route === '/themes/:id/copy') {
+      world.writes.push(route);
+      return copies.copy(String(values.id), body.scheme as string | null);
+    }
     const answer = history[route.replace('/api', '').replace('/system-backups/history', '')];
     if (!answer) throw new Error(`No answer for ${route}`);
     world.writes.push(route.replace('/api', ''));
     return structuredClone(answer(body));
   };
-  const get = async (route: string) => {
+  const get = async (route: string, values: Values = {}, query: Values = {}) => {
     if (Object.hasOwn(world.answers, route)) return world.answers[route];
     switch (route) {
       case '/desktop-preferences':
@@ -108,7 +121,23 @@ export async function deskWorld() {
       case '/desktop-preferences/wallpaper/info':
         return world.picture ? { available: true, hash: world.picture } : { available: false };
       case '/themes/mine':
-        return { theme: null, decides: world.decides, bin: world.bin };
+        return { ...(await themes.current(1)), decides: world.decides.length ? world.decides : await themes.decides(1), bin: world.bin };
+      case '/themes': {
+        const known = await themes.installed();
+        const list = known.themes.map(async (theme) => {
+          const loaded = await themes.load(theme);
+          const ok = !('reason' in loaded);
+          return {
+            ...theme,
+            schemes: ok ? loaded.manifest.schemes : [],
+            problem: ok ? null : loaded.reason,
+            look: ok ? lookAddress(theme, loaded) : null,
+          };
+        });
+        return { themes: await Promise.all(list) };
+      }
+      case '/themes/:id/colours':
+        return copies.colours(String(values.id), (query.scheme as string) ?? null);
       case '/widgets/places':
         return places.read(1);
       case '/widgets':
@@ -137,9 +166,11 @@ export async function deskWorld() {
         throw new Error(`No answer for ${route}`);
     }
   };
-  const put = async (route: string, _values: unknown, body: unknown, headers: Record<string, string> = {}) => {
+  const put = async (route: string, values: Values, body: unknown, headers: Record<string, string> = {}) => {
     if (world.refuse === route) throw new Error('Refused');
     world.writes.push(route);
+    if (route === '/themes/mine') return themes.choose(1, body);
+    if (route === '/themes/:id/colours') return copies.recolour(String(values.id), (body as { colours: object }).colours);
     if (route === '/desktop-preferences') return preferences.write(1, fromAny(body), 'none', headers['x-orbis-unsplash-selection']);
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
@@ -147,6 +178,7 @@ export async function deskWorld() {
     get,
     put,
     post,
+    remove: async (_route: string, values: Values = {}) => themes.remove(String(values.id)),
     call: async (method: string, route: string, body?: unknown) =>
       Object.hasOwn(world.answers, `${method} ${route}`)
         ? world.answers[`${method} ${route}`]
@@ -156,14 +188,16 @@ export async function deskWorld() {
             ? post(route, {}, body as Values)
             : put(route, {}, {}),
   });
-  const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true });
+  const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true, lastLook: () => steps.last(1) });
   /** What the assistant does: the plan a person sees, and then the change itself. */
   const use = async (name: string, input: Values = {}): Promise<Values> => {
     const tool = agentTools[name];
     if (!tool) throw new Error(`No tool ${name}`);
     checkInput(input, tool.input ?? {}, tool.required);
     if (tool.prepares !== true) await planOf(name, input, api);
-    return (await tool.run(input, context)) as Values;
+    const result = (await tool.run(input, context)) as Values;
+    if (tool.prepares !== true) await steps.keep(1, input, result);
+    return result;
   };
   return {
     ...world,
@@ -173,6 +207,30 @@ export async function deskWorld() {
     api,
     use,
     /** Runs the call that an answer offers to take it back, as it came out of the text of the answer. */
+    /** A small theme with one mode and one more colour scheme. */
+    installTheme: () =>
+      themes.install(
+        folder('orbis-xp', '1.0.0', {
+          'theme.json': JSON.stringify({
+            api: 1,
+            id: 'orbis-xp',
+            name: 'Orbis XP',
+            version: '1.0.0',
+            tokens: {
+              accent: '#316ac5',
+              ink: '#000000',
+              muted: '#55534a',
+              surface: '#ece9d8',
+              chrome: '#0058e6',
+              background: '#4a72cf',
+              line: '#aca899',
+            },
+            schemes: [{ id: 'olive', name: 'Olive green', tokens: { accent: '#667440' } }],
+          }),
+          'theme.css': '[part="button"] { background: #316ac5 }',
+        }),
+        'file',
+      ),
     undo: (answer: Values) => {
       const { undo } = JSON.parse(JSON.stringify(answer)) as { undo?: { tool: string; arguments: Values } };
       if (!undo) throw new Error('Nothing to undo');

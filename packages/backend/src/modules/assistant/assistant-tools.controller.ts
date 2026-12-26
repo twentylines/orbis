@@ -62,6 +62,12 @@ export class AssistantToolsController {
         body.params.name = target;
         body.params.arguments = request.arguments;
       }
+      // Older instructions still name it. Presets, schemes and the built-in look are chosen the same way.
+      if (body.params.name === 'activate_theme') {
+        const { arguments: sent } = body.params;
+        body.params.name = 'choose_look';
+        body.params.arguments = { look: isRecord(sent) && typeof sent.id === 'string' && sent.id !== 'orbis' ? sent.id : 'default' };
+      }
       const { name, arguments: args } = body.params;
       if (
         typeof name === 'string' &&
@@ -137,11 +143,12 @@ export class AssistantToolsController {
             inputSchema: objectSchema({}),
           });
       for (const [name, title] of Object.entries(reviews))
-        reply.result.tools.push({
-          name,
-          description: `Ask the person to ${title}. Use orbis to return to the built-in theme.`,
-          inputSchema: objectSchema(target, ['id']),
-        });
+        if (name !== 'activate_theme')
+          reply.result.tools.push({
+            name,
+            description: `Ask the person to ${title}.${name === 'install_theme' ? ' Then choose_look puts it on.' : ''}`,
+            inputSchema: objectSchema(target, ['id']),
+          });
       for (const tool of reply.result.tools)
         if (pairedTool(tool.name)) {
           tool.inputSchema.properties = {

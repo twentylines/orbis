@@ -7,7 +7,7 @@ import { withoutDecided } from '@runtipi/common/schemas/theme/decides';
 import { drawnPlaces, placeSizes, type WidgetPlaceContent, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
-import { readDesk, saveDesk, sentDesk, undoHint } from './desk';
+import { readDesk, saveDesk, sentDesk, stateOf, undoHint } from './desk';
 import { changeable, decidedParts, desktop, used } from './desktop-changes';
 
 type ExternalTool = Omit<Tool, 'access'>;
@@ -84,27 +84,29 @@ const tools: Record<string, ExternalTool> = {
     prepares: true,
     title: 'Read desktop preferences',
     description:
-      'Read the account desktop, workspace, toolbar, wallpaper and launch preferences before editing them. `fields` names every preference that can be saved and its values, also how each app opens and where its window is. Settings that the current theme decides itself are left out.',
+      'Read the account desktop, workspace, toolbar, wallpaper and launch preferences before editing them. `fields` names every preference that can be saved and its values, also how each app opens and where its window is. Settings that the current theme decides itself are left out, and what shows in the end is in get_look.',
     run: async (_input, { api }) => {
-      const { preferences, revision } = await desktop(api);
+      const { preferences: saved, revision } = await desktop(api);
+      const { colours: _presets, ...preferences } = saved;
       const { parts } = await decidedParts(api);
       return { preferences: withoutDecided(used(preferences), parts), revision, fields: withoutDecided(changeable, parts) };
     },
   },
   save_desktop_preferences: {
     title: 'Save desktop preferences',
-    description: `Send the revision from get_desktop_preferences and only what changes, nested as \`fields\` describes it. The rest stays as it is. Lists replace the saved list. For own colours of backgrounds, surfaces, text or borders make a theme instead, starting with get_theme_guide. ${undoHint}`,
+    description: `Send the revision from get_desktop_preferences and only what changes, nested as \`fields\` describes it. The rest stays as it is. Lists replace the saved list. Colours, presets and themes have their own tools: choose_look and change_colours. ${undoHint}`,
     input: {
       revision,
       preferences: { type: 'object' },
-      undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear and home. It needs no revision.' },
+      undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear, home and look. It needs no revision.' },
       clear: { type: 'array', maxItems: 200, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 210 } } },
       home: { type: 'object' },
+      look: { type: 'object' },
     },
     destructive: true,
     run: async (input, { api }) => {
       const desk = await readDesk(api);
-      const { next, note } = sentDesk(desk, input);
+      const { next, note } = await sentDesk(api, desk, input);
       return saveDesk(api, desk, next, note);
     },
   },
@@ -148,7 +150,7 @@ const tools: Record<string, ExternalTool> = {
   },
   install_store_theme: {
     title: 'Install a theme from the store',
-    description: 'Install exactly newest.version and newest.sha256 from review_store_theme after user confirmation. Use set_theme to select it.',
+    description: 'Install exactly newest.version and newest.sha256 from review_store_theme after user confirmation. Use choose_look to select it.',
     input: { id, version: { type: 'string', maxLength: 80 }, sha256: { ...digest, description: 'newest.sha256 from review_store_theme' } },
     required: ['id', 'version', 'sha256'],
     destructive: true,
@@ -164,28 +166,11 @@ const tools: Record<string, ExternalTool> = {
   install_theme: {
     title: 'Install a local theme',
     description:
-      'Install the version from review_theme_draft after user approval. To replace a theme include its installed digest. Use set_theme to apply it. This does not publish anything.',
+      'Install the version from review_theme_draft after user approval. To replace a theme include its installed digest. Use choose_look to apply it. This does not publish anything.',
     input: { id, digest, replace: { ...digest, description: 'installed.digest from review_theme_draft' } },
     required: ['id', 'digest'],
     destructive: true,
     run: ({ id, ...body }, { api }) => api.post('/themes/drafts/:id/approve', { id }, body),
-  },
-  get_current_theme: {
-    title: 'Read the current theme',
-    description: 'Show the theme, mode and colour scheme of your account. The sign-in page of its browsers looks the same.',
-    run: (_input, { api }) => api.get('/themes/mine'),
-  },
-  set_theme: {
-    title: 'Choose an installed theme',
-    description:
-      'Set the complete theme choice of your account. Use an installed id, or an empty string for the original Orbis look. scheme is a colour scheme of the theme; leave it out for the standard colours.',
-    input: {
-      theme: { type: 'string', maxLength: 60 },
-      mode: { type: 'string', enum: ['light', 'dark', 'system'] },
-      scheme: { type: 'string', maxLength: 60 },
-    },
-    required: ['theme'],
-    run: ({ theme, ...rest }, { api }) => api.put('/themes/mine', {}, { theme: theme || null, ...rest }),
   },
   remove_theme: remove('Remove an installed theme', '/themes/:id'),
   discard_theme_draft: remove('Discard an AI theme draft', '/themes/drafts/:id'),
@@ -247,7 +232,7 @@ const tools: Record<string, ExternalTool> = {
       requireDrawn(input.place);
       const desk = await readDesk(api);
       if (input.revision !== desk.homeRevision) throw new ToolError('Home changed. Read get_widget_layout again and send its new revision.');
-      return saveDesk(api, desk, { preferences: desk.preferences, home: input.layout as WidgetPlaceContent });
+      return saveDesk(api, desk, { ...stateOf(desk), home: input.layout as WidgetPlaceContent });
     },
   },
 };

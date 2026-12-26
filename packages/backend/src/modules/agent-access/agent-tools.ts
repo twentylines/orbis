@@ -20,6 +20,7 @@ import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError, notUnderstood } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 import type { AgentRight } from './agent-tickets';
+import type { LookStep } from './look-history';
 import { orbisActions } from './orbis-actions';
 import { fullTools } from './full-tools';
 import { desktopTools } from './desktop-tools';
@@ -42,6 +43,8 @@ type Context = {
   operate?: (name: string, input: Input) => Promise<unknown>;
   resolveProof?: () => Record<string, string>;
   inside?: boolean;
+  /** What takes back the last change of the look, from whatever conversation. */
+  lastLook?: () => Promise<LookStep | undefined>;
   privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;

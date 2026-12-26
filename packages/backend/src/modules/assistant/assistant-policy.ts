@@ -74,6 +74,9 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     case 'save_desktop_preferences':
       if (!onlyLook(input)) return false;
       break;
+    case 'choose_look':
+    case 'change_colours':
+    case 'change_colour_presets':
     case 'change_windows':
     case 'change_home':
     case 'set_widget_layout':

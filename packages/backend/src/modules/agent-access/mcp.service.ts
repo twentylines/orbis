@@ -9,6 +9,7 @@ import { Injectable, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { DockerService } from '../docker/docker.service';
 import { I18nService } from '../i18n/i18n.service';
+import { LookHistory } from './look-history';
 import { actionFor } from './orbis-actions';
 import { fullTools } from './full-tools';
 import { AgentApi } from './agent-api';
@@ -35,6 +36,7 @@ const coreTools = new Set([
   'list_orbis_actions',
   'run_orbis_action',
 ]);
+const themeColourTools = new Set(['choose_look', 'change_colours', 'save_desktop_preferences']);
 const appOperations = new Set([
   'set_app_overrides',
   'create_custom_app',
@@ -90,6 +92,7 @@ export class McpService {
     private readonly i18n: I18nService,
     private readonly logger: LoggerService,
     @Optional() private readonly operations?: McpOperations,
+    @Optional() private readonly looks?: LookHistory,
   ) {}
 
   /** Undefined when nothing needs an answer. */
@@ -219,7 +222,11 @@ export class McpService {
         return String(text).replace(/{{(\w+)}}/g, (_match, parameter: string) => parameters[parameter] ?? '');
       };
       const ticket: TicketAgent = { name: agent.name, rights: agent.rights };
-      if (!agent.person && !agent.confirmed && agent.access === 'full' && Object.hasOwn(fullTools, name)) ticket.fullControl = agent.fullControl;
+      const isLook = themeColourTools.has(name);
+      if (!agent.person && !agent.confirmed && agent.access === 'full' && (isLook || Object.hasOwn(fullTools, name)))
+        ticket.fullControl = agent.fullControl;
+      // A copy of a theme with other colours is what the person confirmed.
+      if (agent.confirmed && isLook) ticket.fullControl = async () => true;
       if (name === 'run_orbis_action' && actionFor(values).dashboard) {
         if (!(agent.person || agent.confirmed) || !agent.dashboard) throw new ToolError('Use Ask Orbis in your current dashboard session.');
         ticket.dashboard = agent.dashboard;
@@ -258,6 +265,7 @@ export class McpService {
         privateText: agent.secrets ? (text) => agent.secrets?.capture(text, app) ?? HIDDEN : undefined,
         privateValue: agent.secrets ? (key, value) => agent.secrets?.setting(key, value, app) ?? HIDDEN : undefined,
         api,
+        lastLook: () => this.looks?.last(agent.userId) ?? Promise.resolve(undefined),
         targets: agent.confirmed?.targets,
         seen: agent.confirmed?.seen,
         inside: agent.person !== undefined || agent.confirmed !== undefined,
@@ -268,6 +276,7 @@ export class McpService {
         },
         wait: (milliseconds) => delay(milliseconds),
       });
+      if (tool.access !== 'view' && !prepares) await this.looks?.keep(agent.userId, values, result);
       if ((catalogue || (agent.person && values.search)) && name === 'list_orbis_actions' && Array.isArray(result)) {
         const actions = agent.person || agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
         result = [...actions, ...this.discover(agent, values.search)];

@@ -30,7 +30,8 @@ import {
 } from './agent-tools';
 
 type Input = Record<string, unknown>;
-export type Effect = { label: string; value: string };
+/** `drawn` is shown as a picture where pictures can be shown. */
+export type Effect = { label: string; value: string; drawn?: true };
 type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | LookPlan> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
@@ -141,8 +142,8 @@ export const agentEffects: Record<string, Effects> = {
   },
   save_desktop_preferences: async (input, api) => {
     const desk = await readDesk(api);
-    const { next, note } = sentDesk(desk, input);
-    return describeLook(desk, next, note);
+    const { next, note } = await sentDesk(api, desk, input);
+    return describeLook(api, desk, next, note);
   },
   set_widget_layout: (input) => {
     requireDrawn(input.place);
