@@ -53,6 +53,7 @@ const DELAY: Duration = Duration::from_secs(24 * 3600);
 const REFRESH: Duration = Duration::from_secs(300);
 /// After this many packs their list is saved, so that a cut does not cost the whole work.
 const LISTED: usize = 32;
+const PIECES: usize = 64 << 10;
 /// How long it takes to try a key, as a power of two. Restic reads it from the key file.
 const COST: u8 = if cfg!(test) { 4 } else { 15 };
 
@@ -737,7 +738,7 @@ impl Repository {
         pack.data.extend(sealed);
         pack.pieces.push((id, spot));
         self.known[kind as usize].insert(id, spot);
-        if pack.data.len() >= PACK {
+        if pack.data.len() >= PACK || pack.pieces.len() >= PIECES {
             self.close(kind)?;
         }
         Ok(id)
@@ -780,7 +781,7 @@ impl Repository {
             id: name,
             blobs: pieces.iter().map(piece).collect(),
         });
-        if self.waiting.len() >= LISTED {
+        if self.waiting.len() >= LISTED || self.waiting.iter().map(|pack| pack.blobs.len()).sum::<usize>() >= PIECES {
             self.note()?;
         }
         self.alive()
