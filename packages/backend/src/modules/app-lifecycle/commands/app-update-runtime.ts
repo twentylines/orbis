@@ -7,6 +7,18 @@ import { awaitedHelpers, hasFinished } from '../../docker/finished-containers';
 import { migrationEngineRequest } from '../../docker/app-migration-engine';
 const recovery = () => new Error('The app update runtime could not be verified. Its saved files and any new writes were kept.');
 
+export async function inspectContainers<T>(listed: { Id: string }[], inspect: (id: string) => Promise<T>) {
+  const values: T[] = [];
+  for (let index = 0; index < listed.length; index += 4) {
+    const results = await Promise.allSettled(listed.slice(index, index + 4).map(({ Id }) => inspect(Id)));
+    for (const result of results) {
+      if (result.status === 'rejected') throw result.reason;
+      values.push(result.value);
+    }
+  }
+  return values;
+}
+
 export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
   const project = appUrn.replace(':', '_');
   const signal = AbortSignal.timeout(30_000);
@@ -24,8 +36,7 @@ export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
     new Set(listed.map(({ Id }) => Id)).size !== listed.length
   )
     throw recovery();
-  const values: Container[] = [];
-  for (const { Id } of listed) {
+  const values = await inspectContainers(listed, async (Id) => {
     if (!/^[a-f0-9]{64}$/.test(Id)) throw recovery();
     const raw = await migrationEngineRequest(docker, `/containers/${Id}/json`, 'GET', {}, signal);
     if (
@@ -50,8 +61,8 @@ export async function currentContainers(docker: Dockerode, appUrn: AppUrn) {
       !Number.isSafeInteger(value.State.Pid)
     )
       throw recovery();
-    values.push(value);
-  }
+    return value;
+  });
   const awaited = awaitedHelpers(values.map(({ Config }) => Config.Labels));
   for (const value of values) value.finished = hasFinished(value, awaited);
   return values;

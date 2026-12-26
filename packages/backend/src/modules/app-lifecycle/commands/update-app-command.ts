@@ -3,7 +3,7 @@ import { AppPorts } from '../services/app-ports';
 import path from 'node:path';
 import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
-import { UnhealthyApp, verifyAppUpdateRuntime } from './app-update-runtime';
+import { inspectContainers, UnhealthyApp, verifyAppUpdateRuntime } from './app-update-runtime';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { appUpdateInputHash, appUpdateSettings, keepSavedPasswords } from '../../apps/app-update-settings';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -23,7 +23,7 @@ import { dynamicComposeSchemaYaml } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import type Dockerode from 'dockerode';
-import { isActiveAppContainer, resumeAppContainers, type AppContainerSnapshot } from './backup-app-runtime';
+import { isActiveAppContainer, resumeAppContainers } from './backup-app-runtime';
 import { rollbackMigratingAppUpdate } from './rollback-app-update';
 import { AppLifecycleCommand } from './command';
 
@@ -36,22 +36,21 @@ async function captureRuntime(docker: Dockerode, appUrn: AppUrn) {
   const project = appUrn.replace(':', '_');
   const listed = await docker.listContainers({ all: true, filters: { label: [`com.docker.compose.project=${project}`] } });
   let hasVolumes = false;
-  const entries: (AppContainerSnapshot & { service?: string; image: string })[] = [];
-  for (const item of listed) {
-    const container = docker.getContainer(item.Id);
+  const entries = await inspectContainers(listed, async (id) => {
+    const container = docker.getContainer(id);
     const inspected = await container.inspect();
     if (!Array.isArray(inspected.Mounts) || inspected.Mounts.some(({ Type }) => Type === 'volume')) hasVolumes = true;
     const labels = inspected.Config.Labels;
     if (
-      inspected.Id !== item.Id ||
+      inspected.Id !== id ||
       labels?.['com.docker.compose.project'] !== project ||
       labels['runtipi.managed'] !== 'true' ||
       labels['runtipi.appurn'] !== appUrn ||
       ['Running', 'Paused', 'Restarting'].some((key) => typeof Reflect.get(inspected.State, key) !== 'boolean')
     )
       throw inspectionError();
-    entries.push({ container, state: inspected.State, service: labels['com.docker.compose.service'], image: inspected.Image });
-  }
+    return { container, state: inspected.State, service: labels['com.docker.compose.service'], image: inspected.Image };
+  });
   const ids = listed.map(({ Id }) => Id).sort();
   if (new Set(ids).size !== ids.length) throw inspectionError();
   const status: RuntimeStatus = entries.some(({ state }) => isActiveAppContainer(state)) ? 'running' : 'stopped';
@@ -246,8 +245,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       await this.job?.seal();
       undoData = await appFilesManager.prepareAppData(appUrn, update.targetDirectory);
       await update.publishTarget();
+      recoveryRequired = true;
       if (updateStatus === 'running') {
-        recoveryRequired = true;
         await migrations?.activationAttempted();
         await update.activationAttempted();
         await this.reportProgress('starting');
@@ -260,24 +259,19 @@ export class UpdateAppCommand extends AppLifecycleCommand {
           // Compose can lose its reply after starting the target. The recorded
           // stage must pass the runtime proof below before the update can commit.
         }
-        await this.reportProgress('verifying');
-        const ready = await captureRuntime(this.docker, appUrn);
-        if (
-          ready.status !== 'running' ||
-          ready.entries.some(({ service, image }) => !service || !Object.hasOwn(pulled.imageIds, service) || pulled.imageIds[service] !== image)
-        )
-          throw recovery();
-      } else {
-        recoveryRequired = true;
-        await this.reportProgress('verifying');
-        const current = await captureRuntime(this.docker, appUrn);
-        if (current.status !== 'stopped' || current.ids.join('|') !== previous.ids.join('|')) throw recovery();
       }
+      await this.reportProgress('verifying');
       const { context } = await update.read();
-      if (!context) throw recovery();
+      if (
+        context?.updateStatus !== updateStatus ||
+        context.originalContainers
+          .map(({ id }) => id)
+          .sort()
+          .join('|') !== previous.ids.join('|')
+      )
+        throw recovery();
       await verifyAppUpdateRuntime(this.docker, appUrn, context, update.id, pulled.imageIds);
       const inputsChanged = updateStatus === 'running' && !(await plan.isCurrent().catch(() => false));
-      recoveryRequired = true;
       await this.reportProgress('committing');
       if (migrations) {
         const active = migrations;
