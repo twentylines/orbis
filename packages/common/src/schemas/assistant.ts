@@ -1,3 +1,4 @@
+import type { LookChange } from './look-change.js';
 import type { AnswerView } from './theme/answer-view.js';
 
 export type AssistantMode = 'ask' | 'auto' | 'full' | 'unattended';
@@ -10,6 +11,8 @@ export type AssistantApproval = {
   access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean };
   effects: { restart: boolean; downtime: boolean; dataLoss: boolean; irreversible: boolean; disconnect: boolean; warnings: string[] };
   revision: string;
+  /** Before and after of a change that can be seen on the desktop. */
+  look?: LookChange;
 };
 export type AssistantAction = {
   server?: { id: string; name: string };

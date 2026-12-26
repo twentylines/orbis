@@ -2,7 +2,7 @@ import { enterBackupMutation } from '@/common/backup-maintenance';
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, isMissing, readPrivateFile } from '@/common/read-private-file';
 import { syncDirectory } from '@/common/sync-directory';
-import { sameJson, sha256Hex } from '@/common/values';
+import { isRecord, sameJson, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -60,6 +60,13 @@ const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
+
+const opensBin = (node: unknown): boolean =>
+  Array.isArray(node)
+    ? node.some(opensBin)
+    : isRecord(node) &&
+      ((node.name === 'desktop.icon' && node.action === 'open-page' && Array.isArray(node.target) && node.target.join('') === 'bin') ||
+        Object.values(node).some(opensBin));
 
 /** The look, or one picture, font or sound, read out of its package. */
 export async function readPart(file: string, loaded: LoadedTheme, name: string): Promise<{ bytes: Buffer; type: string } | null> {
@@ -445,6 +452,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     if (!loaded || 'reason' in loaded) return [];
     const { manifest, css } = loaded;
     return decidedBy(manifest, { css, scheme, windows: manifest.presentation.pages === 'window' }).parts;
+  }
+
+  /** Whether its desktop has a Recycle Bin, and with it icons that can be moved, removed and put back. */
+  async hasBin(who: number): Promise<boolean> {
+    const { theme: id } = await this.current(who);
+    const loaded = id === null ? null : await this.find(id, await this.installed());
+    return Boolean(loaded && !('reason' in loaded) && opensBin(JSON.parse(loaded.look.toString())));
   }
 
   /** One file of a theme. Without a session, `reader` is the account that used this browser last, and only its theme exists. */

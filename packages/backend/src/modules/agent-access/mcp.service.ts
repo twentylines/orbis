@@ -170,7 +170,7 @@ export class McpService {
       .map((tool) => ({
         action: `tool.${tool.name}`,
         description: tool.description,
-        bodySchema: tool.inputSchema,
+        bodySchema: search ? tool.inputSchema : undefined,
         confirmationRequired: !tool.annotations.readOnlyHint,
       }));
   }

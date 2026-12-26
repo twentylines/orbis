@@ -1,4 +1,5 @@
 import { actionFor } from '../agent-access/orbis-actions';
+import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMode } from '@runtipi/common/schemas/assistant';
 import type { Suggestion } from './assistant-store';
@@ -28,6 +29,7 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
         (input.action === 'cluster_assistant_access' && input.body.assistantFrom === 'nobody'));
     if (!reduction) return false;
   }
+  if (isRecord(input.body) && input.body.acceptWithoutSafety === true) return false;
   if (personal && mode !== 'unattended') return false;
   if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (mode === 'full' || mode === 'unattended') return true;
@@ -69,6 +71,16 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     case 'run_in_app':
       if (dangerous(String(input.command))) return false;
       break;
+    case 'save_desktop_preferences':
+      if (!onlyLook(input)) return false;
+      break;
+    case 'change_windows':
+    case 'change_home':
+    case 'set_widget_layout':
+    case 'change_bars':
+    case 'set_wallpaper':
+    case 'change_desktop_icons':
+    case 'back_up_to_memory_lane':
     case 'write_app_file':
     case 'control_app':
     case 'save_link':

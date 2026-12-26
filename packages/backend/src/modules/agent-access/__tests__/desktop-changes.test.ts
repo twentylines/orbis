@@ -35,8 +35,17 @@ it('takes one change and keeps the rest', () => {
   expect(desktopPreferencesSchema.allows(next)).toBe(true);
 });
 
-it('describes every preference with the checks of the route', () => {
-  expect(Object.keys(changeable)).toEqual(expect.arrayContaining(Object.keys(saved)));
+it('describes every preference that does something with the checks of the route', () => {
+  expect([...Object.keys(changeable), 'windows']).toEqual(expect.arrayContaining(Object.keys(saved)));
+  const { appearance, workspace } = changeable as Record<string, { properties: Record<string, { properties?: object }>; required?: string[] }>;
+  expect(changeable).not.toHaveProperty('windows');
+  expect(appearance?.properties).not.toHaveProperty('dockPlacement');
+  expect(appearance?.properties).not.toHaveProperty('dockPins');
+  expect([Object.keys(workspace?.properties ?? {}), workspace?.required].flat()).not.toContain('wide');
+  expect(workspace?.properties.layout?.properties).not.toHaveProperty('appView');
+  expect(appearance?.properties.dockSize).toEqual({ enum: ['comfortable', 'compact'] });
+  for (const sent of [{ windows: { apps: { mode: 'maximized' } } }, { appearance: { dockSize: 'large' } }, { appearance: { dockPlacement: 'left' } }])
+    expect(() => desktopChanges(sent, saved, [])).toThrow('does nothing in this version');
   expect(changeable.density).toEqual({ enum: ['comfortable', 'compact'] });
   expect(JSON.stringify(changeable.appLaunch)).toContain('"bounds":{"type":"object","properties":{"height"');
   expect(JSON.stringify(changeable).length).toBeLessThan(12_000);
