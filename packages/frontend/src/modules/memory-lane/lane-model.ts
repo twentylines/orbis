@@ -104,6 +104,8 @@ export type PutBackEvent =
 
 /** What the server answers when the check is too old. */
 export const CHECK_AGAIN = 'Check again what would be replaced.';
+/** The history is still held for a moment after the run that added a moment first reports its end. */
+export const HISTORY_BUSY = 'Another program is working with this history. Try again later.';
 
 const sameTarget = (check: HistoryCheck, target: Target) =>
   check.moment === target.moment && (check.app ?? null) === target.app && (check.path || undefined) === (target.path || undefined);

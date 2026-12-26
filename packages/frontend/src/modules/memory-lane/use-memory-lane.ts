@@ -8,6 +8,7 @@ import {
   canClose,
   clampStop,
   firstTarget,
+  HISTORY_BUSY,
   laneStops,
   putBack,
   startPutBack,
@@ -26,6 +27,7 @@ export const travelSpring = () => new Spring(0, 300, 2 * 0.8 * Math.sqrt(300));
 
 type Stopping = { busy: boolean; proof: boolean; problem: string | null };
 const notStopping: Stopping = { busy: false, proof: false, problem: null };
+const BUSY_TRIES = 8;
 const message = (error: unknown) => (error instanceof Error && error.message ? error.message : 'This did not work. Try again.');
 
 /**
@@ -185,8 +187,17 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const goBack = useCallback(async () => {
     const state = sheetRef.current;
     if (state?.step !== 'going') return;
+    const request = { ...backRequest(state), ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}) };
     try {
-      await source.goBack({ ...backRequest(state), ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}) });
+      for (let attempt = 1; ; attempt += 1) {
+        try {
+          await source.goBack(request);
+          break;
+        } catch (error) {
+          if (attempt >= BUSY_TRIES || message(error) !== HISTORY_BUSY || sheetRef.current?.step !== 'going') throw error;
+          await new Promise((resolve) => window.setTimeout(resolve, 1500));
+        }
+      }
       apply({ type: 'started' });
     } catch (error) {
       setAccount(accountProblem(error));
