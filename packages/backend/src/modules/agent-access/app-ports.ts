@@ -22,10 +22,10 @@ export async function installPorts(api: AgentApi, urn: unknown, form: Record<str
   return { rows, settings };
 }
 
-export async function installedResult(api: AgentApi, task: Pick<TaskRecord, 'appUrn' | 'portChanges'>) {
+export async function installedResult(api: AgentApi, task: Pick<TaskRecord, 'appUrn' | 'portChanges'> & { action?: string }) {
   const { app, info, metadata } = (await api.get('/apps/:urn', { urn: task.appUrn })) as InstalledApp;
   const name = String(info.name);
-  const result = (task.portChanges ?? []).map((n) => portNotice(n, name));
+  const result = (task.portChanges ?? []).map((n) => portNotice(n, name, task.action));
   if (app?.status === 'running') {
     const state = appStatus({ app, info, metadata }, { ...(await appNetwork(api)), tasks: new Map() });
     const address = state.addresses[0]?.url;

@@ -25,6 +25,7 @@ const appSchema = type({
 });
 
 const myAppsSchema = type({
+  'omitted?': 'number',
   installed: type({
     app: appSchema,
     info: AppInfoDto.schema,

@@ -76,7 +76,10 @@ const tools: Record<string, ExternalTool> = {
     title: 'Change Orbis settings',
     description:
       'Send only changed values from get_server_settings. Network changes can disconnect MCP or change who can reach Orbis. Confirm the new address and recovery plan first. Follow networkChange with network_change.',
-    input: settings,
+    input: {
+      ...settings,
+      expected: { type: 'object', properties: settings, description: 'For undo only. Keep any setting changed since the original edit.' },
+    },
     destructive: true,
     run: (input, { api, signal }) => saveSettings(input, api, signal),
   },

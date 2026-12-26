@@ -442,7 +442,8 @@ export const agentTools: Record<string, Tool> = {
     },
     run: async ({ search, cursor, limit }, { api }) => {
       const [result, context] = await Promise.all([api.get('/apps/installed'), appContext(api)]);
-      const matches = (result as { installed: InstalledApp[] }).installed.filter(
+      const { installed, omitted } = result as { installed: InstalledApp[]; omitted?: number };
+      const matches = installed.filter(
         ({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())),
       );
       const start = Number(cursor ?? 0);
@@ -469,8 +470,8 @@ export const agentTools: Record<string, Tool> = {
         apps.push(row);
       }
       const next = start + apps.length;
-      if (cursor === undefined && limit === undefined && next >= matches.length) return apps;
-      return { apps, total: matches.length, next: next < matches.length ? next : null };
+      if (!omitted && cursor === undefined && limit === undefined && next >= matches.length) return apps;
+      return { apps, total: matches.length, ...(omitted && { omitted, partial: true }), next: next < matches.length ? next : null };
     },
   },
   get_app: {

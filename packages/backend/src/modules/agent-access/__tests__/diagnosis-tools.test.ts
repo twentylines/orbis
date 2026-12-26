@@ -19,6 +19,7 @@ type Fixture = {
   installed?: { app: Record<string, unknown>; info: Record<string, unknown>; metadata: Record<string, unknown> }[];
   containers?: ContainerReading[];
   containersAvailable?: boolean;
+  omitted?: number;
   tasks?: Record<string, unknown>[];
   load?: Record<string, unknown> | null;
   dockerList?: Dockerode.ContainerInfo[];
@@ -122,7 +123,7 @@ async function runDiagnosis(input: Record<string, unknown>, fixture: Fixture, op
     get: vi.fn(async (route: string) => {
       if (route === '/system/platform-access/apps') return { apps: { [urn]: { state: 'ready', url: 'https://test.ts.net:10001/' } } };
       if (route === '/apps/:urn') return appPayload;
-      if (route === '/apps/installed') return { installed: fixture.installed ?? [] };
+      if (route === '/apps/installed') return { installed: fixture.installed ?? [], omitted: fixture.omitted };
       if (route === '/system/containers') return telemetry;
       if (route === '/tasks') return { tasks: fixture.tasks ?? [] };
       if (route === '/system/load') {
@@ -1075,7 +1076,7 @@ it.each(['Bind for 127.0.0.1:1234 failed: permission denied', 'database is missi
 it('restricts evidence to this container run and the latest lifecycle failure', async () => {
   const fixture: Fixture = {
     containers: [makeReading({ state: 'restarting' })],
-    inspections: { 'c-web': makeInspect({ State: makeState({ Status: 'restarting', Health: undefined }) }) },
+    inspections: { 'c-web': makeInspect({ State: makeState({ Status: 'restarting', Health: undefined, StartedAt: '2026-12-26T10:00:00.731Z' }) }) },
     tasks: ['backup', 'start'].map((action, index) => ({
       appUrn: 'demo:runtipi',
       id: action,
@@ -1087,7 +1088,7 @@ it('restricts evidence to this container run and the latest lifecycle failure', 
   };
   const result = await runDiagnosis({ app: 'demo:runtipi' }, fixture);
   expect(result.causes).toEqual([]);
-  expect(fixture.since).toBe(Date.parse('2026-12-26T10:00:00Z') / 1000);
+  expect(fixture.since).toBe(Date.parse('2026-12-26T10:00:00.731Z') / 1000);
 });
 it('does not call undetermined container health healthy or read uninspected logs', async () => {
   const fixture: Fixture = {
@@ -1095,7 +1096,20 @@ it('does not call undetermined container health healthy or read uninspected logs
     containers: [makeReading({ health: 'unknown' })],
     containerLogs: { 'c-web': 'ERROR private-override-value' },
   };
-  expect(await runDiagnosis({}, fixture)).toMatchObject({ partial: true, healthy: null });
+  expect(await runDiagnosis({}, fixture)).toMatchObject({
+    partial: true,
+    healthy: null,
+    unhealthyCount: 0,
+    unknownCount: 1,
+    unknown: [{ app: 'demo:runtipi' }],
+  });
+  expect(await runDiagnosis({}, { ...fixture, containers: [makeReading({})], omitted: 2 })).toMatchObject({
+    healthy: null,
+    installedCount: 3,
+    partial: true,
+    omitted: 2,
+    unhealthyCount: 0,
+  });
   fixture.containers = [makeReading({ state: 'restarting' })];
   const result = await runDiagnosis({ app: 'demo:runtipi' }, fixture);
   expect(JSON.stringify(result)).not.toContain('private-override-value');
@@ -1106,7 +1120,7 @@ it('uses the server port decision and names a unique current holder when Docker 
   const port = await import('../../docker/published-ports');
   const live = vi
     .spyOn(port, 'listeners')
-    .mockResolvedValue({ addresses: [], listeners: [{ port: 53, address: '0.0.0.0', protocol: 'udp', program: 'dnsmasq' }] });
+    .mockResolvedValue({ addresses: [], listeners: [{ port: 53, address: '192.0.2.8', protocol: 'udp', program: 'dnsmasq' }] });
   const stopped = async (error: string) =>
     runDiagnosis(
       { app: 'demo:runtipi' },
@@ -1120,7 +1134,16 @@ it('uses the server port decision and names a unique current holder when Docker 
       { code: 'port_in_use', evidence: [expect.stringContaining('named')] },
     ]);
     expect(live).not.toHaveBeenCalled();
-    expect((await stopped('Port 53 is already in use.')).causes).toMatchObject([
+    for (const error of [
+      'Port 53 is already in use.',
+      'listen tcp 192.0.2.8:53: bind: address already in use',
+      'listen udp 192.0.2.9:53: bind: address already in use',
+    ]) {
+      const result = await stopped(error);
+      expect(result.causes).toMatchObject([{ code: 'port_in_use', evidence: expect.arrayContaining([expect.stringContaining('unknown')]) }]);
+      expect(JSON.stringify(result)).not.toContain('dnsmasq');
+    }
+    expect((await stopped('listen udp 0.0.0.0:53: bind: address already in use')).causes).toMatchObject([
       { code: 'port_in_use', evidence: expect.arrayContaining(['Port 53 is used by dnsmasq.']) },
     ]);
   } finally {
@@ -1148,6 +1171,6 @@ it('reports an automatic port change with the running address', async () => {
   expect(result).toMatchObject({
     healthy: true,
     addresses: expect.arrayContaining([expect.objectContaining({ url: 'http://10.1.2.3:8080/' })]),
-    portChanges: ['Port 8079 was in use, so Demo uses 8080.'],
+    portChanges: ['At installation, port 8079 was in use, so Demo was assigned port 8080.'],
   });
 });

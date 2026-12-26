@@ -21,7 +21,7 @@ export function dangerousRequest(input: Record<string, unknown>) {
 
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
-  if (tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return false;
+  if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return false;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
     const reduction =
       isRecord(input.body) &&
@@ -42,7 +42,6 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   const access = action.approval?.access;
   const settings = isRecord(input.settings) ? input.settings : {};
   switch (tool) {
-    case 'back_up_to_memory_lane':
     case 'back_up_app':
       if (suggestion.plan.downtime !== false) return false;
       break;

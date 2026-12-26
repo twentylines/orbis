@@ -103,11 +103,13 @@ export async function reason(holder: Listener, lookup: (app: AppUrn) => Promise<
   return program ? `Port ${holder.port} is used by ${program}.` : `Port ${holder.port} is already in use.`;
 }
 
-export function portNotice(notice: PortNotice, name: string) {
+export function portNotice(notice: PortNotice, name: string, action = 'install') {
+  const when = action === 'install' ? 'At installation' : 'During that task';
   return 'dns' in notice
-    ? `${name} answers DNS requests on this server’s network addresses. The server’s own DNS settings are unchanged.`
-    : `Port ${notice.from} was in use, so ${name} uses ${notice.to}.`;
+    ? `${when}, ${name} was assigned DNS on this server’s network addresses.`
+    : `${when}, port ${notice.from} was in use, so ${name} was assigned port ${notice.to}.`;
 }
+
 export const claims = new Map<string, { urn: AppUrn; ports: Listener[]; notices: PortNotice[] }>();
 export function releasePorts(id?: string) {
   if (!id) return [];

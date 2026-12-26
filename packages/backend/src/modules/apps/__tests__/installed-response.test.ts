@@ -16,11 +16,12 @@ it('keeps installed responses equivalent to parsing, including nested defaults a
   const controller = new AppsController(service);
   const second = entry();
   const installed = [entry(), second];
-  service.getInstalledApps.mockResolvedValue(installed);
+  service.getInstalledInventory.mockResolvedValue({ installed, omitted: 0 });
   expect(await controller.getInstalledApps('desktop')).toStrictEqual(MyAppsDto.parse({ installed }));
   for (const field of second.info.form_fields) Reflect.deleteProperty(field, 'required');
+  service.getInstalledInventory.mockResolvedValue({ installed, omitted: 2 });
   const result = await controller.getInstalledApps();
-  expect(result).toStrictEqual(MyAppsDto.parse({ installed }));
+  expect(result).toStrictEqual(MyAppsDto.parse({ installed, omitted: 2 }));
   expect(result.installed[1]?.info.form_fields[0]?.required).toBe(false);
 });
 
@@ -29,7 +30,7 @@ it('still reports a malformed installed response and returns the original data',
   const malformed = entry();
   malformed.info.id = 'invalid:id';
   const installed = [malformed];
-  service.getInstalledApps.mockResolvedValue(installed);
+  service.getInstalledInventory.mockResolvedValue({ installed, omitted: 0 });
   const report = vi.spyOn(console, 'error').mockImplementation(() => undefined);
   try {
     expect(await new AppsController(service).getInstalledApps('desktop')).toStrictEqual({ installed });

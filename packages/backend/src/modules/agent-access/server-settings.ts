@@ -27,7 +27,7 @@ export const serverFields: ToolInput = {
   forwardAuthUrl: { type: 'string', maxLength: 2048, description: 'Forward authentication URL. Use http://runtipi:3000/api/auth/traefik for Orbis.' },
 };
 const hint = 'Use fields from get_server_settings. Send only changed values.';
-export function serverChanges(input: Values, before: Values) {
+export function serverChanges({ expected, ...input }: Values, before: Values, skipped: string[] = []) {
   const changes = validate(schema, input, hint) as Values;
   const wrong = [];
   if (!Object.keys(changes).length || Object.values(input).includes(HIDDEN)) wrong.push('Name at least one setting with a real value.');
@@ -51,6 +51,16 @@ export function serverChanges(input: Values, before: Values) {
     if (!url || !['http:', 'https:'].includes(url.protocol) || hidePaths(changes.forwardAuthUrl) !== changes.forwardAuthUrl)
       wrong.push('Use an HTTP or HTTPS address without credentials or private paths.');
   }
+  if (expected !== undefined) {
+    if (!isRecord(expected) || Object.keys(changes).some((key) => !Object.hasOwn(expected, key)))
+      throw new ToolError('Send the original undo arguments, including the expected values.');
+    for (const key of Object.keys(changes))
+      if (before[key] !== expected[key]) {
+        skipped.push(key);
+        delete changes[key];
+      }
+    if (!Object.keys(changes).length) throw new ToolError('Those settings changed since the original edit. Orbis kept their newer values.');
+  }
   const next = { ...before, ...changes };
   if ((changes.port !== undefined || changes.sslPort !== undefined) && next.port === next.sslPort)
     wrong.push('Choose different HTTP and HTTPS ports.');
@@ -61,7 +71,8 @@ export function serverChanges(input: Values, before: Values) {
 export async function saveSettings(input: Values, api: AgentApi, signal?: AbortSignal) {
   const read = async () => (await desktopContext(api)).userSettings;
   const before = await read();
-  const changes = serverChanges(input, before);
+  const skipped: string[] = [];
+  const changes = serverChanges(input, before, skipped);
   const undo = Object.fromEntries(
     Object.keys(changes)
       .filter((key) => before[key] !== changes[key])
@@ -69,9 +80,13 @@ export async function saveSettings(input: Values, api: AgentApi, signal?: AbortS
   );
   if (!Object.keys(undo).length) return readBack(changes, before, read);
   const receipt = await api.patch('/user-settings', {}, changes);
-  const reversible = Object.values(undo).every((value) => value !== undefined && (typeof value !== 'string' || hidePaths(value) === value));
+  const expected = Object.fromEntries(Object.keys(undo).map((key) => [key, changes[key]]));
+  const reversible = [...Object.values(undo), ...Object.values(expected)].every(
+    (value) => value !== undefined && (typeof value !== 'string' || hidePaths(value) === value),
+  );
   const result = isRecord(receipt) ? receipt : {};
-  let outcome: Values = {};
+  const kept = skipped.length ? { skipped, note: 'Orbis kept newer values for the skipped settings.' } : {};
+  let outcome: Values = kept;
   if (result.networkChange) {
     const id = result.networkChange;
     const until = Date.now() + 20 * 60_000;
@@ -92,7 +107,7 @@ export async function saveSettings(input: Values, api: AgentApi, signal?: AbortS
     };
     const network = await check(true);
     const general = await check(false);
-    outcome = { progress, network, general };
+    outcome = { ...kept, progress, network, general };
     if (!isRecord(progress) || progress.state !== 'complete')
       return {
         ...result,
@@ -114,7 +129,7 @@ export async function saveSettings(input: Values, api: AgentApi, signal?: AbortS
       ...result,
       ...outcome,
       ...checked,
-      ...(reversible && checked.verified && { undo: { tool: 'set_server_settings', arguments: undo } }),
+      ...(reversible && checked.verified && { undo: { tool: 'set_server_settings', arguments: { ...undo, expected } } }),
       addresses: checked.verified ? serverAddresses({ ...before, ...changes }) : undefined,
     };
   }

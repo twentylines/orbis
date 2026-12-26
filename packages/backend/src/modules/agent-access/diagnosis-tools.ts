@@ -10,7 +10,8 @@ import type { ContainerReading, ContainerTelemetry } from '@runtipi/common/schem
 import type { AppUrn } from '@runtipi/common/types';
 import { isRecord } from '@/common/values';
 import type { TaskRecord as AppTask } from '@runtipi/common/schemas/task-history';
-import { listeners, own, portNotice, reason } from '../docker/published-ports';
+import { isIP } from 'node:net';
+import { listeners, overlaps, own, portNotice, reason } from '../docker/published-ports';
 import { appContainers } from '../docker/app-containers';
 import { joinLogFrames, readBoundedLog } from '../docker/container-logs';
 import { awaitedHelpers, hasFinished } from '../docker/finished-containers';
@@ -253,9 +254,7 @@ async function inspect(
     const problem = !finishedHelper && failing(state, status, oomKilled);
     let errorLines: LogEntry[] | undefined;
     if (problem && docker && check && started && logs++ < MAX_FAILING_LOGS) {
-      const raw = await readContainerLog(docker, item.id, Math.ceil(Date.parse(started) / 1000), check.Config?.Tty === true, signal).catch(
-        () => null,
-      );
+      const raw = await readContainerLog(docker, item.id, Date.parse(started) / 1000, check.Config?.Tty === true, signal).catch(() => null);
       if (raw !== null) errorLines = extractErrorLines(hideSecrets(raw, secrets), privateText);
     }
     return {
@@ -381,10 +380,10 @@ function causesOf(found: InstalledApp, failed: Container[], reason: string | und
 }
 
 async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: AbortSignal, urn?: string, protect?: (text: string) => string) {
-  const [installed, telemetry, history, load, network] = await Promise.all([
+  const [{ installed, omitted: missing = 0 }, telemetry, history, load, network] = await Promise.all([
     urn
-      ? (api.get('/apps/:urn', { urn }) as Promise<InstalledApp>).then((app) => [app])
-      : (api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>).then((r) => r.installed),
+      ? (api.get('/apps/:urn', { urn }) as Promise<InstalledApp>).then((app) => ({ installed: [app], omitted: 0 }))
+      : (api.get('/apps/installed') as Promise<{ installed: InstalledApp[]; omitted?: number }>),
     (api.get('/system/containers') as Promise<ContainerTelemetry>).catch(() => null),
     (api.get('/tasks') as Promise<{ tasks: TaskRecord[] }>).catch(() => null),
     (api.get('/system/load') as Promise<{ percentUsed: number }>).catch(() => null),
@@ -392,14 +391,16 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
   ]);
   let networkPorts: ReturnType<typeof listeners> | undefined;
   async function holderOf(app: string, evidence: string[]) {
-    const match = /\bport (\d+) (?:is )?already|\bbind for [^\s]+:(\d+) failed/i.exec(evidence.join(' '));
+    const match = /(?:\b(tcp|udp) )?(\[[\da-f:]+\]|[\d.]+):(\d{1,5})\b(?:\/(tcp|udp)\b)?/i.exec(evidence.join(' '));
     if (!match) return;
-    const port = Number(match[1] ?? match[2]);
+    const protocol = (match[1] ?? match[4])?.toLowerCase();
+    const address = match[2]?.replace(/^\[|\]$/g, '');
+    if (!protocol || !address || !isIP(address)) return;
+    const binding = { address, protocol, port: Number(match[3]) };
     networkPorts ??= listeners();
-    const active = await networkPorts;
-    const holders = active?.listeners.filter((item) => item.port === port && !own(app as AppUrn, item));
+    const holders = (await networkPorts)?.listeners.filter((item) => overlaps(binding, item) && !own(app as AppUrn, item));
     const holder = holders?.length === 1 ? holders[0] : undefined;
-    if (!holder) return;
+    if (!holder || !(holder.stub || holder.program || holder.owner?.program || holder.owner?.app)) return;
     return reason(holder, async (urn) => {
       const found = installed.find((entry) => entry.info.urn === urn) ?? ((await api.get('/apps/:urn', { urn })) as InstalledApp);
       return typeof found.info.name === 'string' ? found.info.name : undefined;
@@ -442,9 +443,9 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
     const issue = data.status !== 'running' || failed.length > 0;
     const causes = issue ? causesOf(found, failed, lastFailedTask?.historical ? undefined : lastFailedTask?.reason, load?.percentUsed) : [];
     const conflict = causes.find((c) => c.code === 'port_in_use');
-    if (conflict) {
+    if (conflict && !conflict.evidence.some((line) => /\bport \d+ is used by /i.test(line))) {
       const owner = await holderOf(data.app, conflict.evidence);
-      if (owner) conflict.evidence.push(clean(owner));
+      conflict.evidence.push(owner ? clean(owner) : 'The current port holder is unknown.');
     }
     const healthy = issue || found.app?.pendingRestart ? false : partial ? null : active.length > 0;
     function explain() {
@@ -470,7 +471,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
         ? containers
         : failed.slice(0, 3).map(({ name, state, exitCode, exitMeaning, oomKilled }) => ({ name, state, exitCode, exitMeaning, oomKilled })),
       ...(lastFailedTask && { lastFailedTask }),
-      ...(latest?.portChanges?.length && { portChanges: latest.portChanges.map((notice) => portNotice(notice, String(data.name))) }),
+      ...(latest?.portChanges?.length && { portChanges: latest.portChanges.map((notice) => portNotice(notice, String(data.name), latest.action)) }),
       causes: urn ? causes : causes.slice(0, 2),
       ...(!healthy && { next }),
     };
@@ -487,22 +488,20 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
         readings.some((c) => unchecked(c) || (!c.finished && failing(c.state, c.health, c.readiness?.oomKilled)))),
   );
   const checked = await runPool(concerns.slice(0, MAX_OVERVIEW_APPS), 3, check);
-  const unhealthy = checked.filter((row) => row.healthy !== true);
-  const omitted = concerns.length - checked.length + stops.length - stopped.length;
+  const unhealthy = checked.filter((row) => row.healthy === false);
+  const unknown = checked.filter((row) => row.healthy === null);
+  const omitted = missing + concerns.length - checked.length + stops.length - stopped.length;
   const partial =
-    !telemetry?.available ||
-    !!telemetry.omitted ||
-    !!omitted ||
-    concerns.some((row) => row.readings.some(unchecked)) ||
-    unhealthy.some((row) => row.healthy === null);
-  const healthy = unhealthy.some((row) => row.healthy === false) ? false : partial || stops.length ? null : true;
+    !telemetry?.available || !!telemetry.omitted || !!omitted || concerns.some((row) => row.readings.some(unchecked)) || unknown.length > 0;
+  const healthy = unhealthy.length ? false : partial || stops.length ? null : true;
   return {
     healthy,
-    installedCount: installed.length,
+    installedCount: installed.length + missing,
     stopped,
     stoppedCount: stops.length,
     unhealthy,
-    unhealthyCount: unhealthy.length + concerns.length - checked.length,
+    unhealthyCount: unhealthy.length,
+    ...(unknown.length && { unknown, unknownCount: unknown.length }),
     ...(healthy && { summary: 'All installed apps are healthy.' }),
     ...(partial && { partial: true }),
     ...(omitted && { omitted }),
