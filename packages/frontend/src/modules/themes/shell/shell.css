@@ -269,12 +269,44 @@ body:has(.theme-shell) .desktop-search-query {
   padding: 0;
   background: none;
 }
-:root[data-notices="corner"] .orbis-notification-icon {
-  --app-logo-size: 100%;
+:root[data-notices="corner"] .orbis-notification-icon .orbis-logo {
+  --orbis-logo-colour: currentColor;
+  --orbis-logo-light: currentColor;
 }
-:root[data-notices="corner"] .orbis-notification-icon > * {
-  max-width: 100%;
-  max-height: 100%;
+:root[data-notices="corner"] .orbis-notification-message {
+  font: inherit;
+}
+:root[data-notices="corner"] .orbis-notification-message > strong {
+  font: inherit;
+  font-weight: 700;
+}
+:root[data-notices="corner"] .orbis-notification-message > div:not(.orbis-notification-actions) {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+:root[data-notices="corner"] .orbis-notification-message > [part~="notification.title"] {
+  padding-block: 1px 0;
+}
+:root[data-notices="corner"] .orbis-notification-message > .orbis-notification-actions,
+:root[data-notices="corner"] .orbis-notification-choices {
+  margin-block: 7px 0;
+}
+:root[data-notices="corner"] .orbis-notification-choices {
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:root[data-notices="corner"] .orbis-notification-choices button {
+  width: auto;
+}
+:root[data-notices="corner"] .orbis-notification-choices svg {
+  display: none;
+}
+:root[data-notices="corner"] .orbis-notification-word {
+  display: inline;
+  padding: 0;
+  background: none;
 }
 :root[data-notices="corner"] .orbis-notification-check {
   display: none;
