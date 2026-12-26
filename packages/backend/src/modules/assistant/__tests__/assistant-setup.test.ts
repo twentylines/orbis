@@ -13,7 +13,7 @@ const card = fromPartial<AssistantAction>({
 });
 const plan = { effects: [], targets: [target] };
 const secrets = new Secrets();
-const peer = { id: 'other', pairing: 'server1', access: 'ask' as const };
+const peer = { id: 'other', pairing: 'server1', access: 'ask' as const, requiresConfirmation: false };
 const check = (tool: string, input: Record<string, unknown> = {}, next = target) =>
   setupTarget({ tool, input: { app, ...input }, plan: { ...plan, targets: [next] }, era: 'a' });
 
@@ -24,6 +24,7 @@ it('keeps the original approval through automatic continuation and corrected cal
   const approved = (next = target, remote = peer, answer = message, era = 'a') =>
     setup.includes(answer, { ...suggestion, remote, era, tool: 'app_request', input: { app, path: '/first' } }, next, secrets);
   expect(approved()).toBe(true);
+  expect(approved(target, { ...peer, requiresConfirmation: true })).toBe(false);
   expect(approved({ ...target, id: 43 })).toBe(false);
   expect(approved({ ...target, createdAt: 36 })).toBe(false);
   expect(approved(target, { ...peer, pairing: 'server2' })).toBe(false);

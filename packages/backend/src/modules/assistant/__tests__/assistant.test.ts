@@ -2676,7 +2676,9 @@ it('returns masked failures and verified installation details from paired tasks'
       call: async () => ({ userSettings: { internalIp: '192.0.2.1' } }),
     }),
   );
-  const peer = new AssistantPeer(mock(), mock(), mock(), tasks, mock(), () => mock(), runner, mock(), 3000);
+  const apps = mock<AppTools>();
+  apps.ready.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('offline'));
+  const peer = new AssistantPeer(mock(), mock(), mock(), tasks, mock(), () => apps, runner, mock(), 3000);
   const result = async () => (await peer['task'](1, 'install_app', row.id, row.appUrn)).result;
   const failure = await result();
   expect(failure).toContain('Disk full');
@@ -2695,4 +2697,6 @@ it('returns masked failures and verified installation details from paired tasks'
   const unverified = await result();
   expect(unverified).toMatch(/8080.*8081/);
   expect(unverified).not.toContain('http');
+  expect(unverified).toContain('not ready yet');
+  expect(apps.ready).toHaveBeenCalledTimes(2);
 });

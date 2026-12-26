@@ -1,7 +1,7 @@
 import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMessage } from '@runtipi/common/schemas/assistant';
 import type { Target } from '../agent-access/agent-tools';
-import { dangerousRequest } from './assistant-policy';
+import { dangerousRequest, requiresConfirmation } from './assistant-policy';
 import type { Secrets } from './assistant-secrets';
 import type { Suggestion } from './assistant-store';
 
@@ -67,6 +67,7 @@ export class FirstSetup {
   includes(message: AssistantMessage, suggestion: Suggestion, target: Target | undefined, secrets?: Secrets) {
     if (
       !target ||
+      requiresConfirmation(suggestion) ||
       target.app !== suggestion.input.app ||
       !this.installs
         .get(message)
