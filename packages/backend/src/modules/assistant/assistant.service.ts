@@ -1262,8 +1262,11 @@ export class AssistantService implements OnModuleDestroy {
     const answered = await this.cluster.exchange(peer, { action: 'group', op: 'info' }).catch(() => null);
     const about = { name: peer.name, url: peer.url };
     if (!answered) return about;
-    const latency = Math.max(1, Math.round(performance.now() - start));
-    return { ...about, latency, read: JSON.parse(await read('get_server', { show: ['load', 'software'] }, peer.id).catch(() => '{}')) };
+    const latency = Math.round(performance.now() - start);
+    const status = await read('get_server', { show: ['usage', 'software', 'hardware'] }, peer.id)
+      .catch(() => read('get_server', { show: ['load', 'software'] }, peer.id))
+      .catch(() => '{}');
+    return { ...about, latency, read: parsed(status) ?? {} };
   }
 
   private apps() {
@@ -1314,8 +1317,8 @@ export class AssistantService implements OnModuleDestroy {
           changed.next();
         };
       },
-      paired: async (tool: string, input: Record<string, unknown>, server?: string) => {
-        countRead();
+      paired: async (tool: string, input: Record<string, unknown>, server?: string, inView = false) => {
+        if (!inView) countRead();
         const cluster = this.cluster;
         if (tool === 'list_servers') return JSON.stringify(await servers(cluster));
         const state = await cluster.read();
@@ -1358,6 +1361,7 @@ export class AssistantService implements OnModuleDestroy {
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
           const read = secrets.mask(response.read, true);
+          if (inView) return read;
           const server = { id: peer.id, name: peer.name };
           if (tool === 'disk_use') measured.add(parsed(read), server);
           record({ ...lookOf(tool, input, undefined), server, read: previewResult(read, 4000) });
@@ -1439,14 +1443,13 @@ export class AssistantService implements OnModuleDestroy {
           let result: string;
           try {
             const server = String(input.server ?? 'local');
-            const peer = server === 'local' ? undefined : () => this.reach(server, person.paired);
+            const peer = server === 'local' ? undefined : () => this.reach(server, (tool, args, id) => person.paired(tool, args, id, true));
             const filled =
               asked &&
               (await fillView(input.source, {
                 app: input.app as string,
                 api: this.api(port, conversation.userId),
                 message,
-                rows: input.rows,
                 ...(peer && { peer }),
               }));
             result = showView(

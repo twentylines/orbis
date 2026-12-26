@@ -4,6 +4,7 @@ import { answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
 import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
 import { isRecord } from '@/common/values';
 import type { AgentApi } from '../agent-access/agent-api';
+import { hardware, hardwareOf, homeUsage } from '../agent-access/server-hardware';
 import { serverNetwork } from '../agent-access/addresses';
 import { ToolError } from '../agent-access/agent-input';
 import { agentTools } from '../agent-access/agent-tools';
@@ -12,7 +13,7 @@ type Input = Record<string, unknown>;
 type Filled = { title: string; source: AnswerViewSource };
 /** A paired server as it answered just now. `read` is its get_server and missing while it is away. */
 export type Peer = { name: string; url: string; latency?: number; read?: unknown };
-type Wanted = { app?: string; api: AgentApi; message: AssistantMessage; rows?: unknown; peer?: () => Promise<Peer> };
+type Wanted = { app?: string; api: AgentApi; message: AssistantMessage; peer?: () => Promise<Peer> };
 type Source = { title: string; kind: Exclude<AnswerKind, 'storage'>; read: (wanted: Wanted) => Promise<AnswerViewSource> };
 
 const shownRows = 6;
@@ -172,34 +173,45 @@ async function changes({ message }: Wanted) {
 }
 
 const written = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
-/** Orbis knows the load, the system and the versions. What the AI found out about the hardware comes in `rows`. */
-async function server({ api, peer, rows }: Wanted) {
+function capacity(bytes: number | undefined) {
+  if (!bytes) return '';
+  const unit = Math.min(5, Math.floor(Math.log2(bytes) / 10));
+  return `${Number((bytes / 1024 ** unit).toFixed(1))} ${['B', 'KB', 'MB', 'GB', 'TB', 'PB'][unit]}`;
+}
+
+async function server({ api, peer }: Wanted) {
   const other = await peer?.();
-  const get = (route: string) => (other ? undefined : api.get(route).catch(() => null));
-  const [load, software, build, network, sensors] = await Promise.all([
-    get('/system/load'),
-    get('/system/installed-software'),
-    get('/system/build'),
-    other ? undefined : serverNetwork(api).catch(() => null),
-    get('/system/host-sensors'),
-  ]);
-  const parts: Input = other ? (isRecord(other.read) ? other.read : {}) : { load, software, orbis: build };
-  const [use, system, orbis] = [parts.load, parts.software, parts.orbis].map((part) => (isRecord(part) ? part : {})) as [Input, Input, Input];
-  const hottest = Math.max(0, ...recordsOf(isRecord(sensors) ? sensors.temperatures : []).map(({ celsius }) => amount(celsius) ?? 0));
-  const given = recordsOf(rows).flatMap(({ title, value, icon }) =>
-    words(title) && written(value) ? [{ title: words(title), value: written(value), ...(words(icon) && { icon: words(icon) }) }] : [],
-  );
-  const known: SpecRow[] = [
+  const [usage, software, orbis, network, devices] = other
+    ? []
+    : await Promise.all([
+        homeUsage(api),
+        api.get('/system/installed-software').catch(() => null),
+        api.get('/system/build').catch(() => null),
+        serverNetwork(api).catch(() => null),
+        hardware(),
+      ]);
+  const parts: Input = other ? (isRecord(other.read) ? other.read : {}) : { usage, software, orbis, hardware: devices };
+  const use = isRecord(parts.usage) ? parts.usage : isRecord(parts.load) ? parts.load : {};
+  const system = isRecord(parts.software) ? parts.software : {};
+  const build = isRecord(parts.orbis) ? parts.orbis : {};
+  const { model, processor, graphics, drives } = hardwareOf(parts.hardware);
+  const rows: SpecRow[] = [
+    { title: 'Processor', value: processor ?? '' },
+    { title: 'Memory', value: capacity(amount(use.memoryBytes)) },
+    { title: 'Graphics', value: graphics.join(', ') },
+    ...drives.map((drive) => ({
+      title: drive.kind ?? 'Drive',
+      value: [drive.name, capacity(drive.sizeBytes)].filter(Boolean).join(' '),
+      icon: 'disk',
+    })),
     { title: 'System', value: [system.osName, system.osVersion].map(words).filter(Boolean).join(' ') },
     { title: 'Docker', value: words(system.dockerVersion) },
-    { title: 'Orbis', value: words(orbis.version) },
-    { title: 'Temperature', value: hottest ? `${Math.round(hottest)} °C` : '' },
+    { title: 'Orbis', value: words(build.version) },
   ].filter(({ value }) => value);
-  const isModel = ({ title }: SpecRow) => title.toLowerCase() === 'model';
   const away = other && other.read === undefined;
   return answerSource('server', {
     name: other?.name ?? 'This server',
-    model: given.find(isModel)?.value,
+    model,
     level: away ? 'error' : 'success',
     state: away ? 'Offline' : 'Online',
     address: other ? new URL(other.url).hostname : written(network?.internalIp),
@@ -208,7 +220,7 @@ async function server({ api, peer, rows }: Wanted) {
     cpu: amount(use.cpuLoad),
     memory: amount(use.percentUsedMemory),
     disk: amount(use.percentUsed),
-    rows: [...given.filter((row) => !isModel(row) && !known.some(({ title }) => title === row.title)), ...known].slice(0, 12),
+    rows,
   });
 }
 

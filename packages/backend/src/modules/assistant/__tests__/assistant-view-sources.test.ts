@@ -32,7 +32,12 @@ const read: Record<string, unknown> = {
     ],
   },
   '/system/containers': { available: true, containers: [container('photos', 2), container('photos', 1, { name: 'db' }), container('films', 0)] },
-  '/system/load': { cpuLoad: 6.4, percentUsedMemory: 35, percentUsed: 57 },
+  '/system/telemetry': {
+    cpu: { scope: 'host-proc', totalPercent: 6.4 },
+    memory: { scope: 'host-proc', totalBytes: 8 * GB, availableBytes: 2 * GB },
+    filesystems: [{ mount: '/core', sizeBytes: 100, usedBytes: 11 }],
+  },
+  '/system/host-telemetry': { available: true, stale: false, filesystems: [{ mount: '/', sizeBytes: 100, usedBytes: 57, availableBytes: 40 }] },
   '/system/installed-software': { osName: 'Debian', osVersion: '13', dockerVersion: '29.1' },
   '/system/build': { version: '0.9.15' },
 };
@@ -107,19 +112,44 @@ it('writes updates and what this answer changed as before and after', async () =
 });
 
 it('describes this server, a paired one and one that is away', async () => {
-  expect((await show('server')).view.values).toMatchObject({ 'own.name': 'This server', 'own.address': '10.0.0.2', 'own.cpu': 6.4 });
+  expect((await show('server')).view.values).toMatchObject({
+    'own.name': 'This server',
+    'own.address': '10.0.0.2',
+    'own.cpu': 6.4,
+    'own.disk': 57,
+    'own.memory': 75,
+  });
   const about = { name: 'Hades', url: 'http://10.0.0.3/' };
-  const rows = [
-    { title: 'Model', value: 'OptiPlex' },
-    { title: 'Docker', value: 'a guess' },
-    { title: 'Memory', value: '32 GB' },
-  ];
-  const paired = await show('server', { rows, peer: async () => ({ ...about, latency: 3, read: { software: { dockerVersion: '29.1' } } }) });
+  const paired = await show('server', {
+    rows: [{ title: 'Model', value: 'a guess' }],
+    peer: async () => ({
+      ...about,
+      latency: 3,
+      read: {
+        hardware: {
+          model: 'OptiPlex',
+          processor: 'Intel',
+          graphics: ['UHD'],
+          drives: [{ kind: 'SSD', name: 'Example', sizeBytes: 512 * GB, serial: 'private' }],
+        },
+        usage: { memoryBytes: 32 * GB },
+        software: { dockerVersion: '29.1' },
+      },
+    }),
+  });
   expect(paired.view.values).toMatchObject({ 'own.model': 'OptiPlex', 'own.latency': 3, 'own.state': 'Online' });
   expect(paired.rows).toMatchObject([
+    { title: 'Processor', value: 'Intel' },
     { title: 'Memory', value: '32 GB' },
+    { title: 'Graphics', value: 'UHD' },
+    { title: 'SSD', value: 'Example 512 GB' },
     { title: 'Docker', value: '29.1' },
   ]);
+  expect(JSON.stringify(paired)).not.toMatch(/private|guess/);
+  const stale = await show('server', {
+    routes: { '/system/host-telemetry': { available: true, stale: true, filesystems: [{ mount: '/', sizeBytes: 100, usedBytes: 57 }] } },
+  });
+  expect(stale.view.values['own.disk']).toBe(11);
   const away = await show('server', { peer: async () => about });
   expect(away.view.values).toMatchObject({ 'own.state': 'Offline', 'own.level': 'error', 'own.address': '10.0.0.3' });
   expect(away.rows).toEqual([]);

@@ -34,8 +34,7 @@ export const dialogs: Record<string, InsideTool> = {
         type: 'array',
         maxItems: answerViewLimits.rows,
         items: { type: 'object' },
-        description:
-          'For bars {title,value}, for facts {title,value,unit} and optional share in percent. With the source server the hardware you found, {title,value}, also Model.',
+        description: 'For bars {title,value}, for facts {title,value,unit} and optional share in percent.',
       },
       unit: { type: 'string', enum: ['bytes', 'percent', 'rate', 'number', 'duration'], description: 'Of the values of bars.' },
       icon: { type: 'string' },

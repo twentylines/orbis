@@ -299,6 +299,7 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v1/hardware') return void response.end(JSON.stringify({ model: 'Desktop', serial: 'private-marker' }));
     if (route === '/v2/assistant/disks') return void response.end(JSON.stringify({ devices: [{ device: '/dev/vdb', filesystem: 'xfs' }] }));
     if (route === '/v2/assistant/command') {
       if (JSON.parse(body).command === 'systemctl restart example')
@@ -2743,4 +2744,31 @@ it('returns masked failures and verified installation details from paired tasks'
   expect(unverified).not.toContain('http');
   expect(unverified).toContain('not ready yet');
   expect(apps.ready).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('reads a paired server in one view, including older peers (%s)', async (older) => {
+  await enable();
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Hades', url: 'https://hades.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const exchange = vi.spyOn(cluster, 'exchange').mockResolvedValueOnce({ id: peer.id });
+  if (older) exchange.mockResolvedValueOnce({ error: 'Unknown show option' });
+  exchange.mockResolvedValue({ read: JSON.stringify(older ? { load: { cpuLoad: 5 } } : { usage: { cpuLoad: 5 }, hardware: { model: 'Desktop' } }) });
+  let result = '';
+  program = async ({ key }, say) => {
+    result = (await use(key, 'show_view', { source: 'server', server: 'Hades', rows: [{ title: 'Model', value: 'Guess' }] })).text;
+    say({ done: true });
+  };
+  const { id } = await ask('Can you reach Hades?');
+  const message = await ended(id);
+  expect(message.parts.filter((part) => part.type === 'tool')).toEqual([]);
+  expect(result).toContain('Online');
+  expect(result).toContain('5%');
+  expect(result).not.toContain('Guess');
+  expect(result.includes('Desktop')).toBe(!older);
+  expect(exchange.mock.calls[1]?.[1]).toMatchObject({ tool: 'get_server', input: { show: ['usage', 'software', 'hardware'] } });
+  if (older) expect(exchange.mock.calls[2]?.[1]).toMatchObject({ input: { show: ['load', 'software'] } });
+  expect(asked).not.toContain('/v2/assistant/command');
 });
