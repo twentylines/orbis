@@ -57,7 +57,10 @@ function fixture() {
       available: true,
       place: { state: 'ready' },
       zone: { name: 'UTC', offsetMinutes: 0 },
-      moments: [{ at: Date.UTC(2025, 0, 2, 3) }, { at: Date.UTC(2024, 4, 1) }],
+      moments: [
+        { at: Date.UTC(2024, 4, 1), whole: true },
+        { at: Date.UTC(2025, 0, 2, 3), whole: true },
+      ],
       next: Date.UTC(2040, 0, 1, 4),
     },
     '/tasks': {
@@ -403,6 +406,10 @@ it('requires one unambiguous answering peer and never treats silence as offline'
   expect(await answer('Which servers are paired?')).toBeUndefined();
   expect(await answer('Are my paired servers online?')).toBeUndefined();
   expect(exchange).toHaveBeenCalledTimes(2);
+});
+it('does not call a moment of a few apps the last backup', async () => {
+  data['/system-backups/history'].moments.push({ at: Date.UTC(2025, 2, 8), whole: false });
+  expect(await answer('When was my last backup?')).toBeUndefined();
 });
 it('leaves the message untouched on a slow or failed read', async () => {
   vi.mocked(AgentApi.prototype.call)

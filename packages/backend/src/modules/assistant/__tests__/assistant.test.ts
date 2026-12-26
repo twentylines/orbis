@@ -2479,6 +2479,34 @@ it('runs one of two equal automatic requests that arrive together', async () => 
   expect(received).toHaveBeenCalledTimes(1);
 });
 
+it('refuses an equal automatic request that was prepared while the first one ran and ended', async () => {
+  await enable();
+  const service = app.get(AssistantService);
+  const hold = service['hold'].bind(service);
+  let offers = 0;
+  let first: Promise<unknown> = Promise.resolve();
+  program = async ({ key }, say) => {
+    vi.spyOn(service as unknown as { hold: typeof hold }, 'hold').mockImplementation(async (...given) => {
+      offers += 1;
+      if (offers === 2) {
+        await first;
+        for (const part of service['runs'].get(given[0])?.message.parts ?? []) if (part.type === 'action') part.state = 'done';
+      }
+      return hold(...given);
+    });
+    const restart = () => use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    first = restart();
+    await Promise.all([first, restart()]);
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))).toHaveLength(1);
+  await vi.waitFor(() => expect(service['held'].has(id)).toBe(false), { timeout: 5500 });
+  expect(received).toHaveBeenCalledTimes(1);
+});
+
 it('does not restart Orbis when the mode is lowered while the restart is being reserved', async () => {
   await enable();
   await send('POST', '/unattended', { allow: true });
@@ -3626,9 +3654,6 @@ it('answers from Core without a provider, keeps history private to this user and
   expect(questions[0]?.question).toContain(text);
   expect(questions[0]?.question).toContain('photos:store');
   await ask('Which apps are running?', id);
-  await ended(id);
-  expect(questions).toHaveLength(1);
-  await ask('Is Photos running well?', id);
   await ended(id);
   expect(questions).toHaveLength(2);
 });

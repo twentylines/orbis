@@ -1180,19 +1180,11 @@ export class AssistantService implements OnModuleDestroy {
         effort: conversation.choice?.effort ?? 'default',
       };
       const snapshot = run.manual || run.resuming ? undefined : this.overview?.snapshot(conversation.userId);
+      const facts = snapshot && conversation.secrets?.mask(snapshot, true);
       const promptRules = instructions(await this.currentMode(conversation), (await this.store.preferences(conversation.userId)).rootAt);
       startup = { ...choice, rules: promptRules };
       const request = { ...choice, key: grant.key, rules: promptRules, question: asked };
-      request.question = await prepare(
-        conversation,
-        message,
-        request,
-        stop.signal,
-        () => this.save(conversation),
-        run.manual,
-        run.resuming,
-        snapshot && conversation.secrets?.mask(snapshot, true),
-      );
+      request.question = await prepare(conversation, message, request, stop.signal, () => this.save(conversation), run.manual, run.resuming, facts);
       stop.signal.throwIfAborted();
       if (run.manual) {
         finished = message.parts.some((part) => part.type === 'compaction' && part.state === 'done');
@@ -1203,23 +1195,29 @@ export class AssistantService implements OnModuleDestroy {
         !run.resuming && !conversation.memory && !message.parts.length && conversation.mode !== 'full' && conversation.mode !== 'unattended';
       const keep =
         place && clean
-          ? this.standby.continuation({ ...place, conversation: conversation.id }, startup, request.question, !!snapshot, () => {
-              if (
-                !clean ||
-                stop.signal.aborted ||
-                revision !== this.standby.revision ||
-                !message.parts.length ||
-                message.parts.some((p) => p.type !== 'text') ||
-                Object.keys(conversation.suggestions).length ||
-                conversation.queued?.length
-              )
-                return;
-              const rows = conversation.messages
-                .map(turn)
-                .filter((row) => row.text)
-                .map((row) => JSON.stringify(row));
-              return `The conversation so far, one message per line:\n${rows.join('\n')}\n\n`;
-            })
+          ? this.standby.continuation(
+              { ...place, conversation: conversation.id },
+              startup,
+              request.question,
+              !!facts && request.question.includes(facts),
+              () => {
+                if (
+                  !clean ||
+                  stop.signal.aborted ||
+                  revision !== this.standby.revision ||
+                  !message.parts.length ||
+                  message.parts.some((p) => p.type !== 'text') ||
+                  Object.keys(conversation.suggestions).length ||
+                  conversation.queued?.length
+                )
+                  return;
+                const rows = conversation.messages
+                  .map(turn)
+                  .filter((row) => row.text)
+                  .map((row) => JSON.stringify(row));
+                return `The conversation so far, one message per line:\n${rows.join('\n')}\n\n`;
+              },
+            )
           : undefined;
       const standby = place ? this.standby.take(place, startup, stop.signal, keep?.next) : undefined;
       for await (const event of askHost(request, stop.signal, standby, keep)) {
@@ -1442,6 +1440,7 @@ export class AssistantService implements OnModuleDestroy {
         };
       },
       paired: async (tool: string, input: Record<string, unknown>, server?: string, inView = false) => {
+        const seen = new Set(message.parts);
         if (!inView) countRead();
         const cluster = this.cluster;
         if (tool === 'list_servers' && server === undefined) return JSON.stringify(await servers(cluster));
@@ -1563,7 +1562,7 @@ export class AssistantService implements OnModuleDestroy {
         };
         if (response.setup && this.setup.includes(message, suggestion, response.setup, secrets)) this.covered.add(suggestion);
         this.logger.info(`${audit} — planned.`);
-        return this.offer(run, card, suggestion);
+        return this.offer(run, card, suggestion, seen);
       },
       interact: async (name: string, input: Record<string, unknown>): Promise<string> => {
         const { era } = await this.store.settings();
@@ -1724,6 +1723,7 @@ export class AssistantService implements OnModuleDestroy {
         changed.next('state');
       },
       suggest: async (tool: string, input: Record<string, unknown>, plan: Plan, subject?: AssistantAction['subject']) => {
+        const seen = new Set(message.parts);
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
         const reviewed = input.plan ?? input.review;
         const review = typeof reviewed === 'string' ? reviews.get(reviewed) : [];
@@ -1755,13 +1755,13 @@ export class AssistantService implements OnModuleDestroy {
         );
         if (look) card.appearance = look.appearance;
         if (this.setup.includes(message, suggestion, setupTarget(suggestion), conversation.secrets)) this.covered.add(suggestion);
-        return this.offer(run, card, suggestion);
+        return this.offer(run, card, suggestion, seen);
       },
     };
     return person;
   }
 
-  private async offer(run: Run, card: AssistantAction, suggestion: Suggestion) {
+  private async offer(run: Run, card: AssistantAction, suggestion: Suggestion, seen: Set<AssistantMessage['parts'][number]>) {
     const { message, conversation, stop, port, changed } = run;
     const { id } = card;
     if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
@@ -1786,13 +1786,14 @@ export class AssistantService implements OnModuleDestroy {
     await this.hold(conversation.id, conversation.userId, async (current) => {
       if (current !== conversation || stop.signal.aborted) throw new ToolError('This conversation has ended.');
       // Nothing may wait between here and the push, or two equal requests at once would both run.
+      // An equal one that came up while this one was prepared counts as this one, even if it is already done.
       if (
         message.parts.some(
           (p) =>
             p.type === 'action' &&
             p.server?.id === card.server?.id &&
             p.approval?.revision === card.approval?.revision &&
-            ['waiting', 'running'].includes(p.state),
+            (['waiting', 'running'].includes(p.state) || !seen.has(p)),
         )
       )
         throw new ToolError('This request has already been shown. Do not repeat it.');
@@ -2301,6 +2302,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (root) await this.checkRoot(conversation);
       if (!(await permitted()) || suggestion.stop) throw new ToolError('This request was stopped.');
       signal.throwIfAborted();
+      if (currentUpdate()) throw new ToolError('The server is changing. Ask again when it is done.');
       dispatched = true;
       start = Date.now();
       conversation.secrets ??= new Secrets();

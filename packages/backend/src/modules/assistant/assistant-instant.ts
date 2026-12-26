@@ -278,7 +278,9 @@ async function read(q: Question, api: AgentApi, cluster: ClusterStateService): P
         !lane.zone
       )
         return;
-      const at = kind === 'last' ? Math.max(...lane.moments.map((m) => m.at)) : lane.next;
+      const newest = [...lane.moments].sort((a, b) => b.at - a.at)[0];
+      if (kind === 'last' && !newest?.whole) return;
+      const at = kind === 'last' ? newest?.at : lane.next;
       if (!count(at) || at === 0 || (kind === 'last' ? at > Date.now() : at <= Date.now())) return;
       const { date, time } = serverTime(at, lane.zone);
       return facts('Memory Lane', { title: kind === 'last' ? 'Last moment (server time)' : 'Next moment (server time)', value: `${date} ${time}` });
@@ -335,6 +337,8 @@ export async function instantAnswer(
   const person = messages.at(-2);
   const message = messages.at(-1);
   if (!q || person?.role !== 'person' || message?.role !== 'assistant' || !secrets || Object.keys(conversation.suggestions).length) return false;
+  // What was said to the AI can change what a question means, like which server it is about.
+  if (messages.some((m) => m !== message && m.role === 'assistant' && !conversation.answeredByOrbis?.[m.id])) return false;
   const previous = messages.at(-3);
   if (previous && conversation.answeredByOrbis?.[previous.id]) {
     const part = messages.at(-4)?.parts[0];
