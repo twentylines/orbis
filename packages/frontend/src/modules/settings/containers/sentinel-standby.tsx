@@ -148,7 +148,12 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
         departing={health.data}
         mark={
           <>
-            <WakeButton state={health.data ? 'ending' : waking && !stuck ? 'waking' : 'asleep'} onWake={press} />
+            <WakeButton
+              space
+              state={health.data ? 'ending' : waking && !(failed || (late && !up)) ? 'waking' : 'asleep'}
+              step={up ? 2 : Number(wake.isSuccess)}
+              onWake={press}
+            />
             <output className="visually-hidden">{waking || stuck ? `${title}. ${detail}` : ''}</output>
           </>
         }

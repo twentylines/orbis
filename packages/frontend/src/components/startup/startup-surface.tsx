@@ -40,7 +40,7 @@ const screens = {
 };
 const viewportGutterProperty = '--orbis-startup-viewport-gutter';
 
-export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
+export const startupViewportBootstrap = `${resetStartupBootstrap};try{const k='orbis-update-arrival',t=Number(sessionStorage.getItem(k));sessionStorage.removeItem(k);if(t>0&&t<=Date.now()&&Date.now()-t<15000)document.documentElement.dataset.orbisUpdateArrival='true'}catch{};try{const k='orbis-wake-arrival',[t,y,z,a,b]=(sessionStorage.getItem(k)??'').split(' '),r=document.documentElement;sessionStorage.removeItem(k);if(b&&Date.now()-t<15000){const s={star:y+'px',words:z+'px',scene:'url('+a+')',text:'url('+b+')'};for(const n in s)r.style.setProperty('--wake-'+n,s[n]);r.dataset.orbisWakeArrival='true';setTimeout(()=>{delete r.dataset.orbisWakeArrival;for(const n in s)r.style.removeProperty('--wake-'+n)},1400)}}catch{};requestAnimationFrame(()=>document.documentElement.style.setProperty('${viewportGutterProperty}',Math.max(0,window.innerWidth-document.documentElement.clientWidth)+'px'));
 `;
 
 export function StartupSurface({
