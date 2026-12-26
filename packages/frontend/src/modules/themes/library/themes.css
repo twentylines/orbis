@@ -226,14 +226,6 @@ p.theme-details-text {
   overflow: auto;
   white-space: pre-wrap;
 }
-.theme-setting-engine {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.theme-setting-engine > svg {
-  flex: none;
-}
 .appearance .theme-packs-settings > .theme-setting-line {
   flex: 1 0 100%;
   max-width: none;

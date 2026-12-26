@@ -1,7 +1,6 @@
 import { useId } from 'react';
 import { Link } from 'react-router';
 import { engineVersion } from '@runtipi/common/schemas/theme/registry';
-import { DaymoonLogo } from '@/components/orbis-logo/daymoon-logo';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { Switch } from '@/components/ui/Switch/Switch';
@@ -60,10 +59,7 @@ export function ThemeSetting() {
       <section className="appearance-section theme-selection-section" aria-labelledby={`${id}-heading`}>
         <div>
           <h2 id={`${id}-heading`}>Theme</h2>
-          <p className="theme-setting-engine">
-            <DaymoonLogo />
-            Daymoon {engineVersion}
-          </p>
+          <p>Daymoon {engineVersion}</p>
         </div>
         <div className="theme-packs-settings">
           <Select
