@@ -133,7 +133,7 @@
   color: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
   font-weight: 500;
   text-overflow: ellipsis;
-  opacity: 1;
+  opacity: var(--ask-placeholder, 1);
 }
 .ask-model-search > input::placeholder {
   color: var(--desktop-muted);
@@ -440,8 +440,8 @@
   .ask-context-more small {
     display: block;
   }
-  .ask-query:has(+ [data-open]) > input::placeholder {
-    opacity: 0;
+  .ask-query:has(+ [data-open]) > input {
+    --ask-placeholder: 0;
   }
   .ask-pick :is(em, .ask-pick-model) {
     display: none;

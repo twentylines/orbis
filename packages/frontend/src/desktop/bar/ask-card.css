@@ -88,7 +88,7 @@
   color: var(--desktop-muted);
   font-weight: inherit;
   text-overflow: ellipsis;
-  opacity: 1;
+  opacity: var(--ask-placeholder, 1);
   transition: opacity 200ms ease;
 }
 .ask-layer[data-card] > .ask-question.ask-flight {
@@ -97,8 +97,8 @@
 .ask-layer[data-card] > .ask-question.ask-flight::before {
   background: var(--chat-said, var(--ask-mark-fill));
 }
-.ask-layer:has(> .ask-flight) .ask-card-title > input::placeholder {
-  opacity: 0;
+.ask-layer:has(> .ask-flight) .ask-card-title > input {
+  --ask-placeholder: 0;
 }
 .ask-card-end {
   position: absolute;
