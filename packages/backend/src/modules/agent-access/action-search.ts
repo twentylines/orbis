@@ -1,4 +1,6 @@
 const aliases: Record<string, string> = {
+  disk_overview: 'disks partitions drives devices inventory UUID filesystem labels mount points',
+  disk_use: "disk storage space usage use used free folders largest docker cache btrfs snapshots what's what is taking up my tell me",
   get_server:
     'server ip address url link hostname network lan https ssl certificate setup turn on dns diagnostics processes disk storage cpu memory services',
   get_app: 'app ip address url link ports settings env',
@@ -17,13 +19,14 @@ const aliases: Record<string, string> = {
   back_up_app: 'backup app now',
   list_system_updates: 'update packages operating system',
   get_desktop: 'look windows wallpaper background bars dock icons desktop',
-  get_look: 'look theme colours palette preset appearance mode dark light which showing undo last change',
+  get_look: 'look theme colours palette preset appearance mode dark light which showing',
   choose_look: 'look theme colour preset switch use apply dark light mode graphite default normal original reset revert back',
   change_colours: 'colours colour theme palette accent background text purple own custom edit make',
   change_colour_presets: 'colour presets rename delete duplicate own',
   get_home: 'home screen widgets tiles cards pinned apps layout',
   change_windows: 'window size position maximise full screen tab open apps',
-  change_home: 'home screen widget tile card pin app add remove move resize',
+  open_app: 'launch open app browser',
+  change_home: 'home screen widget tile card pin unpin to from app add remove move resize',
   change_bars: 'menu bar top bar bottom bar dock taskbar order hide',
   set_wallpaper: 'background picture desktop image dim blur',
   change_desktop_icons: 'desktop icons recycle bin restore',
@@ -33,6 +36,7 @@ const aliases: Record<string, string> = {
   search_memory_lane: 'find file in backups restore deleted',
   back_up_to_memory_lane: 'back up now server backup snapshot',
   schedule_memory_lane: 'automatic backup every night day week time schedule',
+  diagnose_app: 'why stopped broken fails crashing containers logs errors out of memory port in use',
   get_app_logs: 'server app logs diagnostics failure',
 };
 export function matchesAction(search: unknown, name: string, route = '') {

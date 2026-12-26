@@ -34,6 +34,7 @@ export class AgentApi {
     private readonly translate: (message: string, values?: Record<string, string>) => string,
     private readonly beforeWrite?: () => Promise<void>,
     private readonly signal?: AbortSignal,
+    readonly inside = true,
   ) {}
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
@@ -41,7 +42,7 @@ export class AgentApi {
     if (method !== 'GET') await this.beforeWrite?.();
     const origin = `http://127.0.0.1:${this.port}`;
     const multipart = body instanceof FormData;
-    const timeout = AbortSignal.timeout(5 * 60_000);
+    const timeout = AbortSignal.timeout(path === '/api/system/platform-access/apps' ? 1500 : 5 * 60_000);
     const response = await fetch(origin + path, {
       method,
       redirect: 'error',

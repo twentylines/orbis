@@ -1,8 +1,13 @@
-import { installedResult } from './app-ports';
-import type { TaskRecord } from '@runtipi/common/schemas/task-history';
+import { schedules, skipVersion, updateRule } from './update-schedules';
+import type Dockerode from 'dockerode';
+import { diagnosisTools } from './diagnosis-tools';
+import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
 import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
+import { diskOverview, HostProblem } from '../assistant/assistant-host';
+import { installedResult } from './app-ports';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
@@ -22,10 +27,9 @@ import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError, notUnderstood } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 import type { AgentRight } from './agent-tickets';
-import type { LookStep } from './look-history';
 import { orbisActions } from './orbis-actions';
 import { fullTools } from './full-tools';
-import { desktopTools } from './desktop-tools';
+import { desktopTools, findApp } from './desktop-tools';
 import { memoryLaneTools } from './memory-lane-tools';
 import { searchTools } from './search-tool';
 import { themeTools } from './theme-tools';
@@ -37,6 +41,8 @@ type Input = Record<string, unknown>;
 /** The very installation that a person saw when confirming, and for updates the versions. */
 export type Target = AppInstallation & { app: string; version?: number; latestVersion?: number; performBackup?: boolean };
 type Context = {
+  docker?: Dockerode | undefined;
+  signal?: AbortSignal | undefined;
   api: AgentApi;
   /** Only set after a confirmation. Nothing but these may be touched. */
   targets?: Target[];
@@ -46,7 +52,6 @@ type Context = {
   resolveProof?: () => Record<string, string>;
   inside?: boolean;
   /** What takes back the last change of the look, from whatever conversation. */
-  lastLook?: () => Promise<LookStep | undefined>;
   privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
@@ -74,6 +79,19 @@ const app = {
   pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$',
   description: 'App id as name:store, from list_apps or search_apps',
 } as const;
+
+const byName = { type: 'string', pattern: '\\S', maxLength: 200, description: 'Installed app name or name:store. Use the name directly.' } as const;
+export async function installedId(api: AgentApi, wanted: unknown) {
+  if (typeof wanted === 'string' && wanted.includes(':')) {
+    if (new RegExp(app.pattern).test(wanted)) return wanted;
+    throw new ToolError('Use an installed app name or a name:store id from list_apps.');
+  }
+  const { installed } = (await api.get('/apps/installed')) as { installed: InstalledApp[] };
+  return findApp(
+    wanted,
+    installed.map(({ info }) => ({ id: String(info.urn), name: String(info.name) })),
+  ).id;
+}
 const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id from list_docker_apps' } as const;
 const plan = { type: 'string', maxLength: 128, description: 'planId from the review' } as const;
 const time = { type: 'string', pattern: '^([01][0-9]|2[0-3]):[0-5][0-9]$', description: 'Daily time as HH:MM in the server time zone' } as const;
@@ -311,6 +329,13 @@ export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: st
   return undefined;
 }
 
+export async function findStore(id: unknown, api: AgentApi) {
+  const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string; name: string; url: string; enabled: boolean }[] };
+  const found = appStores.find(({ slug }) => slug === id);
+  if (!found) throw new ToolError('This app store is no longer there. Read list_app_stores again.');
+  return found;
+}
+
 type SavedLink = {
   id: number;
   title: string;
@@ -368,6 +393,28 @@ function withLooks({ looks, ...found }: Input): Input {
 }
 
 export const agentTools: Record<string, Tool> = {
+  ...diagnosisTools,
+  disk_overview: {
+    access: 'view',
+    title: 'Disks and partitions',
+    description:
+      'Read local disks, partitions, sizes, filesystem types, labels, UUIDs and mount points. Missing metadata means unknown. For space used by folders call disk_use.',
+    run: async (_input, { signal }) =>
+      diskOverview(signal ?? AbortSignal.timeout(10000)).catch((error) => {
+        throw new ToolError(error instanceof HostProblem ? error.message : 'Orbis could not read the disk inventory. Try get_server with drives.');
+      }),
+  },
+  disk_use: {
+    access: 'view',
+    title: 'Disk use',
+    description:
+      'What is taking up space on mounted filesystems. For devices and partitions use disk_overview. Used and free bytes, largest folders and Docker, app data, backups, history, journal and package cache totals. Pass a returned folder to look deeper. Reports partial scans and unaccounted bytes. Parent and child totals overlap.',
+    input: {
+      folder: { type: 'string', maxLength: 512, description: 'An absolute directory from a previous result. Leave out for all local disks.' },
+      depth: { type: 'integer', minimum: 1, maximum: 4 },
+    },
+    run: (input, { api }) => diskUse(input, api),
+  },
   get_server: {
     access: 'view',
     title: 'Server status',
@@ -388,13 +435,43 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Installed apps',
     description:
-      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store.',
-    input: { search: { type: 'string', maxLength: 160 } },
-    run: async ({ search }, { api }) => {
+      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store. Pass next as cursor for more. Use get_app for details.',
+    input: {
+      search: { type: 'string', maxLength: 160 },
+      cursor: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 50 },
+    },
+    run: async ({ search, cursor, limit }, { api }) => {
       const [result, context] = await Promise.all([api.get('/apps/installed'), appContext(api)]);
-      return (result as { installed: InstalledApp[] }).installed
-        .filter(({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())))
-        .map((found) => summary(found, context));
+      const matches = (result as { installed: InstalledApp[] }).installed.filter(
+        ({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())),
+      );
+      const start = Number(cursor ?? 0);
+      const apps = [];
+      let size = 0;
+      for (const found of matches.slice(start, start + Number(limit ?? 50))) {
+        const row = pick(summary(found, context), [
+          'app',
+          'name',
+          'status',
+          'addresses',
+          'configuredAddresses',
+          'reason',
+          'lastTask',
+          'updateAvailable',
+          'pendingRestart',
+          'installedVersion',
+          'latestVersion',
+          'tailscaleReason',
+          'webInterface',
+        ]);
+        size += Buffer.byteLength(JSON.stringify(row));
+        if (apps.length && size > 50000) break;
+        apps.push(row);
+      }
+      const next = start + apps.length;
+      if (cursor === undefined && limit === undefined && next >= matches.length) return apps;
+      return { apps, total: matches.length, next: next < matches.length ? next : null };
     },
   },
   get_app: {
@@ -698,14 +775,14 @@ export const agentTools: Record<string, Tool> = {
     prepares: ({ replaces }) => replaces === undefined,
     title: 'Save a widget as a draft',
     description:
-      'Saves a widget as a draft. It is not shown and reads no address until approved in Orbis or with install_widget. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
+      'Saves a widget as a draft. It is not shown and reads no address until it is approved. To change a draft an AI saved, pass the digest of its last version as continues. To change a draft a person saved, only when they ask for it, read it with get_widget and pass its digest as replaces.',
     input: {
       files: widgetFiles,
       continues: { ...digest, description: 'digest from save_widget_draft or get_widget, for a draft an AI wrote' },
       replaces: { ...digest, description: 'digest from get_widget, for a draft a person wrote' },
     },
     required: ['files'],
-    run: async ({ files, continues, replaces }, { api, targets }) => {
+    run: async ({ files, continues, replaces }, { api, targets, inside }) => {
       const { outlines: _seen, ...saved } = withLooks((await api.post('/widgets/drafts', {}, { files, continues, replaces })) as Input);
       if (!saved.saved) {
         if (targets) throw new ToolError(`This was not saved. ${JSON.stringify(saved.messages)}`);
@@ -714,7 +791,9 @@ export const agentTools: Record<string, Tool> = {
       return {
         ...saved,
         next: saved.ok
-          ? 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.'
+          ? inside
+            ? 'Use approve_widget, so that the person can look at it and say yes.'
+            : 'With Full Control, use review_widget_draft and install_widget. Otherwise ask the person to approve it in Orbis.'
           : 'Correct what messages says and save it again with this digest as continues. Only then ask the person to look at it.',
       };
     },
@@ -741,11 +820,28 @@ export const agentTools: Record<string, Tool> = {
       return progress?.finishedAt ? { task: begun.task, ...progress } : begun;
     },
   },
+  open_app: {
+    access: 'view',
+    title: 'Open an app',
+    description:
+      'Open one running app by name in the Orbis dashboard. Outside Orbis open a returned address in the browser. To start a stopped app use control_app.',
+    input: { app: byName },
+    required: ['app'],
+    run: async ({ app }, { api, inside }) => {
+      const urn = await installedId(api, app);
+      const [found, context] = await Promise.all([readApp(api, urn), appContext(api)]);
+      if (found.app?.status !== 'running') throw new ToolError('This app is not running. Use control_app with action start first.');
+      if (found.info.no_gui) throw new ToolError('This app has no web interface.');
+      const state = appStatus(found, context);
+      if (!state.addresses.length && !inside) throw new ToolError('No active address is known. Read get_app to check the port and restart status.');
+      return { app: urn, name: found.info.name, ...state, ...(inside && { requested: true }) };
+    },
+  },
   control_app: {
     access: 'manage',
     title: 'Start, stop or restart an app',
-    description: 'Start, stop or restart one installed app.',
-    input: { app, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
+    description: 'Start, stop or restart one installed app by name directly. Example {app:"Jellyfin",action:"start"}.',
+    input: { app: byName, action: { type: 'string', enum: ['start', 'stop', 'restart'] } },
     required: ['app', 'action'],
     run: async (input, { api, targets }) =>
       started(await api.post('/app-lifecycle/:urn/:action', { urn: input.app, action: input.action }, {}, only(input, targets))),
@@ -832,10 +928,7 @@ export const agentTools: Record<string, Tool> = {
     description: 'Stop offering the current update of an app, or offer it again with skip set to false.',
     input: { app, skip: { type: 'boolean' } },
     required: ['app'],
-    run: async (input, { api }) =>
-      (await api.patch('/apps/:urn/:change', { urn: input.app, change: input.skip === false ? 'unignore-version' : 'ignore-version' })) ?? {
-        saved: true,
-      },
+    run: (input, { api }) => skipVersion(api, input.app, input.skip !== false),
   },
   set_app_automatic_updates: {
     access: 'manage',
@@ -847,7 +940,7 @@ export const agentTools: Record<string, Tool> = {
     run: (input, { api }) => {
       if ((input.mode === 'own time') !== (input.time !== undefined)) throw new ToolError('Give a time only together with the mode "own time".');
       const mode = { 'shared time': 'global', 'own time': 'custom', off: 'disabled' }[String(input.mode)];
-      return api.put('/host-updates/automatic/apps/:urn', { urn: input.app }, mode === 'custom' ? { mode, time: input.time } : { mode });
+      return updateRule(api, input.app, mode === 'custom' ? { mode, time: input.time } : { mode });
     },
   },
   change_settings: {
@@ -856,9 +949,9 @@ export const agentTools: Record<string, Tool> = {
     title: 'Change settings',
     description: 'Change general Orbis settings from get_settings. What is left out stays as it is.',
     input: generalSettings,
-    run: async (input, { api }) => {
+    run: async (input, { api, signal }) => {
       if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
-      return saveSettings(input, api);
+      return saveSettings(input, api, signal);
     },
   },
   test_drive: {
@@ -953,35 +1046,14 @@ export const agentTools: Record<string, Tool> = {
       'Switch automatic updates on or off for Orbis, apps or system packages, or change their daily time. What is left out stays as it is.',
     input: {
       orbis: { type: 'boolean' },
+      orbis_mode: { type: 'string', enum: ['idle', 'scheduled'] },
+      orbis_time: time,
       apps: { type: 'boolean' },
-      time,
+      time: { ...time, description: 'Daily app update time in HH:MM. Use orbis_time for Orbis and system_time for system packages.' },
       system: { type: 'boolean' },
       system_time: time,
     },
-    run: async (input, { api }) => {
-      const result: Input = {};
-      if (input.orbis !== undefined || input.apps !== undefined || input.time !== undefined) {
-        const { settings: saved, revision } = (await api.get('/host-updates/automatic')) as {
-          settings: { orbis: { enabled: boolean; mode: string }; apps?: { enabled: boolean }; schedule: { time: string; timezone: string } };
-          revision: number;
-        };
-        result.automatic = await api.put('/host-updates/automatic', undefined, {
-          orbis: { ...saved.orbis, ...(input.orbis === undefined ? {} : { enabled: input.orbis }) },
-          ...(input.apps === undefined ? {} : { apps: { enabled: input.apps } }),
-          schedule: { ...saved.schedule, ...(input.time === undefined ? {} : { time: input.time }) },
-          expectedRevision: revision,
-        });
-      }
-      if (input.system !== undefined || input.system_time !== undefined) {
-        const { settings: saved } = (await api.get('/host-updates/automatic/system')) as { settings: { enabled: boolean } };
-        result.automaticSystem = await api.put('/host-updates/automatic/system', undefined, {
-          enabled: input.system ?? saved.enabled,
-          ...(input.system_time === undefined ? {} : { schedule: { time: input.system_time } }),
-        });
-      }
-      if (!Object.keys(result).length) throw new ToolError('Name at least one thing to change.');
-      return result;
-    },
+    run: async (input, { api }) => (await schedules(input, api)).save(),
   },
   check_system_updates: {
     access: 'manage',
@@ -1000,19 +1072,32 @@ export const agentTools: Record<string, Tool> = {
     destructive: true,
     run: async (input, { api, seen }) => {
       const urn = input.app;
-      if (input.compose !== undefined || input.env !== undefined) {
-        const saved = (await api.get('/user-config/:urn', { urn })) as { dockerCompose: string | null; appEnv: string | null; revision?: string };
-        const text = (edited: unknown, current: string | null) =>
-          edited === undefined ? (current ?? '') : restoreSecretLines(String(edited), current ?? '');
+      const read = async () => {
+        const saved = (await api.get('/user-config/:urn', { urn })) as {
+          dockerCompose: string | null;
+          appEnv: string | null;
+          isEnabled: boolean;
+          revision?: string;
+        };
+        return { compose: saved.dockerCompose ?? '', env: saved.appEnv ?? '', enabled: saved.isEnabled, revision: saved.revision };
+      };
+      const before = await read();
+      const wanted: Input = {};
+      for (const key of ['compose', 'env'] as const) if (input[key] !== undefined) wanted[key] = restoreSecretLines(String(input[key]), before[key]);
+      if (input.enabled !== undefined) wanted.enabled = input.enabled;
+      if (!Object.keys(wanted).length) throw new ToolError('Give compose, env or enabled.');
+      if (input.compose !== undefined || input.env !== undefined)
         await api.put(
           '/user-config/:urn',
           { urn },
-          { dockerCompose: text(input.compose, saved.dockerCompose), appEnv: text(input.env, saved.appEnv) },
-          ifMatch(seen ?? saved.revision),
+          { dockerCompose: wanted.compose ?? before.compose, appEnv: wanted.env ?? before.env },
+          ifMatch(seen ?? before.revision),
         );
-      } else if (input.enabled === undefined) throw new ToolError('Give compose, env or enabled.');
       if (input.enabled !== undefined) await api.post('/user-config/:urn/:state', { urn, state: input.enabled ? 'enable' : 'disable' });
-      return { saved: true };
+      const checked = await readBack(wanted, before, read);
+      const current = checked.current;
+      if (isRecord(current)) for (const key of ['compose', 'env']) if (typeof current[key] === 'string') current[key] = hideSecretLines(current[key]);
+      return { ...checked, restartRequired: checked.changed };
     },
   },
   create_custom_app: {
@@ -1083,7 +1168,12 @@ export const agentTools: Record<string, Tool> = {
     description: 'Connect another app store by its Git address. Its apps can then be installed on this server.',
     input: { name: { type: 'string', maxLength: 16 }, url: { type: 'string', maxLength: 2048 } },
     required: ['name', 'url'],
-    run: (input, { api }) => api.post('/marketplace/create', {}, input),
+    run: async (input, { api }) => {
+      const store = await api.post('/marketplace/create', {}, input);
+      const id = isRecord(store) ? store.slug : undefined;
+      const checked = await readBack(input, {}, () => findStore(id, api));
+      return { ...(isRecord(store) ? store : {}), ...checked };
+    },
   },
   change_app_store: {
     access: 'full',
@@ -1091,7 +1181,18 @@ export const agentTools: Record<string, Tool> = {
     description: 'Rename an app store or switch it on or off.',
     input: { store: { type: 'string', maxLength: 100 }, name: { type: 'string', maxLength: 16 }, enabled: { type: 'boolean' } },
     required: ['store'],
-    run: ({ store, ...changes }, { api }) => api.patch('/marketplace/:id', { id: store }, changes),
+    run: async ({ store, ...changes }, { api }) => {
+      if (!Object.keys(changes).length) throw new ToolError('Choose a name or enabled state.');
+      const before = await findStore(store, api);
+      const result = await api.patch('/marketplace/:id', { id: store }, changes);
+      const checked = await readBack(changes, before, () => findStore(store, api));
+      return {
+        ...(isRecord(result) ? result : {}),
+        ...checked,
+        ...(checked.verified &&
+          checked.changed && { undo: { tool: 'change_app_store', arguments: { store, ...pick(before, Object.keys(changes)) } } }),
+      };
+    },
   },
   remove_app_store: {
     access: 'full',
@@ -1100,7 +1201,14 @@ export const agentTools: Record<string, Tool> = {
     input: { store: { type: 'string', maxLength: 100 } },
     required: ['store'],
     destructive: true,
-    run: (input, { api }) => api.remove('/marketplace/:id', { id: input.store }),
+    run: async (input, { api }) => {
+      const result = await api.remove('/marketplace/:id', { id: input.store });
+      const checked = await readBack({ present: false }, { present: true }, async () => {
+        const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string }[] };
+        return { present: appStores.some((s) => s.slug === input.store) };
+      });
+      return { ...(isRecord(result) ? result : {}), ...checked };
+    },
   },
   review_docker_app_removal: {
     access: 'full',

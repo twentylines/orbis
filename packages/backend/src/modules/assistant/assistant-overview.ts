@@ -21,6 +21,8 @@ const paths = new Set([
   '/tasks',
   '/tasks/attention',
   '/host-updates/status',
+  '/system/orbis-release',
+  '/system/orbis-release-channels',
   '/system/platform-access',
   '/system/platform-access/apps',
 ]);
@@ -66,7 +68,7 @@ function project(path: string, value: Values) {
         rows(value.jobs)
           .filter((job) => job.status === 'succeeded')
           .map((job) => job.createdAt)
-          .sort()
+          .sort((a, b) => Number(a) - Number(b))
           .at(-1) ?? null
       );
     case '/tasks':
@@ -77,7 +79,11 @@ function project(path: string, value: Values) {
     case '/tasks/attention':
       return value.keys;
     case '/host-updates/status':
-      return pick(value, ['available', 'currentTag', 'coreState', 'restartRequired']);
+      return pick(value, ['currentTag', 'coreState', 'restartRequired']);
+    case '/system/orbis-release':
+      return { tag: value.tag, packageReady: !!value.imageManifestUrl };
+    case '/system/orbis-release-channels':
+      return pick(value, ['current', 'installedVersion']);
     case '/system/platform-access':
       return pick(value, ['state', 'dashboard', 'dashboardUrl']);
     case '/system/platform-access/apps':
@@ -107,13 +113,25 @@ export class AssistantOverview implements NestInterceptor {
   constructor(private readonly config: ConfigurationService) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest<Request>();
-    if (request.method !== 'GET' || request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
+    if (request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
     const path = request.path.replace(/^\/api\//, '/');
-    if (!paths.has(path)) return next.handle();
+    if (request.method !== 'GET') {
+      if (
+        !/^\/(?:app-lifecycle|apps|widgets|desktop-preferences|themes|system-backups|backups|user-settings|host-updates|system\/platform-access|tasks)(?:\/|$)/.test(
+          path,
+        )
+      )
+        return next.handle();
+      return next.handle().pipe(tap({ next: () => this.clear(), error: () => this.clear() }));
+    }
+    if (!paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
     const id = request.user.id;
     return next.handle().pipe(
       tap((value) => {
-        if (!isRecord(value)) return;
+        if (!isRecord(value)) {
+          this.samples.get(id)?.delete(path);
+          return;
+        }
         const samples = this.samples.get(id) ?? new Map<string, Sample>();
         samples.set(path, { at: Date.now(), value: project(path, value) });
         this.samples.set(id, samples);
@@ -125,9 +143,12 @@ export class AssistantOverview implements NestInterceptor {
   }
   read(id: number) {
     const samples = this.samples.get(id);
+    const observedAt: Record<string, number> = {};
     const get = (path: string) => {
       const sample = samples?.get(path);
-      return sample && Date.now() - sample.at < 300000 ? sample.value : undefined;
+      if (!sample || Date.now() - sample.at >= 300000) return undefined;
+      observedAt[path] = sample.at;
+      return sample.value;
     };
     const settings = this.config.get('userSettings');
     const apps = get('/apps/installed') as InstalledApp[] | undefined;
@@ -136,13 +157,19 @@ export class AssistantOverview implements NestInterceptor {
     const alerts = get('/tasks');
     const { workspace, ...look } = (get('/desktop-preferences') ?? {}) as Values;
     const summary = {
+      observedAt,
       server: serverAddresses(settings, get('/system/platform-access')).map((item) => item.url),
       look: Object.keys(look).length ? look : undefined,
       home: isRecord(workspace) ? homeSummary(workspace as Workspace, get('/widgets/places')) : undefined,
       memoryLane: get('/system-backups/history'),
       theme: get('/themes/mine'),
       lastSuccessfulServerBackup: get('/system-backups'),
-      updates: get('/host-updates/status'),
+      updates: {
+        installed: process.env.ORBIS_VERSION,
+        host: get('/host-updates/status'),
+        latest: get('/system/orbis-release'),
+        channel: get('/system/orbis-release-channels'),
+      },
       ...(Array.isArray(alerts) && {
         warnings: rows(alerts)
           .filter((alert) => !Array.isArray(seen) || !seen.includes(alert.key))

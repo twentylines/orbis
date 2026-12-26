@@ -14,7 +14,6 @@ import type { AgentApi } from '../agent-api';
 import { planOf } from '../agent-effects';
 import { checkInput } from '../agent-input';
 import { agentTools } from '../agent-tools';
-import { LookHistory } from '../look-history';
 
 type Values = Record<string, unknown>;
 const widget = (id: string, name: string, data: string[] = []): WidgetEntry =>
@@ -34,7 +33,6 @@ export async function deskWorld() {
   const places = new WidgetPlacesService(config, logger);
   const themes = new ThemeStoreService(config, logger);
   const copies = new ThemeCopiesService(config, themes);
-  const steps = new LookHistory(config, logger);
   const world = {
     preferences,
     themes,
@@ -174,8 +172,10 @@ export async function deskWorld() {
     if (route === '/desktop-preferences')
       return preferences.write(1, fromAny(body), {
         generation: 'none',
-        ...(headers['x-orbis-unsplash-selection'] && { expectedSelection: headers['x-orbis-unsplash-selection'] }),
-        ...(headers['if-match'] && { loaded: headers['if-match'] }),
+        expectedSelection: headers['x-orbis-unsplash-selection'],
+        loaded: headers['if-match'],
+        workspace: headers['x-orbis-workspace-revision'],
+        fields: headers['x-orbis-preference-fields'],
       });
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
@@ -193,7 +193,7 @@ export async function deskWorld() {
             ? post(route, {}, body as Values)
             : put(route, {}, {}),
   });
-  const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true, lastLook: () => steps.last(1) });
+  const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true });
   /** What the assistant does: the plan a person sees, and then the change itself. */
   const use = async (name: string, input: Values = {}): Promise<Values> => {
     const tool = agentTools[name];
@@ -201,7 +201,6 @@ export async function deskWorld() {
     checkInput(input, tool.input ?? {}, tool.required);
     if (tool.prepares !== true) await planOf(name, input, api);
     const result = (await tool.run(input, context)) as Values;
-    if (tool.prepares !== true) await steps.keep(1, input, result);
     return result;
   };
   return {

@@ -17,7 +17,7 @@ const schedule = type({
   minute: '0 <= number.integer <= 59',
 });
 const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
-const search = type({ '+': 'reject', moment: uuid, name: '1 <= string <= 255', 'limit?': '1 <= number.integer <= 100' });
+const search = type({ '+': 'reject', moment: uuid, 'app?': app, name: '1 <= string <= 255', 'limit?': '1 <= number.integer <= 100' });
 const target = { moment: uuid, 'app?': app, 'path?': '1 <= string <= 4096' } as const;
 const back = type({
   '+': 'reject',
@@ -150,9 +150,9 @@ export class HistoryController {
   @HttpCode(200)
   search(@Req() request: Request, @Body() body: unknown) {
     backupOperator(request);
-    const { moment, name, limit = 100 } = asked(search, body);
+    const { moment, name, app, limit = 100 } = asked(search, body);
     if (!name.trim() || name.includes('/')) throw new BadRequestException('Enter part of a file name.');
-    return this.history.search(moment, name.trim(), limit);
+    return this.history.search(moment, name.trim(), limit, app);
   }
 
   @Post('browse')

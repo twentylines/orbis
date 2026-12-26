@@ -1,6 +1,3 @@
-.ask-layer .ask-permission[data-preview] > :not(.ask-permission-top) {
-  margin-inline: 12px 8px;
-}
 .ask-layer .ask-permission[data-preview] > :is(.ask-palette, .ask-beside, .ask-strips) {
   max-width: 656px;
 }

@@ -8,6 +8,7 @@ mod assistant_sign_in;
 mod battery;
 pub mod counters;
 mod dbus;
+pub mod disk_use;
 mod doors;
 pub mod drives;
 mod listeners;
@@ -152,6 +153,7 @@ impl Host {
             ("GET", "/v1/listeners") => answered(200, listeners::read(&Docker::context(&self.config.context))),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
+            ("POST", "/v1/disk-use") => answered(200, disk_use::read(&body)),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),

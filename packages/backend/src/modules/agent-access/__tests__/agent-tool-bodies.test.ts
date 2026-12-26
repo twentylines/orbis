@@ -53,6 +53,7 @@ const answers: Record<string, unknown> = {
     metadata: { latestVersion: 2 },
   },
   '/api/app-context': { userSettings: {} },
+  '/api/marketplace/all': { appStores: [{ slug: 'mine', name: 'mine', url: 'https://git.test/apps', enabled: true }] },
   '/api/links': { links: [{ id: 1, title: 'Old', url: 'https://a.test', isVisibleOnGuestDashboard: false }] },
   '/api/docker-apps': { apps: [{ id, name: 'Web', powerKey: id, containers: [{ id, name: 'web' }] }] },
   [`/api/user-config/${app}`]: { dockerCompose: null, appEnv: null, isEnabled: true },

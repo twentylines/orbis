@@ -1,3 +1,5 @@
+import { AssistantRunner } from '../assistant-runner';
+import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { of } from 'rxjs';
 import { expect, it } from 'vitest';
@@ -5,8 +7,8 @@ import { AssistantOverview } from '../assistant-overview';
 
 it('projects a bounded, account-specific summary from existing dashboard reads', () => {
   const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
-  const record = (path: string, value: unknown) => {
-    const request = { method: 'GET', path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
+  const record = (path: string, value: unknown, method = 'GET') => {
+    const request = { method, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
     overview
       .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => of(value) })
       .subscribe();
@@ -20,15 +22,18 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   });
   record('tasks', { tasks: [{ id: 'a', appUrn: 'demo:store', action: 'backup', status: 'failed', error: 'raw' }] });
   record('desktop-preferences', { preset: 'graphite', wallpaper: 'raw' });
+  record('system/orbis-release', { tag: 'v1.2.3', imageManifestUrl: 'https://example.org/manifest', body: 'raw' });
   record('system-backups', {
     jobs: [
       { status: 'succeeded', createdAt: 10 },
+      { status: 'succeeded', createdAt: 9 },
       { status: 'failed', createdAt: 12 },
     ],
   });
   const result = JSON.stringify(overview.read(1));
   expect(result).toContain('http://10.0.0.7:9000/');
   expect(result).toContain('graphite');
+  expect(result).toContain('v1.2.3');
   expect(result).toContain('failed');
   expect(result).toContain('update');
   expect(result).not.toMatch(/raw|demo30/);
@@ -37,6 +42,8 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   expect(overview.read(2)).not.toHaveProperty('apps');
   record('tasks/attention', { keys: ['a:failed:0'] });
   expect(overview.read(1)).toMatchObject({ warnings: [] });
+  record('system/orbis-release', null);
+  expect(JSON.stringify(overview.read(1))).not.toContain('v1.2.3');
   record('desktop-preferences', {
     preset: 'graphite',
     wallpaperMode: 'custom',
@@ -61,6 +68,32 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
     memoryLane: { last: 'tue 2026-12-22 02:00', next: 'none, the schedule is off' },
   });
   expect(Buffer.byteLength(JSON.stringify(overview.read(1)))).toBeLessThan(4600);
+  expect(overview.read(1)).toMatchObject({ observedAt: { '/apps/installed': expect.any(Number) } });
+  record('app-lifecycle/demo:store/stop', {}, 'POST');
+  expect(overview.read(1)).not.toHaveProperty('apps');
   overview.clear();
   expect(overview.read(1)).not.toHaveProperty('apps');
+});
+
+it('keeps verification when the preview cannot fit a result', async () => {
+  const text = JSON.stringify({ rows: Array(500).fill({ label: 'ア'.repeat(24) }), verified: false });
+  const runner = new AssistantRunner(
+    fromPartial({ run: async () => ({ content: [{ type: 'text' as const, text }] }) }),
+    fromPartial({}),
+    fromPartial({}),
+    () => fromPartial({}),
+  );
+  const action = fromPartial<AssistantAction>({});
+  await runner.start(
+    1,
+    3000,
+    action,
+    fromPartial({ tool: 'set_app_overrides', input: {}, plan: { effects: [], targets: [] } }),
+    fromPartial({}),
+    new AbortController().signal,
+    async () => true,
+  );
+  expect(action.state).toBe('unsure');
+  expect(Buffer.byteLength(action.result ?? '')).toBeLessThanOrEqual(4000);
+  expect(JSON.parse(action.result ?? '')).toMatchObject({ verified: false, truncated: true });
 });

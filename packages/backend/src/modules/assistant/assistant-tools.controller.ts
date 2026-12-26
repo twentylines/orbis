@@ -8,7 +8,8 @@ import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AgentApi } from '../agent-access/agent-api';
 import { checkInput, objectSchema, ToolError } from '../agent-access/agent-input';
-import { hideSecretLines } from '../agent-access/agent-secrets';
+import { resultText } from '../agent-access/result-text';
+import { hidePaths, hideSecretLines, hideSecretsDeep } from '../agent-access/agent-secrets';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService, MCP_VERSIONS } from '../agent-access/mcp.service';
 import { themeTools } from '../agent-access/theme-tools';
@@ -106,7 +107,7 @@ export class AssistantToolsController {
           if (input.replaces && !owner.ownsTheme?.(input.replaces)) throw new ToolError('Only continue a draft from this conversation.');
           const saved = await api.post('/themes/drafts', {}, { ...input, ownDraft: true });
           agent.person.used(name, input, saved);
-          return send(hideSecretLines(JSON.stringify(saved)).slice(0, 60000));
+          return send(resultText(hideSecretsDeep(saved, hidePaths)));
         } catch (error) {
           return send(error instanceof ToolError ? hideSecretLines(error.message) : 'Orbis could not review this change.', true);
         }

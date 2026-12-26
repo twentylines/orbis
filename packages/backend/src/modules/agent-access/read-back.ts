@@ -1,8 +1,7 @@
-import { canonicalJson, isRecord } from '@/common/values';
+import { isRecord, canonicalJson } from '@/common/values';
 import { hideSecretsDeep } from './agent-secrets';
 
 type Values = Record<string, unknown>;
-const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
 
 function selected(wanted: Values, source: Values): Values {
   return Object.fromEntries(
@@ -18,8 +17,8 @@ export async function readBack(wanted: Values, before: Values, read: () => Promi
   const after = await read().catch(() => null);
   if (!isRecord(after)) return { verified: false, message: 'Orbis could not read the result. Check the current settings before trying again.' };
   const actual = selected(wanted, after);
-  const changed = !same(selected(wanted, before), actual);
-  const verified = same(wanted, actual);
+  const changed = canonicalJson(selected(wanted, before)) !== canonicalJson(actual);
+  const verified = canonicalJson(wanted) === canonicalJson(actual);
   const message = verified
     ? changed
       ? undefined

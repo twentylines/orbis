@@ -233,6 +233,20 @@ it('takes back only what it changed itself', async () => {
   expect((await desk.use('get_home')).pinned_apps).toEqual([{ app: 'vault:orbis', name: 'Vaultwarden' }]);
 });
 
+it('undoes added and removed pins without discarding pins added later or bringing back pins removed later', async () => {
+  await desk.use('change_home', { changes: [{ item: 'jellyfin' }, { item: 'immich' }] });
+  const answer = await desk.use('change_home', { changes: [{ do: 'remove', item: 'jellyfin' }] });
+  await desk.preferences.write(1, fromPins(await desk.preferences.read(1), ['vault:orbis']));
+  await desk.undo(answer);
+  expect((await desk.preferences.read(1)).workspace?.pinnedApps).toEqual(['jellyfin:orbis', 'vault:orbis']);
+});
+it('keeps a pin added after the assistant pinned the first app', async () => {
+  const answer = await desk.use('change_home', { changes: [{ item: 'jellyfin' }] });
+  await desk.preferences.write(1, fromPins(await desk.preferences.read(1), ['jellyfin:orbis', 'vault:orbis']));
+  await desk.undo(answer);
+  expect((await desk.preferences.read(1)).workspace?.pinnedApps).toEqual(['vault:orbis']);
+});
+
 it('checks the arguments of an undo and keeps them out of other changes', async () => {
   await expect(desk.use('save_desktop_preferences', { undo: true, home: { widgets: [] } })).rejects.toThrow('exactly as the result had them');
   await expect(desk.use('save_desktop_preferences', { clear: [['mode']] })).rejects.toThrow('belong to an undo');
@@ -283,4 +297,25 @@ it('moves, bins and restores the icons of a classic desktop', async () => {
   expect((await icons()).recycle_bin).toEqual([]);
   desk.world.installed.push(app('new:orbis', 'New', 9));
   expect((await icons()).on_desktop.map(({ name }) => name)).toContain('New');
+});
+
+it('leaves a later wallpaper and widget resize in place on undo', async () => {
+  const first = await desk.use('set_wallpaper', { picture: 'ocean' });
+  await desk.use('set_wallpaper', { picture: 'frost' });
+  await desk.undo(first);
+  expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'frost' });
+  const clock = await desk.use('change_home', { changes: [{ item: 'clock' }] });
+  await desk.use('change_home', { changes: [{ item: 'clock', size: 'large' }] });
+  await desk.undo(clock);
+  expect(await home()).toContain('Clock large');
+});
+it('reports a partial Home save when compensation is lost', async () => {
+  const put = desk.api.put;
+  let done = false;
+  desk.api.put = async (...args) => {
+    if (done) throw new Error('Refused');
+    done = true;
+    return put(...args);
+  };
+  expect(await desk.use('change_home', { changes: [{ item: 'clock' }, { item: 'jellyfin' }] })).toMatchObject({ verified: false, partial: true });
 });

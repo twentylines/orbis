@@ -40,7 +40,7 @@ it.each([
   ['choose_look', {}, true],
   ['change_colours', {}, true],
   ['change_colour_presets', {}, true],
-  ['back_up_app', {}, true],
+  ['back_up_app', {}, false],
   ['refresh_app_stores', {}, true],
   ...[
     'activate_theme',
@@ -106,7 +106,7 @@ it.each([
   ['change_bars', {}, true],
   ['set_wallpaper', {}, true],
   ['change_desktop_icons', {}, true],
-  ['back_up_to_memory_lane', {}, true],
+  ['back_up_to_memory_lane', {}, false],
   ['save_desktop_preferences', { undo: true, preferences: { appearance: { wallpaperDim: 5 } }, clear: [['appLaunch', 'apps', 'a:b']] }, true],
   ['save_desktop_preferences', { preferences: { appearance: { textScale: 120 } } }, false],
   ['save_desktop_preferences', { undo: true, clear: [['powerControl']] }, false],
@@ -115,6 +115,13 @@ it.each([
   const suggestion = { tool, input, plan: { effects: [], targets: [] }, era: 'test' } as unknown as Suggestion;
   expect(automatic('auto', { title: 'x' } as AssistantAction, suggestion, [])).toBe(runs);
   expect(automatic('ask', { title: 'x' } as AssistantAction, suggestion, [])).toBe(false);
+});
+
+it.each(['back_up_app', 'back_up_to_memory_lane'])('only runs %s by itself when the plan rules out downtime', (tool) => {
+  for (const downtime of [true, false])
+    expect(automatic('auto', {} as AssistantAction, { tool, input: {}, plan: { downtime, effects: [], targets: [] }, era: 'test' }, [])).toBe(
+      !downtime,
+    );
 });
 
 it('lets only a person agree to put an app back without a safety copy', () => {

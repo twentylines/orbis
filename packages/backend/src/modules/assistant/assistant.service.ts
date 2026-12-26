@@ -9,7 +9,7 @@ import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
-import { AssistantRunner } from './assistant-runner';
+import { AssistantRunner, previewResult } from './assistant-runner';
 import { showView } from './assistant-view';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
@@ -73,7 +73,6 @@ import {
   clearPrograms,
   identifyProgram,
   readHostPrograms,
-  diskOverview,
 } from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import {
@@ -1266,7 +1265,7 @@ export class AssistantService implements OnModuleDestroy {
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
           const read = secrets.mask(response.read, true);
-          message.parts.push({ type: 'tool', tool, title: `On ${peer.name} · ${tool}`, read: read.slice(0, 4000) });
+          message.parts.push({ type: 'tool', tool, title: `On ${peer.name} · ${tool}`, read: previewResult(read, 4000) });
           await this.save(conversation);
           return read;
         }
@@ -1326,13 +1325,6 @@ export class AssistantService implements OnModuleDestroy {
           }
           const result = await apps.run(name, conversation.secrets.resolve(name, input), api, conversation.secrets, stop.signal);
           const value = conversation.secrets.clean(result, String(input.app));
-          person.used(name, input, value);
-          await this.save(conversation);
-          return JSON.stringify(value);
-        }
-        if (name === 'disk_overview') {
-          conversation.secrets ??= new Secrets();
-          const value = conversation.secrets.clean(await diskOverview(stop.signal));
           person.used(name, input, value);
           await this.save(conversation);
           return JSON.stringify(value);
@@ -1407,6 +1399,16 @@ export class AssistantService implements OnModuleDestroy {
           const earlier = message.parts.findIndex((part) => part.type === 'draft' && part.id === draft.id && part.kind === draft.kind);
           if (earlier >= 0) message.parts.splice(earlier, 1);
           message.parts.push(draft);
+          changed.next();
+          return;
+        }
+        if (tool === 'open_app' && isRecord(value) && value.requested === true && typeof value.app === 'string') {
+          message.parts.push({
+            type: 'tool',
+            tool,
+            title: `Open ${value.name ?? value.app}`,
+            pageRequest: { id: randomUUID(), page: { app: value.app } },
+          });
           changed.next();
           return;
         }
@@ -1615,7 +1617,10 @@ export class AssistantService implements OnModuleDestroy {
       await this.save(conversation);
       return;
     }
-    const outcomes = finished.map((p) => [p.title, p.state, (p.type === 'action' ? p.result : p.answer)?.slice(0, 1500)]);
+    const outcomes = finished.map((p) => {
+      const result = p.type === 'action' ? p.result : p.answer;
+      return [p.title, p.state, result && previewResult(result, 1500)];
+    });
     const requested = conversation.messages
       .at(-2)
       ?.parts.filter((p) => p.type === 'text')

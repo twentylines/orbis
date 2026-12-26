@@ -76,7 +76,7 @@ export const assistantPages = [
   'network',
   'themes',
 ] as const;
-export type AssistantPage = (typeof assistantPages)[number];
+export type AssistantPage = (typeof assistantPages)[number] | { app: string };
 /** Something the assistant looked at. `read` is what it got, shortened. */
 export type AssistantLook = {
   pageRequest?: { id: string; page: AssistantPage };

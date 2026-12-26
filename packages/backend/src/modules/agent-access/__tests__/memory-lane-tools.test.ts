@@ -103,10 +103,21 @@ it('finds a file over many moments once, and says how to put it back', async () 
     files: [],
     message: expect.stringContaining('shorter part'),
   });
+  desk.api.post = vi.fn(async (_route, _params, body) => {
+    expect(body).toMatchObject({ app: 'immich:orbis' });
+    return { items: [], more: true };
+  });
+  expect(await desk.use('search_memory_lane', { name: 'report', app: 'immich' })).toMatchObject({
+    incomplete: true,
+    message: expect.stringContaining('incomplete'),
+  });
   await expect(desk.use('search_memory_lane', { name: 'a/b' })).rejects.toThrow('without folders');
 });
 
 it('backs up now, once at a time, and says what helps when it cannot', async () => {
+  const plan = await desk.plan('back_up_to_memory_lane');
+  const card = await approval('one', { tool: 'back_up_to_memory_lane', input: {}, plan, era: 'test' }, fromPartial({}), desk.api);
+  expect(card.approval?.effects).toMatchObject({ downtime: true, warnings: expect.arrayContaining(['All running apps stop during the backup.']) });
   expect((await desk.plan('back_up_to_memory_lane')).effects).toContainEqual({ label: 'Last backup', value: 'wed 2026-12-23 02:00' });
   expect(await desk.use('back_up_to_memory_lane')).toMatchObject({ verified: true, jobId: 'run-1', state: 'running' });
   await expect(desk.use('back_up_to_memory_lane')).rejects.toThrow(/already making a moment.*get_memory_lane/);

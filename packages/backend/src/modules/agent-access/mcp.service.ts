@@ -1,16 +1,18 @@
+import { resultText } from './result-text';
 import { matchesAction } from './action-search';
+import { interruptible } from '@/common/interruptible';
 import { auditCommand } from '../assistant/assistant-command';
-import { interruptible } from '../assistant/assistant-apps';
 import type { Secrets } from '../assistant/assistant-secrets';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord, sameJson } from '@/common/values';
 import { LoggerService } from '@/core/logger/logger.service';
 import { McpOperations, operationTools } from './mcp-operations';
-import { Injectable, Optional } from '@nestjs/common';
+import { DOCKERODE } from '../docker/docker.module';
+import type Dockerode from 'dockerode';
+import { Injectable, Inject, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { DockerService } from '../docker/docker.service';
 import { I18nService } from '../i18n/i18n.service';
-import { LookHistory } from './look-history';
 import { actionFor } from './orbis-actions';
 import { fullTools } from './full-tools';
 import { AgentApi } from './agent-api';
@@ -18,16 +20,16 @@ import { checkInput, objectSchema, ToolError } from './agent-input';
 import { type Plan, planOf } from './agent-effects';
 import { HIDDEN, hidesSetting, hidePaths, hideSecretLines, hideSecretsDeep } from './agent-secrets';
 import type { TicketAgent } from './agent-tickets';
-import { type AgentAccess, agentTools, allows, readApp, subjectOf } from './agent-tools';
+import { type AgentAccess, agentTools, allows, installedId, readApp, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const maximumAnswer = 60_000;
 const maximumBatch = 20;
 
 const coreTools = new Set([
   'get_server',
   'list_apps',
   'get_app',
+  'diagnose_app',
   'search_apps',
   'get_task',
   'control_app',
@@ -93,7 +95,7 @@ export class McpService {
     private readonly i18n: I18nService,
     private readonly logger: LoggerService,
     @Optional() private readonly operations?: McpOperations,
-    @Optional() private readonly looks?: LookHistory,
+    @Optional() @Inject(DOCKERODE) private readonly dockerode?: Dockerode,
   ) {}
 
   /** Undefined when nothing needs an answer. */
@@ -169,7 +171,8 @@ export class McpService {
     return this.list(agent)
       .filter(
         (tool) =>
-          (!coreTools.has(tool.name) || (search && ['get_server', 'get_app', 'list_apps'].includes(tool.name))) && matchesAction(search, tool.name),
+          (!coreTools.has(tool.name) || (search && ['get_server', 'get_app', 'list_apps', 'diagnose_app'].includes(tool.name))) &&
+          matchesAction(search, tool.name),
       )
       .map((tool) => ({
         action: `tool.${tool.name}`,
@@ -199,7 +202,7 @@ export class McpService {
     if (tool.right && !agent.rights.includes(tool.right))
       return answer(`"${agent.name}" may not use ${name} yet. A person has to allow it for this app in Orbis, under Settings, Integrations.`, true);
     try {
-      const values = checkInput(input, tool.input ?? {}, tool.required);
+      let values = checkInput(input, tool.input ?? {}, tool.required);
       if (name === 'run_orbis_action') {
         const action = String(values.action);
         if (action.startsWith('tool.')) {
@@ -207,7 +210,7 @@ export class McpService {
           const selected = known(target, agent);
           if (
             !selected ||
-            (coreTools.has(target) && !['get_server', 'get_app', 'list_apps'].includes(target)) ||
+            (coreTools.has(target) && !['get_server', 'get_app', 'list_apps', 'diagnose_app'].includes(target)) ||
             values.params ||
             values.query ||
             values.proof
@@ -219,7 +222,7 @@ export class McpService {
         }
         if (agent.access !== 'full') throw new ToolError('This action needs Full Control.');
       }
-      if (catalogue && name === 'list_orbis_actions' && agent.access !== 'full') return answer(JSON.stringify(this.discover(agent, values.search)));
+      if (catalogue && name === 'list_orbis_actions' && agent.access !== 'full') return answer(resultText(this.discover(agent, values.search)));
       const prepares = typeof tool.prepares === 'function' ? tool.prepares(values) : tool.prepares;
       if (tool.access === 'view' || prepares) agent.person?.countRead?.();
       const messages = ((await this.i18n.getTranslation('en', 'translation')) ?? {}) as Record<string, unknown>;
@@ -242,7 +245,8 @@ export class McpService {
       const checkPermission = async () => {
         if (!(await agent.fullControl?.('app-operations'))) throw new ToolError(appPermission);
       };
-      const api = new AgentApi(agent.port, agent.userId, ticket, translate, protectedWrite ? checkPermission : undefined, agent.signal);
+      const api = new AgentApi(agent.port, agent.userId, ticket, translate, protectedWrite ? checkPermission : undefined, agent.signal, !outside);
+      if (name === 'control_app') values = { ...values, app: await installedId(api, values.app) };
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
       if (agent.person && agent.secrets && isRecord(values.settings) && ['install_app', 'change_app_settings'].includes(name)) {
@@ -266,6 +270,8 @@ export class McpService {
       const resolved = name !== 'run_orbis_action' && agent.confirmed && agent.secrets ? agent.secrets.resolve(name, values) : values;
       const operations = this.operations;
       let result = await tool.run(resolved, {
+        docker: this.dockerode,
+        signal: agent.signal,
         operate: operations
           ? (tool, input) => {
               const run = () => operations.run(tool, input, agent, api);
@@ -276,7 +282,6 @@ export class McpService {
         privateText: agent.secrets ? (text) => agent.secrets?.capture(text, app) ?? HIDDEN : undefined,
         privateValue: agent.secrets ? (key, value) => agent.secrets?.setting(key, value, app) ?? HIDDEN : undefined,
         api,
-        lastLook: () => this.looks?.last(agent.userId) ?? Promise.resolve(undefined),
         targets: agent.confirmed?.targets,
         seen: agent.confirmed?.seen,
         inside: agent.person !== undefined || agent.confirmed !== undefined,
@@ -287,15 +292,13 @@ export class McpService {
         },
         wait: (milliseconds) => delay(milliseconds),
       });
-      if (tool.access !== 'view' && !prepares) await this.looks?.keep(agent.userId, values, result);
       if ((catalogue || (agent.person && values.search)) && name === 'list_orbis_actions' && Array.isArray(result)) {
         const actions = agent.person || agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
         result = [...actions, ...this.discover(agent, values.search)];
       }
       const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);
       agent.person?.used(name, values, value);
-      const text = JSON.stringify(value ?? { done: true });
-      return answer(text.length > maximumAnswer ? `${text.slice(0, maximumAnswer)}\n[Cut off here. Ask for less at once.]` : text);
+      return answer(resultText(value ?? { done: true }));
     } catch (error) {
       if (!agent.secrets && !(error instanceof ToolError)) this.logger.error(`AI app "${agent.name}" could not run ${name}`);
       return answer(

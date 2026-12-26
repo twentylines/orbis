@@ -932,9 +932,19 @@ fn search_is_bounded_and_only_finds_browsable_files() {
     assert!(found["items"].each().any(|item| item["path"] == "data/one/FindMe"));
     assert_eq!(find(1).unwrap()["more"], true);
     assert!(find(101).is_err());
+    for app in ["photos:store", "notes:store"] {
+        let only = browse::search(
+            &server.root,
+            &server.place.state,
+            &json!({"moment":run.id,"name":"FindMe","limit":1,"app":app}),
+        )
+        .unwrap();
+        assert_eq!(only["items"][0]["app"], app);
+        assert_eq!(only["more"], false);
+    }
     let moment = crate::history::keeper::Moment::open(&server.root, &server.place.state, &run.id).unwrap();
     assert!(
-        browse::matches(&moment, "find", 10, std::time::Instant::now())
+        browse::matches(&moment, None, "find", 10, std::time::Instant::now())
             .unwrap_err()
             .to_string()
             .contains("too long")

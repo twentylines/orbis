@@ -22,3 +22,14 @@ it('refuses a fixed port conflict before an approval card', async () => {
   const api = { post: async () => ({ error: 'Port 53 is used by dnsmasq.' }) } as unknown as AgentApi;
   await expect(installPorts(api, appUrn, {}, 'AdGuard Home')).rejects.toThrow('Port 53 is used by dnsmasq.');
 });
+
+it('uses only active addresses for installation results, including private routes', async () => {
+  const api = {
+    get: async (route: string) =>
+      route === '/system/platform-access/apps'
+        ? { apps: { [appUrn]: { state: 'ready', url: 'https://lab.ts.net:10245/' } } }
+        : { app: { status: 'running', openPort: true, port: 8200, pendingRestart: true }, info: { name: 'AdGuard Home', urn: appUrn }, metadata: {} },
+    call: async () => ({ userSettings: { internalIp: '192.0.2.4' } }),
+  } as unknown as AgentApi;
+  expect(await installedResult(api, { appUrn })).toBe('AdGuard Home is running at https://lab.ts.net:10245/');
+});

@@ -1,3 +1,4 @@
+import { interruptible } from '@/common/interruptible';
 import { doorKey } from '@/common/door-key';
 import { isRecord } from '@/common/values';
 import { castAppUrn, createAppUrn } from '@/common/helpers/app-helpers';
@@ -242,7 +243,10 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
     // Tailscale can be away for a moment. The names stay the same, so the proxy keeps them.
     if (!dashboard && status.state !== 'not-installed') return noRoutes;
     const network = process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
-    const containers = dashboard ? await this.docker.listContainers({ filters: { label: ['runtipi.managed=true'] } }) : [];
+    const abortSignal = AbortSignal.timeout(3000);
+    const containers = dashboard
+      ? await interruptible(abortSignal, () => this.docker.listContainers({ filters: { label: ['runtipi.managed=true'] }, abortSignal }))
+      : [];
     const gateway = containers.map((item) => item.NetworkSettings?.Networks[network]?.Gateway).find(Boolean);
     const limit = pLimit(10);
     const names = appNames(installed);

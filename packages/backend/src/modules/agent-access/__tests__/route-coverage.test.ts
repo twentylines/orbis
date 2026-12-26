@@ -1,3 +1,11 @@
+import { fromPartial } from '@total-typescript/shoehorn';
+import { AssistantToolsController } from '../../assistant/assistant-tools.controller';
+import { rules } from '../../assistant/assistant-text';
+import { operationTools } from '../mcp-operations';
+import { conversationKeys } from '../conversation-keys';
+import { McpService, type Agent } from '../mcp.service';
+import { serverChanges } from '../server-settings';
+import { checkInput, type ToolInput } from '../agent-input';
 import path from 'node:path';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
@@ -107,6 +115,7 @@ const direct: Record<string, string[]> = {
 
 const excluded: Record<string, string[]> = {
   'Only the browser controls conversations, credentials and consent': [
+    'GET assistant/running',
     'GET assistant/conversations',
     'GET assistant/running',
     'GET assistant/conversations/:id',
@@ -376,4 +385,85 @@ it('requires a named tool or action for every Settings entry', async () => {
     }),
   );
   expect(paths.sort()).toEqual(ids.sort());
+});
+
+type Advertised = { name: string; description: string; inputSchema: { properties: ToolInput } };
+async function askOrbis() {
+  const mcp = new McpService(fromPartial({}), fromPartial({ getTranslation: async () => ({}) }), fromPartial({ info: vi.fn(), error: vi.fn() }));
+  const agent: Agent = { userId: 1, name: 'Assistant', port: 1, access: 'full', rights: [], person: fromPartial({ used: vi.fn() }) };
+  const controller = new AssistantToolsController(
+    mcp,
+    fromPartial({ getUserById: async () => fromPartial({ operator: true }), getFirstOperator: async () => fromPartial({ id: 1 }) }),
+  );
+  const grant = conversationKeys.issue(agent);
+  const json = vi.fn();
+  try {
+    await controller.tools(
+      fromPartial({ headers: { authorization: 'Bearer ' + grant.key }, socket: fromPartial({ localPort: 1 }) }),
+      fromPartial({ status: vi.fn().mockReturnValue({ json }), setHeader: vi.fn() }),
+      { jsonrpc: '2.0', method: 'tools/list', id: 1 },
+    );
+  } finally {
+    grant.revoke();
+  }
+  return { mcp, agent, tools: json.mock.calls[0]?.[0].result.tools as Advertised[] };
+}
+const outside: Agent = {
+  userId: 1,
+  name: 'MCP',
+  access: 'full',
+  rights: ['app-operations', 'server-commands', 'publish-themes'],
+  port: 1,
+};
+
+it('names only tools that the caller has', async () => {
+  const { mcp, agent, tools } = await askOrbis();
+  const reply = async (method: string) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method }, outside)) as { result: Record<string, unknown> };
+  const found = async (caller: Agent) =>
+    JSON.parse((await mcp.run('list_orbis_actions', {}, caller)).content[0]?.text ?? '') as { action: string; description?: string }[];
+  const retired = ['set_theme', 'get_current_theme', 'activate_theme', 'undo_look_change'];
+  const every = new Set([
+    ...retired,
+    ...tools.map(({ name }) => name),
+    ...Object.keys(agentTools),
+    ...Object.keys(operationTools),
+    ...Object.keys(actions),
+  ]);
+  const { instructions } = (await reply('initialize')).result;
+  const listed = (await reply('tools/list')).result.tools as Advertised[];
+  for (const [caller, own, more, guidance] of [
+    ['Ask Orbis', tools, await found(agent), rules],
+    ['MCP', listed, await found(outside), instructions],
+  ] as const) {
+    const has = new Set([...own.map(({ name }) => name), ...more.map(({ action }) => action.replace(/^tool\./, ''))]);
+    expect(has.has('choose_look') && has.has('get_look') && has.has('change_colours'), caller).toBe(true);
+    const text = JSON.stringify([guidance, own, more]);
+    const named = new Set([...text.matchAll(/\b[a-z]+(?:_[a-z]+)+\b/g)].map(([name]) => name));
+    expect(
+      [...named].filter((name) => every.has(name) && !has.has(name)),
+      caller,
+    ).toEqual([]);
+  }
+});
+
+it('offers each Settings path to Ask Orbis and validates writes from its advertised fields', async () => {
+  const { mcp, agent, tools: advertised } = await askOrbis();
+  const tools = new Map(advertised.map((tool) => [tool.name, tool.inputSchema.properties]));
+  for (const tool of [
+    'list_orbis_actions',
+    'run_orbis_action',
+    ...Object.keys({ ...desktopAndMemoryLane, ...themesAndColours, ...serverSettings }),
+  ]) {
+    if (Object.hasOwn(actions, tool)) {
+      const result = await mcp.run('list_orbis_actions', { search: tool }, agent);
+      expect(JSON.parse(result.content[0]?.text ?? ''), tool).toContainEqual(expect.objectContaining({ action: tool }));
+    } else expect(tools.has(tool), tool).toBe(true);
+  }
+  expect(checkInput({ look: 'default' }, tools.get('choose_look') ?? {})).toEqual({ look: 'default' });
+  const input = { port: 8080, sslPort: 8443, localDomain: 'home.lan', maxBackups: 15, eventsTimeout: 5, persistTraefikConfig: true };
+  expect(serverChanges(checkInput(input, tools.get('set_server_settings') ?? {}), {})).toEqual(input);
+  const external = await mcp.run('list_orbis_actions', { search: 'choose_look' }, { userId: 1, name: 'MCP', access: 'full', rights: [], port: 1 });
+  expect(JSON.parse(external.content[0]?.text ?? '')).toContainEqual(
+    expect.objectContaining({ action: 'tool.choose_look', bodySchema: expect.objectContaining({ type: 'object' }) }),
+  );
 });

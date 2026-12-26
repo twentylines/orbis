@@ -63,7 +63,7 @@ export function atPaths(values: readonly { path: string[]; value: unknown }[]): 
   }
   return tree;
 }
-function without(values: Values, [key = '', ...rest]: readonly string[]): Values {
+export function without(values: Values, [key = '', ...rest]: readonly string[]): Values {
   const { [key]: value, ...others } = values;
   if (value === undefined) return values;
   return rest.length ? { ...values, [key]: isRecord(value) ? without(value, rest) : value } : others;
@@ -105,7 +105,7 @@ export function desktopChanges(sent: Values, saved: Values, decided: readonly Lo
   return next;
 }
 
-const lookOnly = new Set(['appLaunch', 'preset', 'mode', 'toolbarOrder', 'wallpaper', 'wallpaperMode', 'wallpaperPreset', 'workspace']);
+const lookOnly = new Set(['appLaunch', 'look', 'preset', 'mode', 'toolbarOrder', 'wallpaper', 'wallpaperMode', 'wallpaperPreset', 'workspace']);
 /** Whether it changes only what the tools for the look change. */
 export function onlyLook({ preferences, clear }: Values): boolean {
   if (preferences !== undefined && !isRecord(preferences)) return false;

@@ -154,11 +154,11 @@ class DashboardRoutes {
   wallpaper() {
     return { available: false };
   }
-  @Get('apps/installed')
-  apps() {
-    return { installed: [] };
-  }
 
+  @Get('apps/installed')
+  inventory() {
+    return { installed: [this.read('photos:store')] };
+  }
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
     if (lab) return lab.read(urn);
@@ -2396,14 +2396,14 @@ it('accepts only the inline private answer for the selected action and never put
   expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
 });
 
-it('binds an AdGuard approval to a checked action, refusing free-standing permission and protected commands', async () => {
+it('binds an AdGuard approval to a checked action, refusing free-standing permission and incomplete commands', async () => {
   await enable();
   const answers: string[] = [];
   program = async ({ key }, say) => {
     const title = 'AdGuard DNS setup';
     for (const args of [
       { title, options: [{ id: 'yes', label: 'Investigate and configure the port conflict' }] },
-      { title, tool: 'run_in_app', arguments: { app: 'photos:store', command: 'systemctl status systemd-resolved' } },
+      { title, tool: 'run_on_server', arguments: { command: 'systemctl status systemd-resolved' } },
       { title, tool: 'control_app', arguments: { app: 'photos:store', action: 'restart' } },
     ])
       answers.push((await use(key, 'ask_person', args)).text);
@@ -2413,13 +2413,27 @@ it('binds an AdGuard approval to a checked action, refusing free-standing permis
   const message = await ended(id);
   expect(message.parts.some((p) => p.type === 'request')).toBe(false);
   expect(answers[0]).toContain('checked action');
-  expect(answers[1]).toContain('protected');
+  expect(answers[1]).toContain('access');
   const cards = actions(message);
   expect(cards).toHaveLength(1);
   expect(cards[0]?.approval?.tool).toBe('control_app');
   await decide(id, String(cards[0]?.id), true);
   await ended(id);
   expect(received).toHaveBeenCalled();
+});
+
+it('opens an installed app by name without asking for an id or accepting a URL', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    const answer = await use(key, 'open_app', { app: 'Photos' });
+    expect(answer.text).toContain('photos:store');
+    say({ done: true });
+  };
+  const { id } = await ask('Open Photos');
+  const message = await ended(id);
+  expect(message.parts).toContainEqual(
+    expect.objectContaining({ tool: 'open_app', pageRequest: { id: expect.any(String), page: { app: 'photos:store' } } }),
+  );
 });
 
 it('checks a password separately from Full access and runs only the reviewed command', async () => {

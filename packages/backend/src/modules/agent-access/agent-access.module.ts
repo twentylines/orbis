@@ -8,13 +8,12 @@ import { UserModule } from '../user/user.module';
 import { AgentAccessController } from './agent-access.controller';
 import { AgentKeysService } from './agent-keys.service';
 import { McpController } from './mcp.controller';
-import { LookHistory } from './look-history';
 import { McpService } from './mcp.service';
 
 @Module({
   imports: [ClusterModule, AuthModule, UserModule, DockerModule, I18nModule],
   controllers: [AgentAccessController, McpController],
-  providers: [LookHistory, McpOperations, AgentKeysService, McpService],
+  providers: [McpOperations, AgentKeysService, McpService],
   exports: [McpService],
 })
 export class AgentAccessModule {}

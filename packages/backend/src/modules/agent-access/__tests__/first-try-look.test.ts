@@ -14,7 +14,6 @@ type Look = {
   colours: { light?: Values; dark?: Values };
   theme?: Values;
   preset?: string;
-  last_change?: { undo: { tool: string; arguments: Values } };
 };
 let desk: Desk;
 beforeEach(async () => {
@@ -86,20 +85,63 @@ it('undo the theme you just made', async () => {
   expect((await desk.preferences.read(1)).colours?.presets.map(({ name }) => name)).toEqual(['Sea']);
 });
 
-it('undoes hours later from another conversation, one step at a time', async () => {
+it('undoes hours later, one step at a time, whatever else changed meanwhile', async () => {
   await save({ preset: 'forest' });
-  await desk.use('change_colours', { colour: '#7c3aed', name: 'Purple' });
-  await desk.use('choose_look', { look: 'Ocean' });
-  const undoLast = async () => {
-    const last = (await look()).last_change;
-    if (!last) throw new Error('Nothing kept');
-    await desk.use(last.undo.tool, last.undo.arguments);
-  };
-  await undoLast();
+  const made = await desk.use('change_colours', { colour: '#7c3aed', name: 'Purple' });
+  const chosen = await desk.use('choose_look', { look: 'Ocean' });
+  await save({ density: 'compact' });
+  worked(await desk.undo(chosen));
   expect((await look()).showing).toContain('Purple');
-  await undoLast();
+  worked(await desk.undo(made));
   expect((await look()).showing).toBe('Forest');
-  expect((await look()).last_change).toBeUndefined();
+  expect(await desk.preferences.read(1)).toMatchObject({ density: 'compact' });
+  expect((await desk.preferences.read(1)).colours).toBeUndefined();
+});
+
+it('keeps a look that the person chose since then', async () => {
+  await desk.installTheme();
+  await save({ preset: 'forest' });
+  await desk.use('choose_look', { look: 'Orbis XP' });
+  const made = await desk.use('choose_look', { look: 'Ocean' });
+  await desk.themes.choose(1, { theme: null });
+  await save({ preset: 'amber' });
+  expect((await desk.undo(made)).note).toContain('Their newer values were kept');
+  expect((await look()).showing).toBe('Amber');
+
+  const copy = await desk.use('change_colour_presets', { preset: 'Ocean', do: 'duplicate', name: 'Sea' });
+  const { colours } = await desk.preferences.read(1);
+  const [sea] = colours?.presets ?? [];
+  if (!colours || !sea) throw new Error('No copy');
+  await save({ preset: sea.base, colours: { ...colours, chosen: sea.id } });
+  expect((await desk.undo(copy)).note).toContain('Sea is in use, so it stays');
+  expect((await look()).showing).toContain('Sea');
+});
+
+it('keeps colours of a preset that the person changed since then', async () => {
+  await save({ preset: 'forest' });
+  const made = await desk.use('change_colours', { colour: '#7c3aed', name: 'Purple' });
+  const { colours } = await desk.preferences.read(1);
+  const [purples] = colours?.presets ?? [];
+  if (!colours || !purples) throw new Error('No preset');
+  const edited = { ...purples, dark: { ...purples.dark, accent: '#ffcc00' } };
+  await save({ colours: { ...colours, presets: [edited] } });
+  await desk.undo(made);
+  expect((await look()).showing).toBe('Forest');
+  expect((await desk.preferences.read(1)).colours?.presets).toEqual([edited]);
+});
+
+it('takes back the colours of a theme copy only while they are the ones it gave', async () => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  await desk.use('change_colours', { colour: '#7c3aed' });
+  const accent = async () => (await desk.copies.colours('orbis-xp-copy')).palettes.light.accent;
+  const purpleAccent = await accent();
+  const green = await desk.use('change_colours', { light: { accent: '#0a7a3c' } });
+  worked(await desk.use('choose_look', { look: 'Ocean' }));
+  worked(await desk.undo(green));
+  expect(await accent()).toBe(purpleAccent);
+  expect((await desk.undo(green)).note).toContain('Their newer values were kept');
+  expect((await look()).showing).toBe('Ocean');
 });
 
 it.each(['default', 'normal', 'the original look', 'Orbis'])('back to normal: %s', async (words) => {

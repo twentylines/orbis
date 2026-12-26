@@ -12,12 +12,13 @@ import {
 } from '@runtipi/common/schemas/colour-presets';
 import type { ColoursView } from '@runtipi/common/schemas/look-change';
 import { isThemeCopy } from '@runtipi/common/schemas/theme/recolour';
-import { isRecord, sameJson } from '@/common/values';
+import { canonicalJson, isRecord, sameJson } from '@/common/values';
 import { type } from 'arktype';
 import type { ThemeColours } from '../themes/theme-copies.service';
 import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { ToolError } from './agent-input';
+import type { ChangedValue } from './desktop-changes';
 import type { Preferences } from './desk';
 import { validate } from './tool-fields';
 
@@ -162,51 +163,68 @@ export async function saveWornTheme(api: AgentApi, desk: LookState, next: LookSt
   if (!alike(desk.theme, next.theme)) await api.put('/themes/mine', {}, next.theme);
 }
 
-type LookBack = { theme?: WornTheme; colours?: { chosen: string | null; put: OwnPreset[]; remove: string[] }; themes?: Record<string, Painted> };
-/** Only what differs, so that presets made later stay when this is put back. */
-export function undoOfLook(before: Seen, now: Seen): LookBack | undefined {
-  const [was, is] = [before, now].map(({ preferences }) => preferences.colours ?? noOwnColours) as [OwnColours, OwnColours];
-  const put = was.presets.filter((preset) => !is.presets.some((one) => sameJson(one, preset)));
-  const remove = is.presets.filter(({ id }) => !was.presets.some((one) => one.id === id)).map(({ id }) => id);
-  const themes = Object.entries(before.recolour).filter(([id, colours]) => now.recolour[id] && !alike(now.recolour[id], colours));
-  const look: LookBack = {
-    ...(!alike(before.theme, now.theme) && { theme: before.theme }),
-    ...((put.length || remove.length || was.chosen !== is.chosen) && { colours: { chosen: was.chosen, put, remove } }),
-    ...(themes.length && { themes: Object.fromEntries(themes) }),
-  };
-  return Object.keys(look).length ? look : undefined;
+export type LookParts = { theme?: WornTheme; chosen?: string | null; presets?: Record<string, OwnPreset>; themes?: Record<string, Painted> };
+/** What a look is made of besides the preferences, in parts that are saved and taken back one by one. */
+export const lookParts = ({ theme, recolour, preferences: { colours = noOwnColours } }: Seen) => ({
+  theme,
+  chosen: colours.chosen,
+  presets: Object.fromEntries(colours.presets.map((preset) => [preset.id, preset])),
+  themes: recolour,
+});
+export function changedLook(before: Seen, now: Seen): ChangedValue[] {
+  const [was, is] = [lookParts(before), lookParts(now)];
+  const each = (part: 'presets' | 'themes') =>
+    [...new Set([...Object.keys(was[part]), ...Object.keys(is[part])])].map((id) => ({
+      path: ['look', part, id],
+      before: was[part][id],
+      after: is[part][id],
+    }));
+  return [
+    { path: ['look', 'theme'], before: was.theme, after: is.theme },
+    { path: ['look', 'chosen'], before: was.chosen, after: is.chosen },
+    ...each('presets'),
+    ...each('themes'),
+  ].filter((value) => canonicalJson(value.before) !== canonicalJson(value.after));
 }
+
 const lookBackSchema = type({
   'theme?': { theme: 'string | null', scheme: 'string | null', mode: "'light' | 'dark' | 'system' | null" },
-  'colours?': { chosen: 'string | null', put: type('object').as<OwnPreset>().array(), remove: 'string[]' },
+  'chosen?': 'string | null',
+  'presets?': type('Record<string, object>').as<Record<string, OwnPreset>>(),
   'themes?': type('Record<string, object>').as<Record<string, Painted>>(),
 }).onUndeclaredKey('reject');
-export async function withLookBack(
-  api: AgentApi,
-  desk: Seen & LookDesk,
-  sent: unknown,
-): Promise<Pick<LookState, 'theme' | 'recolour'> & { colours?: OwnColours; note?: string }> {
-  const next: Pick<LookState, 'theme' | 'recolour'> = { theme: desk.theme, recolour: { ...desk.recolour } };
-  if (sent === undefined) return next;
-  const look = validate(lookBackSchema, sent, 'Send the arguments of `undo` exactly as the result had them.') as LookBack;
+/** The look of an undo without themes that are gone. Learns the colours of now for the others. */
+export async function knownLook(api: AgentApi, desk: Seen & LookDesk, sent: unknown): Promise<{ look?: LookParts; note?: string }> {
+  if (sent === undefined) return {};
+  const { theme, themes, ...look } = validate(lookBackSchema, sent, 'Send the arguments of `undo` exactly as the result had them.') as LookParts;
   const notes: string[] = [];
-  const { theme } = look;
-  if (theme) {
-    const found = desk.themes.find(({ id }) => id === theme.theme);
-    if (theme.theme === null || (found && !found.problem)) next.theme = theme;
-    else notes.push(`The theme ${found?.name ?? theme.theme} cannot be used any more, so the look of now stays. choose_look has other ones.`);
-  }
-  const themes = look.themes ?? {};
-  const gone = await learnCopies(api, next, desk, Object.keys(themes));
+  const found = desk.themes.find(({ id }) => id === theme?.theme);
+  const isUsable = !theme || theme.theme === null || (found && !found.problem);
+  if (!isUsable) notes.push(`The theme ${found?.name ?? theme.theme} cannot be used any more, so the look of now stays. choose_look has other ones.`);
+  const gone = await learnCopies(api, desk, desk, Object.keys(themes ?? {}));
   if (gone.length) notes.push(`${gone.join(', ')} is not installed any more, so its colours cannot be put back.`);
-  for (const [id, colours] of Object.entries(themes)) if (!gone.includes(id)) next.recolour[id] = colours;
-  if (!look.colours) return { ...next, ...(notes.length && { note: notes.join(' ') }) };
-  const { chosen, put, remove } = look.colours;
-  const now = desk.preferences.colours?.presets ?? [];
-  const kept = now.filter(({ id }) => !remove.includes(id)).map((preset) => put.find(({ id }) => id === preset.id) ?? preset);
-  const presets = [...kept, ...put.filter(({ id }) => !kept.some((preset) => preset.id === id))];
-  const colours = { chosen: presets.some(({ id }) => id === chosen) ? chosen : null, presets };
+  const left = Object.entries(themes ?? {}).filter(([id]) => !gone.includes(id));
+  return {
+    look: { ...look, ...(theme && isUsable && { theme }), ...(left.length && { themes: Object.fromEntries(left) }) },
+    ...(notes.length && { note: notes.join(' ') }),
+  };
+}
+export function lookBack(
+  desk: Seen & LookDesk,
+  { theme = desk.theme, chosen, presets: put = {}, themes = {} }: LookParts = {},
+  clear: readonly string[][] = [],
+): Pick<LookState, 'theme' | 'recolour'> & { colours?: OwnColours; note?: string } {
+  const next = { theme, recolour: { ...desk.recolour, ...themes } };
+  const remove = clear.flatMap(([, part, id]) => (part === 'presets' && id !== undefined ? [id] : []));
+  if (chosen === undefined && !Object.keys(put).length && !remove.length) return next;
+  const now = desk.preferences.colours ?? noOwnColours;
+  const wanted = chosen === undefined ? now.chosen : chosen;
+  // Somebody chose it since then, so it stays.
+  const kept = now.presets.filter(({ id }) => !remove.includes(id) || id === wanted).map((preset) => put[preset.id] ?? preset);
+  const presets = [...kept, ...Object.values(put).filter(({ id }) => !kept.some((preset) => preset.id === id))];
+  const colours = { chosen: presets.some(({ id }) => id === wanted) ? wanted : null, presets };
   if (!isOwnColours(colours))
     throw new ToolError('These presets cannot be put back beside the ones of now. Delete or rename one first, see get_look.');
-  return { ...next, colours, ...(notes.length && { note: notes.join(' ') }) };
+  const stays = now.presets.find(({ id }) => id === wanted && remove.includes(id));
+  return { ...next, colours, ...(stays && { note: `The preset ${stays.name} is in use, so it stays.` }) };
 }

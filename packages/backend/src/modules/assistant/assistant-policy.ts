@@ -42,6 +42,10 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   const access = action.approval?.access;
   const settings = isRecord(input.settings) ? input.settings : {};
   switch (tool) {
+    case 'back_up_to_memory_lane':
+    case 'back_up_app':
+      if (suggestion.plan.downtime !== false) return false;
+      break;
     case 'install_app':
       if (
         settings.openPort ||
@@ -88,11 +92,9 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     case 'change_bars':
     case 'set_wallpaper':
     case 'change_desktop_icons':
-    case 'back_up_to_memory_lane':
     case 'write_app_file':
     case 'control_app':
     case 'save_link':
-    case 'back_up_app':
     case 'refresh_app_stores':
       break;
     default:

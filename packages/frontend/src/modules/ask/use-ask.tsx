@@ -37,7 +37,7 @@ import { useDecisions } from './use-decisions';
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
 const earlierWords = /^(?:(?:my )?(?:earlier|previous|past|old|last) (?:questions?|chats?|conversations?|answers?)|conversations?|chats?)$/i;
-const pages: Record<AssistantPage, string> = {
+const pages: Record<Extract<AssistantPage, string>, string> = {
   passkeys: 'security&setting=passkeys',
   'two-factor': 'security&setting=two-factor',
   account: 'security&setting=username',
@@ -92,7 +92,7 @@ export function useAsk({
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
-  const { rows: found, asks, pending, nameOf, launchOf } = useAskRows(text, scope, open && view === 'search');
+  const { rows: found, asks, pending, nameOf, launchOf, appPath } = useAskRows(text, scope, open && view === 'search', open && view === 'chat');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
   const { deciding, setBusy, decide, claim, answer } = useDecisions(id, conversation);
@@ -415,17 +415,27 @@ export function useAsk({
   };
 
   // What was done is shown for a moment, then the bar is ready for the next thing.
-  const openPage = (page: AssistantPage) => go(`/settings?tab=${pages[page]}`);
-  const openAsked = useRef<(asked: { id: string; page: AssistantPage }[]) => void>(undefined);
-  openAsked.current = (asked) => {
+  const openPage = (page: AssistantPage) => {
+    if (typeof page === 'string') return go(`/settings?tab=${pages[page]}`);
+    const request = launchOf(page.app);
+    if (request && launch(request)) return onLeave();
+    go(appPath(page.app) ?? '/apps');
+  };
+  const openAsked = useRef<(asked: { id: string; page: AssistantPage }[], loading: boolean) => void>(undefined);
+  openAsked.current = (asked, loading) => {
     const known = seenPages.current;
-    seenPages.current = { of: data?.id, ids: asked.map((one) => one.id) };
     const next = known && known.of === data?.id ? asked.find((one) => !known.ids.includes(one.id)) : undefined;
+    if (next && typeof next.page !== 'string' && loading) return;
+    seenPages.current = { of: data?.id, ids: asked.map((one) => one.id) };
     if (next && open && view === 'chat') openPage(next.page);
   };
   useEffect(() => {
-    if (data) openAsked.current?.(data.messages.flatMap(({ parts }) => parts.flatMap((part) => (part.type === 'tool' && part.pageRequest) || [])));
-  }, [data]);
+    if (data)
+      openAsked.current?.(
+        data.messages.flatMap(({ parts }) => parts.flatMap((part) => (part.type === 'tool' && part.pageRequest) || [])),
+        pending,
+      );
+  }, [data, pending]);
 
   const over = doer.doing?.stage === 'done';
   const finish = useRef<() => void>(undefined);

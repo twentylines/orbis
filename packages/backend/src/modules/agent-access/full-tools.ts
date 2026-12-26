@@ -78,7 +78,7 @@ const tools: Record<string, ExternalTool> = {
       'Send only changed values from get_server_settings. Network changes can disconnect MCP or change who can reach Orbis. Confirm the new address and recovery plan first. Follow networkChange with network_change.',
     input: settings,
     destructive: true,
-    run: (input, { api }) => saveSettings(input, api),
+    run: (input, { api, signal }) => saveSettings(input, api, signal),
   },
   get_desktop_preferences: {
     prepares: true,
@@ -99,6 +99,8 @@ const tools: Record<string, ExternalTool> = {
       revision,
       preferences: { type: 'object' },
       undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear, home and look. It needs no revision.' },
+      expected: { type: 'object', description: 'Only for undo. Revisions of the original result.' },
+      appliedLists: { type: 'object', description: 'Only for undo. The lists after the original change.' },
       clear: { type: 'array', maxItems: 200, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 210 } } },
       home: { type: 'object' },
       look: { type: 'object' },

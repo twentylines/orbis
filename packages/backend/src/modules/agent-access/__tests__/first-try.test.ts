@@ -1,3 +1,4 @@
+import { deskWorld, app as exampleApp } from './desk-world';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AgentApi } from '../agent-api';
@@ -157,4 +158,137 @@ it.each(['address', 'ip', 'url', 'link'])('finds the real address tools by %s wi
   expect(text).toContain('tool.get_server');
   expect(text).toContain('tool.get_app');
   expect(text).not.toContain('set_server_settings');
+});
+
+it("tell me what's taking up space", async () => {
+  const socket = await import('../../system/host-socket');
+  const report = {
+    partial: true,
+    disks: [
+      {
+        mount: '/',
+        filesystem: 'btrfs',
+        usedBytes: 844000000000,
+        accountedBytes: 44000000000,
+        unaccounted: 800000000000,
+        folders: [{ folder: '/var/lib/docker', depth: 3, bytes: 41000000000 }],
+        categories: [{ name: 'Docker volumes', bytes: 39000000000 }],
+        reasons: ['Btrfs snapshots may retain blocks.'],
+      },
+    ],
+  };
+  const host = vi.spyOn(socket, 'readHostSocket').mockImplementation(async (_socket, _endpoint, parse) => parse(report) as never);
+  const { ask, action } = conversation();
+  const text = await action('disk use', 'tool.disk_use');
+  expect(JSON.parse(text)).toEqual(report);
+  expect(host).toHaveBeenCalledWith(process.env.ORBIS_HOST_SOCKET, '/v1/disk-use', expect.any(Function), expect.any(Function), {});
+  await ask('disk_use', { folder: '/var/lib/docker', depth: 2 });
+  expect(host.mock.calls[1]?.[4]).toEqual({ folder: '/var/lib/docker', depth: 2 });
+  const denied = await conversation().mcp.run('disk_use', { folder: '/var/../etc' }, agent);
+  expect(denied.isError).toBe(true);
+  expect(host).toHaveBeenCalledTimes(2);
+});
+
+it('uses the independent Orbis schedule without moving the daily app update time', async () => {
+  const { ask } = conversation();
+  const automatic = {
+    revision: 9,
+    settings: { orbis: { mode: 'idle', enabled: true }, schedule: { time: '03:00', timezone: 'UTC' } },
+    orbisSchedule: { time: '04:00' },
+  };
+  const sent = vi.fn();
+  vi.mocked(AgentApi.prototype.call).mockImplementation(async (method, path, body) => {
+    expect(path).toBe('/api/host-updates/automatic');
+    if (method === 'PUT') {
+      sent(body);
+      const { orbisSchedule, orbis, schedule } = body as {
+        orbisSchedule: { time: string };
+        orbis: typeof automatic.settings.orbis;
+        schedule: typeof automatic.settings.schedule;
+      };
+      automatic.orbisSchedule = orbisSchedule;
+      automatic.settings = { orbis, schedule };
+    }
+    return structuredClone(automatic);
+  });
+  const result = JSON.parse(await ask('set_automatic_updates', { orbis_time: '17:22', orbis_mode: 'scheduled' }));
+  expect(sent).toHaveBeenCalledWith({
+    expectedRevision: 9,
+    orbis: { mode: 'scheduled', enabled: true },
+    orbisSchedule: { time: '17:22' },
+    schedule: { time: '03:00', timezone: 'UTC' },
+  });
+  expect(result).toMatchObject({ verified: true, current: { orbis_time: '17:22', orbis_mode: 'scheduled' } });
+});
+
+it('refuses a missing private proof, invalid daily rule and unconfirmed preview channel before review', async () => {
+  const { mcp, writes } = conversation();
+  const suggest = vi.fn();
+  for (const input of [
+    { action: 'change_username', body: { newUsername: 'alice' } },
+    { action: 'save_app_schedule', params: { urn: 'immich:store' }, body: { mode: 'custom', time: '29:11' } },
+    { action: 'change_channel', body: { channel: 'nightly', revision: 'initial' } },
+  ]) {
+    const answer = await mcp.run('run_orbis_action', input, {
+      ...agent,
+      dashboard: { sessionId: 'test', privateLan: true },
+      person: { used: vi.fn(), suggest },
+    });
+    expect(answer.isError).toBe(true);
+  }
+  expect(suggest).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+});
+
+it('returns an undo for a verified store change and keeps hidden values out of override results', async () => {
+  const { ask } = conversation();
+  const store = { slug: 'store', name: 'Media', enabled: true };
+  const overrides = { dockerCompose: null, appEnv: 'PASSWORD=fixture-hidden\nTZ=UTC', isEnabled: true };
+  vi.mocked(AgentApi.prototype.call).mockImplementation(async (method, path, body) => {
+    if (method === 'PATCH') Object.assign(store, body);
+    if (method === 'PUT') Object.assign(overrides, body);
+    if (path === '/api/marketplace/all') return { appStores: [{ ...store }] };
+    if (method === 'GET') return { ...overrides };
+    return { success: true };
+  });
+  agent.rights = ['app-operations'];
+  try {
+    const change = JSON.parse(await ask('change_app_store', { store: 'store', enabled: false }));
+    expect(change.verified).toBe(true);
+    expect(JSON.parse(await ask(change.undo.tool, change.undo.arguments)).current).toEqual({ enabled: true });
+    const edited = await ask('set_app_overrides', { app: 'jellyfin:store', env: 'PASSWORD=[hidden]\nTZ=Europe/London' });
+    expect(edited).not.toContain('fixture-hidden');
+    expect(overrides.appEnv).toBe('PASSWORD=fixture-hidden\nTZ=Europe/London');
+    expect(JSON.parse(edited).verified).toBe(true);
+  } finally {
+    agent.rights = [];
+  }
+});
+
+it.each([
+  ['start Paperless', 'start', 'Paperless'],
+  ['stop Jellyfin', 'stop', 'Jellyfin'],
+] as const)('%s', async (_, action, app) => {
+  const { ask, writes } = conversation();
+  expect(await ask('control_app', { action, app })).toContain('task-532');
+  expect(writes).toHaveBeenCalledExactlyOnceWith('POST', `/api/app-lifecycle/${app.toLowerCase()}:store/${action}`, {});
+});
+it('open Jellyfin', async () => {
+  const { ask } = conversation();
+  expect(await ask('open_app', { app: 'Jellyfin' })).toContain('http://10.0.0.8:8096/web');
+});
+it('pin Jellyfin to Home, then unpin Jellyfin from Home', async () => {
+  const desk = await deskWorld();
+  try {
+    for (const action of ['pin', 'unpin']) {
+      const result = await desk.use('change_home', { [action]: 'Jellyfin' });
+      expect(result).toMatchObject({ verified: true, changed: true });
+      expect(JSON.stringify(result.now)).toContain(action === 'pin' ? 'Jellyfin' : 'Apps on Home: None');
+      expect((await desk.preferences.read(1)).workspace?.pinnedApps ?? []).toEqual(action === 'pin' ? ['jellyfin:orbis'] : []);
+    }
+    desk.world.installed.push(exampleApp('jellyfin:second', 'Jellyfin', 95));
+    await expect(desk.use('change_home', { pin: 'Jellyfin' })).rejects.toThrow('can mean');
+  } finally {
+    await desk.clean();
+  }
 });

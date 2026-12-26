@@ -94,6 +94,6 @@ export function restoreSecretLines(edited: string, saved: string) {
 }
 
 /** Drops secret-looking values from any API answer. */
-export function hideSecretsDeep(value: unknown): unknown {
-  return new Secrets().clean(value, undefined, hideCredentials);
+export function hideSecretsDeep(value: unknown, filter = hideCredentials): unknown {
+  return new Secrets().clean(value, undefined, filter);
 }

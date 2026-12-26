@@ -136,12 +136,27 @@ pub fn search(root: &Path, state: &Path, request: &Value) -> io::Result<Value> {
         .filter(|name| !name.is_empty() && name.len() <= 1024 && !name.contains('/'))
         .ok_or_else(|| refuse("Enter part of a file name."))?;
     let moment = Moment::open(root, state, request["moment"].as_str().unwrap_or_default())?;
-    matches(&moment, &query.to_lowercase(), limit as usize, until)
+    matches(
+        &moment,
+        request["app"].as_str(),
+        &query.to_lowercase(),
+        limit as usize,
+        until,
+    )
 }
 
-pub(crate) fn matches(moment: &Moment, query: &str, limit: usize, until: Instant) -> io::Result<Value> {
+pub(crate) fn matches(
+    moment: &Moment,
+    only: Option<&str>,
+    query: &str,
+    limit: usize,
+    until: Instant,
+) -> io::Result<Value> {
     let mut items = Vec::new();
     for (app, tree) in moment.trees() {
+        if only.is_some() && only != app {
+            continue;
+        }
         let mut dirs = vec![(PathBuf::new(), *tree)];
         while let Some((path, id)) = dirs.pop() {
             if Instant::now() >= until {

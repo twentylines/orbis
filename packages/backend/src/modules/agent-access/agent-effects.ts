@@ -1,3 +1,4 @@
+import { schedules } from './update-schedules';
 import { installPorts } from './app-ports';
 import type { LookChange } from '@runtipi/common/schemas/look-change';
 import { readDesk, sentDesk } from './desk';
@@ -23,6 +24,7 @@ import {
   changedLink,
   changedSettings,
   customApp,
+  findStore,
   readApp,
   readDockerApp,
   readLink,
@@ -33,7 +35,7 @@ import {
 type Input = Record<string, unknown>;
 /** `drawn` is shown as a picture where pictures can be shown. */
 export type Effect = { label: string; value: string; drawn?: true };
-type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | LookPlan> | Effect[];
+type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
 export const shown = (value: unknown): string => {
@@ -104,13 +106,6 @@ async function findBackup(input: Input, api: AgentApi) {
     if (found) return [row('Backup', found.id), row('Made', moment(found.date))];
     if (page >= lastPage) throw new ToolError('This backup is no longer there. Read list_app_backups again.');
   }
-}
-
-async function findStore(id: unknown, api: AgentApi) {
-  const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string; name: string; url: string; enabled: boolean }[] };
-  const found = appStores.find(({ slug }) => slug === id);
-  if (!found) throw new ToolError('This app store is no longer there. Read list_app_stores again.');
-  return found;
 }
 
 type Automatic = { settings: { orbis: { enabled: boolean }; apps?: { enabled: boolean }; schedule: { time: string } } };
@@ -284,11 +279,15 @@ export const agentEffects: Record<string, Effects> = {
   },
   back_up_app: async (input, api) => {
     const { app } = await installed(input, api);
-    return [
-      row('App', input.app),
-      row('While it runs', 'The app stops for the backup'),
-      row('Backups that are kept', kept(await backupLimit(app, api))),
-    ];
+    const downtime = app.status !== 'stopped';
+    return {
+      downtime,
+      effects: [
+        row('App', input.app),
+        row('While it runs', downtime ? 'The app stops for the backup' : 'The app is already stopped'),
+        row('Backups that are kept', kept(await backupLimit(app, api))),
+      ],
+    };
   },
   refresh_app_stores: () => [row('Installed apps', 'Stay as they are')],
   control_docker_app: async (input, api) => [
@@ -317,16 +316,15 @@ export const agentEffects: Record<string, Effects> = {
     return [row('Title', title), row('Address', onlyPlace(url))];
   },
   set_automatic_updates: async (input, api) => {
-    const [{ settings }, system] = (await Promise.all([api.get('/host-updates/automatic'), api.get('/host-updates/automatic/system')])) as [
-      Automatic,
-      { settings: { enabled: boolean; schedule?: { time: string } } },
-    ];
+    const { state } = await schedules(input, api);
     const rows = [
-      ['Orbis updates by itself', settings.orbis.enabled, input.orbis],
-      ['Apps update by themselves', settings.apps?.enabled === true, input.apps],
-      ['Daily time for Orbis and apps', settings.schedule.time, input.time],
-      ['System packages update by themselves', system.settings.enabled, input.system],
-      ['Daily time for system packages', system.settings.schedule?.time, input.system_time],
+      ['Orbis updates by itself', state.orbis, input.orbis],
+      ['Orbis update mode', state.orbis_mode, input.orbis_mode],
+      ['Daily time for Orbis', state.orbis_time, input.orbis_time],
+      ['Apps update by themselves', state.apps, input.apps],
+      ['Daily time for apps', state.time, input.time],
+      ['System packages update by themselves', state.system, input.system],
+      ['Daily time for system packages', state.system_time, input.system_time],
     ] as const;
     const changed = rows.filter(([, now, next]) => next !== undefined && next !== now);
     if (!changed.length) throw new ToolError('Nothing changed because this schedule is already saved.');
@@ -382,15 +380,17 @@ export const agentEffects: Record<string, Effects> = {
     if (typeof input.name === 'string' && !input.name.trim()) throw new ToolError('Choose a non-empty store name.');
     const store = await findStore(input.store, api);
     if (input.name === undefined && input.enabled === undefined) throw new ToolError('Give a new name, or enabled.');
+    if ((input.name ?? store.name) === store.name && (input.enabled ?? store.enabled) === store.enabled)
+      throw new ToolError('Nothing changed because this store already has these settings.');
     return [
-      row('Address', store.url),
+      row('Address', hidePaths(store.url)),
       change('Name', store.name, input.name ?? store.name),
       change('Switched on', store.enabled, input.enabled ?? store.enabled),
     ];
   },
   remove_app_store: async (input, api) => {
     const store = await findStore(input.store, api);
-    return [row('Name', store.name), row('Address', store.url)];
+    return [row('Name', store.name), row('Address', hidePaths(store.url))];
   },
   remove_docker_app: () => [],
   install_system_updates: () => [row('Installed', 'Right after you confirm')],
@@ -436,12 +436,13 @@ async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknow
 }
 
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
+export type Plan = { downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
   const [described, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
   const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
-  return { effects, targets, ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
+  const downtime = Array.isArray(described) ? undefined : described.downtime;
+  return { effects, targets, ...(downtime !== undefined && { downtime }), ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
 }

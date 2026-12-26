@@ -270,9 +270,9 @@ export const lookReading: Record<string, Omit<Tool, 'access'>> = {
     prepares: true,
     title: 'Look at the colours and the theme',
     description:
-      'Which theme, colour preset, mode and palettes are really showing now, every look that can be chosen, and the call that takes back the last change of the look, also one from another conversation. Change it with choose_look or change_colours.',
-    run: async (_input, { api, lastLook }) => {
-      const [desk, last] = await Promise.all([readDesk(api), lastLook?.()]);
+      'Which theme, colour preset, mode and palettes are really showing now, and every look that can be chosen. Change it with choose_look or change_colours.',
+    run: async (_input, { api }) => {
+      const desk = await readDesk(api);
       const { preferences, theme, themes } = desk;
       const { modes, ...shown } = colourState(desk, desk);
       const worn = themes.find(({ id }) => id === theme.theme);
@@ -294,7 +294,6 @@ export const lookReading: Record<string, Omit<Tool, 'access'>> = {
             ...(problem && { problem }),
           })),
         },
-        ...(last && { last_change: { at: new Date(last.at).toISOString(), now: last.now, undo: last.undo } }),
       };
     },
   },

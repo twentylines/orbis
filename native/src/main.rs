@@ -251,6 +251,9 @@ fn main() -> ExitCode {
         Some("command-work") => orbis::host::assistant::command_work().map_err(Into::into),
         Some("assistant-work") => Err(orbis::host::assistant::work().into()),
         Some("network-work") => run_network(arguments.get(1).map_or("", String::as_str)),
+        Some("disk-use-work") => {
+            orbis::host::disk_use::work(arguments.get(1).map_or("", String::as_str)).map_err(Into::into)
+        }
         Some("disk-check") => orbis::disk::check(arguments.get(1).map_or("", String::as_str)).map_err(Into::into),
         Some("app-data-work") => run_app_data(&arguments[1..]),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),

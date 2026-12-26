@@ -236,11 +236,11 @@ export class HistoryService {
     return this.describe(await this.host.history<HostHistory>('/new', {}));
   }
 
-  search(moment: string, name: string, limit: number) {
+  search(moment: string, name: string, limit: number, app?: string) {
     return this.host.history<{
       items: { name: string; app: string | null; path: string; kind: 'file'; size: number; changed: number }[];
       more: boolean;
-    }>('/search', { moment, name, limit });
+    }>('/search', { moment, name, limit, ...(app && { app }) });
   }
 
   browse(spot: HistorySpot) {

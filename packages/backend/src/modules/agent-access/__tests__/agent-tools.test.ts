@@ -19,7 +19,8 @@ const run = async (name: string, input: Record<string, unknown>, targets?: Targe
     };
   const api = fromPartial<AgentApi>({
     call: async () => ({ userSettings: {} }),
-    get: method('GET'),
+    get: async (route: string) =>
+      route === '/apps/:urn' ? { app: { ignoredVersion: null }, metadata: { latestVersion: 2 } } : { rule: { mode: 'disabled' } },
     post: method('POST'),
     put: method('PUT'),
     patch: method('PATCH'),
@@ -386,4 +387,49 @@ it('refuses raw credentials and private references outside the matching proof fi
   await expect(plan({ action: 'change_password', proof: { currentPassword: 'raw-password' } })).rejects.toThrow();
   await expect(plan({ action: 'update_custom_app', params: { urn: app }, body: { config: { password: 'raw-password' } } })).rejects.toThrow();
   await expect(plan({ action: 'cluster_address', body: { url: '{{secret:password}}' } })).rejects.toThrow();
+});
+
+it('still gives a LAN address if Docker hangs and separates pending ports', async () => {
+  const app = { status: 'running', port: 8096, openPort: true, pendingRestart: false };
+  const api = fromPartial<AgentApi>({
+    call: async () => ({ userSettings: { internalIp: '10.1.1.8' } }),
+    get: async (route: string) => {
+      if (route === '/system/platform-access/apps' && !app.pendingRestart) return new Promise(() => {});
+      return { installed: [{ app, info: { urn: 'test:store' }, metadata: {} }] };
+    },
+  });
+  const run = () => agentTools.list_apps?.run({}, fromPartial({ api }));
+  expect(await run()).toMatchObject([{ addresses: [{ url: 'http://10.1.1.8:8096/' }] }]);
+  app.pendingRestart = true;
+  expect(await run()).toMatchObject([{ addresses: [], configuredAddresses: [{ url: 'http://10.1.1.8:8096/' }] }]);
+}, 4000);
+
+it.each([
+  ['skip_app_update', { app }],
+  ['set_app_automatic_updates', { app, mode: 'shared time' }],
+] as const)('detects an ignored %s write', async (name, input) => {
+  const api = fromPartial<AgentApi>({
+    get: async () => ({ app: { ignoredVersion: null }, metadata: { latestVersion: 2 }, rule: { mode: 'disabled' } }),
+    patch: async () => ({}),
+    put: async () => ({}),
+  });
+  expect(await agentTools[name]?.run(input, fromPartial({ api }))).toMatchObject({ verified: false });
+});
+
+it('pages long inventories by whole apps', async () => {
+  const installed = Array.from({ length: 210 }, (_, index) => ({
+    app: { status: 'running' },
+    info: { urn: index + ':store', name: 'ア'.repeat(250) },
+    metadata: {},
+  }));
+  const api = fromPartial<AgentApi>({ get: async () => ({ installed }), call: async () => ({}) });
+  const seen: string[] = [];
+  let cursor: number | null = 0;
+  do {
+    const page = (await agentTools.list_apps?.run({ cursor }, fromPartial({ api }))) as { apps: { app: string }[]; next: number | null };
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(60000);
+    seen.push(...page.apps.map((row) => row.app));
+    cursor = page.next;
+  } while (cursor);
+  expect(seen).toEqual(installed.map((row) => row.info.urn));
 });

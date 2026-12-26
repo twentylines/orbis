@@ -1,3 +1,4 @@
+import { interruptible } from '@/common/interruptible';
 import { isIPv4 } from 'node:net';
 import { localDestinations, secureAccessOrigin } from '@runtipi/common/schemas/addresses';
 import type { TaskRecord } from '@runtipi/common/schemas';
@@ -68,16 +69,20 @@ export async function serverNetwork(api: AgentApi) {
   };
 }
 
+export const privateRoutes = (api: AgentApi) =>
+  interruptible(AbortSignal.timeout(1500), () => api.get('/system/platform-access/apps')).catch(() => null);
+
+export async function appNetwork(api: AgentApi) {
+  const [context, access] = await Promise.all([desktopContext(api).catch(() => null), privateRoutes(api)]);
+  return { settings: context?.userSettings ?? {}, routes: isRecord(access) && isRecord(access.apps) ? access.apps : {} };
+}
+
 export async function appContext(api: AgentApi) {
-  const [context, access, history] = await Promise.all([
-    desktopContext(api).catch(() => null),
-    api.get('/system/platform-access/apps').catch(() => null),
-    api.get('/tasks').catch(() => null),
-  ]);
+  const [network, history] = await Promise.all([appNetwork(api), api.get('/tasks').catch(() => null)]);
   const tasks = new Map<string, TaskRecord>();
   if (isRecord(history) && Array.isArray(history.tasks))
     for (const task of history.tasks as TaskRecord[]) if (!task.server && !tasks.has(task.appUrn)) tasks.set(task.appUrn, task);
-  return { settings: context?.userSettings ?? {}, routes: isRecord(access) && isRecord(access.apps) ? access.apps : {}, tasks };
+  return { ...network, tasks };
 }
 
 export function appStatus({ app, info, metadata }: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {
@@ -85,13 +90,15 @@ export function appStatus({ app, info, metadata }: InstalledApp, context: Awaite
   const urn = String(info.urn);
   const route = context.routes[urn];
   const running = app.status === 'running';
-  const addresses = info.no_gui ? [] : localDestinations(app, info, metadata, context.settings).map((item) => address(item, running ? null : false));
+  const configured = info.no_gui ? [] : localDestinations(app, info, metadata, context.settings).map((item) => address(item, running ? null : false));
+  const addresses = app.pendingRestart ? [] : [...configured];
   if (running && !info.no_gui && isRecord(route) && route.state === 'ready' && typeof route.url === 'string')
     addresses.push(address({ label: 'Tailscale', url: route.url }, true));
   const task = context.tasks.get(urn);
   const current = task && Date.parse(task.createdAt) >= Number(app.createdAt ?? 0) * (Number(app.createdAt) < 1e12 ? 1000 : 1);
   return {
     addresses,
+    ...(app.pendingRestart === true && { configuredAddresses: configured, pendingRestart: true }),
     ...(isRecord(route) && typeof route.reason === 'string' && { tailscaleReason: route.reason }),
     ...(info.no_gui === true && { webInterface: false }),
     ...(current &&

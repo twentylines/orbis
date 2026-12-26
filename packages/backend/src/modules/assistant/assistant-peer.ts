@@ -7,7 +7,7 @@ import { isRecord, sameJson, UUID_V4 } from '@/common/values';
 import type { LoggerService } from '@/core/logger/logger.service';
 import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import type { AssistantFrom, AssistantServer } from '@runtipi/common/schemas/cluster';
-import { agentTools, readApp, subjectOf } from '../agent-access/agent-tools';
+import { agentTools, installedId, readApp, subjectOf } from '../agent-access/agent-tools';
 import { checkInput, ToolError } from '../agent-access/agent-input';
 import { planOf, type Plan } from '../agent-access/agent-effects';
 import { HIDDEN, hidesSetting, hideSecretLines } from '../agent-access/agent-secrets';
@@ -49,8 +49,8 @@ export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> 
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
 export function pairedTool(name: string): { input?: import('../agent-access/agent-input').ToolInput; required?: readonly string[] } | undefined {
+  if (name === 'open_app' || localSettings.has(name) || name === 'run_orbis_action' || name === 'list_orbis_actions') return;
   if (name === 'run_on_server') return;
-  if (localSettings.has(name) || name === 'run_orbis_action' || name === 'list_orbis_actions') return;
   if (isReview(name)) return { input: { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, required: ['id'] } as const;
   if (isPower(name) && name !== 'restart_server') return { input: {} };
   if (isAppTool(name)) return appTools[name];
@@ -202,7 +202,7 @@ export class AssistantPeer {
 
   private async plan(
     tool: string,
-    input: Input,
+    args: Input,
     session: Session,
     owner: number,
     access: AssistantFrom,
@@ -213,6 +213,7 @@ export class AssistantPeer {
   ): Promise<PeerPlan> {
     const { secrets } = session;
     const api = this.runner.api(this.port, owner);
+    const input = tool === 'control_app' ? { ...args, app: await installedId(api, args.app) } : args;
     const standard = agentTools[tool];
     const stop = new AbortController();
     const app = String(input.app);

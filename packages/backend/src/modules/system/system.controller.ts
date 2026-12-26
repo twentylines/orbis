@@ -146,7 +146,9 @@ export class SystemController {
   async latestOrbisRelease(@Query('channel') channel: unknown, @Res() response: Response) {
     const selected = requireReleaseChannel(channel) ?? (await this.channels.read()).channel;
     const [release, installedStatus] = await Promise.all([this.orbisReleases.latest(selected), this.orbisReleases.installedStatus()]);
-    response.json(release && installedStatus ? { ...release, installedStatus } : release);
+    const result = release && installedStatus ? { ...release, installedStatus } : release;
+    response.json(result);
+    return result;
   }
 
   @UseGuards(AuthGuard)
