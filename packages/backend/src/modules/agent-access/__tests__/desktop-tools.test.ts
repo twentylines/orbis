@@ -1,3 +1,4 @@
+import { installedId } from '../agent-tools';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { app, deskWorld } from './desk-world';
 
@@ -327,4 +328,20 @@ it('reports a partial Home save when compensation is lost', async () => {
     return put(...args);
   };
   expect(await desk.use('change_home', { changes: [{ item: 'clock' }, { item: 'jellyfin' }] })).toMatchObject({ verified: false, partial: true });
+});
+
+it('requires an exact app id for changes when some installed apps are missing from the list', async () => {
+  desk.answers['/apps/installed'] = { installed: desk.installed, omitted: 1 };
+  desk.world.bin = true;
+  const full = 'jellyfin:orbis';
+  await expect(installedId(desk.api, 'Jellyfin')).rejects.toThrow(/full id/);
+  expect(await installedId(desk.api, full)).toBe(full);
+  for (const [tool, input] of [
+    ['change_windows', { window: 'Jellyfin', opens: 'tab' }],
+    ['change_home', { pin: 'Jellyfin' }],
+    ['change_home', { changes: [{ item: 'Jellyfin' }] }],
+    ['change_desktop_icons', { changes: [{ do: 'remove', icon: 'Jellyfin' }] }],
+  ] as const)
+    await expect(desk.plan(tool, input)).rejects.toThrow(/full id/);
+  await desk.plan('change_home', { pin: full });
 });

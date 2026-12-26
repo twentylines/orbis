@@ -19,26 +19,31 @@ export function dangerousRequest(input: Record<string, unknown>) {
   return dangerous(request);
 }
 
-export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
-  const { tool, input, personal, transfer } = suggestion;
-  if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return false;
+export function requiresConfirmation({ tool, input, transfer, remote }: Suggestion) {
+  if (remote) return remote.requiresConfirmation !== false;
+  if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return true;
+  if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
     const reduction =
       isRecord(input.body) &&
       ((input.action === 'change_ai_right' && Object.keys(input.body).length === 1 && Object.values(input.body)[0] === false) ||
         (input.action === 'cluster_assistant_access' && input.body.assistantFrom === 'nobody'));
-    if (!reduction) return false;
+    if (!reduction) return true;
   }
-  if (isRecord(input.body) && input.body.acceptWithoutSafety === true) return false;
-  if (personal && mode !== 'unattended') return false;
+  return isRecord(input.body) && input.body.acceptWithoutSafety === true;
+}
+
+export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
+  const { tool, input, personal, transfer } = suggestion;
+  if (requiresConfirmation(suggestion) || (personal && mode !== 'unattended')) return false;
   if (tool === 'run_on_server') {
-    if (suggestion.remote || input.access !== 'read' || transfer || input.stdin !== undefined) return false;
+    if (suggestion.remote) return false;
     action.similar = 'This exact read-only command';
     return mode !== 'ask' || always.includes(similarity(suggestion));
   }
   if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (mode === 'full' || mode === 'unattended') return true;
-  if (transfer) return false;
+  if (transfer || suggestion.interruptsDns) return false;
   const access = action.approval?.access;
   const settings = isRecord(input.settings) ? input.settings : {};
   switch (tool) {

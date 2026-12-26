@@ -23,12 +23,11 @@ export const dialogs: Record<string, InsideTool> = {
   },
   show_view: {
     description:
-      'Draw an answer about this server. For apps, addresses, backups, updates, load and what this answer changed send only source: Orbis reads and draws it and returns what it shows, so read nothing before. After disk_use send only storage. For your own numbers send title, kind and rows. For anything else read get_widget_guide topic "answer" and send a template. Supply the returned id to replace it in this answer.',
+      'Draw an answer about this server. For apps, addresses, backups, updates, load and what this answer changed send only source: Orbis reads and draws it and returns what it shows, so read nothing before. After disk_use send only storage and the same server. For your own numbers send title, kind and rows. For anything else read get_widget_guide topic "answer" and send a template. Supply the returned id to replace it in this answer.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
       source: { type: 'string', enum: viewSources },
       app: { ...app, description: 'Only this app, for the sources apps and addresses.' },
-      peer: { type: 'string', maxLength: 64, description: 'Name or id of a paired server, for the source server. Omit for this one.' },
       kind: { type: 'string', enum: writtenKinds },
       rows: {
         type: 'array',
@@ -40,6 +39,12 @@ export const dialogs: Record<string, InsideTool> = {
       unit: { type: 'string', enum: ['bytes', 'percent', 'rate', 'number', 'duration'], description: 'Of the values of bars.' },
       icon: { type: 'string' },
       template: { type: 'string', maxLength: answerViewLimits.template },
+      server: {
+        type: 'string',
+        pattern: '\\S',
+        maxLength: 64,
+        description: 'For storage and the source server, use the paired server name or id, or "local" for this server.',
+      },
       storage: { type: 'string', maxLength: 4096, description: 'Mount of a disk that disk_use measured in this answer, instead of a template.' },
       data: { type: 'object' },
       types: { type: 'object', additionalProperties: { type: 'string' } },

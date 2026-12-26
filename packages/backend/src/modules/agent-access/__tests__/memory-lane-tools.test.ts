@@ -61,7 +61,7 @@ it('says how the backups are doing, in the clock of the server', async () => {
     moments: [{ moment: 'today-1', why: 'by the schedule', apps: ['Jellyfin (incomplete)', 'Immich'] }],
     put_back_the_latest: { run_orbis_action: { action: 'memory_lane_restore_app', body: { moment: 'today-1', app: 'immich:orbis' } } },
   });
-  expect(String(state.recovery_key)).toContain('open_page');
+  expect(String(state.recovery_key)).toContain('Memory Lane');
   expect(String(state.same_disk_as_the_apps)).toContain('another disk');
 });
 

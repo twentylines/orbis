@@ -21,11 +21,16 @@ function useAssistantReady() {
   return data?.assistantReady === true && data.user.operator === true;
 }
 
-export function AskError({ error, context, onAsk }: { error: string; context: ErrorContext; onAsk?: () => void }) {
+type Props = { error: string; context: ErrorContext; onAsk?: () => void; className?: string };
+
+/** Stands beside the other buttons of what failed, drawn like them. */
+export function AskError({ error, context, onAsk, className }: Props) {
   if (!useAssistantReady()) return null;
   return (
     <button
+      part="button"
       type="button"
+      className={className}
       onClick={async () => {
         const { errorQuestion } = await import('./error-question');
         const detail: AskErrorDetail = { question: errorQuestion(error, context.action), send: true, context };
@@ -33,8 +38,10 @@ export function AskError({ error, context, onAsk }: { error: string; context: Er
         onAsk?.();
       }}
     >
-      <OrbisLogo size={16} plain />
-      Ask Orbis
+      <span part="button.label" className="ask-error-label">
+        <OrbisLogo size={16} plain />
+        Ask Orbis
+      </span>
     </button>
   );
 }

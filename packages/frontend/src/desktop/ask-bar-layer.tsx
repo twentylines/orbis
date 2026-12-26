@@ -31,6 +31,7 @@ import '@/modules/ask/ask.css';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import type { AskNews, AskWish } from './ask-bar';
 import './ask-bar.css';
+import { Follow } from './ask-follow';
 import { prefersReducedMotion } from './motion-setting';
 import { clamp, frameSeconds, mix, Spring } from './spring';
 
@@ -141,7 +142,7 @@ export function AskBarLayer({
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
-  const follow = useRef(true);
+  const [end] = useState(() => new Follow());
   /** The height this conversation already had. */
   const reached = useRef(0);
   const flight = useRef<Flight>(undefined);
@@ -237,10 +238,11 @@ export function AskBarLayer({
       if (room && inner) {
         const tall = Math.max(height, motion.height.target);
         room.style.height = pixels(tall);
-        if (follow.current && current.current.ask.view === 'chat') {
+        if (end.on && !end.isHeld(performance.now()) && current.current.ask.view === 'chat') {
           // Where the end cannot be scrolled to yet, because the panel is still changing, the rest is only drawn there.
           const reach = clamp(motion.scroll.value, 0, Math.max(0, inner.offsetHeight - tall));
           room.scrollTop = reach;
+          end.put(room.scrollTop);
           const rest = motion.scroll.value - reach;
           inner.style.translate = Math.abs(rest) < 0.5 ? '' : `0 ${pixels(-rest)}`;
         }
@@ -255,7 +257,7 @@ export function AskBarLayer({
       flying.ghost.style.setProperty('--ask-body', clamp(down * 1.6).toFixed(3));
       flying.ghost.style.setProperty('--ask-under', clamp(down * (1 - down) * 6).toFixed(3));
     }
-  }, []);
+  }, [end]);
 
   const land = useCallback(() => {
     const flying = flight.current;
@@ -280,12 +282,12 @@ export function AskBarLayer({
     setPicking(false);
     setCounting(false);
     reached.current = 0;
-    follow.current = true;
+    end.on = true;
     current.current.ask.closed();
     if (!inside) return;
     const back = returnTo.current;
     (back?.isConnected && !back.closest('[inert], [hidden]') ? back : trigger.current)?.focus({ preventScroll: true });
-  }, [trigger]);
+  }, [trigger, end]);
 
   const wake = useCallback(() => {
     const motion = springs.current;
@@ -296,7 +298,14 @@ export function AskBarLayer({
       motion.last = now;
       const still = prefersReducedMotion();
       let busy = false;
-      for (const spring of [motion.left, motion.right, motion.height, motion.scroll]) busy = spring.step(seconds, still) || busy;
+      for (const spring of [motion.left, motion.right, motion.height]) busy = spring.step(seconds, still) || busy;
+      if (end.on && end.isHeld(now)) {
+        // It goes on from wherever it was left.
+        const { target } = motion.scroll;
+        motion.scroll.snap(scroller.current?.scrollTop ?? 0);
+        motion.scroll.target = target;
+        busy ||= Math.abs(target - motion.scroll.value) >= 0.5;
+      } else busy = motion.scroll.step(seconds, still) || busy;
       const flying = flight.current;
       if (flying) {
         const across = flying.x.step(seconds, still);
@@ -313,7 +322,7 @@ export function AskBarLayer({
       }
     };
     motion.frame = requestAnimationFrame(tick);
-  }, [draw, land, settle]);
+  }, [draw, land, settle, end]);
 
   /** Lets the panel grow with the conversation, and keeps the end of it in sight. */
   const fit = useCallback(() => {
@@ -333,11 +342,18 @@ export function AskBarLayer({
     }
     if (!chat) {
       reached.current = 0;
-      follow.current = true;
+      end.on = true;
     } else if (wanted && at && !now.loading) reached.current = Math.max(reached.current, Math.min(at.room, inner.offsetHeight));
     const least = chat ? (now.loading ? motion.height.target : reached.current) : 0;
     const height = wanted && at ? Math.min(at.room, Math.max(least, inner.offsetHeight)) : 0;
-    const scroll = wanted && chat ? Math.max(0, inner.offsetHeight - height) : 0;
+    // What waits for an answer stays where it can be pressed, whatever is still written below it.
+    const asks = [...inner.querySelectorAll<HTMLElement>('.ask-permission:is([data-asks], :has(> .ask-request))')].find(
+      ({ offsetTop }) => !question || offsetTop > question.offsetTop,
+    );
+    if (!asks) end.isMoved = false;
+    const last = Math.max(0, inner.offsetHeight - height);
+    const pinned = asks && !end.isMoved ? Math.max(motion.scroll.target, asks.offsetTop + asks.offsetHeight + 20 - height) : last;
+    const scroll = wanted && chat ? Math.min(last, pinned) : 0;
     if (stands.current && now.loading) return;
     const changes = Math.abs(motion.height.target - height) >= 0.5 || Math.abs(motion.scroll.target - scroll) >= 0.5;
     if (!changes) return;
@@ -346,19 +362,31 @@ export function AskBarLayer({
       motion.scroll.target = scroll;
       // A conversation that was opened starts at its end. Only what is added to it glides.
       const glides = motion.height.value > 1 && inner.querySelector('.ask-question[data-new]');
-      if (!glides || !follow.current) motion.scroll.snap(follow.current ? scroll : (scroller.current?.scrollTop ?? 0));
+      if (end.on && end.isCut(scroll)) {
+        motion.scroll.snap(end.top);
+        motion.scroll.target = scroll;
+      } else if (!glides || !end.on) motion.scroll.snap(end.on ? scroll : (scroller.current?.scrollTop ?? 0));
       if (stands.current) motion.height.snap(height);
       stands.current = false;
     } else motion.height.target = 0;
     draw();
     wake();
-  }, [draw, wake]);
+  }, [draw, wake, end]);
+
+  /** Somebody takes hold of it, so what was only drawn elsewhere is really scrolled there. */
+  const grasp = () => {
+    const drawn = Number.parseFloat(content.current?.style.translate.split(' ')[1] ?? '');
+    if (!drawn || !content.current || !scroller.current) return;
+    content.current.style.translate = '';
+    scroller.current.scrollTop -= drawn;
+    end.put(scroller.current.scrollTop);
+  };
 
   /** Somebody looks back, so nothing moves by itself. */
   const look = (grows = false) => {
     if (!content.current || (!grows && content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5)) return;
-    follow.current = false;
-    content.current.style.translate = '';
+    end.on = false;
+    grasp();
   };
 
   const { write, report } = ask;
@@ -422,7 +450,8 @@ export function AskBarLayer({
     const from = input.current;
     if (!ask.sent || !bubble || !from || !layer.current) return;
     land();
-    follow.current = true;
+    end.on = true;
+    end.isMoved = false;
     fit();
     if (prefersReducedMotion()) return;
     const ghost = bubble.cloneNode(true) as HTMLElement;
@@ -713,16 +742,31 @@ export function AskBarLayer({
         <div
           ref={scroller}
           className="ask-scroll"
-          onWheel={({ deltaY }) => deltaY < 0 && look()}
+          onWheel={({ deltaY, ctrlKey, currentTarget }) => {
+            if (ctrlKey) return;
+            // At the end there is nothing left to scroll, however long the momentum still runs.
+            if (deltaY < 0 || currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight >= 1) {
+              end.touch(performance.now());
+              grasp();
+            }
+            if (deltaY < 0) look();
+          }}
           onTouchMove={() => look()}
+          onPointerMove={({ target, pointerType }) =>
+            end.aim(pointerType === 'mouse' && target instanceof Element ? target.closest<HTMLButtonElement>('.ask-answers button') : null)
+          }
+          onPointerLeave={() => end.aim(null)}
           onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
           onClickCapture={({ target }) => target instanceof Element && target.closest('[aria-expanded="false"]') && look(!ask.working)}
           onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
           onScroll={({ currentTarget }) => {
             const motion = springs.current;
-            if (follow.current || !motion) return;
-            motion.scroll.snap(currentTarget.scrollTop);
-            follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 4;
+            const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+            const followed = end.on;
+            if (!end.scrolled(scrollTop, scrollHeight - scrollTop - clientHeight, performance.now()) || !motion) return;
+            grasp();
+            if (!followed || !end.on) motion.scroll.snap(scrollTop);
+            if (end.on) fit();
           }}
         >
           <div ref={content} className="ask-content">

@@ -146,6 +146,14 @@ it('does not let one press answer two cards', async () => {
   expect(said.onDecide).toHaveBeenLastCalledWith(second, true, false);
 });
 
+it('takes the first press on a card, as soon as somebody can have seen it', async () => {
+  const first = action('Restart Jellyfin');
+  render(call([first]));
+  await act(() => new Promise((done) => setTimeout(done, 320)));
+  await userEvent.click(screen.getByRole('button', { name: 'Allow: Restart Jellyfin' }));
+  expect(said.onDecide).toHaveBeenCalledExactlyOnceWith(first, true, false);
+});
+
 it('can be put aside while something is written, keeps that, and never keeps a private value', async () => {
   const fields = [
     { name: 'user', label: 'User name', isSecret: false },

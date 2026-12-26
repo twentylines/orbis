@@ -12,23 +12,54 @@ const sentence = (words: string) => {
 };
 
 /** Every name and block here is fixed, so an app or a folder can only ever be text in it. */
-const template = `<part name="widget.header" icon="disk" detail="{own.free} free"/>
+const template = (rows: number, kinds: number, reasons: number) => `<part name="widget.header" icon="disk" detail="{own.free} free"/>
 <part name="value" value="{own.used}" detail="used of {own.total}"/>
 <part name="gauge" kind="bar" value="{own.full}" label="Used" warning="above 85" error="above 95"/>
 <ul>
-<repeat items="own.rows"><li>
+${
+  rows
+    ? `<repeat items="own.rows"><li>
 <part name="group" kind="apart"><part name="name">{title}</part><part name="line">{used}</part></part>
 <part name="gauge" kind="bar" value="{share}" label="{title}"/>
 <if data="inside"><part name="line">{insideUsed} of it in {inside}</part></if>
-</li></repeat>
+</li></repeat>`
+    : ''
+}
 <if data="own.missing" above="0"><li>
 <part name="group" kind="apart"><part name="name">Not accounted for</part><part name="line">{own.missing}</part></part>
 <part name="gauge" kind="bar" value="{own.missingShare}" label="Not accounted for" warning="above 0"/>
-<repeat items="own.reasons"><part name="line">{text}</part></repeat>
+${reasons ? `<repeat items="own.reasons"><part name="line">{text}</part></repeat>` : ''}
 </li></if>
 </ul>
-<repeat items="own.kinds"><part name="fact" label="{title}">{used}</part></repeat>
+${kinds ? `<repeat items="own.kinds"><part name="fact" label="{title}">{used}</part></repeat>` : ''}
 <if data="own.partial"><part name="status" tone="warning">Measuring stopped early</part></if>`;
+
+export class DiskMeasurements {
+  private servers = new Map<string, { name: string; mounts: Map<string, unknown> }>();
+
+  add(value: unknown, server = { id: 'local', name: 'local' }) {
+    if (!isRecord(value)) return;
+    const mounts = this.servers.get(server.id)?.mounts ?? new Map<string, unknown>();
+    for (const disk of recordsOf(value.disks)) {
+      const reading = { disks: [disk], partial: value.partial };
+      for (const mount of [disk.mount, ...(Array.isArray(disk.mounts) ? disk.mounts : [])]) if (typeof mount === 'string') mounts.set(mount, reading);
+    }
+    this.servers.set(server.id, { name: server.name, mounts });
+  }
+
+  get({ storage, server }: Record<string, unknown>) {
+    if (typeof storage !== 'string') return;
+    const selected = typeof server === 'string' ? server.trim().toLowerCase() : undefined;
+    const byId = selected === 'local' || (selected && this.servers.has(selected));
+    const matches = [...this.servers].filter(
+      ([id, { name, mounts }]) => mounts.has(storage) && (!selected || (byId ? id : name.toLowerCase()) === selected),
+    );
+    if (matches.length > 1)
+      throw new ToolError('Several servers measured this mount. Add server with the paired server id or "local" for this server.');
+    if (!matches.length && this.servers.size) throw new ToolError('That mount was not measured on that server. Call disk_use there first.');
+    return matches[0]?.[1].mounts.get(storage);
+  }
+}
 
 /** Where the space of one disk went. All numbers come from the measurement, and none from the AI. */
 export function storageView(measured: unknown, mount: string): AnswerViewSource {
@@ -68,14 +99,14 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
   const reasons = Array.isArray(disk.reasons) ? disk.reasons.filter((one) => typeof one === 'string') : [];
   return {
     icon: 'disk',
-    template,
+    template: template(rows.length, kinds.length, reasons.length),
     data: {
       used,
       total,
       free: bytesOf(disk.availableBytes) ?? bytesOf(disk.freeBytes) ?? Math.max(0, total - used),
       full: total ? (used / total) * 100 : 0,
-      rows: rows.length ? rows : kinds,
-      kinds: rows.length ? kinds : [],
+      rows,
+      kinds,
       missing,
       missingShare: share(missing),
       reasons: reasons.slice(0, 4).map((text) => ({ text: sentence(text) })),

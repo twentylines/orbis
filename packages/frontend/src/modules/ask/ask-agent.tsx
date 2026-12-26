@@ -10,13 +10,15 @@ import { AskSpinner } from './ask-doing';
 export type RequestAnswer = { values?: Record<string, string>; options?: string[]; decline?: true };
 
 /** The plan of a longer job. */
-export function Plan({ steps }: AssistantSteps) {
+export function Plan({ steps, isOver }: AssistantSteps & { isOver: boolean }) {
   return (
     <ol className="ask-steps ask-plan" aria-label="Steps">
       {steps.map(({ text, state }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A step is known by its place in the plan.
         <li key={index} data-state={state}>
-          {state === 'doing' ? (
+          {state === 'doing' && isOver ? (
+            <IconPointFilled size={18} aria-label="Not finished" />
+          ) : state === 'doing' ? (
             <AskSpinner size={18} />
           ) : state === 'done' ? (
             <IconCheck size={18} stroke={2.8} data-good="" aria-label="Done" />

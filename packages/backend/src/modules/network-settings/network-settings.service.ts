@@ -4,7 +4,13 @@ import { BadRequestException, ConflictException, HttpException, Injectable } fro
 import type { UserSettingsBody } from '@/app.dto';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { traefikConfig } from '@/common/helpers/traefik-config';
-import { ConfigurationService, NETWORK_SETTINGS, type NetworkSettings, parseTrustedProxyIps } from '@/core/config/configuration.service';
+import {
+  checkExpectedSettings,
+  ConfigurationService,
+  NETWORK_SETTINGS,
+  type NetworkSettings,
+  parseTrustedProxyIps,
+} from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LocalTlsService } from '@/core/local-tls/local-tls.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -30,16 +36,18 @@ export class NetworkSettingsService {
   ) {}
 
   /** Saves settings. Those of the network only count once Host made them work, which `status` tells. */
-  async save(body: UserSettingsBody): Promise<{ networkChange: string | null; tailnetAddress: string | null }> {
+  async save({ expected, ...body }: UserSettingsBody): Promise<{ networkChange: string | null; tailnetAddress: string | null }> {
     if (this.config.get('demoMode')) throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
     const all = Object.entries(body).filter(([, value]) => value !== undefined);
     const isNetwork = ([key]: [string, unknown]) => (NETWORK_SETTINGS as readonly string[]).includes(key);
     const current = this.config.networkSettings();
-    const wanted = { ...current, ...this.checked(Object.fromEntries(all.filter(isNetwork))) };
+    const network = this.checked(Object.fromEntries(all.filter(isNetwork)));
+    if (expected) checkExpectedSettings(body, { ...this.config.get('userSettings'), ...current }, expected);
+    const wanted = { ...current, ...network };
     const changed = NETWORK_SETTINGS.filter((key) => wanted[key] !== current[key]);
-    const started = changed.length ? await this.start(Object.fromEntries(changed.map((key) => [key, wanted[key]]))) : null;
+    const started = changed.length ? await this.start(Object.fromEntries(changed.map((key) => [key, wanted[key]])), expected) : null;
     const others = all.filter((entry) => !isNetwork(entry));
-    if (others.length) await this.config.setUserSettings(Object.fromEntries(others));
+    if (others.length) await this.config.setUserSettings({ ...Object.fromEntries(others), ...(expected && { expected }) });
     return { networkChange: started?.id ?? null, tailnetAddress: started?.tailnetAddress ?? null };
   }
 
@@ -62,12 +70,13 @@ export class NetworkSettingsService {
     return wanted;
   }
 
-  private async start(changes: Partial<NetworkSettings>) {
+  private async start(changes: Partial<NetworkSettings>, expected?: UserSettingsBody['expected']) {
     if (this.changing) throw new ConflictException('Orbis is still working on another network setting. Wait a moment and save this again.');
     this.changing = true;
     let followed = false;
     try {
       const current = await this.host.networkSettings();
+      checkExpectedSettings(changes, current, expected);
       const wanted = { ...current, ...changes };
       if (NETWORK_SETTINGS.every((key) => wanted[key] === current[key])) {
         await this.config.adoptNetworkSettings(changes);

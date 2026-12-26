@@ -79,7 +79,9 @@ export async function saveSettings(input: Values, api: AgentApi, signal?: AbortS
       .map((key) => [key, before[key]]),
   );
   if (!Object.keys(undo).length) return readBack(changes, before, read);
-  const receipt = await api.patch('/user-settings', {}, changes);
+  const body =
+    input.expected === undefined ? changes : { ...changes, expected: Object.fromEntries(Object.keys(changes).map((key) => [key, before[key]])) };
+  const receipt = await api.patch('/user-settings', {}, body);
   const expected = Object.fromEntries(Object.keys(undo).map((key) => [key, changes[key]]));
   const reversible = [...Object.values(undo), ...Object.values(expected)].every(
     (value) => value !== undefined && (typeof value !== 'string' || hidePaths(value) === value),

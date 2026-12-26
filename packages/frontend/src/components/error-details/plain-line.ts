@@ -1,5 +1,7 @@
 const longest = 240;
 const longestPlain = 600;
+/** What a message that goes away by itself says at once. */
+export const briefly = 180;
 const technical = /[0-9a-f]{12,}|\S{60,}|[{}]|\bexit (code|status)\b|: [^:]+: /i;
 
 const abbreviation = /(?:^|\s)(?:e\.g|i\.e|etc|vs)\.$/;
@@ -24,14 +26,14 @@ const cut = (text: string) => {
 };
 
 /** The plain start of a reason, and whether it leaves something out. */
-export function plainLine(error: string): { line: string; more: boolean } {
+export function plainLine(error: string, room = longestPlain): { line: string; more: boolean } {
   const text = error.trim();
   const [first = ''] = text.split(/\r?\n/, 1);
   const parts = sentences(first);
-  if (first === text && text.length <= longestPlain && !parts.some((part) => technical.test(part))) return { line: text, more: false };
+  if (first === text && text.length <= room && !parts.some((part) => technical.test(part))) return { line: text, more: false };
   const said: string[] = [];
   for (const sentence of parts) {
-    if (technical.test(sentence) || [...said, sentence].join(' ').length > longest) break;
+    if (technical.test(sentence) || [...said, sentence].join(' ').length > Math.min(longest, room)) break;
     said.push(sentence);
   }
   const line = said.length ? said.join(' ') : cut(first);

@@ -6,7 +6,7 @@ import { type UserSettingsBody, settingsSchema } from '@/app.dto';
 import { APP_DATA_DIR, APP_DIR, ARCHITECTURES, DATA_DIR } from '@/common/constants';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { EnvUtils } from '@/modules/env/env.utils';
-import { HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
+import { ConflictException, HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { type } from 'arktype';
 import dotenv from 'dotenv';
 import validator from 'validator';
@@ -60,6 +60,11 @@ const envSchema = type({
 /** Host makes these work and writes them to `.env`, which is what counts. `settings.json` only repeats them. */
 export const NETWORK_SETTINGS = ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'forwardAuthUrl', 'trustedProxyIps'] as const;
 export type NetworkSettings = Required<Pick<typeof settingsSchema.infer, (typeof NETWORK_SETTINGS)[number]>>;
+
+export function checkExpectedSettings(changes: object, current: Record<string, unknown>, expected?: Record<string, unknown>) {
+  if (expected && Object.keys(changes).some((key) => !Object.hasOwn(expected, key) || current[key] !== expected[key]))
+    throw new ConflictException('Those settings changed since the original edit. Orbis kept their newer values.');
+}
 
 export const runtimeUserSettingsSchema = settingsSchema
   .merge({ experimental: type({ insecureCookie: 'boolean' }).onUndeclaredKey('reject') })
@@ -209,12 +214,13 @@ export class ConfigurationService {
     return this.config[key];
   }
 
-  public async setUserSettings(settings: UserSettingsBody) {
+  public async setUserSettings({ expected, ...settings }: UserSettingsBody) {
     return credentialWriters.run(async () => {
       if (this.config.demoMode) {
         throw new TranslatableError('SERVER_ERROR_NOT_ALLOWED_IN_DEMO');
       }
 
+      checkExpectedSettings(settings, this.config.userSettings, expected);
       const { appDataPath } = this.config.userSettings;
       // Apps would start with an empty folder while Orbis and its backups keep using the old one.
       if (settings.appDataPath !== undefined && appDataBase(settings.appDataPath) !== appDataBase(appDataPath)) {

@@ -1,3 +1,7 @@
+import { UserSettingsBody } from '@/app.dto';
+import { fromPartial } from '@total-typescript/shoehorn';
+import { saveSettings } from '../agent-access/server-settings';
+import type { AgentApi } from '../agent-access/agent-api';
 import { HttpException } from '@nestjs/common';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
@@ -162,4 +166,27 @@ it('marks running apps with a local name for a restart after that name changed, 
   await service.save({ localDomain: 'other.lan' });
   await new Promise((resolve) => setTimeout(resolve, 700));
   expect(apps.updateAppById).not.toHaveBeenCalled();
+});
+
+it('preserves a port edited after the undo read and before the writer receives it', async () => {
+  const { service, config, host } = fixture();
+  const newer = { ...current, port: 9000 };
+  const api = fromPartial<AgentApi>({
+    call: async () => ({ userSettings: { ...current } }),
+    patch: async (_route: string, _params: unknown, body: unknown) => {
+      config.networkSettings.mockReturnValue(newer);
+      host.networkSettings.mockResolvedValue(newer);
+      return service.save(UserSettingsBody.schema.assert(body));
+    },
+    get: async () => ({ state: 'complete' }),
+  });
+  await expect(saveSettings({ port: 8081, expected: { port: current.port } }, api)).rejects.toThrow(/newer values/);
+  expect(host.changeNetwork).not.toHaveBeenCalled();
+});
+
+it('checks the Host copy before starting a network undo', async () => {
+  const { service, host } = fixture();
+  host.networkSettings.mockResolvedValue({ ...current, port: 9000 });
+  await expect(service.save({ port: 8081, expected: { port: current.port } })).rejects.toThrow('newer values');
+  expect(host.changeNetwork).not.toHaveBeenCalled();
 });

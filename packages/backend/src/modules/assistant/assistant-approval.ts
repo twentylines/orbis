@@ -1,3 +1,4 @@
+import { publishedPorts } from '../docker/published-ports';
 import { actionFor } from '../agent-access/orbis-actions';
 import { rootWarning } from './assistant-command';
 import { backupRequired } from './assistant-policy';
@@ -50,6 +51,7 @@ function permissions(text: unknown, access: AssistantApproval['access']) {
     if (service.network_mode) access.network.push(words(String(service.network_mode)));
     if (service.privileged || service.devices || service.cap_add || service.extends || service.volumes_from) access.complete = false;
   }
+  return compose;
 }
 
 export async function approval(
@@ -115,7 +117,11 @@ export async function approval(
     if (tool === 'control_app' || tool === 'change_app_settings' || tool === 'restore_app_backup' || tool === 'reset_app') {
       access.complete = false;
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app }).catch(() => null);
-      if (isRecord(diff)) permissions(diff.current, access);
+      const compose = isRecord(diff) && permissions(diff.current, access);
+      if (tool === 'control_app' && (input.action === 'stop' || input.action === 'restart'))
+        suggestion.interruptsDns =
+          (config.openPort === true && Number(config.port ?? info.port) === 53) ||
+          publishedPorts(compose).some(({ port, end, address }) => port <= 53 && (end ?? port) >= 53 && !/^(127\.|::1$)/.test(address));
     }
     state = {
       id: app?.id,
@@ -165,11 +171,10 @@ export async function approval(
       access.complete = false;
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app }).catch(() => null);
       if (isRecord(diff)) {
-        permissions(diff.new, access);
+        const incoming = permissions(diff.new, access);
         state = { state, current: diff.current, compose: diff.new, custom: metadata.hasCustomConfig };
         const previous: AssistantApproval['access'] = { network: [], folders: [], addresses: [], complete: false };
-        permissions(diff.current, previous);
-        if (previous.complete && access.complete) {
+        if (incoming && permissions(diff.current, previous)) {
           const next: AssistantApproval['access'] = { network: [], folders: [], addresses: [], complete: false };
           permissions(diff.new, next);
           for (const key of ['folders', 'network'] as const) {
@@ -218,7 +223,7 @@ export async function approval(
   const changes = details
     .filter(
       ({ label, value }) =>
-        (tool !== 'update_app' || ['Version', 'Network', 'Folders'].includes(label)) &&
+        (tool !== 'update_app' || label !== 'Backups that are kept') &&
         label !== 'What stops' &&
         label !== 'How to return' &&
         label !== 'App' &&
@@ -274,6 +279,7 @@ export async function approval(
   else if (input.action === 'stop') warnings.push(`${target.name} stops until you start it again.`);
   else if (tool === 'back_up_to_memory_lane' && downtime) warnings.push('All running apps stop during the backup.');
   else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
+  if (suggestion.interruptsDns) warnings.push('Devices using this app for DNS lose name lookups until it starts again.');
   if (input.action === 'memory_lane_restore_app') warnings.push('The app stops for a moment.');
   const lost = details.some(({ label, value }) => label === 'Safety copy' && value.startsWith('None'));
   if (lost) warnings.push('There is no way back. Orbis cannot make a safety copy, so what is there now is lost for good.');
@@ -281,7 +287,7 @@ export async function approval(
   if (irreversible && !lost) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');
   const effects = { restart, downtime, dataLoss, irreversible, disconnect, warnings };
-  const revision = revisionOf({ tool, input, plan, target, state, access, changes });
+  const revision = revisionOf({ tool, input, plan, target, state, access, changes, interruptsDns: suggestion.interruptsDns });
   return {
     type: 'action',
     id,

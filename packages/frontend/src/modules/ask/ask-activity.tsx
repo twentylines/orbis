@@ -5,6 +5,7 @@ import {
   IconChevronDown,
   IconEye,
   IconFileText,
+  IconPointFilled,
   IconSettings,
   IconTerminal2,
   IconWorld,
@@ -23,6 +24,7 @@ import {
   kindOf,
   lineOf,
   type NameOf,
+  outcomes,
   phaseWords,
   resultOf,
   type Seen,
@@ -43,7 +45,7 @@ const glyphs: Record<Kind, Icon> = {
 
 function Step({ step, single, isRepeated, nameOf }: { step: Seen; single: boolean; isRepeated: boolean; nameOf?: NameOf }) {
   const id = useId();
-  const [shown, setShown] = useState(false);
+  const [shown, setShown] = useState(single);
   const did = step.type === 'action' ? step : undefined;
   const words = wordsOf(step, nameOf);
   const bad = did && wentWrong(did.state) ? did.state : undefined;
@@ -57,6 +59,8 @@ function Step({ step, single, isRepeated, nameOf }: { step: Seen; single: boolea
         <AskSpinner size={18} />
       ) : bad ? (
         <IconAlertTriangle size={18} data-bad={isRepeated ? undefined : ''} aria-hidden="true" />
+      ) : did?.state === 'declined' ? (
+        <IconPointFilled size={18} aria-hidden="true" />
       ) : (
         <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
       )}
@@ -64,7 +68,7 @@ function Step({ step, single, isRepeated, nameOf }: { step: Seen; single: boolea
         <b>{words}</b>
         {code && !open ? <code>{code.split('\n', 1)}</code> : null}
       </span>
-      {bad ? <span className="visually-hidden">Failed</span> : null}
+      {did ? <span className="visually-hidden">, {outcomes[did.state]}</span> : null}
       <small>{tookWords(step.took)}</small>
     </>
   );
@@ -128,6 +132,7 @@ export function Looks({
       <div>
         {[...groups].map(([kind, steps]) => {
           const [first] = steps;
+          const line = lineOf(kind, steps, nameOf);
           const isBad = steps.some((one) => one.type === 'action' && wentWrong(one.state) && !wasRepeated(one, parts));
           const app = first?.subject?.app;
           const Glyph = glyphs[kind];
@@ -138,6 +143,7 @@ export function Looks({
               part="chat.source"
               type="button"
               disabled={!hasMore}
+              aria-label={steps.length === 1 && first?.type === 'action' ? `${line}, ${outcomes[first.state]}` : undefined}
               aria-expanded={hasMore ? shown === kind : undefined}
               aria-controls={hasMore ? id : undefined}
               onClick={() => setShown(shown === kind ? undefined : kind)}
@@ -149,7 +155,7 @@ export function Looks({
               ) : (
                 <Glyph size={18} aria-hidden="true" />
               )}
-              <span>{lineOf(kind, steps, nameOf)}</span>
+              <span>{line}</span>
               {hasMore ? <IconChevronDown size={14} stroke={2.6} aria-hidden="true" /> : null}
             </button>
           );
@@ -164,14 +170,8 @@ export function Looks({
       {open ? (
         <section part="chat.reading" id={id} key={shown} aria-label="Details">
           <ul>
-            {open.map((one, index) => (
-              <Step
-                key={one.type === 'action' ? one.id : index}
-                step={one}
-                single={open.length === 1}
-                isRepeated={wasRepeated(one, parts)}
-                nameOf={nameOf}
-              />
+            {open.map((one) => (
+              <Step key={looks.indexOf(one)} step={one} single={open.length === 1} isRepeated={wasRepeated(one, parts)} nameOf={nameOf} />
             ))}
           </ul>
         </section>

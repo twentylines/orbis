@@ -1,4 +1,6 @@
+import { AskError } from '@/components/error-details/ask-error';
 import { ErrorDetails } from '@/components/error-details/error-details';
+import { briefly } from '@/components/error-details/plain-line';
 import { lastPortChange } from '@/desktop/port-changes';
 import { useTasks } from '@/desktop/tasks';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -10,9 +12,11 @@ import { taskLabels } from '@runtipi/common/schemas/task-labels';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
+import { NoticeAction } from './notice-action';
 
 type Props = {
-  message: string;
+  /** The name is known as soon as the app was read. */
+  message: (name?: string) => string;
   reason?: string;
   event: string;
   urn: string;
@@ -37,47 +41,42 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   const label = failed ? (installed ? 'View logs' : 'View tasks') : event === 'backup_success' ? 'View backups' : 'View app';
   return (
     <>
-      <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message}</p>
+      <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message(app.data?.info?.name)}</p>
       {reason && failed ? (
-        <ErrorDetails
-          error={reason}
-          part="notification.text"
-          context={{ action: `${tried} ${app.data?.info?.name ?? urn.split(':')[0]}`, app: urn, page: path }}
-          onAsk={onDismiss}
-        />
+        <ErrorDetails error={reason} room={briefly} part="notification.text" />
       ) : reason ? (
         <p part="notification.text">{reason}</p>
       ) : null}
-      {event !== 'uninstall_success' ? (
-        <div part="notification.actions" className="orbis-notification-actions">
-          {openable && url && entry ? (
-            <button
-              part="button"
-              type="button"
-              className="orbis-notification-action"
-              onClick={() => {
-                if (!requestAppLaunch({ urn, name: entry.info.name, launchUrl: url, manageUrl: path, categories: entry.info.categories }))
-                  void navigate(path);
-                onDismiss();
-              }}
-            >
-              <span part="button.label">Open</span>
-            </button>
-          ) : (
-            <button
-              part="button"
-              type="button"
-              className="orbis-notification-action"
-              onClick={() => {
-                void navigate(destination);
-                onDismiss();
-              }}
-            >
-              <span part="button.label">{label}</span>
-            </button>
-          )}
-        </div>
-      ) : null}
+      {event === 'uninstall_success' ? null : openable && url && entry ? (
+        <NoticeAction
+          onClick={() => {
+            if (!requestAppLaunch({ urn, name: entry.info.name, launchUrl: url, manageUrl: path, categories: entry.info.categories }))
+              void navigate(path);
+            onDismiss();
+          }}
+        >
+          Open
+        </NoticeAction>
+      ) : (
+        <NoticeAction
+          onClick={() => {
+            void navigate(destination);
+            onDismiss();
+          }}
+          beside={
+            reason && failed ? (
+              <AskError
+                className="orbis-notification-action"
+                error={reason}
+                context={{ action: `${tried} ${app.data?.info?.name ?? urn.split(':')[0]}`, app: urn, page: path }}
+                onAsk={onDismiss}
+              />
+            ) : null
+          }
+        >
+          {label}
+        </NoticeAction>
+      )}
     </>
   );
 }

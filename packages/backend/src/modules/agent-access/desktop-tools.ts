@@ -64,8 +64,14 @@ export function find<T extends Named>(wanted: unknown, list: readonly T[]): T | 
 }
 const listed = (list: readonly Named[]) =>
   list.map(({ id, name }) => (plainName(id) === plainName(name) ? id : `${name} (${id})`)).join(', ') || 'none';
-export function findApp(wanted: unknown, apps: readonly Named[]) {
+function requireAppId(wanted: unknown, id: string | undefined, omitted?: number) {
+  if (omitted && (!id || String(wanted).trim() !== id))
+    throw new ToolError('The installed app list is incomplete. Use the full id (name:store) from list_apps.');
+}
+
+export function findApp(wanted: unknown, apps: readonly Named[], omitted?: number) {
   const found = find(wanted, apps);
+  requireAppId(wanted, found?.id, omitted);
   if (found) return found;
   throw new ToolError(`No installed app is called "${wanted}". Installed: ${listed(apps)}. Use search_apps and install_app for one that is missing.`);
 }
@@ -93,7 +99,7 @@ function changeWindows(desk: Desk, input: Input): Planned {
           : 'Windows that are open now stay as they are.',
     };
   }
-  const targets = window === undefined ? desk.apps : [findApp(window, desk.apps)];
+  const targets = window === undefined ? desk.apps : [findApp(window, desk.apps, desk.omitted)];
   const wantsWindow = opens !== 'tab' && opens !== 'default' && (opens !== undefined || sized);
   const others: string[] = [];
   if (launch.mode === 'tab' && wantsWindow) {
@@ -266,7 +272,10 @@ function thing(wanted: unknown, state: State, desk: Desk, instance = false): Thi
     );
   if ('card' in found) return { kind: 'tile', id: found.card as CardId, name: found.name, sizes: cards[found.card as CardId].sizes };
   const widget = desk.widgets.find((one) => one === found);
-  if (!widget) return { kind: 'app', id: found.id, name: found.name };
+  if (!widget) {
+    requireAppId(wanted, found.id, desk.omitted);
+    return { kind: 'app', id: found.id, name: found.name };
+  }
   const sizes = widget.sizes.filter((size) => placeSizes.home.includes(size));
   const placed = here.filter((one) => one.widget === widget.id);
   if (placed.length > 1 && !instance)
@@ -385,7 +394,7 @@ async function changeHome(desk: Desk, input: Input, api: AgentApi): Promise<Plan
   const changes = [...((input.changes ?? []) as Input[])];
   if (input.pin !== undefined && input.unpin !== undefined) throw new ToolError('Use pin or unpin in one call.');
   if (input.pin !== undefined || input.unpin !== undefined) {
-    const target = findApp(input.pin ?? input.unpin, desk.apps);
+    const target = findApp(input.pin ?? input.unpin, desk.apps, desk.omitted);
     changes.push({ item: target.id, do: input.pin !== undefined ? 'put' : 'remove' });
   }
   if (!changes.length && input.show_all_apps === undefined && !input.reset)
@@ -551,6 +560,7 @@ function changeIcons(desk: Desk, input: Input): Planned {
     const icon = find(wanted, all) ?? find(`app:${wanted}`, all);
     if (!icon) throw new ToolError(`There is no app or link called "${wanted}". There are ${listed(all)}.`);
     const { id } = icon;
+    if (id.startsWith('app:') && wanted !== id) requireAppId(wanted, id.slice(4), desk.omitted);
     const shown = now().find((one) => one.id === id);
     if (does === 'remove') {
       if (!shown) throw new ToolError(`${icon.name} has no icon on the desktop. get_desktop with show icons lists them.`);

@@ -159,56 +159,34 @@ function Notice({ open, children, onLater, onGone }: Shell) {
   return slot && createPortal(children, slot);
 }
 
-const settling = 600;
-/** Whether a button of the mouse, a finger or a key is down, and since when nothing is. */
-function usePressed() {
-  const pressed = useRef({ down: false, since: 0 });
-  useEffect(() => {
-    const press = (event: Event) => {
-      if (event instanceof KeyboardEvent && event.key !== 'Enter' && event.key !== ' ') return;
-      pressed.current = { down: true, since: 0 };
-    };
-    const release = () => {
-      pressed.current = { down: false, since: performance.now() };
-    };
-    const [presses, releases] = [
-      ['pointerdown', 'keydown'],
-      ['pointerup', 'pointercancel', 'keyup', 'blur'],
-    ];
-    for (const kind of presses) window.addEventListener(kind, press, true);
-    for (const kind of releases) window.addEventListener(kind, release, true);
-    return () => {
-      for (const kind of presses) window.removeEventListener(kind, press, true);
-      for (const kind of releases) window.removeEventListener(kind, release, true);
-    };
-  }, []);
-  return pressed;
-}
+const unread = 300;
+const chained = 500;
 
-/** One card takes the place of another under the same finger, so a new one first waits until the last press is over. */
-function Settling({ pressed, children }: { pressed: ReturnType<typeof usePressed>; children: ReactNode }) {
-  const isSettled = useRef(false);
-  useEffect(() => {
-    const start = performance.now();
-    let timer = window.setTimeout(function look() {
-      const { down, since } = pressed.current;
-      const now = performance.now();
-      if (!down && now - start >= settling && now - since >= 100) isSettled.current = true;
-      else timer = window.setTimeout(look, 50);
-    }, settling);
-    return () => window.clearTimeout(timer);
-  }, [pressed]);
-  const hold = (event: SyntheticEvent) => {
-    if (isSettled.current) return;
+/**
+ * A card can appear under a finger that is about to press something else, or take the place of the card that was just answered.
+ * A press that began before anybody could see this card, and the rest of a double click, do not count. Every other press does.
+ */
+function Settling({ children }: { children: ReactNode }) {
+  const [start] = useState(() => performance.now());
+  const pressed = useRef(0);
+  const hold = (event: SyntheticEvent, isEarly: boolean) => {
+    if (!isEarly) return;
     event.preventDefault();
     event.stopPropagation();
   };
+  const age = () => performance.now() - start;
   return (
     <div
       className="ask-call-card"
-      onClickCapture={hold}
-      onSubmitCapture={hold}
-      onKeyDownCapture={(event) => (event.key === 'Enter' || event.key === ' ') && hold(event)}
+      onPointerDownCapture={() => {
+        pressed.current = age();
+      }}
+      onClickCapture={(event) => {
+        const { detail } = event;
+        hold(event, (detail ? pressed.current : age()) < unread || (detail > 1 && age() < chained));
+      }}
+      onSubmitCapture={(event) => hold(event, age() < unread)}
+      onKeyDownCapture={(event) => (event.key === 'Enter' || event.key === ' ') && hold(event, event.repeat || age() < unread)}
     >
       {children}
     </div>
@@ -230,7 +208,6 @@ export function AskCall({
   onShow?: (shown: boolean) => void;
 }) {
   const { t } = useTranslation();
-  const pressed = usePressed();
   const [, setPutAside] = useState(0);
   const waiting = asking.flatMap((from) => from.waiting.map((part) => ({ part, from })));
   const asked = waiting.filter(({ part }) => !later.has(part.id));
@@ -264,7 +241,7 @@ export function AskCall({
   const shell = { label: `${title}: ${first.title}`, onLater: putAside };
   const more = count > 1 ? <span className="ask-call-count">{t('ASK_CALL_COUNT', { number: count })}</span> : null;
   const card = (
-    <Settling key={first.id} pressed={pressed}>
+    <Settling key={first.id}>
       <Decision part={first} isBare pending={deciding.has(first.id)} onDecide={onDecide} onClaim={onClaim} onAnswer={onAnswer} onLater={putAside} />
       {problem ? (
         <p part="chat.note" className="ask-note" role="alert">

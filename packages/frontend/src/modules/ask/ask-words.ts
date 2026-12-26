@@ -16,14 +16,25 @@ export const endings: Record<Exclude<AssistantAction['state'], 'waiting' | 'runn
 };
 export const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
 
-const isSame = (one: AssistantAction, next: AssistantAction) =>
-  next.server?.id === one.server?.id && (kindOf(one) === 'command' ? wordsOf(next) === wordsOf(one) : next.title === one.title);
+/** One word for screen readers and counts. */
+export const outcomes: Record<AssistantAction['state'], string> = {
+  waiting: 'waiting',
+  running: 'running',
+  done: 'done',
+  failed: 'failed',
+  declined: 'declined',
+  expired: 'expired',
+  unsure: 'not sure',
+};
+
+const aimOf = ({ server, approval, code, title }: AssistantAction) =>
+  JSON.stringify([server?.id, approval?.tool, approval?.target.id, code ?? [title, approval?.changes.map(({ label }) => label)]]);
 
 /** The assistant did the same thing again, and then it worked. */
 export const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
   one.type === 'action' &&
   wentWrong(one.state) &&
-  parts.slice(parts.indexOf(one) + 1).some((next) => next.type === 'action' && next.state === 'done' && isSame(one, next));
+  parts.slice(parts.indexOf(one) + 1).some((next) => next.type === 'action' && next.state === 'done' && aimOf(next) === aimOf(one));
 
 export const toolOf = (one: Seen) => (one.type === 'action' ? one.approval?.tool : one.tool) ?? '';
 export type Kind = 'read' | 'web' | 'command' | 'request' | 'file' | 'change';
@@ -58,10 +69,10 @@ export function wordsOf(one: Seen | NonNullable<AssistantMessage['now']>, nameOf
 /** One line for steps of the same kind. */
 export function lineOf(kind: Kind, steps: readonly Seen[], nameOf?: NameOf) {
   const names = [...new Set(steps.map((one) => wordsOf(one, nameOf)))];
-  const failed = steps.filter((one) => one.type === 'action' && wentWrong(one.state)).length;
+  const wrong = steps.flatMap((one) => (one.type === 'action' && wentWrong(one.state) ? [outcomes[one.state]] : []));
   if (steps.length === 1) return names[0] ?? '';
-  if (kind === 'read' && names.length < 3 && !failed) return names.join(', ');
-  return `${steps.length} ${nouns[kind]}${failed ? `, ${failed} failed` : ''}`;
+  if (kind === 'read' && names.length < 3 && !wrong.length) return names.join(', ');
+  return [`${steps.length} ${nouns[kind]}`, ...[...new Set(wrong)].map((word) => `${wrong.filter((one) => one === word).length} ${word}`)].join(', ');
 }
 
 export const tookWords = (took: number | undefined) => {

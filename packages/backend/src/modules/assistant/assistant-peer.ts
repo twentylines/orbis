@@ -20,8 +20,8 @@ import type { UserRepository } from '../user/user.repository';
 import { appearance, isReview } from './assistant-appearance';
 import { approval } from './assistant-approval';
 import { appTools, type AppTools, isAppTool, isRead } from './assistant-apps';
-import { hostJob, jobStatus, jobTool } from './assistant-jobs';
-import { backupRequired } from './assistant-policy';
+import { hostJob, jobStatus, jobTool, taskResult } from './assistant-jobs';
+import { backupRequired, requiresConfirmation } from './assistant-policy';
 import { isPower, powerPlan } from './assistant-power';
 import { type AssistantRunner, parsed } from './assistant-runner';
 import { Secrets } from './assistant-secrets';
@@ -40,11 +40,16 @@ type Work = {
   pairing: string;
   from: string;
   missing: string[];
+  requiresConfirmation: boolean;
+  secrets?: Secrets;
   ready?: string;
 };
 export const privatePlan = (pairing: string, card: AssistantAction, tool: string, input: Input, names: string[]) =>
   revisionOf({ pairing, id: card.id, approval: card.approval, code: card.code, tool, input, names });
-export type PeerPlan = { card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom } | { read: string } | { error: string };
+export type PeerPlan =
+  | { requiresConfirmation?: boolean; card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom }
+  | { read: string }
+  | { error: string };
 export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> & { settled?: boolean };
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
@@ -159,7 +164,7 @@ export class AssistantPeer {
           Date.now() - card.at >= 3600000 ||
           !card.approval ||
           body.revision !== card.approval.revision ||
-          (body.confirmed !== true && access !== 'all')
+          (body.confirmed !== true && (access !== 'all' || item.requiresConfirmation))
         )
           throw new ToolError('Confirmation is missing or expired.');
         let secrets = item.session.secrets;
@@ -172,7 +177,7 @@ export class AssistantPeer {
             if (
               card.state !== 'waiting' ||
               current.owner !== owner ||
-              (body.confirmed !== true && current.access !== 'all') ||
+              (body.confirmed !== true && (current.access !== 'all' || item.requiresConfirmation)) ||
               Date.now() - card.at >= 3600000
             )
               throw new ToolError('Confirmation is missing or expired.');
@@ -269,10 +274,21 @@ export class AssistantPeer {
     if (!review) throw new ToolError('Review this on the same server first.');
     const suggestion: Suggestion = { tool, input, era: pairing, plan: powerPlan(), review };
     const card = await this.card(suggestion, owner, stop.signal);
-    const work: Work = { card, suggestion, session, owner, actor, pairing, from, stop, missing };
+    const work: Work = {
+      card,
+      suggestion,
+      session,
+      owner,
+      actor,
+      pairing,
+      from,
+      stop,
+      missing,
+      requiresConfirmation: requiresConfirmation(suggestion),
+    };
     this.work.set(pairing + card.id, work);
     const binding = privateValues ? privatePlan(pairing, card, tool, input, missing) : undefined;
-    return { card: structuredClone(card), personal: suggestion.personal, access, binding };
+    return { card: structuredClone(card), requiresConfirmation: work.requiresConfirmation, personal: suggestion.personal, access, binding };
   }
 
   private async card(suggestion: Suggestion, owner: number, signal: AbortSignal) {
@@ -314,7 +330,7 @@ export class AssistantPeer {
     } = item;
     const allowed = async () => {
       const current = await this.access(from, pairing);
-      return !signal.aborted && current.owner === owner && (confirmed || current.access === 'all');
+      return !signal.aborted && current.owner === owner && (confirmed || (current.access === 'all' && !item.requiresConfirmation));
     };
     const release = protectOutput((text) => secrets.mask(text, true));
     let dispatched = false;
@@ -334,6 +350,7 @@ export class AssistantPeer {
       const saved = parsed(card.result ?? '');
       if (suggestion.tool === 'save_theme_draft' && isRecord(saved) && typeof saved.digest === 'string') item.session.drafts.add(saved.digest);
       if (suggestion.task) {
+        item.secrets = secrets;
         await this.remember(item);
         if (suggestion.stop && !hostJob(jobTool(suggestion.tool, suggestion.input))) await this.recover(pairing, card.id, owner, true);
       }
@@ -369,14 +386,19 @@ export class AssistantPeer {
         .catch(() => undefined);
     return saved ? this.task(owner, saved.tool, saved.task, saved.app) : unsure;
   }
-  private async progress({ owner, suggestion, card, actor }: Work) {
-    const status = await this.task(owner, jobTool(suggestion.tool, suggestion.input), String(suggestion.task), suggestion.input.app);
+  private async progress(item: Work) {
+    const { owner, suggestion, card, actor, secrets } = item;
+    const status = await this.task(owner, jobTool(suggestion.tool, suggestion.input), String(suggestion.task), suggestion.input.app, secrets);
     if (status.state !== 'unsure' || Date.now() - card.at > 120000) Object.assign(card, status);
-    if (card.state !== 'running') this.logger.info(`${actor} — ${card.state}.`);
+    if (card.state !== 'running') {
+      delete item.secrets;
+      this.logger.info(`${actor} — ${card.state}.`);
+    }
   }
-  private async task(owner: number, tool: string, id: string, app: unknown): Promise<PeerResult> {
+  private async task(owner: number, tool: string, id: string, app: unknown, secrets?: Secrets): Promise<PeerResult> {
+    const api = () => this.runner.api(this.port, owner);
     const task = hostJob(tool)
-      ? await jobStatus(this.runner.api(this.port, owner), tool, id, AbortSignal.timeout(10000))
+      ? await jobStatus(api(), tool, id, AbortSignal.timeout(10000))
       : (await this.tasks.read()).tasks.find((t) => t.id === id && t.appUrn === app);
     if (!task) return unsure;
     if (interrupts(tool) && task.finishedAt && !(await healthy(this.port))) return { state: 'running', progress: { id, status: 'verifying' } };
@@ -388,6 +410,7 @@ export class AssistantPeer {
           : task.finishedAt || task.status === 'interrupted'
             ? 'failed'
             : 'running';
-    return { state, progress: { id, status: task.status, phase: task.phase }, result: `Task ${id} ${task.status}.` };
+    const phase = task.phase && hideSecretLines(secrets?.mask(task.phase, true) ?? task.phase);
+    return { state, progress: { id, status: task.status, phase }, result: await taskResult(api, tool, id, task, secrets) };
   }
 }

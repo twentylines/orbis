@@ -18,6 +18,7 @@ import { AppLifecycleCommand } from './command';
 
 abstract class PowerAppCommand extends AppLifecycleCommand {
   protected abstract readonly action: 'start' | 'stop' | 'restart';
+  changes?: ReturnType<typeof releasePorts>;
 
   constructor(
     moduleRef: ModuleRef,
@@ -30,7 +31,8 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
     try {
       const result = await this.run(appUrn, { ...values });
       const changes = releasePorts(this.requestId);
-      if (result.success && changes.length)
+      if (result.success) this.changes = changes;
+      if (this.changes?.length)
         await this.moduleRef
           .get(TasksService, { strict: false })
           .portChanges({ appUrn, requestId: this.requestId, command: this.action }, changes)
