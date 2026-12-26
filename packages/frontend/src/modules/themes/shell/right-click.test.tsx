@@ -3,6 +3,7 @@ import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { spotOf } from './right-click-spots';
 import { defaultMenus, RightClick, withEveryAction, type Menus } from './right-click';
 
 const world = vi.hoisted(() => ({ press: vi.fn(), cannot: ['update-app'] as string[], broken: false }));
@@ -84,6 +85,45 @@ test('a menu that breaks is replaced by the one of Orbis', () => {
 test('a field keeps the menu of the browser', () => {
   open();
   expect(fireEvent.contextMenu(screen.getByRole('textbox', { name: 'Name', hidden: true }))).toBe(true);
+});
+
+const places = `
+  <div part="desktop" id="desk"><div part="desktop.icons" id="gap">
+    <button data-icon="app:films:s" data-app="films:s"><i id="app"></i></button>
+    <button data-icon="link:2"><i id="link"></i><b part="desktop.icon.label">Wiki</b></button>
+    <button data-icon="page:bin"><i id="bin"></i></button></div>
+    <div part="window" data-window="page:apps" id="edge"><div part="window.title"><i id="title"></i><button id="close"></button></div>
+      <div part="window.toolbar" id="tools"></div>
+      <div part="window.body" id="body"><p id="text">Words</p><a href="/" id="address">Address</a><input id="field"><div data-removed="link:2" id="removed"></div></div></div>
+    <div part="taskbar" id="bar"><button part="taskbar.start" id="start"></button><button data-task="page:apps" id="task"></button><div part="tray" id="tray"></div></div>
+  </div>
+  <div part="window" data-app-window="films:s"><header part="window.title" id="app-title"></header><div part="window.body"><iframe id="frame"></iframe></div><i id="app-edge"></i></div>
+  <div role="dialog"><p id="dialog"></p></div>`;
+test('every place has its own menu, and only fields and apps keep the one of the browser', () => {
+  document.body.innerHTML = places;
+  const at = (id: string) => spotOf(document.getElementById(id) as HTMLElement);
+  for (const id of ['desk', 'gap']) expect(at(id)).toEqual({ name: 'menu.desktop' });
+  for (const id of ['bar', 'start', 'tray']) expect(at(id)).toEqual({ name: 'menu.taskbar' });
+  for (const id of ['edge', 'title', 'close', 'task']) expect(at(id)).toEqual({ name: 'menu.window', window: 'page:apps' });
+  for (const id of ['app-title', 'app-edge']) expect(at(id)).toEqual({ name: 'menu.window', window: 'app:films:s' });
+  expect(at('app')).toEqual({ name: 'menu.app', app: 'films:s', icon: 'app:films:s' });
+  expect(at('link')).toEqual({ name: 'menu.icon', icon: 'link:2', title: 'Wiki' });
+  expect(at('bin')).toMatchObject({ name: 'menu.icon', icon: 'page:bin' });
+  expect(at('removed')).toMatchObject({ name: 'menu.icon', icon: 'link:2', removed: true });
+  for (const id of ['tools', 'body', 'text', 'address', 'dialog']) expect(at(id)).toBeNull();
+  for (const id of ['field', 'frame']) expect(at(id)).toBeUndefined();
+  document.body.innerHTML = '';
+});
+
+test('the menu of the browser never shows, not even with words chosen or the shift key', () => {
+  open();
+  document.body.append(Object.assign(document.createElement('p'), { textContent: 'Chosen words' }));
+  const words = document.body.lastElementChild as HTMLElement;
+  window.getSelection()?.selectAllChildren(words);
+  document.elementFromPoint = () => null;
+  expect(fireEvent.contextMenu(words, { shiftKey: true })).toBe(false);
+  expect(fireEvent.contextMenu(document.body)).toBe(false);
+  words.remove();
 });
 
 test('the desktop menu ticks the order of the icons', () => {

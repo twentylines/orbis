@@ -1,5 +1,5 @@
 import { resolveTemplate } from '@runtipi/common/schemas/template-view';
-import { appActions, type ActionName, type menuTemplates } from '@runtipi/common/schemas/theme/registry';
+import { appActions, type ActionName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';
@@ -9,16 +9,18 @@ import { useTranslation } from 'react-i18next';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useOpenedApps } from '@/desktop/app-launcher';
+import { appsOnDesktop } from '@/desktop/desktop-icons';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useTemplateActions, type ShellActions } from '@/modules/widgets/template-actions';
 import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { appRow, useThemeScope } from '../templates/theme-scope';
+import { binIcon } from './icon-drag';
 import { drawMenuPart } from './menu-lines';
 import { SmallPictures } from './pictures';
-import type { Part } from './shell-parts';
+import { spotOf, targetOf, type Found, type MenuName } from './right-click-spots';
+import { pressOf, type Part } from './shell-parts';
 
-export type MenuName = (typeof menuTemplates)[number];
 export type Menus = Partial<Record<MenuName, readonly TemplateNode[]>>;
 /** One line of the taskbar, as far as its menu needs it. */
 export type MenuWindow = { title: string; minimised: boolean; maximised: boolean; actions: ShellActions; app?: string | undefined };
@@ -89,36 +91,26 @@ export const defaultMenus: Record<MenuName, readonly TemplateNode[]> = {
     line,
     item('close-window', 'Close', bold),
   ],
+  'menu.icon': [
+    item('open-icon', 'Open', bold),
+    item('restore-icon', 'Restore'),
+    item('delete-icon', 'Delete'),
+    item('empty-bin', 'Empty Recycle Bin'),
+  ],
 };
 
 const actionsIn = (nodes: readonly TemplateNode[]): string[] =>
   nodes.flatMap((node) => ('children' in node ? [...(node.type === 'part' && node.action ? [node.action] : []), ...actionsIn(node.children)] : []));
+/** They do the same for the icon alone, in a look with a Recycle Bin. */
+const insteadOf: Partial<Record<string, ActionName>> = { 'pin-app': 'show-icon', 'unpin-app': 'delete-icon' };
 /** What the theme left out follows at the end, so that no theme takes a function away. */
 export function withEveryAction(nodes: readonly TemplateNode[]): readonly TemplateNode[] {
   const offered = new Set(actionsIn(nodes));
-  const missing = appActions.filter((name) => !offered.has(name));
+  const missing = appActions.filter((name) => !offered.has(name) && !offered.has(insteadOf[name] ?? name));
   return missing.length ? [...nodes, line, ...ofApp(...missing)] : nodes;
 }
 
-type Spot = { at: number; x: number; y: number; name: MenuName; app?: string; window?: string };
-/** Somewhere the menu of the browser is the one that helps. */
-const keeps = 'input, textarea, select, [contenteditable="true"], [contenteditable=""], iframe, [part~="menu"], [role="menu"], [role="dialog"]';
-function spotOf(target: Element): Omit<Spot, 'at' | 'x' | 'y'> | null {
-  if (target.closest(keeps)) return null;
-  const app = target.closest<HTMLElement>('[data-app]')?.dataset.app;
-  const task = target.closest<HTMLElement>('[data-task]')?.dataset.task;
-  if (task) return { name: 'menu.window', window: task };
-  if (app) return { name: 'menu.app', app };
-  if (target.closest('[part~="window.title"]')) {
-    const frame = target.closest<HTMLElement>('[data-window], [data-app-window]')?.dataset;
-    const window = frame?.window ?? (frame?.appWindow && `app:${frame.appWindow}`);
-    return window ? { name: 'menu.window', window } : null;
-  }
-  if (target.closest('[part~="window"], [part~="start.menu"], [part~="start.flyout"], [part~="popover"], [part~="notification"]')) return null;
-  if (target.closest('[part~="taskbar"]')) return target.closest('button, a') ? null : { name: 'menu.taskbar' };
-  return target.closest('[part~="desktop"]') && !target.closest('button, a') ? { name: 'menu.desktop' } : null;
-}
-
+type Spot = Found & { at: number; x: number; y: number };
 export function RightClick({
   menus,
   host,
@@ -132,14 +124,14 @@ export function RightClick({
   const before = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const open = (event: MouseEvent) => {
-      if (event.defaultPrevented || event.shiftKey || !(event.target instanceof Element)) return;
-      const words = window.getSelection();
-      if (words && !words.isCollapsed && words.containsNode(event.target, true)) return;
-      const found = spotOf(event.target);
-      if (!found) return;
+      if (event.defaultPrevented) return;
+      const target = targetOf(event);
+      const found = target && spotOf(target);
+      if (found === undefined) return;
       event.preventDefault();
+      if (!target || !found) return;
       before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      const box = event.target.getBoundingClientRect();
+      const box = target.getBoundingClientRect();
       // The menu key has no place of its own in some browsers.
       const [x, y] = event.clientX || event.clientY ? [event.clientX, event.clientY] : [box.left + box.width / 2, box.top + box.height / 2];
       setSpot({ ...found, at: event.timeStamp, x, y });
@@ -178,11 +170,10 @@ function OpenMenu({
 }) {
   const { t } = useTranslation();
   const opened = useOpenedApps();
-  const { pinnedApps } = useDesktopPreferences().preferences.workspace;
+  const { pinnedApps, desktopIcons } = useDesktopPreferences().preferences.workspace;
   const urn = spot.app ?? about?.app;
-  const found = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(urn), staleTime: 15_000 }).data?.installed.find(
-    ({ info }) => info.urn === urn,
-  );
+  const installed = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(urn), staleTime: 15_000 }).data?.installed;
+  const found = installed?.find(({ info }) => info.urn === urn);
   const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps });
   const { press, ticked } = useTemplateActions(about?.actions);
   const every = spot.name === 'menu.app' ? withEveryAction(nodes) : nodes;
@@ -201,6 +192,14 @@ function OpenMenu({
         'app.update': row.update,
         'app.pinned': row.pinned,
         'app.openable': openable,
+        'app.desktop': appsOnDesktop(desktopIcons, installed ?? [], pinnedApps).includes(urn ?? ''),
+        'app.here': spot.icon !== undefined,
+      }),
+      ...(spot.name === 'menu.icon' && {
+        'icon.title': spot.title,
+        'icon.removed': spot.removed === true,
+        'icon.bin': spot.icon === binIcon,
+        'icon.fixed': spot.icon?.startsWith('page:') === true,
       }),
     },
   });
@@ -208,8 +207,14 @@ function OpenMenu({
   const ran = useRef(false);
   const run = ({ press: action }: Part) => {
     if (!action) return undefined;
-    const target = action.target ?? (spot.name === 'menu.app' ? spot.app : undefined);
-    const done = press({ action: action.action, ...(target && { target }) });
+    const aboutIcon = action.action.endsWith('-icon') && (spot.icon ?? (spot.app && `app:${spot.app}`));
+    const target = action.target ?? (aboutIcon || (spot.name === 'menu.app' ? spot.app : undefined));
+    const done =
+      action.action === 'open-icon'
+        ? spot.removed
+          ? undefined
+          : pressOf({ row: { id: spot.icon ?? '' } }, { press })
+        : press({ action: action.action, ...(target && { target }) });
     return (
       done &&
       (() => {
@@ -234,7 +239,7 @@ function OpenMenu({
         sideOffset={0}
         className="right-click-menu"
         data-menu={spot.name}
-        aria-label={spot.name === 'menu.app' ? String(row?.title ?? 'App') : (about?.title ?? 'Orbis')}
+        aria-label={spot.name === 'menu.app' ? String(row?.title ?? 'App') : (about?.title ?? spot.title ?? 'Orbis')}
         onContextMenu={(event) => event.preventDefault()}
         onPointerUpCapture={(event) => {
           // Where the menu opens while the button is still down, letting go must not choose the line that appeared under it.

@@ -15,6 +15,8 @@ import { useTopWindow } from '@/desktop/window-stack';
 import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
+import { useDesktopIcons, type DesktopIconsHere } from './desktop-icons-here';
+import { binIcon, useIconDrag } from './icon-drag';
 import { orderIcons, useIconOrder } from './icon-order';
 import { useThemeScope } from '../templates/theme-scope';
 import { useLook } from '../active-look';
@@ -22,7 +24,7 @@ import { windowActionsOf } from '../workspace/workspace-actions';
 import { stackId, windowName, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
-import { pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
+import { iconIdOf, pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
 import { RightClick, type Menus, type MenuWindow } from './right-click';
 import { SearchField, SearchKeys, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
@@ -134,23 +136,48 @@ function TaskGroup({
   );
 }
 
-function DesktopIcon({ node, twice, open, children }: { node: Part; twice: boolean; open: () => void; children: ReactNode }) {
+function DesktopIcon({
+  node,
+  twice,
+  open,
+  icons,
+  children,
+}: {
+  node: Part;
+  twice: boolean;
+  open: () => void;
+  icons: DesktopIconsHere;
+  children: ReactNode;
+}) {
   const [chosen, setChosen] = useState(false);
   const touched = useRef(false);
+  const id = iconIdOf(node);
+  const removable = Boolean(id && !id.startsWith('page:'));
+  const { start, dragged } = useIconDrag({ id, movable: icons.movable, removable, over: icons.hover, drop: icons.drop });
   return (
     <button
       type="button"
       part="desktop.icon"
       className="shell-control"
-      data-state={chosen ? 'active' : undefined}
+      data-icon={id}
+      data-state={chosen || (icons.hovered && id === binIcon) ? 'active' : undefined}
+      style={icons.styleOf(id)}
       {...statusOf(node.row)}
       {...own(node.classes)}
-      onPointerDown={({ pointerType }) => {
-        touched.current = pointerType === 'touch';
+      onPointerDown={(event) => {
+        touched.current = event.pointerType === 'touch';
+        if (twice && event.button === 2) setChosen(true);
+        start(event);
       }}
       onBlur={() => setChosen(false)}
+      onKeyDown={(event) => {
+        if (event.key !== 'Delete' || !id || !icons.movable) return;
+        event.preventDefault();
+        icons.remove(id);
+      }}
       onClick={({ detail }) => {
-        if (!twice || touched.current || detail === 0) open();
+        if (dragged()) setChosen(twice);
+        else if (!twice || touched.current || detail === 0) open();
         else setChosen(true);
       }}
       onDoubleClick={() => {
@@ -228,6 +255,13 @@ const iconLists = (nodes: readonly TemplateNode[]): string[] =>
     node.type === 'repeat' && usesPart(node.children, 'desktop.icon') ? [node.items] : 'children' in node ? iconLists(node.children) : [],
   );
 
+const opensBin = (nodes: readonly TemplateNode[]): boolean =>
+  nodes.some(
+    (node) =>
+      (node.type === 'part' && node.name === 'desktop.icon' && node.action === 'open-page' && node.target?.join('') === 'bin') ||
+      ('children' in node && opensBin(node.children)),
+  );
+
 export function createThemeShell({
   shell,
   start = defaultStart,
@@ -252,6 +286,7 @@ export function createThemeShell({
 }): ComponentType<ShellProps> {
   const picture = createPictures(icons, asset);
   const onDesktop = iconLists(shell).filter((name) => name !== 'pages');
+  const hasBin = opensBin(shell);
   const listsWindows = usesPart(shell, 'taskbar.task');
   const hasStart = usesPart(shell, 'taskbar.start');
   const hasSwitcher = usesPart(shell, 'taskbar.switcher');
@@ -286,12 +321,14 @@ export function createThemeShell({
     };
     const plain = useThemeScope(shell, given);
     const order = useIconOrder();
+    const { press, discard, question } = useTemplateActions();
+    const remove = (id: string) => press({ action: 'delete-icon', target: id })?.();
+    const desktop = useDesktopIcons({ on: hasBin, lists: plain.lists, small, area, sorted: order !== 'default', discard, remove });
     const scope = {
       ...plain,
-      lists: { ...plain.lists, ...Object.fromEntries(onDesktop.map((name) => [name, orderIcons(plain.lists[name] ?? [], order)])) },
+      lists: { ...plain.lists, ...Object.fromEntries(onDesktop.map((name) => [name, orderIcons(desktop.rows(name), order)])) },
     };
     const format = useFormat();
-    const { press, question } = useTemplateActions();
     const byId = new Map(tasks.map((task) => [task.id, task]));
     // The windows stand elsewhere now.
     useLayoutEffect(() => {
@@ -340,7 +377,7 @@ export function createThemeShell({
           case 'desktop.icon': {
             const press = pressOf(node, host);
             return press ? (
-              <DesktopIcon node={node} twice={twice} open={press}>
+              <DesktopIcon node={node} twice={twice} open={press} icons={desktop}>
                 {children}
               </DesktopIcon>
             ) : null;

@@ -379,3 +379,18 @@ body:has(.theme-shell) .desktop-search-query {
 :root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.button.close"] {
   flex-shrink: 0;
 }
+.theme-shell :is([part~="desktop.icons"], [part~="taskbar"]) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.theme-shell [part~="desktop.icons"]:has([data-icon="page:bin"]) [data-icon] {
+  touch-action: pinch-zoom;
+  -webkit-touch-callout: none;
+}
+.theme-shell .shell-dragged {
+  position: fixed;
+  z-index: 105;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
+}

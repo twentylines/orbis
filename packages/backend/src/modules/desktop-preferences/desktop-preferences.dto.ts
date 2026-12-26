@@ -6,12 +6,24 @@ import { desktopColourPresetSchema, desktopWallpaperPresetSchema } from '@runtip
 
 const widgetId = type.enumerated('applications', 'activity', 'storage', 'attention');
 const widgetList = widgetId.array().narrow((items) => items.length <= 4 && new Set(items).size === items.length);
+const iconId = /^(?:app|link|page):.{1,200}$/;
+const iconRecord = (value: Record<string, unknown>) => Object.keys(value).length <= 1024 && Object.keys(value).every((id) => iconId.test(id));
+const cell = type('1 <= number.integer <= 999');
+const desktopIcons = type({
+  since: 'number >= 0',
+  'places?': type({ '[string]': type([cell, cell]) }).narrow(iconRecord),
+  'removed?': type({ '[string]': type({ at: 'number >= 0', 'made?': 'number >= 0', 'gone?': 'true' }).onUndeclaredKey('delete') }).narrow(iconRecord),
+  'added?': type('string <= 210')
+    .array()
+    .narrow((items) => items.length <= 1024 && items.every((id) => iconId.test(id))),
+}).onUndeclaredKey('delete');
 const workspace = type({
   'layout?': workspaceLayoutSchema,
   order: widgetList,
   hidden: widgetList,
   wide: widgetList,
   'showAllApps?': 'boolean',
+  'desktopIcons?': desktopIcons,
   'pinnedApps?': type('string > 2 & string <= 180')
     .array()
     .narrow((items) => items.length <= 512 && new Set(items).size === items.length && items.every((item) => /^[^:]+:[^:]+$/.test(item))),

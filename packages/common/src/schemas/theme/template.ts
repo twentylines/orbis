@@ -696,7 +696,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         action = chosen;
         const kind = actions[chosen].target;
         const to = given.get('target');
-        const app = Boolean(kind && ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) || targetLists[kind]?.includes(inside ?? '')));
+        const app = Boolean(
+          kind &&
+            ((kind === 'app' && (name === 'menu.app' || name === 'page.app')) ||
+              (kind === 'icon' && (name === 'menu.app' || name === 'menu.icon')) ||
+              targetLists[kind]?.includes(inside ?? '')),
+        );
         if (chosen === 'open-page') opensPages = true;
         if (part === 'checkbox' && !ticks.includes(chosen)) {
           report(written ?? tag, `A tick box cannot do "${chosen}".`, `It takes ${ticks.join(', ')}. Use a button for the rest.`);
@@ -708,7 +713,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
             `"${chosen}" needs target="...".`,
             kind === 'app'
               ? 'Write the id of the app, or use it inside <repeat items="apps">.'
-              : kind === 'link' || kind === 'server' || kind === 'task'
+              : kind === 'link' || kind === 'server' || kind === 'task' || kind === 'icon'
                 ? `Use it inside <repeat items="${targetLists[kind]?.[0]}">.`
                 : kind === 'order'
                   ? `Write target="${iconOrders.join('", "')}".`
@@ -721,7 +726,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           return null;
         }
         if (!kind && to) report(to, `"${chosen}" has no target.`, 'Remove it.');
-        if ((kind === 'link' || kind === 'server' || kind === 'task') && to) report(to, `"${chosen}" opens its entry of the list.`, 'Remove target.');
+        if ((kind === 'link' || kind === 'server' || kind === 'task' || kind === 'icon') && to)
+          report(to, `"${chosen}" ${kind === 'icon' ? 'is about' : 'opens'} its entry of the list.`, 'Remove target.');
         else if (kind && to?.value) {
           if (kind === 'app') {
             if (!/^[a-z0-9][a-z0-9._-]*(?::[a-z0-9][a-z0-9._-]*)?$/i.test(to.value)) {

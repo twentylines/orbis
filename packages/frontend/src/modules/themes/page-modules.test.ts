@@ -4,6 +4,7 @@ import { expect, test } from 'vitest';
 import { appSections } from '@/modules/app/containers/app-workspace/app-sections';
 import { appsSections } from '@/modules/app/pages/apps-sections';
 import { askSections, searchSections } from '@/modules/ask/ask-sections';
+import { binSections } from '@/modules/bin/bin-sections';
 import { homeSections } from '@/modules/dashboard/pages/home-sections';
 import { pageCategories } from './workspace/page-registry';
 
@@ -13,6 +14,7 @@ const parts: Partial<Record<PageName | 'app', readonly { id: string; label: stri
   app: appSections,
   assistant: askSections,
   search: searchSections,
+  bin: binSections,
 };
 
 const offered = (page: PageName | 'app') =>
