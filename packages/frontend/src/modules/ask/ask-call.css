@@ -53,6 +53,23 @@
 .ask-call-card > .ask-note {
   margin: 14px 0 0;
 }
+.ask-call-note > :is(strong, strong + span) {
+  display: block;
+}
+.ask-call-note > strong {
+  font-size: 1rem;
+  font-weight: 680;
+}
+.ask-call-note > strong + span {
+  margin-top: 2px;
+  color: var(--desktop-menu-muted);
+  font-size: 0.875rem;
+  font-weight: 450;
+}
+.ask-call-note > .orbis-notification-actions {
+  display: block;
+  margin-block: -8px -10px;
+}
 .ask-call-note:has(> .ask-call-card) {
   display: grid;
   gap: 12px;
