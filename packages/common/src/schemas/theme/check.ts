@@ -10,7 +10,6 @@ import {
   lists as knownLists,
   suggest,
   templateNames,
-  templatesToCome,
   type Engine,
   type TemplateName,
   type TokenName,
@@ -217,8 +216,6 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
       lists: { ...(names?.lists ?? within<{ fields: Record<string, ValueType> }>(knownLists, name)), ...options.lists },
     });
     if (add(template.messages, kind === 'theme')) continue;
-    if (templatesToCome.includes(name))
-      note(path, 'This Orbis does not show this template yet.', 'The look of Orbis stays there. The rest of the theme works.', 'warning');
     templates[name] = template.nodes;
     for (const entry of template.classes) classes.add(entry);
     for (const entry of template.assets) used.add(entry);
