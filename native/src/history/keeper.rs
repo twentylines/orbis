@@ -30,7 +30,7 @@ use crate::{disk, files};
 const ORBIS: &str = "orbis";
 /// Letters and digits that nobody mixes up.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
+pub(super) const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 /// The disks the apps had at the last run, so that one that went away is noticed.
 pub(crate) const MOUNTS: &str = "backups/history-mounts.json";
 const PLACE: &str = "backups/history-place.json";
@@ -109,7 +109,7 @@ pub fn condition(root: &Path) -> io::Result<Condition> {
 }
 
 /// The history that is there. One in a chosen folder always exists, so without it the disk is away.
-fn find(root: &Path) -> io::Result<Option<PathBuf>> {
+pub(super) fn find(root: &Path) -> io::Result<Option<PathBuf>> {
     let at = place(root)?;
     let there = Repository::exists(&at);
     let Some(Chosen { folder, history }) = choice(root)? else {
@@ -308,7 +308,10 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
 }
 
 pub fn list(repository: &Repository) -> io::Result<Value> {
-    let (snapshots, _) = repository.snapshots()?;
+    Ok(describe_moments(&repository.snapshots()?.0))
+}
+
+pub(super) fn describe_moments(snapshots: &BTreeMap<String, Snapshot>) -> Value {
     let mut runs: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
     let mut starts: HashMap<&str, i64> = HashMap::new();
     for snapshot in snapshots.values() {
@@ -323,7 +326,7 @@ pub fn list(repository: &Repository) -> io::Result<Value> {
     let mut servers = HashMap::new();
     let mut sizes = HashMap::<&str, u64>::new();
     let mut whole: HashMap<&str, bool> = HashMap::new();
-    for (name, snapshot) in &snapshots {
+    for (name, snapshot) in snapshots {
         let run = snapshot.tag("run:").unwrap_or_default();
         reasons.insert(run, snapshot.tag("why:").unwrap_or_default());
         if let Some(bytes) = snapshot.number("added:") {
@@ -331,7 +334,7 @@ pub fn list(repository: &Repository) -> io::Result<Value> {
         }
         if snapshot.tag("app:").is_none() {
             servers.insert(run, &snapshot.hostname);
-            whole.insert(run, is_whole(snapshot, &snapshots));
+            whole.insert(run, is_whole(snapshot, snapshots));
         }
         if let Some(size) = snapshot.number("bytes:") {
             let bytes = sizes.entry(run).or_default();
@@ -358,7 +361,7 @@ pub fn list(repository: &Repository) -> io::Result<Value> {
             "parts": parts,
         })
     };
-    Ok(runs.into_iter().rev().map(moment).collect())
+    runs.into_iter().rev().map(moment).collect()
 }
 
 fn remove(repository: &Repository, snapshots: &BTreeMap<String, Snapshot>, run: &str) -> io::Result<()> {
@@ -507,6 +510,16 @@ impl Moment {
     }
 
     pub fn from_repository(repository: Repository, run: &str, expected: Option<&str>) -> io::Result<Self> {
+        let all = repository.snapshots()?.0;
+        Self::select(repository, run, expected, &all)
+    }
+
+    pub(super) fn select(
+        repository: Repository,
+        run: &str,
+        expected: Option<&str>,
+        all: &BTreeMap<String, Snapshot>,
+    ) -> io::Result<Self> {
         let gone = || refuse("This moment is no longer in the history.");
         let mut moment = Self {
             repository,
@@ -514,7 +527,6 @@ impl Moment {
             orbis: None,
             apps: BTreeMap::new(),
         };
-        let all = moment.repository.snapshots()?.0;
         if let Some(expected) = expected {
             let parts = all.iter().filter(|(_, snapshot)| snapshot.tag("run:") == Some(run));
             if crate::history::recovery::seal(parts.map(|(id, _)| id.as_str())) != expected {
@@ -531,7 +543,7 @@ impl Moment {
                     Some(app) => drop(moment.apps.insert(app.to_owned(), part)),
                     None => {
                         moment.orbis = Some(part);
-                        moment.whole = is_whole(snapshot, &all);
+                        moment.whole = is_whole(snapshot, all);
                     }
                 }
             }

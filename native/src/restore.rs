@@ -599,7 +599,24 @@ impl Restorer<'_> {
 
     pub(crate) fn review(&self, moment: &str, app: Option<&str>, room: u64) -> io::Result<Value> {
         let moment = Moment::open(&self.root, &self.place.state, moment)?;
-        let mut review = self.inspect(&moment, app)?;
+        self.review_open(&moment, app, room)
+    }
+
+    pub(crate) fn preview(&self, moment: &Moment, spot: &Spot) -> io::Result<Value> {
+        if spot.path.is_empty() {
+            self.review_open(
+                moment,
+                spot.app.as_deref(),
+                crate::history::repository::ROOM + (32 << 20),
+            )
+        } else {
+            let (app, _, _) = spot.item()?;
+            self.inspect_target(moment, Some(app), Some(spot))
+        }
+    }
+
+    fn review_open(&self, moment: &Moment, app: Option<&str>, room: u64) -> io::Result<Value> {
+        let mut review = self.inspect(moment, app)?;
         if app.is_none() {
             let (orbis, apps) = moment.sizes(None)?;
             let data = backup::app_data(self.docker, &self.root)?;

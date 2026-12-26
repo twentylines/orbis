@@ -10,7 +10,7 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -22,6 +22,7 @@ use crate::files::{self, setting};
 use crate::guard::{identifier, is_identifier};
 use crate::history::browse::{self, Spot};
 use crate::history::keeper;
+use crate::history::reader::Reader;
 use crate::history::schedule::Schedule;
 use crate::hold;
 use crate::http::refuse;
@@ -806,17 +807,11 @@ pub struct Order<'a> {
     pub label: Option<String>,
 }
 
-#[derive(PartialEq)]
-struct HistoryStamp {
-    changed: SystemTime,
-    key: [u8; 32],
-    config: [u8; 32],
-}
-
 struct Review {
     spot: Spot,
     at: Instant,
     without_safety: bool,
+    seal: Option<String>,
 }
 
 pub struct Backups {
@@ -829,7 +824,7 @@ pub struct Backups {
     /// Keys of checked backups, so nobody has to type a password twice.
     keys: Mutex<HashMap<String, (Key, Instant)>>,
     recovery: Mutex<HashMap<String, crate::history::recovery::Session>>,
-    moments: Mutex<Option<(HistoryStamp, Value)>>,
+    reader: Option<Reader>,
     /// Moments that were checked, and for which app.
     looks: Mutex<HashMap<String, Review>>,
 }
@@ -845,7 +840,7 @@ impl Backups {
             apart: false,
             keys: Mutex::default(),
             recovery: Mutex::default(),
-            moments: Mutex::default(),
+            reader: None,
             looks: Mutex::default(),
         }
     }
@@ -926,6 +921,7 @@ impl Backups {
             return;
         };
         let Ok(active) = self.units.active(UNITS) else { return };
+        self.stop_reading();
         self.store.adopt();
         settle(&self.store, &self.docker, &active);
         for backup in expired(&self.store.list()) {
@@ -938,6 +934,7 @@ impl Backups {
 
     /// The right to begin, end or remove a backup. Nothing else begins, starts apps or settles a backup until it is gone.
     fn admitted(&self) -> io::Result<(File, File)> {
+        self.stop_reading();
         let admission = hold::admit(&self.state, hold::LONGEST)?;
         let power = hold::attempt(&self.state, hold::SOON)?;
         let power = power.ok_or_else(|| refuse("Orbis is just starting or stopping. Try again in a moment."))?;
@@ -1008,6 +1005,7 @@ impl Backups {
 
     /// Gives the work to a unit of its own. The key never appears in a command line.
     fn send(&self, unit: &str, id: &str, action: &str, key: &[u8]) -> io::Result<()> {
+        self.stop_reading();
         let keys = self.state.join("keys");
         files::directory(&keys, 0o700)?;
         files::replace(&keys.join(id), key, 0o600)?;
@@ -1072,7 +1070,13 @@ impl Backups {
         self.tidy();
         let schedule = Schedule::read(&self.store.root);
         let clock = (now() / 1000) as i64;
-        let read = || keeper::tidying(&self.state).map_or_else(|| self.moments(), Ok);
+        let read = || match keeper::tidying(&self.state) {
+            Some(moments) => {
+                self.stop_reading();
+                Ok(moments)
+            }
+            None => self.moments(),
+        };
         let moments = read().or_else(|error| {
             if error.to_string() == crate::history::repository::BUSY {
                 read()
@@ -1104,31 +1108,25 @@ impl Backups {
         })
     }
 
-    /// Reading them takes a moment, and pages ask often.
-    fn moments(&self) -> io::Result<Value> {
-        let place = keeper::place(&self.store.root)?;
-        let stamp = || -> Option<HistoryStamp> {
-            let changed = fs::metadata(place.join("snapshots")).ok()?.modified().ok()?;
-            let key = keeper::secret(&self.state).ok()??;
-            let config = crate::history::repository::read_small(&place.join("config")).ok()?;
-            Some(HistoryStamp {
-                changed,
-                key: Sha256::digest(key).into(),
-                config: Sha256::digest(config).into(),
-            })
-        };
-        let changed = stamp();
-        let mut known = files::locked(&self.moments);
-        if let (Some((at, moments)), Some(changed)) = (&*known, &changed)
-            && at == changed
-        {
-            return Ok(moments.clone());
+    pub fn with_reader(mut self) -> Self {
+        self.reader = Some(Reader::default());
+        self
+    }
+
+    pub(crate) fn stop_reading(&self) {
+        if let Some(reader) = &self.reader {
+            reader.stop();
         }
-        let moments = keeper::moments(&self.store.root, &self.state)?;
-        // Another change right after this one could get the same time.
-        let settled = |at: &HistoryStamp| at.changed.elapsed().is_ok_and(|age| age > Duration::from_secs(2));
-        *known = changed.filter(settled).map(|at| (at, moments.clone()));
-        Ok(moments)
+    }
+
+    fn moments(&self) -> io::Result<Value> {
+        if let Some(reader) = &self.reader
+            && keeper::place(&self.store.root)?.join("config").is_file()
+        {
+            return reader.ask(&self.program, "moments", &());
+        }
+        self.stop_reading();
+        keeper::moments(&self.store.root, &self.state)
     }
 
     pub fn schedule(&self, wanted: &Value) -> io::Result<Value> {
@@ -1150,7 +1148,6 @@ impl Backups {
         let admitted = self.admitted()?;
         self.alone()?;
         work(&self.store.root, &self.state)?;
-        *files::locked(&self.moments) = None;
         drop(admitted);
         Ok(self.history())
     }
@@ -1276,6 +1273,10 @@ impl Backups {
     }
 
     pub(crate) fn reviewed(&self, mut found: Value, spot: Spot) -> io::Result<Value> {
+        let seal = found
+            .as_object_mut()
+            .and_then(|fields| fields.remove("snapshotSeal"))
+            .and_then(|seal| seal.as_str().map(str::to_owned));
         found["until"] = json!(now() + REVIEWED.as_millis() as u64);
         let mut looks = files::locked(&self.looks);
         looks.retain(|_, review| review.at.elapsed() < REVIEWED);
@@ -1290,6 +1291,7 @@ impl Backups {
                 spot,
                 at: Instant::now(),
                 without_safety: found["withoutSafety"] == true,
+                seal,
             },
         );
         Ok(found)
@@ -1303,6 +1305,12 @@ impl Backups {
 
     /// Reads in the history in a program of its own, which gives its memory back when it is done.
     fn ask(&self, action: &str, question: &impl Serialize) -> io::Result<Value> {
+        if let Some(reader) = &self.reader
+            && action != "inspect"
+            && !self.apart
+        {
+            return reader.ask(&self.program, action, question);
+        }
         let mut command = Command::new(if self.apart {
             "systemd-run".as_ref()
         } else {
@@ -1504,7 +1512,8 @@ impl Backups {
             spot.item()?;
         }
         self.free()?;
-        let known = self.moments()?;
+        self.stop_reading();
+        let known = keeper::moments(&self.store.root, &self.state)?;
         let found = known.each().find(|one| one["id"] == moment);
         let found = found.ok_or_else(|| refuse("This moment is no longer in the history."))?;
         if !found["parts"].each().any(|part| part["app"].as_str() == app) {
@@ -1516,6 +1525,11 @@ impl Backups {
                 .get(review_id)
                 .filter(|review| review.spot == spot && review.at.elapsed() < REVIEWED)
                 .ok_or_else(|| refuse("Check again what would be replaced."))?;
+            if let Some(seal) = &review.seal
+                && *seal != crate::history::recovery::seal(found["parts"].each().map(|part| part["id"].text()))
+            {
+                return Err(refuse("The selected moment changed. Check it again."));
+            }
             if review.without_safety && !accept_without_safety {
                 return Err(refuse(
                     "Confirm that you want to go back without a safety moment. Unsaved data will be lost.",
