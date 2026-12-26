@@ -13,11 +13,10 @@ import {
   type Icon,
 } from '@tabler/icons-react';
 import type { AssistantLook, AssistantMessage, AssistantPage, AssistantPart } from '@runtipi/common/schemas/assistant';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { AskSpinner } from './ask-doing';
-import { AskMark } from './ask-mark';
 import {
   endings,
   type Kind,
@@ -180,25 +179,6 @@ export function Looks({
   );
 }
 
-const readable = 700;
-/** Keeps a sentence long enough to be read when the next one follows at once. */
-function useSteady(words: string) {
-  const [shown, setShown] = useState(words);
-  const since = useRef(0);
-  useEffect(() => {
-    if (words === shown) return;
-    const timer = window.setTimeout(
-      () => {
-        since.current = performance.now();
-        setShown(words);
-      },
-      Math.max(0, since.current + readable - performance.now()),
-    );
-    return () => window.clearTimeout(timer);
-  }, [words, shown]);
-  return shown;
-}
-
 /** The step that is worked on, or nothing while an answer is thought out. */
 export function currentStep({ parts, now }: AssistantMessage, nameOf?: NameOf) {
   const doing = [...parts].reverse().find((part) => part.type === 'action' && part.isAutomatic && part.state === 'running');
@@ -209,15 +189,4 @@ export function currentStep({ parts, now }: AssistantMessage, nameOf?: NameOf) {
   if (!now) return undefined;
   const words = wordsOf(now, nameOf);
   return `Reading ${now.subject ? words : words.charAt(0).toLowerCase() + words.slice(1)}`;
-}
-
-/** What happens at this moment, as a line of the answer: light leaves the still mark along its arms and passes over the words. */
-export function Now({ step }: { step?: string }) {
-  const words = useSteady(step ?? 'Thinking');
-  return (
-    <p part="chat.note" className="ask-now">
-      <AskMark size={18} lit />
-      <span key={words}>{words}</span>
-    </p>
-  );
 }

@@ -2,7 +2,8 @@ import type { AssistantAction, AssistantLook, AssistantMessage } from '@runtipi/
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { currentStep, Looks, Now } from './ask-activity';
+import { currentStep, Looks } from './ask-activity';
+import { Now } from './ask-now';
 
 vi.mock('@/components/app-logo/app-logo', () => ({ AppLogo: () => null }));
 afterEach(() => {
