@@ -365,6 +365,49 @@ services:
       });
     });
 
+    describe('Docker with SELinux', () => {
+      const docker = (...SecurityOptions: string[]) => ({ info: async () => ({ SecurityOptions }) }) as unknown as Dockerode;
+      const socket = '/var/run/docker.sock:/var/run/docker.sock';
+      const options = async (
+        volumes: unknown[],
+        user?: string,
+        given?: string[],
+        engine = docker('name=seccomp,profile=builtin', 'name=selinux'),
+      ) => {
+        const input = composeWithPorts([]);
+        const web = { ...input.services.web, volumes, ...(given && { security_opt: given }) };
+        const builder = await DockerComposeBuilder.forApp(engine, {}, '192.168.1.20', user);
+        const compose = { ...input, services: { web } } as DynamicComposeSchemaYaml;
+        return yaml.parse(builder.getDockerCompose(compose, {}, urn, subnet)).services.web.security_opt;
+      };
+
+      it.each([
+        [socket],
+        ['/etc/localtime:/etc/localtime:ro'],
+        ['${MEDIA_FOLDER}:/media'],
+        ['${ROOT_FOLDER_HOST}/../secret:/x'],
+        [{ type: 'bind', source: '/', target: '/server' }],
+      ])('lets an app use the files of the server it names (%j)', async (volume) => {
+        expect(await options([volume])).toEqual(['label=disable']);
+        expect(await options([volume], undefined, undefined, docker('name=seccomp'))).toBeUndefined();
+      });
+
+      it('leaves an app with its own folders closed off', async () => {
+        const own = ['${APP_DATA_DIR}/data:/data', '$APP_DATA_DIR/x:/x', '${ROOT_FOLDER_HOST}/media:/media', 'cache:/cache', '/anonymous'];
+        expect(await options([...own, { type: 'volume', source: 'cache', target: '/c' }])).toBeUndefined();
+      });
+
+      it('looks at the own Compose file too and never overrules a chosen label', async () => {
+        const mine = (extra = '') => `services:\n  web:\n    volumes: ['/mnt/films:/films']\n${extra}`;
+        expect(await options([], mine())).toEqual(['label=disable']);
+        expect(await options([], mine("    security_opt: ['label=type:films_t']\n"))).toBeUndefined();
+        expect(await options([socket], undefined, ['label:type:spc_t'])).toEqual(['label:type:spc_t']);
+        expect(await options([socket], undefined, ['no-new-privileges:true'])).toEqual(['no-new-privileges:true', 'label=disable']);
+        expect(await options([], 'services: [')).toBeUndefined();
+        expect(await options([], "services: { web: { devices: ['/dev/ttyUSB0'] } }")).toEqual(['label=disable']);
+      });
+    });
+
     it.each([
       mainPort,
       '$APP_PORT:80/tcp',

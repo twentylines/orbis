@@ -214,6 +214,7 @@ export async function installFreshApp(input: {
     await stage.confirmFreshBaseline(repository);
     await storage.verify(stage, false);
     await stage.pinFreshImages(await docker.getAppImagePinSource(input.appUrn, stage.id));
+    const since = Math.floor(Date.now() / 1000);
     if (!input.form.skipRun) {
       await owned();
       if (!(await plan.isCurrent())) throw fail();
@@ -224,7 +225,10 @@ export async function installFreshApp(input: {
       await plan.activate().catch(refuse);
     }
     await input.report('verifying');
-    await storage.verify(stage, !input.form.skipRun);
+    await storage.verify(stage, !input.form.skipRun).catch(async (error: unknown) => {
+      if (!input.form.skipRun) refused ??= await docker.gaveUp(input.appUrn, since);
+      throw error;
+    });
     refused = undefined;
     await owned();
     if (!(await plan.isCurrent())) throw fail();

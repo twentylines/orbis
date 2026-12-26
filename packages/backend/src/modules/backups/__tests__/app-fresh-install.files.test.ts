@@ -353,6 +353,7 @@ async function fixture(
       const helper = children.get(helperId);
       if (helper) helper.State = { ...never(), Status: 'exited', ExitCode: options.helper, StartedAt: '2026-11-22T00:00:01Z' };
       await fs.writeFile(path.join(data, 'accepted-after-start'), 'keep-new-data');
+      if (options.fault === 'gives-up') Object.assign(value.State, { Running: false, Restarting: true, Pid: 0, ExitCode: 101 });
       if (options.fault === 'start-partial') value.State.Health = { Status: 'unhealthy' };
       if (options.fault === 'start-lost' || options.fault === 'start-partial') throw new Error('Synthetic lost activation reply');
     },
@@ -360,6 +361,7 @@ async function fixture(
   const service = {
     prepareAppUninstallCleanup: async () => async () => {},
     takeFailureLog: () => undefined,
+    gaveUp: async () => (options.fault === 'gives-up' ? new Error('The app could not be started. web stopped with exit code 101.') : undefined),
     discardFailedAppUpdate: () => discardStagedUpdate(pins, urn, metadata),
     composeApp: async () => {
       throw new Error('No Compose file');
@@ -527,6 +529,11 @@ it('allows uninstall after a verified failed first start only', async () => {
   await requireAppImagePinUpdate(f.pins, urn);
   expect(await hasInstallRequestHold(root, urn)).toBe(true);
   expect(await fs.readdir(f.metadata)).toContain('config.json');
+});
+
+it('says which container gave up right after the start', async () => {
+  const f = await fixture({ fault: 'gives-up' });
+  expect(await f.execute()).toMatchObject({ success: false, message: 'The app could not be started. web stopped with exit code 101.' });
 });
 
 it('keeps the recovery guard if any container has started', async () => {

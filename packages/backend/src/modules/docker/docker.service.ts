@@ -777,6 +777,12 @@ export class DockerService {
     }
   }
 
+  /** An app can start and give up a moment later. Says which container did, and keeps what it printed. */
+  public async gaveUp(appUrn: AppUrn, since: number) {
+    const failed = await readFailedContainers(appUrn, since).catch(() => undefined);
+    if (failed?.reason) return new Error(await this.filteredFailure(appUrn, `${CANNOT_START} ${failed.reason}`, failed.text));
+  }
+
   private async filteredFailure(appUrn: AppUrn, reason: string, text?: string) {
     try {
       const [app, user] = await Promise.all([this.appFilesManager.getAppEnv(appUrn), this.appFilesManager.getUserEnv(appUrn)]);

@@ -109,7 +109,12 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);
       const architecture = config.get('architecture');
-      const builder = await DockerComposeBuilder.forApp(this.docker, targetForm, config.get('internalIp'));
+      const builder = await DockerComposeBuilder.forApp(
+        this.docker,
+        targetForm,
+        config.get('internalIp'),
+        (await appFilesManager.getUserComposeFile(appUrn))?.content,
+      );
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
       await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);
       await update.recordUpdateSettings(settings);
