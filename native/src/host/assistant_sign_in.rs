@@ -361,8 +361,8 @@ mod tests {
         assert_eq!(claude("pro\nanna@example.com", ""), None);
         assert_eq!(of(json!({ "claudeAiOauth": {} })), None);
         // {"email":"anna@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}
-        let token = "e30.eyJlbWFpbCI6ImFubmFAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19.x";
-        assert_eq!(of(json!({ "tokens": { "id_token": token } })).unwrap(), "plus");
+        let signed = "e30.eyJlbWFpbCI6ImFubmFAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19.x";
+        assert_eq!(of(json!({ "tokens": { "id_token": signed } })).unwrap(), "plus");
         assert_eq!(of(json!({ "tokens": { "id_token": "broken" } })), None);
         assert_eq!(
             of(json!({ "OPENAI_API_KEY": "secret", "tokens": null })).unwrap(),

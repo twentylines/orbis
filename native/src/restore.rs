@@ -652,16 +652,22 @@ impl Restorer<'_> {
             backup::stop_all(self.docker, &running)?;
             // What is replaced can be brought back as well.
             keep_app(&worker, app, &id, *known)?;
-            self.owns_volumes(&worker, app, &data, volumes)?;
+            let owned = self.owns_volumes(&worker, app, &data, volumes)?;
             pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
             let mut fixed = files::mounts()?;
-            fixed.extend(backup::linked(&data)?);
-            let new = near.join("data");
-            if new.is_dir() {
-                self.exchange(record, &new, &backup::place(&data, &folder), &fixed)?;
+            let mut places = vec![("data".to_owned(), backup::place(&data, &folder))];
+            places.extend(owned.into_iter().map(|(name, path)| (format!("volume.{name}"), path)));
+            for (name, path) in &places {
+                protect_mounts(&files::real(path), &near, Path::new(name), &fixed)?;
             }
-            self.fill_volumes(record, volumes, |name| near.join(format!("volume.{name}")), &fixed)?;
+            fixed.extend(backup::linked(&data)?);
+            for (name, path) in places {
+                let new = near.join(name);
+                if new.is_dir() {
+                    self.exchange(record, &new, &path, &fixed)?;
+                }
+            }
             let written = record.change.written.clone();
             record.complete(&Vec::from_iter(written.iter().map(PathBuf::as_path)))
         };
@@ -670,7 +676,13 @@ impl Restorer<'_> {
     }
 
     /// The name of a volume says nothing about whose it is now, and a running program must not lose its data.
-    fn owns_volumes(&self, worker: &Worker, app: &str, data: &Path, volumes: &[Volume]) -> io::Result<()> {
+    fn owns_volumes(
+        &self,
+        worker: &Worker,
+        app: &str,
+        data: &Path,
+        volumes: &[Volume],
+    ) -> io::Result<Vec<(String, PathBuf)>> {
         let wanted = |name: &str| volumes.iter().any(|volume| volume.name == name);
         let taken = |name: &str, by: &str| {
             Err(refuse(format!(
@@ -678,9 +690,9 @@ impl Restorer<'_> {
             )))
         };
         if volumes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
-        let plan = worker.plan(&Backup::default(), data, None)?;
+        let mut plan = worker.plan(&Backup::default(), data, None)?;
         for (urn, own) in &plan.volumes {
             if let Some((name, _)) = own.iter().find(|(name, _)| urn != app && wanted(name)) {
                 return taken(name, urn);
@@ -716,7 +728,9 @@ impl Restorer<'_> {
                 return taken(name, details["Name"].text().trim_start_matches('/'));
             }
         }
-        Ok(())
+        let mut owned = plan.volumes.remove(app).unwrap_or_default();
+        owned.retain(|(name, _)| wanted(name));
+        Ok(owned)
     }
 
     fn fill_volumes(

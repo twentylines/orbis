@@ -7,6 +7,7 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Subject } from 'rxjs';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { clusterOrigin, clusterRequest, privateAddress } from './cluster-transport';
@@ -33,9 +34,23 @@ const stateSchema = type({
   'address?': { url: 'string', 'certificate?': { pem: 'string', sha256: 'string' } },
   'access?': type({ id: 'string', assistantFrom: accessSchema }).array().atMostLength(12),
   'replica?': replicaSchema,
-  'rollout?': { id: 'string', tool: 'string', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
+  'rollout?': { id: 'string', tool: 'string', 'at?': 'number', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
   'receipts?': type({ pairing: 'string', id: 'string', task: 'string', tool: 'string', 'app?': 'string' }).array().atMostLength(256),
   'admin?': { id: 'string', name: 'string', secret: 'string' },
+  'pairingKey?': 'string',
+  'pairingRequest?': 'string',
+  'confirming?': type({
+    id: 'string',
+    target: 'string',
+    key: 'string',
+    peer: peerSchema,
+    owner: 'number',
+    digits: 'string',
+    expiresAt: 'number',
+    'cancelled?': 'boolean',
+  })
+    .array()
+    .atMostLength(12),
   peers: peerSchema.array().atMostLength(12),
   'invite?': { hash: 'string', expiresAt: 'number', 'ownerId?': 'number', 'authVersion?': '2' },
   'sent?': 'number.integer >= 0',
@@ -44,6 +59,24 @@ const stateSchema = type({
 });
 export type ClusterState = typeof stateSchema.infer;
 export type ClusterPeer = typeof peerSchema.infer;
+export type Confirmation = NonNullable<ClusterState['confirming']>[number];
+
+export function clearMembership(state: ClusterState) {
+  delete state.confirming;
+  delete state.pairingRequest;
+  state.role = 'standalone';
+  state.peers = [];
+  delete state.group;
+  delete state.replica;
+  delete state.receipts;
+  delete state.rollout;
+  delete state.access;
+  delete state.admin;
+  delete state.invite;
+  state.nonces = [];
+  delete state.received;
+}
+
 export function clusterName(value: unknown, fallback?: string): string {
   if (value === undefined && fallback) return fallback;
   if (typeof value !== 'string' || !value.trim() || value.trim().length > 64 || /\p{Cc}/u.test(value)) {
@@ -60,6 +93,13 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
 
 /** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
 const inFlight = 256;
+export function acceptNonce(state: ClusterState, nonce: string) {
+  state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
+  if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === nonce))
+    throw new UnauthorizedException('Cluster request has already been used or rate limited.');
+  state.nonces.push({ value: nonce, expiresAt: Date.now() + 120_000 });
+}
+
 export function groupOf(state: ClusterState): ClusterGroup {
   const mainId = state.admin?.id ?? state.id;
   return state.group ?? { arrangement: 'main', mainId, counter: 0, author: mainId };
@@ -71,12 +111,17 @@ export function assistantFrom(state: ClusterState, id: string): AssistantFrom {
   );
 }
 
+const membersOf = ({ role, group, admin, peers }: ClusterState) =>
+  JSON.stringify([role, group?.arrangement, group?.mainId, admin?.id, peers.map(({ id }) => id)]);
+
 @Injectable()
 export class ClusterStateService {
   private readonly stop = new AbortController();
   private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cached: ClusterState | null = null;
+  /** A server came or went, or somebody else is in charge. */
+  readonly members = new Subject<void>();
   constructor(private readonly config: ConfigurationService) {}
 
   private file() {
@@ -113,6 +158,7 @@ export class ClusterStateService {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await writePrivateFile(file, `${JSON.stringify(state)}\n`);
       this.cached = structuredClone(state);
+      if (membersOf(state) !== membersOf(JSON.parse(before))) this.members.next();
       return result;
     });
     this.queue = pending.catch(() => undefined);
@@ -194,10 +240,8 @@ export class ClusterStateService {
       const identity = { from: source.id, pairing };
       this.check(state, identity, message.body);
       const last = state.received?.find((item) => item.pairing === pairing);
-      state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
-      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === message.nonce) || (last && message.seq <= last.seq - inFlight))
-        throw new UnauthorizedException('Cluster request has already been used or rate limited.');
-      state.nonces.push({ value: message.nonce, expiresAt: Date.now() + 120_000 });
+      if (last && message.seq <= last.seq - inFlight) throw new UnauthorizedException('Cluster request has already been used or rate limited.');
+      acceptNonce(state, message.nonce);
       const active = new Set([...state.peers, ...(state.admin ? [state.admin] : [])].map((p) => pairingId(p.id, state.id, p.secret)));
       state.received = [
         ...(state.received ?? []).filter((item) => item.pairing !== pairing && active.has(item.pairing)),
@@ -279,17 +323,7 @@ export class ClusterStateService {
   leave() {
     return this.transaction((state) => {
       if (state.role === 'admin' && state.peers.length) throw new ConflictException('Remove paired servers before deleting this cluster.');
-      state.role = 'standalone';
-      state.peers = [];
-      delete state.group;
-      delete state.replica;
-      delete state.receipts;
-      delete state.rollout;
-      delete state.access;
-      delete state.admin;
-      delete state.invite;
-      state.nonces = [];
-      delete state.received;
+      clearMembership(state);
       return { left: true };
     });
   }

@@ -393,6 +393,9 @@ impl<'a> Saver<'a> {
                 return Ok(None);
             }
         };
+        if (info.dev(), info.ino()) == self.repository.identity {
+            return Ok(None);
+        }
         let mut node = Node::of(name, &info);
         node.extended_attributes = extended;
         let kind = info.file_type();

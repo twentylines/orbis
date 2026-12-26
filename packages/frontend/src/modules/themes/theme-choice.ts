@@ -1,6 +1,6 @@
 import type { ColourMode } from '@/desktop/colour-mode';
 import { requestJson } from '@/lib/dashboard-json';
-import { staysPlain, type Who } from './active-look';
+import { noteOperator, staysPlain, type Who } from './active-look';
 
 export type LookAddress = { id: string; name: string; version: string; api: number; url: string };
 export type ThemeChoice = {
@@ -44,10 +44,11 @@ const ask = (who: Who, request: { method?: string; body?: unknown; signal?: Abor
       const problem = (await response.json().catch(() => null)) as { message?: unknown } | null;
       return new Error(typeof problem?.message === 'string' ? problem.message : 'The server did not answer.');
     },
-  }) as Promise<ThemeChoice>;
+  }) as Promise<ThemeChoice & { manage?: boolean }>;
 
 export async function readChoice(who: Who, signal?: AbortSignal): Promise<ThemeChoice> {
-  const choice = await ask(who, { signal });
+  const { manage, ...choice } = await ask(who, { signal });
+  noteOperator(manage === true);
   remember(who, choice.look !== null);
   return choice;
 }

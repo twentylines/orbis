@@ -128,8 +128,17 @@ fn find(root: &Path) -> io::Result<Option<PathBuf>> {
     Ok(Some(at))
 }
 
+pub fn hold_place(state: &Path) -> io::Result<fs::File> {
+    let lock = files::lock_file(&state.join("history-place.lock"))?;
+    if !files::try_lock(&lock)? {
+        return Err(refuse("The backup location is in use. Try again in a moment."));
+    }
+    Ok(lock)
+}
+
 /// From now on the history is kept in this folder, or next to Orbis again. The one from before stays where it is.
-pub fn settle_in(root: &Path, state: &Path, data: &Path, folder: Option<&Path>) -> io::Result<()> {
+pub fn settle_in(root: &Path, state: &Path, roots: &[PathBuf], folder: Option<&Path>) -> io::Result<()> {
+    let _held = hold_place(state)?;
     let file = root.join(PLACE);
     let Some(folder) = folder else {
         return match fs::remove_file(&file) {
@@ -142,10 +151,13 @@ pub fn settle_in(root: &Path, state: &Path, data: &Path, folder: Option<&Path>) 
     }
     let folder = files::real(folder);
     // It would become a part of itself, or go away together with what it protects.
-    if [root, data].iter().any(|own| folder.starts_with(files::real(own))) {
-        return Err(refuse("Choose a folder outside of Orbis and its app data."));
-    }
     let at = folder.join(FOLDER);
+    let actual = files::real(&at);
+    for own in roots {
+        if files::within(&at, own)? || (actual != at && files::within(&actual, own)?) {
+            return Err(refuse("Choose a folder outside of Orbis and the data it backs up."));
+        }
+    }
     if Repository::exists(&at) {
         // A server without a history can take one over. It asks for the key then.
         if let Some(secret) = secret(state)? {
@@ -155,7 +167,7 @@ pub fn settle_in(root: &Path, state: &Path, data: &Path, folder: Option<&Path>) 
             })?;
         }
     } else {
-        Repository::initialize(&at, || secret(state)?.map_or_else(|| new_secret(state), Ok))?;
+        Repository::initialize(&at, || secret_or_new(state))?;
     }
     Chosen::save(root, folder)
 }
@@ -197,7 +209,10 @@ pub fn confirm(state: &Path, end: &str) -> io::Result<()> {
 }
 
 /// Seven groups of four, which is more than anybody can guess.
-fn new_secret(state: &Path) -> io::Result<String> {
+fn secret_or_new(state: &Path) -> io::Result<String> {
+    if let Some(key) = secret(state)? {
+        return Ok(key);
+    }
     let letters = random::<28>()?.map(|byte| char::from(LETTERS[usize::from(byte % 32)]));
     let text = letters.chunks(4).map(String::from_iter).collect::<Vec<_>>().join("-");
     files::replace(&key_file(state), text.as_bytes(), 0o600)?;
@@ -213,7 +228,7 @@ fn open(root: &Path, state: &Path) -> io::Result<Repository> {
             let at = place(root)?;
             files::directory(&root.join("backups"), 0o700)?;
             files::directory(&at, 0o700)?;
-            let mut repository = Repository::initialize(&at, || secret(state)?.map_or_else(|| new_secret(state), Ok))?;
+            let mut repository = Repository::initialize(&at, || secret_or_new(state))?;
             repository.claim()?;
             Ok(repository)
         }
@@ -322,12 +337,8 @@ pub fn start_over(root: &Path, state: &Path) -> io::Result<()> {
     let name = at.file_name().unwrap_or_default().to_string_lossy();
     let aside = format!("{name}-locked-{}", files::clock().as_secs());
     files::rename(&at, &at.with_file_name(aside))?;
-    match fs::remove_file(key_file(state)) {
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
     if let Some(folder) = chosen(root)? {
-        Repository::initialize(&at, || new_secret(state))?;
+        Repository::initialize(&at, || secret_or_new(state))?;
         Chosen::save(root, folder)?;
     }
     Ok(())
@@ -956,7 +967,10 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
         if run.backup.total.is_none() {
             let apps = plan.stages.iter().flat_map(|urn| run.of_app(&plan, urn));
             let all = apps.chain(run.of_orbis()?).map(|(_, path)| files::real(&path));
-            run.backup.total = Some(all.map(|path| crate::install::size(&path)).sum());
+            run.backup.total = Some(
+                all.map(|path| crate::install::size_except(&path, Some(run.repository.identity)))
+                    .sum(),
+            );
         }
         let inner = places(&plan, &run.data)?;
         let skip = |path: &Path| own(path) || inner.contains(path);

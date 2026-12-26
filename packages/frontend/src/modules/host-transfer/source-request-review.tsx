@@ -48,16 +48,15 @@ export function SourceRequestReview({
       onClose();
     }
   };
-  const submit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!request || request.status !== 'awaiting-approval' || busy || disabled) return;
-    const values = new FormData(event.currentTarget);
-    const declining = (event.nativeEvent as SubmitEvent).submitter?.getAttribute('value') === 'reject';
+  const decide = (declining: boolean) => {
+    const fields = form.current;
+    if (!fields || !request || request.status !== 'awaiting-approval' || busy || disabled) return;
+    const values = new FormData(fields);
     const credentials = {
       password: String(values.get('password') ?? ''),
       ...(values.get('totpCode') ? { totpCode: String(values.get('totpCode')) } : {}),
     };
-    event.currentTarget.reset();
+    fields.reset();
     setError(null);
     if (!credentials.password || (user?.totpEnabled && !/^\d{6}$/.test(credentials.totpCode ?? ''))) {
       setError(user?.totpEnabled ? 'Type your password and authentication code.' : 'Type your password.');
@@ -80,6 +79,10 @@ export function SourceRequestReview({
           abort.current = null;
         }
       });
+  };
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    decide(false);
   };
   return (
     <Dialog
@@ -117,22 +120,10 @@ export function SourceRequestReview({
               {request.status !== 'awaiting-approval' ? <InlineFeedback>This request is over.</InlineFeedback> : null}
               {error ? <InlineFeedback>{error}</InlineFeedback> : null}
               <div className="receiver-request-actions">
-                <Button
-                  type="submit"
-                  name="decision"
-                  value="reject"
-                  formNoValidate
-                  disabled={busy || disabled || request.status !== 'awaiting-approval'}
-                >
+                <Button type="button" disabled={busy || disabled || request.status !== 'awaiting-approval'} onClick={() => decide(true)}>
                   Decline
                 </Button>
-                <Button
-                  type="submit"
-                  name="decision"
-                  value="approve"
-                  intent="primary"
-                  disabled={busy || disabled || request.status !== 'awaiting-approval'}
-                >
+                <Button type="submit" intent="primary" disabled={busy || disabled || request.status !== 'awaiting-approval'}>
                   {busy ? 'Checking…' : 'Approve'}
                 </Button>
               </div>

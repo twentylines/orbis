@@ -126,7 +126,9 @@ export async function post(
         response.on('end', () => {
           if (!response.statusCode || response.statusCode < 200 || response.statusCode >= 300) {
             const status = response.statusCode;
-            if (status === 404 || status === 401 || status === 405)
+            if (endpoint === '/api/cluster/pairing/peer/recover' && (status === 401 || status === 404))
+              reject(new HttpException('Unknown pairing request.', status));
+            else if (status === 404 || status === 401 || status === 405)
               reject(pairing ? new ConflictException(outdated) : new BadGatewayException(outdated));
             else if (pairing && status === 429) reject(new HttpException('Too many pairing requests. Wait a minute.', 429));
             else if (pairing && status === 409) reject(new ConflictException('The other server is already paired or has a pending request.'));

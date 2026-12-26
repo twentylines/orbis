@@ -475,7 +475,7 @@ fn a_disk_that_is_gone_for_good_can_be_given_up() {
         let (new, away) = (drive(&server, "new"), server.folder.join("away"));
         relocate(&server, &new).unwrap();
         let mover = mover(&server);
-        mover.go_on(false).unwrap_err();
+        mover.go_on(&json!({"copy": false, "id": "old"})).unwrap_err();
         fs::write(new.join("app-data/store/photos/picture"), "newer").unwrap();
         if !keep {
             let old = mover.status().unwrap()["old"][0]["path"].text().to_owned();
@@ -486,13 +486,42 @@ fn a_disk_that_is_gone_for_good_can_be_given_up() {
         if copied {
             let words = ["-a", away.to_str().unwrap(), new.to_str().unwrap()];
             crate::systemd::run("cp", &words, Duration::from_secs(20)).unwrap();
-            mover.go_on(true).unwrap();
+            let shown = mover.status().unwrap();
+            let choice = json!({"copy": true, "id": shown["missing"]["copyId"]});
+            fs::rename(&new, server.folder.join("first")).unwrap();
+            crate::systemd::run("cp", &words, Duration::from_secs(20)).unwrap();
+            assert!(mover.go_on(&choice).unwrap_err().to_string().contains("changed"));
+            let current = mover.status().unwrap();
+            mover
+                .go_on(&json!({"copy": true, "id": current["missing"]["copyId"]}))
+                .unwrap();
             assert!(disk::missing(&server.place.state).is_none());
             assert_eq!(picture(&server), "newer");
             continue;
         }
-        assert_eq!(mover.status().unwrap()["missing"]["since"].is_u64(), keep);
-        let status = mover.go_on(false).unwrap();
+        let shown = mover.status().unwrap();
+        assert_eq!(shown["missing"]["since"].is_u64(), keep);
+        let choice = json!({"copy": false, "id": shown["missing"]["fallbackId"]});
+        assert!(
+            mover
+                .go_on(&json!({"copy": false}))
+                .unwrap_err()
+                .to_string()
+                .contains("Reload")
+        );
+        if keep {
+            let old = Path::new(shown["old"][0]["path"].text());
+            let gone = server.folder.join("gone");
+            fs::rename(old, &gone).unwrap();
+            server.fake.took();
+            assert!(mover.go_on(&choice).unwrap_err().to_string().contains("changed"));
+            assert!(server.fake.took().is_empty());
+            let empty = mover.status().unwrap();
+            fs::rename(gone, old).unwrap();
+            let stale = json!({"copy": false, "id": empty["missing"]["fallbackId"]});
+            assert!(mover.go_on(&stale).unwrap_err().to_string().contains("changed"));
+        }
+        let status = mover.go_on(&choice).unwrap();
         assert_eq!(
             (&status["missing"], &status["path"]),
             (&Value::Null, &json!(home(&server)))
@@ -641,6 +670,34 @@ fn apps_run_again_when_the_system_disk_is_full() {
     server.rescue().unwrap();
     crate::partial::clear(&state).unwrap();
     same(&before, &see(&server), "full");
+}
+
+#[test]
+fn an_old_copy_overlapping_the_backup_history_stays() {
+    for inside in [true, false] {
+        let server = Server::new("old-history");
+        let disk = drive(&server, "new");
+        let backups = server.backups();
+        let old = if inside {
+            backups.move_history(disk.to_str()).unwrap();
+            disk.join("orbis-history/app-data")
+        } else {
+            disk.join("app-data")
+        };
+        relocate(&server, old.parent().unwrap()).unwrap();
+        relocate(&server, &server.root).unwrap();
+        if !inside {
+            backups.move_history(old.join("store").to_str()).unwrap();
+        }
+        let mover = mover(&server);
+        let path = old.to_str().unwrap();
+        let error = mover.remove(path, |_| Ok(())).unwrap_err();
+        assert!(error.to_string().contains("backup history"), "{error}");
+        assert!(mover.remove_now(path).is_err());
+        assert!(old.join("store/photos/picture").exists());
+        assert_eq!(backups.history()["place"]["state"], "ready");
+        assert!(server.fake.runs("photos"));
+    }
 }
 
 #[test]

@@ -20,7 +20,7 @@ vi.mock('@/desktop/cluster', () => ({
 }));
 const request: ClusterPairingRequest = {
   id: 'one',
-  url: 'http://192.168.0.30',
+  url: 'http://192.168.1.30',
   name: 'Atlas',
   clusterName: 'Home',
   digits: '482913',
@@ -41,13 +41,13 @@ afterEach(() => {
 test('asks a server by its plain address, compares the number and tells when both agreed', async () => {
   const onPaired = vi.fn();
   show(<PairServer onClose={() => undefined} onPaired={onPaired} />);
-  fireEvent.change(screen.getByLabelText('Address of the other server'), { target: { value: '192.168.0.30' } });
+  fireEvent.change(screen.getByLabelText('Address of the other server'), { target: { value: '192.168.1.30' } });
   press('Connect');
   expect(await screen.findByRole('img', { name: 'Number 4 8 2 9 1 3' })).toBeTruthy();
   press('Numbers match');
   expect(await screen.findByText(/Approve it there/)).toBeTruthy();
   expect(asked).toEqual([
-    ['/pairing/requests', { url: 'http://192.168.0.30', confirmRequest: true }],
+    ['/pairing/requests', { url: 'http://192.168.1.30', confirmRequest: true }],
     ['/pairing/requests/outgoing/one/approve', { digits: '482913' }],
   ]);
   expect(onPaired).not.toHaveBeenCalled();
@@ -82,3 +82,19 @@ test('the asked server needs its own password, and declining needs none', async 
   await waitFor(() => expect(asked).toHaveLength(2));
   expect(asked[1]).toEqual(['/pairing/requests/incoming/one/cancel', {}]);
 });
+
+test('another request never takes the place of the one whose password is being typed', async () => {
+  const other = { ...request, id: 'two', name: 'Borealis', digits: '111222' };
+  lists.incoming = [request, other];
+  show(<PairingRequests onPaired={() => undefined} />);
+  fireEvent.change(await screen.findByLabelText('Your password on this server'), { target: { value: 'pass' } });
+  lists.incoming = [other, request];
+  await new Promise((resolve) => setTimeout(resolve, 2500));
+  expect(screen.getByText('Atlas')).toBeTruthy();
+  lists.incoming = [{ ...request, status: 'cancelled' }, other];
+  expect(await screen.findByText('Borealis', {}, { timeout: 4000 })).toBeTruthy();
+  expect((screen.getByLabelText('Your password on this server') as HTMLInputElement).value).toBe('');
+  press('Approve');
+  expect(await screen.findByText('Type your password.')).toBeTruthy();
+  expect(asked).toEqual([]);
+}, 12_000);

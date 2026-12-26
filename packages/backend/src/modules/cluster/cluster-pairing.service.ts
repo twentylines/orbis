@@ -1,3 +1,4 @@
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   BadRequestException,
   ConflictException,
@@ -5,6 +6,7 @@ import {
   HttpException,
   Injectable,
   NotFoundException,
+  type OnApplicationBootstrap,
   type OnModuleDestroy,
   UnauthorizedException,
 } from '@nestjs/common';
@@ -14,13 +16,27 @@ import { UserRepository } from '../user/user.repository';
 import { acceptOffer, type Channel, ephemeral, offer, openOffer } from '../host-transfer/transfer-channel';
 import { requestFields, requestId, requestSecret, requestTerminal } from '../host-transfer/receiver-request.types';
 import { transferLimits } from '../host-transfer/transfer-transport';
-import { ClusterStateService, clusterName, type ClusterState } from './cluster-state.service';
+import { ClusterStateService, acceptNonce, clearMembership, clusterName, type ClusterState, type Confirmation } from './cluster-state.service';
 import { clusterOrigin, post, privateAddress, outdated } from './cluster-transport';
+import { inbound, outbound } from './cluster-wire';
+import { pairingId } from './cluster-certificate';
 
+const forgotten = 24 * 60 * 60_000;
+const recoveryPath = '/api/cluster/pairing/peer/recover';
+const recoveryKey = (seed: string, id: string) => createHmac('sha256', seed).update(id).digest('hex');
 type Identity = { id: string; name: string; url: string };
 type Job = { view: View; local: Identity; remote: Identity; channel: Channel; committing?: boolean };
-type Incoming = { address: string; commit: string; expiresAt: number; pending?: ReturnType<typeof ephemeral>; job?: Job; owner?: number };
+type Incoming = {
+  address: string;
+  commit: string;
+  expiresAt: number;
+  pending?: ReturnType<typeof ephemeral>;
+  job?: Job;
+  owner?: number;
+  key?: string;
+};
 type Outgoing = Job & { owner: number; target: string; timer?: NodeJS.Timeout; polling?: boolean };
+type Restored = { owner: number; view: View; committing: true };
 type Control = 'status' | 'confirm' | 'cancel';
 const missing = () => new NotFoundException('Pairing request expired or unavailable.');
 const invalid = () => new BadRequestException('Pairing could not be verified. Start again.');
@@ -35,7 +51,7 @@ const messages = {
   expired: 'Pairing expired. Start again.',
   failed: 'Pairing was not confirmed. Check both servers.',
 };
-function update(job: Job, status: View['status']) {
+function update(job: Pick<Job, 'view'>, status: View['status']) {
   job.view.status = status;
   job.view.message = messages[status];
 }
@@ -52,9 +68,12 @@ function check(job: Job | undefined): asserts job is Job {
 }
 
 @Injectable()
-export class ClusterPairingService implements OnModuleDestroy {
+export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDestroy {
+  private retry?: NodeJS.Timeout;
+  private delay = 3000;
+  private resuming = false;
   private incoming = new Map<string, Incoming>();
-  private outgoing = new Map<string, Outgoing>();
+  private outgoing = new Map<string, Outgoing | Restored>();
   private creating = false;
   private stop = new AbortController();
   constructor(
@@ -90,10 +109,15 @@ export class ClusterPairingService implements OnModuleDestroy {
       if (now >= entry.expiresAt + transferLimits.pendingMs || !entry.job) this.incoming.delete(id);
     }
     for (const [id, job] of this.outgoing) {
-      if (job.view.expiresAt > now || job.committing) continue;
-      clearTimeout(job.timer);
-      job.channel.destroy();
-      if (!requestTerminal.has(job.view.status)) update(job, 'expired');
+      if (job.view.expiresAt > now) continue;
+      if ('channel' in job) {
+        clearTimeout(job.timer);
+        job.channel.destroy();
+      }
+      if (!requestTerminal.has(job.view.status)) {
+        update(job, 'expired');
+        if (job.committing) job.view.message = 'The other server did not answer. If it comes back, pairing finishes by itself.';
+      }
       if (now >= job.view.expiresAt + transferLimits.pendingMs) this.outgoing.delete(id);
     }
   }
@@ -168,6 +192,12 @@ export class ClusterPairingService implements OnModuleDestroy {
       const user = await this.auth.verifySensitiveAction(owner, password, totpCode);
       if (!user.operator) throw new UnauthorizedException();
       await this.owner(owner);
+      if (approve) {
+        entry.key = await this.state.transaction((state) => {
+          state.pairingKey ??= randomBytes(32).toString('hex');
+          return recoveryKey(state.pairingKey, id);
+        });
+      }
       check(job);
       update(job, approve ? 'approved' : 'rejected');
       return { ...job.view };
@@ -196,6 +226,7 @@ export class ClusterPairingService implements OnModuleDestroy {
           state.name = job.view.clusterName;
           state.serverName = job.local.name;
           state.role = 'member';
+          state.pairingRequest = job.view.id;
           state.admin = { id: job.remote.id, name: job.remote.name, secret };
           state.peers = [{ ...job.remote, secret, insecureLan: false }];
           state.nonces = [];
@@ -211,7 +242,26 @@ export class ClusterPairingService implements OnModuleDestroy {
         job.committing = false;
       }
     }
-    return job.channel.reply(seq, { status: job.view.status });
+    return job.channel.reply(seq, { status: job.view.status, key: job.view.status === 'approved' ? entry.key : undefined });
+  }
+
+  async recover(raw: unknown, address: string) {
+    const { id, packet } = requestFields(raw, ['id', 'packet'], 8192);
+    if (!privateAddress(address) || !requestId(id)) throw invalid();
+    return this.state.transaction((state) => {
+      if (!state.pairingKey) throw missing();
+      const query = inbound(recoveryPath, packet, state.id, recoveryKey(state.pairingKey, id));
+      this.clean();
+      const job = this.incoming.get(id)?.job;
+      if (job?.committing) throw busy();
+      const complete =
+        state.pairingRequest === id && state.admin?.id === query.from && pairingId(query.from, state.id, state.admin.secret) === query.body.pairing;
+      const cancel = query.body.cancel === true;
+      if (complete && cancel) clearMembership(state);
+      acceptNonce(state, query.nonce);
+      if (job && (job.view.status === 'approved' || (complete && cancel))) update(job, cancel ? 'cancelled' : 'failed');
+      return query.respond(this.state.address(state), async () => (complete && !cancel ? 'complete' : 'failed'));
+    });
   }
 
   async create(owner: number, raw: unknown) {
@@ -220,8 +270,12 @@ export class ClusterPairingService implements OnModuleDestroy {
     const target = clusterOrigin(input.url).origin;
     const name = input.name === undefined ? undefined : clusterName(input.name);
     this.clean();
-    if (this.creating || this.outgoing.size >= transferLimits.jobs || [...this.outgoing.values()].some((e) => !requestTerminal.has(e.view.status)))
-      throw busy();
+    if (this.creating || [...this.outgoing.values()].some((e) => !e.committing && !requestTerminal.has(e.view.status))) throw busy();
+    if (this.outgoing.size >= transferLimits.jobs) {
+      const oldest = [...this.outgoing.values()].find((job) => requestTerminal.has(job.view.status));
+      if (!oldest) throw busy();
+      this.outgoing.delete(oldest.view.id);
+    }
     this.creating = true;
     let channel: Channel | undefined;
     try {
@@ -240,7 +294,7 @@ export class ClusterPairingService implements OnModuleDestroy {
       const accepted = acceptOffer(pair, response, { server: local, clusterName: state.name, name });
       const { id, reveal } = accepted;
       channel = accepted.channel;
-      if (this.outgoing.has(id)) throw invalid();
+      if (this.outgoing.has(id) || state.confirming?.some((item) => item.id === id)) throw invalid();
       const reply = await post(target, '/api/cluster/pairing/peer/reveal', reveal, undefined, false, this.stop.signal);
       const remote = identity(requestFields(channel.read(reply, reveal.proof.seq, false), ['server'], 4096).server);
       this.admin(state, target, remote);
@@ -272,9 +326,9 @@ export class ClusterPairingService implements OnModuleDestroy {
   private async send(job: Outgoing, action: Control) {
     const input = job.channel.request(job.view.id, action);
     const result = await post(job.target, `/api/cluster/pairing/peer/${action}`, input, undefined, false, this.stop.signal);
-    const { status } = requestFields(job.channel.read(result, input.seq, false), ['status']);
+    const { status, key } = requestFields(job.channel.read(result, input.seq, false), ['status', 'key']);
     if (typeof status !== 'string' || !Object.hasOwn(messages, status)) throw invalid();
-    return status as View['status'];
+    return { status: status as View['status'], key };
   }
 
   private validate(job: Outgoing, state: ClusterState) {
@@ -283,38 +337,152 @@ export class ClusterPairingService implements OnModuleDestroy {
       throw missing();
   }
 
+  private end(id: string, status: View['status']) {
+    const job = this.outgoing.get(id);
+    if (job && !requestTerminal.has(job.view.status)) update(job, status);
+  }
+
+  private async finish(entry: Confirmation, status: View['status']) {
+    const removed: string[] = [];
+    const result = await this.state.transaction((state) => {
+      const list = state.confirming;
+      const pending = list?.find((item) => item.id === entry.id && item.key === entry.key);
+      if (!list || !pending || this.stop.signal.aborted) return;
+      if (status === 'complete') {
+        if (pending.cancelled) return;
+        if (!state.peers.some((peer) => peer.id === pending.peer.id && peer.secret === pending.peer.secret)) {
+          try {
+            this.admin(state, pending.target, pending.peer);
+          } catch (error) {
+            if (!(error instanceof ConflictException || error instanceof ForbiddenException)) throw error;
+            pending.cancelled = true;
+            return 'failed';
+          }
+          state.peers.push(pending.peer);
+        }
+        for (const older of list.slice(0, list.indexOf(pending))) {
+          if (older.peer.id === entry.peer.id || older.target === entry.target) removed.push(older.id);
+        }
+      }
+      state.confirming = list.filter((item) => item !== pending && !removed.includes(item.id));
+      if (!state.confirming.length) delete state.confirming;
+      return pending.cancelled ? 'cancelled' : status;
+    });
+    for (const id of removed) this.end(id, 'failed');
+    if (result) this.end(entry.id, result);
+    if (result === 'failed' && status === 'complete') this.retryLater();
+  }
+
+  async onApplicationBootstrap() {
+    const state = await this.state.read().catch(() => undefined);
+    if (!state) return this.retryLater();
+    for (const item of state.confirming ?? []) {
+      const { id, peer, digits, owner, expiresAt, cancelled } = item;
+      if (cancelled || expiresAt + transferLimits.pendingMs <= Date.now()) continue;
+      const view: View = {
+        id,
+        name: peer.name,
+        url: peer.url,
+        clusterName: state.name,
+        digits,
+        expiresAt,
+        status: 'approved',
+        message: messages.approved,
+      };
+      this.outgoing.set(id, { owner, view, committing: true });
+    }
+    if (state.confirming?.length) this.retryLater();
+  }
+
+  private retryLater(reset = true) {
+    if (reset) {
+      this.delay = 3000;
+      clearTimeout(this.retry);
+    }
+    if (this.stop.signal.aborted || this.resuming) return;
+    this.retry = setTimeout(() => void this.resume(), this.delay).unref();
+  }
+
+  private async resolve(state: ClusterState, entry: Confirmation) {
+    const { id, key, target, peer, cancelled } = entry;
+    const job = this.outgoing.get(id);
+    if (job && 'channel' in job && job.polling && !cancelled) return;
+    const pairing = pairingId(state.id, peer.id, peer.secret);
+    const query = outbound(recoveryPath, state.id, peer.id, key, 1, this.state.address(state), { pairing, cancel: cancelled });
+    let result: unknown;
+    try {
+      result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, false, this.stop.signal);
+    } catch (error) {
+      // The proxy of a server whose Core restarts says 404 too.
+      const unknown = error instanceof HttpException && [401, 404].includes(error.getStatus());
+      if (unknown && Date.now() >= entry.expiresAt + forgotten) return this.finish(entry, 'failed');
+      throw error;
+    }
+    const { status, answer } = query.read(result);
+    if (status !== 200 || (answer !== 'complete' && answer !== 'failed')) throw invalid();
+    await this.finish(entry, answer);
+  }
+
+  private async resume() {
+    this.resuming = true;
+    this.delay = Math.min(300_000, this.delay * 2);
+    let retry = true;
+    try {
+      const state = await this.state.read();
+      if (this.stop.signal.aborted) return;
+      await Promise.allSettled((state.confirming ?? []).map((entry) => this.resolve(state, entry)));
+      retry = Boolean((await this.state.read()).confirming?.length);
+    } catch {
+      retry = true;
+    } finally {
+      this.resuming = false;
+      if (retry || this.delay === 3000) this.retryLater(false);
+    }
+  }
+
   private async poll(job: Outgoing) {
     if (job.polling || requestTerminal.has(job.view.status) || this.stop.signal.aborted) return;
     clearTimeout(job.timer);
     job.polling = true;
+    let saved = false;
     try {
       this.clean();
       check(job);
-      const status = await this.send(job, 'status');
+      const { status, key } = await this.send(job, 'status');
       if (requestTerminal.has(job.view.status) || this.stop.signal.aborted) return;
       check(job);
       job.view.message = messages[job.view.status];
-      if ((status === 'approved' || status === 'complete') && job.view.status === 'approved') {
-        job.committing = true;
+      if (status === 'approved' && job.view.status === 'approved') {
         await this.owner(job.owner);
-        this.validate(job, await this.state.read());
-        const confirmed = status === 'complete' ? status : await this.send(job, 'confirm');
-        if (confirmed !== 'complete') return update(job, confirmed);
-        await this.state.transaction((state) => {
+        check(job);
+        job.committing = true;
+        if (!requestSecret(key)) throw new ConflictException(outdated);
+        const { id, digits, expiresAt } = job.view;
+        const peer = { ...job.remote, secret: job.channel.pairingSecret(), insecureLan: false };
+        const entry = { id, digits, expiresAt, target: job.target, key, peer, owner: job.owner };
+        const dropped = await this.state.transaction((state) => {
           this.validate(job, state);
-          state.peers.push({ ...job.remote, secret: job.channel.pairingSecret(), insecureLan: false });
+          if (Date.now() >= expiresAt) throw missing();
+          state.confirming ??= [];
+          state.confirming.push(entry);
+          if (state.confirming.length > 12) return state.confirming.shift();
         });
-        update(job, 'complete');
+        if (dropped) this.end(dropped.id, 'failed');
+        saved = true;
+        const confirmed = await this.send(job, 'confirm');
+        if (!requestTerminal.has(confirmed.status)) throw invalid();
+        await this.finish(entry, confirmed.status);
       } else if (status === 'complete') throw invalid();
       else if (requestTerminal.has(status)) update(job, status);
     } catch (error) {
-      if (job.committing && (error instanceof ForbiddenException || error instanceof ConflictException || error instanceof NotFoundException))
-        update(job, 'failed');
-      else if (!requestTerminal.has(job.view.status)) job.view.message = 'Connection lost. Retrying.';
+      if (saved) this.retryLater();
+      else if (error instanceof ForbiddenException || (job.committing && (error instanceof ConflictException || error instanceof NotFoundException)))
+        return update(job, 'failed');
+      if (!requestTerminal.has(job.view.status)) job.view.message = 'Connection lost. Retrying.';
     } finally {
-      job.committing = false;
+      if (!saved) job.committing = false;
       job.polling = false;
-      if (requestTerminal.has(job.view.status) || this.stop.signal.aborted) job.channel.destroy();
+      if (job.committing || requestTerminal.has(job.view.status) || this.stop.signal.aborted) job.channel.destroy();
       else this.schedule(job);
     }
   }
@@ -322,6 +490,7 @@ export class ClusterPairingService implements OnModuleDestroy {
   async approve(id: string, owner: number, raw: unknown) {
     const { digits } = requestFields(raw, ['digits']);
     const job = this.outgoing.get(id);
+    if (!job || !('channel' in job)) throw missing();
     check(job);
     if (job.owner !== owner || job.view.status !== 'awaiting-approval') throw missing();
     if (digits !== job.view.digits) throw new BadRequestException('The digits do not match. Cancel this request.');
@@ -332,11 +501,22 @@ export class ClusterPairingService implements OnModuleDestroy {
 
   async cancel(id: string, owner: number, incoming: boolean) {
     const outgoing = incoming ? undefined : this.outgoing.get(id);
+    if (outgoing && outgoing.owner !== owner) throw missing();
+    if (outgoing?.committing) {
+      if (Date.now() >= outgoing.view.expiresAt || requestTerminal.has(outgoing.view.status)) throw missing();
+      await this.state.transaction((state) => {
+        const pending = state.confirming?.find((entry) => entry.id === id && entry.owner === owner);
+        if (!pending) throw missing();
+        pending.cancelled = true;
+      });
+      update(outgoing, 'cancelled');
+      this.retryLater();
+      return { ...outgoing.view };
+    }
     const job = incoming ? this.incoming.get(id)?.job : outgoing;
     check(job);
-    if (outgoing && outgoing.owner !== owner) throw missing();
     update(job, 'cancelled');
-    if (outgoing) {
+    if (outgoing && 'channel' in outgoing) {
       clearTimeout(outgoing.timer);
       await this.send(outgoing, 'cancel').catch(() => undefined);
       job.channel.destroy();
@@ -346,8 +526,10 @@ export class ClusterPairingService implements OnModuleDestroy {
 
   onModuleDestroy() {
     this.stop.abort();
+    clearTimeout(this.retry);
     for (const entry of this.incoming.values()) entry.job?.channel.destroy();
     for (const job of this.outgoing.values()) {
+      if (!('channel' in job)) continue;
       clearTimeout(job.timer);
       job.channel.destroy();
     }

@@ -20,7 +20,7 @@ import { ClusterPlatformAccessService } from './cluster-platform-access';
 
 vi.unmock('node:fs');
 
-it('pairs two HTTP dashboards, sends encrypted reads and refusals, then migrates a saved address on authenticated contact', async () => {
+it.each(['delivered', 'lost'])('pairs HTTP dashboards with the reply %s and learns authenticated address changes', async (reply) => {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'pair-http-'));
   const wire: string[] = [];
   const server = async (ip: string, other: string) => {
@@ -73,6 +73,7 @@ it('pairs two HTTP dashboards, sends encrypted reads and refusals, then migrates
     const origin = await app.getUrl();
     return {
       app,
+      pairing,
       state,
       settings,
       port: new URL(origin).port,
@@ -103,7 +104,19 @@ it('pairs two HTTP dashboards, sends encrypted reads and refusals, then migrates
     const { id, digits } = (await a.post('', { url: `http://${ipB}:8080`, confirmRequest: true }).expect(201)).body;
     expect((await b.list()).body.incoming).toMatchObject([{ id, digits, name: 'Kitchen' }]);
     await b.post(`/incoming/${id}/approve`, { password: 'local-only', digits }).expect(202);
+    if (reply === 'lost') {
+      const control = b.pairing.control.bind(b.pairing);
+      vi.spyOn(b.pairing, 'control').mockImplementation(async (...args) => {
+        const result = await control(...args);
+        if (args[0] === 'confirm') throw new Error('Lost reply');
+        return result;
+      });
+    }
     await a.post(`/outgoing/${id}/approve`, { digits }).expect(202);
+    if (reply === 'lost') {
+      expect((await a.state.read()).confirming?.[0]?.id).toBe(id);
+      await vi.waitFor(async () => expect((await a.state.read()).peers).toHaveLength(1), { timeout: 6000 });
+    }
     expect((await a.list()).body.outgoing[0].status).toBe('complete');
     const member = (await b.state.read()).id;
     const admin = (await a.state.read()).id;

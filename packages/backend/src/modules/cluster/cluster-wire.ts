@@ -4,7 +4,11 @@ import { isRecord, sha256Hex, UUID_V4 } from '@/common/values';
 import { open, seal } from '../host-transfer/transfer-channel';
 import { requestFields } from '../host-transfer/receiver-request.types';
 
-export type PeerEndpoint = '/api/cluster/peer' | '/api/cluster/platform-access/peer' | '/api/cluster/settings-sync/peer';
+export type PeerEndpoint =
+  | '/api/cluster/pairing/peer/recover'
+  | '/api/cluster/peer'
+  | '/api/cluster/platform-access/peer'
+  | '/api/cluster/settings-sync/peer';
 export type PeerIdentity = { from: string; pairing: string };
 type Header = { from: string; to: string; seq: number; time: number; nonce: string };
 const invalid = () => new UnauthorizedException('Invalid encrypted cluster request.');

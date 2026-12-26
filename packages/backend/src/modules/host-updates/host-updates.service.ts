@@ -193,7 +193,7 @@ export type HostAppDataStatus = {
   path: string;
   home: string;
   split: string | null;
-  missing: null | { path: string; replaced: boolean; since: number | null };
+  missing: null | { path: string; replaced: boolean; copyId: string | null; since: number | null; fallbackId: string };
   move: null | {
     id: string;
     state: 'changing' | 'undoing' | 'complete' | 'undone';

@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use crate::backup;
 use crate::change::{self, Change, Record, Undo, now};
@@ -24,6 +25,7 @@ use crate::disk::{self, Disk, Mount, mounts};
 use crate::docker::{Docker, found};
 use crate::files::{self, real};
 use crate::guard::identifier;
+use crate::history::keeper;
 use crate::hold;
 use crate::http::refuse;
 use crate::install::{Page, answers, dashboard_answers, own, ports, running};
@@ -221,6 +223,18 @@ struct Old {
     /// Why it could not be removed.
     #[serde(default)]
     reason: Option<String>,
+}
+
+const CHANGED: &str = "The available app data changed. Check the options and choose again.";
+
+fn recovery_id(disk: &Disk, old: Option<&Old>, replacement: Option<&Mark>) -> io::Result<String> {
+    let mark = replacement.or_else(|| old.map(|one| &one.mark));
+    let here = match mark {
+        Some(mark) => Some(files::identity(&mark.path)?.ok_or_else(|| refuse(CHANGED))?),
+        None => None,
+    };
+    let choice = (&disk.mark, old.map(|one| one.at), mark, here);
+    Ok(crate::package::hex(Sha256::digest(serde_json::to_vec(&choice)?)))
 }
 
 /// Also those on disks that are not here now.
@@ -714,11 +728,15 @@ impl<'a> Mover<'a> {
             })
         });
         let missing = missing.map(|disk| -> io::Result<Value> {
+            let old = self.newest(disk)?;
+            let replacement = self.replaced(disk);
             Ok(json!({
                 "path": disk.mark.path,
                 "reason": disk.words(state),
-                "replaced": self.replaced(disk).is_some(),
-                "since": self.newest(disk)?.map(|old| old.at),
+                "replaced": replacement.is_some(),
+                "copyId": replacement.as_ref().map(|mark| recovery_id(disk, None, Some(mark))).transpose()?,
+                "since": old.as_ref().map(|old| old.at),
+                "fallbackId": recovery_id(disk, old.as_ref(), None)?,
             }))
         });
         Ok(json!({
@@ -1059,7 +1077,10 @@ impl<'a> Mover<'a> {
     /// Goes on with what is there instead of the missing disk, because somebody decided so. `copy` is the one that was
     /// made by hand. Otherwise it is the data from before the last move, or nothing at all. The missing disk is only an old
     /// copy from then on, so there are never two that count.
-    pub fn go_on(&self, copy: bool) -> io::Result<Value> {
+    pub fn go_on(&self, body: &Value) -> io::Result<Value> {
+        let (Some(copy), Some(id)) = (body["copy"].as_bool(), body["id"].as_str()) else {
+            return Err(refuse("Reload the page and confirm which app data to use."));
+        };
         let state = &self.place.state;
         let _held = hold::attempt(state, hold::SOON)?.ok_or_else(|| refuse(launch::BUSY))?;
         if change::read(state)?.is_some() {
@@ -1067,11 +1088,16 @@ impl<'a> Mover<'a> {
         }
         let disk = disk::missing(state).ok_or_else(|| refuse("The disk with the app data is there."))?;
         let home = &disk.home;
+        let (next, replacement) = if copy {
+            (None, Some(self.replaced(&disk).ok_or_else(|| refuse(CHANGED))?))
+        } else {
+            (self.newest(&disk)?, None)
+        };
+        if id != recovery_id(&disk, next.as_ref(), replacement.as_ref())? {
+            return Err(refuse(CHANGED));
+        }
         fs::write(state.join(AWAY), "")?;
-        if copy {
-            let mark = self
-                .replaced(&disk)
-                .ok_or_else(|| refuse("There is no copy of the app data in that place."))?;
+        if let Some(mark) = replacement {
             Disk::new(home, mark)?.write(state)?;
             disk::attach(self.units, state)?;
             return self.status();
@@ -1080,7 +1106,9 @@ impl<'a> Mover<'a> {
             self.docker.halt(&one.id, 30)?;
         }
         disk::detach(self.units, home)?;
-        let next = self.newest(&disk)?;
+        if next.as_ref().is_some_and(|old| !old.mark.is_here()) {
+            return Err(refuse(CHANGED));
+        }
         let mut old = left(state)?;
         old.retain(|one| {
             Some(&one.mark) != next.as_ref().map(|next| &next.mark) && one.mark.marker != disk.mark.marker
@@ -1132,6 +1160,15 @@ impl<'a> Mover<'a> {
             return Err(refuse(launch::BUSY));
         }
         disk::require(&self.place.state)?;
+        let history = real(&keeper::place(&self.root)?);
+        if files::within(&history, path)? {
+            return Err(refuse("This copy holds your backup history, so it cannot be removed."));
+        }
+        if files::within(path, &history)? {
+            return Err(refuse(
+                "This copy is inside your backup history, so it cannot be removed.",
+            ));
+        }
         let home = self.home()?;
         let used = [real(&home), home, place::app_data(&self.root), real(&self.root)];
         let shown = Disk::read(&self.place.state)?.is_some_and(|disk| disk.mark.marker == mark.marker);
@@ -1177,7 +1214,8 @@ impl<'a> Mover<'a> {
 
     pub fn remove_now(&self, path: &str) -> io::Result<()> {
         let path = Path::new(path);
-        if let Err(error) = self.removable(path).and_then(|mark| mark.delete(path)) {
+        let remove = |_held| self.removable(path)?.delete(path);
+        if let Err(error) = keeper::hold_place(&self.place.state).and_then(remove) {
             self.note(path, false, Some(error.to_string()))?;
             return Err(error);
         }
@@ -1491,7 +1529,7 @@ impl Desk {
             ("GET", "/v1/app-data") => mover.status(),
             ("POST", "/v1/app-data/check") => mover.check(folder),
             ("POST", "/v1/app-data/move") => mover.begin(folder, |unit, id| send(unit, "move", id)),
-            ("POST", "/v1/app-data/go-on") => mover.go_on(body["copy"] == true),
+            ("POST", "/v1/app-data/go-on") => mover.go_on(body),
             ("POST", "/v1/app-data/cancel") => mover.cancel(body["id"].text()),
             ("POST", "/v1/app-data/old/remove") => mover.remove(copy, |unit| send(unit, "remove", copy)),
             _ => Err(refuse("This server cannot do that.")),

@@ -242,7 +242,11 @@ export class Secrets {
   references(tool: string, input: Record<string, unknown>, allowRemote = false) {
     const names = new Set<string>();
     for (const [key, value] of Object.entries(input)) {
-      const matches = JSON.stringify(value)?.matchAll(reference) ?? [];
+      const matches =
+        JSON.stringify(value, (field, child) => {
+          if (field.includes('{{secret:')) throw new ToolError('Keep private values out of field names.');
+          return child;
+        })?.matchAll(reference) ?? [];
       for (const match of matches) {
         const name = String(match[1]);
         if (!allowRemote && !this.entries.has(name)) throw new ToolError('Unknown secret. Ask for it again.');
@@ -252,7 +256,9 @@ export class Secrets {
       }
     }
     const transfer = [...names].some((name) => !input.app || this.entries.get(name)?.app !== input.app);
-    return { names: [...names], transfer };
+    const local = [...names].filter((name) => this.entries.has(name));
+    const missing = [...names].filter((name) => !this.entries.has(name));
+    return { names: local, missing, transfer };
   }
   resolve(tool: string, input: Record<string, unknown>) {
     this.references(tool, input);

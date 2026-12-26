@@ -3,7 +3,7 @@ import { publicationFor } from './assistant-publication';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
-import { AssistantPeer, type PeerPlan, type PeerResult, servers } from './assistant-peer';
+import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
 import { AssistantRunner } from './assistant-runner';
 import { showView } from './assistant-view';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
@@ -1018,28 +1018,36 @@ export class AssistantService implements OnModuleDestroy {
         conversation.secrets ??= new Secrets();
         const secrets = conversation.secrets;
         if (secrets.mask(JSON.stringify(input)) !== JSON.stringify(input)) throw new ToolError('Use secret references only.');
-        const values = secrets.forPeer(tool, input);
-        if (values.length) {
-          const info = await cluster.exchange<{ id: string; assistantFrom: string }>(peer, { action: 'group', op: 'info' });
-          if (info.id !== peer.id || !['ask', 'all'].includes(info.assistantFrom)) throw new ToolError('This server does not allow that assistant.');
-        }
+        const app = String(input.app);
+        if (tool === 'write_app_file') input.text = secrets.capture(String(input.text), app);
+        if (typeof input.stdin === 'string') input.stdin = secrets.capture(input.stdin, app);
+        if (tool === 'app_request')
+          for (const key of ['json', 'form', 'headers', 'body']) if (input[key] !== undefined) input[key] = secrets.clean(input[key], app);
+        if (isRecord(input.settings) && ['install_app', 'change_app_settings'].includes(tool)) input.settings = secrets.clean(input.settings, app);
+        if (typeof input.command === 'string' && secrets.capture(input.command) !== input.command)
+          throw new ToolError('Use secret references in stdin.');
+        const { names } = secrets.references(tool, input, true);
+        const pairing = pairingId(state.id, peer.id, peer.secret);
         const audit = `Operator ${conversation.userId} from ${state.serverName} requested ${tool} on ${peer.name}`;
         const response = await cluster
           .exchange<PeerPlan>(peer, {
             action: 'assistant',
-            op: 'plan',
+            op: names.length ? 'planPrivate' : 'plan',
             id: randomUUID(),
             conversation: conversation.id,
             actor: conversation.userId,
             tool,
             input,
-            values,
           })
           .catch(() => ({ error: 'The paired server could not be reached or needs an update.' }));
         if ('error' in response) {
           this.logger.info(`${audit} — refused.`);
+          if (names.length && response.error === 'Invalid assistant request.')
+            throw new ToolError('Update Orbis on the paired server to use private values.');
           throw new ToolError(secrets.mask(response.error, true));
         }
+        if (names.length && (!('card' in response) || !response.binding))
+          throw new ToolError('Update Orbis on the paired server to use private values.');
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
           const read = secrets.mask(response.read, true);
@@ -1048,6 +1056,8 @@ export class AssistantService implements OnModuleDestroy {
           return read;
         }
         const { card, personal, access } = response;
+        const binding = names.length ? privatePlan(pairing, card, tool, input, names) : undefined;
+        if (binding !== response.binding) throw new ToolError('The paired request changed. Review it again.');
         if (
           card.type !== 'action' ||
           !['ask', 'all'].includes(access) ||
@@ -1067,11 +1077,11 @@ export class AssistantService implements OnModuleDestroy {
         if (!era || stop.signal.aborted) throw new ToolError('This answer ended.');
         const suggestion: Suggestion = {
           tool,
-          input: {},
+          input: binding ? input : {},
           era,
           plan: powerPlan(),
           personal,
-          remote: { id: peer.id, pairing: pairingId(state.id, peer.id, peer.secret), access },
+          remote: { id: peer.id, pairing, access, binding },
         };
         this.logger.info(`${audit} — planned.`);
         return this.offer(run, card, suggestion);
@@ -1459,12 +1469,25 @@ ${JSON.stringify({ requested, outcomes })}`;
       .finally(() => this.watching.delete(action.id));
   }
 
-  private async remote(suggestion: Suggestion, id: string, op: 'execute' | 'status' | 'stop', revision?: string) {
+  private async remote(
+    suggestion: Suggestion,
+    id: string,
+    op: 'execute' | 'status' | 'stop',
+    revision?: string,
+    values?: ReturnType<Secrets['forPeer']>,
+  ) {
     const { remote } = suggestion;
     if (!remote) throw new ToolError('Pairing unavailable.');
     const result = await this.cluster.send(
       remote.id,
-      { action: 'assistant', op, id, revision, confirmed: op === 'execute' ? !suggestion.automatic : undefined },
+      {
+        action: 'assistant',
+        op,
+        id,
+        revision,
+        ...(values && { values, binding: remote.binding }),
+        confirmed: op === 'execute' ? !suggestion.automatic : undefined,
+      },
       remote.pairing,
     );
     if (!isRecord(result)) throw new ToolError('The paired answer could not be verified.');
@@ -1556,9 +1579,39 @@ ${JSON.stringify({ requested, outcomes })}`;
         suggestion.stage = 'dispatching';
         await this.save(conversation);
         await this.rollout.reserve(action.id, suggestion, this.api(port, userId), port);
+        const { id, pairing, binding } = suggestion.remote;
+        let values: ReturnType<Secrets['forPeer']> | undefined;
+        if (binding) {
+          if (!action.approval || action.server?.id !== id || action.approval.tool !== tool || action.at + suggestionLife <= Date.now())
+            throw new ToolError('The paired request changed or expired.');
+          const check = await this.cluster.send(
+            id,
+            {
+              action: 'assistant',
+              op: 'check',
+              id: action.id,
+              revision: action.approval.revision,
+              confirmed: !suggestion.automatic,
+              binding,
+            },
+            pairing,
+          );
+          if (!isRecord(check) || check.ready !== binding) throw new ToolError('The paired request changed or expired. Review it again.');
+          if (suggestion.automatic && !automatic(await this.currentMode(conversation), action, suggestion, []))
+            throw new ToolError('Permissions changed.');
+          values = conversation.secrets?.forPeer(tool, input);
+          const names = values?.map(({ name }) => name);
+          if (
+            !names?.length ||
+            binding !== privatePlan(pairing, action, tool, input, names) ||
+            action.at + suggestionLife <= Date.now() ||
+            suggestion.stop
+          )
+            throw new ToolError('The paired request changed or expired.');
+        }
         signal.throwIfAborted();
         dispatched = true;
-        const first = await this.remote(suggestion, action.id, 'execute', action.approval?.revision).catch(() => undefined);
+        const first = await this.remote(suggestion, action.id, 'execute', action.approval?.revision, values).catch(() => undefined);
         this.watching.delete(action.id);
         if (!suggestion.stop) this.follow(conversation, message, action, suggestion, port, first);
         return;

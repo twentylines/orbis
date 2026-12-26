@@ -1,4 +1,8 @@
 import fs from 'node:fs/promises';
+import files from 'node:fs';
+import { DATA_DIR } from '@/common/constants';
+import { AppTools } from '../assistant-apps';
+import { Secrets } from '../assistant-secrets';
 import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
@@ -103,5 +107,32 @@ it('never follows redirects, cannot change host, separates cookies and stops an 
   } finally {
     server.closeAllConnections();
     server.close();
+  }
+});
+
+it('honours a selective host hold for all app mutations and leaves reads available', async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'agent-held-'));
+  const dir = path.join(root, 'store/photos');
+  const app = 'photos:store';
+  const apps = new AppTools(fromPartial({}), root, '');
+  const api = fromPartial<import('../../agent-access/agent-api').AgentApi>({
+    get: vi.fn().mockResolvedValue({ app: { id: 1 }, info: { urn: app } }),
+  });
+  const run = (tool: string) =>
+    apps.run(tool, { app, path: 'settings', text: 'after', method: 'POST' }, api, new Secrets(), AbortSignal.timeout(5000));
+  const hold = path.join(DATA_DIR, 'state/app-hold.json');
+  try {
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, 'settings'), 'before');
+    await files.promises.writeFile(hold, JSON.stringify({ app, until: Date.now() + 60000 }));
+    for (const tool of ['write_app_file', 'run_in_app', 'app_request']) await expect(run(tool)).rejects.toThrow('backup');
+    expect(await run('read_app_file')).toMatchObject({ text: 'before' });
+    expect(await fs.readdir(dir)).toEqual(['settings']);
+    await files.promises.unlink(hold);
+    await run('write_app_file');
+    expect(await run('read_app_file')).toMatchObject({ text: 'after' });
+    expect(await files.promises.readdir(path.join(DATA_DIR, 'state/app-changes'))).toEqual([]);
+  } finally {
+    await fs.rm(root, { recursive: true });
   }
 });

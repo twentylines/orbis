@@ -233,6 +233,28 @@ pub fn real(path: &Path) -> PathBuf {
     }
 }
 
+pub fn identity(path: &Path) -> io::Result<Option<(u64, u64)>> {
+    match fs::metadata(path) {
+        Ok(info) => Ok(Some((info.dev(), info.ino()))),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub fn within(path: &Path, root: &Path) -> io::Result<bool> {
+    if path.starts_with(root) {
+        return Ok(true);
+    }
+    if let Some(root) = identity(root)? {
+        for ancestor in path.ancestors() {
+            if identity(ancestor)? == Some(root) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 /// Every place where something else is mounted.
 pub fn mounts() -> io::Result<Vec<PathBuf>> {
     let text = fs::read_to_string("/proc/self/mountinfo")?;

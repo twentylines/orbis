@@ -126,6 +126,13 @@ export class ClusterPairingPeerController {
     return this.pairing.reveal(body, await this.ingress.address(request));
   }
 
+  @Post('recover')
+  @HttpCode(200)
+  @Throttle({ default: { ttl: 60_000, limit: 30 } })
+  async recover(@Req() request: Request, @Body() body: unknown) {
+    return this.pairing.recover(body, await this.ingress.address(request));
+  }
+
   @Post(':action')
   @HttpCode(200)
   @Throttle({ default: { ttl: 60_000, limit: 30 } })

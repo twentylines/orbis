@@ -14,7 +14,7 @@ import { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { useLook } from '../active-look';
+import { noteOperator, useLook } from '../active-look';
 import { orbisLook, readChoice, type LookAddress, type SentChoice } from '../theme-choice';
 
 type Offer = { version: string; sha256: string };
@@ -112,7 +112,11 @@ export function useInstalledThemes() {
   const enabled = useWindowVisible();
   return useQuery({
     queryKey: [...all, 'installed', user.id],
-    queryFn: ({ signal }) => ask<Installed>('', { signal }),
+    queryFn: async ({ signal }) => {
+      const installed = await ask<Installed>('', { signal });
+      noteOperator(installed.manage);
+      return installed;
+    },
     enabled,
     staleTime: 30_000,
   });

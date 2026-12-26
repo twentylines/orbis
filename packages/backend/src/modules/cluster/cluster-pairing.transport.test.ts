@@ -5,13 +5,13 @@ import { PassThrough } from 'node:stream';
 import { afterEach, expect, it, vi } from 'vitest';
 import { post } from './cluster-transport';
 afterEach(() => vi.restoreAllMocks());
-function response(status: number, body: unknown) {
+function response(status: number, body: unknown, action = 'request') {
   return vi.spyOn(http, 'request').mockImplementation(((options: http.RequestOptions, callback: (stream: http.IncomingMessage) => void) => {
     expect(options.hostname).toBe('192.168.1.20');
 
     expect(options.agent).toBe(false);
     expect(options.headers).not.toHaveProperty('Cookie');
-    expect(options.path).toBe('/api/cluster/pairing/peer/request');
+    expect(options.path).toBe(`/api/cluster/pairing/peer/${action}`);
     const request = new EventEmitter() as http.ClientRequest;
     request.end = (() => {
       queueMicrotask(() => {
@@ -41,6 +41,13 @@ it.each([301, 302, 307, 308])('never follows redirect %s', async (status) => {
 it('reports unsupported remote versions without exposing a proxy body', async () => {
   response(404, { message: 'private router details' });
   await expect(ask()).rejects.toThrow('Update Orbis on the other server');
+});
+it.each([401, 404])('preserves HTTP %i for an unknown recovery request', async (status) => {
+  response(status, { message: 'private router details' }, 'recover');
+  await expect(post('http://192.168.1.20', '/api/cluster/pairing/peer/recover', {})).rejects.toMatchObject({
+    status,
+    message: 'Unknown pairing request.',
+  });
 });
 it('reports throttling without passing through secrets', async () => {
   response(429, { message: 'private limiter details' });

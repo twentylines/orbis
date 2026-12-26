@@ -25,7 +25,7 @@ export type Suggestion = {
   personal?: boolean;
   transfer?: boolean;
   automatic?: boolean;
-  remote?: { id: string; pairing: string; access: import('@runtipi/common/schemas/cluster').AssistantFrom };
+  remote?: { id: string; pairing: string; binding?: string; access: import('@runtipi/common/schemas/cluster').AssistantFrom };
   review?: Plan['effects'];
 };
 export type SavedConversation = AssistantConversation & {

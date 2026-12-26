@@ -78,11 +78,11 @@ export function useAskDoing(onReview: (path: string) => void) {
       await pause(signal);
       if (signal.aborted) throw new Error('Your session ended.');
       const found = await tasks(signal).then(find, () => null);
-      silent = found?.length ? 0 : silent + 1;
-      if (silent >= 15) return null;
+      silent = found?.some(taskIsActive) ? 0 : silent + 1;
+      const over = found?.filter((task) => !taskIsActive(task)) ?? [];
+      if (found && over.length >= count) return found;
+      if (silent >= 15) return found?.length ? found : null;
       if (!found?.length) continue;
-      const over = found.filter((task) => !taskIsActive(task));
-      if (over.length >= count) return found;
       const active = found.find(taskIsActive);
       setPhase(
         count > 1
@@ -120,6 +120,7 @@ export function useAskDoing(onReview: (path: string) => void) {
           signal,
         );
         if (skipped.length) throw new Error(skipped.join(' '));
+        if (result && result.length < count) throw new Error(`${count - result.length} of ${count} apps were busy and not updated. Try again later.`);
       } else {
         if (!app) throw new Error('This app is no longer there.');
         const options = { path: { urn: app.urn }, signal, throwOnError: true as const };

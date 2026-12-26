@@ -18,7 +18,7 @@ describe('actual app opening', () => {
   test('rejects executable addresses and embedded credentials', () => {
     for (const value of ['javascript:alert(1)', 'data:text/html,test', 'file:///tmp/app', 'https://user:secret@app.local', '/apps/app'])
       expect(appAddress(value)).toBeUndefined();
-    expect(appAddress('http://192.168.0.10:8080')).toBe('http://192.168.0.10:8080/');
+    expect(appAddress('http://192.168.1.10:8080')).toBe('http://192.168.1.10:8080/');
   });
   test('resolves account and per-app choices while enforcing browser boundaries', () => {
     const preferences = { ...defaultAppLaunch, mode: 'tab' as const, apps: { 'notes:store': { mode: 'window' as const } } };

@@ -153,13 +153,20 @@ fn overlap(one: &Path, other: &Path) -> bool {
 }
 
 pub fn size(path: &Path) -> u64 {
+    size_except(path, None)
+}
+
+pub fn size_except(path: &Path, exclude: Option<(u64, u64)>) -> u64 {
     let Ok(info) = fs::symlink_metadata(path) else {
         return 0;
     };
     if !info.is_dir() {
         return info.len();
     }
-    files::items(path).map(|item| size(&item.path())).sum()
+    if exclude == Some((info.dev(), info.ino())) {
+        return 0;
+    }
+    files::items(path).map(|item| size_except(&item.path(), exclude)).sum()
 }
 
 /// What is copied before an update, so it can be put back. The database first, because its copy stays beside it.

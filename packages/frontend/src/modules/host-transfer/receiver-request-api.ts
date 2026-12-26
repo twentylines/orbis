@@ -72,14 +72,14 @@ export class RestoreRequestScope {
     return generation === this.generation;
   }
 }
-/** The address of the other server as a person types it, such as 192.168.0.30. */
+/** The address of the other server as a person types it, such as 192.168.1.30. */
 export function sourceOrigin(value: string) {
   const typed = value.trim();
   let url: URL;
   try {
     url = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
   } catch {
-    throw new Error('Type the address of the other server, such as 192.168.0.30.');
+    throw new Error('Type the address of the other server, such as 192.168.1.30.');
   }
   if (
     typed.length > 2048 ||
@@ -90,7 +90,7 @@ export function sourceOrigin(value: string) {
     url.search ||
     url.hash
   )
-    throw new Error('Type only the address of the other server, such as 192.168.0.30.');
+    throw new Error('Type only the address of the other server, such as 192.168.1.30.');
   return url.origin;
 }
 export function restoreRequestEndpoint(path = '') {
