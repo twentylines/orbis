@@ -1,3 +1,4 @@
+import { isAppTool } from './assistant-apps';
 import { pairedTool } from './assistant-peer';
 import { dialogs, dialog, describeInside } from './assistant-dialog';
 import { isPower, powerActions, powerPlan } from './assistant-power';
@@ -39,6 +40,28 @@ export class AssistantToolsController {
       body.method === 'tools/call' &&
       isRecord(body.params)
     ) {
+      if (body.params.name === 'ask_person' && isRecord(body.params.arguments) && 'tool' in body.params.arguments) {
+        const request = body.params.arguments;
+        const target = typeof request.tool === 'string' ? request.tool : '';
+        if (
+          !target ||
+          !isRecord(request.arguments) ||
+          (Object.hasOwn(dialogs, target) && !isAppTool(target)) ||
+          request.options ||
+          request.fields ||
+          request.forAction
+        )
+          return response.status(200).json({
+            jsonrpc: '2.0',
+            id: body.id,
+            result: {
+              isError: true,
+              content: [{ type: 'text', text: 'Choose one action tool with its exact arguments. Leave questions and private inputs separate.' }],
+            },
+          });
+        body.params.name = target;
+        body.params.arguments = request.arguments;
+      }
       const { name, arguments: args } = body.params;
       if (
         typeof name === 'string' &&
