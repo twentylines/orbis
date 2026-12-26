@@ -4,7 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
-import { canClose, replacedApps, targetsOf, type PutBack } from './lane-model';
+import { canClose, canConfirm, replacedApps, targetsOf, type PutBack } from './lane-model';
 import { dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 
@@ -67,8 +67,8 @@ function CheckFacts({ check, whole, name, appName }: { check: HistoryCheck; whol
   );
 }
 
-function confirmButtonLabel(state: PutBack, name: string) {
-  if (state.step === 'ready') return state.target.app ? `Put back ${name}` : 'Put back whole server';
+function confirmButtonLabel(state: PutBack, name: string, retry: boolean) {
+  if (state.step === 'ready' || retry) return state.target.app ? `Put back ${name}` : 'Put back whole server';
   if (state.step === 'adding') return 'Adding a moment…';
   if (state.step === 'going') return 'Putting back…';
   return 'Check again';
@@ -96,10 +96,11 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
   const closing = canClose(state);
   const restore = lane.restore;
   const proof = source.proof.restore;
+  const retry = state.step === 'refused' && canConfirm(state, source.operator, Date.now());
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setError(null);
-    if (state.step !== 'ready') {
+    if (state.step !== 'ready' && !retry) {
       void lane.runCheck();
       return;
     }
@@ -279,7 +280,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                   </p>
                 </>
               )}
-              {proof && step === 'ready' ? (
+              {proof && (step === 'ready' || retry) ? (
                 <div className="ml-proof">
                   <Input name="password" label="Your account password" type="password" autoComplete="current-password" maxLength={1024} />
                   {source.proof.code ? (
@@ -350,12 +351,12 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
         ) : (
           <Button
             type="submit"
-            intent={step === 'ready' ? 'danger' : 'primary'}
+            intent={step === 'ready' || retry ? 'danger' : 'primary'}
             disabled={step === 'what' || step === 'checking' || step === 'adding' || step === 'going' || !source.operator}
           >
             {step === 'what' || step === 'checking'
               ? 'Checking…'
-              : confirmButtonLabel(state, state.target.app ? source.appName(state.target.app) : name)}
+              : confirmButtonLabel(state, state.target.app ? source.appName(state.target.app) : name, retry)}
           </Button>
         )}
       </footer>

@@ -213,7 +213,9 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
     setPicked(null);
     setFind('');
   }
-  useEffect(() => () => taking?.controller.abort(), [taking]);
+  const takingRef = useRef(taking);
+  takingRef.current = taking;
+  useEffect(() => () => takingRef.current?.controller.abort(), []);
   const spot = moment && app ? { moment: moment.id, app, path: path.join('/') } : null;
   const folder = useQuery<HistoryFolder>({
     queryKey: ['history', 'folder', spot?.moment, spot?.app, spot?.path],

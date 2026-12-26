@@ -185,7 +185,11 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-card[data-alive] .ml-line {
   opacity: 0;
 }
-.ml-now > .desktop {
+.ml-now-copy {
+  position: absolute;
+  inset: 0;
+}
+.ml-now-copy > .desktop {
   position: absolute;
   inset: 0;
   min-height: 0;

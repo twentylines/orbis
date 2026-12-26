@@ -112,8 +112,9 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
     const element = host.current;
     if (!live || !element) return;
     const copy = live.cloneNode(true) as HTMLElement;
-    for (const node of copy.querySelectorAll('script, iframe, video, canvas, [data-ml-enter]')) node.remove();
+    for (const node of copy.querySelectorAll('script, iframe, video, canvas')) node.remove();
     for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
+    for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
     copy.removeAttribute('id');
     const main = document.querySelector<HTMLElement>('#root .desktop-main');
     const inner = copy.querySelector<HTMLElement>('.desktop-main');
@@ -123,7 +124,8 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
   }, []);
   const { source } = lane;
   return (
-    <div className="ml-layer ml-now" ref={host}>
+    <div className="ml-layer ml-now">
+      <div className="ml-now-copy" ref={host} />
       {cloned ? null : (
         <LaneShot
           stop={{ kind: 'now' }}
@@ -450,12 +452,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.last = now;
       const still = reducedRef.current;
       const { travel } = laneRef.current;
-      let moving = false;
-      if (!motion.current.dragging && travel.step(dt, still)) moving = true;
+      let travelling = false;
+      if (!motion.current.dragging && travel.step(dt, still)) travelling = true;
+      if (motion.current.dive.step(dt, still)) travelling = true;
+      let moving = travelling;
       if (motion.current.spread.step(dt, still)) moving = true;
-      if (motion.current.dive.step(dt, still)) moving = true;
       const p = motion.current.pointer;
-      if (!still && (Math.abs(p.x - p.cx) > 0.0005 || Math.abs(p.y - p.cy) > 0.0005)) {
+      if (!still && (Math.abs(p.x - p.cx) > 0.002 || Math.abs(p.y - p.cy) > 0.002)) {
         const f = 1 - Math.exp(-dt * 3.2);
         p.cx += (p.x - p.cx) * f;
         p.cy += (p.y - p.cy) * f;
@@ -463,12 +466,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
       }
       render();
       if (root.current) root.current.dataset.moving = moving || motion.current.dragging ? '1' : '';
-      if (moving || motion.current.dragging) motion.current.raf = requestAnimationFrame(tick);
-      else {
+      // Leaving waits for the travel and the dive only; the pointer may still drift.
+      if (!travelling && !motion.current.dragging && motion.current.onSettle) {
         const settle = motion.current.onSettle;
         motion.current.onSettle = null;
-        settle?.();
+        settle();
       }
+      if ((moving || motion.current.dragging) && !motion.current.raf) motion.current.raf = requestAnimationFrame(tick);
     },
     [render],
   );
@@ -538,7 +542,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.spread.target = 1;
       kick();
     }, duration * 0.42);
-    const doneTimer = window.setTimeout(() => {
+    let open = true;
+    const done = () => {
+      if (!open) return;
       app.classList.remove('ml-lift');
       delete element.dataset.entering;
       for (const animation of motion.current.held) animation.cancel();
@@ -547,11 +553,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.entering = false;
       if (laneRef.current.start) goTo(laneRef.current.start, 220);
       else kick();
-    }, duration);
+    };
+    motion.current.held[0]?.finished.then(done, () => undefined);
     element.focus({ preventScroll: true });
     return () => {
+      open = false;
       window.clearTimeout(spreadTimer);
-      window.clearTimeout(doneTimer);
     };
   }, [render, kick, goTo]);
 
@@ -607,7 +614,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
           .querySelector('.ml-space')
           ?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: duration * 0.8, easing: 'ease-in', fill: 'forwards' });
         stage.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, delay: 60, fill: 'forwards' });
-        window.setTimeout(finish, duration);
+        motion.current.held[0]?.finished.then(finish, finish);
       }, 140);
     };
     if (travel.value > 4) travel.snap(3);

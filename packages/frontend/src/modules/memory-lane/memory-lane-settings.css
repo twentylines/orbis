@@ -27,7 +27,7 @@
   top: 0;
   z-index: 4;
   display: grid;
-  grid-template-rows: 32px 32px;
+  grid-template-rows: 40px 40px;
   row-gap: 8px;
   padding: 11px;
   overflow: hidden;
@@ -58,7 +58,7 @@
   margin: 0 8px 0 4px;
   font-size: 17px;
   font-weight: 600;
-  line-height: 32px;
+  line-height: 40px;
   letter-spacing: 0;
 }
 .mls-sentence {
@@ -69,7 +69,7 @@
   min-width: 0;
   margin: 0;
   color: var(--desktop-muted);
-  line-height: 32px;
+  line-height: 40px;
 }
 .mls-pin[data-tone] .mls-sentence {
   color: var(--desktop-ink);

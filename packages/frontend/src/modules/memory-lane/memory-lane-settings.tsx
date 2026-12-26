@@ -535,7 +535,7 @@ function KeyFold({ history }: { history: History }) {
       setProblem('Copying is not allowed here. Select the key and copy it by hand.');
     }
   };
-  const groups = key?.replace(/\s+/g, '').match(/.{1,4}/g) ?? [];
+  const groups = key?.replace(/[^0-9a-z]/gi, '').match(/.{1,4}/g) ?? [];
   return (
     <div className="mls-fold-body">
       <p className="mls-quiet">

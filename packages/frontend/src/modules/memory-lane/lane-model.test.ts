@@ -168,6 +168,24 @@ describe('putting back', () => {
     expect(canClose(run(going, { type: 'refused', reason: 'x' }))).toBe(true);
   });
 
+  test('a refused confirmation with a good check is tried again, and a moment added first is not added twice', () => {
+    const ready = run(startPutBack(whole), { type: 'check' }, { type: 'checked', check: check({ until: 100 }), now: 1 });
+    const wrong = run(ready, { type: 'confirm', now: 2, addFirst: false, operator: true }, { type: 'refused', reason: 'Wrong password.' });
+    expect(canConfirm(wrong, true, 3)).toBe(true);
+    expect(run(wrong, { type: 'confirm', now: 3, addFirst: true, operator: true }).step).toBe('adding');
+    const afterAdding = run(
+      ready,
+      { type: 'confirm', now: 2, addFirst: true, operator: true },
+      { type: 'added', now: 3 },
+      { type: 'refused', reason: 'Wrong password.' },
+    );
+    expect(afterAdding).toMatchObject({ step: 'refused', added: true });
+    expect(run(afterAdding, { type: 'confirm', now: 4, addFirst: true, operator: true }).step).toBe('going');
+    expect(run(afterAdding, { type: 'confirm', now: 100, addFirst: true, operator: true })).toMatchObject({ step: 'expired', added: true });
+    const noCheck: PutBack = { step: 'refused', target: whole, check: null, reason: 'x' };
+    expect(canConfirm(noCheck, true, 1)).toBe(false);
+  });
+
   test('somebody who is not an operator cannot confirm', () => {
     const ready = run(startPutBack(one), { type: 'check' }, { type: 'checked', check: check({ app: 'jellyfin:store' }), now: 1 });
     expect(canConfirm(ready, false, 1)).toBe(false);

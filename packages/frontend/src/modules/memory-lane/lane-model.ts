@@ -82,8 +82,9 @@ export type PutBack =
   | { step: 'ready'; target: Target; check: HistoryCheck }
   | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean }
   | { step: 'adding'; target: Target; check: HistoryCheck }
-  | { step: 'going'; target: Target; check: HistoryCheck }
-  | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string }
+  | { step: 'going'; target: Target; check: HistoryCheck; added?: boolean }
+  /** With a check that is still good, the same confirmation can be tried again, for example after a wrong password. */
+  | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string; added?: boolean }
   | { step: 'started'; target: Target; check: HistoryCheck };
 
 export type PutBackEvent =
@@ -118,21 +119,25 @@ export function putBack(state: PutBack, event: PutBackEvent): PutBack {
       return state.step === 'checking' ? { step: 'check-failed', target, reason: event.reason } : state;
     case 'tick':
       return state.step === 'ready' && state.check.until <= event.now ? { step: 'expired', target, check: state.check } : state;
-    case 'confirm':
-      if (state.step !== 'ready' || !event.operator) return state;
-      if (state.check.until <= event.now) return { step: 'expired', target, check: state.check };
-      return { step: target.app === null && event.addFirst ? 'adding' : 'going', target, check: state.check };
+    case 'confirm': {
+      if (!event.operator || !(state.step === 'ready' || (state.step === 'refused' && state.check))) return state;
+      const valid = state.check as HistoryCheck;
+      const added = state.step === 'refused' && state.added === true;
+      if (valid.until <= event.now) return { step: 'expired', target, check: valid, added };
+      if (added) return { step: 'going', target, check: valid, added };
+      return target.app === null && event.addFirst ? { step: 'adding', target, check: valid } : { step: 'going', target, check: valid };
+    }
     case 'added':
       if (state.step !== 'adding') return state;
       return state.check.until > event.now
-        ? { step: 'going', target, check: state.check }
+        ? { step: 'going', target, check: state.check, added: true }
         : { step: 'expired', target, check: state.check, added: true };
     case 'stop-adding':
       return state.step === 'adding' ? { step: 'ready', target, check: state.check } : state;
     case 'refused':
       if (state.step !== 'going' && state.step !== 'adding') return state;
       if (event.reason === CHECK_AGAIN && check) return { step: 'expired', target, check };
-      return { step: 'refused', target, check, reason: event.reason };
+      return { step: 'refused', target, check, reason: event.reason, added: state.step === 'going' && state.added === true };
     case 'started':
       return state.step === 'going' ? { step: 'started', target, check: state.check } : state;
   }
@@ -143,7 +148,8 @@ export const startPutBack = (target: Target): PutBack => ({ step: 'what', target
 /** Whether the sheet may close now. While Orbis is asked to go back, the answer has to arrive first. */
 export const canClose = (state: PutBack) => state.step !== 'going';
 
-export const canConfirm = (state: PutBack, operator: boolean, now: number) => operator && state.step === 'ready' && state.check.until > now;
+export const canConfirm = (state: PutBack, operator: boolean, now: number) =>
+  operator && (state.step === 'ready' || state.step === 'refused') && state.check !== null && state.check.until > now;
 
 /** The choices a moment offers. A whole moment can go back as a whole or one app at a time. */
 export function targetsOf(stop: Stop, scope: string | null): Target[] {
