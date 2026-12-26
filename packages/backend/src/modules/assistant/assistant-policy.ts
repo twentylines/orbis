@@ -97,6 +97,7 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     case 'change_bars':
     case 'set_wallpaper':
     case 'change_desktop_icons':
+    case 'change_desktop_widgets':
     case 'write_app_file':
     case 'control_app':
     case 'save_link':

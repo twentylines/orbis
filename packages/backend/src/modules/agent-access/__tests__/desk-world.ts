@@ -40,6 +40,7 @@ export async function deskWorld() {
     places,
     decides: [] as string[],
     bin: false,
+    widgets: false,
     picture: undefined as string | undefined,
     installed: [app('jellyfin:orbis', 'Jellyfin', 1), app('immich:orbis', 'Immich', 2), app('vault:orbis', 'Vaultwarden', 3)],
     refuse: undefined as string | undefined,
@@ -121,7 +122,12 @@ export async function deskWorld() {
       case '/desktop-preferences/wallpaper/info':
         return world.picture ? { available: true, hash: world.picture } : { available: false };
       case '/themes/mine':
-        return { ...(await themes.current(1)), decides: world.decides.length ? world.decides : await themes.decides(1), bin: world.bin };
+        return {
+          ...(await themes.current(1)),
+          decides: world.decides.length ? world.decides : await themes.decides(1),
+          bin: world.bin,
+          widgets: world.widgets,
+        };
       case '/themes': {
         const known = await themes.installed();
         const list = known.themes.map(async (theme) => {
