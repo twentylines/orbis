@@ -86,6 +86,18 @@ export function commandCode(input: Input) {
   return JSON.stringify(input, null, 2);
 }
 
+export async function interruptible<T>(signal: AbortSignal, start: () => Promise<T>) {
+  signal.throwIfAborted();
+  const stopped = Promise.withResolvers<never>();
+  const stop = () => stopped.reject(signal.reason);
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    return await Promise.race([start(), stopped.promise]);
+  } finally {
+    signal.removeEventListener('abort', stop);
+  }
+}
+
 const wrapper = `IFS= read -r data || exit 125
 command -v setsid >/dev/null && command -v base64 >/dev/null || {
   echo "This container lacks the shell tools needed to run a command (setsid and base64)." >&2
@@ -94,23 +106,33 @@ command -v setsid >/dev/null && command -v base64 >/dev/null || {
 printf %s "$data" | base64 -d | setsid sh -c "$1" &
 job=$!
 exec 3<&0
-( read -r cancel <&3; kill -KILL -"$job" 2>/dev/null ) &
+( read -r cancel <&3; kill -KILL -"$job" 2>/dev/null || kill -KILL "$job" 2>/dev/null ) &
 guard=$!
+setsid sh -c 'sleep "$1" && kill -KILL -"$2"' orbis "$2" "$job" </dev/null >/dev/null 2>&1 3<&- &
+timer=$!
 wait "$job"
 status=$?
+kill -KILL -"$job" 2>/dev/null
 kill "$guard" 2>/dev/null
+kill -KILL -"$timer" 2>/dev/null || kill "$timer" 2>/dev/null
 exit "$status"`;
 
 async function execute(docker: Dockerode, id: string, input: Input, signal: AbortSignal) {
-  const exec = await docker.getContainer(id).exec({
-    Cmd: ['sh', '-c', wrapper, 'orbis', String(input.command)],
-    User: input.user as string | undefined,
-    AttachStdin: true,
-    AttachStdout: true,
-    AttachStderr: true,
+  const exec = await interruptible(signal, () =>
+    docker.getContainer(id).exec({
+      abortSignal: signal,
+      Cmd: ['sh', '-c', wrapper, 'orbis', String(input.command), String(input.timeout ?? 30)],
+      User: input.user as string | undefined,
+      AttachStdin: true,
+      AttachStdout: true,
+      AttachStderr: true,
+    }),
+  );
+  const stream = await interruptible(signal, async () => {
+    const started = await exec.start({ hijack: true, stdin: true, abortSignal: signal });
+    if (signal.aborted) started.destroy();
+    return started;
   });
-  signal.throwIfAborted();
-  const stream = await exec.start({ hijack: true, stdin: true });
   let output = '';
   const capture = new Writable({
     write(bytes, _, next) {
@@ -118,23 +140,24 @@ async function execute(docker: Dockerode, id: string, input: Input, signal: Abor
       next();
     },
   });
-  docker.modem.demuxStream(stream, capture, capture);
   const stop = () => {
     stream.end('stop\n');
     setTimeout(() => stream.destroy(), 1000).unref();
   };
   signal.addEventListener('abort', stop, { once: true });
   try {
-    const done = finished(stream, { writable: false });
+    docker.modem.demuxStream(stream, capture, capture);
+    const done = finished(stream, { writable: false, signal });
     if (signal.aborted) stream.end();
     else stream.write(`${Buffer.from(String(input.stdin ?? '')).toString('base64')}\n`);
     await done;
     signal.throwIfAborted();
-    const { ExitCode } = await exec.inspect();
+    const { ExitCode, Running } = await interruptible(signal, () => exec.inspect({ abortSignal: signal }));
+    if (Running || ExitCode === null) throw new ToolError('The command did not finish. Check the app before trying again.');
     return { exit: ExitCode, output: output.slice(0, 60000), cut: output.length > 60000 };
   } finally {
     signal.removeEventListener('abort', stop);
-    stream.destroy();
+    if (!signal.aborted || !stream.writableEnded) stream.destroy();
   }
 }
 
@@ -145,7 +168,8 @@ export class AppTools {
     private readonly ip: string,
     private readonly settings?: { localDomain?: string; sslPort?: number },
   ) {}
-  async plan(tool: string, input: Input, api: AgentApi, signal: AbortSignal): Promise<Plan> {
+  async plan(tool: string, input: Input, api: AgentApi, stop: AbortSignal): Promise<Plan> {
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(15_000)]);
     if (
       typeof input.command === 'string' &&
       (/\{\{secret:|\0/.test(input.command) ||
@@ -156,16 +180,19 @@ export class AppTools {
       throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
     if (tool === 'run_on_server') return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
     const app = String(input.app);
-    const found = await readApp(api, app);
+    const found = await interruptible(signal, () => readApp(api, app));
     if (!found.app || found.info.urn !== app || found.app.status === 'missing') throw new ToolError('Install this app first.');
     const targets = [{ app, id: Number(found.app.id), createdAt: Number(found.app.createdAt) }];
     const effects = [{ label: 'App', value: app }];
     if (tool === 'write_app_file' || (isRead(tool, input) && tool !== 'app_request'))
       return { targets, effects: [...effects, { label: 'File', value: String(input.path ?? '') }] };
-    const place = select(await endpoints(this.docker, app, Number(found.app.port ?? found.info.port), signal), input.service);
+    const place = select(
+      await interruptible(signal, () => endpoints(this.docker, app, Number(found.app?.port ?? found.info.port), signal)),
+      input.service,
+    );
     effects.push({ label: 'Container', value: place.name });
     if (tool === 'run_in_app') {
-      const inspection = await this.docker.getContainer(place.id).inspect();
+      const inspection = await interruptible(signal, () => this.docker.getContainer(place.id).inspect({ abortSignal: signal }));
       if (place.wide || inspection.HostConfig.Privileged || inspection.HostConfig.PidMode === 'host' || inspection.HostConfig.CapAdd?.length)
         throw new ToolError('Commands are unavailable for containers with host privileges.');
       effects.push({ label: 'User', value: String(input.user ?? 'Container default') });
@@ -175,16 +202,16 @@ export class AppTools {
   }
 
   async run(tool: string, input: Input, api: AgentApi, secrets: Secrets, stop: AbortSignal, confirmed?: Plan) {
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
     const release = enterBackupMutation('assistant app tool');
     if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
-    const signal = AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
     let leave: (() => Promise<void>) | undefined;
     try {
       signal.throwIfAborted();
       if (tool === 'run_on_server') return await serverCommand(input, signal);
       const app = String(input.app);
       if (!isRead(tool, input)) leave = await enterAppChange(app, 'update');
-      const found = await readApp(api, app);
+      const found = await interruptible(signal, () => readApp(api, app));
       const target = confirmed?.targets[0];
       if (
         !found.app ||
@@ -197,7 +224,7 @@ export class AppTools {
       if (tool.endsWith('_file') || tool === 'list_app_files')
         return await appFile(this.root, app, String(input.path ?? ''), tool, signal, input.text as string | undefined);
       const port = Number(found.app.port ?? found.info.port);
-      const places = await endpoints(this.docker, app, port, signal);
+      const places = await interruptible(signal, () => endpoints(this.docker, app, port, signal));
       if (tool === 'app_places') {
         const main = places.find((p) => p.main) ?? (places.length === 1 ? places[0] : undefined);
         const status =
@@ -249,8 +276,11 @@ export class AppTools {
       if (error instanceof ToolError) throw error;
       throw new ToolError('The operation did not finish. Check the service, path and port.');
     } finally {
-      await leave?.();
-      release();
+      try {
+        await leave?.();
+      } finally {
+        release();
+      }
     }
   }
 }

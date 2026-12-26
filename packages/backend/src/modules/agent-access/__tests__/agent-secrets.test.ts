@@ -1,3 +1,4 @@
+import { Secrets } from '../../assistant/assistant-secrets';
 import { expect, it } from 'vitest';
 import { apiPath } from '../agent-api';
 import { checkInput } from '../agent-input';
@@ -6,8 +7,8 @@ import { hideCredentials, hidePaths, hideSecretLines, hideSecretsDeep, hideSecre
 it('hides settings by declared type and by name, and leaves the rest readable', () => {
   expect(
     hideSecretSettings({ PIN: 'a', API_TOKEN: 'b', USER: 'c', EMPTY_PASSWORD: '', port: 80 }, [{ env_variable: 'PIN', type: 'password' }]),
-  ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '', port: 80 });
-  expect(hideSecretsDeep({ a: [{ password: 'x', name: 'y' }], seed: 1 })).toEqual({ a: [{ password: '[hidden]', name: 'y' }], seed: 1 });
+  ).toEqual({ PIN: '[hidden]', API_TOKEN: '[hidden]', USER: 'c', EMPTY_PASSWORD: '[hidden]', port: 80 });
+  expect(hideSecretsDeep({ a: [{ password: 'x', name: 'y' }], seed: 1 })).toEqual({ a: [{ password: '[hidden]', name: 'y' }], seed: '[hidden]' });
 });
 
 it.each([
@@ -18,6 +19,7 @@ it.each([
   ['https://nas.test/#access=abc', 'https://nas.test/#[hidden]'],
   ['https://discord.test/api/webhooks/1234/aB3dE6gH9jK2mN5pQ8sT', 'https://discord.test/api/webhooks/1234/[hidden]'],
   ['https://hc.test/ping/3f2b8c1e-0a1b-4c2d-8e3f-1234567890ab', 'https://hc.test/ping/[hidden]'],
+  ['GET /files?X-Amz-Signature=abc&passive=true', 'GET /files?X-Amz-Signature=[hidden]&passive=true'],
   ['GET /api/x?api_key=abc&page=2', 'GET /api/x?api_key=[hidden]&page=2'],
   ['https://github.com/ibuildthecloud/some-app-with-a-long-name-2', 'https://github.com/ibuildthecloud/some-app-with-a-long-name-2'],
   ['https://medium.test/@author/post', 'https://medium.test/@author/post'],
@@ -85,4 +87,32 @@ it('explains wrong options by name', () => {
   expect(() => checkInput({ show: ['y'] }, rules)).toThrow('one of x');
   expect(() => checkInput({ constructor: 1 }, rules)).toThrow('not known');
   expect(() => checkInput([], rules)).toThrow('must be an object');
+});
+
+it.each([
+  '{"SMTP_PASS":"marker","apiKey":"123","DB_PASSWORD":false,"pwd":42,"credentials":[{"value":"marker"}]}',
+  'auth:\n  passwd: marker\n  pin: 42\n  credentials:\n    value: marker\n  private key: |\n    marker\n    marker',
+  'export SMTP_PASS=marker\nAPI_KEY=123\nAPP_KEY=marker\nDB_PASSWORD=false',
+  '[app]\npass = marker\npwd = 123\napi key = marker\nsecret = false',
+  '[app]\nprivate_key = """marker\nmarker"""\ntoken = ["marker", "marker"]\ncredentials = {user = "marker"}',
+  'postgres://marker:pw@localhost:5432/db',
+  'user:marker@host',
+  'url=//user:marker@host',
+  '[credentials]\nuser=marker\n[normal]\nmode=passive',
+  'credentials:\n- marker\n- marker',
+  'config: {pass: marker, pwd: 123}',
+])('uses the same private fields in app data, MCP and paired answers for %s', (text) => {
+  for (const value of [new Secrets().capture(text), hideSecretLines(text), hideSecretsDeep({ text })]) {
+    expect(JSON.stringify(value)).not.toMatch(/marker|123|42|false/);
+  }
+});
+
+it('does not expose short, typed or structured secrets or confuse similar words', () => {
+  const ordinary = { passive: 'a', compass: 2, keyboard: true, pinned: 'b' };
+  const data = { pin: 1234, token: false, password: null, APP_KEY: ['private'], pwd: { nested: 'private' }, pass: 'x' };
+  for (const clean of [(value: unknown) => new Secrets().clean(value), hideSecretsDeep]) {
+    expect(clean(ordinary)).toEqual(ordinary);
+    expect(clean('passive=a\ncompass=2\nkeyboard=true\npinned=b')).toBe('passive=a\ncompass=2\nkeyboard=true\npinned=b');
+    for (const [key, value] of Object.entries(data)) expect(clean({ [key]: value })).not.toEqual({ [key]: value });
+  }
 });

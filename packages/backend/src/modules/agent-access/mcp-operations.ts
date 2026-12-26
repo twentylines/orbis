@@ -91,7 +91,7 @@ export class McpOperations {
     const connection = agent.connectionId;
     const check = async () => {
       if (!right || !connection || agent.access !== 'full' || !agent.rights.includes(right) || !(await agent.fullControl?.(right)))
-        throw new ToolError('The connection no longer has permission for this operation.');
+        throw new ToolError('Check the connection and its permissions in Settings > Integrations > Permissions.');
     };
     await check();
     if (!connection) throw new ToolError('Connect this app again.');
@@ -142,7 +142,8 @@ export class McpOperations {
       return { server, id: card.id, result: redact(secrets.clean(result)) };
     }
     const apps = new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'), this.config.get('userSettings'));
-    const signal = AbortSignal.timeout(130000);
+    const timeout = AbortSignal.timeout(130000);
+    const signal = agent.signal ? AbortSignal.any([agent.signal, timeout]) : timeout;
     const plan = isRead(name, args) ? undefined : await apps.plan(name, args, api, signal);
     await check();
     return redact(secrets.clean(await apps.run(name, args, api, secrets, signal, plan)));

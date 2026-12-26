@@ -15,6 +15,7 @@ import { type HostHistory, HistoryService } from './history.service';
 import { HostBackups, type HostBackup } from './host-backups';
 
 const moment = randomUUID();
+const reviewId = randomUUID();
 const run: HostBackup = {
   id: randomUUID(),
   origin: 'history',
@@ -169,11 +170,13 @@ it('shows only restores that come from the history', async () => {
 });
 
 it('puts nothing back without the password, and never takes half a request', async () => {
-  const wanted = { moment, app: 'photos:store', confirmation: 'replace' };
+  const wanted = { moment, app: 'photos:store', reviewId, confirmation: 'replace' };
   await post('/back', wanted).expect(403);
   for (const wrong of [
     { ...wanted, app: '../etc' },
     { ...wanted, confirmation: undefined },
+    { ...wanted, reviewId: undefined },
+    { ...wanted, acceptWithoutSafety: 'true' },
     { ...wanted, moment: 'x' },
     { ...wanted, extra: 1 },
   ])
@@ -181,7 +184,7 @@ it('puts nothing back without the password, and never takes half a request', asy
   expect(asked()).toEqual([]);
   await post('/back', { ...wanted, credentials: { password: 'right' } }).expect(202);
   expect(auth.verifySensitiveAction).toHaveBeenCalledWith(1, 'right', undefined);
-  expect(asked()).toEqual([['/back', { id: moment, app: 'photos:store' }]]);
+  expect(asked()).toEqual([['/back', { id: moment, app: 'photos:store', reviewId }]]);
   await post('/key').expect(400);
   expect((await post('/key', { password: 'right' }).expect(200)).body).toEqual({ key: 'ABCD' });
   host.history.mockClear();
@@ -199,6 +202,7 @@ it('puts nothing back without the password, and never takes half a request', asy
 it('tells what going back would replace without changing anything', async () => {
   const part = { at: 4000, bytes: 9, complete: true, empty: false, replaces: true };
   const look = {
+    reviewId,
     until: 99,
     orbis: '1.0.0',
     installed: '1.0.1',
@@ -212,6 +216,7 @@ it('tells what going back would replace without changing anything', async () => 
   expect(body).toEqual({
     moment,
     app: 'photos:store',
+    reviewId,
     until: 99,
     version: '1.0.0',
     installedVersion: '1.0.1',
@@ -241,7 +246,7 @@ it('searches only as an operator and bounds the number of matches', async () => 
 
 it('checks and restores only the chosen app path with restore authorization', async () => {
   const target = { moment, app: 'photos:store', path: 'data/album/one' };
-  const back = { ...target, confirmation: 'replace' };
+  const back = { ...target, reviewId, acceptWithoutSafety: true, confirmation: 'replace' };
   for (const wrong of [{ app: undefined }, { path: 'data' }, { path: '' }, { path: 'data/../file' }, { path: 'data//file' }, { path: '/etc' }]) {
     await post('/check', { ...target, ...wrong }).expect(400);
     await post('/back', { ...back, ...wrong }).expect(400);
@@ -270,7 +275,7 @@ it('checks and restores only the chosen app path with restore authorization', as
   const wanted = { id: moment, app: target.app, path: target.path };
   expect(asked()).toEqual([
     ['/check-item', wanted],
-    ['/back-item', wanted],
+    ['/back-item', { ...wanted, reviewId, acceptWithoutSafety: true }],
   ]);
   owner = 3;
   await post('/check', target).expect(403);
@@ -306,10 +311,10 @@ it('moves the history only with the password', async () => {
   await post('/place', { folder: '/mnt/usb' }).expect(400);
   await post('/place', { credentials: { password: 'right' } }).expect(400);
   expect(asked()).toEqual([]);
-  for (const folder of ['/mnt/usb', null]) await post('/place', { folder, credentials: { password: 'right' } }).expect(200);
+  for (const folder of ['/mnt/usb', null]) await post('/place', { folder, acceptSameDisk: !!folder, credentials: { password: 'right' } }).expect(200);
   expect(asked()).toEqual([
-    ['/place', { folder: '/mnt/usb' }],
-    ['/place', { folder: null }],
+    ['/place', { folder: '/mnt/usb', acceptSameDisk: true }],
+    ['/place', { folder: null, acceptSameDisk: false }],
   ]);
 });
 

@@ -30,7 +30,11 @@ export class McpController {
       response.status(400).json(problem(-32000, `Orbis supports the MCP versions ${MCP_VERSIONS.join(', ')}.`));
       return;
     }
-    const reply = await this.mcp.handle(body, { ...agent, port: request.socket.localPort ?? 3000 });
+    const stop = new AbortController();
+    response.once('close', () => stop.abort());
+    if (response.destroyed) stop.abort();
+    const signal = answering?.signal ? AbortSignal.any([answering.signal, stop.signal]) : stop.signal;
+    const reply = await this.mcp.handle(body, { ...agent, signal, port: request.socket.localPort ?? 3000 });
     if (reply) response.status(200).json(reply);
     else response.status(202).end();
   }

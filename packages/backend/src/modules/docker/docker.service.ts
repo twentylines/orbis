@@ -923,7 +923,7 @@ export class DockerService {
     return { success: true, stdout: Buffer.concat(stdout).toString(), stderr: Buffer.concat(stderr).toString() };
   }
 
-  public async getLogsSnapshot(lines: number, appUrn?: AppUrn) {
+  public async getLogsSnapshot(lines: number, appUrn?: AppUrn, signal?: AbortSignal) {
     const maximum = 256 * 1024;
     if (!appUrn) {
       const text = await readOrbisLogs(lines);
@@ -935,6 +935,7 @@ export class DockerService {
         env: appComposeEnvironment(false),
         stdio: ['ignore', 'pipe', 'pipe'],
         timeout: 10_000,
+        signal,
         killSignal: 'SIGKILL',
       });
       const chunks: Buffer[] = [];

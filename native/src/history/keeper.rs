@@ -138,7 +138,14 @@ pub fn hold_place(state: &Path) -> io::Result<fs::File> {
 }
 
 /// From now on the history is kept in this folder, or next to Orbis again. The one from before stays where it is.
-pub fn settle_in(root: &Path, state: &Path, roots: &[PathBuf], folder: Option<&Path>) -> io::Result<()> {
+pub fn settle_in(
+    root: &Path,
+    state: &Path,
+    roots: &[PathBuf],
+    folder: Option<&Path>,
+    data: Option<&Path>,
+    accept_same_disk: bool,
+) -> io::Result<()> {
     let _held = hold_place(state)?;
     let file = root.join(PLACE);
     let Some(folder) = folder else {
@@ -169,13 +176,25 @@ pub fn settle_in(root: &Path, state: &Path, roots: &[PathBuf], folder: Option<&P
     } else {
         parent.join(rest)
     };
+    let at = folder.join(FOLDER);
+    disk::require_mounts(&mounts, &at)?;
+    if !accept_same_disk
+        && !Repository::exists(&at)
+        && [Path::new("/"), root]
+            .into_iter()
+            .chain(data)
+            .any(|own| disk::same_disk(&mounts, &at, own))
+    {
+        return Err(refuse(
+            "This folder is on the same disk as the system or app data. If that disk fails, the history will be lost too. Confirm that you want to use this disk.",
+        ));
+    }
     if (!rest.as_os_str().is_empty() && !disk::on_disk(&mounts, &parent))
         || (choice(root)?.is_some_and(|old| old.folder == folder) && !Repository::exists(&folder.join(FOLDER)))
     {
         return Err(refuse("Connect the backup disk before creating this folder."));
     }
     // It would become a part of itself, or go away together with what it protects.
-    let at = folder.join(FOLDER);
     let actual = files::real(&at);
     for own in roots {
         if files::within(&at, own)?

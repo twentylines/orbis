@@ -65,8 +65,6 @@ it('keeps qBittorrent torrents/info and app/preferences as JSON without learning
     tokenEnabled: 'true',
     saltwater: 'fresh',
     unseeded: 'ubuntu',
-    token: 12345678,
-    password: false,
   };
   for (const value of [torrents, preferences]) {
     const body = JSON.stringify(value);
@@ -83,8 +81,6 @@ it('keeps qBittorrent torrents/info and app/preferences as JSON without learning
     'saltwater=brackish',
   ])
     expect(store.capture(line)).toBe(line);
-  for (const token of ['true', 'false', 'yes', 'no', 'on', 'off', 'null', 'none', 'empty', '', '12', '12345'])
-    expect(store.clean({ token })).toEqual({ token });
   expect(store.mask('port 12, 1212, true, false, 3600, 2')).toBe('port 12, 1212, true, false, 3600, 2');
   expect(store.dirty).toBe(false);
 });

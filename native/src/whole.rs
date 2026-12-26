@@ -693,7 +693,7 @@ fn setup_restores_from_another_disk_or_stays_fresh_at_every_cut() {
         fs::create_dir(&disk).unwrap();
         let folder = disk.to_str().unwrap();
         old.write("state/desktop/1.json", r#"{"serverName":"Home"}"#);
-        old.backups().move_history(Some(folder)).unwrap();
+        old.backups().move_history(Some(folder), true).unwrap();
         let run = remember(&old, |id| old.worker().run("history", id));
         let key = old.backups().history_key().unwrap()["key"].text().to_owned();
         let found = crate::history::recovery::find(Some(folder)).unwrap();
@@ -839,12 +839,15 @@ fn item_review_and_exchange_reject_links_mounts_and_other_paths() {
     }
     assert_eq!(look("data/album").unwrap()["bytes"], 3);
     let backups = server.backups();
-    backups
+    let seen = backups
         .reviewed(look("data/album").unwrap(), wanted("data/album"))
         .unwrap();
     for path in ["", "data/picture"] {
         assert_eq!(
-            backups.go_back(wanted(path)).unwrap_err().to_string(),
+            backups
+                .go_back(wanted(path), seen["reviewId"].text(), false)
+                .unwrap_err()
+                .to_string(),
             "Check again what would be replaced."
         );
     }
@@ -1000,10 +1003,15 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
     assert!(
         server
             .backups()
-            .go_back(spot(&run.id, Some("photos:store"), ""))
+            .go_back(spot(&run.id, Some("photos:store"), ""), "", false)
             .is_err()
     );
-    assert!(server.backups().go_back(spot("somewhere", None, "")).is_err());
+    assert!(
+        server
+            .backups()
+            .go_back(spot("somewhere", None, ""), "", false)
+            .is_err()
+    );
 }
 
 #[test]
@@ -1037,20 +1045,33 @@ fn what_going_back_would_replace_is_told_before() {
 
     // Nobody goes back without having seen this.
     let backups = server.backups();
-    let back = |app| {
+    let back = |app, id: &str| {
         backups
-            .go_back(spot(&run.id, app, ""))
+            .go_back(spot(&run.id, app, ""), id, false)
             .map_err(|error| error.to_string())
     };
-    assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
+    assert_eq!(back(None, "").unwrap_err(), "Check again what would be replaced.");
     let seen = backups
         .reviewed(alone, spot(&run.id, Some("photos:store"), ""))
         .unwrap();
     assert!(seen["until"].as_u64().unwrap() > crate::backup::now());
-    assert_eq!(back(None).unwrap_err(), "Check again what would be replaced.");
+    assert_eq!(
+        back(None, seen["reviewId"].text()).unwrap_err(),
+        "Check again what would be replaced."
+    );
+    let target = || spot(&run.id, Some("photos:store"), "");
+    let risky = backups.reviewed(json!({"withoutSafety":true}), target()).unwrap();
+    assert_ne!(risky["reviewId"], seen["reviewId"]);
+    assert!(
+        back(Some("photos:store"), risky["reviewId"].text())
+            .unwrap_err()
+            .contains("without a safety moment")
+    );
+    assert_eq!(crate::restore::status(&server.place.state), Value::Null);
     // Only root can really begin.
-    let begun = back(Some("photos:store")).err();
+    let begun = back(Some("photos:store"), seen["reviewId"].text()).err();
     assert_ne!(begun.as_deref(), Some("Check again what would be replaced."));
+    assert!(!begun.unwrap_or_default().contains("without a safety moment"));
 }
 
 #[test]
@@ -1692,9 +1713,9 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
     fs::remove_file(&file).unwrap();
     let disk = server.folder.join("usb");
     fs::create_dir(&disk).unwrap();
-    backups.move_history(disk.to_str()).unwrap();
+    backups.move_history(disk.to_str(), true).unwrap();
     let external = backups.history_key().unwrap();
-    backups.move_history(None).unwrap();
+    backups.move_history(None, true).unwrap();
     assert_eq!(server.backups().history()["locked"], true);
     let new = server.backups().begin_new_history().unwrap();
     assert_eq!((&new["locked"], new["moments"].each().count()), (&json!(false), 0));
@@ -1705,7 +1726,7 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
     let run = remember(&server, |id| server.worker().run("history", id));
     assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
     assert_eq!(backups.history_key().unwrap(), external);
-    assert_eq!(backups.move_history(disk.to_str()).unwrap()["locked"], false);
+    assert_eq!(backups.move_history(disk.to_str(), true).unwrap()["locked"], false);
 }
 
 #[test]
@@ -1869,15 +1890,15 @@ fn the_history_is_never_part_of_its_own_backup() {
     let server = Server::new("history-inside");
     let backups = server.backups();
     let volume = server.folder.join("volumes/album/_data");
-    assert!(backups.move_history(volume.to_str()).is_err());
+    assert!(backups.move_history(volume.to_str(), true).is_err());
     let media = server.folder.join("films");
     fs::rename(server.root.join("media"), &media).unwrap();
     std::os::unix::fs::symlink(&media, server.root.join("media")).unwrap();
-    assert!(backups.move_history(media.to_str()).is_err());
+    assert!(backups.move_history(media.to_str(), true).is_err());
 
     let disk = server.folder.join("disk");
     fs::create_dir(&disk).unwrap();
-    backups.move_history(disk.to_str()).unwrap();
+    backups.move_history(disk.to_str(), true).unwrap();
     for base in ["app-data", "app-data/store", "app-data/store/photos"] {
         let folder = server.root.join(base);
         fs::rename(disk.join("orbis-history"), folder.join("orbis-history")).unwrap();
@@ -1928,16 +1949,19 @@ fn only_a_mounted_disk_gets_new_private_history_directories() {
     let disk = server.folder.join("usb");
     fs::create_dir(&disk).unwrap();
     let wanted = disk.join("new/deeper");
-    assert!(backups.move_history(wanted.to_str()).is_err());
+    let reason = backups.move_history(disk.to_str(), false).unwrap_err();
+    assert!(reason.to_string().contains("same disk"), "{reason}");
+    assert!(!disk.join("orbis-history").exists());
+    assert!(backups.move_history(wanted.to_str(), true).is_err());
     assert!(!disk.join("new").exists());
     crate::fake::mount(&disk);
     for inside in [server.root.clone(), server.folder.join("volumes/album/_data")] {
         crate::fake::mount(&inside);
         let wrong = inside.join("new/deeper");
-        assert!(backups.move_history(wrong.to_str()).is_err());
+        assert!(backups.move_history(wrong.to_str(), true).is_err());
         assert!(!inside.join("new").exists());
     }
-    backups.move_history(wanted.to_str()).unwrap();
+    backups.move_history(wanted.to_str(), true).unwrap();
     for name in ["new", "new/deeper", "new/deeper/orbis-history"] {
         assert_eq!(fs::metadata(disk.join(name)).unwrap().mode() & 0o777, 0o700);
     }
@@ -1955,13 +1979,13 @@ fn the_history_can_live_on_another_disk() {
     let first = remember(&server, run);
     assert_eq!((first.state, count()), (crate::backup::State::Ready, 1));
     for wrong in ["usb", "/nowhere", server.root.join("media").to_str().unwrap()] {
-        assert!(backups.move_history(Some(wrong)).is_err(), "{wrong}");
+        assert!(backups.move_history(Some(wrong), true).is_err(), "{wrong}");
     }
     assert_eq!(count(), 1);
 
     let state = || backups.history()["place"]["state"].text().to_owned();
     assert_eq!(state(), "ready");
-    let moved = backups.move_history(Some(chosen)).unwrap();
+    let moved = backups.move_history(Some(chosen), true).unwrap();
     assert_eq!(moved["place"]["folder"], chosen);
     assert_eq!(moved["place"]["state"], "ready");
     assert_eq!(count(), 0);
@@ -1973,7 +1997,7 @@ fn the_history_can_live_on_another_disk() {
     let away = server.folder.join("away");
     fs::rename(&disk, &away).unwrap();
     fs::create_dir_all(&disk).unwrap();
-    assert!(backups.move_history(Some(chosen)).is_err());
+    assert!(backups.move_history(Some(chosen), true).is_err());
     let refused = remember(&server, run);
     assert_eq!(refused.state, crate::backup::State::Failed);
     assert!(refused.reason.unwrap().starts_with("The history is not in"));
@@ -2003,19 +2027,28 @@ fn the_history_can_live_on_another_disk() {
     assert_eq!(server.read("app-data/store/photos/picture"), "before");
 
     // Back next to Orbis is the history from before, and the other one waits.
-    backups.move_history(None).unwrap();
+    backups.move_history(None, true).unwrap();
     assert_eq!(backups.history()["moments"][0]["id"], first.id.as_str());
-    assert!(backups.move_history(Some(chosen)).unwrap()["moments"].each().count() >= 1);
+    assert!(
+        backups.move_history(Some(chosen), false).unwrap()["moments"]
+            .each()
+            .count()
+            >= 1
+    );
 
     // Another server only takes it over with the key.
     let other = Server::new("history-place-other");
     let theirs = other.backups();
-    let found = theirs.move_history(Some(chosen)).unwrap();
+    let found = theirs.move_history(Some(chosen), true).unwrap();
     assert_eq!(found["locked"], true, "{found}");
     assert_eq!(theirs.unlock_history(&key).unwrap()["locked"], false);
     let third = Server::new("history-place-third");
     remember(&third, |id| third.worker().run("history", id));
-    let error = third.backups().move_history(Some(chosen)).unwrap_err().to_string();
+    let error = third
+        .backups()
+        .move_history(Some(chosen), true)
+        .unwrap_err()
+        .to_string();
     assert!(error.contains("another server"), "{error}");
 }
 
@@ -2619,7 +2652,7 @@ fn setup_opens_only_the_chosen_history_until_the_disk_changes() {
     let folder = disk.to_str().unwrap();
     assert!(find(Some(folder)).is_err());
     assert!(!disk.join("orbis-history").exists());
-    old.backups().move_history(Some(folder)).unwrap();
+    old.backups().move_history(Some(folder), true).unwrap();
     let run = remember(&old, |id| old.worker().run("history", id));
     let key = old.backups().history_key().unwrap()["key"].text().to_owned();
     assert!(Session::new(1, folder, "wrong").is_err());
@@ -2775,6 +2808,16 @@ fn continuing_without_space_requires_a_warning_in_the_review() {
             .each()
             .any(|note| note.text().contains("not enough space"))
     );
+    let backups = server.backups();
+    let target = || spot(&run.id, None, "");
+    let first = backups.reviewed(review, target()).unwrap();
+    let second = backups
+        .reviewed(server.restorer().look(&run.id, None).unwrap(), target())
+        .unwrap();
+    assert_ne!(first["reviewId"], second["reviewId"]);
+    let denied = backups.go_back(target(), first["reviewId"].text(), false).unwrap_err();
+    assert!(denied.to_string().contains("without a safety moment"));
+    assert_eq!(crate::restore::status(&server.place.state), Value::Null);
     server.put(&run.id, None, &Source::WithoutSafety(&run.id)).unwrap();
     assert_eq!(server.album(), "before");
     assert_eq!(server.backups().history()["moments"].each().count(), 2);
