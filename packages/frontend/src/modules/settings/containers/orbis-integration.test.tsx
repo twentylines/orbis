@@ -7,7 +7,6 @@ import { OrbisIntegration } from './orbis-integration';
 
 const request = vi.hoisted(() => vi.fn<(url: string, init?: RequestInit) => Promise<Response>>());
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: request }));
-vi.mock('@/modules/assistant/assistant-settings', () => ({ AssistantSettings: () => null }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { totpEnabled: false } }) }));
 vi.mock('react-i18next', () => ({

@@ -69,15 +69,7 @@ body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
   flex: none;
 }
 
-.tailscale-access-settings {
-  display: grid;
-  gap: 1rem;
-  margin-block: 1.5rem;
-  padding-block: 1.25rem;
-  border-block-start: 1px solid var(--desktop-line);
-}
-
-.tailscale-access-settings > *,
+.tailscale-access-facts,
 .tailscale-access-facts dd {
   margin: 0;
 }
@@ -97,6 +89,10 @@ body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
   display: flex;
   flex-wrap: wrap;
   gap: 0.65rem;
+}
+
+.tailscale-access-actions:empty {
+  display: none;
 }
 
 .tailscale-app-notice {
