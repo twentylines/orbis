@@ -63,6 +63,7 @@ export const lookAddress = (
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
+const idleTime = 60 * 60_000;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
 
 const opensBin = (node: unknown): boolean =>
@@ -112,6 +113,7 @@ export class RefusedTheme extends UnprocessableEntityException {
 export class ThemeStoreService implements OnApplicationBootstrap {
   private readonly writes = new KeyedQueue();
   private readonly loaded = new Map<string, Promise<LoadedTheme | { reason: string; until: number }>>();
+  private readonly idle = new Map<string, NodeJS.Timeout>();
 
   private readonly list: ThemeList;
 
@@ -416,9 +418,20 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return loaded;
   }
 
+  /** A theme that nobody asks for any more takes no memory. */
+  private forgetLater(digest: string) {
+    clearTimeout(this.idle.get(digest));
+    const timer = setTimeout(() => {
+      this.loaded.delete(digest);
+      this.idle.delete(digest);
+    }, idleTime);
+    this.idle.set(digest, timer.unref());
+  }
+
   async load(theme: ListedTheme): Promise<LoadedTheme | { reason: string }> {
     if (theme.withdrawn) return { reason: `It was withdrawn: ${theme.withdrawn.reason}` };
     if (theme.api > contractVersion) return { reason: 'It was made for a newer Orbis. Update Orbis to use it.' };
+    this.forgetLater(theme.digest);
     const known = this.loaded.get(theme.digest);
     const result = known && (await known);
     if (result && (!('until' in result) || result.until > Date.now())) return result;

@@ -377,6 +377,9 @@ export async function loadTheme(
     whole,
     dispose() {
       following.abort();
+      // React may still hold a closure of it until it draws again.
+      css.length = 0;
+      files.css = '';
       limited?.stop();
       limited = undefined;
       blobs.clear();
