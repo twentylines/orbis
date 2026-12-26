@@ -50,6 +50,7 @@ export class AssistantRunner {
       rights: [],
       port,
       confirmed,
+      signal,
     });
     const value = parsed(result.content[0]?.text ?? '');
     if (result.isError || !isRecord(value) || typeof value.task !== 'string')
@@ -109,6 +110,7 @@ export class AssistantRunner {
             rights: [],
             port,
             confirmed: plan,
+            signal,
             dashboard,
             secrets,
           });

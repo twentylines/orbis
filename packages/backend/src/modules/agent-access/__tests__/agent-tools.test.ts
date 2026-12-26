@@ -353,8 +353,9 @@ it('cannot turn an app restore into a server restore or skip the Memory Lane saf
   expect(post).not.toHaveBeenCalled();
   await expect(restore(app)).rejects.toThrow('safety copy');
   expect(post).toHaveBeenCalledExactlyOnceWith('/system-backups/history/check', {}, { moment, app });
-  post.mockResolvedValueOnce({ moment, app, apps: [{ urn: app }], gone: [] });
+  post.mockResolvedValueOnce({ moment, app, reviewId: 'checked', apps: [{ urn: app }], gone: [] });
   expect(JSON.stringify(await restore(app))).toContain(app);
+  expect(api.historyReviewId).toBe('checked');
 });
 
 it('rechecks a move against its source, destination and disk while allowing free space to change', async () => {

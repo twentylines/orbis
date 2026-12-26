@@ -19,11 +19,18 @@ const schedule = type({
 const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
 const search = type({ '+': 'reject', moment: uuid, name: '1 <= string <= 255', 'limit?': '1 <= number.integer <= 100' });
 const target = { moment: uuid, 'app?': app, 'path?': '1 <= string <= 4096' } as const;
-const back = type({ '+': 'reject', ...target, confirmation: "'replace'", 'credentials?': 'object' });
+const back = type({
+  '+': 'reject',
+  ...target,
+  reviewId: uuid,
+  'acceptWithoutSafety?': 'boolean',
+  confirmation: "'replace'",
+  'credentials?': 'object',
+});
 const look = type({ '+': 'reject', ...target });
 const saved = type({ '+': 'reject', end: '1 <= string <= 20' });
 const unlock = type({ '+': 'reject', key: '1 <= string <= 100', credentials: 'object' });
-const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', credentials: 'object' });
+const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', 'acceptSameDisk?': 'boolean', credentials: 'object' });
 const one = type({ '+': 'reject', moment: uuid, 'credentials?': 'object' });
 
 function asked<T>(schema: (value: unknown) => T | type.errors, body: unknown): T {
@@ -80,8 +87,13 @@ export class HistoryController {
   @Throttle(few)
   goBack(@Req() request: Request, @Body() body: unknown) {
     const owner = backupOperator(request);
-    const { moment, app, path, credentials } = asked(back, body);
-    return this.history.goBack(owner, request, moment, urn(app), optionalBackupCredentials(credentials), itemPath(app, path));
+    const { moment, app, path, credentials, reviewId, acceptWithoutSafety } = asked(back, body);
+    return this.history.goBack(
+      owner,
+      request,
+      { moment, app: urn(app), reviewId, acceptWithoutSafety, path: itemPath(app, path) },
+      optionalBackupCredentials(credentials),
+    );
   }
 
   @Post('forget')
@@ -123,8 +135,8 @@ export class HistoryController {
   @Throttle(few)
   move(@Req() request: Request, @Body() body: unknown) {
     const owner = backupOperator(request);
-    const { folder, credentials } = asked(place, body);
-    return this.history.move(owner, backupCredentials(credentials), folder);
+    const { folder, credentials, acceptSameDisk } = asked(place, body);
+    return this.history.move(owner, backupCredentials(credentials), folder, acceptSameDisk);
   }
 
   @Post('new')

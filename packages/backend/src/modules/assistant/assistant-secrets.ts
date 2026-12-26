@@ -17,7 +17,9 @@ export function privateName(name: string) {
   if (/(?:seedratio|seedcriteria)$/.test(compact)) return false;
   return (
     /password|passwd|passphrase|secret|token|credential|privatekey|apikey|accesskey|authkey|authorization|cookie|vapid/.test(compact) ||
-    /(?:^|[^a-z0-9])(?:seed|salt|pin)(?:$|[^a-z0-9])/.test(words)
+    /(?:^|[^a-z0-9])(?:seed|salt|pin|pwd|pass)(?:$|[^a-z0-9])/.test(words) ||
+    /[^a-z0-9]key$/.test(words) ||
+    name === 'KEY'
   );
 }
 
@@ -31,6 +33,52 @@ function mapJson(text: string, visit: (value: unknown) => unknown) {
   }
   const safe = JSON.stringify(visit(parsed));
   return safe === JSON.stringify(parsed) ? text : safe;
+}
+
+type Save = (name: string, value: string) => string;
+
+function assignments(text: string, save: Save) {
+  const sections = /^([ \t]*\[{1,2}([^\]\r\n]+)\]{1,2}[^\r\n]*\r?\n)([\s\S]*?)(?=^[ \t]*\[|(?![\s\S]))/gm;
+  const source = text.replace(sections, (match, header, name, body) => (privateName(name) && body ? `${header}${save(name, body)}\n` : match));
+  const keys = /(?:^|[\s?&,;[]|(?<!\{)\{(?!\{))["']?([\w.-]+(?:[ \t]+key)?)["']?[ \t]*[:=][ \t]*/gim;
+  let start = 0;
+  let safe = '';
+  for (const match of source.matchAll(keys)) {
+    const key = match[1];
+    if (match.index < start || !key || !privateName(key)) continue;
+    const at = match.index + match[0].length;
+    const rest = source.slice(at);
+    const line = /^[^\r\n]*/.exec(rest)?.[0] ?? '';
+    const quote = /^(?:"""|'''|"|')/.exec(line)?.[0];
+    let end = at + line.length;
+    if (quote) {
+      const close = source.indexOf(quote, at + quote.length);
+      end = close < 0 ? source.length : close + quote.length;
+      while (end < source.length && (source[end - quote.length - 1] === '\\' || (quote === "'" && source[end] === "'"))) {
+        const next = source.indexOf(quote, end + Number(quote === "'"));
+        end = next < 0 ? source.length : next + quote.length;
+      }
+    } else if (/^[{[]/.test(line) && !line.startsWith('{{secret:') && !line.startsWith('[hidden]')) {
+      const close = source.lastIndexOf(line.startsWith('[') ? ']' : '}');
+      end = close < at ? source.length : close + 1;
+    } else if (/^(?:[|>][\d+-]*)?\s*(?:#.*)?$/.test(line)) {
+      const indent = /^\s*/.exec(source.slice(source.lastIndexOf('\n', at - 1) + 1, at))?.[0].length ?? 0;
+      for (const row of source.slice(end).matchAll(/\r?\n([^\r\n]*)/g)) {
+        const next = row[1] ?? '';
+        if (next.trim() && next.search(/\S/) <= indent && !/^\s*-\s/.test(next)) break;
+        end += row[0].length;
+      }
+    } else if (/^[?&;]/.test(match[0])) {
+      end = at + (line.split(/[&#;\s]/, 1)[0]?.length ?? 0);
+    }
+    const raw = source.slice(at, end);
+    if (!raw || /^\$\{[\w.-]+\}$/.test(raw)) continue;
+    const quoted = quote && raw.endsWith(quote) && raw.length >= quote.length * 2;
+    const value = quoted ? raw.slice(quote.length, -quote.length) : raw;
+    safe += source.slice(start, at) + (quoted ? quote + save(key, value) + quote : save(key, value));
+    start = end;
+  }
+  return safe + source.slice(start);
 }
 
 const reference = /\{\{secret:([\w-]+)\}\}/g;
@@ -167,7 +215,7 @@ export class Secrets {
     return this.clean(text, app) as string;
   }
 
-  private detect(text: string, save: (name: string, value: string) => string): string {
+  private detect(text: string, save: Save): string {
     const safe = text
       .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, (value) => save('privateKey', value))
       .replace(
@@ -177,19 +225,17 @@ export class Secrets {
       .replace(/(\b(?:basic|bearer)\s+)([^\s"',]+)/gi, (_, prefix, value) => prefix + save('authorization', value))
       .replace(/(temporary password[^\n:]*:\s*)([^\s]+)/gi, (_, prefix, value) => prefix + save('password', value))
       .replace(
-        /((?:^|[\s?&,;]|(?<!\{)\{(?!\{))["']?([\w.-]*(?:password|passwd|passphrase|secret|token|credential|api[._-]?key|private[._-]?key|access[._-]?key|auth[._-]?key|authorization|cookie|seed|salt|pin|vapid)[\w.-]*)["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\n\r&,;]+))/gim,
-        (_match, prefix, key, double, single, bare) =>
-          prefix + (double !== undefined ? `"${save(key, double)}"` : single !== undefined ? `'${save(key, single)}'` : save(key, bare)),
-      )
-      .replace(/(\w+:\/\/[^\s/@:]+:)([^@\s]+)@/g, (_, prefix, password) => `${prefix}${save('password', password)}@`);
-    return safe;
+        /(\/\/|^|[\s"'=])([^@\s/:"']+:(?!\/\/)[^\s"']+)@(?!sha256:)/gi,
+        (_, prefix, credentials) => `${prefix}${save('credentials', credentials)}@`,
+      );
+    return assignments(safe, save);
   }
 
-  clean(value: unknown, app?: string): unknown {
+  clean(value: unknown, app?: string, hide?: (text: string) => string): unknown {
     const captured = new Set<string>();
     const found = (name: string, text: string) => {
-      if (/^(?:true|false|yes|no|on|off|null|none|empty|)$/i.test(text.trim())) return text;
-      if (/^\d{1,5}$/.test(text.trim()) && !/pin$/i.test(name)) return text;
+      if (hide || !text || /^\*+$/.test(text) || Buffer.byteLength(text) > 16384) return '[hidden]';
+      if (text.includes('{{secret:') && !/^\{\{secret:[\w-]+\}\}$/.test(text)) return '[hidden]';
       const result = this.setting(name, text, app);
       if (result !== text && text.length >= 6 && !text.includes('{{secret:')) captured.add(text);
       return result;
@@ -197,15 +243,14 @@ export class Secrets {
     const collect = (child: unknown, depth = 0): unknown => {
       if (depth > 32) return '[hidden]';
       const next = (item: unknown) => collect(item, depth + 1);
-      if (typeof child === 'string')
-        return mapJson(child, next) ?? this.detect(child, (name, text) => (privateName(name) ? found(name, text) : text));
+      if (typeof child === 'string') return mapJson(child, next) ?? this.detect(hide ? hide(child) : child, found);
       if (Array.isArray(child)) return child.map(next);
       if (!isRecord(child)) return child;
       const named = String(child.env_variable ?? child.name ?? '');
       return Object.fromEntries(
         Object.entries(child).map(([key, item]) => {
           const field = (key === 'value' || key === 'default') && (privateName(named) || child.type === 'password' || child.type === 'random');
-          if ((privateName(key) || field) && typeof item === 'string') return [key, found(field ? named : key, item)];
+          if (privateName(key) || field) return [key, typeof item === 'string' ? found(field ? named : key, item) : '[hidden]'];
           return [key, next(item)];
         }),
       );

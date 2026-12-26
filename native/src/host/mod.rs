@@ -308,14 +308,16 @@ impl Host {
                 if path.starts_with("/v1/history/check") {
                     backups.look_at(spot)
                 } else {
-                    backups.go_back(spot)
+                    backups.go_back(spot, body["reviewId"].text(), body["acceptWithoutSafety"] == true)
                 }
             }
             ("POST", "/v1/history/forget") => backups.forget(id),
             ("POST", "/v1/history/key") => backups.history_key(),
             ("POST", "/v1/history/key/saved") => backups.history_key_saved(body["end"].text()),
             ("POST", "/v1/history/unlock") => backups.unlock_history(body["key"].text()),
-            ("POST", "/v1/history/place") => backups.move_history(body["folder"].as_str()),
+            ("POST", "/v1/history/place") => {
+                backups.move_history(body["folder"].as_str(), body["acceptSameDisk"] == true)
+            }
             ("POST", "/v1/history/new") => backups.begin_new_history(),
             ("POST", "/v1/history/browse") => backups.browse(&spot()?),
             ("POST", "/v1/history/take") => backups.take_out(owner, &spot()?).map(|taken| json!(taken)),

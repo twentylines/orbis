@@ -176,9 +176,7 @@ pub fn status(state: &Path) -> Value {
 }
 
 fn safety_moment(change: &Change) -> Option<&str> {
-    (change.extra.contains_key("app")
-        && (change.state == State::Changing || change.step == "replace" || change.state == State::Complete))
-        .then_some(change.id.as_str())
+    change.extra.get("safetyMoment").and_then(Value::as_str)
 }
 
 pub fn outcome(change: &Change) -> Option<Value> {
@@ -783,6 +781,9 @@ impl Restorer<'_> {
             backup::stop_all(self.docker, &running)?;
             // What is replaced can be brought back as well.
             keep_app(&worker, app, &id, *known)?;
+            record.write(|change| {
+                change.extra.insert("safetyMoment".to_owned(), json!(id));
+            })?;
             let owned = self.owns_volumes(&worker, app, &data, volumes)?;
             pause.check()?;
             record.step("replace", Duration::from_secs(1800))?;
@@ -1144,7 +1145,12 @@ impl Restorer<'_> {
             })?;
             record.step("safety", Duration::from_secs(3600))?;
             match crate::history::keeper::before(&self.worker(), &id, &running) {
-                Ok(()) => forget_warning(&self.place.state),
+                Ok(()) => {
+                    record.write(|change| {
+                        change.extra.insert("safetyMoment".to_owned(), json!(id));
+                    })?;
+                    forget_warning(&self.place.state);
+                }
                 Err(error) => self.failed_safety(source, error)?,
             }
         }
@@ -1357,4 +1363,10 @@ mod tests {
         assert_eq!(saved, json!({ "ready": true, "apps": ["one:store"] }));
         assert!(change::read(&root).unwrap().is_none() && fake.running.lock().unwrap().is_empty());
     }
+}
+
+#[test]
+fn an_app_restore_does_not_promise_a_safety_moment_while_opening() {
+    let change = Change::new("a", None, "restore", json!({"app":"photos:store"}));
+    assert_eq!(safety_moment(&change), None);
 }

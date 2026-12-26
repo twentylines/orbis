@@ -679,7 +679,7 @@ fn an_old_copy_overlapping_the_backup_history_stays() {
         let disk = drive(&server, "new");
         let backups = server.backups();
         let old = if inside {
-            backups.move_history(disk.to_str()).unwrap();
+            backups.move_history(disk.to_str(), true).unwrap();
             disk.join("orbis-history/app-data")
         } else {
             disk.join("app-data")
@@ -687,7 +687,7 @@ fn an_old_copy_overlapping_the_backup_history_stays() {
         relocate(&server, old.parent().unwrap()).unwrap();
         relocate(&server, &server.root).unwrap();
         if !inside {
-            backups.move_history(old.join("store").to_str()).unwrap();
+            backups.move_history(old.join("store").to_str(), true).unwrap();
         }
         let mover = mover(&server);
         let path = old.to_str().unwrap();
