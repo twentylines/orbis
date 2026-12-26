@@ -1,12 +1,14 @@
 import { Secrets } from '../assistant/assistant-secrets';
 import { isRecord } from '@/common/values';
 import { apiPath } from './agent-api';
+import { readDesk, saveDesk } from './desk';
 import { checkInput, objectSchema, ToolError } from './agent-input';
 import { HIDDEN, hideSecretLines } from './agent-secrets';
 import type { Tool } from './agent-tools';
 
 import { dashboardActions, type Action } from './dashboard-actions';
 import type { AgentApi } from './agent-api';
+import { laneAnswer, restoreRows } from './memory-lane-tools';
 import { revisionOf } from '@/common/revision';
 
 const read = (route: string, ...query: string[]): Action => ({ method: 'GET', route, query });
@@ -153,7 +155,7 @@ function prepare(input: Input, inside: boolean) {
   if (JSON.stringify([data, params, input.query]).includes('{{secret:')) throw new ToolError('Use private references only in proof.');
   if (name === 'change_ai_right' && Object.keys(data).length !== 1) throw new ToolError('Change one right at a time.');
   if (name === 'memory_lane_restore_app' && !/^[^/:\s.][^/:\s]*:[^/:\s.][^/:\s]*$/.test(String(data.app)))
-    throw new ToolError('Choose one app by name:store.');
+    throw new ToolError('Choose one app by name:store, as get_memory_lane and list_apps name it.');
   return { name, action, path, data, params, proof };
 }
 
@@ -187,12 +189,21 @@ export async function actionEffects(input: Input, api: AgentApi) {
   if (name === 'restore_settings_backup') rows.push({ label: 'Undo', value: 'Use undo_settings_restore with the completed restore id.' });
   if (action.loss) rows.push({ label: 'Data', value: 'Data may be deleted or replaced.' });
   if (name === 'memory_lane_restore_app' || name === 'memory_lane_restore_server') {
-    const check = await api.post('/system-backups/history/check', {}, { moment: data.moment, app: data.app });
-    if (!isRecord(check) || check.moment !== data.moment || check.app !== (data.app ?? null)) throw new ToolError('Check the selected moment again.');
-    if (check.withoutSafety) throw new ToolError('Orbis cannot make a safety copy. Review the restore in Memory Lane.');
-    if (typeof check.reviewId !== 'string') throw new ToolError('Check the selected moment again.');
+    const check = await api.post(
+      '/system-backups/history/check',
+      {},
+      { moment: data.moment, app: data.app, ...(data.path !== undefined && { path: data.path }) },
+    );
+    if (!isRecord(check) || check.moment !== data.moment || check.app !== (data.app ?? null) || check.path !== data.path)
+      throw new ToolError('This moment changed. Read get_memory_lane and choose it again.');
+    const unsafe = check.withoutSafety === true;
+    if (unsafe && data.acceptWithoutSafety !== true)
+      throw new ToolError(
+        `Orbis cannot make a safety copy first, so what is there now would be lost. ${Array.isArray(check.notes) ? check.notes.join(' ') : ''} Tell the person. Only if they agree, send the same action again with acceptWithoutSafety true.`,
+      );
+    if (typeof check.reviewId !== 'string') throw new ToolError('This moment could not be checked. Read get_memory_lane and choose it again.');
     api.historyReviewId = check.reviewId;
-    rows.push({ label: 'Restore', value: JSON.stringify({ apps: check.apps, gone: check.gone, notes: check.notes, bytes: check.bytes }) });
+    return [{ label: 'Action', value: name.replaceAll('_', ' ') }, ...(await restoreRows(api, check, { app: data.app, path: data.path, unsafe }))];
   }
   return rows;
 }
@@ -206,6 +217,17 @@ function upload(field: string, data: Input) {
   if (field === 'jpeg' && !jpeg) throw new ToolError('Choose a JPEG image for this app.');
   form.append(field === 'jpeg' ? 'image' : field, new Blob([bytes], { type: jpeg ? 'image/jpeg' : 'application/octet-stream' }), String(data.name));
   return form;
+}
+
+/** The interface shows an uploaded picture at once, and lets go of a removed one. */
+async function chosenPicture(api: AgentApi, result: unknown) {
+  const desk = await readDesk(api);
+  const { preferences } = structuredClone({ preferences: desk.preferences });
+  const hash = desk.uploaded ?? null;
+  if (hash) preferences.wallpaperMode = 'custom';
+  if (!hash && !preferences.appearance?.wallpaperImage) return { ...(isRecord(result) && result), removed: true };
+  preferences.appearance = { ...preferences.appearance, wallpaperImage: hash };
+  return saveDesk(api, desk, { preferences, home: desk.home }, { note: hash ? undefined : 'The picture itself is gone. Undo cannot bring it back.' });
 }
 
 function publicAnswer(result: unknown): unknown {
@@ -274,17 +296,26 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
         if (action.nested) values.credentials = credentials;
         else Object.assign(values, credentials);
       }
-      if (action.route === '/system-backups/history/back') values.reviewId = api.historyReviewId;
+      if (action.route === '/system-backups/history/back') Object.assign(values, { reviewId: api.historyReviewId, confirmation: 'replace' });
       if (name === 'memory_lane_place') values.folder ??= null;
       if (name === 'withdraw_theme') values.reason ??= null;
       const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;
-      const result = await api.call(action.method, path, body);
+      const result = await api.call(action.method, path, body).catch((error: unknown) => {
+        if (!(error instanceof ToolError) || !action.privateFields?.includes('password') || !/password|sign in|code/i.test(error.message))
+          throw error;
+        throw new ToolError(
+          `${error.message} Ask with ask_person, forAction ${name}, for the secret field password, and totpCode if the account uses codes. Then send this action again with proof {"password":"{{secret:name}}"}.`,
+        );
+      });
+      if (name === 'upload_wallpaper' || name === 'remove_wallpaper') return chosenPicture(api, result);
       if (name === 'template_changes' && isRecord(result)) {
         for (const field of ['template', 'current']) if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
       }
       if (name.startsWith('tailscale_') && isRecord(result))
         return { phase: result.phase, ...(!!result.url && { next: 'Finish sign-in on the Orbis network page.' }) };
-      return name.startsWith('pairing_') || name.includes('transfer') || name.startsWith('memory_lane_') ? publicAnswer(result) : result;
+      return name.startsWith('pairing_') || name.includes('transfer') || name.startsWith('memory_lane_')
+        ? publicAnswer(laneAnswer(name, result))
+        : result;
     },
   },
 };

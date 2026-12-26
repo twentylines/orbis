@@ -3,6 +3,7 @@ import { type Preferences, readDesk } from './desk';
 import { desktopChanges } from './desktop-changes';
 import { describeLook, lookEffects, type LookPlan } from './desktop-tools';
 import { requireDrawn } from './full-tools';
+import { memoryLaneEffects } from './memory-lane-tools';
 import { actionEffects } from './orbis-actions';
 import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
 import { revisionOf } from '@/common/revision';
@@ -141,6 +142,7 @@ export const agentEffects: Record<string, Effects> = {
     return [row('Placement', input.place), row('New layout', input.layout)];
   },
   ...lookEffects,
+  ...memoryLaneEffects,
   install_app: async (input, api) => {
     const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');

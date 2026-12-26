@@ -723,6 +723,7 @@ const parts = [...Object.keys(summary), 'changes'];
 
 const tools: Record<string, Omit<Tool, 'access'>> = {
   get_desktop: {
+    prepares: true,
     title: 'Look at the desktop',
     description:
       'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars, desktop icons, and with changes what can be undone. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and the rest in get_desktop_preferences.',
@@ -738,6 +739,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
     },
   },
   get_home: {
+    prepares: true,
     title: 'Look at Home',
     description:
       'What is on Home now, first to last: cards, widgets with their sizes and pinned apps, what is hidden, and every widget that can be added with its sizes. Change it with change_home.',
@@ -835,7 +837,6 @@ export const lookEffects: Record<string, (input: Input, api: AgentApi) => Promis
   },
 };
 
-const reads = new Set(['get_desktop', 'get_home']);
 export const desktopTools: Record<string, Tool> = Object.fromEntries(
-  Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: reads.has(name) ? ('view' as const) : ('full' as const) }]),
+  Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const }]),
 );

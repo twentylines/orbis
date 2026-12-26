@@ -9,8 +9,23 @@ const routes: Record<string, string> = {
   check_system_updates: '/host-updates/packages/job',
   install_system_updates: '/host-updates/packages/job',
 };
-export const hostJob = (tool: string) => isPower(tool) || Object.hasOwn(routes, tool);
+const backsUp = 'back_up_to_memory_lane';
+const putsBack = 'memory_lane_restore_app';
+/** The name a job is followed by. Putting an app back runs through the general action tool. */
+export const jobTool = (tool: string, input: Record<string, unknown>) => (tool === 'run_orbis_action' && input.action === putsBack ? putsBack : tool);
+export const hostJob = (tool: string) => isPower(tool) || Object.hasOwn(routes, tool) || tool === backsUp || tool === putsBack;
+
+async function laneStatus(api: AgentApi, tool: string, id: string) {
+  const lane = await api.get('/system-backups/history').catch(() => null);
+  const job = isRecord(lane) ? lane[tool === putsBack ? 'restore' : 'run'] : undefined;
+  if (!isRecord(job) || job.id !== id || typeof job.status !== 'string') return;
+  const message = typeof job.message === 'string' && job.message ? job.message : undefined;
+  const finishedAt = job.status !== 'running';
+  return { status: finishedAt && job.status !== 'succeeded' ? 'failed' : job.status, phase: message ?? job.status, finishedAt, error: message };
+}
+
 export async function jobStatus(api: AgentApi, tool: string, id: string, signal: AbortSignal) {
+  if (tool === backsUp || tool === putsBack) return laneStatus(api, tool, id);
   const power = isPower(tool) && tool !== 'restart_server' ? powerActions[tool] : undefined;
   const response = await (power ? powerRequest(undefined, signal) : api.get(routes[tool] as string)).catch(() => null);
   if (!isRecord(response) || !isRecord(response.job)) return;

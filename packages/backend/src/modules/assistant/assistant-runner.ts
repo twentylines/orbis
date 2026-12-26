@@ -14,7 +14,7 @@ import { isAppTool, type AppTools } from './assistant-apps';
 import { isPower, sendPower } from './assistant-power';
 import { applied, isReview } from './assistant-appearance';
 import { draftOf } from './assistant-text';
-import { hostJob } from './assistant-jobs';
+import { hostJob, jobTool } from './assistant-jobs';
 import type { Suggestion } from './assistant-store';
 import type { Secrets } from './assistant-secrets';
 
@@ -119,8 +119,8 @@ export class AssistantRunner {
       const value = parsed(action.result);
       const draft = answer.isError ? undefined : draftOf(tool, value);
       if (draft) return draft;
-      if (!answer.isError && (hostJob(tool) || action.result.includes(startedAsTask))) {
-        const taskId = isRecord(value) ? (hostJob(tool) ? value.jobId : value.task) : undefined;
+      if (!answer.isError && (hostJob(jobTool(tool, input)) || action.result.includes(startedAsTask))) {
+        const taskId = isRecord(value) ? (hostJob(jobTool(tool, input)) ? value.jobId : value.task) : undefined;
         if (typeof taskId !== 'string') throw new ToolError('Orbis did not return a task number. Check the task centre.');
         action.state = 'running';
         action.isTask = true;

@@ -19,7 +19,7 @@ import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-d
 import { Secrets } from './assistant-secrets';
 import { ForbiddenException } from '@nestjs/common';
 import { isPower, powerPlan } from './assistant-power';
-import { hostJob, jobStatus } from './assistant-jobs';
+import { hostJob, jobStatus, jobTool } from './assistant-jobs';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { appearance, applied, isReview } from './assistant-appearance';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -1556,9 +1556,10 @@ ${JSON.stringify({ requested, outcomes })}`;
       while (!signal.aborted) {
         if (Date.now() - started > 2 * 60 * 60_000)
           throw new Error('Stopped following this task after two hours. Check the task centre before continuing.');
-        const host = hostJob(suggestion.tool);
+        const followed = jobTool(suggestion.tool, suggestion.input);
+        const host = hostJob(followed);
         const task = host
-          ? await jobStatus(this.api(port, conversation.userId), suggestion.tool, taskId, signal)
+          ? await jobStatus(this.api(port, conversation.userId), followed, taskId, signal)
           : (await this.tasks.read()).tasks.find((t) => t.id === taskId);
         if (signal.aborted) return;
         if (task && 'appUrn' in task && task.appUrn !== suggestion.input.app) throw new Error('The task belongs to a different app.');

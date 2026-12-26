@@ -64,6 +64,14 @@ const [annas, codex] = hostSays['/v1/assistant']?.answer.programs as object[];
 const received = vi.fn();
 const realFetch = globalThis.fetch;
 
+const history = {
+  available: true,
+  place: { state: 'ready' },
+  moments: [],
+  next: null,
+  schedule: { every: 'never', day: 0, hour: 3, minute: 0 },
+};
+
 @Controller()
 class Health {
   @Get('health')
@@ -77,7 +85,12 @@ class DashboardRoutes {
   @Post('system-backups/history/schedule')
   saveSchedule(@Body() body: unknown) {
     received('schedule', body);
-    return { saved: true };
+    history.schedule = body as typeof history.schedule;
+    return history;
+  }
+  @Get('system-backups/history')
+  readHistory() {
+    return history;
   }
 
   @Post('system-backups/setup/check')
@@ -2145,7 +2158,7 @@ it.each(['full', 'unattended'])('runs ordinary named changes but requires a pers
     if (!replies.length) {
       replies.push((await use(key, 'run_orbis_action', { action: 'pairing_requests' })).text);
       await use(key, 'open_page', { page: 'passkeys' });
-      await use(key, 'run_orbis_action', { action: 'memory_lane_schedule', body: schedule });
+      await use(key, 'schedule_memory_lane', { weekday: 'tuesday', time: '14:15' });
       await use(key, 'run_orbis_action', { action: 'restore_system_backup', body: restore, confirmation: 'restore_system_backup' });
     }
     say({ done: true });

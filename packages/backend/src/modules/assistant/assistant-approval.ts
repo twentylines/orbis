@@ -252,6 +252,8 @@ export async function approval(
   else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);
   else if (input.action === 'stop') warnings.push(`${target.name} stops until you start it again.`);
   else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
+  if (tool === 'back_up_to_memory_lane') warnings.push('Each app stops for a moment while it is saved.');
+  if (input.action === 'memory_lane_restore_app') warnings.push('The app stops for a moment.');
   if (dataLoss) warnings.push('Data will be deleted or replaced.');
   if (irreversible) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');

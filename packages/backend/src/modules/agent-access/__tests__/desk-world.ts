@@ -43,6 +43,64 @@ export async function deskWorld() {
     answers: {} as Record<string, unknown>,
     clean: () => fs.rm(dataDir, { recursive: true, force: true }),
   };
+  const lane = {
+    available: true,
+    problem: null as string | null,
+    locked: false,
+    keySaved: true,
+    place: { folder: '/mnt/backup', state: 'ready', sameDisk: false, freeBytes: 5e11 },
+    schedule: { every: 'never', day: 0, hour: 3, minute: 0 },
+    zone: { name: 'Europe/Berlin', offsetMinutes: 60 },
+    next: null as number | null,
+    run: null as Values | null,
+    restore: null as Values | null,
+    moments: [] as Values[],
+  };
+  const files = [] as { moment: string; app: string; path: string; name: string; kind: string; size: number; changed: number }[];
+  const history: Record<string, (body: Values) => unknown> = {
+    '': () => {
+      lane.run = { id: 'run-1', status: 'running', message: 'Saving Jellyfin.', percent: 12, createdAt: Date.now() };
+      return lane;
+    },
+    '/schedule': (body) => {
+      Object.assign(lane.schedule, body);
+      lane.next = body.every === 'never' ? null : Date.now() + 3_600_000;
+      return lane;
+    },
+    '/search': ({ moment, name }) => ({ items: files.filter((one) => one.moment === moment && one.name.includes(String(name))), more: false }),
+    '/browse': ({ moment, app: urn, path: folder }) => ({
+      items: files.filter((one) => one.moment === moment && one.app === urn && path.dirname(one.path) === (folder || '.')),
+      more: false,
+    }),
+    '/check': ({ moment, app: urn, path: file }) => ({
+      moment,
+      app: urn ?? null,
+      ...(file !== undefined && { path: file }),
+      reviewId: 'checked',
+      bytes: 2.5e9,
+      apps: [{ urn, at: lane.moments.find(({ id }) => id === moment)?.at, bytes: 2.5e9, complete: true, replaces: true }],
+      gone: [],
+      notes: [],
+    }),
+    '/back': (body) => {
+      lane.restore = {
+        id: 'back-1',
+        app: body.app,
+        moment: body.moment,
+        status: 'running',
+        message: 'Putting Immich back.',
+        percent: 0,
+        canCancel: true,
+      };
+      return lane;
+    },
+  };
+  const post = async (route: string, _values: unknown = {}, body: Values = {}) => {
+    const answer = history[route.replace('/api', '').replace('/system-backups/history', '')];
+    if (!answer) throw new Error(`No answer for ${route}`);
+    world.writes.push(route.replace('/api', ''));
+    return structuredClone(answer(body));
+  };
   const get = async (route: string) => {
     if (Object.hasOwn(world.answers, route)) return world.answers[route];
     switch (route) {
@@ -72,6 +130,12 @@ export async function deskWorld() {
         return { lists: { disks: [{ title: 'System' }, { title: 'Films' }] } };
       case '/apps/installed':
         return { installed: world.installed };
+      case '/system-backups/history':
+        return structuredClone(lane);
+      case '/docker-apps':
+        return { apps: [{ id: 'a'.repeat(64), name: 'photo-sorter' }] };
+      case '/marketplace/apps/search':
+        return { data: [{ urn: 'photoprism:orbis', name: 'PhotoPrism', short_desc: 'Photos', installed: false }] };
       case '/links':
         return { links: [{ id: 7, title: 'Router' }] };
       default:
@@ -94,19 +158,29 @@ export async function deskWorld() {
   const api = fromPartial<AgentApi>({
     get,
     put,
-    call: (method: string, route: string) => (method === 'GET' ? get(route.replace('/api', '')) : put(route, {}, {})),
+    post,
+    call: async (method: string, route: string, body?: unknown) =>
+      Object.hasOwn(world.answers, `${method} ${route}`)
+        ? world.answers[`${method} ${route}`]
+        : method === 'GET'
+          ? get(route.replace('/api', ''))
+          : method === 'POST'
+            ? post(route, {}, body as Values)
+            : put(route, {}, {}),
   });
   const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true });
   return {
     ...world,
     world,
+    lane,
+    files,
     api,
     /** What the assistant does: the plan a person sees, and then the change itself. */
     use: async (name: string, input: Values = {}): Promise<Values> => {
       const tool = agentTools[name];
       if (!tool) throw new Error(`No tool ${name}`);
       checkInput(input, tool.input ?? {}, tool.required);
-      if (tool.access !== 'view') await planOf(name, input, api);
+      if (tool.prepares !== true) await planOf(name, input, api);
       return (await tool.run(input, context)) as Values;
     },
     plan: (name: string, input: Values = {}) => planOf(name, input, api),

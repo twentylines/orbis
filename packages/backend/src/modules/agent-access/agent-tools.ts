@@ -16,6 +16,8 @@ import type { AgentRight } from './agent-tickets';
 import { orbisActions } from './orbis-actions';
 import { fullTools } from './full-tools';
 import { desktopTools } from './desktop-tools';
+import { memoryLaneTools } from './memory-lane-tools';
+import { searchTools } from './search-tool';
 import { themeTools } from './theme-tools';
 
 export const AGENT_ACCESS = ['view', 'manage', 'full'] as const;
@@ -604,6 +606,8 @@ export const agentTools: Record<string, Tool> = {
   ...themeTools,
   ...fullTools,
   ...desktopTools,
+  ...memoryLaneTools,
+  ...searchTools,
   ...Object.fromEntries(Object.entries(orbisActions).map(([name, tool]) => [name, { ...tool, access: 'full' as const }])),
   install_app: {
     access: 'manage',

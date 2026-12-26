@@ -725,7 +725,7 @@ it('does not accept a named dashboard proof or an arbitrary HTTP operation from 
     expect((await call(key, 'run_orbis_action', { action, confirmation: action, body: {} })).error, action).toBe(true);
   }
   const response = await call(key, 'list_orbis_actions', { search: 'memory lane' });
-  expect(response.text).toContain('memory_lane_schedule');
+  expect(response.text).toContain('schedule_memory_lane');
   expect(response.text).not.toContain('memory_lane_restore_server');
   expect(received).not.toHaveBeenCalled();
 });

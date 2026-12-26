@@ -20,7 +20,7 @@ import type { UserRepository } from '../user/user.repository';
 import { appearance, isReview } from './assistant-appearance';
 import { approval } from './assistant-approval';
 import { appTools, type AppTools, isAppTool, isRead } from './assistant-apps';
-import { hostJob, jobStatus } from './assistant-jobs';
+import { hostJob, jobStatus, jobTool } from './assistant-jobs';
 import { backupRequired } from './assistant-policy';
 import { isPower, powerPlan } from './assistant-power';
 import { type AssistantRunner, parsed } from './assistant-runner';
@@ -146,7 +146,7 @@ export class AssistantPeer {
       if (op === 'stop') {
         suggestion.stop = true;
         item.stop.abort();
-        if (suggestion.task && !hostJob(suggestion.tool))
+        if (suggestion.task && !hostJob(jobTool(suggestion.tool, suggestion.input)))
           await this.runner
             .api(this.port, owner)
             .post('/app-lifecycle/:urn/jobs/:task/cancel', { urn: suggestion.input.app, task: suggestion.task })
@@ -333,7 +333,7 @@ export class AssistantPeer {
       if (suggestion.tool === 'save_theme_draft' && isRecord(saved) && typeof saved.digest === 'string') item.session.drafts.add(saved.digest);
       if (suggestion.task) {
         await this.remember(item);
-        if (suggestion.stop && !hostJob(suggestion.tool)) await this.recover(pairing, card.id, owner, true);
+        if (suggestion.stop && !hostJob(jobTool(suggestion.tool, suggestion.input))) await this.recover(pairing, card.id, owner, true);
       }
     } catch (error) {
       card.state = dispatched ? 'unsure' : 'failed';
@@ -352,7 +352,7 @@ export class AssistantPeer {
           pairing,
           id: card.id,
           task: String(suggestion.task),
-          tool: suggestion.tool,
+          tool: jobTool(suggestion.tool, suggestion.input),
           app: typeof suggestion.input.app === 'string' ? suggestion.input.app : undefined,
         },
       ];
@@ -368,7 +368,7 @@ export class AssistantPeer {
     return saved ? this.task(owner, saved.tool, saved.task, saved.app) : unsure;
   }
   private async progress({ owner, suggestion, card, actor }: Work) {
-    const status = await this.task(owner, suggestion.tool, String(suggestion.task), suggestion.input.app);
+    const status = await this.task(owner, jobTool(suggestion.tool, suggestion.input), String(suggestion.task), suggestion.input.app);
     if (status.state !== 'unsure' || Date.now() - card.at > 120000) Object.assign(card, status);
     if (card.state !== 'running') this.logger.info(`${actor} — ${card.state}.`);
   }

@@ -28,6 +28,7 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
         (input.action === 'cluster_assistant_access' && input.body.assistantFrom === 'nobody'));
     if (!reduction) return false;
   }
+  if (isRecord(input.body) && input.body.acceptWithoutSafety === true) return false;
   if (personal && mode !== 'unattended') return false;
   if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (mode === 'full' || mode === 'unattended') return true;
