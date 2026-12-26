@@ -1,27 +1,10 @@
 import { isRecord } from '@/common/values';
-import {
-  BadRequestException,
-  ForbiddenException,
-  Body,
-  Controller,
-  Delete,
-  Get,
-  Param,
-  Post,
-  Put,
-  Query,
-  Req,
-  Res,
-  UseFilters,
-  UseGuards,
-} from '@nestjs/common';
-import { Throttle } from '@nestjs/throttler';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
 import { ClusterService } from './cluster.service';
 import { ClusterStateService } from './cluster-state.service';
-import { ClusterPairingExceptionFilter, pairingInput } from './cluster-pairing.controller';
 
 @Controller('cluster')
 export class ClusterController {
@@ -29,12 +12,6 @@ export class ClusterController {
     private readonly cluster: ClusterService,
     private readonly state: ClusterStateService,
   ) {}
-
-  private operator(request: Request) {
-    if (request.authMethod !== 'session' || request.user?.operator !== true)
-      throw new ForbiddenException('An operator session is required for pairing.');
-    return request.user.id;
-  }
 
   @Get()
   @UseGuards(AuthGuard)
@@ -52,20 +29,6 @@ export class ClusterController {
   @UseGuards(AuthGuard, HostUpdatesGuard)
   rename(@Body() body: Record<string, unknown>) {
     return this.state.create(body.name, body.serverName);
-  }
-
-  @Post('invite')
-  @UseFilters(ClusterPairingExceptionFilter)
-  @Throttle({ default: { ttl: 60_000, limit: 20 } })
-  @UseGuards(AuthGuard, HostUpdatesGuard)
-  invite(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    const actor = this.operator(request);
-    return this.cluster.invite(pairingInput(request, body), actor);
-  }
-
-  @Post('peer')
-  peer(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    return this.cluster.peer(request.headers, body);
   }
 
   @Delete('membership')

@@ -1,6 +1,6 @@
 import { ClusterGroupService } from './cluster-group.service';
 import { isRecord } from '@/common/values';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { SystemService } from '../system/system.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
@@ -19,7 +19,7 @@ import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import { type ClusterState, ClusterStateService, clusterName, inCharge } from './cluster-state.service';
 import { pairingId } from './cluster-certificate';
-import { ANSWER_PROTOCOL, signAnswer } from './cluster-transport';
+import type { PeerIdentity } from './cluster-wire';
 import { ClusterInstallService } from './cluster-install.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
@@ -58,18 +58,6 @@ export class ClusterService {
     private readonly sharedApps: ClusterSharedAppsService,
     private readonly group?: ClusterGroupService,
   ) {}
-
-  async invite(body: Record<string, unknown>, userId: number) {
-    if (!isRecord(body) || Object.keys(body).length) throw new BadRequestException('Provide only the requested pairing details.');
-    if (!Number.isSafeInteger(userId) || userId <= 0) throw new BadRequestException('An operator account is required for pairing.');
-    try {
-      return await this.state.invite(userId);
-    } catch (error) {
-      if (['EACCES', 'EPERM', 'ENOSPC', 'EROFS', 'EIO'].includes((error as NodeJS.ErrnoException)?.code ?? ''))
-        throw new ServiceUnavailableException('The pairing code could not be saved. Check server storage permissions and free space.');
-      throw error;
-    }
-  }
 
   async remove(id: string, forget = false) {
     // A failed revocation stays visible so it can be retried; no silent orphaned trust.
@@ -133,16 +121,13 @@ export class ClusterService {
     return this.state.send(id, { action: 'command', command: action, payload });
   }
 
-  async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
-    const { pairing, context } = await this.state.authorize(headers, body);
-    const from = context.adminId;
-    const answer =
-      body.action === 'group' && this.group
-        ? await this.group.receive(from, pairing, body)
-        : body.action === 'assistant' && this.state.assistant
-          ? await this.state.assistant(from, pairing, body)
-          : await this.answer(body, pairing, from);
-    return body.signed === true ? signAnswer(ANSWER_PROTOCOL, context, body, answer) : answer;
+  async peer(identity: Partial<PeerIdentity>, body: Record<string, unknown>) {
+    const { pairing, from } = await this.state.authorize(identity, body);
+    return body.action === 'group' && this.group
+      ? await this.group.receive(from, pairing, body)
+      : body.action === 'assistant' && this.state.assistant
+        ? await this.state.assistant(from, pairing, body)
+        : await this.answer(body, pairing, from);
   }
 
   private async answer(body: Record<string, unknown>, pairing: string, from: string) {

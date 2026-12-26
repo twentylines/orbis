@@ -91,13 +91,7 @@ export class AssistantPeer {
 
   async receive(from: string, pairing: string, body: Input): Promise<PeerPlan | PeerResult> {
     const { op, id } = body;
-    if (
-      !['plan', 'execute', 'status', 'peek', 'stop'].includes(String(op)) ||
-      body.signed !== true ||
-      typeof id !== 'string' ||
-      !UUID_V4.test(id) ||
-      'server' in body
-    )
+    if (!['plan', 'execute', 'status', 'peek', 'stop'].includes(String(op)) || typeof id !== 'string' || !UUID_V4.test(id) || 'server' in body)
       return { error: 'Invalid assistant request.' };
     const key = pairing + id;
     const item = this.work.get(key);

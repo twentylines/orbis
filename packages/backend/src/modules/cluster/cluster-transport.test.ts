@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
+import { ClusterNotCarriedOutException, post, peerRefusal } from './cluster-transport';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -34,14 +34,14 @@ function respond(status: number, body: string) {
   }) as typeof http.request);
 }
 
-const read = () => clusterRequest('http://192.168.1.20', '/api/cluster/peer', { action: 'command', command: 'plan-orbis' }, {}, true);
+const read = () => post('http://192.168.1.20', '/api/cluster/peer', { action: 'command', command: 'plan-orbis' });
 
 describe('paired server responses', () => {
   it('refuses a public HTTP target before sending an app list', async () => {
     const request = vi.spyOn(http, 'request').mockImplementation(() => {
       throw new Error('Unexpected network request');
     });
-    await expect(clusterRequest('http://203.0.113.7', '/api/cluster/peer', { action: 'share-apps' }, {}, true)).rejects.toThrow('private LAN');
+    await expect(post('http://203.0.113.7', '/api/cluster/peer', { action: 'share-apps' })).rejects.toThrow('private LAN');
     expect(request).not.toHaveBeenCalled();
   });
 
@@ -62,12 +62,16 @@ describe('paired server responses', () => {
     expect(destroy).toHaveBeenCalledTimes(1);
   });
   it('preserves the actionable host-update refusal returned by a member', async () => {
-    respond(409, JSON.stringify({ statusCode: 409, message: 'Stop installed apps before updating Orbis.' }));
+    const read = async () => {
+      throw peerRefusal(409, 'Stop installed apps before updating Orbis.');
+    };
     await expect(read()).rejects.toThrow('Paired server: Stop installed apps before updating Orbis.');
   });
 
   it.each([400, 403, 404, 422, 429])('reports a structured member refusal for status %s', async (status) => {
-    respond(status, JSON.stringify({ message: 'The reviewed plan expired. Create a new plan.' }));
+    const read = async () => {
+      throw peerRefusal(status, 'The reviewed plan expired. Create a new plan.');
+    };
     await expect(read()).rejects.toThrow('Paired server: The reviewed plan expired. Create a new plan.');
   });
 
@@ -82,7 +86,7 @@ describe('paired server responses', () => {
     await expect(read()).rejects.toThrow('The paired server refused the request (409).');
   });
 
-  it.each([301, 401, 500, 502])('does not expose internal or unauthenticated details for status %s', async (status) => {
+  it.each([301, 500, 502])('does not expose internal or unauthenticated details for status %s', async (status) => {
     respond(status, JSON.stringify({ message: 'Internal implementation details' }));
     await expect(read()).rejects.toThrow(`The paired server refused the request (${status}).`);
   });
@@ -112,12 +116,12 @@ describe('paired server responses', () => {
   });
 
   it.each([
-    [404, true],
-    [409, true],
+    [404, false],
+    [409, false],
     [500, false],
     [502, false],
     [504, false],
-  ])('knows from status %s that nothing was carried out: %s', async (status, nothingHappened) => {
+  ])('treats an unauthenticated status %s as uncertain, definitive refusal %s', async (status, nothingHappened) => {
     respond(status, '');
     const error = await read().catch((reason: unknown) => reason);
     expect(error instanceof ClusterNotCarriedOutException).toBe(nothingHappened);

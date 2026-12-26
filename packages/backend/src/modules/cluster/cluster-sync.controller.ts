@@ -41,10 +41,4 @@ export class ClusterSyncController {
   run(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     return this.sync.run(operator(request), id, body);
   }
-  @Post('peer')
-  @Throttle({ default: { limit: 60, ttl: 60_000 } })
-  peer(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
-    response.setHeader('Cache-Control', 'no-store');
-    return this.sync.peer(request.headers, body);
-  }
 }

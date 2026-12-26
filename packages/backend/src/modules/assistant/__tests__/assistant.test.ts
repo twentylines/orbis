@@ -1657,13 +1657,13 @@ it.each(['full', 'unattended'])('routes a named app through a paired plan, task 
     return pairingId(peer.id, state.id, peer.secret);
   });
   const ops: string[] = [];
-  vi.spyOn(cluster, 'ask').mockImplementation(async (id, body) => {
+  vi.spyOn(cluster, 'send').mockImplementation(async (id, body) => {
     expect(id).toBe(peer.id);
     const op = String((body as { op: string }).op);
     ops.push(op);
-    const answer = await cluster.assistant?.(peer.id, pairing, { ...body, signed: true });
+    const answer = await cluster.assistant?.(peer.id, pairing, { ...body });
     if (op === 'execute') throw new Error('lost reply');
-    return { answer, signed: true };
+    return answer;
   });
   program = async ({ key }, say) => {
     await use(key, 'control_app', { app: 'photos:store', action: 'restart', server: 'Blue' });

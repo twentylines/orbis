@@ -4,17 +4,17 @@ import type { Request } from 'express';
 import { privateTransferAddress } from './transfer-transport';
 
 const address = (value: string) => value.replace(/^::ffff:/i, '');
-function trusted(addressValue: string, rules: string[]) {
-  return privateTransferAddress(addressValue) && rules.some((rule) => isIP(rule) && address(rule) === addressValue);
+function trusted(addressValue: string, rules: string[], isPrivate: typeof privateTransferAddress) {
+  return isPrivate(addressValue) && rules.some((rule) => isIP(rule) && address(rule) === addressValue);
 }
 
-export function assertPrivateTransferPeer(request: Request, trustedProxyIps: string[], allowHttp = false) {
+export function assertPrivateTransferPeer(request: Request, trustedProxyIps: string[], allowHttp = false, isPrivate = privateTransferAddress) {
   const refuse = () => {
     if (allowHttp) throw new ForbiddenException('Transfers require a private LAN connection.');
     throw new ForbiddenException('Transfer peers require a private LAN HTTPS connection through a configured trusted ingress.');
   };
   const socketAddress = address(request.socket.remoteAddress ?? '');
-  if (!privateTransferAddress(socketAddress)) return refuse();
+  if (!isPrivate(socketAddress)) return refuse();
   const counts = new Map<string, number>();
   for (let index = 0; index < request.rawHeaders.length; index += 2) {
     const name = request.rawHeaders[index]?.toLowerCase();
@@ -36,14 +36,14 @@ export function assertPrivateTransferPeer(request: Request, trustedProxyIps: str
     counts.get('x-forwarded-for') !== 1 ||
     counts.get('x-forwarded-proto') !== 1 ||
     forwarded.length > 1024 ||
-    !trusted(socketAddress, trustedProxyIps)
+    !trusted(socketAddress, trustedProxyIps, isPrivate)
   )
     return refuse();
   const chain = forwarded.split(',').map((value) => value.trim());
-  if (!chain.length || chain.length > 8 || chain.some((value) => !isIP(value) || !privateTransferAddress(value))) return refuse();
+  if (!chain.length || chain.length > 8 || chain.some((value) => !isIP(value) || !isPrivate(value))) return refuse();
   const client = chain[0];
   if (!client || (protocol === 'https') !== request.secure || address(request.ip ?? '') !== address(client)) return refuse();
-  if (chain.slice(1).some((hop) => !trusted(address(hop), trustedProxyIps))) return refuse();
+  if (chain.slice(1).some((hop) => !trusted(address(hop), trustedProxyIps, isPrivate))) return refuse();
   for (const header of ['x-real-ip', 'cf-connecting-ip', 'true-client-ip']) {
     const value = request.headers[header];
     if (value !== undefined && (typeof value !== 'string' || !isIP(value) || address(value) !== address(client))) return refuse();

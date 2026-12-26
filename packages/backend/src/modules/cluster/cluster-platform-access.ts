@@ -1,5 +1,5 @@
 import { isRecord } from '@/common/values';
-import { BadRequestException, Body, Controller, ForbiddenException, Get, Header, Injectable, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Controller, ForbiddenException, Get, Header, Injectable, Req, UseGuards } from '@nestjs/common';
 import type { Request } from 'express';
 import { AuthGuard, getRequestOrigin } from '../auth/auth.guard';
 import {
@@ -9,12 +9,11 @@ import {
   type PrivateTransport,
   type TransportEndpoint,
 } from '../platform-access/platform-access.service';
-import { pairedClusterCertificate } from './cluster-certificate';
+import { pairingId } from './cluster-certificate';
 import { ClusterSharedAppsService, maySeeAdminApps, type Viewer } from './cluster-shared-apps.service';
 import { ClusterStateService, type ClusterPeer, inCharge } from './cluster-state.service';
-import { type AnswerContext, clusterRequest, equalSecret, signAnswer, signedHeaders, verifyAnswer } from './cluster-transport';
+import type { PeerIdentity } from './cluster-wire';
 
-const protocol = 'orbis.cluster.platform-access.response.v1';
 const requestBody = { version: 1, action: 'read-platform-apps' };
 type AppAccess = { state: 'ready'; url: string; reason: null } | { state: 'unavailable'; url: null; reason: string };
 type ServerAccess = { dashboardUrl: string; apps: Record<string, AppAccess> } & Partial<
@@ -42,9 +41,6 @@ function tailnetUrl(value: unknown, dashboard = false) {
 }
 
 const tailnet = (url: URL) => url.hostname.slice(url.hostname.indexOf('.') + 1);
-
-export const signPeerPlatformAccess = (context: AnswerContext, body: object, payload: unknown) => signAnswer(protocol, context, body, payload);
-export const verifyPeerPlatformAccess = (value: unknown, context: AnswerContext, body: object) => verifyAnswer(protocol, value, context, body);
 
 /** Every app lives under the name of its own server, so servers cannot claim each other's addresses. */
 export function projectPairedPlatformAccess(local: string, responses: ReadonlyMap<string, unknown>): ClusterAccess {
@@ -84,17 +80,17 @@ export class ClusterPlatformAccessService {
     private readonly sharedApps: ClusterSharedAppsService,
   ) {}
 
-  async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
+  async peer(identity: Partial<PeerIdentity>, body: Record<string, unknown>) {
     if (Object.keys(body).length !== 2 || body.version !== requestBody.version || body.action !== requestBody.action)
       throw new BadRequestException('Unsupported private app route request.');
-    const authority = await this.state.authorizeMembership(headers, body);
+    const authority = await this.state.authorize(identity, body);
     const status = await this.access.status(undefined);
     const launches = await this.access.launches(tailnetUrl(status.dashboardUrl, true)?.origin);
     const current = await this.state.read();
-    const peer = current.group?.arrangement === 'equal' ? current.peers.find((p) => p.id === authority.adminId) : current.admin;
-    if (current.id !== authority.memberId || !peer || peer.id !== authority.adminId || !equalSecret(peer.secret, authority.secret))
+    const peer = current.group?.arrangement === 'equal' ? current.peers.find((p) => p.id === authority.from) : current.admin;
+    if (!peer || peer.id !== authority.from || authority.pairing !== pairingId(peer.id, current.id, peer.secret))
       throw new ForbiddenException('The server pairing changed.');
-    return signPeerPlatformAccess(authority, body, { ...launches, dashboardUrl: status.dashboardUrl });
+    return { ...launches, dashboardUrl: status.dashboardUrl };
   }
 
   async paired(origin: string | undefined, viewer?: Viewer) {
@@ -128,7 +124,7 @@ export class ClusterPlatformAccessService {
             paired.url === peer.url &&
             paired.insecureLan === peer.insecureLan &&
             paired.tls?.sha256 === peer.tls?.sha256 &&
-            equalSecret(paired.secret, peer.secret)
+            paired.secret === peer.secret
             ? [[peer.id, response]]
             : [];
         }),
@@ -137,21 +133,7 @@ export class ClusterPlatformAccessService {
   }
 
   private async readPeer(adminId: string, peer: ClusterPeer) {
-    const headers = signedHeaders(adminId, peer.secret, JSON.stringify(requestBody));
-    try {
-      const response = await clusterRequest<unknown>(
-        peer.url,
-        '/api/cluster/platform-access/peer',
-        requestBody,
-        headers,
-        peer.insecureLan,
-        pairedClusterCertificate(adminId, peer),
-      );
-      return verifyPeerPlatformAccess(response, { adminId, memberId: peer.id, secret: peer.secret, nonce: headers['x-orbis-nonce'] }, requestBody);
-    } catch {
-      // Older versions and unreachable peers leave ordinary inventory reads available.
-      return null;
-    }
+    return this.state.request(peer.id, '/api/cluster/platform-access/peer', requestBody, pairingId(adminId, peer.id, peer.secret)).catch(() => null);
   }
 }
 
@@ -165,12 +147,5 @@ export class ClusterPlatformAccessController {
   paired(@Req() request: Request) {
     if (request.authMethod !== 'session') throw new ForbiddenException('Sign in to read paired private app addresses.');
     return this.access.paired(getRequestOrigin(request), request.user);
-  }
-
-  @Post('peer')
-  @Header('Cache-Control', 'private, no-store')
-  peer(@Req() request: Request, @Body() body: Record<string, unknown>) {
-    if (!isRecord(body)) throw new BadRequestException('Invalid private app route request.');
-    return this.access.peer(request.headers, body);
   }
 }

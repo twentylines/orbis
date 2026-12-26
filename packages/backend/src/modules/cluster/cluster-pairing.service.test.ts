@@ -1,339 +1,151 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { createHash, X509Certificate } from 'node:crypto';
-import { clusterTlsFixture } from './cluster-tls.fixture';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { ConfigurationService } from '@/core/config/configuration.service';
-import type { AuthService } from '../auth/auth.service';
-import type { UserRepository } from '../user/user.repository';
-import { ClusterService } from './cluster.service';
+import { fromAny } from '@total-typescript/shoehorn';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterPairingService } from './cluster-pairing.service';
-import { clusterRequest, PAIRING_AUTH_PROTOCOL } from './cluster-transport';
+import { ephemeral, acceptOffer } from '../host-transfer/transfer-channel';
+import { post } from './cluster-transport';
+
 vi.unmock('node:fs');
-vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
+vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), post: vi.fn() }));
 let root: string;
-let localState: ClusterStateService;
-let remoteState: ClusterStateService;
-let local: ClusterPairingService;
-let remote: ClusterPairingService;
-let code: string;
-const actor = { userId: 1, session: 'a'.repeat(64) };
-const localAuth = { verifySensitiveAction: vi.fn() };
-const remoteAuth = { verifySensitiveAction: vi.fn() };
-const remoteUsers = { getUserDtoById: vi.fn() };
-const config = (directory: string) =>
-  ({ get: (key: string) => (key === 'directories' ? { dataDir: directory } : { localDomain: 'unit.home.arpa' }) }) as ConfigurationService;
-const connectBody = () => ({ url: 'https://other.home.arpa', code, password: 'local-only' });
-const completeBody = (pendingId: string) => ({ pendingId, password: 'remote-only', totpCode: '123456' });
-const connect = () => local.connect(connectBody(), actor);
+const address = '192.168.1.30';
+const url = 'http://192.168.1.31:8080';
+const password = 'only-on-asked-server';
+const credentials = { password, totpCode: '123456' };
+const verify = vi.fn(async (id: number, supplied: string, totp?: string) => {
+  if (id !== 42 || supplied !== password || totp !== credentials.totpCode) throw new Error('secret authentication implementation');
+  return { operator: true };
+});
+function server(internalIp: string, owner: number) {
+  const state = new ClusterStateService(
+    fromAny({
+      get: (key: string) => (key === 'directories' ? { dataDir: path.join(root, internalIp) } : { internalIp, port: 8080, localDomain: 'orbis.lan' }),
+    }),
+  );
+  const users = { getFirstOperator: vi.fn(async () => ({ id: owner })) };
+  const pairing = new ClusterPairingService(state, fromAny({ verifySensitiveAction: verify }), fromAny(users));
+  return { state, pairing, users };
+}
+let a: ReturnType<typeof server>;
+let b: typeof a;
+let lost = false;
+const ask = () => a.pairing.create(1, { url, name: 'Attic', confirmRequest: true });
 beforeEach(async () => {
   vi.clearAllMocks();
-  root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-account-pairing-'));
-  localState = new ClusterStateService(config(path.join(root, 'admin')));
-  remoteState = new ClusterStateService(config(path.join(root, 'other')));
-  await localState.create('Test group', 'Admin');
-  code = (await remoteState.invite(42)).code;
-  localAuth.verifySensitiveAction.mockImplementation(async (id, password) => {
-    if (id !== 1 || password !== 'local-only') throw new Error('wrong local account');
-    return { id, operator: true };
-  });
-  remoteAuth.verifySensitiveAction.mockImplementation(async (id, password, totp) => {
-    if (id !== 42 || password !== 'remote-only' || totp !== '123456') throw new Error('private authentication detail');
-    return { id, operator: true };
-  });
-  remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: true, totpEnabled: true });
-  remote = new ClusterPairingService(remoteState, remoteAuth as unknown as AuthService, remoteUsers as unknown as UserRepository);
-  local = new ClusterPairingService(localState, localAuth as unknown as AuthService, {} as UserRepository);
-  vi.mocked(clusterRequest).mockImplementation(async (_url, endpoint, body) => {
-    if (endpoint === '/api/cluster/pairing/challenge') return remote.challenge(body as Record<string, unknown>) as never;
-    if (endpoint === '/api/cluster/pairing/authorize') return remote.authorize(body as Record<string, unknown>) as never;
-    throw new Error('unexpected transport');
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-pair-'));
+  a = server(address, 1);
+  b = server('192.168.1.31', 42);
+  await a.state.create('Home', 'Kitchen');
+  vi.mocked(post).mockImplementation(async (origin, endpoint, body) => {
+    expect(origin).toBe(url);
+    const action = endpoint.split('/').at(-1);
+    if (action === 'request') return b.pairing.request(body, address);
+    if (action === 'reveal') return b.pairing.reveal(body, address);
+    if (action !== 'status' && action !== 'confirm' && action !== 'cancel') throw new Error('Unexpected endpoint');
+    const reply = await b.pairing.control(action, body, address);
+    if (action === 'confirm' && lost) throw new Error('Lost reply');
+    return reply;
   });
 });
 afterEach(async () => {
-  vi.restoreAllMocks();
+  lost = false;
+  vi.useRealTimers();
+  a.pairing.onModuleDestroy();
+  b.pairing.onModuleDestroy();
   await fs.rm(root, { recursive: true, force: true });
 });
-it('connects first, verifies the remote issuer with MFA, persists only peer trust and consumes once', async () => {
-  const connection = await connect();
-  expect(connection).toMatchObject({ origin: 'https://other.home.arpa', totpRequired: true });
-  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
-  expect((await remoteState.read()).role).toBe('standalone');
-  const first = vi.mocked(clusterRequest).mock.calls[0];
-  expect(JSON.stringify(first?.[2])).not.toMatch(/local-only|password|totpCode/);
-  expect(first?.[4]).toBe(false);
-  expect(await local.complete(completeBody(connection.pendingId), actor)).toMatchObject({ paired: true, id: connection.id });
-  expect(remoteAuth.verifySensitiveAction).toHaveBeenCalledWith(42, 'remote-only', '123456');
-  const admin = await localState.read();
-  const member = await remoteState.read();
-  expect(admin.peers).toHaveLength(1);
-  expect(admin.peers[0]?.id).toBe(member.id);
-  expect(admin.peers[0]?.secret).toBe(member.admin?.secret);
-  expect(member.admin?.id).toBe(admin.id);
-  expect(member.invite).toBeUndefined();
-  expect(await fs.readFile(path.join(root, 'other/state/cluster.json'), 'utf8')).not.toMatch(
-    /remote-only|local-only|password|totpCode|challenge|123456/,
-  );
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
-  await expect(remote.authorize(vi.mocked(clusterRequest).mock.calls[1]?.[2] as Record<string, unknown>)).rejects.toThrow('expired');
-});
-it('checks local fresh approval before contacting the remote host', async () => {
-  await expect(local.connect({ ...connectBody(), password: 'remote-only' }, actor)).rejects.toThrow('wrong local account');
-  expect(clusterRequest).not.toHaveBeenCalled();
-});
-it.each(['wrong-password', 'missing-mfa', 'wrong-mfa'])('remote %s cannot commit or expose internals, and can retry safely', async (reason) => {
-  const connection = await connect();
-  const body = completeBody(connection.pendingId);
-  if (reason === 'wrong-password') body.password = 'local-only';
-  if (reason === 'missing-mfa') body.totpCode = '';
-  if (reason === 'wrong-mfa') body.totpCode = '654321';
-  await expect(local.complete(body, actor)).rejects.toThrow('could not authorize');
-  expect((await localState.read()).peers).toEqual([]);
-  expect((await remoteState.read()).role).toBe('standalone');
-  await expect(local.complete(completeBody(connection.pendingId), actor)).resolves.toMatchObject({ paired: true });
-});
-it('limits attempts across challenges for the same invitation', async () => {
-  const connection = await connect();
-  for (let i = 0; i < 5; i++)
-    await expect(local.complete({ pendingId: connection.pendingId, password: 'wrong' }, actor)).rejects.toThrow('could not authorize');
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toMatchObject({ status: 429 });
-  await expect(connect()).rejects.toMatchObject({ status: 429 });
-  expect(remoteAuth.verifySensitiveAction).toHaveBeenCalledTimes(5);
-});
-it.each(['session', 'user'])('rejects another %s before credential dispatch', async (boundary) => {
-  const connection = await connect();
-  const changed = { ...actor, ...(boundary === 'user' ? { userId: 2 } : { session: 'b'.repeat(64) }) };
-  await expect(local.complete(completeBody(connection.pendingId), changed)).rejects.toThrow('expired');
-  expect(clusterRequest).toHaveBeenCalledTimes(1);
-});
-it('expires pending authorization before dispatch', async () => {
-  const connection = await connect();
-  vi.spyOn(Date, 'now').mockReturnValue(Date.parse(connection.expiresAt) + 1);
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
-  expect(clusterRequest).toHaveBeenCalledTimes(1);
-});
-it('replaced invitation and revoked issuer both refuse remote commit', async () => {
-  const connection = await connect();
-  await remoteState.invite(42);
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
-  code = (await remoteState.invite(42)).code;
-  const next = await connect();
-  remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: false, totpEnabled: true });
-  await expect(local.complete(completeBody(next.pendingId), actor)).rejects.toThrow('could not authorize');
-  expect((await remoteState.read()).role).toBe('standalone');
-});
-it('changed local cluster blocks remote dispatch', async () => {
-  const connection = await connect();
-  await localState.create('Renamed group', 'Admin');
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('Cluster changed');
-  expect(clusterRequest).toHaveBeenCalledTimes(1);
-});
-it('fences unknown remote outcomes without replaying a password request', async () => {
-  const connection = await connect();
-  vi.mocked(clusterRequest).mockRejectedValueOnce(new Error('connection lost after send'));
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-  expect(clusterRequest).toHaveBeenCalledTimes(2);
-});
-it('cannot concurrently authorize the same pending request', async () => {
-  const connection = await connect();
-  let release!: () => void;
-  const hold = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  vi.mocked(clusterRequest).mockImplementationOnce(async (_url, _endpoint, body) => {
-    await hold;
-    return remote.authorize(body as Record<string, unknown>) as never;
-  });
-  const first = local.complete(completeBody(connection.pendingId), actor);
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-  release();
-  await expect(first).resolves.toMatchObject({ paired: true });
-});
-it.each([
-  { url: 'http://other.home.arpa' },
-  { url: 'https://other.home.arpa/path' },
-  { allowInsecureLan: true },
-  { callbackUrl: 'https://unrelated.example' },
-  { code: 'invalid' },
-])('rejects unsupported connection details before transport: %j', async (change) => {
-  await expect(local.connect({ ...connectBody(), ...change }, actor)).rejects.toThrow();
-  expect(clusterRequest).not.toHaveBeenCalled();
-});
-it('rejects an unsupported remote protocol before asking for credentials', async () => {
-  vi.mocked(clusterRequest).mockResolvedValueOnce({ protocol: 'old', id: 'invalid' });
-  await expect(connect()).rejects.toThrow('Update both');
-});
-it('cannot persist a mismatched final request identity', async () => {
-  const connection = await connect();
-  vi.mocked(clusterRequest).mockResolvedValueOnce({ protocol: PAIRING_AUTH_PROTOCOL, id: connection.id, requestId: 'wrong', name: 'Other' });
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-  expect((await localState.read()).peers).toEqual([]);
-});
-it('honors a remote account without MFA while still requiring its password', async () => {
-  remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: true, totpEnabled: false });
-  remoteAuth.verifySensitiveAction.mockImplementation(async (id, password, totp) => {
-    if (id !== 42 || password !== 'remote-only' || totp !== undefined) throw new Error('denied');
-    return { id, operator: true };
-  });
-  const connection = await connect();
-  expect(connection.totpRequired).toBe(false);
-  await expect(local.complete({ pendingId: connection.pendingId, password: 'remote-only' }, actor)).resolves.toMatchObject({ paired: true });
-});
-it('remote challenges are ephemeral and cannot survive service restart', async () => {
-  const connection = await connect();
-  remote = new ClusterPairingService(remoteState, remoteAuth as unknown as AuthService, remoteUsers as unknown as UserRepository);
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
-  expect((await remoteState.read()).role).toBe('standalone');
-});
-it('a local membership change after remote commit remains visibly uncertain', async () => {
-  const connection = await connect();
-  vi.mocked(clusterRequest).mockImplementationOnce(async (_url, _endpoint, body) => {
-    const accepted = await remote.authorize(body as Record<string, unknown>);
-    await localState.create('Concurrent change', 'Admin');
-    return accepted as never;
-  });
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-  expect((await remoteState.read()).role).toBe('member');
-  expect((await localState.read()).peers).toEqual([]);
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('not confirmed');
-});
-it('prevents a changed target or certificate from being supplied at completion', async () => {
-  const connection = await connect();
-  await expect(local.complete({ ...completeBody(connection.pendingId), url: 'https://unrelated.example' }, actor)).rejects.toThrow(
-    'only the requested',
-  );
-  await expect(local.complete({ ...completeBody(connection.pendingId), peerCertificatePem: 'changed' }, actor)).rejects.toThrow('only the requested');
-  expect(clusterRequest).toHaveBeenCalledTimes(1);
-});
-it('issuing account must still be an operator before challenge metadata is disclosed', async () => {
-  remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: false, totpEnabled: true });
-  await expect(connect()).rejects.toThrow('expired');
-  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
-});
-it('malformed remote inputs are refused without credential verification', async () => {
-  await connect();
-  const request = vi.mocked(clusterRequest).mock.calls[0]?.[2] as Record<string, unknown>;
-  await expect(remote.challenge({ ...request, target: { origin: 'http://other.home.arpa' } })).rejects.toThrow('HTTPS');
-  await expect(remote.challenge({ ...request, callbackUrl: 'https://unrelated.example' })).rejects.toThrow('only the requested');
-  await expect(remote.authorize({ protocol: PAIRING_AUTH_PROTOCOL, challenge: 'invalid', password: 'remote-only' })).rejects.toThrow('expired');
-  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
-});
-it('an empty admin can explicitly leave and then issue a secure joining code', async () => {
-  await expect(localState.invite(1)).rejects.toThrow('already belongs');
-  await localState.leave();
-  const invitation = await localState.invite(1);
-  expect(invitation.code).toMatch(/^[A-F0-9]{24}$/);
-  expect((await localState.read()).invite).toMatchObject({ ownerId: 1, authVersion: 2 });
+
+it('compares committed keys on both screens, verifies only the receiving owner and establishes both private addresses', async () => {
+  const { id, digits } = await ask();
+  expect(digits).toMatch(/^\d{6}$/);
+  expect(a.pairing.list(1).outgoing).toMatchObject([{ id, digits, name: 'Attic', url }]);
+  expect(a.pairing.list(2).outgoing).toEqual([]);
+  expect(b.pairing.list(42).incoming).toMatchObject([{ id, digits, name: 'Kitchen', clusterName: 'Home', url: `http://${address}:8080` }]);
+  await expect(b.pairing.owner(2)).rejects.toThrow('owner');
+  await expect(a.pairing.approve(id, 2, { digits })).rejects.toThrow();
+  await expect(b.pairing.decide(id, 42, { ...credentials, digits: 'wrong' }, true)).rejects.toThrow('digits');
+  expect(verify).not.toHaveBeenCalled();
+  await expect(b.pairing.decide(id, 42, { password, digits }, true)).rejects.toThrow('authentication code');
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  expect((await b.state.read()).role).toBe('standalone');
+  await expect(a.pairing.approve(id, 1, { digits: 'wrong' })).rejects.toThrow('digits');
+  await expect(a.pairing.approve(id, 1, { digits })).resolves.toMatchObject({ status: 'complete' });
+  const admin = await a.state.read();
+  const member = await b.state.read();
+  const secret = admin.peers[0]?.secret;
+  expect(secret).toMatch(/^[a-f0-9]{64}$/);
+  expect(admin.peers).toMatchObject([{ name: 'Attic', id: member.id, url }]);
+  expect(member.admin).toEqual({ name: 'Kitchen', id: admin.id, secret });
+  expect(member.peers).toMatchObject([{ id: admin.id, secret, url: `http://${address}:8080` }]);
+  expect(b.pairing.list(42).incoming[0]?.status).toBe('complete');
+  const wire = JSON.stringify(vi.mocked(post).mock.calls);
+  expect(wire).not.toMatch(/password|totpCode|only-on-asked-server|Kitchen|Attic|digits/);
+  expect(JSON.stringify([a.pairing.list(1), b.pairing.list(42), await a.state.describe(), await b.state.describe(), wire])).not.toContain(secret);
+  await expect(a.pairing.approve(id, 1, { digits })).rejects.toThrow();
+  await expect(b.pairing.decide(id, 42, { ...credentials, digits }, true)).rejects.toThrow();
+  const sent = vi.mocked(post).mock.calls.at(-1)?.[2];
+  await expect(b.pairing.control('confirm', sent, address)).rejects.toThrow();
 });
 
-it('binds custom certificate approval to both phases and the stored exact host generation', async () => {
-  const fixture = clusterTlsFixture();
-  try {
-    const sha256 = createHash('sha256').update(new X509Certificate(fixture.root).raw).digest('hex');
-    const connection = await local.connect(
-      { ...connectBody(), peerCertificatePem: fixture.root, peerCertificateSha256: sha256, confirmPeerCertificate: true },
-      actor,
-    );
-    const first = vi.mocked(clusterRequest).mock.calls[0];
-    expect(first?.[5]?.sha256).toBe(sha256);
-    expect(JSON.stringify(first?.[2])).not.toContain('BEGIN CERTIFICATE');
-    await local.complete(completeBody(connection.pendingId), actor);
-    expect(vi.mocked(clusterRequest).mock.calls[1]?.[5]).toEqual(first?.[5]);
-    expect((await localState.read()).peers[0]?.tls).toMatchObject({ memberId: connection.id, origin: connection.origin, sha256 });
-  } finally {
-    fixture.remove();
-  }
-});
-it('changed remote host identity invalidates its pending authorization before commit', async () => {
-  const connection = await connect();
-  await remoteState.transaction((state) => {
-    state.id = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
-  });
-  await expect(local.complete(completeBody(connection.pendingId), actor)).rejects.toThrow('expired');
-  expect((await remoteState.read()).role).toBe('standalone');
+it('recovers a lost confirmation without repeating membership changes', async () => {
+  vi.useFakeTimers();
+  const { id, digits } = await ask();
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  lost = true;
+  await a.pairing.approve(id, 1, { digits });
+  expect((await b.state.read()).role).toBe('member');
+  expect((await a.state.read()).peers).toEqual([]);
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).peers).toHaveLength(1));
+  expect(a.pairing.list(1).outgoing[0]?.status).toBe('complete');
 });
 
-it('authenticated invitation issuance binds its exact actor and reports storage failures safely', async () => {
-  const issuer = new ClusterService(...([remoteState] as unknown as ConstructorParameters<typeof ClusterService>));
-  const save = vi.spyOn(remoteState, 'invite').mockRejectedValueOnce(Object.assign(new Error('private storage details'), { code: 'EACCES' }));
-  await expect(issuer.invite({}, 1)).rejects.toThrow('storage permissions');
-  expect(save).toHaveBeenCalledWith(1);
-  await issuer.invite({}, 1);
-  expect((await remoteState.read()).invite).toMatchObject({ ownerId: 1, authVersion: 2 });
+it('supports approval on the requesting screen first and does not trust a changed owner', async () => {
+  vi.useFakeTimers();
+  const { id, digits } = await ask();
+  expect((await a.pairing.approve(id, 1, { digits })).status).toBe('approved');
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  b.users.getFirstOperator.mockResolvedValue({ id: 2 });
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(() => expect(a.pairing.list(1).outgoing[0]?.status).toBe('failed'));
+  expect((await b.state.read()).role).toBe('standalone');
 });
 
-it('account invitations cannot match the old verifier even when authorization fields are ignored', async () => {
-  const invite = (await remoteState.read()).invite;
-  const oldVerifier = (value: string) => createHash('sha256').update(value.toUpperCase().replace(/\s/g, '')).digest('hex');
-  expect(invite?.hash).toBe(createHash('sha256').update(`${PAIRING_AUTH_PROTOCOL}\n${code}`).digest('hex'));
-  expect(invite?.hash).not.toBe(oldVerifier(code));
-  expect(invite?.hash).not.toBe(oldVerifier(`${PAIRING_AUTH_PROTOCOL}\n${code}`));
-});
-it('a prior plain-hash account invite fails closed until regenerated', async () => {
-  await remoteState.transaction((state) => {
-    if (state.invite) state.invite.hash = createHash('sha256').update(code).digest('hex');
-  });
-  await expect(connect()).rejects.toThrow('expired');
-  code = (await remoteState.invite(42)).code;
-  const connection = await connect();
-  await expect(local.complete(completeBody(connection.pendingId), actor)).resolves.toMatchObject({ paired: true });
+it.each(['reject', 'cancel', 'expire'] as const)('ends both pending requests on %s', async (action) => {
+  vi.useFakeTimers();
+  const { id, expiresAt } = await ask();
+  if (action === 'reject') {
+    await b.pairing.decide(id, 42, credentials, false);
+    await vi.advanceTimersByTimeAsync(3000);
+  } else if (action === 'expire') vi.setSystemTime(expiresAt + 1);
+  else await a.pairing.cancel(id, 1, false);
+  const status = action === 'reject' ? 'rejected' : action === 'expire' ? 'expired' : 'cancelled';
+  expect(a.pairing.list(1).outgoing[0]?.status).toBe(status);
+  expect(b.pairing.list(42).incoming[0]?.status).toBe(status);
+  expect((await b.state.read()).role).toBe('standalone');
 });
 
-it.each(['removed-operator', 'removed-account', 'expired-code', 'replaced-code', 'changed-role'])(
-  'rechecks %s after authentication has started and before committing',
-  async (boundary) => {
-    const connection = await connect();
-    let entered!: () => void;
-    const started = new Promise<void>((resolve) => {
-      entered = resolve;
-    });
-    let release!: (value: { id: number; operator: boolean }) => void;
-    const verifying = new Promise<{ id: number; operator: boolean }>((resolve) => {
-      release = resolve;
-    });
-    remoteAuth.verifySensitiveAction.mockImplementationOnce(async () => {
-      entered();
-      return verifying;
-    });
-    const completing = local.complete(completeBody(connection.pendingId), actor);
-    const rejected = expect(completing).rejects.toThrow(
-      boundary === 'removed-operator' || boundary === 'removed-account' ? 'could not authorize' : 'expired',
-    );
-    await started;
-    if (boundary === 'removed-operator') remoteUsers.getUserDtoById.mockResolvedValue({ id: 42, operator: false, totpEnabled: true });
-    if (boundary === 'removed-account') remoteUsers.getUserDtoById.mockResolvedValue(undefined);
-    if (boundary === 'expired-code') vi.spyOn(Date, 'now').mockReturnValue(Date.parse(connection.expiresAt) + 1);
-    if (boundary === 'replaced-code') await remoteState.invite(43);
-    if (boundary === 'changed-role') await remoteState.create('Other group', 'Other admin');
-    release({ id: 42, operator: true });
-    await rejected;
-    expect((await remoteState.read()).role).toBe(boundary === 'changed-role' ? 'admin' : 'standalone');
-    expect((await localState.read()).peers).toEqual([]);
-  },
-);
-it('only one concurrent remote completion can consume the exact invitation', async () => {
-  await connect();
-  const firstBody = vi.mocked(clusterRequest).mock.calls[0]?.[2] as Record<string, unknown>;
-  const challenge = await remote.challenge(firstBody);
-  const auth = { protocol: PAIRING_AUTH_PROTOCOL, challenge: challenge.challenge, password: 'remote-only', totpCode: '123456' };
-  const outcomes = await Promise.allSettled([remote.authorize(auth), remote.authorize(auth)]);
-  expect(outcomes.filter((entry) => entry.status === 'fulfilled')).toHaveLength(1);
-  expect(outcomes.filter((entry) => entry.status === 'rejected')).toHaveLength(1);
-  expect((await remoteState.read()).role).toBe('member');
-  expect((await remoteState.read()).invite).toBeUndefined();
-});
-
-it('an invitation without its account cannot authorize pairing', async () => {
-  await remoteState.transaction((state) => {
-    if (state.invite) {
-      delete state.invite.ownerId;
-      delete state.invite.authVersion;
-    }
-  });
-  await expect(connect()).rejects.toThrow('expired');
-  expect(remoteAuth.verifySensitiveAction).not.toHaveBeenCalled();
-  expect((await remoteState.read()).role).toBe('standalone');
+it('rejects extra fields, changed commitments, different addresses, duplicate offers and cross-protocol proofs', async () => {
+  await expect(a.pairing.create(1, { url, peerCertificatePem: 'secret', confirmRequest: true })).rejects.toThrow();
+  const pair = ephemeral('cluster');
+  const request = { version: 2, commit: pair.commit };
+  await expect(b.pairing.request(request, '127.0.0.1')).rejects.toThrow();
+  const offer = await b.pairing.request(request, address);
+  await expect(b.pairing.request(request, address)).rejects.toThrow();
+  const proof = acceptOffer(pair, offer, { server: { name: 'A', url, id: (await a.state.read()).id }, clusterName: 'Home' }).reveal;
+  await expect(b.pairing.reveal(proof, '192.168.1.12')).rejects.toThrow();
+  for (const bad of [
+    { ...proof, opening: '0'.repeat(64) },
+    { ...proof, extra: true },
+    { ...proof, key: offer.key },
+  ])
+    await expect(b.pairing.reveal(bad, address)).rejects.toThrow();
+  const transfer = ephemeral();
+  const other = '192.168.1.32';
+  const reply = await b.pairing.request({ version: 2, commit: transfer.commit }, other);
+  await expect(b.pairing.reveal(acceptOffer(transfer, reply, {}).reveal, other)).rejects.toThrow();
+  expect(b.pairing.list(42).incoming).toEqual([]);
 });
