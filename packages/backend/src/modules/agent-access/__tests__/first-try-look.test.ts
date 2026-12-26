@@ -140,6 +140,33 @@ it('make my theme purple, while a theme from a package shows', async () => {
   expect(await look()).toMatchObject({ showing: 'Orbis XP', theme: { id: 'orbis-xp' } });
 });
 
+it('leaves all 24 draft slots available beside an unfinished panel clone', async () => {
+  await desk.installTheme();
+  await desk.use('clone_theme', { from: 'orbis-xp', name: 'Quiet' });
+  for (let i = 0; i < 24; i++) await desk.drafts.save(folder(`mine-${i}`), 'person');
+  expect(await desk.drafts.list()).toHaveLength(25);
+  await expect(desk.drafts.save(folder('extra'), 'person')).rejects.toThrow('24 theme drafts');
+  expect((await desk.themes.installed()).themes).toHaveLength(1);
+});
+
+it('expires unfinished panel clones after a day, preserving active and explicitly saved drafts', async () => {
+  await desk.installTheme();
+  const clone = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Saved' });
+  const { files } = await desk.drafts.completed(new Map(), { id: String(clone.id), version: 'draft' }, true);
+  await desk.drafts.save(files, 'ai', String(clone.digest), true);
+  await desk.use('clone_theme', { from: 'orbis-xp', name: 'Abandoned' });
+  await desk.drafts.clone('orbis-xp', 'Active', null, () => true);
+  await desk.drafts.save(folder('mine'), 'person');
+  const now = Date.now();
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(now + 25 * 3600000);
+  try {
+    expect((await desk.drafts.list()).map(({ name }) => name).sort()).toEqual(['Active', 'Saved', 'Theme mine']);
+    await desk.use('clone_theme', { from: 'orbis-xp', name: 'Abandoned' });
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 it('a darker copy with rounder buttons, in whichever order it is tried', async () => {
   const dark = { surface: '#1b2230', text: '#e8ecf4' };
   await desk.installTheme();

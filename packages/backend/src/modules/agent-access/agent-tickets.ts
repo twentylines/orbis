@@ -5,6 +5,7 @@ export const AGENT_RIGHTS = ['publish-themes', 'app-operations', 'server-command
 export type AgentRight = (typeof AGENT_RIGHTS)[number];
 export type DashboardSession = { sessionId: string; privateLan: boolean };
 export type TicketAgent = {
+  conversationActive?: () => boolean;
   dashboard?: DashboardSession;
   privateLan?: boolean;
   fullControl?: (right?: AgentRight) => Promise<boolean>;
