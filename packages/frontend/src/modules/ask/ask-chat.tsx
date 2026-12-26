@@ -33,6 +33,7 @@ import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
+import { ApprovalPreview, hasPreview } from './ask-preview';
 import { AskView } from './ask-view';
 import { waitingIn } from './ask-waiting';
 
@@ -47,7 +48,7 @@ const glyphs: [RegExp, Icon][] = [
   [/log/, IconFileText],
   [/backup|back_up|restore/, IconArchive],
   [/update/, IconDownload],
-  [/theme|widget/, IconPalette],
+  [/theme|widget|look|colour|preferences/, IconPalette],
   [/store|search_apps|install/, IconShoppingBag],
   [/task/, IconListCheck],
   [/link/, IconLink],
@@ -238,11 +239,15 @@ function Permission({
   const access = approval ? [...approval.access.network, ...approval.access.folders, ...approval.access.addresses] : [];
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
-  const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
+  const isDrawn = hasPreview(approval?.look);
+  const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
+  const no = isDrawn ? 'Cancel' : 'Decline';
+  const changes = approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? [];
   return (
     <section
       part={isBare ? undefined : 'chat.permission'}
       className="ask-permission"
+      data-preview={isDrawn || undefined}
       aria-label={action.server ? `${title} on ${action.server.name}` : title}
     >
       <div className="ask-permission-top">
@@ -250,10 +255,11 @@ function Permission({
         <b part="chat.permission.title">{title}</b>
         {action.server ? <span>On {action.server.name}</span> : null}
       </div>
-      {open ? (
+      {approval?.look && isDrawn ? <ApprovalPreview look={approval.look} state={state} /> : null}
+      {open && (!isDrawn || changes.length > 0 || access.length > 0 || effects.length > 0) ? (
         <dl part="facts chat.permission.facts">
-          {approval?.changes.length
-            ? approval.changes.map(({ label, before, after }) => (
+          {changes.length || isDrawn
+            ? changes.map(({ label, before, after }) => (
                 <div key={label}>
                   <dt part="facts.name">{label}</dt>
                   <dd part="facts.value">
@@ -312,8 +318,8 @@ function Permission({
           >
             {verb}
           </button>
-          <button part="button" type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
-            Decline
+          <button part="button" type="button" disabled={pending} aria-label={`${no}: ${title}`} onClick={() => onDecide(action, false)}>
+            {no}
           </button>
           {action.similar ? (
             <label>
