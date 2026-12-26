@@ -22,7 +22,7 @@ export const useContainerTelemetry = <T = ContainerTelemetry>(
     enabled: visible && enabled,
     queryKey: remote ? pairedContainersKey(server) : [...containerTelemetryKey, path],
     queryFn: ({ signal }) => readJson(path, signal, 'Docker telemetry is unavailable'),
-    ...(view === 'home' && remote ? pairedHomeSchedule : { refetchInterval: 5000, staleTime: 4000 }),
+    ...(view === 'home' ? pairedHomeSchedule : { refetchInterval: 5000, staleTime: 4000 }),
     refetchIntervalInBackground: false,
   });
 };

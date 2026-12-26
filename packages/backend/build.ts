@@ -2,6 +2,7 @@ import { rmSync } from 'node:fs';
 import path from 'node:path';
 import type { BunPlugin } from 'bun';
 import { deferredModules } from './scripts/deferred-modules';
+import { deferredSchemas } from './scripts/deferred-schemas';
 import { runtimeDependencies } from './scripts/package-runtime-dependencies';
 import { assertNoPrivateBuildPaths } from './scripts/production-artifact-privacy';
 import { productionHealthAssets } from './scripts/production-health-assets';
@@ -58,7 +59,7 @@ const result = await Bun.build({
   format: 'esm',
   target: 'node',
   env: 'disable',
-  plugins: [healthAssets.plugin, productionSwaggerStub, await deferredModules('./dist'), reuseHashes],
+  plugins: [healthAssets.plugin, productionSwaggerStub, deferredSchemas, await deferredModules('./dist'), reuseHashes],
   banner: healthAssets.banner,
   define: { 'process.env.NODE_ENV': JSON.stringify('production') },
   sourcemap: true,

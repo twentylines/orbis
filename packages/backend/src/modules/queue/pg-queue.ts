@@ -165,6 +165,10 @@ export class PgQueueConnection extends EventEmitter {
   private pool: PgPoolLike | null = null;
   private listener: PgClientLike | null = null;
   private reconnectTimer?: ReturnType<typeof setTimeout>;
+  private pollTimer?: ReturnType<typeof setTimeout>;
+  private pollAt = 0;
+  private busyUntil = 0;
+  private probing?: PgClientLike;
   private cleanupTimer?: ReturnType<typeof setInterval>;
   private closed = false;
   private readonly waiters = new Map<string, Waiter>();
@@ -280,6 +284,44 @@ export class PgQueueConnection extends EventEmitter {
 
   private wakeAllQueues() {
     for (const queueName of this.wakeListeners.keys()) this.wakeQueue(queueName);
+  }
+
+  public _queueActivity() {
+    this.busyUntil = Date.now() + 2 * this.leaseMs;
+    this.schedulePoll();
+  }
+
+  private schedulePoll() {
+    if (this.closed || !this.wakeListeners.size) return;
+    const now = Date.now();
+    const delay = now < this.busyUntil ? this.pollFallbackMs : this.leaseMs;
+    if (this.pollTimer && this.pollAt <= now + delay) return;
+    clearTimeout(this.pollTimer);
+    this.pollAt = now + delay;
+    this.pollTimer = setTimeout(() => {
+      this.pollTimer = undefined;
+      this.schedulePoll();
+      void this.poll();
+    }, delay);
+    this.pollTimer.unref();
+  }
+
+  private async poll() {
+    const client = this.listener;
+    if (!client || !this.ready || this.closed || !this.wakeListeners.size) return;
+    if (this.probing === client) return this.wakeAllQueues();
+    this.probing = client;
+    try {
+      const { rows } = await client.query<{ queue_name: string }>(
+        `SELECT DISTINCT queue_name FROM orbis_queue_jobs
+         WHERE status = 'pending' OR (status = 'processing' AND lease_expires_at <= clock_timestamp())`,
+      );
+      if (this.listener === client) for (const row of rows) this.wakeQueue(row.queue_name);
+    } catch {
+      if (this.listener === client) this.wakeAllQueues();
+    } finally {
+      if (this.probing === client) this.probing = undefined;
+    }
   }
 
   private scheduleReplyCheck() {
@@ -503,6 +545,7 @@ export class PgQueueConnection extends EventEmitter {
     clearTimeout(this.reconnectTimer);
     clearTimeout(this.replyTimer);
     clearInterval(this.cleanupTimer);
+    clearTimeout(this.pollTimer);
     await Promise.allSettled([...this.consumers].map((consumer) => consumer.close()));
     for (const jobId of [...this.waiters.keys()]) this.takeWaiter(jobId)?.reject(new QueueConnectionError('Queue connection closed.'));
     await this.stopListener();
@@ -516,9 +559,6 @@ class PgConsumerController {
   private pumping?: Promise<void>;
   private pumpAgain = false;
   private readonly inFlight = new Set<Promise<void>>();
-  private pollTimer?: ReturnType<typeof setInterval>;
-  private busyAt = 0;
-  private polledAt = 0;
   private unregisterWake?: () => void;
 
   constructor(
@@ -533,28 +573,16 @@ class PgConsumerController {
     if (this.running) return;
     this.running = true;
     const wake = () => {
-      this.busyAt = Date.now();
+      this.broker._queueActivity();
       this.triggerPump();
     };
     this.unregisterWake = this.broker._registerWake(this.queueName, wake);
-    this.pollTimer = setInterval(() => this.poll(), this.broker.pollFallbackMs);
-    this.pollTimer.unref?.();
     wake();
-  }
-
-  /** Every job announces itself. This only finds what was missed, so a quiet queue is looked at once per lease. */
-  private poll() {
-    const now = Date.now();
-    const { leaseMs } = this.broker;
-    if (now - this.busyAt > 2 * leaseMs && now - this.polledAt < leaseMs) return;
-    this.polledAt = now;
-    this.triggerPump();
   }
 
   public async close(): Promise<void> {
     this.running = false;
     this.unregisterWake?.();
-    clearInterval(this.pollTimer);
     await this.pumping;
     await Promise.allSettled([...this.inFlight]);
   }
@@ -577,7 +605,7 @@ class PgConsumerController {
           try {
             job = await this.broker._claimNext(this.queueName, this.begins);
           } catch (error) {
-            this.busyAt = Date.now();
+            this.broker._queueActivity();
             this.broker._workerError(error);
             break;
           }
@@ -590,7 +618,7 @@ class PgConsumerController {
           this.inFlight.add(task);
           void task.finally(() => {
             this.inFlight.delete(task);
-            this.busyAt = Date.now();
+            this.broker._queueActivity();
             if (this.running) this.triggerPump();
           });
         }

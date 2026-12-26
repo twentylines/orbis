@@ -22,6 +22,8 @@ function prepareCached(db: DatabaseSync, sql: string): StatementSync {
 @Injectable()
 export class CacheService {
   private db: DatabaseSync;
+  private sweepAfter?: number;
+  private writesUntilSweep?: number;
 
   constructor() {
     this.db = new DatabaseSync('/cache/cache.sqlite');
@@ -29,7 +31,30 @@ export class CacheService {
     this.db.exec('CREATE TABLE IF NOT EXISTS keyv (key TEXT PRIMARY KEY, value TEXT)');
   }
 
+  private sweepExpired() {
+    const start = this.sweepAfter ?? 0;
+    const batch = prepareCached(
+      this.db,
+      'SELECT max(rowid) AS last, count(*) AS size FROM (SELECT rowid FROM keyv WHERE rowid > ? ORDER BY rowid LIMIT 32)',
+    ).get(start);
+    if (batch?.last != null) {
+      prepareCached(
+        this.db,
+        `DELETE FROM keyv WHERE rowid > ? AND rowid <= ? AND
+          CASE WHEN json_valid(value) THEN
+            json_type(value, '$.expiration') IN ('integer', 'real') AND json_extract(value, '$.expiration') < ?
+          END`,
+      ).run(start, batch.last, Date.now());
+    }
+    this.sweepAfter = batch?.size === 32 ? Number(batch.last) : 0;
+  }
+
   public set(key: string, value: string, expiration = ONE_DAY_IN_SECONDS) {
+    if (!this.writesUntilSweep) {
+      this.sweepExpired();
+      this.writesUntilSweep = 16;
+    }
+    this.writesUntilSweep--;
     prepareCached(this.db, 'INSERT OR REPLACE INTO keyv (key, value) VALUES (?, ?)').run(
       key,
       JSON.stringify({ value, expiration: Math.max(Date.now() + expiration * 1000, expiration) }),

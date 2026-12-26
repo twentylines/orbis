@@ -112,7 +112,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const order = tiles ? tiles.map(({ id }) => id) : items;
   const statusVisible = order.includes('activity');
   const apps = useQuery({ ...getInstalledAppsOptions(), staleTime: 15000, refetchInterval: 15000 });
-  const containers = useContainerTelemetry(statusVisible ? 'metrics' : 'health', true, containerHealthView);
+  const containers = useContainerTelemetry(statusVisible ? 'home' : 'health', true, containerHealthView);
   const tasks = useTasks();
 
   const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
