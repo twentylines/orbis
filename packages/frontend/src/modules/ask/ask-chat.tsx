@@ -161,6 +161,7 @@ function Permission({
       part={isBare ? undefined : 'chat.permission'}
       className="ask-permission"
       data-preview={isDrawn || undefined}
+      data-asks={open || undefined}
       aria-label={action.server ? `${title} on ${action.server.name}` : title}
     >
       <div className="ask-permission-top">
