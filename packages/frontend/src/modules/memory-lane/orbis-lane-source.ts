@@ -4,7 +4,7 @@ import { useAppContext } from '@/context/app-context';
 import { accountSecurityKey, readAccountSecurity } from '@/desktop/account-security-api';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useAppNames } from '@/desktop/task-centre-records';
-import { readFolder, takeOut } from '../history/history-api';
+import { readFolder, searchMoment, takeOut } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { appIconPath, nameFromUrn, type LaneSource } from './lane-source';
 
@@ -27,6 +27,7 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
   const goBack = actions.goBack.mutateAsync;
   const add = actions.add.mutateAsync;
   const cancel = actions.cancel.mutateAsync;
+  const cancelRestore = actions.cancelRestore.mutateAsync;
   return useMemo(
     () => ({
       loading: history.isPending && operator,
@@ -49,16 +50,32 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
       appIcon: appIconPath,
       present: [...names.keys()],
       check: (target) => check(target),
-      goBack: (target) => goBack(target),
+      goBack: (request) => goBack(request),
       addMoment: async () => {
         const next = await add();
         if (!next.available) throw new Error('This server runs an older Orbis without Memory Lane.');
         return next;
       },
       cancel: (id) => cancel(id),
+      cancelRestore: (id, credentials) => cancelRestore({ id, credentials }),
+      search: searchMoment,
       readFolder,
       takeOut,
     }),
-    [data, history.error, history.isPending, operator, security.data, user?.totpEnabled, preferences.serverName, names, check, goBack, add, cancel],
+    [
+      data,
+      history.error,
+      history.isPending,
+      operator,
+      security.data,
+      user?.totpEnabled,
+      preferences.serverName,
+      names,
+      check,
+      goBack,
+      add,
+      cancel,
+      cancelRestore,
+    ],
   );
 }

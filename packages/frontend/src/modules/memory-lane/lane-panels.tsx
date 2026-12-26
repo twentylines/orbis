@@ -12,12 +12,13 @@ import {
   IconX,
   IconApps,
 } from '@tabler/icons-react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { Input } from '@/components/ui/Input';
-import type { HistoryFolder, TakenFile } from '../history/history-api';
+import type { HistoryFolder, HistoryResults, TakenFile } from '../history/history-api';
+import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import { safetyOf } from './lane-model';
 import { NotIncluded } from './lane-sheet';
 import { dayLabel, longDate, shapeLabel, size, time, whyLabel } from './lane-words';
@@ -116,8 +117,9 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
               {check ? <span className="ml-item-size ml-num">{check.version}</span> : null}
             </li>
           ) : null}
-          {shown.map(({ urn, complete }) => {
+          {shown.map(({ urn, complete, bytes }) => {
             const part = parts.get(urn);
+            const known = part?.bytes ?? bytes;
             return (
               <li className="ml-item" key={urn} data-incomplete={complete ? undefined : ''}>
                 <img src={source.appIcon(urn)} alt="" width={22} height={22} />
@@ -125,8 +127,8 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
                 {complete ? (
                   part?.empty ? (
                     <span className="ml-item-size">Empty</span>
-                  ) : part ? (
-                    <span className="ml-item-size ml-num">{size(part.bytes)}</span>
+                  ) : known != null ? (
+                    <span className="ml-item-size ml-num">{size(known)}</span>
                   ) : null
                 ) : (
                   <span className="ml-item-size ml-amber">
@@ -179,7 +181,7 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
             <span>Putting {source.appName(lane.scope)} back keeps it as it is now first.</span>
           </p>
         ) : null}
-        {reason ? <p className="ml-muted ml-small">Sizes are not shown: {reason}</p> : null}
+        {reason && shown.some(({ bytes }) => bytes == null) ? <p className="ml-muted ml-small">Sizes are not shown: {reason}</p> : null}
         {check && safetyOf(check).warning ? <p className="ml-problem ml-no-safety">{safetyOf(check).warning}</p> : null}
         {check ? <NotIncluded notes={safetyOf(check).notes} /> : null}
       </div>
@@ -201,6 +203,8 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
   const [path, setPath] = useState<string[]>([]);
   const [find, setFind] = useState('');
   const [picked, setPicked] = useState<string | null>(null);
+  const [jump, setJump] = useState<{ app: string; path: string[]; name: string } | null>(null);
+  const [account, setAccount] = useState<AccountProblem | null>(null);
   const [taking, setTaking] = useState<{ name: string; taken?: TakenFile; controller: AbortController } | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -210,10 +214,12 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
   const moment = stop.kind === 'moment' ? stop.moment : null;
   const [shownApp, setShownApp] = useState(app);
   if (shownApp !== app) {
+    const to = jump?.app === app ? jump : null;
     setShownApp(app);
-    setPath([]);
-    setPicked(null);
+    setPath(to ? to.path : []);
+    setPicked(to ? to.name : null);
     setFind('');
+    setJump(null);
   }
   const takingRef = useRef(taking);
   takingRef.current = taking;
@@ -227,15 +233,54 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
     gcTime: 5 * 60_000,
     retry: false,
   });
+  const needle = find.trim();
+  const searching = Boolean(source.search && needle && moment);
+  const [asked, setAsked] = useState('');
+  useEffect(() => {
+    const timer = window.setTimeout(() => setAsked(needle), needle ? 300 : 0);
+    return () => window.clearTimeout(timer);
+  }, [needle]);
+  const found = useQuery<HistoryResults>({
+    queryKey: ['history', 'search', moment?.id, asked],
+    queryFn: ({ signal }) => (source.search as NonNullable<typeof source.search>)(moment?.id as string, asked, signal),
+    enabled: searching && asked === needle && asked.length > 0,
+    staleTime: Number.POSITIVE_INFINITY,
+    gcTime: 60_000,
+    retry: false,
+    placeholderData: keepPreviousData,
+  });
+  const results = useMemo(
+    () =>
+      (found.data?.items ?? []).filter(
+        (item): item is typeof item & { app: string } => item.app !== null && (!lane.scope || item.app === lane.scope),
+      ),
+    [found.data, lane.scope],
+  );
   const items = useMemo(() => {
-    const needle = find.trim().toLocaleLowerCase();
-    return (folder.data?.items ?? []).filter(({ name }) => !needle || name.toLocaleLowerCase().includes(needle));
-  }, [folder.data, find]);
+    if (searching) return [];
+    const local = needle.toLocaleLowerCase();
+    return (folder.data?.items ?? []).filter(({ name }) => !local || name.toLocaleLowerCase().includes(local));
+  }, [folder.data, needle, searching]);
   if (!moment) return null;
   const apps = lane.scope ? moment.apps.filter(({ urn }) => urn === lane.scope) : moment.apps;
-  const chosen = picked ? items.find(({ name }) => name === picked) : undefined;
+  const chosen = picked ? (folder.data?.items ?? []).find(({ name }) => name === picked) : undefined;
+  const manyApps = apps.length > 1 && !lane.scope;
   const target = chosen ? [...path, chosen.name] : path;
   const targetName = chosen ? chosen.name : path.length ? label(path[path.length - 1] as string, path.length - 1) : null;
+  /** Only something inside an app's storage goes back in place. Its whole storage goes back with the app. */
+  const canPutBack = source.operator && app !== null && target.length >= 2 && !taking;
+  const pick = (item: HistoryResults['items'][number] & { app: string }) => {
+    const parts = item.path.split('/');
+    const name = parts.pop() as string;
+    if (item.app === app) {
+      setPath(parts);
+      setPicked(name);
+      setFind('');
+    } else {
+      setJump({ app: item.app, path: parts, name });
+      lane.setFilesApp(item.app);
+    }
+  };
   const take = async () => {
     if (!app || !target.length || taking) return;
     let credentials: { password: string; totpCode?: string } | undefined;
@@ -252,6 +297,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
     const controller = new AbortController();
     const name = targetName ?? 'file';
     setProblem(null);
+    setAccount(null);
     setDone(null);
     setTaking({ name, controller });
     try {
@@ -267,7 +313,10 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
       setDone(name);
       setAsking(false);
     } catch (error) {
-      if (!controller.signal.aborted) setProblem(error instanceof Error ? error.message : 'The file could not be taken out. Try again.');
+      if (!controller.signal.aborted) {
+        setAccount(accountProblem(error));
+        setProblem(error instanceof Error ? error.message : 'The file could not be taken out. Try again.');
+      }
     } finally {
       setTaking((was) => (was?.controller === controller ? null : was));
     }
@@ -333,17 +382,68 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
               <IconSearch size={16} aria-hidden="true" />
               <input
                 type="search"
-                placeholder="Find in this folder"
-                aria-label="Find in this folder"
+                placeholder={source.search ? 'Find a file' : 'Find in this folder'}
+                aria-label={
+                  source.search ? (lane.scope ? `Find a file in ${source.appName(lane.scope)}` : 'Find a file in this moment') : 'Find in this folder'
+                }
                 value={find}
                 onChange={(event) => setFind(event.target.value)}
               />
             </label>
           </div>
           <div className="ml-file-list" role="listbox" aria-label="Files">
-            {folder.isPending ? <p className="ml-muted ml-file-state">Opening…</p> : null}
-            {folder.error ? <p className="ml-problem ml-file-state">{folder.error.message}</p> : null}
-            {folder.data && !items.length ? (
+            {searching ? (
+              found.error ? (
+                <p className="ml-problem ml-file-state">{found.error.message}</p>
+              ) : !found.data || found.isPlaceholderData || asked !== needle ? (
+                results.length ? null : (
+                  <p className="ml-muted ml-file-state">Searching…</p>
+                )
+              ) : results.length ? null : (
+                <p className="ml-muted ml-file-state">Nothing is called “{needle}”.</p>
+              )
+            ) : null}
+            {searching
+              ? results.map((item) => {
+                  const where = item.path.split('/').slice(0, -1);
+                  return (
+                    <button
+                      type="button"
+                      role="option"
+                      key={`${item.app}/${item.path}`}
+                      className="ml-file ml-found"
+                      aria-selected={false}
+                      onClick={() => pick(item)}
+                    >
+                      {manyApps ? <img src={source.appIcon(item.app)} alt="" width={18} height={18} /> : <IconFile size={18} aria-hidden="true" />}
+                      <span className="ml-file-name">
+                        {item.name}
+                        <span className="ml-file-where">
+                          {[manyApps ? source.appName(item.app) : null, ...where.map((part, depth) => label(part, depth))]
+                            .filter(Boolean)
+                            .join(' › ')}
+                        </span>
+                      </span>
+                      <span className="ml-file-size ml-num">{size(item.size)}</span>
+                      {phone ? null : (
+                        <span className="ml-file-date">
+                          {item.changed > 0 ? (
+                            <>
+                              {dayLabel(item.changed)} <span className="ml-num">{time(item.changed)}</span>
+                            </>
+                          ) : null}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })
+              : null}
+            {searching && found.data?.more && asked === needle ? (
+              <p className="ml-muted ml-file-state">Only the first 100 are shown. Type more of the name.</p>
+            ) : null}
+            {searching ? null : folder.isPending ? <p className="ml-muted ml-file-state">Opening…</p> : null}
+            {!searching && folder.error ? <p className="ml-problem ml-file-state">{folder.error.message}</p> : null}
+            {!searching && folder.data && !items.length ? (
               <p className="ml-muted ml-file-state">{find ? `Nothing here is called “${find}”.` : 'This folder is empty.'}</p>
             ) : null}
             {items.map((item) => {
@@ -378,7 +478,9 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
                 </button>
               );
             })}
-            {folder.data?.more ? <p className="ml-muted ml-file-state">Only the first 5,000 are shown. Find a name to narrow them down.</p> : null}
+            {!searching && folder.data?.more ? (
+              <p className="ml-muted ml-file-state">Only the first 5,000 are shown. Find a name to narrow them down.</p>
+            ) : null}
           </div>
         </div>
       </div>
@@ -420,9 +522,17 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
               placeholder="Your account password"
               type="password"
               autoComplete="current-password"
+              isInvalid={account?.field === 'password'}
             />
             {source.proof.code ? (
-              <Input name="totpCode" aria-label="Authentication code" placeholder="Code" inputMode="numeric" maxLength={6} />
+              <Input
+                name="totpCode"
+                aria-label="Authentication code"
+                placeholder="Code"
+                inputMode="numeric"
+                maxLength={6}
+                isInvalid={account?.field === 'totp'}
+              />
             ) : null}
           </span>
         ) : null}
@@ -433,10 +543,21 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
           </Button>
         ) : null}
         {source.operator ? (
-          <Button type="submit" intent="primary" disabled={!target.length || Boolean(taking)}>
-            <IconDownload size={16} aria-hidden="true" />
-            {chosen || !path.length ? 'Download' : 'Download folder'}
-          </Button>
+          <>
+            <Button type="submit" disabled={!target.length || Boolean(taking)}>
+              <IconDownload size={16} aria-hidden="true" />
+              {chosen || !path.length ? 'Download' : 'Download folder'}
+            </Button>
+            <Button
+              type="button"
+              intent="primary"
+              aria-haspopup="dialog"
+              disabled={!canPutBack}
+              onClick={() => moment && app && lane.openPutBack({ moment: moment.id, app, path: target.join('/') })}
+            >
+              Put back…
+            </Button>
+          </>
         ) : null}
       </form>
     </section>
