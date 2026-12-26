@@ -34,7 +34,13 @@ fn address(hex: &str) -> Option<IpAddr> {
         8 => Some(Ipv4Addr::from(word(hex.as_bytes())?).into()),
         32 => {
             let mut bytes = [0; 16];
-            for (from, to) in hex.as_bytes().chunks_exact(8).zip(bytes.chunks_exact_mut(4)) {
+            for (from, to) in hex
+                .as_bytes()
+                .as_chunks::<8>()
+                .0
+                .iter()
+                .zip(bytes.as_chunks_mut::<4>().0)
+            {
                 to.copy_from_slice(&word(from)?);
             }
             Some(Ipv6Addr::from(bytes).to_canonical())

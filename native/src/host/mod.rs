@@ -380,11 +380,20 @@ impl Host {
 
     pub fn run(self: &Arc<Self>, listener: &UnixListener) -> io::Result<()> {
         let own = Arc::clone(self);
+        std::thread::Builder::new().spawn(move || {
+            loop {
+                if own.config.state.join("state/dns-port.json").exists()
+                    && let Err(error) =
+                        dns::handle(&own.config.state, &Docker::context(&own.config.context), "recover", "")
+                {
+                    eprintln!("Restoring DNS: {error}");
+                }
+                std::thread::sleep(Duration::from_secs(30));
+            }
+        })?;
+        let own = Arc::clone(self);
         // Apps stopped by a backup that was cut short have to come back without anyone asking.
         std::thread::Builder::new().spawn(move || {
-            if let Err(error) = dns::handle(&own.config.state, &Docker::context(&own.config.context), "recover", "") {
-                eprintln!("Restoring DNS: {error}");
-            }
             if let Some(backups) = &own.backups {
                 backups.keep();
             }
