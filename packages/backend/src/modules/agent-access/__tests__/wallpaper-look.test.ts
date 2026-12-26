@@ -88,6 +88,32 @@ it('rejects private DNS answers before connecting', async () => {
   expect(requests).toEqual([]);
 });
 it.each([
+  'https://example.invalid/a',
+  'me@example.invalid',
+  'http//x',
+  'a=b&c=d',
+  '192.168.1.20',
+  '{{secret:key}}',
+  'one\ntwo',
+  'a'.repeat(101),
+  ' ',
+])('sends no search for %j', async (words) => {
+  await expect(searchWallpapers(1, words)).rejects.toThrow('public search words');
+  expect(requests).toEqual([]);
+});
+it.each([
+  'https://example.invalid/wikipedia/commons/sky.jpg',
+  'http://upload.wikimedia.org/wikipedia/commons/sky.jpg',
+  'https://upload.wikimedia.org:8443/wikipedia/commons/sky.jpg',
+  'https://upload.wikimedia.org.example.invalid/wikipedia/commons/sky.jpg',
+  'https://me:pass@upload.wikimedia.org/wikipedia/commons/sky.jpg',
+  'https://upload.wikimedia.org/wikipedia/commons/../../other/sky.jpg',
+  'https://commons.wikimedia.org/wiki/Main_Page',
+])('reads no picture from %s', async (place) => {
+  await expect(readCommons(new URL(place), true)).rejects.toThrow('outside Wikimedia Commons');
+  expect(requests).toEqual([]);
+});
+it.each([
   ['redirect', 'private address'],
   ['wrong', 'readable JPEG'],
   ['broken', 'readable JPEG'],

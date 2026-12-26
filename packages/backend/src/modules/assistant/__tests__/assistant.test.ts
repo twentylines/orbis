@@ -1284,6 +1284,41 @@ it.each(['approved', 'dispatching'] as const)('recovers a durable %s decision wi
   expect(actions(await ended(id))[0]?.state).toBe(stage === 'approved' ? 'done' : 'unsure');
 });
 
+it.fails('does not start an approved change that Orbis finds more than an hour later', async () => {
+  const { id, action } = await proposal();
+  const service = app.get(AssistantService);
+  await vi.waitFor(() => expect(service['held'].has(id)).toBe(false));
+  const file = path.join(folder, 'state/assistant', `${id}.json`);
+  const saved = JSON.parse(await fs.readFile(file, 'utf8')) as SavedConversation;
+  Object.assign(saved.suggestions[action.id] ?? {}, { stage: 'approved' });
+  Object.assign(actions(saved.messages[1] as AssistantMessage)[0] ?? {}, { state: 'running', at: Date.now() - 2 * 3600000 });
+  await fs.writeFile(file, JSON.stringify(saved));
+  await service.recover(Number(new URL(base).port));
+  await ended(id);
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('gives the key of the assistant no way to choose a mode or to allow root', async () => {
+  await enable();
+  const tried: number[] = [];
+  program = async ({ key }, say) => {
+    const own = { authorization: `Bearer ${key}` };
+    const [conversation] = ((await (await send('GET', '/conversations')).json()) as { conversations: { id: string }[] }).conversations;
+    for (const [method, route, body] of [
+      ['POST', '/full', { allow: true }],
+      ['POST', '/unattended', { allow: true }],
+      ['POST', '/root', { allow: true, password: 'x' }],
+      ['PUT', `/conversations/${conversation?.id}/mode`, { mode: 'unattended' }],
+    ] as const)
+      tried.push((await send(method, route, body, own)).status);
+    say({ done: true });
+  };
+  const { id } = await ask('Turn on Full access');
+  await ended(id);
+  expect(tried).toEqual([401, 401, 401, 401]);
+  expect(await (await send('GET', '')).json()).toMatchObject({ allowsFull: false, allowsUnattended: false, allowsRoot: false });
+});
+
 it('passes a refusal to the next step without running the refused action', async () => {
   const { id, action } = await proposal();
   continuing = true;
