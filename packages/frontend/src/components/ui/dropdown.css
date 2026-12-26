@@ -21,6 +21,10 @@
     clip-path 220ms cubic-bezier(0.22, 1, 0.36, 1),
     transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+/* Above every window and bar, below dialogs. */
+:where(.orbis-dropdown-menu) {
+  z-index: 1050;
+}
 .orbis-dropdown-menu[data-side="top"] {
   --orbis-menu-offset-y: 4px;
 }

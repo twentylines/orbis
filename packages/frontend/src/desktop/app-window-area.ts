@@ -18,7 +18,7 @@ export function useAppWindowArea() {
       }
       if (slot) {
         const { left, top, width, height } = slot.getBoundingClientRect();
-        const next = { x: Math.round(left), y: Math.round(top), width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
+        const next = { x: left, y: top, width: Math.max(1, width), height: Math.max(1, height) };
         return setArea((previous) => (sameArea(previous, next) ? previous : next));
       }
       const bar = document.querySelector<HTMLElement>('.desktop-system-bar');

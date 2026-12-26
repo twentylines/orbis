@@ -367,30 +367,54 @@
 .app-window-resize[data-edge="n"] {
   top: 0;
   inset-inline: 22px;
-  height: 7px;
+  height: var(--window-edge, 7px);
   cursor: ns-resize;
 }
 .app-window-resize[data-edge="s"] {
   bottom: 0;
   inset-inline: 22px;
-  height: 7px;
+  height: var(--window-edge, 7px);
   cursor: ns-resize;
 }
 .app-window-resize[data-edge="w"] {
   left: 0;
   inset-block: 22px;
-  width: 7px;
+  width: var(--window-edge, 7px);
   cursor: ew-resize;
 }
 .app-window-resize[data-edge="e"] {
   right: 0;
   inset-block: 22px;
-  width: 7px;
+  width: var(--window-edge, 7px);
   cursor: ew-resize;
 }
 .app-window-resize:is([data-edge="ne"], [data-edge="se"], [data-edge="sw"], [data-edge="nw"]) {
   width: 22px;
   height: 22px;
+}
+/* A corner is only its two edges, so that the buttons of the title bar beside it stay buttons. */
+.app-window-resize:is([data-edge="ne"], [data-edge="se"], [data-edge="sw"], [data-edge="nw"]):not(:focus-visible) {
+  --grip: var(--window-edge, 11px);
+  clip-path: polygon(0 0, 100% 0, 100% 100%, calc(100% - var(--grip)) 100%, calc(100% - var(--grip)) var(--grip), 0 var(--grip));
+}
+.app-window-resize[data-edge="nw"]:not(:focus-visible) {
+  clip-path: polygon(0 0, 100% 0, 100% var(--grip), var(--grip) var(--grip), var(--grip) 100%, 0 100%);
+}
+.app-window-resize[data-edge="se"]:not(:focus-visible) {
+  clip-path: polygon(
+    100% 0,
+    100% 100%,
+    0 100%,
+    0 calc(100% - var(--grip)),
+    calc(100% - var(--grip)) calc(100% - var(--grip)),
+    calc(100% - var(--grip)) 0
+  );
+}
+.app-window-resize[data-edge="sw"]:not(:focus-visible) {
+  clip-path: polygon(0 0, var(--grip) 0, var(--grip) calc(100% - var(--grip)), 100% calc(100% - var(--grip)), 100% 100%, 0 100%);
+}
+[data-placing] > .app-window-resize {
+  display: none;
 }
 .app-window-resize[data-edge="nw"] {
   top: 0;

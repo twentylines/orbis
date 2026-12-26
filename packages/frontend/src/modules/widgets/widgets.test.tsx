@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@te
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
+import { dateSpot } from './blocks';
 import { homeOrder } from './home-cards';
 import { TemplateView } from './template-view';
 import { cachedPlaces, combineReadings, useWidgetPlace } from './widget-data';
@@ -338,24 +339,22 @@ test('new readings never stand under the words of an older approval', async () =
   watch.disconnect();
 });
 
-test('the library says what its buttons do, and keeps drafts apart from what can be added', async () => {
-  const version = { manifest: { ...manifest, name: 'AI usage', sizes: ['small', 'medium'] }, digest: 'a', ok: true };
-  const active = { id: 'ai-usage', builtin: true, active: version };
-  const library = async (widgets: unknown[], canAdd = true) => {
+test('the library keeps drafts apart from widgets in use, and leaves out those of Orbis', async () => {
+  const version = { manifest: { ...manifest, name: 'Price' }, digest: 'a', ok: true };
+  const library = async (widgets: unknown[]) => {
     answer = () => Response.json({ widgets, manage: true });
-    render(page(true, <WidgetLibrary open place="home" canAdd={canAdd} onAdd={onAdd} onClose={() => undefined} />, new QueryClient()));
+    render(page(true, <WidgetLibrary open onClose={() => undefined} />, new QueryClient()));
     await pass(50);
   };
-  const onAdd = vi.fn();
-  await library([active, { id: 'price', draft: { ...version, from: 'person', at: 1 } }]);
-  expect(screen.getByRole('dialog', { name: 'Add widget', description: 'Choose a size to add it to Home.' })).toBeTruthy();
+  const builtin = { id: 'ai-usage', builtin: true, active: { ...version, manifest: { ...manifest, name: 'AI usage' } } };
+  await library([builtin, { id: 'own', active: version }, { id: 'price', draft: { ...version, from: 'person', at: 1 } }]);
+  expect(screen.getByRole('dialog', { name: 'Widgets' })).toBeTruthy();
   expect(screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent)).toEqual(['Drafts', 'Widgets']);
-  fireEvent.click(within(screen.getByRole('region', { name: 'Widgets' })).getByRole('button', { name: 'Add AI usage, small' }));
-  expect(onAdd).toHaveBeenCalledWith('ai-usage', 'small');
+  expect(within(screen.getByRole('region', { name: 'Widgets' })).getByRole('button', { name: 'Edit Price' })).toBeTruthy();
+  expect(screen.queryByText('AI usage')).toBeNull();
   cleanup();
-  await library([active], false);
-  expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
-  expect(screen.queryByText('Choose a size to add it to Home.')).toBeNull();
+  await library([builtin]);
+  expect(screen.getByText('There are no widgets of your own yet.')).toBeTruthy();
 });
 
 test('damaged entries in the storage of the browser are left out', () => {
@@ -576,4 +575,20 @@ test('a draft in a conversation is shown only as the version that was meant', as
 test('a new widget starts without a mistake', () => {
   expect(checkFolder(starter())).toMatchObject({ ok: true, messages: [] });
   expect(decode(starter().get('template.html'))).toContain('widget.header');
+});
+
+test('writes the date of the clock where no hand is', () => {
+  const spots = new Map([
+    ['below', 180],
+    ['above', 0],
+    ['right', 90],
+    ['left', 270],
+  ]);
+  const near = (spot: string, hand: number) => Math.abs(((hand - (spots.get(spot) ?? Number.NaN) + 540) % 360) - 180);
+  for (let time = 0; time < 720; time++) {
+    const [hour, minute] = [time / 2, (time % 60) * 6];
+    const spot = dateSpot(hour, minute);
+    expect(Math.min(near(spot, hour), near(spot, minute))).toBeGreaterThanOrEqual(45);
+  }
+  expect(dateSpot(239, 348)).toBe('below');
 });

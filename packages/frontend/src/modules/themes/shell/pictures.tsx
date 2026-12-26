@@ -13,6 +13,7 @@ import {
   IconPower,
   IconRefresh,
   IconSearch,
+  IconTrash,
 } from '@tabler/icons-react';
 import { pageDetails, pageIds } from '../workspace/page-registry';
 
@@ -36,6 +37,7 @@ function Named({ name, alt, classes, icons, asset }: { name: string; alt: string
 const signs = {
   'page.assistant': IconMessageCircle,
   'page.search': IconSearch,
+  'page.bin': IconTrash,
   folder: IconFolder,
   'message.question': IconHelpCircle,
   'message.warning': IconAlertTriangle,

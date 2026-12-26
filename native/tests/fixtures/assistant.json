@@ -39,7 +39,8 @@
       "effort": "default",
       "key": "a-key",
       "rules": "Be kind.",
-      "question": "Why?"
+      "question": "Why?",
+      "live": false
     },
     "lines": [{}, { "paragraph": true }, { "text": "Because." }, { "failed": "signed-out", "said": "Please run /login" }],
     "refused": { "error": "This AI program was changed meanwhile. Try again." }

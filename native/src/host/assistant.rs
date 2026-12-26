@@ -36,6 +36,7 @@ mod control;
 mod install;
 mod login;
 mod models;
+mod steering;
 
 const UNITS: &str = "orbis-assistant-";
 const HOST: &str = "orbis-host.service";
@@ -74,7 +75,7 @@ const CODEX: Program = Program {
 const PROGRAMS: [&Program; 2] = [&CLAUDE, &CODEX];
 
 impl Program {
-    fn arguments(&self, summary: bool) -> Vec<String> {
+    fn arguments(&self, summary: bool, live: bool) -> Vec<String> {
         let server = format!("http://{}/api/mcp", gate::INSIDE);
         if self.id == CLAUDE.id {
             let servers = json!({ "mcpServers": { "orbis": {
@@ -94,6 +95,12 @@ impl Program {
             .iter()
             .flat_map(|part| part.split(' '))
             .map(str::to_owned)
+            .chain(
+                live.then_some(["--input-format", "stream-json", "--replay-user-messages"])
+                    .into_iter()
+                    .flatten()
+                    .map(str::to_owned),
+            )
             .chain((!summary).then(|| format!("--mcp-config={servers}")))
             .collect();
         }
@@ -139,6 +146,12 @@ impl Program {
         ]);
         if summary {
             settings.retain(|arg| !arg.starts_with("mcp_servers.") && !arg.starts_with("features.code_mode="));
+        }
+        if live {
+            settings.push("web_search=\"live\"".to_owned());
+            return std::iter::once("app-server".to_owned())
+                .chain(settings.into_iter().flat_map(|one| ["-c".to_owned(), one]))
+                .collect();
         }
         let fixed = "exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --json -s read-only";
         fixed
@@ -398,6 +411,15 @@ struct Reader {
     last: Option<(&'static str, String)>,
 }
 
+fn search(item: &Value) -> Step {
+    let queries = item["action"]["queries"].texts().collect::<Vec<_>>();
+    Step::Search(if queries.is_empty() {
+        item["query"].text().to_owned()
+    } else {
+        queries.join("\n")
+    })
+}
+
 impl Reader {
     fn unlocked(what: &str) -> Step {
         Step::Failed("unlocked", what.to_owned())
@@ -540,14 +562,7 @@ impl Reader {
                 "tool_call" if !self.summary => Step::Nothing,
                 "agent_message" | "reasoning" | "error" | "todo_list" => Step::Nothing,
                 "web_search" if !self.summary && line["type"] != "item.completed" => Step::Nothing,
-                "web_search" if !self.summary && item["action"]["type"] == "search" => {
-                    let queries = item["action"]["queries"].texts().collect::<Vec<_>>();
-                    Step::Search(if queries.is_empty() {
-                        item["query"].text().to_owned()
-                    } else {
-                        queries.join("\n")
-                    })
-                }
+                "web_search" if !self.summary && item["action"]["type"] == "search" => search(item),
                 "mcp_tool_call" if !self.summary && item["server"] == "orbis" => Step::Nothing,
                 other => Self::unlocked(other),
             },
@@ -596,6 +611,7 @@ pub struct Assistant {
     copying: Mutex<()>,
     installing: Mutex<()>,
     codes: Mutex<HashMap<String, UnixStream>>,
+    inputs: Mutex<HashMap<String, steering::Input>>,
     /// Without root, for tests: the systemd of this account.
     own: bool,
     address: Box<dyn Fn() -> String + Send + Sync>,
@@ -617,6 +633,7 @@ impl Assistant {
             copying: Mutex::default(),
             installing: Mutex::default(),
             codes: Mutex::default(),
+            inputs: Mutex::default(),
             own: false,
             address: Box::new(move || {
                 let proxy = crate::docker::Docker::context(&context)
@@ -1013,7 +1030,9 @@ impl Assistant {
         );
         let (extra, fallback) = self.selection(body, program, &account);
         let summary = body["key"].text().is_empty();
-        let mut arguments = program.arguments(summary);
+        let live = !summary && body["live"] == true;
+        let mut arguments = program.arguments(summary, live);
+        let claude = program.id == CLAUDE.id;
         arguments.splice(1..1, extra);
         let job = Job {
             login: false,
@@ -1022,7 +1041,11 @@ impl Assistant {
             orbis: (self.address)(),
             key: body["key"].text().to_owned(),
             rules: body["rules"].text().to_owned(),
-            question: body["question"].text().to_owned(),
+            question: if live {
+                String::new()
+            } else {
+                body["question"].text().to_owned()
+            },
         };
         let mut running = self.start(program, &account, job)?;
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
@@ -1030,7 +1053,15 @@ impl Assistant {
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
         // An empty line shows early whether the other side is still there.
         say(if fallback { json!({"fallback":true}) } else { json!({}) })?;
-        let end = match self.follow(program, &mut running, stream, summary) {
+        let session = if live {
+            running
+                .input
+                .take()
+                .map(|input| steering::Session::new(&self.inputs, input, claude, body["question"].text()))
+        } else {
+            None
+        };
+        let end = match self.follow(program, &mut running, stream, summary, session) {
             Ok(end) => end,
             Err(error) => Some(("crashed", error.to_string())),
         };
@@ -1055,6 +1086,7 @@ impl Assistant {
         running: &mut Running,
         stream: &mut UnixStream,
         summary: bool,
+        mut session: Option<steering::Session>,
     ) -> io::Result<Option<(&'static str, String)>> {
         let mut out = running.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
@@ -1074,7 +1106,11 @@ impl Assistant {
             let left = SILENCE
                 .saturating_sub(heard.elapsed())
                 .min(LONGEST.saturating_sub(started.elapsed()));
+            let left = session.as_ref().map_or(left, |session| session.limit(left));
             if left.is_zero() {
+                if session.as_ref().is_some_and(|session| session.after_result.is_some()) {
+                    return Ok(None);
+                }
                 return Ok(Some(reader.last.take().unwrap_or(("slow", String::new()))));
             }
             let [answers, complaints, gone] = ready(open, left);
@@ -1095,6 +1131,9 @@ impl Assistant {
             for line in lines {
                 if !locked {
                     locked = line.contains(LOCKED);
+                    if locked && let Some(session) = &mut session {
+                        session.start()?;
+                    }
                     continue;
                 }
                 let Ok(line) = serde_json::from_str::<Value>(&line) else {
@@ -1104,7 +1143,14 @@ impl Assistant {
                     stream.write_all(format!("{event}\n").as_bytes())?;
                 }
                 let step = if program.id == CLAUDE.id {
-                    reader.claude(&line)
+                    let step = reader.claude(&line);
+                    if let Some(session) = &mut session {
+                        session.claude(&line, step, reader.checked, stream)?
+                    } else {
+                        step
+                    }
+                } else if let Some(session) = &mut session {
+                    session.codex(&line, &mut reader, stream)?
                 } else {
                     reader.codex(&line)
                 };
@@ -1127,8 +1173,10 @@ impl Assistant {
                 }
             }
             if over {
-                let _ = running.child.wait();
-                if open[1] >= 0 {
+                if session.as_ref().is_some_and(|session| session.after_result.is_some()) {
+                    return Ok(None);
+                }
+                if open[1] >= 0 && ready([open[1], -1, -1], Duration::from_millis(100))[0] {
                     listen(&mut errors, &mut said);
                 }
                 let words = crate::command::last_words(&said);
@@ -1395,6 +1443,7 @@ pub mod tests {
             copying: Mutex::default(),
             installing: Mutex::default(),
             codes: Mutex::default(),
+            inputs: Mutex::default(),
             own: true,
             address: Box::new(|| "127.0.0.1:1".to_owned()),
             reach: |_| Err(io::ErrorKind::NotFound.into()),
@@ -1802,11 +1851,11 @@ pub mod tests {
 
     #[test]
     fn provider_search_reports_only_the_words_and_is_off_for_summaries() {
-        let tools = CLAUDE.arguments(false).join(" ");
+        let tools = CLAUDE.arguments(false, false).join(" ");
         assert!(tools.contains("--tools=WebSearch ") && !tools.contains("WebFetch"));
-        assert!(!CLAUDE.arguments(true).join(" ").contains("WebSearch"));
-        assert!(CODEX.arguments(false).join(" ").contains("--web-search live"));
-        assert!(CODEX.arguments(true).join(" ").contains("--web-search disabled"));
+        assert!(!CLAUDE.arguments(true, false).join(" ").contains("WebSearch"));
+        assert!(CODEX.arguments(false, false).join(" ").contains("--web-search live"));
+        assert!(CODEX.arguments(true, false).join(" ").contains("--web-search disabled"));
         let mut reader = Reader::default();
         let init = json!({"type":"system","subtype":"init","tools":["WebSearch","mcp__orbis__current_work"]});
         assert_eq!(reader.claude(&init), Step::Nothing);
@@ -1860,7 +1909,7 @@ pub mod tests {
             None
         );
         for program in PROGRAMS {
-            let args = program.arguments(true).join(" ");
+            let args = program.arguments(true, false).join(" ");
             assert!(!args.contains("mcp_servers.") && !args.contains("--mcp-config="));
             assert!(!args.contains(TOOLS));
         }

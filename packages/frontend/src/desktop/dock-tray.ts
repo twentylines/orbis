@@ -12,11 +12,14 @@ export function dockTraySlot(button: HTMLElement) {
   return dock ? slots.get(dock)?.(button) : undefined;
 }
 
-export function createDockTray(dock: HTMLElement, slot: (index: number) => DOMRect) {
+export function createDockTray(dock: HTMLElement, slot: (index: number) => DOMRect, changed: () => void) {
   const tiles = new Map<HTMLElement, Tile>();
   const locate = (button: HTMLElement) => {
     const tile = button.closest<HTMLElement>('.app-tray-item');
-    const index = tile ? [...tiles.keys()].indexOf(tile) : -1;
+    if (!tile) return undefined;
+    // A window sets off before the menu bar has heard of its new icon, which still stands in the corner of the bar.
+    if (!tiles.has(tile)) changed();
+    const index = [...tiles.keys()].indexOf(tile);
     return index < 0 ? undefined : slot(index);
   };
   slots.set(dock, locate);

@@ -202,10 +202,10 @@ function Chart({ block, own }: { block: DrawnBlock; own: Own }) {
 }
 
 const numerals = [
-  [12, 101, 43],
-  [3, 167, 107.5],
-  [6, 101, 172],
-  [9, 35, 107.5],
+  [12, 101, 38],
+  [3, 171, 107.5],
+  [6, 101, 177],
+  [9, 31, 107.5],
 ];
 const Dial = () => (
   <svg viewBox="0 0 202 202" aria-hidden="true">
@@ -228,6 +228,10 @@ const Dial = () => (
     ))}
   </svg>
 );
+const dateSpots = { below: 180, above: 0, right: 90, left: 270 };
+/** Two hands always leave one of the four spots free. */
+export const dateSpot = (...hands: number[]) =>
+  Object.entries(dateSpots).find(([, at]) => hands.every((hand) => Math.abs(((hand - at + 540) % 360) - 180) >= 45))?.[0] ?? 'below';
 const secondsOf = (time: number) => new Date(time).getSeconds() * 6;
 function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
   const visible = useWindowVisible();
@@ -251,16 +255,19 @@ function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
   const at = new Date(now);
   const day = `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${at.getDate()}`;
   const [time, date] = [format(now, 'time'), format(now, 'date')];
+  const hour = (at.getHours() % 12) * 30 + at.getMinutes() / 2;
+  const minute = at.getMinutes() * 6;
   return (
     <div
       ref={ref}
       part="clock"
       data-kind={kind}
+      data-date={kind === 'dial' ? dateSpot(hour, minute) : undefined}
       role="img"
       aria-label={`${time}, ${date}`}
       style={numbers({
-        '--orbis-hour': (at.getHours() % 12) * 30 + at.getMinutes() / 2,
-        '--orbis-minute': at.getMinutes() * 6,
+        '--orbis-hour': hour,
+        '--orbis-minute': minute,
         '--orbis-second': seconds ? start : undefined,
       })}
       {...own}

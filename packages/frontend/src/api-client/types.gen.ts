@@ -669,6 +669,20 @@ export type DesktopPreferencesDto = {
         };
         pinnedApps?: Array<string>;
         showAllApps?: boolean;
+        desktopIcons?: {
+            since: number;
+            added?: Array<string>;
+            places?: {
+                [key: string]: [number, number];
+            };
+            removed?: {
+                [key: string]: {
+                    at: number;
+                    gone?: true;
+                    made?: number;
+                };
+            };
+        };
     };
 };
 

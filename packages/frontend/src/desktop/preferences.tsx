@@ -1,3 +1,4 @@
+import { refusal } from '@/lib/dashboard-json';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useLook } from '@/modules/themes/active-look';
@@ -36,6 +37,7 @@ import {
   appearanceCacheEvent,
 } from './appearance-cache';
 import { validHomePins } from './workspace-apps';
+import { validDesktopIcons, type DesktopIcons } from './desktop-icons';
 import {
   toolbarActionIds,
   validToolbarOrder,
@@ -44,6 +46,8 @@ import {
   unavailableWorkspaceCapabilities,
   preferencePayload,
   type ToolbarActionId,
+  readHomeGrid,
+  type HomeGrid,
   type WorkspaceLayout,
   type WorkspaceCapabilities,
 } from './workspace-layout';
@@ -67,6 +71,8 @@ export type WorkspacePreferences = {
   pinnedApps: string[];
   showAllApps: boolean;
   layout?: WorkspaceLayout;
+  grid?: HomeGrid;
+  desktopIcons?: DesktopIcons;
 };
 
 export type DesktopPreferences = {
@@ -130,7 +136,8 @@ export const isWorkspacePreferences = (value: unknown): value is StoredWorkspace
     isWidgetList(workspace.wide) &&
     (workspace.showAllApps === undefined || typeof workspace.showAllApps === 'boolean') &&
     (workspace.pinnedApps === undefined || validHomePins(workspace.pinnedApps)) &&
-    (workspace.layout === undefined || validWorkspaceLayout(workspace.layout))
+    (workspace.layout === undefined || validWorkspaceLayout(workspace.layout)) &&
+    (workspace.desktopIcons === undefined || validDesktopIcons(workspace.desktopIcons))
   );
 };
 
@@ -163,6 +170,20 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
   );
 };
 
+export const normaliseWorkspace = (value: StoredWorkspacePreferences | undefined): WorkspacePreferences => {
+  const grid = readHomeGrid(value?.grid);
+  return {
+    order: value?.order ?? [...widgetIds],
+    hidden: value?.hidden ?? [],
+    wide: value?.wide ?? ['applications'],
+    pinnedApps: value?.pinnedApps ?? [],
+    showAllApps: value?.showAllApps ?? false,
+    ...(value?.layout && { layout: value.layout }),
+    ...(grid && { grid }),
+    ...(value?.desktopIcons && { desktopIcons: value.desktopIcons }),
+  };
+};
+
 export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPreferences => ({
   ...defaultDesktopPreferences,
   serverName: value.serverName,
@@ -181,14 +202,7 @@ export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPr
   appearance: normaliseDesktopAppearance(value.appearance),
   colours: value.colours ?? noOwnColours,
   mode: value.mode ?? (value.preset === 'graphite' ? 'dark' : 'system'),
-  workspace: {
-    order: value.workspace?.order ?? [...widgetIds],
-    hidden: value.workspace?.hidden ?? [],
-    wide: value.workspace?.wide ?? ['applications'],
-    pinnedApps: value.workspace?.pinnedApps ?? [],
-    showAllApps: value.workspace?.showAllApps ?? false,
-    ...(value.workspace?.layout ? { layout: value.workspace.layout } : {}),
-  },
+  workspace: normaliseWorkspace(value.workspace),
 });
 
 function readPreferenceCache() {
@@ -758,7 +772,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const next = { ...baseline, ...value };
       if (!isPreferences(next)) throw new Error('Invalid settings. Try again.');
       const response = await putPreferences(next, generation);
-      if (!response.ok) throw new Error('The settings could not be saved. Try again.');
+      if (!response.ok) throw await refusal(response, 'The settings could not be saved. Try again.');
       if (typeof value.showLogicalProcessors === 'boolean') {
         const saved: unknown = await response.json();
         if (!isPreferences(saved)) throw new Error('The saved preferences could not be verified.');

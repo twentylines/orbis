@@ -9,8 +9,10 @@ import { AddLinkDialog } from '@/modules/app/components/dialogs/add-link/add-lin
 import { LateInstallDialog } from '@/modules/app/components/dialogs/install-dialog/late-install-dialog';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import { UpdateSettingsDialog } from '@/modules/app/components/dialogs/update-settings-dialog/update-settings-dialog';
+import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
+import { placeName, useWindowNames } from '../workspace/page-names';
 import type { AppQuestion } from '@/modules/widgets/template-actions';
 
 /** The same questions the page of an app asks, for menus and icons that stand outside of it. */
@@ -20,6 +22,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   if (question.kind === 'install') return <InstallQuestion urn={question.urn} close={close} />;
   if (question.kind === 'add-link') return <AddLinkDialog anchor={none} isOpen onClose={close} />;
   if (question.kind === 'update-all') return <UpdateAllDialog anchor={none} isOpen onClose={close} />;
+  if (question.kind === 'delete-icon' || question.kind === 'empty-bin') return <IconQuestion question={question} close={close} />;
   const { info, app, metadata } = question.app;
   switch (question.kind) {
     case 'uninstall':
@@ -51,6 +54,35 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
     default:
       return <SearchAppActionDialog request={{ action: question.kind, urn: info.urn, name: info.name }} onClose={close} />;
   }
+}
+
+function IconQuestion({ question, close }: { question: Extract<AppQuestion, { kind: 'delete-icon' | 'empty-bin' }>; close: () => void }) {
+  const store = placeName(useWindowNames(), 'store');
+  const run = () => {
+    question.run();
+    close();
+  };
+  const shared = { intent: 'danger' as const, size: 'sm' as const, isOpen: true, onClose: close, onConfirm: run };
+  const plain = { ...shared, submitLabel: 'Yes', cancelLabel: 'No' };
+  if (question.kind === 'delete-icon' && !question.installed)
+    return (
+      <ConfirmDialog {...plain} title="Confirm File Delete">
+        Are you sure you want to send ‘{question.title}’ to the Recycle Bin?
+      </ConfirmDialog>
+    );
+  if (question.kind === 'delete-icon')
+    return (
+      <ConfirmDialog {...shared} title="Confirm Shortcut Delete" submitLabel="Delete Shortcut">
+        Deleting the shortcut to {question.title} only removes the icon. It does not uninstall the program. To uninstall it, use {store}.
+      </ConfirmDialog>
+    );
+  const [only] = question.titles;
+  const one = question.titles.length === 1;
+  return (
+    <ConfirmDialog {...plain} title={one ? 'Confirm File Delete' : 'Confirm Multiple File Delete'}>
+      {one ? `Are you sure you want to delete ‘${only}’?` : `Are you sure you want to delete these ${question.titles.length} items?`}
+    </ConfirmDialog>
+  );
 }
 
 function InstallQuestion({ urn, close }: { urn: string; close: () => void }) {

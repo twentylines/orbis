@@ -775,53 +775,6 @@
 .workspace-main-stack > .workspace-widget-applications {
   flex-basis: 100%;
 }
-/* With widgets the column is a grid of square tiles. Their edge follows its width, so tiles end where the cards end. */
-.workspace-main-stack[data-widgets],
-.workspace-grid[data-widgets] {
-  container: orbis-tiles / inline-size;
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-}
-[data-widgets] > .workspace-widget {
-  grid-column: 1 / -1;
-  max-width: none;
-}
-[data-widgets] > .workspace-widget-placed {
-  --tiles: 2;
-  --tile-gap: 18px;
-  --orbis-tile: calc((100cqi - (var(--tiles) - 1) * var(--tile-gap)) / var(--tiles));
-  align-self: stretch;
-}
-[data-widgets] > .workspace-widget-placed .workspace-widget-content {
-  height: 100%;
-}
-[data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-  grid-column: span 6;
-}
-[data-widgets] > .workspace-widget-placed[data-widget-size="large"] {
-  grid-row: span 2;
-}
-@container orbis-tiles (width >= 600px) {
-  [data-widgets] > .workspace-widget-placed {
-    --tiles: 3;
-    grid-column: span 8;
-  }
-  [data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-    grid-column: span 4;
-  }
-}
-@container orbis-tiles (width >= 860px) {
-  .workspace-main-stack[data-widgets] > .workspace-widget:not(.workspace-widget-applications, .workspace-widget-placed) {
-    grid-column: span 6;
-  }
-  [data-widgets] > .workspace-widget-placed {
-    --tiles: 4;
-    grid-column: span 6;
-  }
-  [data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-    grid-column: span 3;
-  }
-}
 .workspace-network-interface {
   gap: 4px 12px;
   font-size: 0.8125rem;
@@ -901,13 +854,6 @@
     flex: none;
     width: auto;
     margin-inline-start: auto;
-  }
-  .workspace[data-editing] .workspace-heading {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .workspace[data-editing] .workspace-actions {
-    justify-content: flex-end;
   }
   .workspace-edit-toggle {
     padding: 11px 10px;
@@ -1017,4 +963,105 @@ html[data-orbis-theme] .page-window .workspace-heading .workspace-greeting :is(h
 .workspace-app-title .app-tab-indicator > svg {
   width: 100%;
   height: 100%;
+}
+
+.workspace-widget-content {
+  min-width: 0;
+}
+.workspace-widget-content > section {
+  margin: 0;
+}
+.workspace-widget,
+.workspace .workspace-heading {
+  position: relative;
+}
+.workspace-app-entry {
+  display: flex;
+  flex-direction: column;
+}
+.workspace-app-entry > .workspace-app {
+  flex: 1;
+  height: auto;
+}
+.workspace-actions .workspace-edit-toggle {
+  flex: none;
+  justify-content: center;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0;
+  box-shadow: none;
+}
+body:has(.orbis-theme) .workspace-actions .workspace-edit-toggle:focus-visible {
+  outline: 3px solid var(--desktop-focus);
+  outline-offset: 2px;
+}
+/* Returning from the editor keeps settled cards still instead of restarting their entrance. */
+.workspace[data-arranged] :is(.workspace-heading, .workspace-widget, .workspace-app) {
+  animation: none;
+}
+
+/* Tiles that somebody has arranged stand where the layout puts them. */
+.workspace-grid[data-grid] {
+  display: block;
+  position: relative;
+  transform-origin: 0 0;
+}
+.workspace-grid[data-grid] > .workspace-main-stack {
+  display: block;
+  position: static;
+}
+.workspace-grid[data-grid] .workspace-widget {
+  position: absolute;
+  max-width: none;
+}
+/* The small cards: fewer readings, fewer entries, apps as icons. */
+.workspace-widget-activity[data-home-size="medium"] :is(.workspace-activity, .workspace-metrics)
+  > :not(.workspace-section-heading, .workspace-metrics, .system-gauges-group, .workspace-message),
+.workspace-widget-storage[data-home-size="medium"] .workspace-recent-tasks > :nth-child(n + 4) {
+  display: none;
+}
+.workspace .workspace-widget-applications[data-home-size="medium"] .workspace-app-list {
+  grid-template-columns: repeat(auto-fill, 54px);
+  justify-content: space-between;
+  gap: 16px 0;
+}
+.workspace-widget-applications[data-home-size="medium"] .workspace-app-entry > .workspace-app {
+  display: block;
+  width: 54px;
+  height: 54px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+}
+.workspace-widget-applications[data-home-size="medium"] :is(.workspace-app-copy, .workspace-app-manage) {
+  display: none;
+}
+
+@media (max-width: 650px) {
+  .workspace .workspace-widget .workspace-app-list {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 60px), 1fr));
+    gap: 10px 8px;
+  }
+  .workspace .workspace-app-entry > .workspace-app {
+    --app-logo-size: 48px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0;
+    width: min(100%, 68px);
+    min-height: 60px;
+    margin-inline: auto;
+    padding: 5px;
+    border: 0;
+    background: transparent;
+  }
+  .workspace :is(.workspace-app-copy, .workspace-app-manage) {
+    display: none;
+  }
+  .workspace .workspace-app-entry > .workspace-app:is(:hover, :focus-visible) {
+    background: color-mix(in srgb, var(--desktop-preset-tint) 12%, var(--desktop-surface));
+  }
 }
