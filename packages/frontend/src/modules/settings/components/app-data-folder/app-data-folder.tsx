@@ -65,7 +65,10 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
       setQuestion(null);
       queryClient.setQueryData(options.queryKey, status);
     },
-    onError: () => queryClient.invalidateQueries({ queryKey: options.queryKey }),
+    onError: (_, { action }) => {
+      if (action === 'go-on') setQuestion(null);
+      return queryClient.invalidateQueries({ queryKey: options.queryKey });
+    },
   });
 
   const move = data?.move;
@@ -132,7 +135,7 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
                   confirm: t('SETTINGS_GENERAL_APP_DATA_MISSING_COPY'),
                   loses: false,
                   action: 'go-on',
-                  body: { copy: true },
+                  body: { copy: true, id: data.missing?.copyId },
                 })
               }
             >
@@ -151,7 +154,7 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
                 confirm: t('SETTINGS_GENERAL_APP_DATA_MISSING_GO_ON'),
                 loses: true,
                 action: 'go-on',
-                body: { copy: false },
+                body: { copy: false, id: data.missing?.fallbackId },
               })
             }
           >

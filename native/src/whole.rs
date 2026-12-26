@@ -764,6 +764,24 @@ fn put_back(server: &Server) -> Work<'_> {
 }
 
 #[test]
+fn restoring_one_app_protects_disks_inside_its_data_and_volumes() {
+    for folder in ["srv/orbis/app-data/store/photos", "volumes/album/_data"] {
+        let server = Server::new("back-disk");
+        let disk = server.folder.join(folder).join("disk");
+        fs::create_dir(&disk).unwrap();
+        let restore = put_back(&server);
+        crate::fake::mount(&disk);
+        fs::write(disk.join("only"), "mine").unwrap();
+        let error = restore().unwrap_err().to_string();
+        assert!(error.contains(disk.to_str().unwrap()), "{error}");
+        assert_eq!(fs::read_to_string(disk.join("only")).unwrap(), "mine");
+        assert_eq!(server.read("app-data/store/photos/picture"), "after");
+        assert_eq!(server.album(), "after");
+        assert!(server.fake.runs("photos"));
+    }
+}
+
+#[test]
 fn one_app_goes_back_alone_or_not_at_all_wherever_that_is_cut() {
     everywhere("back-app", put_back, |server| {
         server.assert_no_leftovers(&server.see());
@@ -1497,17 +1515,23 @@ fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
     );
     assert_eq!(opened["keySaved"], true);
     assert!(server.backups().begin_new_history().is_err(), "it can be opened");
-    fs::write(&file, "WRONG").unwrap();
+    fs::remove_file(&file).unwrap();
+    let disk = server.folder.join("usb");
+    fs::create_dir(&disk).unwrap();
+    backups.move_history(disk.to_str()).unwrap();
+    let external = backups.history_key().unwrap();
+    backups.move_history(None).unwrap();
     assert_eq!(server.backups().history()["locked"], true);
     let new = server.backups().begin_new_history().unwrap();
     assert_eq!((&new["locked"], new["moments"].each().count()), (&json!(false), 0));
-    assert_eq!(new["keySaved"], Value::Null, "there is no key yet");
+    assert_eq!(backups.history_key().unwrap(), external);
     let aside = files::items(server.root.join("backups"))
         .find(|item| item.file_name().to_string_lossy().starts_with("history-locked-"));
     assert!(crate::history::Repository::open(&aside.unwrap().path(), &key).is_ok());
     let run = remember(&server, |id| server.worker().run("history", id));
     assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
-    assert_eq!(server.backups().history()["keySaved"], false, "this is another key");
+    assert_eq!(backups.history_key().unwrap(), external);
+    assert_eq!(backups.move_history(disk.to_str()).unwrap()["locked"], false);
 }
 
 #[test]
@@ -1664,6 +1688,43 @@ fn a_missing_disk_never_looks_like_an_empty_app() {
         .find(|moment| moment["id"] == good.id.as_str())
         .unwrap();
     assert_eq!(whole["whole"], true);
+}
+
+#[test]
+fn the_history_is_never_part_of_its_own_backup() {
+    let server = Server::new("history-inside");
+    let backups = server.backups();
+    let volume = server.folder.join("volumes/album/_data");
+    assert!(backups.move_history(volume.to_str()).is_err());
+    let media = server.folder.join("films");
+    fs::rename(server.root.join("media"), &media).unwrap();
+    std::os::unix::fs::symlink(&media, server.root.join("media")).unwrap();
+    assert!(backups.move_history(media.to_str()).is_err());
+
+    let disk = server.folder.join("disk");
+    fs::create_dir(&disk).unwrap();
+    backups.move_history(disk.to_str()).unwrap();
+    for base in ["app-data", "app-data/store", "app-data/store/photos"] {
+        let folder = server.root.join(base);
+        fs::rename(disk.join("orbis-history"), folder.join("orbis-history")).unwrap();
+        crate::change::remove(&disk).unwrap();
+        std::os::unix::fs::symlink(&folder, &disk).unwrap();
+        let run = remember(&server, |id| server.worker().run("history", id));
+        let moment = crate::history::keeper::Moment::open(&server.root, &server.place.state, &run.id).unwrap();
+        let to = server.folder.join("look");
+        let data = to.join("app-data");
+        fs::create_dir_all(&data).unwrap();
+        moment.unpack(&to, &data, &mut |_| Ok(())).unwrap();
+        assert!(data.join("store/photos/picture").exists());
+        assert!(!to.join(base).join("orbis-history").exists(), "{base}");
+        fs::remove_dir_all(to).unwrap();
+    }
+    let (id, key) = server.back_up();
+    let file = Store::new(&server.root).of(&id).join(crate::backup::FILE);
+    let mut backup = crate::backup::Contents::open(fs::File::open(file).unwrap(), &key).unwrap();
+    while let Some(entry) = backup.advance().unwrap() {
+        assert!(!entry.path.starts_with("app-data/store/photos/orbis-history"));
+    }
 }
 
 #[test]

@@ -135,6 +135,7 @@ pub struct Packer<W: Write> {
     /// Directories that links lead to. Only the links themselves were added.
     pub linked: BTreeSet<PathBuf>,
     pub uncovered: BTreeSet<PathBuf>,
+    pub exclude: Option<(u64, u64)>,
 }
 
 impl<W: Write> Packer<W> {
@@ -144,6 +145,7 @@ impl<W: Write> Packer<W> {
             bytes: 0,
             linked: BTreeSet::new(),
             uncovered: BTreeSet::new(),
+            exclude: None,
         }
     }
 
@@ -218,6 +220,9 @@ impl<W: Write> Packer<W> {
             Err(error) if gone(&error) => return Ok(()),
             Err(error) => return Err(read_error(from, error)),
         };
+        if self.exclude == Some((info.dev(), info.ino())) {
+            return Ok(());
+        }
         let mut entry = match Entry::of(to.to_owned(), from, &info) {
             Ok(Some(entry)) => entry,
             Ok(None) => return Ok(()),
