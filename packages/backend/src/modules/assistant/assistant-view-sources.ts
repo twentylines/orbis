@@ -1,5 +1,5 @@
 import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
-import type { AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow } from '@runtipi/common/schemas/theme/answer-kinds';
+import type { AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow, SpecRow } from '@runtipi/common/schemas/theme/answer-kinds';
 import { answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
 import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
 import { isRecord } from '@/common/values';
@@ -10,7 +10,9 @@ import { agentTools } from '../agent-access/agent-tools';
 
 type Input = Record<string, unknown>;
 type Filled = { title: string; source: AnswerViewSource };
-type Wanted = { app?: string; api: AgentApi; message: AssistantMessage };
+/** A paired server as it answered just now. `read` is its get_server and missing while it is away. */
+export type Peer = { name: string; url: string; latency?: number; read?: unknown };
+type Wanted = { app?: string; api: AgentApi; message: AssistantMessage; rows?: unknown; peer?: () => Promise<Peer> };
 type Source = { title: string; kind: Exclude<AnswerKind, 'storage'>; read: (wanted: Wanted) => Promise<AnswerViewSource> };
 
 const shownRows = 6;
@@ -169,28 +171,44 @@ async function changes({ message }: Wanted) {
   return answerSource('changes', { rows: rows.slice(0, 100), button: 'Undo', reply: 'Take these changes back' });
 }
 
-async function server({ api }: Wanted) {
-  const [load, sensors, installed] = await Promise.all([
-    api.get('/system/load'),
-    api.get('/system/host-sensors').catch(() => null),
-    api.get('/apps/installed').catch(() => null),
+const written = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
+/** Orbis knows the load, the system and the versions. What the AI found out about the hardware comes in `rows`. */
+async function server({ api, peer, rows }: Wanted) {
+  const other = await peer?.();
+  const get = (route: string) => (other ? undefined : api.get(route).catch(() => null));
+  const [load, software, build, network, sensors] = await Promise.all([
+    get('/system/load'),
+    get('/system/installed-software'),
+    get('/system/build'),
+    other ? undefined : serverNetwork(api).catch(() => null),
+    get('/system/host-sensors'),
   ]);
-  if (!isRecord(load)) throw new ToolError('This server does not report its load right now. Try again in a minute.');
+  const parts: Input = other ? (isRecord(other.read) ? other.read : {}) : { load, software, orbis: build };
+  const [use, system, orbis] = [parts.load, parts.software, parts.orbis].map((part) => (isRecord(part) ? part : {})) as [Input, Input, Input];
   const hottest = Math.max(0, ...recordsOf(isRecord(sensors) ? sensors.temperatures : []).map(({ celsius }) => amount(celsius) ?? 0));
-  const apps = recordsOf(isRecord(installed) ? installed.installed : []);
-  const running = apps.filter(({ app }) => isRecord(app) && app.status === 'running').length;
-  const share = (title: string, icon: string, value: unknown): FactRow[] => {
-    const percent = amount(value);
-    return percent === undefined ? [] : [{ title, icon, value: String(Math.round(percent)), unit: '%', share: percent }];
-  };
-  return answerSource('facts', {
-    rows: [
-      ...share('Processor', 'processor', load.cpuLoad),
-      ...share('Memory', 'memory', load.percentUsedMemory),
-      ...share('Disk', 'disk', load.percentUsed),
-      ...(hottest ? [{ title: 'Temperature', icon: 'temperature', value: String(Math.round(hottest)), unit: '°C' }] : []),
-      ...(apps.length ? [{ title: 'Apps running', icon: 'apps', value: String(running), unit: `of ${apps.length}` }] : []),
-    ],
+  const given = recordsOf(rows).flatMap(({ title, value, icon }) =>
+    words(title) && written(value) ? [{ title: words(title), value: written(value), ...(words(icon) && { icon: words(icon) }) }] : [],
+  );
+  const known: SpecRow[] = [
+    { title: 'System', value: [system.osName, system.osVersion].map(words).filter(Boolean).join(' ') },
+    { title: 'Docker', value: words(system.dockerVersion) },
+    { title: 'Orbis', value: words(orbis.version) },
+    { title: 'Temperature', value: hottest ? `${Math.round(hottest)} °C` : '' },
+  ].filter(({ value }) => value);
+  const isModel = ({ title }: SpecRow) => title.toLowerCase() === 'model';
+  const away = other && other.read === undefined;
+  return answerSource('server', {
+    name: other?.name ?? 'This server',
+    model: given.find(isModel)?.value,
+    level: away ? 'error' : 'success',
+    state: away ? 'Offline' : 'Online',
+    address: other ? new URL(other.url).hostname : written(network?.internalIp),
+    latency: other?.latency,
+    url: other?.url,
+    cpu: amount(use.cpuLoad),
+    memory: amount(use.percentUsedMemory),
+    disk: amount(use.percentUsed),
+    rows: [...given.filter((row) => !isModel(row) && !known.some(({ title }) => title === row.title)), ...known].slice(0, 12),
   });
 }
 
@@ -200,7 +218,7 @@ const sources: Record<string, Source> = {
   backups: { title: 'Backups', kind: 'backups', read: backups },
   updates: { title: 'Updates', kind: 'changes', read: updates },
   changes: { title: 'Changed', kind: 'changes', read: changes },
-  server: { title: 'Server', kind: 'facts', read: server },
+  server: { title: 'Server', kind: 'server', read: server },
   cpu: { title: 'Processor by app', kind: 'bars', read: (wanted) => byApp(wanted, ({ cpuPercent }) => amount(cpuPercent) ?? 0, 'percent', 'Now') },
   memory: { title: 'Memory by app', kind: 'bars', read: (wanted) => byApp(wanted, ({ memoryBytes }) => amount(memoryBytes) ?? 0, 'bytes', 'Now') },
   network: {

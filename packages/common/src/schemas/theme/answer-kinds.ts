@@ -1,7 +1,7 @@
 import type { AnswerViewSource } from './answer-view.js';
 
 /** What an answer about this server can show. Orbis draws each kind itself, and a theme paints its template. */
-export const answerKinds = ['storage', 'bars', 'apps', 'addresses', 'backups', 'changes', 'facts'] as const;
+export const answerKinds = ['storage', 'bars', 'apps', 'addresses', 'backups', 'changes', 'facts', 'server'] as const;
 export type AnswerKind = (typeof answerKinds)[number];
 
 export type AnswerLevel = 'success' | 'warning' | 'error';
@@ -12,6 +12,7 @@ export type AddressRow = { title: string; icon: string; url: string; line?: stri
 export type MomentRow = { at: number; level: AnswerLevel };
 export type ChangeRow = { title: string; icon?: string; before: string; after: string };
 export type FactRow = { title: string; icon?: string; value: string; unit?: string; line?: string; share?: number; level?: AnswerLevel };
+export type SpecRow = { title: string; icon?: string; value: string };
 export type AnswerData = {
   bars: { detail?: string; rows: BarRow[] };
   apps: { running: number; rows: AppRow[] };
@@ -19,6 +20,20 @@ export type AnswerData = {
   backups: { last?: number; next?: number; level: AnswerLevel; line?: string; used?: number; free?: number; kept: number; moments: MomentRow[] };
   changes: { button?: string; reply?: string; action?: 'update'; rows: ChangeRow[] };
   facts: { rows: FactRow[] };
+  /** This server or a paired one. `latency` is in milliseconds, and `url` opens it. */
+  server: {
+    name: string;
+    model?: string;
+    level: AnswerLevel;
+    state: string;
+    address?: string;
+    latency?: number;
+    url?: string;
+    cpu?: number;
+    memory?: number;
+    disk?: number;
+    rows: SpecRow[];
+  };
 };
 
 const list = (rows: string) => `<ul><repeat items="own.rows"><li>${rows}</li></repeat></ul>`;
@@ -70,6 +85,20 @@ ${list(
     ),
     types: { 'rows.share': 'percent', 'rows.level': 'level' },
   },
+  server: {
+    icon: 'server',
+    template: `${apart('<part name="name">{own.name}</part>', '<part name="status" tone="{own.level}">{own.state}</part>')}
+<if data="own.model"><part name="line">{own.model}</part></if>
+<if data="own.address"><part name="line">{own.address}<if data="own.latency">, answers in {own.latency} ms</if></part></if>
+${(['cpu', 'memory', 'disk'] as const)
+  .map((part) => {
+    const label = { cpu: 'Processor', memory: 'Memory', disk: 'Disk' }[part];
+    return `<if data="own.${part}"><part name="fact" label="${label}">{own.${part}}</part><part name="gauge" kind="bar" value="{own.${part}}" label="${label}" warning="above 85" error="above 95"/></if>`;
+  })
+  .join('')}
+${list(apart(name, '<part name="line">{value}</part>'))}`,
+    types: { level: 'level', cpu: 'percent', memory: 'percent', disk: 'percent', 'rows.title': 'text', 'rows.value': 'text' },
+  },
 };
 
 /** One known kind with its data, in the format of every other view. */
@@ -91,6 +120,7 @@ const fields: { [Kind in keyof AnswerData]: { own?: Plain; rows: Plain } } = {
   backups: { own: { last: null, next: null, line: '', used: null }, rows: {} },
   changes: { own: { action: '', reply: '', button: '' }, rows: {} },
   facts: { rows: { line: '', unit: '' } },
+  server: { own: { model: '', address: '', url: '', latency: null, cpu: null, memory: null, disk: null }, rows: {} },
 };
 function withFields(kind: keyof AnswerData, data: object) {
   const { own, rows } = fields[kind];

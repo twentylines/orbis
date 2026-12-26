@@ -5,9 +5,11 @@ import type { ApprovedWidget } from '@runtipi/common/schemas/widgets';
 import { type ComponentProps, type FormEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { Grow } from '@/components/ui/Grow/Grow';
+import { useLook } from '@/modules/themes/active-look';
 import { useWidgetFormat, useWidgetScope } from '@/modules/widgets/widget-data';
-import { WidgetView } from '@/modules/widgets/widget-view';
+import { WidgetMessage, WidgetView } from '@/modules/widgets/widget-view';
 
+import { AnswerCard, isKnown } from './views/answer-card';
 import { AskInput, askedIn, SendButton, useGiven } from './ask-inputs';
 
 const noAssets = () => undefined;
@@ -15,16 +17,25 @@ const noInputs: Record<string, ViewInput> = {};
 
 /** What the assistant drew for this answer: its own numbers beside the live ones of the server, painted by the theme. */
 export function AskView({ view, onReply }: { view: AssistantView; onReply: (text: string) => Promise<boolean> }) {
+  const isThemed = Boolean(useLook()?.theme);
   return (
     <ErrorBoundary
-      resetKeys={[view.at]}
+      resetKeys={[view.at, isThemed]}
       fallback={
         <p part="chat.note" className="ask-note">
           This view could not be drawn.
         </p>
       }
     >
-      <Drawn view={view} onReply={onReply} />
+      {!isThemed && isKnown(view.view) ? (
+        <AnswerCard part={view} onReply={onReply} />
+      ) : view.isPending ? (
+        <div className="ask-view">
+          <WidgetMessage id={view.id} name={view.title} size="large" state="loading" />
+        </div>
+      ) : (
+        <Drawn view={view} onReply={onReply} />
+      )}
     </ErrorBoundary>
   );
 }

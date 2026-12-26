@@ -28,12 +28,14 @@ export const dialogs: Record<string, InsideTool> = {
       title: { ...label, maxLength: answerViewLimits.title },
       source: { type: 'string', enum: viewSources },
       app: { ...app, description: 'Only this app, for the sources apps and addresses.' },
+      peer: { type: 'string', maxLength: 64, description: 'Name or id of a paired server, for the source server. Omit for this one.' },
       kind: { type: 'string', enum: writtenKinds },
       rows: {
         type: 'array',
         maxItems: answerViewLimits.rows,
         items: { type: 'object' },
-        description: 'For bars {title,value}, for facts {title,value,unit}. Optional icon and, for facts, share in percent.',
+        description:
+          'For bars {title,value}, for facts {title,value,unit} and optional share in percent. With the source server the hardware you found, {title,value}, also Model.',
       },
       unit: { type: 'string', enum: ['bytes', 'percent', 'rate', 'number', 'duration'], description: 'Of the values of bars.' },
       icon: { type: 'string' },

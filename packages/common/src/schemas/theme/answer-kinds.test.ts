@@ -40,6 +40,22 @@ describe('the kinds of answers a theme paints', () => {
     expect(words('facts', { rows: [{ title: 'Memory', value: '9.8', unit: 'GB', share: 61 }] })).toContain('61%');
   });
 
+  it('says that a server is away without inventing its load', () => {
+    const away = words('server', { name: 'Hades', level: 'error', state: 'Offline', rows: [] });
+    expect(away).toContain('Offline');
+    expect(away).not.toContain('Processor');
+    const here = words('server', {
+      name: 'Hades',
+      level: 'success',
+      state: 'Online',
+      address: '10.0.0.3',
+      latency: 3,
+      cpu: 6.4,
+      rows: [{ title: 'Graphics', value: 'Intel UHD 630' }],
+    });
+    for (const one of ['answers in 3 ms', '6%', 'Intel UHD 630']) expect(here).toContain(one);
+  });
+
   it('says nothing about a backup that does not exist yet', () => {
     const none = words('backups', { level: 'warning', line: 'No backup yet', kept: 0, moments: [] });
     expect(none).toContain('No backup yet');

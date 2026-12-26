@@ -11,7 +11,7 @@ import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
 import { AssistantRunner, previewResult } from './assistant-runner';
 import { pendingView, showView } from './assistant-view';
-import { fillView, sourceOf } from './assistant-view-sources';
+import { fillView, type Peer, sourceOf } from './assistant-view-sources';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
 import { Inject } from '@nestjs/common';
@@ -1209,6 +1209,19 @@ export class AssistantService implements OnModuleDestroy {
     return result;
   }
 
+  /** Whether a paired server answers, how fast, and what it says about itself. */
+  private async reach(name: string, read: (tool: string, input: Record<string, unknown>, server: string) => Promise<string>): Promise<Peer> {
+    const found = (await this.cluster.read()).peers.filter((peer) => peer.id === name || peer.name.toLowerCase() === name.trim().toLowerCase());
+    const [peer] = found;
+    if (found.length !== 1 || !peer) throw new ToolError('Choose one paired server by id or unique name from list_servers.');
+    const start = performance.now();
+    const answered = await this.cluster.exchange(peer, { action: 'group', op: 'info' }).catch(() => null);
+    const about = { name: peer.name, url: peer.url };
+    if (!answered) return about;
+    const latency = Math.max(1, Math.round(performance.now() - start));
+    return { ...about, latency, read: JSON.parse(await read('get_server', { show: ['load', 'software'] }, peer.id).catch(() => '{}')) };
+  }
+
   private apps() {
     return new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'), this.config.get('userSettings'));
   }
@@ -1362,7 +1375,16 @@ export class AssistantService implements OnModuleDestroy {
           if (waiting) changed.next();
           let result: string;
           try {
-            const filled = asked && (await fillView(input.source, { app: input.app as string, api: this.api(port, conversation.userId), message }));
+            const peer = typeof input.peer === 'string' ? () => this.reach(String(input.peer), person.paired) : undefined;
+            const filled =
+              asked &&
+              (await fillView(input.source, {
+                app: input.app as string,
+                api: this.api(port, conversation.userId),
+                message,
+                rows: input.rows,
+                ...(peer && { peer }),
+              }));
             result = showView(
               message,
               { ...input, id: waiting?.id ?? input.id, title: input.title ?? filled?.title ?? 'Storage' },
