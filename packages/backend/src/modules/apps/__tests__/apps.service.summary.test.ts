@@ -93,10 +93,12 @@ it('refreshes summaries after catalogue, app version and installed file changes 
   files.installedAppInfoRevision.mockResolvedValue('second-config');
   await service.getInstalledApps(compact);
   expect(files.getInstalledAppInfo).toHaveBeenCalledTimes(4);
-  clock.mockReturnValue(10_999);
-  await service.getInstalledApps(compact);
+  for (const poll of [25_000, 40_000, 55_000, 69_999]) {
+    clock.mockReturnValue(poll);
+    await service.getInstalledApps(compact);
+  }
   expect(files.getInstalledAppInfo).toHaveBeenCalledTimes(4);
-  clock.mockReturnValue(11_000);
+  clock.mockReturnValue(70_000);
   await service.getInstalledApps(compact);
   expect(files.getInstalledAppInfo).toHaveBeenCalledTimes(5);
 });
