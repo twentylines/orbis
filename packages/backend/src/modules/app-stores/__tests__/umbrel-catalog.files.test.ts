@@ -363,6 +363,10 @@ describe('Umbrel package translation', () => {
       ['CMD', 'wget', 'http://localhost:3000/health'],
       ['CMD', 'wget', 'http://127.0.0.1:3000/health'],
     ],
+    [
+      ['CMD-SHELL', 'curl -fsS "http://$$(hostname -i):2288/api/health"'],
+      ['CMD-SHELL', 'curl -fsS "http://127.0.0.1:2288/api/health"'],
+    ],
     ['curl https://localhost/ || pg_isready -h localhost', 'curl https://127.0.0.1/ || pg_isready -h localhost'],
   ])('asks an app over IPv4 whether it is ready: %j', (test, asked) => {
     const { compose } = translate(web({ healthcheck: { test, interval: '30s' } }));

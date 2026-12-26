@@ -477,7 +477,7 @@ function translateCompose(
     // Umbrel ignores a check that never succeeds, but Orbis waits for it. The name can mean IPv6, where many apps do not answer.
     const check = service.healthcheck;
     if (isRecord(check) && check.test)
-      check.test = JSON.parse(JSON.stringify(check.test).replace(/(?<=https?:\/\/)localhost(?![\w.-])/g, '127.0.0.1'));
+      check.test = JSON.parse(JSON.stringify(check.test).replace(/(?<=https?:\/\/)(?:localhost|\$\$\(hostname -i\))(?![\w.-])/g, '127.0.0.1'));
     if (source.environment !== undefined) {
       const values = attempt(() => environment(source.environment));
       for (const value of Object.values(values ?? {})) attempt(() => text(value));
