@@ -14,6 +14,7 @@ import './session-screen.css';
 
 /** Long enough to be read, so that a quick server does not make it flash. */
 const shortest = 600;
+const patience = 15_000;
 type Play = { hurry: boolean; report: (id: string, played: boolean | null) => void };
 const PlayContext = createContext<Play>({ hurry: false, report: () => undefined });
 
@@ -78,6 +79,7 @@ export function createSessionScreen(
     const groups = useRef(new Map<string, boolean>());
     const [played, setPlayed] = useState(false);
     const [begun, setBegun] = useState(false);
+    const [late, setLate] = useState(false);
     const [hurry, setHurry] = useState(cover.played);
     const ending = Boolean(ready || cover.over);
     const over = Boolean(cover.over && cover.played);
@@ -94,6 +96,10 @@ export function createSessionScreen(
     }, []);
     useEffect(() => {
       const timer = window.setTimeout(() => setBegun(true), shortest);
+      return () => window.clearTimeout(timer);
+    }, []);
+    useEffect(() => {
+      const timer = window.setTimeout(() => setLate(true), patience);
       return () => window.clearTimeout(timer);
     }, []);
     useEffect(() => {
@@ -195,9 +201,11 @@ export function createSessionScreen(
               Open Sentinel
             </button>
           ) : null}
-          <button type="button" part="skip" className="session-screen-skip" onClick={skip}>
-            {template === 'startup' || reason === 'logout' ? (problem ? 'Show details' : 'Skip') : 'Show details'}
-          </button>
+          {late || problem || !(template === 'startup' || reason === 'logout') ? (
+            <button type="button" part="skip" className="session-screen-skip" onClick={skip}>
+              Show details
+            </button>
+          ) : null}
         </div>
       </dialog>
     );

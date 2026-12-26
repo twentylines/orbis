@@ -111,13 +111,15 @@ test('a look that arrives after the screen went dark draws it as well', () => {
   expect(document.querySelector('dialog')).not.toBeNull();
 });
 
-test('Skip and Escape end it at once and tell whoever covers the screen', () => {
+test('signing in and out has no button until it takes too long, and Escape ends it at once', async () => {
   const skipped = vi.fn();
   act(() => void openCover(logout, skipped));
-  fireEvent.click(screen.getByText('Skip'));
+  expect(screen.queryByRole('button')).toBeNull();
+  fireEvent(document.querySelector('dialog') as Element, new Event('cancel', { cancelable: true }));
   expect(document.querySelector('dialog')).toBeNull();
   act(() => void openCover(logout, skipped));
-  fireEvent(document.querySelector('dialog') as Element, new Event('cancel', { cancelable: true }));
+  await pass(15_000);
+  fireEvent.click(screen.getByText('Show details'));
   expect(document.querySelector('dialog')).toBeNull();
   expect(skipped).toHaveBeenCalledTimes(2);
 });
