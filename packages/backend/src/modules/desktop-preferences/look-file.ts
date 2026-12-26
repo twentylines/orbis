@@ -5,16 +5,7 @@ import { isOwnColours, noOwnColours, type OwnColours } from '@runtipi/common/sch
 import fs from 'node:fs/promises';
 import path from 'node:path';
 
-export const maximumLooks = 12;
 const maximumBytes = 512 * 1024;
-
-/** What showed before the assistant changed it. Whoever takes it back checks it again. */
-export type EarlierLook = { at: number; words: string; look: Record<string, unknown> };
-type LookFile = { colours: OwnColours; earlier: EarlierLook[] };
-const empty: LookFile = { colours: noOwnColours, earlier: [] };
-
-const isEarlier = (value: unknown): value is EarlierLook =>
-  isRecord(value) && Number.isSafeInteger(value.at) && typeof value.words === 'string' && isRecord(value.look);
 
 /** One damaged preset does not take the others with it. */
 function usable(value: unknown): OwnColours {
@@ -40,18 +31,16 @@ function parsed(bytes: Buffer) {
  * Own colours stand beside the preferences, not in them: an Orbis that does not know them drops unknown preferences when it saves.
  * It shows the built-in preset instead, and after the next update the own ones are still here.
  */
-export async function readLooks(dataDir: string, userId: number): Promise<LookFile> {
+export async function readOwnColours(dataDir: string, userId: number): Promise<OwnColours> {
   const found = await readPrivateFile(fileOf(dataDir, userId), { maximum: maximumBytes }).catch(() => null);
-  const value = found && parsed(found.bytes);
-  if (!value) return empty;
-  return { colours: usable(value.colours), earlier: Array.isArray(value.earlier) ? value.earlier.filter(isEarlier).slice(-maximumLooks) : [] };
+  return usable((found && parsed(found.bytes))?.colours);
 }
 
-export async function writeLooks(dataDir: string, userId: number, { colours, earlier }: LookFile) {
+export async function writeOwnColours(dataDir: string, userId: number, colours: OwnColours) {
   const file = fileOf(dataDir, userId);
   await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   const found = await readPrivateFile(file, { maximum: maximumBytes }).catch(() => null);
   // What cannot be read here is put aside, not lost.
   if (!found || !parsed(found.bytes)) await fs.rename(file, `${file}.unread`).catch(absent);
-  await writePrivateFile(file, `${JSON.stringify({ version: 1, colours, earlier: earlier.slice(-maximumLooks) })}\n`);
+  await writePrivateFile(file, `${JSON.stringify({ version: 1, colours })}\n`);
 }

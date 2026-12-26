@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'bun:test';
-import { contrast } from '../colour-maths.js';
+import { contrast, lchOf, rgbOf } from '../colour-maths.js';
 import { builtInPalettes, palettesFrom, readablePalette } from '../colour-palette.js';
 import { checkFolder } from './check.js';
-import { copyTheme, isThemeCopy, nameOfCopy, recolourTheme, themePalettes } from './recolour.js';
+import { copyTheme, isThemeCopy, nameOfCopy, recolourTheme, themePalettes, themePalettesFrom } from './recolour.js';
 
 const manifest = {
   api: 1,
@@ -92,4 +92,24 @@ describe('a theme that is recoloured', () => {
     const [face] = /--face: (#\w{6})/.exec(next.css)?.slice(1) ?? [''];
     expect(contrast(face, dark.text)).toBeGreaterThan(4.5);
   });
+});
+
+it('one colour tints what a theme has coloured and leaves its greys', () => {
+  const xp = {
+    accent: '#316ac5',
+    background: '#3a6ea5',
+    surface: '#ece9d8',
+    raised: '#245edb',
+    text: '#000000',
+    muted: '#5b5b5b',
+    border: '#aca899',
+  };
+  const { light } = themePalettesFrom({ light: xp, dark: xp }, '#7C3AED');
+  expect(light.accent).toBe('#7c3aed');
+  expect([light.surface, light.text, light.muted]).toEqual([xp.surface, xp.text, xp.muted]);
+  const hue = (hex: string) => lchOf(rgbOf(hex));
+  for (const key of ['background', 'raised'] as const) {
+    expect(Math.abs(hue(light[key])[2] - hue('#7c3aed')[2])).toBeLessThan(0.12);
+    expect(Math.abs(hue(light[key])[0] - hue(xp[key])[0])).toBeLessThan(0.03);
+  }
 });

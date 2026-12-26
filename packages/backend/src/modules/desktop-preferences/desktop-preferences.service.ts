@@ -13,7 +13,7 @@ import { patchSelectedPreferences, selectedPreferences, UnsupportedDesktopPrefer
 import { notifyClientStatusChanged } from '@/common/restoration-status';
 import type { OwnColours } from '@runtipi/common/schemas/colour-presets';
 import { sameJson } from '@/common/values';
-import { type EarlierLook, readLooks, writeLooks } from './look-file';
+import { readOwnColours, writeOwnColours } from './look-file';
 import { record, unsplashLibrarySchema } from './desktop-unsplash-state';
 import { writePrivateFile } from '@/common/write-private-file';
 
@@ -156,20 +156,8 @@ export class DesktopPreferencesService {
   }
 
   async read(userId: number): Promise<DesktopPreferences> {
-    const { colours } = await readLooks(this.dataDir, userId);
+    const colours = await readOwnColours(this.dataDir, userId);
     return this.withColours(this.clientPreferences(await this.readStored(userId)), colours);
-  }
-
-  /** Looks the assistant can put back, the last one at the end. */
-  async earlierLooks(userId: number): Promise<EarlierLook[]> {
-    return (await readLooks(this.dataDir, userId)).earlier;
-  }
-
-  async changeEarlierLooks(userId: number, change: (looks: EarlierLook[]) => EarlierLook[]) {
-    await this.writes.run(userId, async () => {
-      const looks = await readLooks(this.dataDir, userId);
-      await writeLooks(this.dataDir, userId, { ...looks, earlier: change(looks.earlier) });
-    });
   }
 
   async clientSnapshot(userId: number) {
@@ -241,9 +229,9 @@ export class DesktopPreferencesService {
     const stored = await this.readStored(userId);
     const library = record(stored)?.unsplashLibrary;
     const previous = this.clientPreferences(stored);
-    const looks = await readLooks(this.dataDir, userId);
+    const savedColours = await readOwnColours(this.dataDir, userId);
     const { colours: sentColours, ...sent } = preferences;
-    const colours = sentColours ?? looks.colours;
+    const colours = sentColours ?? savedColours;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
     const powerControl = preferences.powerControl ?? previous.powerControl;
     const previousSelection = previous.appearance?.wallpaperUnsplash ?? null;
@@ -270,7 +258,7 @@ export class DesktopPreferencesService {
       appearance: normaliseDesktopAppearance(preferences.appearance),
     };
     value.appearance.wallpaperUnsplash = requestedSelection === null ? null : previousSelection;
-    if (!sameJson(colours, looks.colours)) await writeLooks(this.dataDir, userId, { ...looks, colours });
+    if (!sameJson(colours, savedColours)) await writeOwnColours(this.dataDir, userId, colours);
     await this.writeState(file, library === undefined ? value : { ...value, unsplashLibrary: library });
     this.changes.next(userId);
     return this.withColours(value, colours);

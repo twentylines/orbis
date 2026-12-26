@@ -1,4 +1,4 @@
-import { hexOf, hueDistance, isHex, lchOf, type Rgb, rgbFromLch, rgbOf } from '../colour-maths.js';
+import { hexOf, hueDistance, lchOf, type Rgb, rgbFromLch, rgbOf } from '../colour-maths.js';
 import { type Palette, type PaletteKey, type PaletteMode, paletteKeys } from '../colour-palette.js';
 import { mergeTokens, type ThemeManifest, type Tokens } from './manifest.js';
 import type { TokenName } from './registry.js';
@@ -259,7 +259,17 @@ export function nameOfCopy({ id, name }: { id: string; name: string }, taken: It
     if (!known.has(next)) return { id: next, name: count === 1 ? `${called} copy` : `${called} copy ${count}` };
   }
 }
-export const isWhole = (value: unknown): value is Palettes =>
-  typeof value === 'object' &&
-  value !== null &&
-  (['light', 'dark'] as const).every((mode) => paletteKeys.every((key) => isHex((value as Partial<Palettes>)[mode]?.[key])));
+
+/** One colour for a whole theme. What was coloured takes its hue and keeps how light it was, and what was grey stays grey. */
+export function themePalettesFrom(before: Palettes, hex: string): Palettes {
+  const [, chroma, hue] = lchOf(rgbOf(hex));
+  const tinted = (palette: Palette): Palette => {
+    const strongest = Math.max(lchOf(rgbOf(palette.accent))[1], 0.05);
+    const next = paletteKeys.map((key) => {
+      const [l, own] = lchOf(rgbOf(palette[key]));
+      return [key, own < 0.04 ? palette[key] : hexOf(rgbFromLch([l, own * Math.min(1.5, chroma / strongest), hue]))];
+    });
+    return { ...(Object.fromEntries(next) as Palette), accent: hex.toLowerCase() };
+  };
+  return { light: tinted(before.light), dark: tinted(before.dark) };
+}
