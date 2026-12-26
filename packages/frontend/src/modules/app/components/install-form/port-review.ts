@@ -11,7 +11,7 @@ export async function reviewPorts(urn: string, values: Partial<FormValues>, sign
       localSubdomain: values.localSubdomain || undefined,
       maxBackups: Number.isNaN(values.maxBackups) ? undefined : values.maxBackups,
     };
-    const response = await sendJson(`/api/app-lifecycle/${encodeURIComponent(urn)}/ports`, { body, timeout: 1600, signal });
+    const response = await sendJson(`/api/app-lifecycle/${encodeURIComponent(urn)}/ports`, { body, timeout: 4800, signal });
     if (response.ok) return await response.json();
   } catch {
     return {};

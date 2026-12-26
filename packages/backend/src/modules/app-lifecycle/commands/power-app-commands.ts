@@ -2,7 +2,7 @@ import type { ModuleRef } from '@nestjs/core';
 import type Dockerode from 'dockerode';
 import { randomUUID } from 'node:crypto';
 import { TasksService } from '../../tasks/tasks.service';
-import { releasePorts } from '../../docker/published-ports';
+import { claims, releasePorts } from '../../docker/published-ports';
 import { appContainers } from '../../docker/app-containers';
 import { AppsRepository } from '../../apps/apps.repository';
 import { AppPorts } from '../services/app-ports';
@@ -52,7 +52,7 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
       const ports = config && this.action !== 'stop' && process.env.ORBIS_HOST_SOCKET ? this.moduleRef.get(AppPorts, { strict: false }) : undefined;
       const repository = ports && this.moduleRef.get(AppsRepository, { strict: false });
       const app = await repository?.getAppByUrn(appUrn);
-      const changed = config && (await ports?.choose(appUrn, config, form, 'start', this.requestId));
+      if (config) await ports?.choose(appUrn, config, form, 'start', this.requestId);
       const down = () => docker.composeApp(appUrn, 'down --remove-orphans');
       await this.ensureAppDir(appUrn, form);
       const compose = this.action !== 'stop' && config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
@@ -78,7 +78,7 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
           });
       }
 
-      if (changed && app && repository) {
+      if (app && repository && claims.get(this.requestId)?.notices.some((n) => 'to' in n)) {
         const settings = { ...form };
         delete settings.skipPull;
         await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config: { ...app.config, ...settings } });

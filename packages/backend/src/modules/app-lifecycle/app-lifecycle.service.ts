@@ -813,8 +813,8 @@ export class AppLifecycleService {
         const sample = rows.length ? await listeners() : undefined;
         if (!sample?.addresses.length) return;
         for (const row of rows) {
-          const appUrn = row.Labels['runtipi.appurn'] as AppUrn;
-          if (!appUrn || row.Labels['com.docker.compose.project'] !== appUrn.replace(':', '_')) continue;
+          const appUrn = validateAppUrn(row.Labels['runtipi.appurn'] ?? '');
+          if (row.Labels['com.docker.compose.project'] !== appUrn.replace(':', '_')) continue;
           const changed = row.Labels[dnsLabel] !== sample.addresses.join(',');
           if (
             row.State === 'running'
@@ -824,12 +824,19 @@ export class AppLifecycleService {
             continue;
           if (sample.listeners.some((l) => l.port === 53 && !own(appUrn, l) && ['', '::', '0.0.0.0', ...sample.addresses].includes(l.address)))
             continue;
-          await this.admit(appUrn, 'start', async () => {
-            const app = await this.appRepository.getAppByUrn(appUrn);
-            if (!app || app.pendingRestart || !['running', 'stopped'].includes(app.status) || !(await this.docker.getContainer(row.Id).inspect()).Id)
-              throw new Error('The DNS app changed.');
-            return this.appState.start(appUrn, { skipPull: true });
-          });
+          this.accepted(
+            await this.admit(appUrn, 'start', async () => {
+              const app = await this.appRepository.getAppByUrn(appUrn);
+              if (
+                !app ||
+                app.pendingRestart ||
+                !['running', 'stopped'].includes(app.status) ||
+                !(await this.docker.getContainer(row.Id).inspect()).Id
+              )
+                throw new Error('The DNS app changed.');
+              return this.appState.start(appUrn, { skipPull: true });
+            }),
+          );
         }
       } catch (error) {
         this.logger.debug(`Could not refresh DNS addresses: ${error}`);
