@@ -133,7 +133,9 @@ const shown = () => {
 };
 export const firstScreenIsUp = () => shown() !== null;
 export function raiseEmptyScreen(look: string, scheme: string | null) {
-  if (!shown()) emptyScreen(firstScreenMark, look, scheme);
+  if (shown()) return;
+  emptyScreen(firstScreenMark, look, scheme);
+  setTimeout(dropEmptyScreen, 4000);
 }
 /** There is a picture of the theme on the screen, so nobody misses anything while it loads. */
 export const firstScreenIsDrawn = () => shown()?.hasAttribute('data-empty') === false;

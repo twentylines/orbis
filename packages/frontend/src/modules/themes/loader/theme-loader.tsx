@@ -192,7 +192,7 @@ export async function startTheme(choice: ThemeChoice, { who, signal, late }: { w
     return;
   }
   const named: Named = { ...choice, look };
-  if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) {
+  if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme && shown.choice.mode === choice.mode) {
     if (who === 'mine') await Promise.race([shown.whole, pause(restTime)]);
     return guard();
   }

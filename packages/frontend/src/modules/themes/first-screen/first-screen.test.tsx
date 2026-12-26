@@ -6,6 +6,7 @@ import {
   firstScreenKey,
   firstScreenLimit,
   keepFirstScreen,
+  raiseEmptyScreen,
   type FirstScreen,
 } from './first-screen';
 import { usedCss } from '../loader/used-css';
@@ -188,6 +189,13 @@ function markupBox() {
   ];
   return boxOf(nodes as never, {}).innerHTML;
 }
+
+test('an empty screen raised by the page itself goes after a while too', async () => {
+  raiseEmptyScreen('/themes/a/', null);
+  expect(document.querySelector('[data-orbis-first-screen]')).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(document.querySelector('[data-orbis-first-screen]')).toBeNull();
+});
 
 test('a browser without a picture asks for the look at once and stays empty when there is a theme', async () => {
   const look = { id: 'a', name: 'A', version: '1.0.0', api: 1, url: '/themes/a/' };
