@@ -310,6 +310,7 @@ export function WallpaperLayer({
           onReveal={reveal}
         />
       ) : null}
+      <div className="desktop-wallpaper-hue" />
       <div className="desktop-wallpaper-shade" />
       <div className="desktop-wallpaper-dim" />
     </div>

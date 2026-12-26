@@ -24,11 +24,19 @@ import { inBoth, nameOfCopy, themePalettesFrom } from '@runtipi/common/schemas/t
 import type { AgentApi } from './agent-api';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
-import { type Desk, readDesk, type State, stateOf } from './desk';
+import { type Desk, pictures, readDesk, type State, stateOf } from './desk';
 import { find, type Look, type Planned } from './desktop-tools';
 import { colourState, type DeskTheme, learnColours, lookName } from './look-state';
 
 type Input = Record<string, unknown>;
+export type BuiltInPicture = (typeof pictures)[number] | 'match-colours';
+export function hangPicture(preferences: State['preferences'], picture: BuiltInPicture) {
+  preferences.wallpaperMode = picture === 'match-colours' ? 'theme' : 'custom';
+  if (picture === 'match-colours') return;
+  preferences.wallpaperPreset = picture;
+  preferences.appearance ??= {};
+  preferences.appearance.wallpaperImage = null;
+}
 
 const presetChoices = (desk: Desk) => presetNames(desk.preferences.colours).join(', ');
 const themeChoices = (desk: Desk) => desk.themes.map(({ name }) => name).join(', ') || 'none installed';
@@ -80,7 +88,8 @@ async function chooseLook(desk: Desk, { look, scheme, mode }: Input): Promise<Pl
       next.preferences.mode = mode as PaletteMode | 'system';
     }
   }
-  return { next, note: next.theme.theme ? undefined : 'Wallpaper, bars and Home stay as they are.' };
+  if (next.theme.theme) return { next };
+  return { next, note: `${next.preferences.wallpaperMode === 'custom' ? 'Wallpaper, bars' : 'Bars'} and Home stay as they are.` };
 }
 
 const mended = (fixes: ReturnType<typeof readableChange>['fixes']) =>
@@ -144,7 +153,7 @@ async function recolourTheme(desk: Desk, change: PaletteChange, colour: unknown,
 }
 
 async function changeColours(desk: Desk, input: Input, api: AgentApi): Promise<Planned> {
-  const { colour, light, dark, name, preset } = input;
+  const { colour, light, dark, name, preset, wallpaper } = input;
   const change = { ...(light !== undefined && { light }), ...(dark !== undefined && { dark }) } as PaletteChange;
   if (colour === undefined && !Object.keys(change).length)
     throw new ToolError('Give colour for a whole new palette, or light and dark with the colours that change. get_look shows the ones in use.');
@@ -173,10 +182,17 @@ async function changeColours(desk: Desk, input: Input, api: AgentApi): Promise<P
         }),
   );
   Object.assign(preferences, choosePreset({ ...preferences, colours: made.colours }, made.preset));
+  // A whole new look takes its picture along, but never a photo that somebody chose.
+  const hasPhoto = preferences.wallpaperMode === 'custom' && Boolean(preferences.appearance?.wallpaperImage);
+  const picture = wallpaper ?? (colour === undefined || hasPhoto ? 'keep' : 'match-colours');
+  if (picture !== 'keep') hangPicture(preferences, picture as BuiltInPicture);
   return {
     next,
     note: joined(
       mended(fixes),
+      hasPhoto && wallpaper === undefined && colour !== undefined
+        ? 'The own photo stays as wallpaper. wallpaper:"match-colours" changes that too.'
+        : undefined,
       inPlace ? undefined : `Saved as the preset "${made.preset.name}". ${presetName(own ?? preferences.preset)} is still there.`,
     ),
   };
@@ -233,7 +249,7 @@ export const lookChanging: Record<string, Look> = {
   change_colours: {
     title: 'Change the colours',
     description:
-      'Own colours for what is showing now, in one step and without a theme draft. {colour:"#7c3aed", name:"Purple"} makes whole light and dark palettes from one colour. {dark:{accent:"#a78bfa"}} changes only that. Orbis keeps text readable. A built-in preset or theme stays as it is and a copy gets the colours.',
+      'Own colours for what is showing now, in one step and without a theme draft. {colour:"#7c3aed", name:"Purple"} recolours everything at once: panels, bars, text, accents and the wallpaper, light and dark. One call is enough for "make it purple". {dark:{accent:"#a78bfa"}} changes only that. Orbis keeps text readable. A built-in preset or theme stays as it is and a copy gets the colours.',
     input: {
       colour: { ...hex, description: 'One colour as hex, for "make it purple"' },
       name: {
@@ -244,6 +260,11 @@ export const lookChanging: Record<string, Look> = {
       light: { ...palette, description: 'Single colours of the light palette as hex. raised is behind fields and bars, muted is quiet text.' },
       dark: { ...palette, description: 'Single colours of the dark palette as hex' },
       preset: { ...text, description: 'Start from this preset instead of what is showing' },
+      wallpaper: {
+        type: 'string',
+        enum: [...pictures, 'match-colours', 'keep'],
+        description: 'Left out, a whole new colour brings a matching one and only an own photo stays',
+      },
     },
     plan: changeColours,
   },

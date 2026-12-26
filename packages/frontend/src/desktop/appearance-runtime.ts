@@ -225,7 +225,8 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeTint = dark ? 0 : tint;
   // Dark navigation is a neutral smoked glass. Keep the palette on its logo,
   // selections and actions rather than washing the entire bar in that colour.
-  if (dark && !themed) {
+  // Own colours are for the whole look, bars included.
+  if (dark && !themed && (oled || themeColour || !root.style.getPropertyValue('--desktop-base-chrome-rgb'))) {
     chrome[0] = chrome[1] = chrome[2] = 8;
     set('chrome-rgb', '8, 8, 8');
   }

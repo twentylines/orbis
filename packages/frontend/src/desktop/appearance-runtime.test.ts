@@ -73,7 +73,11 @@ function apply(
   const properties = new Map<string, string>([['--orbis-accent', 'stale']]);
   const root = {
     dataset: (themed ? { orbisTheme: 'demo' } : {}) as Record<string, string>,
-    style: { setProperty: (key: string, value: string) => properties.set(key, value), removeProperty: (key: string) => properties.delete(key) },
+    style: {
+      setProperty: (key: string, value: string) => properties.set(key, value),
+      removeProperty: (key: string) => properties.delete(key),
+      getPropertyValue: (key: string) => properties.get(key) ?? '',
+    },
   };
   const environment = {
     document: { documentElement: root, querySelector: () => root },

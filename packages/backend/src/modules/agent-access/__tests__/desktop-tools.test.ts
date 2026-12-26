@@ -218,7 +218,7 @@ it('makes it like it was before, step by step, from the answers alone', async ()
   expect(await home()).toEqual(expect.arrayContaining(['Clock medium', 'Disks small']));
   expect((await desk.undo(second)).now).toEqual(expect.arrayContaining(['Clock on Home: Not on Home', 'Apps on Home: None']));
   const last = await desk.undo(first);
-  expect(last.now).toEqual(['Wallpaper: Matches the colours']);
+  expect(last.now).toEqual(['Wallpaper: Matches the colours, Frost']);
   expect(await saved()).toEqual(before);
   await desk.undo(last);
   expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'ocean' });

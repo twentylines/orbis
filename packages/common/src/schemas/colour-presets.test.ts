@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'bun:test';
-import { contrast, hexFromLch, isHex, lchOf, rgbOf } from './colour-maths.js';
-import { builtInPalettes, colourPresets, palettesFrom, paletteKeys, paletteVariables, readablePalette, wallpaperFor } from './colour-palette.js';
+import { contrast, hexOf, hexFromLch, isHex, lchOf, rgbOf } from './colour-maths.js';
+import {
+  builtInPalettes,
+  colourPresets,
+  palettesFrom,
+  paletteKeys,
+  paletteVariables,
+  readablePalette,
+  wallpaperFor,
+  wallpaperTint,
+} from './colour-palette.js';
 import {
   addPreset,
   choosePreset,
@@ -64,6 +73,15 @@ describe('palettes', () => {
     const variables = paletteVariables('frost', 'dark', purple.dark);
     for (const value of Object.values(variables)) expect(value).toMatch(/^(#[0-9a-f]{6}|rgba\([\d., ]+\)|\d+, \d+, \d+)$/);
     expect(contrast('#ffffff', variables['--desktop-base-action'] as string)).toBeGreaterThanOrEqual(4.6);
+  });
+  it('tints the neutral picture and the dark bars when no picture is near', () => {
+    expect(wallpaperTint('graphite', purple.light)).toMatch(/^#[0-9a-f]{6}$/);
+    expect(wallpaperTint('graphite', builtInPalettes('graphite').light)).toBeNull();
+    expect(wallpaperTint('ocean', purple.light)).toBeNull();
+    for (const hex of ['#7c3aed', '#facc15', '#06b6d4', '#ffffff', '#000000']) {
+      const bars = paletteVariables('frost', 'dark', palettesFrom(hex).dark)['--desktop-base-chrome-rgb'] ?? '';
+      expect(contrast('#ffffff', hexOf(bars.split(', ').map(Number)))).toBeGreaterThan(7);
+    }
   });
   it('picks a picture that goes with the colours', () => {
     expect(wallpaperFor('ocean', builtInPalettes('ocean').light)).toBe('ocean');

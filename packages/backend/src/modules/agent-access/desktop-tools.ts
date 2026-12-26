@@ -11,7 +11,7 @@ import type { Effect } from './agent-effects';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
 import { learnColours, lookSeen, undoLook } from './look-state';
-import { lookChanging, lookReading } from './look-tools';
+import { type BuiltInPicture, hangPicture, lookChanging, lookReading } from './look-tools';
 import {
   barsView,
   type CardId,
@@ -162,17 +162,12 @@ function changeWallpaper(desk: Desk, input: Input): Planned {
   const { preferences } = next;
   preferences.appearance ??= {};
   const { appearance } = preferences;
-  if (picture === 'match-colours') preferences.wallpaperMode = 'theme';
-  else if (picture === 'uploaded') {
+  if (picture === 'uploaded') {
     if (!desk.uploaded)
       throw new ToolError('No picture was uploaded yet. Upload one with run_orbis_action upload_wallpaper, or choose a built-in one here.');
     preferences.wallpaperMode = 'custom';
     appearance.wallpaperImage = desk.uploaded;
-  } else if (picture !== undefined) {
-    preferences.wallpaperMode = 'custom';
-    preferences.wallpaperPreset = picture as (typeof pictures)[number];
-    appearance.wallpaperImage = null;
-  }
+  } else if (picture !== undefined) hangPicture(preferences, picture as BuiltInPicture);
   Object.assign(
     appearance,
     Object.fromEntries(

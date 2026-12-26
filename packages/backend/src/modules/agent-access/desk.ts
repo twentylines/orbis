@@ -10,8 +10,8 @@ import {
   type WindowView,
 } from '@runtipi/common/schemas/look-change';
 import { type DesktopWidget, firstDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
-import { choosePreset, noOwnColours } from '@runtipi/common/schemas/colour-presets';
-import { type ColourPreset, colourPresets } from '@runtipi/common/schemas/colour-palette';
+import { choosePreset, noOwnColours, shownPreset } from '@runtipi/common/schemas/colour-presets';
+import { type ColourPreset, colourPresetLabels, colourPresets, wallpaperTint } from '@runtipi/common/schemas/colour-palette';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetEntry, WidgetPlaceContent, WidgetPlacement, WidgetPlaces } from '@runtipi/common/schemas/widgets';
@@ -197,6 +197,14 @@ export function wallpaperView({ preferences }: Pick<State, 'preferences'>): Wall
   };
 }
 
+/** The picture that comes along with the colours, so that a change of colours shows it too. */
+function matchingPicture({ preferences }: State): Pick<WallpaperView, 'shown' | 'tint'> {
+  const own = shownPreset(preferences);
+  if (!own) return { shown: preferences.preset };
+  const tint = wallpaperTint(own.wallpaper, own.light);
+  return { shown: own.wallpaper, ...(tint && { tint }) };
+}
+
 export const barsView = ({ preferences: { toolbarOrder = [...toolbarActionIds], appearance = {} } }: State): BarsView => ({
   top: toolbarOrder.map((id) => ({ id, name: toolbarNames[id] ?? id })),
   bottom: appearance.dockSize === 'compact' ? 'corner' : 'bar',
@@ -251,13 +259,18 @@ export function lookChange(before: State, after: State, desk: Desk): LookChange 
     const [from, to] = [view(before, desk), view(after, desk)];
     return same(from, to) ? undefined : { before: from, after: to };
   };
+  // A theme brings its own picture, which stands with its colours.
+  const isPlain = !before.theme.theme && !after.theme.theme;
   const windows = change(windowsView);
   const colours = change(colourState);
   const parts = {
     // A new name alone is nothing to look at.
     colours: colours && !same(colours.before.modes, colours.after.modes) && Object.keys(colours.after.modes).length ? colours : undefined,
     windows: windows && { ...windows, screen },
-    wallpaper: change(wallpaperView),
+    wallpaper: change((state) => {
+      const view = wallpaperView(state);
+      return isPlain && view.picture === 'match-colours' ? { ...view, ...matchingPicture(state) } : view;
+    }),
     home: change(homeView),
     bars: change(barsView),
     icons: change(iconsView),
@@ -278,8 +291,10 @@ const windowWords = (view?: WindowView) => {
     ? `Window of ${view.bounds.width} × ${view.bounds.height}, ${view.bounds.x} from the left and ${view.bounds.y} from the top`
     : 'Window';
 };
-const pictureWords = (picture: string) =>
-  ({ 'match-colours': 'Matches the colours', uploaded: 'Your own picture' })[picture] ?? picture.replace(/^./, (letter) => letter.toUpperCase());
+const pictureWords = ({ picture, shown, tint }: WallpaperView) =>
+  (shown && `Matches the colours, ${tint ? `tinted in ${tint}` : colourPresetLabels[shown]}`) ??
+  { 'match-colours': 'Matches the colours', uploaded: 'Your own picture' }[picture] ??
+  picture.replace(/^./, (letter) => letter.toUpperCase());
 const iconWords = (icon?: IconView) =>
   icon ? (icon.binned ? 'In the Recycle Bin' : icon.place ? `Column ${icon.place[0]}, row ${icon.place[1]}` : 'On the desktop') : 'Not there';
 const widgetWords = (one?: DesktopWidget) =>
@@ -340,7 +355,7 @@ export function lookRows(before: State, after: State, desk: Desk): Effect[] {
   if (wallpaper) {
     const { before: was, after: is } = wallpaper;
     if (was.picture === is.picture && was.image !== is.image) rows.push({ label: 'Wallpaper', value: 'Another picture of yours', drawn: true });
-    add('Wallpaper', pictureWords(was.picture), pictureWords(is.picture), true);
+    add('Wallpaper', pictureWords(was), pictureWords(is), true);
     add('Wallpaper fit', was.fit === 'cover' ? 'Fills the screen' : 'Shows all of it', is.fit === 'cover' ? 'Fills the screen' : 'Shows all of it');
     add('Wallpaper position', `${was.x}% across, ${was.y}% down`, `${is.x}% across, ${is.y}% down`);
     add('Wallpaper dimming', `${was.dim}%`, `${is.dim}%`);

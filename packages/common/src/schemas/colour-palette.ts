@@ -132,20 +132,20 @@ export function palettesFrom(hex: string): Record<PaletteMode, Palette> {
   const light: Palette = {
     accent: hexFromLch([Math.min(lightness, 0.52), chroma, hue]),
     background: at(0.88, 0.4, 0.07),
-    surface: at(0.968, 0.14, 0.022),
-    raised: at(0.985, 0.08, 0.012),
+    surface: at(0.958, 0.2, 0.032),
+    raised: at(0.98, 0.1, 0.016),
     text: at(0.27, 0.45, 0.07),
     muted: at(0.45, 0.45, 0.07),
     border: at(0.83, 0.3, 0.045),
   };
   const dark: Palette = {
     accent: hexFromLch([Math.max(lightness, 0.78), Math.min(chroma, 0.13), hue]),
-    background: at(0.16, 0.3, 0.05),
-    surface: at(0.21, 0.2, 0.035),
-    raised: at(0.165, 0.2, 0.03),
+    background: at(0.17, 0.4, 0.075),
+    surface: at(0.22, 0.32, 0.058),
+    raised: at(0.175, 0.3, 0.05),
     text: at(0.965, 0.06, 0.012),
     muted: at(0.82, 0.2, 0.035),
-    border: at(0.36, 0.25, 0.045),
+    border: at(0.38, 0.35, 0.065),
   };
   return { light: readablePalette(light, 'light').palette, dark: readablePalette(dark, 'dark').palette };
 }
@@ -165,6 +165,12 @@ function nearest(hue: number): ColourPreset {
     .map(({ preset, colour }) => ({ preset, away: hueDistance(hue, colour[2]) }))
     .sort((a, b) => a.away - b.away)[0];
   return found && found.away < 0.45 ? found.preset : 'graphite';
+}
+
+/** When no picture is near enough, the neutral one is shown in the hue of the palette. */
+export function wallpaperTint(picture: ColourPreset, light: Palette): string | null {
+  const [, chroma, hue] = lchOf(rgbOf(light.accent));
+  return picture === 'graphite' && chroma >= 0.03 ? hexFromLch([0.5, Math.min(chroma * 0.7, 0.13), hue]) : null;
 }
 
 const triple = (hex: string) => rgbOf(hex).join(', ');
@@ -212,6 +218,12 @@ export function paletteVariables(base: ColourPreset, mode: PaletteMode, chosen: 
         '--desktop-base-panel-dark': `rgba(${triple(bars)}, 0.97)`,
       }),
     });
+  }
+  if (mode === 'dark' && (changed('accent') || changed('raised'))) {
+    const bars = triple(mixed(palette.raised, filled(palette.accent), 0.18));
+    variables['--desktop-base-chrome'] = `rgba(${bars}, 0.94)`;
+    variables['--desktop-base-chrome-rgb'] = bars;
+    variables['--desktop-base-panel-dark'] = `rgba(${bars}, 0.98)`;
   }
   return variables;
 }

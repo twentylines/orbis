@@ -1,7 +1,7 @@
 import { deskWorld } from './desk-world';
-import type { ColoursView } from '@runtipi/common/schemas/look-change';
-import { contrast, lchOf, rgbOf } from '@runtipi/common/schemas/colour-maths';
-import { builtInPalettes, colourPresetLabels } from '@runtipi/common/schemas/colour-palette';
+import type { ColoursView, LookChange } from '@runtipi/common/schemas/look-change';
+import { contrast, hueDistance, lchOf, rgbOf } from '@runtipi/common/schemas/colour-maths';
+import { builtInPalettes, colourPresetLabels, type Palette, paletteKeys } from '@runtipi/common/schemas/colour-palette';
 import { addPreset, choosePreset, editPreset } from '@runtipi/common/schemas/colour-presets';
 import { sameJson } from '@/common/values';
 import { hideSecretsDeep } from '../agent-secrets';
@@ -53,6 +53,38 @@ it('make my theme purple', async () => {
     expect(purple(palette.accent)).toBe(true);
     expect(contrast(palette.text ?? '', palette.surface ?? '')).toBeGreaterThan(5);
   }
+});
+
+it('make it purple: panels, bars, text, accents and the wallpaper in one change, and back in one', async () => {
+  await save({ preset: 'forest', wallpaperMode: 'custom', wallpaperPreset: 'ocean' });
+  const input = { colour: '#7c3aed', name: 'Purple' };
+  const plan = (await desk.plan('change_colours', input)) as { effects: { label: string }[]; look?: LookChange };
+  expect(plan.effects.map(({ label }) => label)).toContain('Wallpaper');
+  expect(plan.look?.wallpaper).toMatchObject({ before: { picture: 'ocean' }, after: { picture: 'match-colours', shown: 'graphite' } });
+  expect(purple(plan.look?.wallpaper?.after.tint)).toBe(true);
+  const answer = worked(await desk.use('change_colours', input)) as { undo?: { tool: string; arguments: Values } };
+  const { colours } = await look();
+  for (const mode of ['light', 'dark'] as const) {
+    const palette = colours[mode] as Palette;
+    for (const key of paletteKeys) expect(hueDistance(lchOf(rgbOf(palette[key]))[2], lchOf(rgbOf('#7c3aed'))[2])).toBeLessThan(0.35);
+    for (const under of [palette.surface, palette.raised]) {
+      expect(contrast(palette.text, under)).toBeGreaterThan(5);
+      expect(contrast(palette.muted, under)).toBeGreaterThan(4.5);
+      expect(contrast(palette.accent, under)).toBeGreaterThan(3);
+    }
+  }
+  expect(answer.undo).toBeTruthy();
+  await desk.use(answer.undo?.tool ?? '', answer.undo?.arguments ?? {});
+  expect(await desk.preferences.read(1)).toMatchObject({ preset: 'forest', wallpaperMode: 'custom', wallpaperPreset: 'ocean' });
+});
+
+it('keeps an own photo unless it is asked for too', async () => {
+  const image = 'a'.repeat(64);
+  await save({ wallpaperMode: 'custom', appearance: { wallpaperImage: image } });
+  const plan = (await desk.plan('change_colours', { colour: '#7c3aed' })) as { look?: LookChange };
+  expect(plan.look?.wallpaper).toBeUndefined();
+  const both = (await desk.plan('change_colours', { colour: '#7c3aed', wallpaper: 'match-colours' })) as { look?: LookChange };
+  expect(both.look?.wallpaper).toMatchObject({ before: { picture: 'uploaded' }, after: { picture: 'match-colours' } });
 });
 
 it('make my theme purple, while a theme from a package shows', async () => {

@@ -123,14 +123,28 @@
   gap: 12px;
   align-items: center;
 }
-.ask-thumb > img {
+.ask-thumb > span {
+  position: relative;
+  isolation: isolate;
+  flex: none;
   width: 96px;
   height: 60px;
+  overflow: hidden;
   border-radius: 9px;
+}
+.ask-thumb img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
+}
+.ask-thumb i {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: color;
 }
 .ask-map {
   position: relative;
+  isolation: isolate;
   aspect-ratio: 16 / 10;
   overflow: hidden;
   border-radius: 12px;
@@ -151,6 +165,12 @@
 }
 .ask-map > img[data-shown] {
   opacity: 1;
+}
+.ask-map > [data-tint] {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: color;
+  transition: opacity 700ms ease;
 }
 .ask-map > [data-dim] {
   position: absolute;

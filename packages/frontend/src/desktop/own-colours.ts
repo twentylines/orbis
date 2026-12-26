@@ -1,4 +1,4 @@
-import { type PaletteMode, paletteVariables } from '@runtipi/common/schemas/colour-palette';
+import { type PaletteMode, paletteVariables, wallpaperTint } from '@runtipi/common/schemas/colour-palette';
 import { type ColourChoice, shownPreset } from '@runtipi/common/schemas/colour-presets';
 
 export const ownColoursKey = 'orbis-own-colours-v1';
@@ -11,6 +11,7 @@ export const ownColourNames = [
   '--desktop-edge',
   '--desktop-wallpaper-base',
   '--desktop-wallpaper-tint',
+  '--desktop-wallpaper-hue',
   '--desktop-base-accent',
   '--desktop-base-preset-tint',
   '--desktop-base-action',
@@ -23,9 +24,16 @@ export const ownColourNames = [
 
 type Painted = Record<PaletteMode, Record<string, string>>;
 
-export function ownColourVariables(current: Pick<ColourChoice, 'preset' | 'colours'>): Painted | null {
+type Current = Pick<ColourChoice, 'preset' | 'colours'> & { wallpaperMode?: 'theme' | 'custom' };
+export function ownColourVariables(current: Current): Painted | null {
   const own = shownPreset(current);
-  return own && { light: paletteVariables(own.base, 'light', own.light), dark: paletteVariables(own.base, 'dark', own.dark) };
+  if (!own) return null;
+  const hue = current.wallpaperMode === 'custom' ? null : wallpaperTint(own.wallpaper, own.light);
+  const picture = hue ? { '--desktop-wallpaper-hue': hue } : undefined;
+  return {
+    light: { ...paletteVariables(own.base, 'light', own.light), ...picture },
+    dark: { ...paletteVariables(own.base, 'dark', own.dark), ...picture },
+  };
 }
 
 export function paintOwnColours(root: HTMLElement, colours: Record<string, string> = {}) {
@@ -37,7 +45,7 @@ export function paintOwnColours(root: HTMLElement, colours: Record<string, strin
 }
 
 /** The first paint has no time to work the colours out, so it finds them here. */
-export function rememberOwnColours(current: Pick<ColourChoice, 'preset' | 'colours'>) {
+export function rememberOwnColours(current: Current) {
   const painted = ownColourVariables(current);
   if (painted) localStorage.setItem(ownColoursKey, JSON.stringify({ id: current.colours?.chosen, ...painted }));
   else localStorage.removeItem(ownColoursKey);

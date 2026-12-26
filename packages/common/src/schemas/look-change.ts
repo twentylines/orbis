@@ -1,4 +1,4 @@
-import type { Palette, PaletteMode } from './colour-palette.js';
+import type { ColourPreset, Palette, PaletteMode } from './colour-palette.js';
 import type { WidgetSize } from './theme/registry.js';
 
 export type WindowView = {
@@ -13,6 +13,9 @@ export type WallpaperView = {
   picture: string;
   /** The uploaded picture: /api/desktop-preferences/wallpaper?version=image */
   image?: string;
+  /** The built-in picture that goes with the colours now, and the colour it is tinted with. */
+  shown?: ColourPreset;
+  tint?: string;
   fit: 'cover' | 'contain';
   x: number;
   y: number;

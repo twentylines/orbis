@@ -139,10 +139,12 @@ function WindowPreview({ window: { app, before, after, screen } }: { window: Win
   );
 }
 
+type Picture = { name: string; url: string; tint?: string | undefined };
 const isBuiltIn = (picture: string): picture is ColourPreset => colourPresets.some((preset) => preset === picture);
-function pictureOf({ picture, image }: WallpaperView, saved: WallpaperChoice | undefined) {
+function pictureOf({ picture, image, shown, tint }: WallpaperView, saved: WallpaperChoice | undefined): Picture {
   if (picture === 'uploaded') return { name: 'Your picture', url: wallpaperUrl(image ?? '') };
   if (isBuiltIn(picture)) return { name: presetLabels[picture], url: presetWallpaperPreviews[picture] };
+  if (shown) return { name: tint ? 'In the new colours' : presetLabels[shown], url: presetWallpaperPreviews[shown], tint };
   const key = saved && resolveWallpaperKey({ ...saved, wallpaperMode: 'theme' }).replace('theme-', '');
   const preset = key && isBuiltIn(key) ? key : 'graphite';
   return { name: presetLabels[preset], url: presetWallpaperPreviews[preset] };
@@ -152,9 +154,12 @@ const laid = ({ fit, x, y, blur }: WallpaperView): CSSProperties => ({
   objectPosition: `${x}% ${y}%`,
   ...(blur && { filter: `blur(${blur / 5}px)` }),
 });
-const Thumb = ({ name, url }: { name: string; url: string }) => (
+const Thumb = ({ name, url, tint }: Picture) => (
   <span className="ask-thumb">
-    <img src={url} alt="" />
+    <span>
+      <img src={url} alt="" />
+      {tint ? <i style={{ background: tint }} /> : null}
+    </span>
     <b>{name}</b>
   </span>
 );
@@ -168,6 +173,7 @@ function WallpaperPreview({ before, after }: NonNullable<LookChange['wallpaper']
         <div className="ask-map" data-picture="" aria-hidden="true">
           <img src={was.url} alt="" style={laid(before)} />
           <img src={is.url} alt="" style={laid(after)} data-shown={arrived || undefined} />
+          <i data-tint="" style={{ background: is.tint ?? was.tint, opacity: (arrived ? is : was).tint ? 1 : 0 }} />
           <i data-dim="" style={{ opacity: (arrived ? after : before).dim / 100 }} />
           <i data-bar="top" />
           <i data-bar="bottom" />

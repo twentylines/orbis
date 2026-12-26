@@ -589,7 +589,11 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         root,
         automaticColours || theme?.decides.has('palette')
           ? {}
-          : ownColourVariables({ preset: displayed.preset, colours: displayed.colours })?.[effectiveMode],
+          : ownColourVariables({
+              preset: displayed.preset,
+              colours: displayed.colours,
+              wallpaperMode: theme?.decides.has('wallpaper') ? 'custom' : displayed.wallpaperMode,
+            })?.[effectiveMode],
       );
       unpaint.current = theme?.paint(root);
       const colours = wallpaperColourOverrides(automaticColours);

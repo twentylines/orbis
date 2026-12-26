@@ -320,7 +320,10 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-s-wall {
   position: absolute;
   inset: 0;
-  background: var(--desktop-wallpaper-base, #1d2524) var(--desktop-wallpaper, none) center / cover;
+  background:
+    linear-gradient(to bottom, var(--desktop-wallpaper-hue, transparent), var(--desktop-wallpaper-hue, transparent)),
+    var(--desktop-wallpaper-base, #1d2524) var(--desktop-wallpaper, none) center / cover;
+  background-blend-mode: color, normal;
 }
 .ml-s-wall::after {
   content: "";
