@@ -26,6 +26,19 @@ export const withLive = (
   ...(steerable === undefined ? {} : { steerable }),
 });
 
+type Delta = { id: string; index: number; offset: number; text: string };
+type Live = AssistantLive & { delta?: Delta };
+
+/** Adds the words that arrived to the text they continue. Anything that does not fit exactly is not guessed. */
+export function withDelta(conversation: AssistantConversation, { id, index, offset, text }: Delta): AssistantConversation | undefined {
+  const message = conversation.messages.at(-1);
+  const part = message?.id === id ? message.parts[index] : undefined;
+  if (!message || part?.type !== 'text' || index !== message.parts.length - 1 || part.text.length !== offset) return;
+  const parts = message.parts.slice();
+  parts[index] = { ...part, text: part.text + text };
+  return withMessage(conversation, { ...message, parts });
+}
+
 const isTracking = (conversation: AssistantConversation | undefined) =>
   conversation?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ?? false;
 
@@ -85,11 +98,21 @@ export function useConversation(id: string | null, open: boolean) {
       quiet = window.setTimeout(() => refresh(0), quietAfter);
     };
     const back = () => document.visibilityState === 'visible' && refresh(0);
-    const close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live`, window.location.origin), {
+    const close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live?delta=1`, window.location.origin), {
       open: () => undefined,
       event: (event) => {
         listen();
-        const live = JSON.parse(event.data) as AssistantLive;
+        const live = JSON.parse(event.data) as Live;
+        const { running: goes, message, messages, context, queued, steerable } = live;
+        if (goes && !message && !messages && !context && !queued && steerable === undefined) return;
+        if (live.delta) {
+          const { delta } = live;
+          const old = client.getQueryData<AssistantConversation>(queryKey);
+          const next = old && withDelta(old, delta);
+          if (!next) return refresh(0);
+          client.setQueryData<AssistantConversation>(queryKey, withLive(next, { ...live, message: null }));
+          return;
+        }
         client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
         // The end of the answer ends this effect, so what follows it is read without its timer.
         if (live.running) return;
