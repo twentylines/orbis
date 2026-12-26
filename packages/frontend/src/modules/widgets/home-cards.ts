@@ -25,8 +25,9 @@ export function homeOrder(cards: readonly WidgetId[], widgets: readonly WidgetPl
 }
 
 /** Eight characters are enough to tell the widgets of one account apart. */
+export const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => (byte % 36).toString(36)).join('');
 export const newPlacement = (widget: string, size: WidgetSize): WidgetPlacement => ({
-  key: Array.from(crypto.getRandomValues(new Uint8Array(12)), (byte) => (byte % 36).toString(36)).join(''),
+  key: newKey(),
   widget,
   size,
 });

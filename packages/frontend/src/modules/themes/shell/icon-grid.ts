@@ -6,7 +6,7 @@ const first = (...tracks: string[]) => tracks.map(Number.parseFloat).find((size)
 function axis(start: number, length: number, tracks: string, auto: string, gap: string, size: number) {
   const step = (first(tracks, auto) ?? size) + (Number.parseFloat(gap) || 0);
   const count = Math.max(1, Math.floor((length + (Number.parseFloat(gap) || 0) + 0.5) / step));
-  return { count, at: (point: number) => Math.min(count, Math.max(1, Math.floor((point - start) / step) + 1)) };
+  return { count, step, at: (point: number) => Math.min(count, Math.max(1, Math.floor((point - start) / step) + 1)) };
 }
 
 /** The grid as the theme drew it, with the cell every icon stands in. */
@@ -29,5 +29,15 @@ export function measureIcons(): Measured | null {
       return [icon.dataset.icon ?? '', cellAt(x + width / 2, y + Math.min(height, 20) / 2)] as const;
     }),
   );
-  return { columns: across.count, rows: down.count, cellAt, cells };
+  const blocked = [...document.querySelectorAll('.desktop-widgets [data-desk-widget]')].flatMap((widget) => {
+    const covers = widget.getBoundingClientRect();
+    return Array.from(
+      { length: across.count * down.count },
+      (_none, at): Cell => [(at % across.count) + 1, Math.floor(at / across.count) + 1],
+    ).filter(([column, row]) => {
+      const [x, y] = [box.left + left + (column - 1) * across.step, box.top + top + (row - 1) * down.step];
+      return x + 1 < covers.right && covers.left + 1 < x + (one?.width || 75) && y + 1 < covers.bottom && covers.top + 1 < y + (one?.height || 75);
+    });
+  });
+  return { columns: across.count, rows: down.count, blocked, cellAt, cells };
 }

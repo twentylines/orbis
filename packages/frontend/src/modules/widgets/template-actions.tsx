@@ -43,6 +43,7 @@ export type InstalledApp = MyAppsDto['installed'][number];
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
   | { kind: 'add-link'; app?: undefined }
+  | { kind: 'add-widget'; app?: undefined }
   | { kind: 'install'; urn: string; app?: undefined }
   | (IconQuestion & { app?: undefined })
   | { kind: 'update-all'; app?: undefined };

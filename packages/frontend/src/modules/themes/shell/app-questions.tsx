@@ -13,6 +13,7 @@ import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
 import { placeName, useWindowNames } from '../workspace/page-names';
+import { AddWidgetDialog } from './add-widget-dialog';
 import type { AppQuestion } from '@/modules/widgets/template-actions';
 
 /** The same questions the page of an app asks, for menus and icons that stand outside of it. */
@@ -21,6 +22,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   const { pathname, search } = useLocation();
   if (question.kind === 'install') return <InstallQuestion urn={question.urn} close={close} />;
   if (question.kind === 'add-link') return <AddLinkDialog anchor={none} isOpen onClose={close} />;
+  if (question.kind === 'add-widget') return <AddWidgetDialog close={close} />;
   if (question.kind === 'update-all') return <UpdateAllDialog anchor={none} isOpen onClose={close} />;
   if (question.kind === 'delete-icon' || question.kind === 'empty-bin') return <IconQuestion question={question} close={close} />;
   const { info, app, metadata } = question.app;

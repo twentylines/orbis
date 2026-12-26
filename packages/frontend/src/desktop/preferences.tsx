@@ -39,6 +39,7 @@ import {
   appearanceCacheEvent,
 } from './appearance-cache';
 import { validHomePins } from './workspace-apps';
+import { type DesktopWidget, validDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
 import { validDesktopIcons, type DesktopIcons } from './desktop-icons';
 import {
   toolbarActionIds,
@@ -75,6 +76,8 @@ export type WorkspacePreferences = {
   layout?: WorkspaceLayout;
   grid?: HomeGrid;
   desktopIcons?: DesktopIcons;
+  /** Without a list the desktop of a theme shows the first ones. */
+  desktopWidgets?: DesktopWidget[];
 };
 
 export type DesktopPreferences = {
@@ -139,7 +142,8 @@ export const isWorkspacePreferences = (value: unknown): value is StoredWorkspace
     (workspace.showAllApps === undefined || typeof workspace.showAllApps === 'boolean') &&
     (workspace.pinnedApps === undefined || validHomePins(workspace.pinnedApps)) &&
     (workspace.layout === undefined || validWorkspaceLayout(workspace.layout)) &&
-    (workspace.desktopIcons === undefined || validDesktopIcons(workspace.desktopIcons))
+    (workspace.desktopIcons === undefined || validDesktopIcons(workspace.desktopIcons)) &&
+    (workspace.desktopWidgets === undefined || validDesktopWidgets(workspace.desktopWidgets))
   );
 };
 
@@ -183,6 +187,7 @@ export const normaliseWorkspace = (value: StoredWorkspacePreferences | undefined
     ...(value?.layout && { layout: value.layout }),
     ...(grid && { grid }),
     ...(value?.desktopIcons && { desktopIcons: value.desktopIcons }),
+    ...(value?.desktopWidgets && { desktopWidgets: value.desktopWidgets }),
   };
 };
 

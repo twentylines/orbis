@@ -87,7 +87,8 @@ export const binEntries = (icons: DesktopIcons | undefined) =>
     .map(([id, { at, made }]) => ({ id, at, made }))
     .sort((left, right) => right.at - left.at);
 
-export type IconGrid = { columns: number; rows: number };
+/** `blocked` are the cells under a widget. */
+export type IconGrid = { columns: number; rows: number; blocked?: readonly Cell[] };
 export const same = (left: Cell, right: Cell) => left[0] === right[0] && left[1] === right[1];
 /** Where each icon is told to stand. Two never share a cell, and what lies outside of the screen flows with the rest. */
 export function shownPlaces(icons: DesktopIcons | undefined, ids: readonly string[], grid: IconGrid): Map<string, Cell> {
@@ -102,8 +103,8 @@ export function shownPlaces(icons: DesktopIcons | undefined, ids: readonly strin
   return shown;
 }
 /** The wanted cell, or the free one closest to it. */
-export function freeCell(wanted: Cell, taken: Iterable<Cell>, { columns, rows }: IconGrid): Cell {
-  const used = new Set([...taken].map((cell) => cell.join()));
+export function freeCell(wanted: Cell, taken: Iterable<Cell>, { columns, rows, blocked = [] }: IconGrid): Cell {
+  const used = new Set([...taken, ...blocked].map((cell) => cell.join()));
   let best: Cell | undefined;
   let least = Number.POSITIVE_INFINITY;
   for (let column = 1; column <= columns; column += 1)

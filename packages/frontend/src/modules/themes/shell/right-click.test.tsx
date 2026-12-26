@@ -68,6 +68,12 @@ test('every action for an app stays reachable, whatever the menu of a theme leav
   expect(world.press).toHaveBeenCalledWith('open-app', 'films:store');
 });
 
+test('a widget on the desktop has a menu of its own, also over a button inside it', () => {
+  document.body.innerHTML = `<section data-desk-widget="firstclock" aria-label="Clock"><button data-app="films:store">x</button></section>`;
+  expect(spotOf(document.querySelector('button') as Element)).toEqual({ name: 'menu.widget', widget: 'firstclock', title: 'Clock' });
+  document.body.innerHTML = '';
+});
+
 test('off greys a line, and what cannot be done now is left out', () => {
   open({ 'menu.app': menu(line('open-app', 'Run', 'kind="default" off="app.stopped"') + line('update-app', 'Renew')) });
   expect(screen.getByRole('menuitem', { name: 'Run' })).toHaveAttribute('aria-disabled', 'true');

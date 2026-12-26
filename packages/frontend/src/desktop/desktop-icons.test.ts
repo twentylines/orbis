@@ -67,6 +67,16 @@ test('two icons never share a cell', () => {
   const clash = { since: 0, places: { a: [2, 2], b: [2, 2], c: [11, 1], d: [3, 3] } as Record<string, Cell> };
   expect([...shownPlaces(clash, ['a', 'b', 'c', 'd'], grid).keys()]).toEqual(['a', 'd']);
   expect(freeCell([1, 1], [[1, 1]], { columns: 1, rows: 1 })).toEqual([1, 1]);
+  expect(
+    freeCell([2, 1], [], {
+      columns: 3,
+      rows: 1,
+      blocked: [
+        [2, 1],
+        [1, 1],
+      ],
+    }),
+  ).toEqual([3, 1]);
 });
 
 test('an icon outside of a smaller screen keeps its place for later', () => {
@@ -95,4 +105,14 @@ test('preferences with icons can be read and saved again unchanged', () => {
   if (!isPreferences(read)) throw new Error('refused');
   expect(normalisePreferences(read).workspace).toEqual(saved.workspace);
   expect(isPreferences(normalisePreferences(read))).toBe(true);
+});
+
+test('the widgets of the desktop are kept apart from the icons, and an empty list is not a new desktop', () => {
+  const start = defaultDesktopPreferences;
+  const withWidgets = (desktopWidgets: unknown) => ({ ...start, workspace: { ...start.workspace, desktopWidgets } });
+  const one = { key: 'abcdefgh', widget: 'clock', size: 'small', at: { from: 'right', x: 12, y: 12 } };
+  expect(isPreferences(withWidgets([one]))).toBe(true);
+  expect(isPreferences(withWidgets([{ ...one, size: 'huge' }]))).toBe(false);
+  expect(normalisePreferences(withWidgets([]) as typeof start).workspace.desktopWidgets).toEqual([]);
+  expect(normalisePreferences(start).workspace.desktopWidgets).toBeUndefined();
 });

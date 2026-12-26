@@ -19,6 +19,8 @@ import { measureIcons } from './icon-grid';
 
 export type DesktopIconsHere = {
   movable: boolean;
+  /** They scroll with the widgets below them. */
+  scrolls: boolean;
   /** An icon hangs over the bin. */
   hovered: boolean;
   hover: (over: boolean) => void;
@@ -33,6 +35,7 @@ export function useDesktopIcons({
   on,
   lists,
   small,
+  scrolls,
   area,
   sorted,
   discard,
@@ -41,6 +44,7 @@ export function useDesktopIcons({
   on: boolean;
   lists: Partial<Record<string, readonly WidgetRow[]>>;
   small: boolean;
+  scrolls: boolean;
   area: { width: number; height: number };
   sorted: boolean;
   discard: (id: string) => void;
@@ -97,6 +101,7 @@ export function useDesktopIcons({
 
   return {
     movable: on,
+    scrolls,
     hovered,
     hover,
     rows,

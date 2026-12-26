@@ -448,3 +448,110 @@ body:has(.theme-shell) .desktop-search-query {
   margin: 0;
   pointer-events: none;
 }
+/* The icons lie above the widgets, but only the icons themselves are in the way of the pointer. */
+.desktop-widgets {
+  position: fixed;
+  left: var(--shell-left);
+  top: var(--shell-top);
+  width: var(--shell-width);
+  height: var(--shell-height);
+  overflow: hidden;
+  pointer-events: none;
+}
+.theme-shell:has(.desktop-widgets) [part~="desktop.icons"] {
+  pointer-events: none;
+}
+.theme-shell:has(.desktop-widgets) [part~="desktop.icons"] > * {
+  pointer-events: auto;
+}
+.desktop-widget {
+  --orbis-tile: 160px;
+  --tile-gap: 10px;
+  position: absolute;
+  box-sizing: border-box;
+  width: var(--orbis-tile);
+  pointer-events: auto;
+  touch-action: pinch-zoom;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+.desktop-widget:is([data-size="medium"], [data-size="large"]) {
+  width: calc(var(--orbis-tile) * 2 + var(--tile-gap));
+}
+.desktop-widget[data-dragging] {
+  z-index: 1;
+}
+:where([part~="desktop.widget.grip"]) {
+  display: none;
+}
+.shell-desktop {
+  position: fixed;
+  left: var(--shell-left);
+  top: var(--shell-top);
+  width: var(--shell-width);
+  height: var(--shell-height);
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+}
+.theme-shell .shell-desktop [part~="desktop.icons"] {
+  position: static;
+  width: auto;
+  height: auto;
+}
+.theme-shell .shell-desktop [part~="desktop.icons"] [data-icon] {
+  touch-action: pan-y pinch-zoom;
+}
+.desktop-widgets[data-column] {
+  position: static;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: auto;
+  height: auto;
+  padding: 10px;
+}
+.desktop-widgets[data-column] .desktop-widget {
+  position: relative;
+  max-width: 100%;
+  touch-action: pan-y pinch-zoom;
+}
+.orbis-dialog-content > .orbis-dialog-section.add-widget {
+  max-height: min(70dvh, 640px);
+  padding-bottom: 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+}
+.add-widget h3 {
+  margin: 0 0 8px;
+  font: inherit;
+  font-weight: 700;
+}
+.add-widget-offers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 8px;
+}
+.add-widget-offer {
+  position: relative;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+.add-widget-offer .desktop-widget {
+  position: relative;
+}
+.add-widget-press {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+}
+@media (max-width: 760px) {
+  .add-widget-offers {
+    justify-content: center;
+  }
+}

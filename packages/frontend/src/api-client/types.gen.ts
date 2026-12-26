@@ -683,6 +683,17 @@ export type DesktopPreferencesDto = {
                 };
             };
         };
+        desktopWidgets?: Array<{
+            key: string;
+            size: 'large' | 'medium' | 'small';
+            widget: string;
+            at?: {
+                from: 'left' | 'right';
+                x: number;
+                y: number;
+            };
+            only?: string;
+        }>;
     };
 };
 

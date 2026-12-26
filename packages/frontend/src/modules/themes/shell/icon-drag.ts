@@ -11,7 +11,7 @@ function dropAt(x: number, y: number, self?: Element): DropOn {
   const icon = target?.closest('[data-icon]');
   if (icon && icon === self) return { x, y };
   if (icon?.getAttribute('data-icon') === binIcon || target?.closest('[data-window="page:bin"]')) return { bin: true };
-  return target && (icon || barePlace(target)) ? { x, y } : null;
+  return target && (icon || target.closest('[data-desk-widget]') || barePlace(target)) ? { x, y } : null;
 }
 
 /** The icon itself stays while a pale copy follows the pointer. Escape gives up. */
@@ -19,12 +19,15 @@ export function useIconDrag({
   id,
   movable,
   removable,
+  hold,
   over,
   drop,
 }: {
   id: string | undefined;
   movable: boolean;
   removable: boolean;
+  /** A finger scrolls here, so it has to rest before it carries the icon away. */
+  hold: boolean;
   /** Whether letting go now would throw it away. */
   over: (bin: boolean) => void;
   drop: (id: string, place: NonNullable<DropOn>) => void;
@@ -45,6 +48,7 @@ export function useIconDrag({
     };
     stop.current?.();
     stop.current = followDrag(icon, down, {
+      hold,
       begin: () => {
         moved.current = true;
         copy = icon.cloneNode(true) as HTMLElement;

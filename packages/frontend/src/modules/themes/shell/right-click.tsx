@@ -18,6 +18,7 @@ import { useTemplateActions, type ShellActions } from '@/modules/widgets/templat
 import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { appRow, useThemeScope } from '../templates/theme-scope';
+import { useWidgetMenu } from './desk-widgets-here';
 import { binIcon } from './icon-drag';
 import { drawMenuPart } from './menu-lines';
 import { SmallPictures } from './pictures';
@@ -74,6 +75,7 @@ export const defaultMenus: Record<MenuName, readonly TemplateNode[]> = {
     item('sort-icons', 'Sort icons by type', { target: ['type'] }),
     item('sort-icons', 'Order icons as pinned', { target: ['default'] }),
     line,
+    item('add-widget', 'Add widget…'),
     item('add-link', 'Add external link'),
     item('add-app', 'Add custom app'),
     line,
@@ -100,6 +102,14 @@ export const defaultMenus: Record<MenuName, readonly TemplateNode[]> = {
     item('delete-icon', 'Delete'),
     item('empty-bin', 'Empty Recycle Bin'),
   ],
+  'menu.widget': [
+    item('size-widget', 'Small', { target: ['small'] }),
+    item('size-widget', 'Medium', { target: ['medium'] }),
+    item('size-widget', 'Large', { target: ['large'] }),
+    line,
+    item('refresh-widget', 'Refresh'),
+    item('remove-widget', 'Remove'),
+  ],
 };
 
 const actionsIn = (nodes: readonly TemplateNode[]): string[] =>
@@ -118,10 +128,13 @@ export function RightClick({
   menus,
   host,
   windowOf,
+  actions,
 }: {
   menus: Menus;
   host: Pick<TemplateHost, 'asset' | 'picture'>;
   windowOf: (id: string) => MenuWindow | undefined;
+  /** What the desktop itself can do. */
+  actions?: ShellActions | undefined;
 }) {
   const [spot, setSpot] = useState<Spot>();
   const before = useRef<HTMLElement | null>(null);
@@ -147,7 +160,7 @@ export function RightClick({
   if (!spot) return null;
   const window_ = spot.window === undefined ? undefined : windowOf(spot.window);
   if (spot.name === 'menu.window' && !window_) return null;
-  const shown = { spot, host, window: window_, before, newest, close: () => setSpot(undefined) };
+  const shown = { spot, host, actions, window: window_, before, newest, close: () => setSpot(undefined) };
   const nodes = menus[spot.name];
   const plain = <OpenMenu {...shown} nodes={defaultMenus[spot.name]} />;
   if (!nodes) return <div key={spot.at}>{plain}</div>;
@@ -162,6 +175,7 @@ function OpenMenu({
   spot,
   nodes,
   host,
+  actions,
   window: about,
   before,
   newest,
@@ -170,6 +184,7 @@ function OpenMenu({
   spot: Spot;
   nodes: readonly TemplateNode[];
   host: Pick<TemplateHost, 'asset' | 'picture'>;
+  actions: ShellActions | undefined;
   window: MenuWindow | undefined;
   before: { current: HTMLElement | null };
   newest: { current: number };
@@ -183,7 +198,8 @@ function OpenMenu({
   const found = installed?.find(({ info }) => info.urn === urn);
   const tasks = useTasks(Boolean(urn)).data?.tasks;
   const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps, task: workingApps(tasks).get(found.info.urn) });
-  const { press, ticked } = useTemplateActions(about?.actions);
+  const { press, ticked } = useTemplateActions(about?.actions ?? actions);
+  const widget = useWidgetMenu(spot.widget);
   const every = spot.name === 'menu.app' ? withEveryAction(nodes) : nodes;
   const openable = Boolean(urn && press({ action: 'open-app-tab', target: urn }));
   const scope = useThemeScope(every, {
@@ -212,6 +228,7 @@ function OpenMenu({
         'icon.bin': spot.icon === binIcon,
         'icon.fixed': spot.icon?.startsWith('page:') === true,
       }),
+      ...(spot.name === 'menu.widget' && { 'widget.title': widget.title ?? spot.title, 'widget.sizes': widget.sizes }),
     },
   });
   const format = useFormat();
@@ -221,11 +238,12 @@ function OpenMenu({
     const aboutIcon = action.action.endsWith('-icon') && (spot.icon ?? (spot.app && `app:${spot.app}`));
     const target = action.target ?? (aboutIcon || (spot.name === 'menu.app' ? spot.app : undefined));
     const done =
-      action.action === 'open-icon'
+      (spot.widget && widget.run(action)) ||
+      (action.action === 'open-icon'
         ? spot.removed
           ? undefined
           : pressOf({ row: { id: spot.icon ?? '' } }, { press })
-        : press({ action: action.action, ...(target && { target }) });
+        : press({ action: action.action, ...(target && { target }) }));
     return (
       done &&
       (() => {
@@ -241,7 +259,7 @@ function OpenMenu({
       drawMenuPart(node, children, menuHost, (line) => ({
         run: run(line),
         grey: line.press?.action === 'empty-bin',
-        ticked: line.press && ticked(line.press),
+        ticked: line.press && (widget.ticked(line.press) ?? ticked(line.press)),
       })),
   };
   const lines: ReactNode = <TemplateView nodes={resolveTemplate(every, scope, format)} host={menuHost} />;
