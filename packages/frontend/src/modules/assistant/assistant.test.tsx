@@ -35,6 +35,7 @@ const claude = {
   state: 'ready' as const,
   chosen: true,
   hint: 'Uses the installation and sign-in of one.',
+  plan: 'Claude Max 5x subscription',
 };
 const codex = { ...claude, id: 'codex:one', name: 'Codex', company: 'OpenAI' };
 const action: AssistantAction = {
@@ -265,8 +266,8 @@ it('deletes a conversation after a confirmation and starts empty', async () => {
 it('says that it is off, and uses an AI tool only after a person chose whose it is', async () => {
   installed = [
     { ...claude, state: 'found', chosen: false, hint: 'Belongs to one.' },
-    { ...claude, id: 'claude:two', account: 'two', state: 'found', chosen: false, hint: 'Belongs to two.' },
-    { ...codex, id: 'codex', account: undefined, state: 'missing', chosen: false, hint: '' },
+    { ...claude, id: 'claude:two', account: 'two', state: 'found', chosen: false, hint: 'Belongs to two.', plan: undefined },
+    { ...codex, id: 'codex', account: undefined, state: 'missing', chosen: false, hint: '', plan: undefined },
   ];
   status = { enabled: false, program: null, programs: [] };
   show();
@@ -276,6 +277,7 @@ it('says that it is off, and uses an AI tool only after a person chose whose it 
   await userEvent.click(screen.getByRole('switch', { name: 'Allow questions' }));
   await waitFor(() => expect(sent('PUT', '/api/assistant').map(([, init]) => init?.body)).toEqual(['{"enabled":true}']));
   expect(await screen.findByText('Claude Code of one')).toBeInTheDocument();
+  expect(screen.getAllByText('Claude Max 5x subscription')).toHaveLength(1);
   expect(screen.getByRole('switch', { name: 'Allow questions' })).toBeChecked();
   expect(screen.queryByRole('button', { name: 'Ask Orbis' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /^Use / })).toHaveLength(2);

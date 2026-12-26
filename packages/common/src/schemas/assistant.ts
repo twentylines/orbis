@@ -53,6 +53,8 @@ export type AssistantProgram = {
   company: string;
   account?: string;
   managed?: boolean;
+  /** The subscription that answers count against, in the words of its company. */
+  plan?: string;
   models?: AssistantModel[];
   refreshing?: boolean;
   /** Found is there, but nobody has chosen it, so it gets nothing. */

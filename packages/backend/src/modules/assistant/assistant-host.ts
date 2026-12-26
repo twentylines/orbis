@@ -66,10 +66,11 @@ export async function identifyProgram(program: string, signal: AbortSignal): Pro
 /** Starts the program locked in, without a question, to see whether it is signed in and stays locked in. */
 export async function checkProgram(program: string, sha256: string, signal: AbortSignal) {
   const answer = await whole(await open('/v1/assistant/check', { program, sha256 }, within(60_000, signal)));
-  const { state, reason } = isRecord(answer) ? answer : {};
+  const { state, reason, plan } = isRecord(answer) ? answer : {};
   return {
     state: (['ready', 'signed-out'] as const).find((one) => one === state) ?? ('blocked' as const),
     reason: typeof reason === 'string' ? reason : '',
+    plan: typeof plan === 'string' ? plan : undefined,
   };
 }
 

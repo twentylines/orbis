@@ -465,7 +465,7 @@ fn ready(descriptors: [RawFd; 3], limit: Duration) -> [bool; 3] {
     wait.map(|one| one.revents != 0)
 }
 
-type Known = HashMap<String, (Instant, &'static str, String)>;
+type Known = HashMap<String, (Instant, Value)>;
 
 pub struct Assistant {
     /// How this program is started again to lock the other one in.
@@ -603,29 +603,23 @@ impl Assistant {
             stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
         );
         let known = files::locked(&self.known).get(&key).cloned();
-        let (state, reason) = match known {
-            Some((at, state, reason)) if at.elapsed() < Duration::from_secs(30) => (state, reason),
+        Ok(match known {
+            Some((at, answer)) if at.elapsed() < Duration::from_secs(30) => answer,
             _ => {
+                let no = |state: &str, reason: String| json!({ "state": state, "reason": reason });
                 let answer = match self.check(program, &account, file, stream) {
                     Ok(answer) => answer,
                     Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => return Err(error),
-                    Err(error) if error.kind() == io::ErrorKind::NotFound => ("signed-out", String::new()),
-                    Err(error) => ("blocked", error.to_string()),
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => no("signed-out", String::new()),
+                    Err(error) => no("blocked", error.to_string()),
                 };
-                files::locked(&self.known).insert(key, (Instant::now(), answer.0, answer.1.clone()));
+                files::locked(&self.known).insert(key, (Instant::now(), answer.clone()));
                 answer
             }
-        };
-        Ok(json!({ "state": state, "reason": reason }))
+        })
     }
 
-    fn check(
-        &self,
-        program: &Program,
-        account: &Account,
-        file: PathBuf,
-        stream: &UnixStream,
-    ) -> io::Result<(&'static str, String)> {
+    fn check(&self, program: &Program, account: &Account, file: PathBuf, stream: &UnixStream) -> io::Result<Value> {
         let mut running = self.start(
             program,
             account,
@@ -676,7 +670,11 @@ impl Assistant {
             listen(&mut errors, &mut said);
             return Err(refuse(crate::command::last_words(&said)));
         }
-        Ok((if good { "ready" } else { "signed-out" }, String::new()))
+        Ok(if good {
+            json!({ "state": "ready", "reason": "", "plan": running.sign_in.plan() })
+        } else {
+            json!({ "state": "signed-out", "reason": "" })
+        })
     }
 
     fn start(&self, program: &Program, account: &Account, job: Job) -> io::Result<Running> {
@@ -916,7 +914,7 @@ impl Assistant {
             && matches!(*kind, "signed-out" | "blocked" | "unlocked")
         {
             let state = if *kind == "signed-out" { "signed-out" } else { "blocked" };
-            files::locked(&self.known).insert(known, (Instant::now(), state, words.clone()));
+            files::locked(&self.known).insert(known, (Instant::now(), json!({ "state": state, "reason": words })));
         }
         let last = match end {
             None => json!({ "done": true }),
@@ -1208,7 +1206,11 @@ pub mod tests {
 
     fn login(letter: &str, expires: u8) -> String {
         let token = letter.repeat(24);
-        json!({ "claudeAiOauth": { "accessToken": token, "refreshToken": token, "expiresAt": expires } }).to_string()
+        json!({ "claudeAiOauth": {
+            "accessToken": token, "refreshToken": token, "expiresAt": expires,
+            "subscriptionType": "max", "rateLimitTier": "default_claude_max_5x",
+        } })
+        .to_string()
     }
 
     #[test]
@@ -1389,7 +1391,7 @@ pub mod tests {
         let (ours, theirs) = UnixStream::pair().unwrap();
         assert_eq!(
             assistant.signed_in(&whole, &theirs).unwrap(),
-            json!({ "state": "ready", "reason": "" })
+            json!({ "state": "ready", "reason": "", "plan": "max_5x" })
         );
         files::locked(&assistant.known).clear();
         drop(ours);

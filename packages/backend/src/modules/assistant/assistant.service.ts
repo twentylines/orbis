@@ -52,7 +52,7 @@ import {
   maximumConversation,
   maximumConversations,
 } from './assistant-store';
-import { describeReview, draftOf, lookOf, programHint, programProblem, programs, question, rules } from './assistant-text';
+import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, question, rules } from './assistant-text';
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
@@ -331,8 +331,8 @@ export class AssistantService implements OnModuleDestroy {
   private async condition(kind: string, chosen: ChosenProgram, signal: AbortSignal) {
     try {
       const sha256 = await this.approved(kind, chosen, signal);
-      const { state, reason } = await checkProgram(chosen.id, sha256, signal);
-      return { state, why: reason, ...(state === 'ready' ? await this.catalogue(chosen.id, sha256, signal) : {}) };
+      const { state, reason, plan } = await checkProgram(chosen.id, sha256, signal);
+      return { state, why: reason, plan: planName(kind, plan), ...(state === 'ready' ? await this.catalogue(chosen.id, sha256, signal) : {}) };
     } catch (error) {
       signal.throwIfAborted();
       return { state: 'blocked' as const, why: this.words(error) };

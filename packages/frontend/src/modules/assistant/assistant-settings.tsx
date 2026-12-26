@@ -139,7 +139,7 @@ export function AssistantSettings() {
         <p>{problem}</p>
       ) : data && !data.enabled ? null : data && !looking ? (
         <ul className="docker-tailscale-list">
-          {data.programs.map(({ id, name, account, state, chosen, hint, managed }, index) => {
+          {data.programs.map(({ id, name, account, state, chosen, hint, managed, plan }, index) => {
             const program = id.split(':')[0] ?? '';
             const install =
               !data.programs.some((one) => one.managed && one.id.startsWith(`${program}:`)) &&
@@ -151,6 +151,7 @@ export function AssistantSettings() {
               <li key={id}>
                 <div>
                   <strong>{label}</strong>
+                  {plan ? <small className="assistant-plan">{plan}</small> : null}
                   {hint ? <small>{hint}</small> : null}
                 </div>
                 <span>{states[state]}</span>

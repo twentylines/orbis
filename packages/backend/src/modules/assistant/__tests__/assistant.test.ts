@@ -43,7 +43,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { AssistantController } from '../assistant.controller';
 import { AssistantService } from '../assistant.service';
-import { describeReview } from '../assistant-text';
+import { describeReview, planName } from '../assistant-text';
 
 /** What the Host really says. Its own test holds it to the same file. */
 const hostSays = JSON.parse(
@@ -390,7 +390,11 @@ it('never picks the program of an account by itself', async () => {
   expect(asked).toEqual(['/v1/assistant']);
   expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(400);
   expect(await (await choose('claude:anna')).json()).toMatchObject({
-    programs: [{ id: 'claude:anna', state: 'ready', chosen: true }, { id: 'claude:ben', state: 'found' }, { id: 'codex' }],
+    programs: [
+      { id: 'claude:anna', state: 'ready', chosen: true, plan: 'Claude Max 5x subscription' },
+      { id: 'claude:ben', state: 'found' },
+      { id: 'codex' },
+    ],
   });
   await ended((await ask('Hello')).id);
   expect(questions).toMatchObject([{ program: 'claude:anna', sha256: hash }]);
@@ -398,6 +402,19 @@ it('never picks the program of an account by itself', async () => {
   await choose('claude:anna', false);
   expect((await send('POST', '/messages', { text: 'hi', program: 'claude:anna' })).status).toBe(400);
   expect(questions).toHaveLength(1);
+});
+
+it.each([
+  ['claude', 'pro', 'Claude Pro subscription'],
+  ['claude', 'max_20x', 'Claude Max 20x subscription'],
+  ['codex', 'plus', 'ChatGPT Plus subscription'],
+  ['codex', 'prolite', 'ChatGPT Pro Lite subscription'],
+  ['codex', 'free', 'ChatGPT Free'],
+  ['codex', 'self_serve_business_usage_based', 'ChatGPT Business subscription'],
+  ['codex', 'api', 'API key, billed by use'],
+  ['codex', undefined, undefined],
+])('names the subscription of %s %s', (kind, plan, name) => {
+  expect(planName(kind, plan)).toBe(name);
 });
 
 it('gives a conversation only to what the maker published, also after a change', async () => {

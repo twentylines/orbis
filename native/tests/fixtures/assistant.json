@@ -25,7 +25,7 @@
   },
   "/v1/assistant/check": {
     "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
-    "answer": { "state": "ready", "reason": "" }
+    "answer": { "state": "ready", "reason": "", "plan": "max_5x" }
   },
   "/v1/assistant/models": {
     "body": { "program": "claude:anna", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "refresh": false },

@@ -22,6 +22,16 @@ export const programs: Record<string, { name: string; company: string }> = {
   codex: { name: 'Codex', company: 'OpenAI' },
 };
 
+const plans: Record<string, string> = { prolite: 'Pro Lite', promax: 'Pro Max', team: 'Business', edu: 'Edu' };
+
+export function planName(kind: string, plan?: string) {
+  if (!plan) return undefined;
+  if (plan === 'api') return 'API key, billed by use';
+  const maker = kind === 'claude' ? 'Claude' : 'ChatGPT';
+  const name = plan.startsWith('self_serve_business') ? 'Business' : plan.startsWith('enterprise') ? 'Enterprise' : plans[plan];
+  return `${maker} ${name ?? plan.replace(/_/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase())}${plan === 'free' ? '' : ' subscription'}`;
+}
+
 /** What a person needs to know about one AI tool on this server. */
 export const programHint = (state: AssistantProgram['state'], name: string, account?: string, reason?: string) => {
   switch (state) {

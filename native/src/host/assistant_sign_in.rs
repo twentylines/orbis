@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use super::packages::refuse;
 use crate::files;
 use crate::json::Json;
+use crate::tls::unbase64;
 
 const MOST: u64 = 256 << 10;
 /// Two answers of the same account may renew its sign-in at the same time.
@@ -85,6 +86,29 @@ fn parse(mut file: File) -> io::Result<Value> {
     let mut text = String::new();
     Read::by_ref(&mut file).take(MOST).read_to_string(&mut text)?;
     serde_json::from_str(&text).map_err(|_| refuse("The sign-in of this program cannot be read."))
+}
+
+fn plan(given: &Value) -> Option<String> {
+    let name = if let Some(claude) = given.get("claudeAiOauth") {
+        let kind = claude["subscriptionType"].as_str()?;
+        let tier = claude["rateLimitTier"].text().trim_start_matches("default_claude_");
+        if tier.starts_with(&format!("{kind}_")) {
+            tier
+        } else {
+            kind
+        }
+        .to_owned()
+    } else if let Some(token) = given["tokens"]["id_token"].as_str() {
+        let claims: Value = serde_json::from_slice(&unbase64(token.split('.').nth(1)?)?).ok()?;
+        claims["https://api.openai.com/auth"]["chatgpt_plan_type"]
+            .as_str()?
+            .to_owned()
+    } else {
+        given["OPENAI_API_KEY"].as_str()?;
+        "api".to_owned()
+    };
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    (!name.is_empty() && name.len() <= 40 && name.bytes().all(plain)).then_some(name)
 }
 
 fn load(path: &Path) -> io::Result<Value> {
@@ -200,6 +224,11 @@ impl SignIn {
 
     pub fn given(&self) -> &Value {
         &self.given
+    }
+
+    /// The name of the subscription alone, nothing else about the person.
+    pub fn plan(&self) -> Option<String> {
+        plan(&self.given)
     }
 
     /// The folder in the locked file system that holds the copy. It stays there as long as it is open here.
@@ -318,6 +347,28 @@ mod tests {
 
     fn at(path: &Path) -> Value {
         serde_json::from_slice(&fs::read(path).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn names_only_the_subscription() {
+        let of = |given: Value| plan(&given);
+        let claude = |kind: &str, tier: &str| {
+            of(json!({ "claudeAiOauth": { "subscriptionType": kind, "rateLimitTier": tier } }))
+        };
+        assert_eq!(claude("max", "default_claude_max_5x").unwrap(), "max_5x");
+        assert_eq!(claude("team", "default_claude_max_5x").unwrap(), "team");
+        assert_eq!(claude("pro", "").unwrap(), "pro");
+        assert_eq!(claude("pro\nanna@example.com", ""), None);
+        assert_eq!(of(json!({ "claudeAiOauth": {} })), None);
+        // {"email":"anna@example.com","https://api.openai.com/auth":{"chatgpt_plan_type":"plus"}}
+        let token = "e30.eyJlbWFpbCI6ImFubmFAZXhhbXBsZS5jb20iLCJodHRwczovL2FwaS5vcGVuYWkuY29tL2F1dGgiOnsiY2hhdGdwdF9wbGFuX3R5cGUiOiJwbHVzIn19.x";
+        assert_eq!(of(json!({ "tokens": { "id_token": token } })).unwrap(), "plus");
+        assert_eq!(of(json!({ "tokens": { "id_token": "broken" } })), None);
+        assert_eq!(
+            of(json!({ "OPENAI_API_KEY": "secret", "tokens": null })).unwrap(),
+            "api"
+        );
+        assert_eq!(of(Value::Null), None);
     }
 
     #[test]

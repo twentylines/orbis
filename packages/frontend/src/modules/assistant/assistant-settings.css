@@ -15,6 +15,9 @@
 .assistant-settings li:last-child {
   padding-bottom: 0;
 }
+.assistant-settings .assistant-plan {
+  color: inherit;
+}
 .assistant-actions {
   display: flex;
   flex-wrap: wrap;
