@@ -1,4 +1,6 @@
 import type Dockerode from 'dockerode';
+import type { Request } from 'express';
+import { ClusterIngress } from '../cluster/cluster-peer.controller';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { TransferIngress } from './transfer-ingress';
@@ -82,6 +84,82 @@ it('accepts only the actual current core deployment and exact managed proxy endp
   });
   required(proxy.NetworkSettings.Networks.owned_main).IPAddress = '172.20.0.4';
   await expect(guard.addresses('172.20.0.3')).resolves.toEqual([]);
+});
+
+function adopted() {
+  const old = '/var/lib/orbis/state/installations/previous';
+  core.Name = '/runtipi';
+  proxy.Name = '/runtipi-reverse-proxy';
+  for (const container of [core, proxy]) {
+    container.Config.Labels['com.docker.compose.project.working_dir'] = old;
+    container.Config.Labels['com.docker.compose.project.config_files'] = `${old}/docker-compose.yml`;
+  }
+  required(core.Mounts[0]).Source = `${old}/docker-compose.yml`;
+  required(proxy.Mounts[0]).Source = `${old}/traefik`;
+  core.Mounts.push({ ...required(proxy.Mounts[0]), Destination: '/data/traefik' });
+}
+
+it('recognises an adopted proxy by the same live Traefik bind even when the dashboard has moved', async () => {
+  adopted();
+  const guard = ingress();
+  await expect(guard.addresses('::ffff:172.20.0.3')).resolves.toEqual(['172.20.0.3']);
+  core.Config.Labels = labels('runtipi');
+  required(core.Mounts[0]).Source = `${root}/docker-compose.yml`;
+  await expect(guard.addresses('172.20.0.3')).resolves.toEqual(['172.20.0.3']);
+  await expect(guard.addresses('172.20.0.4')).resolves.toEqual([]);
+  await expect(guard.addresses('203.0.113.5')).resolves.toEqual([]);
+});
+
+it('accepts a LAN pairing request through an adopted proxy but still checks the original client', async () => {
+  adopted();
+  const guard = new ClusterIngress({ get: () => ({ trustedProxyIps: [] }) } as unknown as ConfigurationService, ingress());
+  const request = (ip: string) =>
+    ({
+      socket: { remoteAddress: '::ffff:172.20.0.3' },
+      ip,
+      secure: false,
+      rawHeaders: ['X-Forwarded-For', ip, 'X-Forwarded-Proto', 'http'],
+      headers: { 'x-forwarded-for': ip, 'x-forwarded-proto': 'http', 'x-real-ip': ip },
+    }) as unknown as Request;
+  await expect(guard.address(request('192.168.0.30'))).resolves.toBe('192.168.0.30');
+  await expect(guard.address(request('203.0.113.5'))).rejects.toThrow('private LAN');
+});
+
+it.each([
+  [
+    'a different project',
+    () => {
+      proxy.Config.Labels['com.docker.compose.project'] = 'neighbor';
+    },
+  ],
+  [
+    'a different reverse proxy',
+    () => {
+      proxy.Name = '/other';
+    },
+  ],
+  [
+    'a different directory',
+    () => {
+      required(proxy.Mounts[0]).Source = '/other/traefik';
+    },
+  ],
+  [
+    'a missing bind',
+    () => {
+      core.Mounts.pop();
+    },
+  ],
+  [
+    'a different network endpoint',
+    () => {
+      required(required(network.Containers)[proxyId]).EndpointID = 'changed';
+    },
+  ],
+] as const)('refuses an adopted deployment with %s', async (_name, change) => {
+  adopted();
+  change();
+  await expect(ingress().addresses('172.20.0.3')).resolves.toEqual([]);
 });
 
 it.each([
