@@ -511,5 +511,16 @@
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
   "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
-  "DASHBOARD_MEMORY_ESTIMATED": "估算"
+  "DASHBOARD_MEMORY_ESTIMATED": "估算",
+  "ASK_QUEUED": "完成后发送",
+  "ASK_QUEUED_LEFT": "尚未发送",
+  "ASK_QUEUED_SENDING": "正在发送…",
+  "ASK_QUEUED_STEER": "引导",
+  "ASK_QUEUED_SEND": "发送",
+  "ASK_QUEUED_REMOVE": "移除",
+  "ASK_CALL_OK": "需要你的确认",
+  "ASK_CALL_ANSWER": "有一个问题",
+  "ASK_CALL_COUNT": "{{number}} 项待处理",
+  "ASK_CALL_OPEN": "打开",
+  "ASK_CALL_REPLY": "回答"
 }

@@ -25,14 +25,16 @@ import type {
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
-import { Fragment, useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
+import { ErrorDetails } from '@/components/error-details/error-details';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
 import { AskView } from './ask-view';
+import { waitingIn } from './ask-waiting';
 
 export type NameOf = (app: string) => string | undefined;
 type OpenerOf = (app: string) => (() => void) | undefined;
@@ -63,8 +65,29 @@ const wentWrong = (state: AssistantAction['state']) => state === 'failed' || sta
 const saidOf = (one: Seen) =>
   one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
 
+/** The assistant did the same thing again, and then it worked. */
+const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
+  one.type === 'action' &&
+  wentWrong(one.state) &&
+  parts
+    .slice(parts.indexOf(one) + 1)
+    .some((next) => next.type === 'action' && next.state === 'done' && next.title === one.title && next.server?.id === one.server?.id);
+
 /** What was looked at or done without a question, as small tiles. A press shows the details. */
-function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: boolean; nameOf: NameOf; onPage: OpenPage }) {
+function Looks({
+  looks,
+  parts,
+  busy,
+  nameOf,
+  onPage,
+}: {
+  looks: readonly Seen[];
+  /** The whole answer. */
+  parts: readonly AssistantPart[];
+  busy: boolean;
+  nameOf: NameOf;
+  onPage: OpenPage;
+}) {
   const [shown, setShown] = useState<number>();
   const id = useId();
   const open = shown === undefined ? undefined : looks[shown];
@@ -107,7 +130,7 @@ function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: 
               {reading ? (
                 <AskSpinner size={18} />
               ) : did && wentWrong(did.state) ? (
-                <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
+                <IconAlertTriangle size={18} data-bad={wasRepeated(one, parts) ? undefined : ''} aria-hidden="true" />
               ) : did ? (
                 <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
               ) : page ? (
@@ -153,7 +176,7 @@ const verbs: Record<string, string> = {
 
 /** The steps Orbis reported so far. The last one is still going on. */
 function Steps({ action }: { action: AssistantAction }) {
-  const { state, progress, result } = action;
+  const { state, progress } = action;
   const phase = progress?.phase ?? '';
   const [passed, setPassed] = useState<string[]>([]);
   useEffect(() => {
@@ -189,13 +212,24 @@ function Steps({ action }: { action: AssistantAction }) {
             ? ''
             : endings[state]}
       </span>
-      {result && (state === 'failed' || state === 'unsure') ? <span data-said="">{result}</span> : null}
     </output>
   );
 }
 
 /** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
-function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAction; pending: boolean; onDecide: Decide; onOpen?: () => void }) {
+function Permission({
+  action,
+  isBare,
+  pending,
+  onDecide,
+  onOpen,
+}: {
+  action: AssistantAction;
+  isBare?: boolean;
+  pending: boolean;
+  onDecide: Decide;
+  onOpen?: () => void;
+}) {
   const { title, subject, details, approval, state } = action;
   const target = approval?.target;
   const app = subject?.app;
@@ -206,7 +240,11 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
   const open = state === 'waiting' || action.reviewing;
   const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
   return (
-    <section part="chat.permission" className="ask-permission" aria-label={action.server ? `${title} on ${action.server.name}` : title}>
+    <section
+      part={isBare ? undefined : 'chat.permission'}
+      className="ask-permission"
+      aria-label={action.server ? `${title} on ${action.server.name}` : title}
+    >
       <div className="ask-permission-top">
         <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
         <b part="chat.permission.title">{title}</b>
@@ -287,6 +325,11 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
       ) : (
         <Steps action={action} />
       )}
+      {action.result && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
+        <div className="ask-reason">
+          <ErrorDetails error={action.result} />
+        </div>
+      ) : null}
       {onOpen ? (
         <div part="chat.permission.actions" className="ask-answers">
           <button part="button" type="button" data-yes="" aria-label={`Open ${subject?.name}`} onClick={onOpen}>
@@ -295,6 +338,26 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
         </div>
       ) : null}
     </section>
+  );
+}
+
+export type DecisionProps = {
+  part: AssistantAction | AssistantRequest;
+  /** Something around it is the card already. */
+  isBare?: boolean;
+  pending: boolean;
+  onDecide: Decide;
+  onAnswer: Given;
+  /** Opens the app this installed. */
+  onOpen?: () => void;
+};
+
+/** What the person has to allow or answer, in the conversation and wherever else Orbis asks for it. */
+export function Decision({ part, isBare, pending, onDecide, onAnswer, onOpen }: DecisionProps) {
+  return part.type === 'action' ? (
+    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onOpen={onOpen} />
+  ) : (
+    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} />
   );
 }
 
@@ -308,9 +371,6 @@ const blocksOf = (parts: readonly AssistantPart[]) =>
     else blocks.push({ looks: [part] });
     return blocks;
   }, []);
-/** Nothing goes on until the person answers this. */
-export const waitsFor = (message: AssistantMessage | undefined) =>
-  message?.parts.some((part) => (part.type === 'action' || part.type === 'request') && part.state === 'waiting') ?? false;
 export const stepOf = (message: AssistantMessage | undefined) =>
   message?.parts.flatMap((part) => (part.type === 'steps' ? part.steps : [])).find(({ state }) => state === 'doing')?.text;
 
@@ -343,7 +403,7 @@ function Answer({
   const isBusy =
     parts.at(-1)?.type === 'text' ||
     stepOf(message) !== undefined ||
-    waitsFor(message) ||
+    waitingIn(message).length > 0 ||
     parts.some((part) => (part.type === 'action' || part.type === 'compaction') && part.state === 'running');
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
@@ -351,21 +411,29 @@ function Answer({
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} nameOf={nameOf} onPage={onPage} />
-        ) : block.type === 'action' ? (
-          <Permission
+          <Looks key={index} looks={block.looks} parts={parts} busy={running && index === blocks.length - 1} nameOf={nameOf} onPage={onPage} />
+        ) : block.type === 'action' && wasRepeated(block, parts) ? (
+          <p key={block.id} part="chat.note" className="ask-note">
+            {block.title}: this did not work the first time
+          </p>
+        ) : block.type === 'action' || block.type === 'request' ? (
+          <Decision
             key={block.id}
-            action={block}
+            part={block}
             pending={deciding.has(block.id)}
             onDecide={onDecide}
+            onAnswer={onAnswer}
             onOpen={
-              !running && !block.server && block.state === 'done' && block.approval?.tool === 'install_app' && block.subject?.app
+              block.type === 'action' &&
+              !running &&
+              !block.server &&
+              block.state === 'done' &&
+              block.approval?.tool === 'install_app' &&
+              block.subject?.app
                 ? openerOf(block.subject.app)
                 : undefined
             }
           />
-        ) : block.type === 'request' ? (
-          <Request key={block.id} request={block} pending={deciding.has(block.id)} onAnswer={onAnswer} />
         ) : block.type === 'steps' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Plan key={index} {...block} />
@@ -406,6 +474,49 @@ function Answer({
   );
 }
 
+const handed = /^([^\n]+)\n\n[^\n]+:\n(`{3,})text\n([\s\S]+)\n\2$/;
+/** An error that was handed over with one press keeps its raw text folded. */
+function Asked({ text }: { text: string }) {
+  const [, summary, , error] = handed.exec(text) ?? [];
+  return summary && error ? <ErrorDetails summary={summary} error={error} /> : text;
+}
+
+/** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
+function useJoining(messages: readonly AssistantMessage[], queued: readonly AssistantQueued[]) {
+  const chat = useRef<HTMLDivElement>(null);
+  const before = useRef({ known: new Set<string>(), waiting: new Map<string, { text: string; top: number }>() });
+  useLayoutEffect(() => {
+    const { known, waiting } = before.current;
+    const bubbles = [...(chat.current?.querySelectorAll<HTMLElement>('[data-id]') ?? [])];
+    const place = (id: string) => bubbles.find(({ dataset }) => dataset.id === id);
+    const move = (id: string, top: number, kind: 'joins' | 'follows') => {
+      const bubble = place(id);
+      if (!bubble) return;
+      const row = bubble.nextElementSibling;
+      for (const one of kind === 'follows' && row instanceof HTMLElement ? [bubble, row] : [bubble]) {
+        one.style.setProperty('--ask-from', `${top - bubble.offsetTop}px`);
+        one.dataset.moves = kind;
+      }
+    };
+    const fresh = messages.filter(({ id, role }) => role === 'person' && !known.has(id));
+    let joined = false;
+    for (const [id, { text, top }] of waiting) {
+      if (queued.some((one) => one.id === id)) continue;
+      const at = fresh.findIndex(({ parts }) => parts.some((part) => part.type === 'text' && part.text === text));
+      const [read] = at < 0 ? [] : fresh.splice(at, 1);
+      if (!read) continue;
+      move(read.id, top, 'joins');
+      joined = true;
+    }
+    if (joined) for (const { id } of queued) move(id, waiting.get(id)?.top ?? place(id)?.offsetTop ?? 0, 'follows');
+    before.current = {
+      known: new Set(messages.map(({ id }) => id)),
+      waiting: new Map(queued.map(({ id, text }) => [id, { text, top: place(id)?.offsetTop ?? 0 }])),
+    };
+  }, [messages, queued]);
+  return chat;
+}
+
 export function AskChat({
   messages,
   queued,
@@ -420,6 +531,7 @@ export function AskChat({
   onDecide,
   onAnswer,
   onSend,
+  onSteer,
   onReply,
   onTakeBack,
   reveal,
@@ -440,13 +552,16 @@ export function AskChat({
   onDecide: Decide;
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
+  /** Missing while the answer that is being written takes nothing in. */
+  onSteer?: (message: AssistantQueued) => void;
   /** A button in something the assistant drew says this. */
   onReply: (text: string) => Promise<boolean>;
   onTakeBack: (message: AssistantQueued) => void;
   reveal: (name: string) => Promise<string>;
 }) {
+  const chat = useJoining(messages, queued);
   return (
-    <div part="chat" className="ask-chat" role="log" aria-label="Conversation">
+    <div ref={chat} part="chat" className="ask-chat" role="log" aria-label="Conversation">
       {/* The place in the conversation is the key, so a question stays the same element when the server answers. */}
       {[...messages, ...queued, ...(sent ? [sent] : [])].map((message, index) => {
         if (typeof message !== 'string' && 'role' in message && message.role === 'assistant')
@@ -465,17 +580,30 @@ export function AskChat({
             />
           );
         const waits = typeof message !== 'string' && 'text' in message ? message : undefined;
+        const isHeld = waits || (typeof message === 'string' && messages.at(-1)?.state === 'running');
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: Messages are only ever added at the end.
           <Fragment key={`message-${index}`}>
-            <p part="chat.question" className="ask-question" data-new={index >= from || undefined} data-waits={waits ? '' : undefined}>
-              {typeof message === 'string'
-                ? message
-                : 'role' in message
-                  ? message.parts.map((part) => (part.type === 'text' ? part.text : ''))
-                  : message.text}
-            </p>
-            {waits ? <Waiting message={waits} runs={running} pending={deciding.has(waits.id)} onSend={onSend} onTakeBack={onTakeBack} /> : null}
+            <div
+              part="chat.question"
+              className="ask-question"
+              data-id={typeof message === 'string' ? undefined : message.id}
+              data-new={index >= from || undefined}
+              data-waits={isHeld ? '' : undefined}
+            >
+              <Asked
+                text={
+                  typeof message === 'string'
+                    ? message
+                    : 'role' in message
+                      ? message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')
+                      : message.text
+                }
+              />
+            </div>
+            {waits ? (
+              <Waiting message={waits} runs={running} pending={deciding.has(waits.id)} onSend={onSend} onSteer={onSteer} onTakeBack={onTakeBack} />
+            ) : null}
           </Fragment>
         );
       })}

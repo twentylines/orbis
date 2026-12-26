@@ -8,10 +8,10 @@ import type {
   AssistantMode,
   AssistantPage,
   AssistantQueued,
-  AssistantRequest,
+  AssistantReport,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
@@ -24,13 +24,15 @@ import { useRefusal } from '@/lib/use-refusal';
 import { useAppStoreState } from '@/stores/app-store';
 import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
-import { readyPrograms, saveChoice, savedChoice, usableChoice } from './ask-models';
-import type { RequestAnswer } from './ask-agent';
-import { stepOf, waitsFor } from './ask-chat';
+import { dropConversation, keepConversation } from './ask-kept';
+import { readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
+import { stepOf } from './ask-chat';
+import { waitingIn } from './ask-waiting';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
 import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
+import { useDecisions } from './use-decisions';
 
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
@@ -49,6 +51,7 @@ const pages: Record<AssistantPage, string> = {
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
+type Question = { question: string; conversation?: string; context?: AssistantReport };
 
 /** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
 export function useAsk({
@@ -57,6 +60,7 @@ export function useAsk({
   onLeave,
   home = 'search',
   first = null,
+  resumes,
 }: {
   open: boolean;
   scope: AskScope;
@@ -65,6 +69,8 @@ export function useAsk({
   home?: AskView;
   /** The conversation it starts with. */
   first?: string | null;
+  /** The conversation it goes to by itself while nobody does anything else here. */
+  resumes?: string;
 }) {
   const { user, assistantReady } = useAppContext();
   const client = useQueryClient();
@@ -75,7 +81,7 @@ export function useAsk({
   const cluster = useContext(ClusterContext);
   const [text, setText] = useState('');
   const [selected, setSelected] = useState(0);
-  const [view, setView] = useState<AskView>(home);
+  const [view, setView] = useState<AskView>(first ? 'chat' : home);
   const [id, setId] = useState(first);
   const [notice, setNotice] = useState<{ id: string; detail: string }>();
   const [removing, setRemoving] = useState<KnownApp>();
@@ -84,12 +90,12 @@ export function useAsk({
   const [sent, setSent] = useState<{ text: string; from: number }>();
   const [wishedMode, setWishedMode] = useState<AssistantMode>();
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
-  const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
   const { rows: found, asks, pending, nameOf, launchOf } = useAskRows(text, scope, open && view === 'search');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
+  const { deciding, setBusy, decide, answer } = useDecisions(id, conversation);
   const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
   const list = useQuery({
     queryKey: listKey,
@@ -115,6 +121,11 @@ export function useAsk({
 
   const programs = readyPrograms(status.data);
   const choice = usableChoice(programs, [local, data?.choice, status.data?.choice]);
+  useEffect(() => {
+    if (status.data) saveOffer(user.id, status.data);
+  }, [status.data, user.id]);
+  const isKnown = choice !== undefined;
+  const last = useMemo(() => (isKnown ? undefined : savedOffer(user.id)), [isKnown, user.id]);
   const missing = ai
     ? status.isError
       ? status.error.message
@@ -126,25 +137,19 @@ export function useAsk({
 
   const messages = data?.messages ?? [];
   const queued = data?.queued ?? [];
-  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? 'ask';
-  const setBusy = (item: string, isBusy: boolean) =>
-    setDeciding((now) => {
-      const next = new Set(now);
-      if (isBusy) next.add(item);
-      else next.delete(item);
-      return next;
-    });
+  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? last?.mode ?? 'ask';
   const ask = useMutation({
     meta: { invalidates: false },
-    mutationFn: async (question: string) => {
+    mutationFn: async ({ question, conversation: into, context }: Question) => {
       if (!choice) throw new Error(missing ?? 'The AI tools are still loading. Try again.');
       const answered = requestJson('/api/assistant/messages', {
         body: {
-          ...(view === 'chat' && id ? { conversation: id } : {}),
+          ...(into ? { conversation: into } : {}),
+          ...(context ? { context } : {}),
           program: choice.program.id,
           model: choice.model.id,
           effort: choice.effort,
-          mode,
+          mode: context ? (wishedMode ?? status.data?.mode ?? 'ask') : mode,
           text: question,
         },
         timeout: 30_000,
@@ -152,13 +157,16 @@ export function useAsk({
       }) as Promise<AssistantConversation>;
       return answered;
     },
-    onSuccess: (next) => {
+    onSuccess: (next, { context }) => {
       show(next);
       setId(next.id);
+      if (context && reported.current) reported.current.id = next.id;
+      keepConversation('unseen', user.id, next.id);
       setSent((now) => now && { ...now, text: '' });
       void client.invalidateQueries({ queryKey: listKey });
     },
-    onError: (_error, question) => {
+    onError: (_error, { question }) => {
+      reported.current = undefined;
       setSent(undefined);
       setText((now) => now || question);
       void client.invalidateQueries({ queryKey: assistantKey });
@@ -168,22 +176,6 @@ export function useAsk({
     meta: { invalidates: false },
     mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
     onSuccess: () => void conversation.refetch(),
-  });
-  const decide = useMutation({
-    meta: { invalidates: false },
-    mutationFn: ({ action, confirm, always }: { action: AssistantAction; confirm: boolean; always?: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
-        body: { confirm, ...(always && !action.reviewing ? { always } : {}) },
-        timeout: 150_000,
-        refused,
-      }) as Promise<AssistantConversation>,
-    onMutate: ({ action }) => setBusy(action.id, true),
-    onSuccess: (next, { confirm }) => {
-      show(next);
-      if (confirm) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== assistantKey[0] });
-    },
-    onError: () => void conversation.refetch(),
-    onSettled: (_data, _error, { action }) => setBusy(action.id, false),
   });
   const changeMode = useMutation({
     meta: { invalidates: false },
@@ -206,21 +198,6 @@ export function useAsk({
     await requestJson('/api/assistant/unattended', { body: { allow: true, ...credentials }, timeout: 20_000, refused });
     changeMode.mutate('unattended');
   };
-  /** Outside of the query cache, so that a private value is gone as soon as it was sent. */
-  const answer = async (request: AssistantRequest, given: RequestAnswer) => {
-    setBusy(request.id, true);
-    try {
-      show(
-        (await requestJson(`/api/assistant/conversations/${id}/requests/${request.id}`, {
-          body: given,
-          timeout: 30_000,
-          refused,
-        })) as AssistantConversation,
-      );
-    } finally {
-      setBusy(request.id, false);
-    }
-  };
   const compact = useMutation({
     meta: { invalidates: false },
     mutationFn: () =>
@@ -229,16 +206,16 @@ export function useAsk({
   });
   const release = useMutation({
     meta: { invalidates: false },
-    mutationFn: ({ message, back }: { message: AssistantQueued; back: boolean }) =>
-      requestJson(`/api/assistant/conversations/${id}/queued/${message.id}${back ? '' : '/send'}`, {
-        method: back ? 'DELETE' : 'POST',
-        timeout: 30_000,
+    mutationFn: ({ message, how }: { message: AssistantQueued; how: 'send' | 'steer' | 'remove' }) =>
+      requestJson(`/api/assistant/conversations/${id}/queued/${message.id}${how === 'remove' ? '' : `/${how}`}`, {
+        method: how === 'remove' ? 'DELETE' : 'POST',
+        timeout: how === 'steer' ? 150_000 : 30_000,
         refused,
       }) as Promise<AssistantConversation>,
     onMutate: ({ message }) => setBusy(message.id, true),
-    onSuccess: (next, { message, back }) => {
+    onSuccess: (next, { message, how }) => {
       show(next);
-      if (back) setText((now) => now || message.text);
+      if (how === 'remove') setText((now) => now || message.text);
     },
     onError: () => void conversation.refetch(),
     onSettled: (_data, _error, { message }) => setBusy(message.id, false),
@@ -282,6 +259,7 @@ export function useAsk({
     doer.clear();
   };
   const fresh = () => {
+    if (id) dropConversation('unseen', user.id, id);
     setView(home);
     setId(null);
     setSent(undefined);
@@ -301,6 +279,16 @@ export function useAsk({
     setView('chat');
   };
   const busy = ask.isPending || running;
+  const resumed = useRef<string>(undefined);
+  const mayResume = id === null && !text && !ask.isPending && (home === 'chat' || !open);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each conversation is taken up once, and one that was left stays left.
+  useEffect(() => {
+    if (resumes && resumes !== id && !(mayResume && resumed.current !== resumes)) return;
+    resumed.current = resumes;
+    if (!resumes) return;
+    if (resumes !== id) openConversation(resumes);
+    else if (data && !running) void conversation.refetch();
+  }, [resumes, id, mayResume]);
   const send = async (question = text.trim() || suggestion): Promise<boolean> => {
     if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return false;
     const follows = view === 'chat';
@@ -316,11 +304,39 @@ export function useAsk({
     }
     setSent({ text: question, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
     setView('chat');
-    return ask.mutateAsync(question).then(
+    return ask.mutateAsync({ question, conversation: follows && id ? id : undefined }).then(
       () => true,
       () => false,
     );
   };
+
+  const reported = useRef<{ question: string; id?: string }>(undefined);
+  const [due, setDue] = useState<Question>();
+  /** Sends an error in a conversation of its own. Pressed again while the answer is written, it only goes back there. */
+  const report = (question: string, context: AssistantReport) => {
+    const { current: before } = reported;
+    const known = before?.id && client.getQueryData<AssistantConversation>([...assistantKey, 'conversation', before.id]);
+    if (before?.question === question && (!before.id || (known && known.messages.at(-1)?.state === 'running'))) {
+      if (before.id && before.id !== id) openConversation(before.id);
+      return;
+    }
+    reported.current = { question };
+    setDue({ question, context });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It goes out once, as soon as there is somebody to ask.
+  useEffect(() => {
+    if (!due || ask.isPending || !(choice || missing)) return;
+    setDue(undefined);
+    fresh();
+    setView('chat');
+    if (choice) {
+      setSent({ text: due.question, from: 0 });
+      ask.mutate(due);
+      return;
+    }
+    reported.current = undefined;
+    setText((now) => now || due.question);
+  }, [due, ask.isPending, choice, missing]);
 
   const typed = text.trim();
   const askRow: AskRow = {
@@ -423,7 +439,12 @@ export function useAsk({
 
   const { doing } = doer;
   const latest = messages.at(-1);
-  const waits = !ask.isPending && waitsFor(latest);
+  const waiting = waitingIn(latest);
+  const waits = !ask.isPending && waiting.length > 0;
+  const isRead = open && view === 'chat' && data !== undefined && !busy && !waits;
+  useEffect(() => {
+    if (isRead && id) dropConversation('unseen', user.id, id);
+  }, [isRead, id, user.id]);
   return {
     ai,
     nameOf,
@@ -457,6 +478,7 @@ export function useAsk({
       if (row) act(row);
     },
     send,
+    report,
     askNow: () => (typed || view === 'search') && send(),
     /** One step back. Says whether there was one. */
     back() {
@@ -476,6 +498,8 @@ export function useAsk({
     listProblem: list.error?.message,
     current: id,
     title: data?.title,
+    /** Something was read, so there is something to say about it. */
+    isLoaded: data !== undefined || ask.isPending,
     openConversation,
     askDelete: setDeleting,
     /** What Enter does goes to an AI. */
@@ -483,6 +507,7 @@ export function useAsk({
     working: busy,
     /** The next word is up to the person. */
     waits,
+    waiting,
     step: busy && !waits ? stepOf(latest) : undefined,
     lit: busy && !waits,
     sent: sent?.text ?? '',
@@ -492,8 +517,10 @@ export function useAsk({
     context: view === 'chat' ? data?.context : undefined,
     compact: () => compact.mutate(),
     compacting: compact.isPending || (data?.messages.at(-1)?.parts.some((part) => part.type === 'compaction' && part.state === 'running') ?? false),
-    sendNow: (message: AssistantQueued) => release.mutate({ message, back: false }),
-    takeBack: (message: AssistantQueued) => release.mutate({ message, back: true }),
+    sendNow: (message: AssistantQueued) => release.mutate({ message, how: 'send' }),
+    /** Hands a waiting question to the answer that is being written. */
+    steer: running && data?.steerable ? (message: AssistantQueued) => release.mutate({ message, how: 'steer' }) : undefined,
+    takeBack: (message: AssistantQueued) => release.mutate({ message, how: 'remove' }),
     deciding,
     decide: (action: AssistantAction, confirm: boolean, always?: boolean) => decide.mutate({ action, confirm, always }),
     answer,
@@ -506,8 +533,15 @@ export function useAsk({
     chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),
     stopping: stop.isPending,
-    problem: (ask.error ?? decide.error ?? stop.error ?? changeMode.error ?? compact.error ?? release.error ?? (id ? conversation.error : null))
-      ?.message,
+    problem: (
+      ask.error ??
+      decide.error ??
+      stop.error ??
+      changeMode.error ??
+      compact.error ??
+      release.error ??
+      (id && !running ? conversation.error : null)
+    )?.message,
     loading: view === 'chat' && id !== null && !data && !conversation.isError,
     missing,
     openPage,
@@ -524,8 +558,10 @@ export function useAsk({
       setDeleting(undefined);
       remove.reset();
     },
-    programs,
+    programs: last?.programs ?? programs,
     choice,
+    /** The choice, or the last one known while nothing can be chosen. */
+    shown: choice ?? usableChoice(last?.programs ?? [], [local, data?.choice, last?.choice]),
     choose: (next: AssistantChoice) => {
       setLocal(next);
       saveChoice(user.id, next);
@@ -539,7 +575,7 @@ export function useAsk({
       setSelected(0);
       setDeleting(undefined);
       if (doing?.stage !== 'working') doer.clear();
-      if (!busy) fresh();
+      if (!busy && !waits) fresh();
     },
   };
 }

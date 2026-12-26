@@ -20,6 +20,7 @@ import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events'
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 import type { PromptItem, SystemPromptData } from './orbis-toaster-tray';
+import { noticeText } from './notice-text';
 import './orbis-toaster.css';
 
 type Prompt = SystemPromptData;
@@ -252,7 +253,7 @@ function StaticNotificationCard({
 }) {
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
-  const message = item.type === 'prompt' ? item.message : resolveValue(item.message, item);
+  const { message, named } = noticeText(kind, item.type === 'prompt' ? item.message : resolveValue(item.message, item));
   useEffect(() => {
     if (kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');
@@ -290,7 +291,7 @@ function StaticNotificationCard({
           </span>
         )}
       </span>
-      <div {...(typeof message === 'string' ? { part: 'notification.text' } : undefined)} className="orbis-notification-message">
+      <div {...named} className="orbis-notification-message">
         {message}
       </div>
       {item.type === 'prompt' ? (

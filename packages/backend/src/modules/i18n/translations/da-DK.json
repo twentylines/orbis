@@ -510,5 +510,16 @@
   "APP_JOB_ELAPSED": "Elapsed",
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
-  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…"
+  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
+  "ASK_QUEUED": "Sendes, når dette er færdigt",
+  "ASK_QUEUED_LEFT": "Ikke sendt endnu",
+  "ASK_QUEUED_SENDING": "Sender nu…",
+  "ASK_QUEUED_STEER": "Styr",
+  "ASK_QUEUED_SEND": "Send",
+  "ASK_QUEUED_REMOVE": "Fjern",
+  "ASK_CALL_OK": "Afventer dit OK",
+  "ASK_CALL_ANSWER": "Har et spørgsmål",
+  "ASK_CALL_COUNT": "{{number}} venter",
+  "ASK_CALL_OPEN": "Åbn",
+  "ASK_CALL_REPLY": "Svar"
 }

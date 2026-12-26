@@ -510,5 +510,16 @@
   "APP_JOB_ELAPSED": "Elapsed",
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
-  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…"
+  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
+  "ASK_QUEUED": "Word gestuur wanneer dit klaar is",
+  "ASK_QUEUED_LEFT": "Nog nie gestuur nie",
+  "ASK_QUEUED_SENDING": "Word nou gestuur…",
+  "ASK_QUEUED_STEER": "Stuur by",
+  "ASK_QUEUED_SEND": "Stuur",
+  "ASK_QUEUED_REMOVE": "Verwyder",
+  "ASK_CALL_OK": "Benodig jou goedkeuring",
+  "ASK_CALL_ANSWER": "Het ’n vraag",
+  "ASK_CALL_COUNT": "{{number}} wag",
+  "ASK_CALL_OPEN": "Maak oop",
+  "ASK_CALL_REPLY": "Antwoord"
 }

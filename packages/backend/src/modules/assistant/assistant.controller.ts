@@ -29,6 +29,7 @@ const askSchema = type({
   'effort?': '1 <= string <= 128',
   program: 'string <= 80',
   text: type('string.trim').to('1 <= string <= 8000'),
+  'context?': type({ action: '1 <= string <= 300', 'app?': 'string <= 200', 'taskId?': 'string <= 128', 'page?': 'string <= 300' }),
 }).onUndeclaredKey('reject');
 class AskAssistantDto extends createArkDto(askSchema, { name: 'AskAssistantDto', input: true }) {}
 class AssistantSettingsDto extends createArkDto(type({ enabled: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantSettingsDto' }) {}
@@ -128,6 +129,13 @@ export class AssistantController {
   @Post('finish')
   finish(@Req() request: Request, @Body() body: FinishAssistantDto) {
     return this.assistant.finish(person(request), body.id, body.code, body.cancel);
+  }
+
+  /** For a page that was loaded again, another tab or another device. */
+  @Get('running')
+  @Header('Cache-Control', 'private, no-store')
+  async runningConversation(@Req() request: Request) {
+    return { conversation: await this.assistant.running(person(request)) };
   }
 
   @Get('conversations')
