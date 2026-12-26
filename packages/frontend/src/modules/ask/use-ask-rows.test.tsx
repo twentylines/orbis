@@ -48,3 +48,13 @@ it('keeps what an app on a paired server can do beside it, so Enter opens the ap
   expect(ordered[0]?.id).toBe(far.key);
   expect(result.current.rows.filter(({ id }) => id.endsWith(far.key)).every(({ place }) => place === 'Harbor')).toBe(true);
 });
+
+it('tells finished answers that an app moved to another address', () => {
+  world.apps = [far];
+  const { result, rerender } = renderHook(() => useAskRows('', 'all', true), { wrapper });
+  const before = result.current.names;
+  world.apps = [{ ...far, request: { ...far.request, urn: far.urn, name: far.name, launchUrl: 'http://harbor:8300' } }];
+  rerender();
+  expect(result.current.names).not.toBe(before);
+  expect(result.current.launchOf(far.key)?.launchUrl).toBe('http://harbor:8300');
+});

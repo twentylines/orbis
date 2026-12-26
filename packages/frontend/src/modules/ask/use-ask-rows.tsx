@@ -372,7 +372,7 @@ export function useAskRows(text: string, scope: AskScope, open: boolean, chat = 
     pending: pending || searching,
     nameOf: (app: string) => known.get(app)?.name,
     /** Changes whenever what nameOf and launchOf answer may change. */
-    names: [...known.values()].map(({ key, name, status, request }) => `${key} ${name} ${status} ${request ? 1 : 0}`).join('\n'),
+    names: [...known.values()].map(({ key, name, status, request }) => `${key} ${name} ${status} ${JSON.stringify(request ?? null)}`).join('\n'),
     appPath: (app: string) => known.get(app)?.path,
     launchOf: (app: string) => known.get(app)?.request,
   };
