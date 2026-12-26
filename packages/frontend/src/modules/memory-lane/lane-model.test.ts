@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { HistoryCheck, HistoryMoment } from '../history/history-api';
+import { serverClockOffset, utcLabel } from './lane-words';
 import {
   CHECK_AGAIN,
   appsAround,
@@ -220,5 +221,20 @@ describe('putting back', () => {
     expect(parts.returns.map(({ urn }) => urn)).toEqual(['nextcloud:migrated']);
     expect(parts.left.map(({ urn }) => urn)).toEqual(['immich:store']);
     expect(check().gone).toEqual(['mealie:store']);
+  });
+});
+
+describe('schedule clock', () => {
+  test('a server on another clock is noticed through its next moment', () => {
+    const next = Date.UTC(2026, 11, 26, 14, 33);
+    const browser = -new Date(next).getTimezoneOffset();
+    const schedule = { every: 'day' as const, day: 0, hour: 14, minute: 33 };
+    expect(serverClockOffset(schedule, next)).toBe(browser === 0 ? null : 0);
+    const local = new Date(next);
+    expect(serverClockOffset({ ...schedule, hour: local.getHours(), minute: local.getMinutes() }, next)).toBeNull();
+    expect(serverClockOffset({ ...schedule, every: 'never' }, next)).toBeNull();
+    expect(utcLabel(0)).toBe('UTC');
+    expect(utcLabel(330)).toBe('UTC+5:30');
+    expect(utcLabel(-300)).toBe('UTC−5');
   });
 });

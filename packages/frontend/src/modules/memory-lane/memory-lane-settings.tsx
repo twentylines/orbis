@@ -15,7 +15,7 @@ import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
 import { shapeOf } from './lane-model';
-import { ago, dayLabel, nextLabel, scheduleLabel, size, time, whyLabel } from './lane-words';
+import { ago, dayLabel, nextLabel, scheduleLabel, serverClockOffset, size, time, utcLabel, whyLabel } from './lane-words';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
@@ -113,6 +113,14 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         value: restore.percent === null ? undefined : `${Math.min(99, Math.round(restore.percent))}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => cancel(restore.id) } : undefined,
       };
+    if (restore?.status === 'succeeded' && Date.now() - restore.updatedAt * 1000 < 30 * 60_000) {
+      const back = moments.find(({ id }) => id === restore.moment);
+      return {
+        tone: undefined,
+        text: `Put back ${restore.app ? source.appName(restore.app) : 'the whole server'}${back ? ` to ${dayLabel(back.at).toLowerCase()} ${time(back.at)}` : ''}`,
+        tail: ` · ${ago(restore.updatedAt * 1000)}`,
+      };
+    }
     if (place.state === 'away') return { tone: undefined, text: 'The backup disk is away. New moments wait until it is back.' };
     if (history.keySaved === false) return { tone: undefined, text: 'The recovery key is not saved yet.' };
     const last = moments[0];
@@ -190,7 +198,11 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
                 history.place.folder ? IconDeviceFloppy : IconServer,
                 ['wrong', 'full'].includes(history.place.state ?? ''),
               )}
-              {chip('schedule', scheduleLabel(history.schedule), IconClock)}
+              {chip(
+                'schedule',
+                `${scheduleLabel(history.schedule)}${serverClockOffset(history.schedule, history.next) === null ? '' : ' server time'}`,
+                IconClock,
+              )}
               {history.locked
                 ? chip('key', 'Locked · needs key', IconLock, true)
                 : history.keySaved === null
@@ -322,6 +334,7 @@ function Foot({
 function ScheduleDialog({ history, onDone }: { history: History; onDone: () => void }) {
   const { schedule: save } = useHistoryActions();
   const [draft, setDraft] = useState<HistorySchedule>(history.schedule);
+  const offset = serverClockOffset(history.schedule, history.next);
   const [problem, setProblem] = useState<string | null>(null);
   const hhmm = `${String(draft.hour).padStart(2, '0')}:${String(draft.minute).padStart(2, '0')}`;
   const clock = useTimeField({
@@ -390,7 +403,11 @@ function ScheduleDialog({ history, onDone }: { history: History; onDone: () => v
             </div>
           </Grow>
           <p className="mls-quiet">
-            {draft.every === 'never' ? 'Moments are only added by hand and before updates.' : 'Apps keep running while a moment is saved.'}
+            {draft.every === 'never'
+              ? 'Moments are only added by hand and before updates.'
+              : offset === null
+                ? 'Apps keep running while a moment is saved.'
+                : `The time is on the server’s clock, ${utcLabel(offset)}. Apps keep running while a moment is saved.`}
           </p>
           {problem ? (
             <p className="mls-problem" role="alert">
