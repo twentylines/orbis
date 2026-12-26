@@ -189,7 +189,7 @@ export class AssistantService implements OnModuleDestroy {
     private readonly users: UserRepository,
     private readonly http: HttpAdapterHost,
     @Inject(DOCKERODE) private readonly docker: Dockerode,
-    encryption: EncryptionService,
+    private readonly encryption: EncryptionService,
     private readonly cluster: ClusterStateService,
     private readonly publishing: ThemePublishingService,
     @Optional() private readonly overview?: AssistantOverview,
@@ -235,6 +235,7 @@ export class AssistantService implements OnModuleDestroy {
     this.unanswered.clear();
     this.claims.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
+    this.encryption.clearKeys();
   }
 
   async isEnabled() {
