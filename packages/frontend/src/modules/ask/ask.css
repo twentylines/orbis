@@ -580,80 +580,12 @@ form.ask-view {
 .ask-note > svg {
   flex: none;
 }
-.ask-looks {
-  display: grid;
-  gap: 6px;
-}
-.ask-looks > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.ask-looks > div > button {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-  max-width: 100%;
-  height: 32px;
-  padding: 0 11px 0 6px;
-  border: 0;
-  border-radius: 10px;
-  background: var(--ask-fill);
-  color: var(--desktop-ink);
-  font: inherit;
-  font-size: 0.875rem;
-  font-weight: 600;
-  animation: ask-tile 480ms var(--ask-bounce) backwards;
-}
-.ask-looks > div > button:enabled:hover,
-.ask-looks > div > button[aria-expanded="true"] {
-  background: var(--ask-mark-fill);
-}
-:is(.ask-looks > div > button, .ask-step) > svg {
+.ask-step > svg {
   flex: none;
   color: var(--desktop-muted);
 }
-.ask-looks section {
-  max-height: min(420px, 60vh);
-  overflow: hidden auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  border-radius: 14px;
-  background: var(--ask-fill);
-  animation: ask-card 420ms var(--ask-bounce) backwards;
-}
-.ask-looks ul {
-  margin: 0;
-  padding: 4px;
-  list-style: none;
-}
-:root[data-orbis-theme] .ask-looks ul {
-  padding-inline: 0;
-}
 .ask-view [part~="gauge"] + ul {
   margin-block-start: 12px;
-}
-.ask-looks .ask-step {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  box-sizing: border-box;
-  width: 100%;
-  height: auto;
-  min-height: 36px;
-  padding: 8px 18px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
-  color: var(--desktop-ink);
-  font: inherit;
-  font-size: 0.875rem;
-  line-height: 20px;
-  text-align: start;
-}
-.ask-looks button.ask-step:is(:hover, [aria-expanded="true"]) {
-  background: var(--ask-fill);
 }
 .ask-step > svg {
   align-self: flex-start;
@@ -663,23 +595,11 @@ form.ask-view {
   margin-block: 3px;
   transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.ask-looks > div > button > svg:last-child:not(:first-child) {
-  margin-inline-start: -2px;
-  transition: rotate 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-:is(.ask-looks > div > button, .ask-step)[aria-expanded="true"] > svg:last-child:not(:first-child) {
+.ask-step[aria-expanded="true"] > svg:last-child:not(:first-child) {
   rotate: 180deg;
 }
 .ask-step > div:first-child {
   margin-block: 1px;
-}
-.ask-looks .ask-step > .ask-step-text {
-  display: grid;
-  flex: 1;
-  min-width: 0;
-  line-height: 20px;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
 .ask-step-text > b {
   font-weight: 600;
@@ -693,13 +613,6 @@ form.ask-view {
   font-weight: 400;
   text-overflow: ellipsis;
   white-space: nowrap;
-}
-.ask-looks .ask-step > small {
-  flex: none;
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 .ask-step-more {
   display: grid;
@@ -821,6 +734,11 @@ form.ask-view {
 }
 .ask-text .orbis-markdown-word {
   animation: ask-word 520ms cubic-bezier(0.2, 0.8, 0.3, 1);
+}
+.ask-mode-more > div,
+.ask-warning-room > div {
+  min-height: 0;
+  overflow: hidden;
 }
 .ask-permission,
 .ask-chat .assistant-action {
@@ -956,31 +874,10 @@ form.ask-view {
 .ask-answers button:disabled {
   opacity: 0.6;
 }
-.ask-steps {
-  display: grid;
-  gap: 8px;
-  font-size: 0.875rem;
-}
-.ask-steps > :is(span, li) {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  overflow-wrap: anywhere;
-}
 .ask-reason {
   padding-inline-start: 28px;
   color: var(--desktop-muted);
   font-size: 0.875rem;
-}
-.ask-steps svg {
-  flex: none;
-}
-.ask-steps svg[data-good] {
-  color: var(--desktop-positive);
-  animation: ask-pop 480ms var(--ask-bounce);
-}
-.ask-steps svg[data-bad] {
-  color: var(--desktop-warning);
 }
 
 .ask-plan {
@@ -1157,11 +1054,6 @@ form.ask-view {
 .ask-options > button[aria-pressed="true"] {
   background: var(--ask-mark-fill);
 }
-:root[data-orbis-theme] .ask-options > button {
-  height: auto;
-  min-height: 0;
-  padding-block: 5px;
-}
 .ask-options .ask-row-text > small {
   white-space: normal;
 }
@@ -1205,24 +1097,6 @@ form.ask-view {
 }
 .ask-secret > button:hover {
   background: var(--ask-mark-fill);
-}
-:is(.ask-looks > div > button, .ask-step) > svg[data-good] {
-  color: var(--desktop-positive);
-}
-:is(.ask-looks > div > button, .ask-step) > svg[data-bad] {
-  color: var(--desktop-warning);
-}
-.ask-looks > div > button > span {
-  text-box: normal;
-  line-height: 1.4;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.ask-looks > div > button > small {
-  color: var(--desktop-muted);
-  font-size: inherit;
-  font-weight: 500;
 }
 
 /* Model picker. */
@@ -1550,10 +1424,6 @@ form.ask-view {
     grid-template-rows 420ms cubic-bezier(0.16, 1, 0.3, 1),
     opacity 200ms;
 }
-.ask-mode-more > div {
-  min-height: 0;
-  overflow: hidden;
-}
 .ask-modes.orbis-selection-group {
   --orbis-selection-radius: 12px;
   --orbis-selection-fill: var(--ask-mark-fill);
@@ -1628,10 +1498,6 @@ form.ask-view {
   transition:
     grid-template-rows 420ms cubic-bezier(0.16, 1, 0.3, 1),
     opacity 180ms;
-}
-.ask-warning-room > div {
-  min-height: 0;
-  overflow: hidden;
 }
 .ask-warning {
   position: relative;

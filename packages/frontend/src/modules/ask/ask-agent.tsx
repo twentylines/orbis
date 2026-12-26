@@ -1,4 +1,4 @@
-import { IconCheck, IconCircle, IconCopy, IconEye, IconKey, IconMessageQuestion, IconPointFilled, IconAlertTriangle } from '@tabler/icons-react';
+import { IconCheck, IconCopy, IconEye, IconKey, IconMessageQuestion, IconLock, IconAlertTriangle } from '@tabler/icons-react';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { useId, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -11,23 +11,24 @@ export type RequestAnswer = { values?: Record<string, string>; options?: string[
 
 /** The plan of a longer job. */
 export function Plan({ steps, isOver }: AssistantSteps & { isOver: boolean }) {
+  const done = steps.filter(({ state }) => state === 'done').length;
+  const at = steps.findIndex(({ state }) => state === 'doing');
   return (
-    <ol className="ask-steps ask-plan" aria-label="Steps">
+    <ol className="ask-plan" aria-label="Steps">
       {steps.map(({ text, state }, index) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: A step is known by its place in the plan.
-        <li key={index} data-state={state}>
-          {state === 'doing' && isOver ? (
-            <IconPointFilled size={18} aria-label="Not finished" />
-          ) : state === 'doing' ? (
-            <AskSpinner size={18} />
-          ) : state === 'done' ? (
-            <IconCheck size={18} stroke={2.8} data-good="" aria-label="Done" />
-          ) : state === 'failed' ? (
-            <IconAlertTriangle size={18} data-bad="" aria-label="Failed" />
-          ) : (
-            <IconCircle size={18} aria-hidden="true" />
-          )}
-          {text}
+        <li key={index} data-state={state === 'doing' && isOver ? 'left' : state}>
+          <span className="ask-plan-mark" {...(state === 'doing' && isOver ? { role: 'img', 'aria-label': 'Not finished' } : {})}>
+            {state === 'done' ? (
+              <IconCheck size={14} stroke={3.2} aria-label="Done" />
+            ) : state === 'failed' ? (
+              <IconAlertTriangle size={18} aria-label="Failed" />
+            ) : state === 'doing' && !isOver ? (
+              <AskSpinner size={22} />
+            ) : null}
+          </span>
+          <span>{text}</span>
+          {index === (at < 0 ? steps.length - 1 : at) ? <small>{`${done} of ${steps.length}`}</small> : null}
         </li>
       ))}
     </ol>
@@ -73,18 +74,21 @@ export function Request({
   };
   const direct = options.length > 0 && !isMultiple && !fields.length;
   return (
-    <section part={isBare ? undefined : 'chat.permission'} className="ask-permission" aria-label={title}>
-      <div className="ask-permission-top">
-        <span className="ask-icon">
+    <section part={isBare ? undefined : 'chat.permission'} className="ask-asks" data-bare={isBare || undefined} aria-label={title}>
+      <div className="ask-asks-top">
+        <span className="ask-mark-room">
           {subject?.app ? (
-            <AppLogo urn={subject.app} size={32} alt="" />
+            <AppLogo urn={subject.app} size={24} alt="" />
           ) : isPrivate ? (
             <IconKey size={20} aria-hidden="true" />
           ) : (
             <IconMessageQuestion size={20} aria-hidden="true" />
           )}
         </span>
-        <b part="chat.permission.title">{title}</b>
+        <span>
+          <b part="chat.permission.title">{title}</b>
+          {state === 'waiting' && reason ? <small>{reason}</small> : null}
+        </span>
       </div>
       {state === 'waiting' ? (
         <form
@@ -105,7 +109,6 @@ export function Request({
             );
           }}
         >
-          {reason ? <p>{reason}</p> : null}
           {options.length ? (
             <div className="ask-options">
               {options.map(({ id: option, label, description }) => (
@@ -124,7 +127,11 @@ export function Request({
                     <b>{label}</b>
                     {description ? <small>{description}</small> : null}
                   </span>
-                  {picked.includes(option) ? <IconCheck size={18} stroke={2.8} aria-hidden="true" /> : null}
+                  {direct ? null : (
+                    <span className="ask-tick-box" data-on={picked.includes(option) || undefined} aria-hidden="true">
+                      {picked.includes(option) ? <IconCheck size={14} stroke={3.2} /> : null}
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
@@ -161,6 +168,7 @@ export function Request({
           })}
           {isPrivate ? (
             <p className="ask-private">
+              <IconLock size={16} aria-hidden="true" />
               {isAllPrivate
                 ? 'Only Orbis gets this. The AI cannot see it.'
                 : `The AI cannot see: ${secret.map(({ label }) => label).join(', ')}. It can see the rest.`}
@@ -189,15 +197,8 @@ export function Request({
           </div>
         </form>
       ) : (
-        <output className="ask-steps">
-          <span>
-            {state === 'answered' ? (
-              <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
-            ) : (
-              <IconPointFilled size={18} aria-hidden="true" />
-            )}
-            {(state === 'answered' && answer) || answered[state]}
-          </span>
+        <output className="ask-said" data-state={state}>
+          {(state === 'answered' && answer) || answered[state]}
         </output>
       )}
     </section>

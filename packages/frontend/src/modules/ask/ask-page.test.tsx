@@ -424,7 +424,7 @@ it('changes something only after a click', async () => {
   const danger = await screen.findByRole('region', { name: 'Uninstall an app' });
   expect(within(danger).getByRole('button', { name: 'Allow: Uninstall an app' })).toBeInTheDocument();
   await userEvent.click(within(danger).getByRole('button', { name: 'Decline: Uninstall an app' }));
-  expect(await within(danger).findByText('Declined. Nothing was changed.')).toBeInTheDocument();
+  expect(await within(danger).findByText('Declined')).toBeInTheDocument();
 });
 
 it('opens the review of a widget draft, and says so once it can be used', async () => {

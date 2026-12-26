@@ -22,7 +22,9 @@ const api = vi.hoisted(() => ({
 }));
 const request = vi.hoisted(() => vi.fn());
 const history = vi.hoisted(() => vi.fn());
+const sure = vi.hoisted(() => vi.fn(async (_question: unknown) => true));
 vi.mock('@/api-client', () => api);
+vi.mock('../themes/loader/plain-question', () => ({ sureInAnyTheme: sure }));
 vi.mock('@/lib/dashboard-json', () => ({ readJson: history, requestJson: request }));
 vi.mock('@/desktop/tasks-validators', () => ({ isTaskHistory: () => true }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {} }) }));
@@ -193,7 +195,10 @@ it('offers to steer only while the answer takes something in, and moves the ques
 it('folds the raw text of an error that was handed over', () => {
   chat([{ id: 'p1', role: 'person', at: 0, parts: [{ type: 'text', text: errorQuestion('exit code 1: port in use', 'Start Gitea') }] }]);
   expect(screen.getByText('Start Gitea failed')).toBeVisible();
-  expect(within(screen.getByRole('region', { name: 'Error' })).getByRole('button', { expanded: false })).toBeVisible();
+  const line = screen.getByRole('button', { name: 'Start Gitea failed', expanded: false });
+  expect(screen.getByRole('log')).not.toHaveTextContent('port in use');
+  fireEvent.click(line);
+  expect(line).toHaveTextContent('exit code 1: port in use');
   expect(screen.getByRole('log')).not.toHaveTextContent('```');
 });
 
@@ -243,12 +248,87 @@ it('asks with the old and the new value and passes on the decision', async () =>
 
 it.each([
   ['failed', 'The disk is full.'],
-  ['declined', 'Declined. Nothing was changed.'],
-  ['unsure', 'Orbis cannot tell how this ended. Check it before you try again.'],
+  ['declined', 'Declined'],
+  ['unsure', 'Orbis cannot tell how this ended. Check Jellyfin before you try again.'],
+  ['expired', 'Nothing was changed. Ask for it again.'],
 ] as const)('says how a %s request ended and offers no decision', (state, words) => {
   chat([message([action({ state, result: state === 'failed' ? words : undefined })])]);
   expect(document.body.textContent).toContain(words);
   expect(screen.queryByRole('button', { name: /Allow/ })).toBeNull();
+});
+
+it('marks the old value as gone and the new one as coming, and keeps both in the finished card', async () => {
+  const { container, unmount } = chat([message([action()])]);
+  const row = () => container.querySelector('.ask-diff');
+  expect(row()?.querySelector('del')).toHaveTextContent('Never');
+  expect(row()?.querySelector('ins')).toHaveTextContent('Daily');
+  expect(row()).toHaveTextContent('Clean upNever to Daily');
+  unmount();
+  const done = chat([message([action({ state: 'done' })])]);
+  expect(done.container.querySelector('.ask-diff')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'What changed: Change Jellyfin', expanded: false }));
+  expect(done.container.querySelector('.ask-diff del')).toHaveTextContent('Never');
+  expect(done.container.querySelector('.ask-diff ins')).toHaveTextContent('Daily');
+});
+
+it('says nothing about changes that were declined or did not work', () => {
+  chat([message([action({ state: 'declined' }), action({ id: 'a2', title: 'Restart', state: 'failed' })])]);
+  expect(screen.queryByRole('button', { name: /^What changed/ })).toBeNull();
+});
+
+it('shortens the usual warnings and leaves none out, also beside the choice to always allow it', () => {
+  const card = action({ similar: 'changes to Jellyfin' });
+  const rare = [
+    'You may lose the connection. Reopen this conversation when Orbis returns.',
+    'Devices using this app for DNS lose name lookups until it starts again.',
+    'Orbis could not verify all network and folder access.',
+  ];
+  if (card.approval)
+    card.approval.effects = {
+      restart: true,
+      downtime: true,
+      dataLoss: true,
+      irreversible: true,
+      disconnect: true,
+      warnings: ['Jellyfin is not available for a moment.', ...rare, 'Data will be deleted or replaced.', 'Orbis cannot undo this automatically.'],
+    };
+  chat([message([card])]);
+  const words = screen.getByRole('region', { name: 'Change Jellyfin' });
+  expect(words).toHaveTextContent('Restarts Jellyfin.');
+  expect(words).toHaveTextContent('Deletes or replaces data. Cannot be undone.');
+  for (const one of rare) expect(words).toHaveTextContent(one);
+  expect(screen.getByRole('checkbox', { name: /Always allow changes to Jellyfin/ })).toBeVisible();
+});
+
+it('asks once more outside of an unreviewed theme before a serious change', async () => {
+  const onDecide = vi.fn();
+  const card = action({ isSerious: true });
+  chat([message([card])], onDecide);
+  sure.mockResolvedValueOnce(false);
+  await userEvent.click(screen.getByRole('button', { name: 'Allow: Change Jellyfin' }));
+  expect(sure).toHaveBeenCalledWith(
+    expect.objectContaining({ title: 'Change Jellyfin', facts: [{ label: 'Clean up', value: 'Daily' }], warnings: ['Jellyfin restarts.'] }),
+  );
+  expect(onDecide).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Allow: Change Jellyfin' }));
+  await waitFor(() => expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false));
+});
+
+it('adds no line below a finished drawing, which would leave a jump behind when the answer ends', () => {
+  const { view } = readAnswerView({ template: '<part name="value" value="{own.free}"/>', data: { free: 38 } });
+  if (!view) throw new Error('no view');
+  const parts = [
+    { type: 'text' as const, text: 'It is free again.' },
+    { type: 'view' as const, id: 'v1', title: 'Storage', view, at: 0 },
+  ];
+  const lines = (state: AssistantMessage['state']) => {
+    const { container, unmount } = chat([message(parts, { state })]);
+    const names = [...container.querySelectorAll('.ask-chat > article > *')].map(({ className }) => className);
+    unmount();
+    return names;
+  };
+  expect(lines('running')).toEqual(lines('done'));
+  expect(lines('done')).toHaveLength(2);
 });
 
 it('keeps what was written when an answer breaks off, and says why', () => {

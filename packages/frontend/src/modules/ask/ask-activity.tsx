@@ -5,6 +5,7 @@ import {
   IconChevronDown,
   IconEye,
   IconFileText,
+  IconListCheck,
   IconPointFilled,
   IconSettings,
   IconTerminal2,
@@ -29,6 +30,7 @@ import {
   outcomes,
   phaseWords,
   resultOf,
+  stepsLine,
   type Seen,
   tookWords,
   wasRepeated,
@@ -57,15 +59,17 @@ function Step({ step, single, isRepeated, nameOf }: { step: Seen; single: boolea
   const hasMore = Boolean(code || result);
   const face = (
     <>
-      {did?.state === 'running' ? (
-        <AskSpinner size={18} />
-      ) : bad ? (
-        <IconAlertTriangle size={18} data-bad={isRepeated ? undefined : ''} aria-hidden="true" />
-      ) : did?.state === 'declined' ? (
-        <IconPointFilled size={18} aria-hidden="true" />
-      ) : (
-        <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
-      )}
+      <span className="ask-mark-room">
+        {did?.state === 'running' ? (
+          <AskSpinner size={18} />
+        ) : bad ? (
+          <IconAlertTriangle size={18} data-bad={isRepeated ? undefined : ''} aria-hidden="true" />
+        ) : did?.state === 'declined' ? (
+          <IconPointFilled size={18} aria-hidden="true" />
+        ) : (
+          <IconCheck size={16} stroke={2.8} data-good="" aria-hidden="true" />
+        )}
+      </span>
       <span className="ask-step-text">
         <b>{words}</b>
         {code && !open ? <code>{code.split('\n', 1)}</code> : null}
@@ -104,7 +108,7 @@ function Step({ step, single, isRepeated, nameOf }: { step: Seen; single: boolea
   );
 }
 
-/** What was looked at or done without a question: one small line for each kind. A press shows every step of it. */
+/** What was looked at or done without a question, in one quiet line. A press shows every step of it. */
 export function Looks({
   looks,
   parts = looks,
@@ -120,64 +124,84 @@ export function Looks({
   onPage?: (page: AssistantPage) => void;
 }) {
   const id = useId();
-  const [shown, setShown] = useState(isOpen && looks[0] ? kindOf(looks[0]) : undefined);
+  const [open, setOpen] = useState(isOpen === true);
   const groups = new Map<Kind, Seen[]>();
   const pages: AssistantLook[] = [];
+  const all: Seen[] = [];
   for (const one of looks) {
     if (one.type === 'tool' && one.pageRequest) pages.push(one);
-    else if (one.type === 'tool' || one.state !== 'running') groups.set(kindOf(one), [...(groups.get(kindOf(one)) ?? []), one]);
+    else if (one.type === 'tool' || one.state !== 'running') {
+      all.push(one);
+      groups.set(kindOf(one), [...(groups.get(kindOf(one)) ?? []), one]);
+    }
   }
-  const open = shown && groups.get(shown);
   if (!groups.size && !pages.length) return null;
+  const kindsShown = [...groups];
+  const words = kindsShown.length > 1 ? stepsLine(all) : kindsShown.map(([kind, steps]) => lineOf(kind, steps, nameOf)).join('');
+  const isBad = all.some((one) => one.type === 'action' && wentWrong(one.state) && !wasRepeated(one, parts));
+  const apps = [...new Set(all.flatMap(({ subject }) => (subject?.app ? [subject.app] : [])))];
+  const only = apps.length === 1 && all.every(({ subject }) => subject?.app) ? apps[0] : undefined;
+  const [first] = all;
+  const Glyph = kindsShown.length > 1 ? IconListCheck : glyphs[kindsShown[0]?.[0] ?? 'read'];
+  const hasMore = all.length > 1 || (first && (resultOf(first) !== '' || (first.type === 'action' && first.code)));
+  const took = all.reduce((sum, one) => sum + (one.took ?? 0), 0);
   return (
-    <div className="ask-looks">
-      <div>
-        {[...groups].map(([kind, steps]) => {
-          const [first] = steps;
-          const line = lineOf(kind, steps, nameOf);
-          const isBad = steps.some((one) => one.type === 'action' && wentWrong(one.state) && !wasRepeated(one, parts));
-          const app = first?.subject?.app;
-          const Glyph = glyphs[kind];
-          const hasMore = steps.length > 1 || (first && (resultOf(first) !== '' || (first.type === 'action' && first.code)));
-          return (
-            <button
-              key={kind}
-              part="chat.source"
-              type="button"
-              disabled={!hasMore}
-              aria-label={steps.length === 1 && first?.type === 'action' ? `${line}, ${outcomes[first.state]}` : undefined}
-              aria-expanded={hasMore ? shown === kind : undefined}
-              aria-controls={hasMore ? id : undefined}
-              onClick={() => setShown(shown === kind ? undefined : kind)}
-            >
-              {isBad ? (
-                <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
-              ) : app && steps.every(({ subject }) => subject?.app === app) ? (
-                <AppLogo urn={app} size={20} alt="" />
-              ) : (
-                <Glyph size={18} aria-hidden="true" />
-              )}
-              <span>{line}</span>
-              {hasMore ? <IconChevronDown size={14} stroke={2.6} aria-hidden="true" /> : null}
-            </button>
-          );
-        })}
-        {pages.map(({ title, pageRequest }) => (
-          <button key={pageRequest?.id} part="chat.source" type="button" onClick={() => pageRequest && onPage?.(pageRequest.page)}>
-            <IconArrowUpRight size={18} aria-hidden="true" />
-            <span>{title}</span>
-          </button>
-        ))}
-      </div>
-      {open ? (
-        <section part="chat.reading" id={id} key={shown} aria-label="Details">
+    <div className="ask-trail">
+      {all.length ? (
+        <button
+          part="chat.source"
+          type="button"
+          className="ask-trail-line"
+          disabled={!hasMore}
+          aria-label={all.length === 1 && first?.type === 'action' ? `${words}, ${outcomes[first.state]}` : undefined}
+          aria-expanded={hasMore ? open : undefined}
+          aria-controls={hasMore ? id : undefined}
+          onClick={() => setOpen(!open)}
+        >
+          <span className="ask-mark-room">
+            {isBad ? (
+              <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
+            ) : only ? (
+              <AppLogo urn={only} size={20} alt="" />
+            ) : (
+              <Glyph size={20} aria-hidden="true" />
+            )}
+          </span>
+          <span className="ask-trail-words">{words}</span>
+          {!only && apps.length ? (
+            <span className="ask-trail-apps" aria-hidden="true">
+              {apps.slice(0, 4).map((app) => (
+                <AppLogo key={app} urn={app} size={20} alt="" />
+              ))}
+            </span>
+          ) : null}
+          {all.length > 1 && took ? <small>{tookWords(took)}</small> : null}
+          {hasMore ? <IconChevronDown size={14} stroke={2.6} aria-hidden="true" /> : null}
+        </button>
+      ) : null}
+      {open && hasMore ? (
+        <section part="chat.reading" id={id} aria-label="Details">
           <ul>
-            {open.map((one) => (
-              <Step key={looks.indexOf(one)} step={one} single={open.length === 1} isRepeated={wasRepeated(one, parts)} nameOf={nameOf} />
+            {all.map((one) => (
+              <Step key={looks.indexOf(one)} step={one} single={all.length === 1} isRepeated={wasRepeated(one, parts)} nameOf={nameOf} />
             ))}
           </ul>
         </section>
       ) : null}
+      {pages.map(({ title, pageRequest }) => (
+        <button
+          key={pageRequest?.id}
+          part="chat.source"
+          type="button"
+          className="ask-trail-line"
+          onClick={() => pageRequest && onPage?.(pageRequest.page)}
+        >
+          <span className="ask-mark-room">
+            <IconArrowUpRight size={18} aria-hidden="true" />
+          </span>
+          <span className="ask-trail-words">{title}</span>
+        </button>
+      ))}
     </div>
   );
 }

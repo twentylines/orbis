@@ -64,7 +64,7 @@ it('shows both palettes before and after instead of their values', () => {
   const card = show({ colours });
   expect(card.querySelectorAll('.look-tile')).toHaveLength(2);
   expect(card.querySelectorAll('.ask-change')).toHaveLength(14);
-  expect(card.querySelector('.ask-permission > dl')).toBeNull();
+  expect(card.querySelector('.ask-diff')).toBeNull();
   expect(card.textContent).not.toContain('#');
   expect(screen.getByRole('button', { name: 'Apply: Change the look' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Cancel: Change the look' })).toBeTruthy();
@@ -109,8 +109,8 @@ it('draws where a window goes, and says the rest in words', () => {
     { label: 'Density', before: 'Compact', after: 'Comfortable' } as never,
   ]);
   expect(card.querySelector<HTMLElement>('[data-window="before"]')?.style.left).toBe('0%');
-  expect(card.textContent).toContain('Left to Right');
-  expect(card.querySelector('.ask-permission > dl')?.textContent).toBe('DensityCompact to Comfortable');
+  expect(card.querySelector('.ask-beside')?.textContent).toMatch(/Left\s+to Right/);
+  expect(card.querySelector('.ask-diff')?.textContent).toBe('DensityCompact to Comfortable');
 });
 
 it('shows the wallpaper of now and the new one', () => {

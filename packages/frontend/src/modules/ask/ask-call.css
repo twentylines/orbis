@@ -35,7 +35,7 @@
   font-size: 0.8125rem;
   line-height: 32px;
 }
-.ask-call-count + .ask-call-card > .ask-permission > .ask-permission-top {
+.ask-call-count + .ask-call-card :is(.ask-permission-top, .ask-asks-top) {
   padding-inline-end: 88px;
 }
 .ask-call-card > .ask-permission {

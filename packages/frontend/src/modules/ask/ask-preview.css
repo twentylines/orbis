@@ -1,4 +1,4 @@
-.ask-layer .ask-permission[data-preview] > :is(.ask-palette, .ask-beside, .ask-strips) {
+.ask-layer .ask-permission[data-preview] :is(.ask-palette, .ask-beside, .ask-strips) {
   max-width: 656px;
 }
 .ask-palette {

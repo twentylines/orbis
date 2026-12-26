@@ -50,14 +50,15 @@ const steps = [
 ];
 const nameOf = () => 'Jellyfin';
 
-it('puts steps of the same kind into one line and shows what each of them did on a press', async () => {
+it('puts steps into one line that says what failed, and shows what each of them did on a press', async () => {
   const user = userEvent.setup();
   render(<Looks looks={steps} nameOf={nameOf} />);
-  expect(screen.getAllByRole('button').map((one) => one.textContent)).toEqual(['3 commands, 1 failed', 'Jellyfin log']);
-  await user.click(screen.getByRole('button', { name: '3 commands, 1 failed' }));
+  expect(screen.getAllByRole('button').map((one) => one.textContent)).toEqual(['4 steps, 1 failed17 s']);
+  await user.click(screen.getByRole('button', { name: /^4 steps, 1 failed/ }));
   const details = within(screen.getByRole('region', { name: 'Details' }));
   expect(details.getAllByRole('button').map((one) => one.textContent)).toEqual([
     'See which folders use the most spacedu -xhd1 /, done8.4 s',
+    'Jellyfin log',
     'Check the snapshotsbtrfs subvolume list /, failed8.4 s',
     'Read how full the disk isbtrfs filesystem usage /, done0.1 s',
   ]);
@@ -82,11 +83,11 @@ it('takes only the same command for a retry, and keeps the failed try with its e
   const failed = command('Check the disk', 'df -h /data', 1, 'No such file');
   const other = command('Check the disk', 'df -h /', 0, '12 GB');
   const { container, rerender } = render(<Looks looks={[failed, other]} />);
-  const warning = () => container.querySelector('.ask-looks > div svg[data-bad]');
+  const warning = () => container.querySelector('.ask-trail-line svg[data-bad]');
   expect(warning()).not.toBeNull();
   rerender(<Looks looks={[failed, other, command('Look again', 'df -h /data', 0, '3 GB', { id: 'again' })]} />);
   expect(warning()).toBeNull();
-  await user.click(screen.getByRole('button', { name: '3 commands, 1 failed' }));
+  await user.click(screen.getByRole('button', { name: /^3 commands, 1 failed/ }));
   await user.click(screen.getByRole('button', { name: /data ?, failed/ }));
   expect(screen.getByText(/No such file\s+Exit status 1/)).toBeVisible();
 });
@@ -117,7 +118,7 @@ it.each([
   if (state !== 'failed') expect(details).not.toHaveTextContent(/failed/i);
   cleanup();
   render(<Looks looks={[step, command('Look around', 'ls', 0, 'x')]} />);
-  expect(screen.getByRole('button')).toHaveTextContent(new RegExp(`^2 commands${['failed', 'unsure'].includes(state) ? `, 1 ${words}` : ''}$`));
+  expect(screen.getByRole('button')).toHaveTextContent(new RegExp(`^2 commands${['failed', 'unsure'].includes(state) ? `, 1 ${words}` : ''}17 s$`));
 });
 
 it('says what is done now in the words of the assistant, long enough to be read', () => {
