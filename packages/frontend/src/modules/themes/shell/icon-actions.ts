@@ -1,4 +1,5 @@
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
+import toast from 'react-hot-toast';
 import type { MyAppsDto, LinksDto } from '@/api-client';
 import {
   appsOnDesktop,
@@ -7,9 +8,11 @@ import {
   firstIcons,
   isRemoved,
   keepPlaces,
+  moveIcon,
   removeIcon,
   restoreIcon,
   showApp,
+  type Cell,
   type DesktopIcons,
 } from '@/desktop/desktop-icons';
 import type { WorkspacePreferences } from '@/desktop/preferences';
@@ -59,6 +62,32 @@ export function throwAway(id: string, { workspace, save, installed, links }: Omi
   const icons = workspace.desktopIcons ?? firstIcons(installed() ?? []);
   if (about) save(removeIcon(grid ? keepPlaces(icons, grid.cells) : icons, id, Date.now(), about.made));
 }
+/** Out of the bin and onto the desktop, also when what brought the icon there before is gone, such as the pin of its app. */
+function putBack(
+  icons: DesktopIcons,
+  id: string,
+  { workspace, installed }: Pick<World, 'workspace' | 'installed'>,
+  taken?: ReadonlyMap<string, Cell>,
+) {
+  const back = restoreIcon(icons, id, taken);
+  const [kind, name] = splitId(id);
+  return kind !== 'app' || appsOnDesktop(back, installed() ?? [], workspace.pinnedApps).includes(name) ? back : showApp(icons, name, taken);
+}
+/** Puts an icon from the bin where it was dropped. */
+export function takeOut(id: string, place: { x: number; y: number }, world: Omit<World, 'ask'>) {
+  const { save, installed, links, workspace } = world;
+  const icons = workspace.desktopIcons;
+  const about = iconAbout(id, installed(), links());
+  if (!about) return void toast.error(gone(id));
+  if (!icons || !isRemoved(icons, id, about.made)) return;
+  const grid = measureIcons();
+  const back = putBack(icons, id, world, grid?.cells);
+  save(grid ? moveIcon(back, id, grid.cellAt(place.x, place.y), grid.cells, grid) : back);
+}
+const gone = (id: string) =>
+  splitId(id)[0] === 'app'
+    ? 'This app is not installed any more, so its icon cannot be put back.'
+    : 'This link was removed, so its icon cannot be put back.';
 export function iconAction(action: IconAction, target: string, world: World): (() => void) | undefined {
   const { workspace, save, ask } = world;
   const icons = workspace.desktopIcons;
@@ -77,11 +106,12 @@ export function iconAction(action: IconAction, target: string, world: World): ((
         ? () => ask({ kind: 'delete-icon', title: about.title, installed: kind === 'app', run: () => throwAway(id, world) })
         : undefined;
     case 'restore-icon':
-      return icons && about && isRemoved(icons, id, about.made) ? () => save(restoreIcon(icons, id, shown())) : undefined;
+      if (!icons || !isRemoved(icons, id, about?.made)) return undefined;
+      return about ? () => save(putBack(icons, id, world, shown())) : () => void toast.error(gone(id));
     case 'restore-all-icons': {
       const rows = inBin();
       return icons && rows.length
-        ? () => save(rows.reduceRight((left, row) => restoreIcon(left, String(row.id).slice('bin:'.length), shown()), icons))
+        ? () => save(rows.reduceRight((left, row) => putBack(left, String(row.id).slice('bin:'.length), world, shown()), icons))
         : undefined;
     }
     case 'empty-bin': {
