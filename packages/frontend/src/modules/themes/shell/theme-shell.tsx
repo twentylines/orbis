@@ -16,7 +16,8 @@ import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/templ
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
 import { useDesktopIcons, type DesktopIconsHere } from './desktop-icons-here';
-import { binIcon, useIconDrag } from './icon-drag';
+import { CarriedIcon } from './carried-icon';
+import { binIcon, useBinDrag, useIconDrag } from './icon-drag';
 import { orderIcons, useIconOrder } from './icon-order';
 import { useThemeScope } from '../templates/theme-scope';
 import { useLook } from '../active-look';
@@ -339,7 +340,8 @@ export function createThemeShell({
     };
     const plain = useThemeScope(shell, given);
     const order = useIconOrder();
-    const { press, discard, question } = useTemplateActions();
+    const { press, discard, takeBack, question } = useTemplateActions();
+    const { carried, copy } = useBinDrag(hasBin, takeBack);
     const remove = (id: string) => press({ action: 'delete-icon', target: id })?.();
     const desktop = useDesktopIcons({ on: hasBin, lists: plain.lists, small, area, sorted: order !== 'default', discard, remove });
     const scope = {
@@ -498,6 +500,7 @@ export function createThemeShell({
           }
         >
           <TemplateView nodes={resolveTemplate(shell, scope, format)} host={host} />
+          {carried ? <CarriedIcon ref={copy} shell={shell} scope={plain} carried={carried} host={host} /> : null}
         </div>
         {hasStart && open ? <StartMenu nodes={start} trigger={starter} asset={asset} picture={picture} close={() => setOpen(false)} /> : null}
         <div className="shell-search-place" data-search-place inert>

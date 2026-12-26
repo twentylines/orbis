@@ -19,6 +19,7 @@ const world = vi.hoisted(() => ({
   broken: false,
   press: vi.fn(),
   discard: vi.fn(),
+  takeBack: vi.fn(),
   update: vi.fn(),
   icons: undefined as DesktopIcons | undefined,
 }));
@@ -76,6 +77,7 @@ vi.mock('@/modules/widgets/template-actions', async () => {
       return {
         question: null,
         discard: world.discard,
+        takeBack: world.takeBack,
         ticked: () => undefined,
         press: ({ action, target }: { action: string; target?: string }) => (given ?? around)[action] ?? (() => world.press(action, target)),
       };
@@ -345,4 +347,45 @@ test('an icon goes into the bin when it is dropped there, and asks first with th
   expect(world.press).not.toHaveBeenCalledWith('open-app', expect.anything());
   fireEvent.keyDown(icon, { key: 'Delete' });
   expect(world.press).toHaveBeenCalledWith('delete-icon', 'app:maps:s');
+});
+
+test('an entry of the open bin can be carried to the desktop, and only there', () => {
+  client.setQueryData(getInstalledAppsOptions().queryKey, {
+    installed: installed.map((one) => ({ ...one, info: { ...one.info, name: 'maps', categories: [] } })),
+  } as never);
+  world.icons = { since: 10, removed: { 'app:maps:s': { at: 5, made: 11 } } };
+  render(around(shellOf(withBin)));
+  const bin = document.createElement('section');
+  bin.dataset.window = 'page:bin';
+  bin.innerHTML = '<div part="list.item" data-removed="app:maps:s"><b>maps</b></div>';
+  document.body.append(bin);
+  const entry = bin.firstElementChild as HTMLElement;
+  Object.assign(entry, { setPointerCapture: () => undefined, hasPointerCapture: () => false });
+  const bare = document.createElement('div');
+  bare.setAttribute('part', 'desktop');
+  document.body.append(bare);
+  const carry = (over: Element, end: () => void, pointerType = 'mouse') => {
+    document.elementFromPoint = () => over;
+    fireEvent.pointerDown(entry.firstElementChild as Element, { button: 0, isPrimary: true, clientX: 10, clientY: 10, pointerType });
+    fireEvent.pointerMove(window, { clientX: 300, clientY: 200, pointerType });
+    end();
+  };
+  const letGo = () => fireEvent.pointerUp(window, { clientX: 300, clientY: 200 });
+  const copy = () => document.querySelector('.shell-dragged [part="desktop.icon"][data-dragging="true"]')?.textContent;
+  carry(bare, () => {
+    expect(copy()).toBe('maps');
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(copy()).toBeUndefined();
+    letGo();
+  });
+  carry(entry, letGo);
+  carry(document.querySelector('[data-icon="page:bin"]') as Element, letGo);
+  carry(document.querySelector('[part="taskbar"]') as Element, letGo);
+  carry(bare, letGo, 'touch');
+  expect(world.takeBack).not.toHaveBeenCalled();
+  carry(bare, letGo);
+  expect(world.takeBack).toHaveBeenCalledWith('app:maps:s', { x: 300, y: 200 });
+  expect(copy()).toBeUndefined();
+  bin.remove();
+  bare.remove();
 });
