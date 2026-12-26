@@ -36,6 +36,8 @@ const scenarios = [
   'two-clients-onboarding',
   'two-clients-other-fields',
   'unconfirmed-save',
+  'failed-save-of-others',
+  'said-with-a-save',
   'two-clients-reset',
   'sleeping-client-reset',
   'queued-reset',

@@ -63,6 +63,90 @@ fn parse(text: &str) -> Vec<Mount> {
     text.lines().filter_map(mount).collect()
 }
 
+pub(crate) fn overview() -> io::Result<serde_json::Value> {
+    let mounts = mounts()?;
+    let mut rows = Vec::new();
+    for entry in fs::read_dir("/sys/class/block")? {
+        let path = entry?.path();
+        if let Some(row) = block(&path, Path::new("/run/udev/data"), &mounts) {
+            rows.push(row);
+        }
+    }
+    rows.sort_by(|a, b| a["device"].as_str().cmp(&b["device"].as_str()));
+    let omitted = rows.len().saturating_sub(128);
+    rows.truncate(128);
+    Ok(serde_json::json!({"devices":rows,"omitted":omitted}))
+}
+
+fn block(path: &Path, udev: &Path, mounts: &[Mount]) -> Option<serde_json::Value> {
+    use crate::host::sample;
+    let name = path.file_name()?.to_str()?;
+    if ["loop", "ram", "zram", "sr"]
+        .iter()
+        .any(|prefix| name.strip_prefix(prefix).and_then(sample::digits).is_some())
+    {
+        return None;
+    }
+    let dev = sample::small(&path.join("dev"))?;
+    let data = sample::read(&udev.join(format!("b{dev}")), 65536).unwrap_or_default();
+    let field = |prefix: &str| {
+        data.lines()
+            .find_map(|line| line.strip_prefix(prefix))
+            .map(|v| sample::line(v, 128))
+    };
+    let source = Path::new("/dev").join(name);
+    let mounted = mounts
+        .iter()
+        .find(|m| (m.device == dev || m.source == source) && m.source.starts_with("/dev"));
+    let size = sample::small(&path.join("size"))
+        .and_then(|s| sample::digits(&s))?
+        .checked_mul(512)?;
+    let parent = path
+        .join("partition")
+        .exists()
+        .then(|| {
+            path.canonicalize()
+                .ok()?
+                .parent()?
+                .file_name()?
+                .to_str()
+                .map(str::to_owned)
+        })
+        .flatten();
+    Some(serde_json::json!({
+        "device":source, "parent":parent, "sizeBytes":sample::safe(size),
+        "filesystem": field("E:ID_FS_TYPE=").or_else(||mounted.map(|m|m.kind.clone())),
+        "label":field("E:ID_FS_LABEL="), "uuid":field("E:ID_FS_UUID="),
+        "mount":mounted.map(|m|sample::line(&m.place.to_string_lossy(),256))
+    }))
+}
+
+#[test]
+fn disk_overview_joins_kernel_mounts_and_device_metadata() {
+    let root = crate::fake::Folder::new("disk-overview");
+    let path = root.join("vda/vda1");
+    fs::create_dir_all(&path).unwrap();
+    for (name, data) in [("dev", "8:1"), ("size", "2048"), ("partition", "1")] {
+        fs::write(path.join(name), data).unwrap();
+    }
+    let table = parse("1 0 8:1 / /media/data rw - ext4 /dev/vda1 rw");
+    let row = block(&path, &root, &table).unwrap();
+    assert_eq!(row["parent"], "vda");
+    assert_eq!(row["sizeBytes"], 1048576);
+    assert_eq!(row["filesystem"], "ext4");
+    assert_eq!(row["mount"], "/media/data");
+    fs::write(
+        root.join("b8:1"),
+        "E:ID_FS_LABEL=Data\nE:ID_FS_UUID=abc\nE:ID_FS_TYPE=xfs\nE:ID_SERIAL=omit",
+    )
+    .unwrap();
+    let row = block(&path, &root, &[]).unwrap();
+    assert_eq!(row["label"], "Data");
+    assert_eq!(row["filesystem"], "xfs");
+    assert_eq!(row["uuid"], "abc");
+    assert!(row["mount"].is_null() && !row.to_string().contains("omit"));
+}
+
 /// The disk that a path is on, or will be.
 pub fn of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
     let above = mounts.iter().filter(|mount| path.starts_with(&mount.place));

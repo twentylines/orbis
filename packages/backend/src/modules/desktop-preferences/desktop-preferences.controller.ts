@@ -1,3 +1,4 @@
+import { revisionOf } from '@/common/revision';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import {
   BadRequestException,
@@ -87,6 +88,7 @@ export class DesktopPreferencesController {
     if (!request.user?.id) throw new UnauthorizedException();
     const snapshot = await this.preferences.clientSnapshot(request.user.id);
     response.setHeader('X-Orbis-Reset-Generation', snapshot.generation ?? 'none');
+    response.setHeader('X-Orbis-Workspace-Revision', revisionOf(snapshot.preferences.workspace));
     response.setHeader('Cache-Control', 'private, no-store');
     response.setHeader('X-Orbis-Preference-Capabilities', 'workspace-layout-v1 toolbar-order-v1');
     return snapshot.preferences;
@@ -96,6 +98,8 @@ export class DesktopPreferencesController {
   @ApiResponse({ type: DesktopPreferencesDto })
   @ApiHeader({ name: 'x-orbis-preference-fields', required: false, description: 'What changed, as in "density workspace.pinnedApps".' })
   @ApiHeader({ name: 'if-match', required: false, description: 'The revision of the preferences this change was made from.' })
+  @ApiHeader({ name: 'x-orbis-workspace-revision', required: false, description: 'The same for the workspace alone.' })
+  @ApiHeader({ name: 'x-orbis-preference-reset', required: false, description: 'Says "all" when everything is meant to start over.' })
   put(
     @Req() request: Request,
     @Body() body: DesktopPreferencesDto,
@@ -103,8 +107,17 @@ export class DesktopPreferencesController {
     @Headers('x-orbis-unsplash-selection') expectedSelection?: string,
     @Headers('x-orbis-preference-fields') fields?: string,
     @Headers('if-match') loaded?: string,
+    @Headers('x-orbis-workspace-revision') workspace?: string,
+    @Headers('x-orbis-preference-reset') reset?: string,
   ) {
     if (!request.user?.id) throw new UnauthorizedException();
-    return this.preferences.write(request.user.id, body, { generation: generation ?? null, expectedSelection, fields, loaded });
+    return this.preferences.write(request.user.id, body, {
+      generation: generation ?? null,
+      expectedSelection,
+      fields,
+      loaded,
+      workspace,
+      reset: reset === 'all',
+    });
   }
 }

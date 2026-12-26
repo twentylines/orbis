@@ -19,6 +19,7 @@
   color: var(--desktop-ink);
   font-size: 0.9375rem;
   transform-origin: var(--ask-from) -28px;
+  transition: left 280ms ease-out;
 }
 .ask-call[data-state="open"] {
   animation: ask-call-in 480ms var(--orbis-bounce);
@@ -34,25 +35,25 @@
   font-size: 0.8125rem;
   line-height: 32px;
 }
-.ask-call-count + .ask-permission > .ask-permission-top {
+.ask-call-count + .ask-call-card > .ask-permission > .ask-permission-top {
   padding-inline-end: 88px;
 }
-:is(.ask-call, .ask-call-note) > .ask-permission {
+.ask-call-card > .ask-permission {
   gap: 14px;
   padding: 0;
   border-radius: 0;
   background: none;
 }
-.ask-call > .ask-permission {
+.ask-call > .ask-call-card > .ask-permission {
   animation: none;
 }
 .ask-call .ask-answers {
   padding-top: 0;
 }
-.ask-call > .ask-note {
+.ask-call-card > .ask-note {
   margin: 14px 0 0;
 }
-.ask-call-note:has(> .ask-permission) {
+.ask-call-note:has(> .ask-call-card) {
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -107,8 +108,10 @@
 @media (prefers-reduced-motion: reduce) {
   .ask-call[data-state] {
     animation: none;
+    transition: none;
   }
 }
 :root[data-orbis-motion="reduced"] .ask-call[data-state] {
   animation: none;
+  transition: none;
 }

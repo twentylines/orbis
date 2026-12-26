@@ -1,3 +1,4 @@
+import { UUID_V4 } from '@/common/values';
 import { setTimeout as delay } from 'node:timers/promises';
 import type Dockerode from 'dockerode';
 import type { AppUrn } from '@runtipi/common/types';
@@ -50,4 +51,24 @@ export async function removeAppContainers(docker: Dockerode, appUrn: AppUrn) {
         if (status(error) !== 404) throw error;
       });
   if ((await appContainers(docker, appUrn)).own.length) throw new Error('Docker did not remove all containers of this app. Try again.');
+}
+
+export async function cleanPreviousInstall(docker: Dockerode, urn: AppUrn, verify: () => Promise<void>) {
+  const containers = await appContainers(docker, urn, AbortSignal.timeout(650)).catch(() => undefined);
+  for (const { Id, Labels } of containers?.own ?? []) {
+    if (
+      Labels['com.docker.compose.project'] !== urn.replace(':', '_') ||
+      Labels['runtipi.appurn'] !== urn ||
+      Labels['runtipi.managed'] !== 'true' ||
+      !UUID_V4.test(Labels['io.orbis.app-update.stage'] ?? '')
+    )
+      continue;
+    await verify();
+    await docker
+      .getContainer(Id)
+      .remove({ force: true })
+      .catch((error: unknown) => {
+        if (status(error) !== 404) throw error;
+      });
+  }
 }

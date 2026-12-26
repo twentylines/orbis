@@ -315,7 +315,7 @@ export async function actionEffects(input: Input, api: AgentApi) {
     rows.push({ label: 'Restore', value: JSON.stringify({ version, apps, gone, notes, bytes, media, accounts }) });
   }
   if (name === 'change_ai_right' && data.serverCommands)
-    rows.push({ label: 'Permission', value: 'This connection can run commands as root on the server without further prompts.' });
+    rows.push({ label: 'Permission', value: 'This connection can inspect the server and make supported repairs without further prompts.' });
   if (name === 'change_ai_right' && data.appOperations)
     rows.push({
       label: 'Permission',

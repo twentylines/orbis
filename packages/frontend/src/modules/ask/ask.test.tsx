@@ -20,9 +20,10 @@ const api = vi.hoisted(() => ({
   updateAllApps: vi.fn(),
   updateApp: vi.fn(),
 }));
+const request = vi.hoisted(() => vi.fn());
 const history = vi.hoisted(() => vi.fn());
 vi.mock('@/api-client', () => api);
-vi.mock('@/lib/dashboard-json', () => ({ readJson: history }));
+vi.mock('@/lib/dashboard-json', () => ({ readJson: history, requestJson: request }));
 vi.mock('@/desktop/tasks-validators', () => ({ isTaskHistory: () => true }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {} }) }));
 const session = new AbortController();
@@ -109,6 +110,7 @@ const chat = (
       openerOf={waiting.openerOf ?? (() => undefined)}
       onPage={vi.fn()}
       onDecide={onDecide}
+      onClaim={vi.fn()}
       onAnswer={onAnswer}
       reveal={reveal}
     />,
@@ -172,7 +174,7 @@ it('offers to steer only while the answer takes something in, and moves the ques
   const show = (messages: AssistantMessage[], waiting: typeof queued, steer?: typeof onSteer) => (
     <AskChat
       {...{ messages, queued: waiting, onSteer: steer, running: true, from: 99, deciding: new Set<string>() }}
-      {...{ nameOf: () => undefined, openerOf: () => undefined, onPage: vi.fn(), onDecide: vi.fn(), onAnswer: vi.fn() }}
+      {...{ nameOf: () => undefined, openerOf: () => undefined, onPage: vi.fn(), onDecide: vi.fn(), onClaim: vi.fn(), onAnswer: vi.fn() }}
       {...{ onSend: vi.fn(), onReply: vi.fn(), onTakeBack: vi.fn(), reveal: vi.fn() }}
     />
   );
@@ -190,7 +192,7 @@ it('offers to steer only while the answer takes something in, and moves the ques
 
 it('folds the raw text of an error that was handed over', () => {
   chat([{ id: 'p1', role: 'person', at: 0, parts: [{ type: 'text', text: errorQuestion('exit code 1: port in use', 'Start Gitea') }] }]);
-  expect(screen.getByText('Start Gitea failed. Find out why and fix it.')).toBeVisible();
+  expect(screen.getByText('Start Gitea failed')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByRole('log')).not.toHaveTextContent('```');
 });
@@ -319,7 +321,7 @@ it('gives full access only after a second press that says what it means', async 
   const { mode } = picker();
   await user.click(screen.getByRole('radio', { name: 'Full access' }));
   expect(mode).not.toHaveBeenCalled();
-  expect(screen.getByText(/any command on this server/)).toBeTruthy();
+  expect(screen.getByText(/Asks before server repairs/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Allow full access' }));
   expect(mode).toHaveBeenCalledWith('full');
   await user.click(screen.getByRole('radio', { name: 'Auto' }));
@@ -625,4 +627,41 @@ it('lets the values be sent again when they did not arrive', async () => {
   await user.click(screen.getByRole('button', { name: 'Plan it' }));
   expect(await screen.findByText('Sent')).toBeVisible();
   expect(onReply).toHaveBeenCalledTimes(2);
+});
+
+it('keeps enabling root separate from running the exact command', async () => {
+  history.mockResolvedValueOnce({ allowsRoot: false, enabled: true, programs: [] });
+  request.mockResolvedValueOnce({ allowsRoot: true });
+  const onDecide = vi.fn();
+  const card = action({ title: 'Run as root', rootCommand: true, code: 'chmod 600 /etc/example' });
+  if (card.approval) card.approval.tool = 'run_on_server';
+  chat([message([card])], onDecide);
+  expect(screen.getByText(card.code ?? '')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Run: Run as root' })).toBeNull();
+  await userEvent.type(await screen.findByLabelText('Your password'), 'confirm');
+  await userEvent.click(screen.getByRole('button', { name: 'Allow commands as root' }));
+  expect(onDecide).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole('button', { name: 'Run: Run as root' }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false);
+});
+
+it('opens the result of an approved repair with its saved copy, status and output', async () => {
+  const repair = action({
+    state: 'done',
+    title: 'Repair server',
+    code: 'echo hello >/etc/motd',
+    result: JSON.stringify({ exit: 0, backup: '/var/lib/orbis/repairs/123.motd', output: 'first\nlast', cut: true }),
+  });
+  if (repair.approval) repair.approval.tool = 'run_on_server';
+  chat([message([repair])]);
+  expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
+  const button = screen.getByRole('button', { name: 'Command result. Done' });
+  await userEvent.click(button);
+  const details = screen.getByRole('region', { name: 'Details' }).textContent;
+  expect(details).toContain('Exit status 0');
+  expect(details).toContain('Saved copy at /var/lib/orbis/repairs/123.motd');
+  expect(details).toContain('Some output was omitted.');
+  expect(details).toContain('first\nlast');
+  await userEvent.click(button);
+  expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
 });

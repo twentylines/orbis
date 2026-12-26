@@ -100,6 +100,9 @@ export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
     queryKey: placesKey,
     queryFn: ({ signal }) => read<Loaded>('/api/widgets/places', signal),
     staleTime: 5 * 60_000,
+    // Without a connection it fails and says so, instead of waiting for one without end.
+    networkMode: 'always',
+    refetchOnReconnect: true,
     placeholderData: () => {
       const cached = cachedPlaces(user.id);
       return cached && { places: cached, revisions: {} };
@@ -116,6 +119,7 @@ export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
   }, [data, isPlaceholderData, user.id]);
   const change = useMutation({
     meta: { invalidates: false },
+    networkMode: 'always',
     // One after the other, so a slow answer cannot bring an older arrangement back.
     scope: { id: `widget-place-${place}` },
     mutationFn: async ({ content, base, after }: PlaceChange) => {

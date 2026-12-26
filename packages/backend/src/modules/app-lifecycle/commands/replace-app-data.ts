@@ -53,7 +53,11 @@ export abstract class ReplaceAppDataCommand extends AppLifecycleCommand {
     const statuses = this.moduleRef.get(StatusManagerService, { strict: false });
     const app = await this.moduleRef.get(AppsRepository, { strict: false }).getAppByUrn(appUrn);
     if (!app) return;
-    const started = wasRunning && !unusable ? await new StartAppCommand(this.moduleRef, this.docker).execute(appUrn, app.config) : undefined;
+    const tasks = this.moduleRef.get(TasksService, { strict: false });
+    const task = { requestId: randomUUID(), appUrn, command: 'start' as const };
+    if (wasRunning && !unusable) await tasks.start(task);
+    const started =
+      wasRunning && !unusable ? await new StartAppCommand(this.moduleRef, this.docker, task.requestId).execute(appUrn, app.config) : undefined;
     const running = started?.success || (started && (await this.containers(appUrn)).some(({ State }) => State === 'running'));
     const now = { appId: app.id, appUrn, status: running ? ('running' as const) : ('stopped' as const) };
     // What happened to the data stays true if this cannot be saved. The regular check of the apps corrects their status.
@@ -72,9 +76,6 @@ export abstract class ReplaceAppDataCommand extends AppLifecycleCommand {
     if (!started) return;
     const error = failureReason(started.message, app.config ?? {}) ?? 'The app could not be started.';
     if (!started.success) await report(statuses.emitError({ ...now, event: 'start_error', error }));
-    const tasks = this.moduleRef.get(TasksService, { strict: false });
-    const task = { requestId: randomUUID(), appUrn, command: 'start' as const };
-    await tasks.start(task);
     if (started.success) return tasks.finish(task, true);
     const log = this.moduleRef.get(DockerService, { strict: false }).takeFailureLog(appUrn);
     await tasks.finish(task, false, { error, log });

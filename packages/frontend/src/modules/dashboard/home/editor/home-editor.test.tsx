@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useEffect, useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
@@ -30,6 +30,8 @@ const saved = { workspace: start.workspace, places };
 let server: { places: typeof places; preferences: DesktopPreferences };
 let sent: { body: typeof places; match: string | null }[];
 let ended: boolean;
+let arrangement: string;
+let answer: (() => Promise<Response>) | undefined;
 const cards = { applications: null, activity: null, storage: null, attention: null };
 const placed = [{ key: 'clock0001', widget: 'clock', size: 'small' as const, name: 'Clock', sizes: ['small', 'medium', 'large'] as const }];
 
@@ -93,6 +95,8 @@ beforeEach(() => {
   document.documentElement.dataset.orbisMotion = 'reduced';
   localStorage.clear();
   ended = false;
+  arrangement = 'first';
+  answer = undefined;
   sent = [];
   server = { places, preferences: { ...defaultDesktopPreferences, workspace: start.workspace } };
   page.commit.mockReset().mockResolvedValue(undefined);
@@ -100,15 +104,17 @@ beforeEach(() => {
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input instanceof Request ? input.url : input);
     if (init?.method === 'PUT') {
+      if (answer) return answer();
       sent.push({ body: JSON.parse(String(init.body)), match: new Headers(init.headers).get('if-match') });
       return Response.json({ revision: 'two' });
     }
     if (url.endsWith('/places')) return Response.json({ places: { home: server.places }, revisions: { home: 'one' } });
-    if (url.endsWith('/desktop-preferences')) return Response.json(server.preferences);
+    if (url.endsWith('/desktop-preferences')) return Response.json(server.preferences, { headers: { 'X-Orbis-Workspace-Revision': arrangement } });
     return url.endsWith('/widgets') ? Response.json({ widgets: [], manage: true }) : Response.json({ message: 'Not here.' }, { status: 404 });
   });
 });
 afterEach(() => {
+  onlineManager.setOnline(true);
   cleanup();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.orbisMotion;
@@ -237,6 +243,79 @@ test('a save whose answer got lost is taken back in both places, without what ot
   await waitFor(() => expect(ended).toBe(true));
   expect(sent.at(-1)?.body).toEqual(places);
   expect(page.commit.mock.calls.at(-1)?.[0]).toEqual({ workspace: { ...start.workspace, pinnedApps: ['maps:store'] } });
+});
+
+const changedNow = () => Object.assign(new Error('Changed meanwhile.'), { status: 412 });
+const discard = async () => {
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(ended).toBe(true));
+};
+
+test('a Home saved elsewhere at the same moment is replaced only after a question', async () => {
+  page.commit.mockImplementationOnce(async () => {
+    server.preferences = { ...server.preferences, workspace: { ...start.workspace, hidden: ['activity'] } };
+    arrangement = 'second';
+    throw changedNow();
+  });
+  open();
+  press(tile('Recent operations'), 'Delete');
+  fireEvent.click(button('Done'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(page.commit.mock.calls.map(([, , revision]) => revision)).toEqual(['first', 'second']);
+});
+
+test('discarding leaves what somebody else saves at the same moment', async () => {
+  const theirs = { ...start.workspace, hidden: ['activity' as const] };
+  page.commit
+    .mockImplementationOnce(async ({ workspace }) => {
+      server.preferences = { ...server.preferences, workspace };
+      throw new Error('Orbis did not answer.');
+    })
+    .mockImplementationOnce(async () => {
+      server.preferences = { ...server.preferences, workspace: theirs };
+      arrangement = 'second';
+      throw changedNow();
+    });
+  open();
+  press(tile('Recent operations'), 'Delete');
+  fireEvent.click(button('Done'));
+  await screen.findByRole('alert');
+  await discard();
+  expect(page.commit.mock.calls.map(([, , revision]) => revision)).toEqual(['first', 'first']);
+  expect(server.preferences.workspace).toEqual(theirs);
+});
+
+test('the first save is taken back although the second one never arrived', async () => {
+  page.commit.mockRejectedValueOnce(new Error('The disk is full.'));
+  open();
+  press(tile('Clock'), 'Delete');
+  fireEvent.click(button('Done'));
+  await screen.findByRole('alert');
+  server.places = sent[0]?.body as typeof places;
+  press(tile('Recent operations'), 'Delete');
+  answer = () => Promise.reject(new Error('No connection.'));
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('No connection.'));
+  answer = undefined;
+  await discard();
+  expect(sent).toHaveLength(2);
+  expect(sent[1]?.body).toEqual(places);
+});
+
+test('a save does not wait for a connection that the browser misses', async () => {
+  open();
+  press(tile('Clock'), 'Delete');
+  await act(async () => undefined);
+  onlineManager.setOnline(false);
+  answer = () => Promise.reject(new Error('No connection.'));
+  fireEvent.click(button('Done'));
+  expect((await screen.findByRole('alert')).textContent).toBe('No connection.');
+  expect(button('Undo').getAttribute('aria-disabled')).toBe('false');
+  answer = undefined;
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(ended).toBe(true));
 });
 
 test('nothing can be changed or thrown away while Home is saved', async () => {

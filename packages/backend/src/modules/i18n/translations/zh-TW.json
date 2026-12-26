@@ -521,6 +521,7 @@
   "ASK_CALL_OK": "需要你的確認",
   "ASK_CALL_ANSWER": "有一個問題",
   "ASK_CALL_COUNT": "{{number}} 項待處理",
+  "ASK_CALL_LATER": "稍後",
   "ASK_CALL_OPEN": "開啟",
   "ASK_CALL_REPLY": "回答"
 }

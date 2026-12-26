@@ -1,3 +1,4 @@
+import { RootCommands } from '../assistant/root-commands';
 import {
   IconActivity,
   IconAlertTriangle,
@@ -28,6 +29,7 @@ import type {
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
+import { readErrorQuestion } from '@/components/error-details/error-question';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
@@ -42,6 +44,8 @@ type OpenerOf = (app: string) => (() => void) | undefined;
 type OpenPage = (page: AssistantPage) => void;
 type Decide = (action: AssistantAction, confirm: boolean, always?: boolean) => void;
 type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
+/** Says no when another window is applying the same review, or it is over. */
+type Claim = (action: AssistantAction) => Promise<void>;
 type Seen = AssistantLook | AssistantAction;
 
 const glyphs: [RegExp, Icon][] = [
@@ -63,8 +67,28 @@ const phaseWords = (phase: string) => {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 };
 const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
+function resultOf(action: AssistantAction) {
+  const { result } = action;
+  if (!result || action.approval?.tool !== 'run_on_server') return result;
+  try {
+    const value = JSON.parse(result);
+    if (typeof value?.exit !== 'number' || typeof value.output !== 'string') return result;
+    return [
+      value.exit < 0 ? 'Exit status unknown' : `Exit status ${value.exit}`,
+      typeof value.hint === 'string' && value.hint,
+      typeof value.backup === 'string' && value.backup && `Saved copy at ${value.backup}`,
+      value.cut && !value.output.includes('[Middle of output omitted]') && 'Some output was omitted.',
+      value.output,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } catch {
+    return result;
+  }
+}
+
 const saidOf = (one: Seen) =>
-  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
+  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', resultOf(one)].filter(Boolean).join('\n\n');
 
 /** The assistant did the same thing again, and then it worked. */
 const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
@@ -77,17 +101,17 @@ const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
 /** What was looked at or done without a question, as small tiles. A press shows the details. */
 function Looks({
   looks,
-  parts,
+  parts = [],
   busy,
   nameOf,
   onPage,
 }: {
   looks: readonly Seen[];
   /** The whole answer. */
-  parts: readonly AssistantPart[];
+  parts?: readonly AssistantPart[];
   busy: boolean;
-  nameOf: NameOf;
-  onPage: OpenPage;
+  nameOf?: NameOf;
+  onPage?: OpenPage;
 }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
@@ -103,7 +127,7 @@ function Looks({
           const tool = one.type === 'action' ? one.approval?.tool : one.tool;
           const text = saidOf(one);
           const reading = did ? did.state === 'running' : !page && busy && index === looks.length - 1;
-          const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
+          const about = subject && ((subject.app && nameOf?.(subject.app)) ?? subject.name);
           const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
           const phase = did?.state === 'running' && did.progress?.phase;
           const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
@@ -126,7 +150,7 @@ function Looks({
                       ? `${name}, ${title}`
                       : name
               }
-              onClick={() => (page ? onPage(page) : setShown(shown === index ? undefined : index))}
+              onClick={() => (page ? onPage?.(page) : setShown(shown === index ? undefined : index))}
             >
               {reading ? (
                 <AskSpinner size={18} />
@@ -223,12 +247,14 @@ function Permission({
   isBare,
   pending,
   onDecide,
+  onClaim,
   onOpen,
 }: {
   action: AssistantAction;
   isBare?: boolean;
   pending: boolean;
   onDecide: Decide;
+  onClaim: Claim;
   onOpen?: () => void;
 }) {
   const { title, subject, details, approval, state } = action;
@@ -243,6 +269,18 @@ function Permission({
   const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
   const no = isDrawn ? 'Cancel' : 'Decline';
   const changes = approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? [];
+  const allow = (
+    <button
+      part="button"
+      type="button"
+      data-yes=""
+      disabled={pending}
+      aria-label={`${verb}: ${title}`}
+      onClick={() => onDecide(action, true, always)}
+    >
+      {verb}
+    </button>
+  );
   return (
     <section
       part={isBare ? undefined : 'chat.permission'}
@@ -305,29 +343,22 @@ function Permission({
         </pre>
       ) : null}
       {action.reviewing ? (
-        <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
+        <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
-          <button
-            part="button"
-            type="button"
-            data-yes=""
-            disabled={pending}
-            aria-label={`${verb}: ${title}`}
-            onClick={() => onDecide(action, true, always)}
-          >
-            {verb}
-          </button>
+          {action.rootCommand ? <RootCommands>{allow}</RootCommands> : allow}
           <button part="button" type="button" disabled={pending} aria-label={`${no}: ${title}`} onClick={() => onDecide(action, false)}>
             {no}
           </button>
           {action.similar ? (
             <label>
-              <input type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
+              <input part="checkbox" type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
               Always allow {action.similar} here
             </label>
           ) : null}
         </div>
+      ) : approval?.tool === 'run_on_server' && action.result && state !== 'running' ? (
+        <Looks looks={[{ ...action, title: 'Command result' }]} busy={false} />
       ) : (
         <Steps action={action} />
       )}
@@ -353,17 +384,20 @@ export type DecisionProps = {
   isBare?: boolean;
   pending: boolean;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   /** Opens the app this installed. */
   onOpen?: () => void;
+  /** Puts a question with fields aside. */
+  onLater?: () => void;
 };
 
 /** What the person has to allow or answer, in the conversation and wherever else Orbis asks for it. */
-export function Decision({ part, isBare, pending, onDecide, onAnswer, onOpen }: DecisionProps) {
+export function Decision({ part, isBare, pending, onDecide, onClaim, onAnswer, onOpen, onLater }: DecisionProps) {
   return part.type === 'action' ? (
-    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onOpen={onOpen} />
+    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onClaim={onClaim} onOpen={onOpen} />
   ) : (
-    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} />
+    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} onLater={onLater} />
   );
 }
 
@@ -387,6 +421,7 @@ function Answer({
   openerOf,
   onPage,
   onDecide,
+  onClaim,
   onAnswer,
   onReply,
   reveal,
@@ -397,6 +432,7 @@ function Answer({
   openerOf: OpenerOf;
   onPage: OpenPage;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   onReply: (text: string) => Promise<boolean>;
   reveal: (name: string) => Promise<string>;
@@ -428,6 +464,7 @@ function Answer({
             part={block}
             pending={deciding.has(block.id)}
             onDecide={onDecide}
+            onClaim={onClaim}
             onAnswer={onAnswer}
             onOpen={
               block.type === 'action' &&
@@ -480,11 +517,10 @@ function Answer({
   );
 }
 
-const handed = /^([^\n]+)\n\n[^\n]+:\n(`{3,})text\n([\s\S]+)\n\2$/;
 /** An error that was handed over with one press keeps its raw text folded. */
 function Asked({ text }: { text: string }) {
-  const [, summary, , error] = handed.exec(text) ?? [];
-  return summary && error ? <ErrorDetails summary={summary} error={error} /> : text;
+  const handed = readErrorQuestion(text);
+  return handed ? <ErrorDetails {...handed} /> : text;
 }
 
 /** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
@@ -535,6 +571,7 @@ export function AskChat({
   openerOf,
   onPage,
   onDecide,
+  onClaim,
   onAnswer,
   onSend,
   onSteer,
@@ -556,6 +593,7 @@ export function AskChat({
   openerOf: OpenerOf;
   onPage: OpenPage;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
   /** Missing while the answer that is being written takes nothing in. */
@@ -580,6 +618,7 @@ export function AskChat({
               openerOf={openerOf}
               onPage={onPage}
               onDecide={onDecide}
+              onClaim={onClaim}
               onAnswer={onAnswer}
               onReply={onReply}
               reveal={reveal}

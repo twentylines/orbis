@@ -52,6 +52,7 @@ const show = (
       openerOf={() => undefined}
       onPage={vi.fn()}
       onDecide={vi.fn()}
+      onClaim={vi.fn()}
       onAnswer={vi.fn()}
       reveal={vi.fn()}
     />,

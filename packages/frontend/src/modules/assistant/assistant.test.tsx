@@ -47,6 +47,11 @@ beforeEach(() => {
       status = { enabled: body.enabled, program: null, programs: installed };
       return Response.json(body);
     }
+    if (url === '/api/assistant/root') {
+      if (body.allow && body.password !== 'correct') return Response.json({ message: 'Wrong password.' }, { status: 403 });
+      status = { ...status, allowsRoot: body.allow };
+      return Response.json({ allowsRoot: body.allow });
+    }
     if (url === '/api/themes') return Response.json({ manage: true, problem: null, themes: [] });
     if (url === '/api/assistant/programs') {
       if (refusal) return Response.json({ message: refusal }, { status: 409 });
@@ -171,4 +176,19 @@ it('signs in with a code in a small form, and ends the sign-in when it is cancel
   await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
   await waitFor(() => expect(finished().at(-1)).toEqual({ id: 'one', code: 'abc' }));
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+});
+
+it('requires a password to enable commands as root and allows immediate revocation', async () => {
+  status.allowsRoot = false;
+  show();
+  const toggle = await screen.findByRole('switch', { name: 'Commands as root' });
+  await userEvent.click(toggle);
+  expect(toggle).not.toBeChecked();
+  await userEvent.type(screen.getByLabelText('Your password'), 'correct');
+  await userEvent.click(screen.getByRole('button', { name: 'Allow commands as root' }));
+  await waitFor(() => expect(toggle).toBeChecked());
+  expect(screen.queryByLabelText('Your password')).toBeNull();
+  await userEvent.click(toggle);
+  await waitFor(() => expect(toggle).not.toBeChecked());
+  expect(sent('POST', '/root').map(([, init]) => JSON.parse(String(init?.body)))).toEqual([{ allow: true, password: 'correct' }, { allow: false }]);
 });

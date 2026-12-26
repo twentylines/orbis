@@ -1,3 +1,4 @@
+import { installPorts } from './app-ports';
 import type { LookChange } from '@runtipi/common/schemas/look-change';
 import { readDesk, sentDesk } from './desk';
 import { CreateAppStoreBodyDto, UpdateAppStoreBodyDto } from '../marketplace/dto/marketplace.dto';
@@ -157,10 +158,12 @@ export const agentEffects: Record<string, Effects> = {
     if (input.repository !== appRepository({ app, info, metadata })) throw new ToolError('Read get_app again and pass on the repository it names.');
     const form = requireKnownSettings(input.settings, info);
     if (form.exposed && !form.domain) throw new ToolError('An internet address needs a domain.');
+    const review = await installPorts(api, input.app, form, String(info.name));
     return [
       row('App', input.app),
       row('Version', info.version),
-      ...appSettings(form, String(input.app), info, general).map(({ label, value, field }) => ({
+      ...review.rows,
+      ...appSettings(review.settings, String(input.app), info, general).map(({ label, value, field }) => ({
         label,
         value: field && hidesSetting(field) && value !== 'Made by Orbis' ? '[hidden]' : value,
       })),

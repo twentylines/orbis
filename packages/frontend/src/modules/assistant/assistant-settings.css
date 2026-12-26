@@ -171,3 +171,12 @@
     scale: 0.97;
   }
 }
+.assistant-root-form {
+  display: grid;
+  gap: 12px;
+  inline-size: 100%;
+}
+.assistant-body > .assistant-root-form {
+  margin-inline-start: var(--integration-text);
+  inline-size: auto;
+}

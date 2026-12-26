@@ -40,7 +40,7 @@ export const assistantStatus = queryOptions({
 export const assistantRunning = queryOptions({
   queryKey: [...assistantKey, 'running'],
   queryFn: ({ signal }) =>
-    readJson<{ conversation: string | null }>(
+    readJson<{ conversations?: string[] }>(
       '/api/assistant/running',
       AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
       'Orbis did not answer. Try again.',

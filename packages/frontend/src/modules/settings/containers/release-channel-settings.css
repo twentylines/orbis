@@ -247,9 +247,9 @@
 }
 
 @media (max-width: 560px) {
-  .release-channel-switch {
-    flex-basis: 18rem;
-    width: 100%;
+  .release-channel-switch,
+  .release-channel-versions > .btn {
+    flex: 1 1 18rem;
   }
 
   .release-channel-settings .release-channel-state .alert-description,

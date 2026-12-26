@@ -39,8 +39,33 @@ it('changes only the fields that were named, whatever else is in what was sent',
     const { order: _order, ...rest } = workspace;
     await expect(service.write(7, { ...old, workspace: rest as never }, { generation, fields })).rejects.toThrow('which settings changed');
   }
-  await service.write(7, { ...old, serverName: 'All of it' }, { generation });
+  await service.write(7, { ...old, serverName: 'All of it' }, { generation, reset: true });
   expect(await service.read(7)).toMatchObject({ serverName: 'All of it', density: 'comfortable', workspace });
+});
+
+it('changes how one app opens without the other apps', async () => {
+  const saved = { mode: 'window' as const, apps: { 'maps.old:store': { mode: 'tab' as const }, 'notes:store': { mode: 'tab' as const } } };
+  await service.write(7, { ...arranged, appLaunch: saved });
+  const older: DesktopPreferences = { ...arranged, appLaunch: { mode: 'tab', apps: { 'maps.old:store': { mode: 'window' } } } };
+  const open = async (fields: string) => {
+    await service.write(7, older, { generation: null, fields });
+    return (await service.read(7)).appLaunch;
+  };
+  expect(await open('appLaunch.apps.maps.old%3Astore')).toEqual({ ...saved, apps: { ...saved.apps, 'maps.old:store': { mode: 'window' } } });
+  expect(await open('appLaunch.apps.notes%3Astore')).toEqual({ mode: 'window', apps: { 'maps.old:store': { mode: 'window' } } });
+  expect(await open('appLaunch.mode')).toEqual(older.appLaunch);
+});
+
+it('refuses an arrangement that was made from an older one, but not over other settings', async () => {
+  await service.write(7, arranged);
+  const read = async () => revisionOf((await service.read(7)).workspace);
+  const seen = await read();
+  await service.write(7, { ...arranged, density: 'compact' }, { generation: null, fields: 'density' });
+  const change = (hidden: ('activity' | 'storage')[]) =>
+    service.write(7, { ...arranged, workspace: { ...workspace, hidden } }, { generation: null, fields: 'workspace.hidden', workspace: seen });
+  const answers = await Promise.allSettled([change(['activity']), change(['storage'])]);
+  expect(answers.map(({ status }) => status)).toEqual(['fulfilled', 'rejected']);
+  expect(await service.read(7)).toMatchObject({ density: 'compact', workspace: { hidden: ['activity'], grid } });
 });
 
 it('refuses a change that was made from older preferences', async () => {

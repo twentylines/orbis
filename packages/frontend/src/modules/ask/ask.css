@@ -655,7 +655,7 @@ output.ask-compaction::after,
 .ask-chat .assistant-action {
   display: grid;
   gap: 12px;
-  padding: 14px 16px 16px;
+  padding: 16px;
   border: 0;
   border-radius: 16px;
   background: var(--ask-fill);
@@ -815,6 +815,9 @@ output.ask-compaction::after,
   margin: 0 0 0 8px;
   color: var(--desktop-muted);
   font-size: 0.875rem;
+}
+:root[data-orbis-theme] .ask-answers > label {
+  margin: 0;
 }
 .ask-answers > label > input {
   flex: none;
@@ -987,12 +990,16 @@ output.ask-compaction::after,
   padding: 6px;
 }
 .ask-model-search {
-  display: flex;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
   align-items: center;
-  gap: 9px;
+  gap: 10px;
   margin: 0;
   padding: 0 10px;
   color: var(--desktop-muted);
+}
+.ask-model-search > svg {
+  justify-self: center;
 }
 .ask-model-list {
   --orbis-selection-radius: 12px;

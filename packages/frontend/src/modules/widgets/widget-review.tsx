@@ -67,19 +67,26 @@ type FormProps = {
   changed: boolean;
   problem: Error | null;
   onEdit: () => void;
+  onUse?: () => Promise<void>;
   onDone: () => void;
   onRefused: () => void;
   onShowNew: () => void;
 };
-function ReviewForm({ id, data, changed, problem, onEdit, onDone, onRefused, onShowNew }: FormProps) {
+function ReviewForm({ id, data, changed, problem, onEdit, onUse, onDone, onRefused, onShowNew }: FormProps) {
   const form = useId();
   const { source } = data;
   const [chosen, setChosen] = useState('');
   const app = source?.apps?.find((entry) => entry.app === chosen) ?? source?.apps?.[0];
   const approve = useMutation({
     meta: { invalidates: false },
-    mutationFn: (secret: string) =>
-      approveDraft(id, { digest: data.digest, ...(app?.place ? { app: app.app, place: app.place } : {}), ...(secret ? { secret } : {}) }),
+    mutationFn: async (secret: string) => {
+      await onUse?.();
+      return approveDraft(id, {
+        digest: data.digest,
+        ...(app?.place ? { app: app.app, place: app.place } : {}),
+        ...(secret ? { secret } : {}),
+      });
+    },
     onSuccess: onDone,
     // Someone changed the draft meanwhile: ask what it is now.
     onError: onRefused,
@@ -179,7 +186,13 @@ const targetOf = ({ digest, source }: Review) =>
   ]);
 
 /** What was shown first stays on the screen until the person asks for the newer one. Only the version they looked at can be approved. */
-export function WidgetReview({ id, onEdit, onDone, digest }: { digest?: string | undefined; id: string; onEdit: () => void; onDone: () => void }) {
+export function WidgetReview({
+  id,
+  onEdit,
+  onUse,
+  onDone,
+  digest,
+}: Pick<FormProps, 'id' | 'onEdit' | 'onUse' | 'onDone'> & { digest?: string | undefined }) {
   const review = useQuery({
     queryKey: ['widgets', 'review', id],
     queryFn: ({ signal }) => readReview(id, signal),
@@ -209,6 +222,7 @@ export function WidgetReview({ id, onEdit, onDone, digest }: { digest?: string |
       changed={changed}
       problem={review.error}
       onEdit={onEdit}
+      onUse={onUse}
       onDone={onDone}
       onRefused={() => void review.refetch()}
       onShowNew={() => setSeen(latest)}

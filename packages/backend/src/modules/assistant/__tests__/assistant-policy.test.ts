@@ -54,7 +54,6 @@ it.each([
     'set_app_overrides',
     'install_system_updates',
     'install_orbis_update',
-    'run_on_server',
     'restart_server',
     'change_app_store',
     'remove_app_store',
@@ -154,4 +153,27 @@ it.each([
   const suggestion: Suggestion = { tool: 'run_orbis_action', input: { action, body }, plan: { effects: [], targets: [] }, era: 'test' };
   for (const mode of ['full', 'unattended'] as const) expect(automatic(mode, {} as AssistantAction, suggestion, [])).toBe(true);
   expect(automatic('ask', {} as AssistantAction, suggestion, [])).toBe(false);
+});
+
+it('remembers only an identical read and always asks before repair or root', () => {
+  const suggestion: Suggestion = {
+    tool: 'run_on_server',
+    input: { command: 'systemctl status systemd-resolved', access: 'read' },
+    plan: { effects: [], targets: [] },
+    era: 'test',
+  };
+  const remembered = [similarity(suggestion)];
+  const action = { title: 'Inspect server' } as AssistantAction;
+  expect(automatic('ask', action, suggestion, [])).toBe(false);
+  expect(automatic('ask', action, suggestion, remembered)).toBe(true);
+  expect(automatic('auto', action, suggestion, [])).toBe(true);
+  expect(automatic('full', action, suggestion, [])).toBe(true);
+  expect(automatic('ask', action, { ...suggestion, input: { ...suggestion.input, command: 'date' } }, remembered)).toBe(false);
+  for (const access of ['repair', 'root', undefined]) {
+    for (const mode of ['ask', 'full', 'auto', 'unattended'] as const) {
+      const card = { title: 'Server' } as AssistantAction;
+      expect(automatic(mode, card, { ...suggestion, input: { ...suggestion.input, access } }, remembered)).toBe(false);
+      expect(card.similar).toBeUndefined();
+    }
+  }
 });

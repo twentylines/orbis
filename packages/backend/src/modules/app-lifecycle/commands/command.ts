@@ -92,6 +92,8 @@ export class AppLifecycleCommand {
         configService.get('internalIp'),
         appFilesManager.getAppPaths(appUrn).appDataDir,
         (await appFilesManager.getUserComposeFile(appUrn))?.content,
+        undefined,
+        process.env.ORBIS_HOST_SOCKET ? (await appFilesManager.getUserEnv(appUrn))?.content : undefined,
       );
       const subnet = await subnetManager.allocateSubnet(appUrn);
       const info =

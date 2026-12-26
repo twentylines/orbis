@@ -1,3 +1,4 @@
+import { AppPorts } from './services/app-ports';
 import { SSEModule } from '@/core/sse/sse.module';
 import { Module } from '@nestjs/common';
 import { AppStoreModule } from '../app-stores/app-store.module';
@@ -31,6 +32,7 @@ import { AppJobService } from './services/app-job.service';
     AppStatusSyncService,
     StatusManagerService,
     AppValidationService,
+    AppPorts,
     AppStateHandler,
     InstallAppHandler,
     InstallRecoveryReviewService,

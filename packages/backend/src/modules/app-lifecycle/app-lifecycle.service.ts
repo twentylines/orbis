@@ -1,3 +1,4 @@
+import { dnsLabel, listeners, releasePorts, own } from '../docker/published-ports';
 import type { App } from '@/core/database/drizzle/types';
 import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs';
@@ -329,6 +330,8 @@ export class AppLifecycleService {
     }
     if (data.command === 'update' && !result.success && result.statePreserved !== true) result = (await this.reconcileUpdate(data)) ?? result;
     if (data.command === 'install') this.keepForm(data, result);
+    const changes = releasePorts(data.requestId);
+    if (result.success && changes.length) await this.tasks.portChanges(data, changes).catch(() => undefined);
     if (install && result.cancelled && result.statePreserved) await this.tasks.cancelled(data);
     else if (!job) await this.tasks.finish(data, result.success, result.success ? undefined : this.failure(data, result.message));
     return result;
@@ -519,6 +522,7 @@ export class AppLifecycleService {
       await this.resumeUnfinished();
     }
     const report = (error: unknown) => this.logger.error('Unfinished app work could not be resumed.', error);
+    if (process.env.ORBIS_HOST_SOCKET && !this.dnsTimer) this.watchDns();
     await Promise.all([this.startRestoredApps().catch(report), this.finishRuntipiRestores().catch(report), this.keepSettling()]);
   }
 
@@ -795,6 +799,52 @@ export class AppLifecycleService {
   /** Whether this request still waits for its worker or its outcome. */
   async isUnfinished(requestId: string) {
     return this.publishing.has(requestId) || (await this.appEventsQueue.unfinishedRequests()).has(requestId);
+  }
+
+  private dnsTimer?: ReturnType<typeof setTimeout>;
+  onModuleDestroy() {
+    clearTimeout(this.dnsTimer);
+    this.dnsTimer = undefined;
+  }
+  private watchDns() {
+    this.dnsTimer = setTimeout(async () => {
+      try {
+        const rows = await this.docker.listContainers({ all: true, filters: { label: [dnsLabel, 'runtipi.managed=true'] } });
+        const sample = rows.length ? await listeners() : undefined;
+        if (!sample?.addresses.length) return;
+        for (const row of rows) {
+          const appUrn = validateAppUrn(row.Labels['runtipi.appurn'] ?? '');
+          if (row.Labels['com.docker.compose.project'] !== appUrn.replace(':', '_')) continue;
+          const changed = row.Labels[dnsLabel] !== sample.addresses.join(',');
+          if (
+            row.State === 'running'
+              ? !changed
+              : !/cannot assign requested address|address not available/i.test((await this.docker.getContainer(row.Id).inspect()).State.Error)
+          )
+            continue;
+          if (sample.listeners.some((l) => l.port === 53 && !own(appUrn, l) && ['', '::', '0.0.0.0', ...sample.addresses].includes(l.address)))
+            continue;
+          this.accepted(
+            await this.admit(appUrn, 'start', async () => {
+              const app = await this.appRepository.getAppByUrn(appUrn);
+              if (
+                !app ||
+                app.pendingRestart ||
+                !['running', 'stopped'].includes(app.status) ||
+                !(await this.docker.getContainer(row.Id).inspect()).Id
+              )
+                throw new Error('The DNS app changed.');
+              return this.appState.start(appUrn, { skipPull: true });
+            }),
+          );
+        }
+      } catch (error) {
+        this.logger.debug(`Could not refresh DNS addresses: ${error}`);
+      } finally {
+        if (this.dnsTimer) this.watchDns();
+      }
+    }, 20000);
+    this.dnsTimer.unref();
   }
 
   async startApp(params: Asked & { skipPull?: boolean }) {

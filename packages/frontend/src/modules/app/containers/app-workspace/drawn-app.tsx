@@ -1,3 +1,4 @@
+import { lastPortChange } from '@/desktop/port-changes';
 import type { AppUrn } from '@runtipi/common/types';
 import { useTranslation } from 'react-i18next';
 import { useLocation, useNavigate } from 'react-router';
@@ -41,7 +42,9 @@ export default function DrawnApp({ info, app, metadata }: Props) {
     const section = appSections.find((entry) => entry.id === id);
     return section?.tab ? `${location.pathname}?tab=${section.tab === 'meta' ? metaTabId : section.tab}` : location.pathname;
   };
-  const task = workingApps(useTasks().data?.tasks).get(info.urn);
+  const tasks = useTasks().data?.tasks;
+  const notice = app ? lastPortChange(tasks, info.urn, info.name, app.port) : undefined;
+  const task = workingApps(tasks).get(info.urn);
   if (!shown) return null;
 
   const isUserApp = extractAppUrn(info.urn as AppUrn).appStoreId === '_user';
@@ -58,6 +61,11 @@ export default function DrawnApp({ info, app, metadata }: Props) {
       <>
         {notices.working ? <AppJobProgress key={`${user.id}:${info.urn}`} owner={String(user.id)} appUrn={info.urn} /> : null}
         {notices.settled ? <UnfinishedUpdate appUrn={info.urn} name={info.name} /> : null}
+        {notice ? (
+          <div className="app-workspace-notices">
+            <span>{notice}</span>
+          </div>
+        ) : null}
         {app?.pendingRestart ? (
           <div className="app-workspace-notices">
             <span>Configuration changed · restart required</span>

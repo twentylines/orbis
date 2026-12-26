@@ -2,9 +2,9 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { stepTitles, useWidgetSteps, WidgetSteps } from './widget-steps';
 import './widget-library.css';
 
-type Props = { digest?: string | undefined; id: string; open: boolean; onClose: (used: boolean) => void };
+type Props = { digest?: string | undefined; id: string; open: boolean; onClose: (used: boolean) => void; onUse?: () => Promise<void> };
 
-function Review({ id, digest, onClose }: Omit<Props, 'open'>) {
+function Review({ id, digest, onClose, onUse }: Omit<Props, 'open'>) {
   const steps = useWidgetSteps({ name: 'review', id });
   const editing = steps.step?.name === 'edit';
   return (
@@ -12,16 +12,16 @@ function Review({ id, digest, onClose }: Omit<Props, 'open'>) {
       <DialogHeader>
         <DialogTitle>{stepTitles[steps.step?.name ?? 'review']}</DialogTitle>
       </DialogHeader>
-      <WidgetSteps digest={digest} steps={steps} onLeave={onClose} />
+      <WidgetSteps digest={digest} steps={steps} onLeave={onClose} onUse={onUse} />
     </DialogContent>
   );
 }
 
 /** The review of one draft by itself, for places that know its id. */
-export function WidgetReviewDialog({ id, digest, open, onClose }: Props) {
+export function WidgetReviewDialog({ id, digest, open, onClose, onUse }: Props) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose(false)}>
-      {open ? <Review digest={digest} key={id} id={id} onClose={onClose} /> : null}
+      {open ? <Review digest={digest} key={id} id={id} onClose={onClose} onUse={onUse} /> : null}
     </Dialog>
   );
 }

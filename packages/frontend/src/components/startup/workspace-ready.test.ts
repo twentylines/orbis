@@ -7,7 +7,7 @@ function harness(guest = false) {
   const originalHeight = Object.getOwnPropertyDescriptor(globalThis, 'innerHeight');
   let changed = () => {};
   let releaseFonts = () => {};
-  const state = { dataReady: false, childPending: false, images: [] as HTMLImageElement[], ready: 0, slow: 0 };
+  const state = { away: false, dataReady: false, childPending: false, images: [] as HTMLImageElement[], ready: 0, slow: 0 };
   const home = {
     getAttribute: () => String(state.dataReady),
     querySelector: () => (state.childPending ? {} : null),
@@ -25,7 +25,11 @@ function harness(guest = false) {
   const surface = Object.assign(new EventTarget(), {
     isConnected: true,
     classList: { contains: () => guest },
-    querySelector: (selector: string) => (selector === '.workspace' ? home : guest ? null : {}),
+    querySelector: (selector: string) => {
+      if (state.away) return selector === '.desktop-view-app' ? {} : null;
+      if (selector === '.desktop-view-app') return null;
+      return selector === '.workspace' ? home : guest ? null : {};
+    },
     ownerDocument,
   });
   let replacement: object | null = null;
@@ -73,6 +77,19 @@ function harness(guest = false) {
     },
   };
 }
+
+test('an address that leads from Home to another page reveals that page', () => {
+  const view = harness();
+  try {
+    view.start();
+    expect(view.state.ready).toBe(0);
+    view.state.away = true;
+    view.changed();
+    expect(view.state.ready).toBe(1);
+  } finally {
+    view.restore();
+  }
+});
 
 test('a route replacement waits for the new desktop even if the detached Home becomes ready', async () => {
   const h = harness();

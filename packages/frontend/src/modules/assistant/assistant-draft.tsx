@@ -85,7 +85,18 @@ function ThemeDraft({ draft }: { draft: Draft }) {
   );
 }
 
-export function AppearanceReview({ action, pending, onDone }: { action: AssistantAction; pending: boolean; onDone: (used: boolean) => void }) {
+export function AppearanceReview({
+  action,
+  pending,
+  onClaim,
+  onDone,
+}: {
+  action: AssistantAction;
+  pending: boolean;
+  /** Has to succeed before anything is applied, because the same review can be open elsewhere. */
+  onClaim: () => Promise<void>;
+  onDone: (used: boolean) => void;
+}) {
   const refused = useRefusal();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -99,6 +110,7 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
       setOpen(true);
       return;
     }
+    await onClaim();
     if (tool === 'install_theme') {
       await requestJson(`/api/themes/drafts/${encodeURIComponent(id)}/approve`, { body: expected, refused });
       onDone(true);
@@ -125,6 +137,7 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
           intent="primary"
           disabled={pending || busy}
           onClick={() => {
+            setProblem('');
             setBusy(true);
             void review()
               .catch((error) => setProblem(error.message))
@@ -141,6 +154,7 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
             id={id}
             open
             digest={action.appearance?.digest}
+            onUse={onClaim}
             onClose={(used) => {
               setOpen(false);
               onDone(used);

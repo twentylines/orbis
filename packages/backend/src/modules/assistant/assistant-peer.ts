@@ -49,6 +49,7 @@ export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> 
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
 export function pairedTool(name: string): { input?: import('../agent-access/agent-input').ToolInput; required?: readonly string[] } | undefined {
+  if (name === 'run_on_server') return;
   if (localSettings.has(name) || name === 'run_orbis_action' || name === 'list_orbis_actions') return;
   if (isReview(name)) return { input: { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, required: ['id'] } as const;
   if (isPower(name) && name !== 'restart_server') return { input: {} };

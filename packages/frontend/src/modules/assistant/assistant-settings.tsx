@@ -1,3 +1,4 @@
+import { RootCommands } from './root-commands';
 import type { AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
 import { IconCheck, IconDots } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -36,8 +37,8 @@ const expected: Shown[] = [
   { id: 'codex', name: 'Codex', state: 'looking', chosen: false, hint: '' },
 ];
 const permissions = [
-  { kind: 'full', name: 'Full access', about: 'May be chosen for a conversation. The assistant then never asks.' },
-  { kind: 'unattended', name: 'Unattended', about: 'The same, also on every paired server that allows everything.' },
+  { kind: 'full', name: 'Full access', about: 'May be chosen for a conversation. Asks before server repairs and root commands.' },
+  { kind: 'unattended', name: 'Unattended', about: 'Works on paired servers that allow it. Root commands are unavailable.' },
 ] as const;
 
 /** What the server says is shown where it adds something to the state and the account. */
@@ -308,6 +309,7 @@ export function AssistantSettings() {
                   </div>
                 </Grow>
               ))}
+              <RootCommands />
               {forbid.error ? <InlineFeedback>{forbid.error.message}</InlineFeedback> : null}
               <p className="assistant-privacy">
                 Your questions and what the assistant looks up are sent to Anthropic or OpenAI, and use your plan there.

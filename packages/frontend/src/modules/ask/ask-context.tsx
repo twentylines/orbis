@@ -88,9 +88,9 @@ export function AskContext({
         onClick={() => onOpen(!open)}
       >
         <svg
-          width="20"
-          height="20"
-          viewBox="0 0 20 20"
+          width="18"
+          height="18"
+          viewBox="1 1 18 18"
           fill="none"
           strokeWidth="3"
           aria-hidden="true"

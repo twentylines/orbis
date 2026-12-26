@@ -1,3 +1,5 @@
+import { installedResult } from './app-ports';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
 import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
@@ -219,7 +221,7 @@ export async function readDockerApp(api: AgentApi, id: unknown) {
   return { ...found, powerKey: found.powerKey };
 }
 
-type Task = { id: string; finishedAt: string | null; error?: string; log?: string };
+type Task = TaskRecord;
 /** What a failed task says comes from the logs of an app. */
 const readableTask = ({ error, log, ...task }: Task) => ({
   ...task,
@@ -233,6 +235,8 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
     const { tasks } = (await api.get('/tasks')) as { tasks: Task[] };
     const task = tasks.find((item) => item.id === input.task);
     if (!task) throw new ToolError('Orbis has no task with this id.');
+    if (task.status === 'succeeded' && (task.action === 'install' || task.portChanges?.length))
+      return { ...readableTask(task), result: await installedResult(api, task).catch(() => undefined) };
     if (task.finishedAt || Date.now() >= until) return readableTask(task);
     await wait(1000);
   }
@@ -728,10 +732,13 @@ export const agentTools: Record<string, Tool> = {
       'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
     input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
     required: ['app', 'repository'],
-    run: async (input, { api }) => {
+    run: async (input, { api, inside, wait }) => {
       const { info } = await readApp(api, input.app);
       const query = { requireNew: 'true', repository: input.repository as string };
-      return started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), {}, query));
+      const begun = started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), {}, query));
+      if (inside || typeof begun.task !== 'string' || !wait) return begun;
+      const progress = await followTask(api, wait, { task: begun.task, wait_seconds: 45 }).catch(() => undefined);
+      return progress?.finishedAt ? { task: begun.task, ...progress } : begun;
     },
   },
   control_app: {

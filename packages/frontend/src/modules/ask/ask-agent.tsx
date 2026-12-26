@@ -1,6 +1,7 @@
 import { IconCheck, IconCircle, IconCopy, IconEye, IconKey, IconMessageQuestion, IconPointFilled, IconAlertTriangle } from '@tabler/icons-react';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { useId, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { PasswordInput } from '@/components/ui/PasswordInput/PasswordInput';
 import { copyText } from '@/lib/clipboard';
@@ -43,19 +44,25 @@ export function Thinking() {
 
 const answered = { answered: 'Answered', declined: 'Skipped', expired: 'Too old to answer. Ask for it again.' };
 
+/** What was typed for an open question, wherever that is shown next. Private values are never in here. */
+const drafts = new Map<string, Record<string, string>>();
+
 /** Something only the person knows. What is typed into a private box goes to Orbis and never to the AI. */
 export function Request({
   request,
   isBare,
   pending,
   onAnswer,
+  onLater,
 }: {
   request: AssistantRequest;
   isBare?: boolean;
   pending: boolean;
   onAnswer: (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
+  onLater?: () => void;
 }) {
   const { title, reason, subject, fields = [], options = [], isMultiple, state, answer } = request;
+  const { t } = useTranslation();
   const id = useId();
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState('');
@@ -66,6 +73,7 @@ export function Request({
     setProblem('');
     try {
       await onAnswer(request, given);
+      drafts.delete(request.id);
       form?.reset();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'This could not be sent. Try again.');
@@ -146,7 +154,15 @@ export function Request({
                 {isSecret ? (
                   <PasswordInput {...field} autoComplete="new-password" />
                 ) : (
-                  <input {...field} part="field" className="form-control" type="text" autoComplete="off" />
+                  <input
+                    {...field}
+                    part="field"
+                    className="form-control"
+                    type="text"
+                    autoComplete="off"
+                    defaultValue={drafts.get(request.id)?.[name]}
+                    onChange={({ target }) => drafts.set(request.id, { ...drafts.get(request.id), [name]: target.value })}
+                  />
                 )}
               </div>
             );
@@ -173,6 +189,11 @@ export function Request({
             <button part="button" type="button" disabled={pending} onClick={() => void send({ decline: true })}>
               Skip
             </button>
+            {onLater && fields.length ? (
+              <button part="button" type="button" className="ask-later" onClick={onLater}>
+                {t('ASK_CALL_LATER')}
+              </button>
+            ) : null}
           </div>
         </form>
       ) : (

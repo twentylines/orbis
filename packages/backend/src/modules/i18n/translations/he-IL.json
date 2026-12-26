@@ -520,6 +520,7 @@
   "ASK_CALL_OK": "ממתין לאישור שלך",
   "ASK_CALL_ANSWER": "יש שאלה",
   "ASK_CALL_COUNT": "ממתינים: {{number}}",
+  "ASK_CALL_LATER": "אחר כך",
   "ASK_CALL_OPEN": "פתיחה",
   "ASK_CALL_REPLY": "מענה"
 }
