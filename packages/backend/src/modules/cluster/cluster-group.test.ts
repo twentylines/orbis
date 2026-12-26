@@ -134,6 +134,8 @@ it('uses direct links, settles concurrent changes, catches up, switches main and
   await c.group.tick();
   await expect(command(a, b)).rejects.toThrow();
   await expect(command(c, a)).resolves.toEqual({ name: a.name });
+  await expect(b.group.change(1, { arrangement: 'main', mainId: b.id })).rejects.toThrow('Change this on cyan');
+  await c.group.change(1, { arrangement: 'equal' });
   away.add(c.id);
   await expect(b.group.change(1, { arrangement: 'main', mainId: b.id })).rejects.toThrow('two main servers');
   await expect(b.group.change(2, { arrangement: 'main', mainId: b.id, replaceLostMain: c.id })).rejects.toThrow('owner');
@@ -276,6 +278,7 @@ it('honours Stop before dispatch and refuses a delayed execute', async () => {
 });
 
 it('keeps a failed handoff unchanged and recovers its decision if only the reply is lost', async () => {
+  await equal();
   const wire = vi.mocked(clusterRequest);
   const route = wire.getMockImplementation();
   if (!route) throw new Error('Missing transport.');
@@ -293,6 +296,22 @@ it('keeps a failed handoff unchanged and recovers its decision if only the reply
   delivered = true;
   await transfer();
   for (const server of [a, b, c]) expect((await server.state.describe()).mainId).toBe(b.id);
+});
+
+it('never lets a managed server make itself the main one', async () => {
+  const before = { arrangement: 'main', mainId: a.id, counter: 0, author: a.id };
+  const group = { arrangement: 'main', mainId: b.id, counter: 1, author: b.id };
+  const { peers } = await b.state.read();
+  for (const peer of peers)
+    for (const op of ['decide', 'commit', 'hello']) await b.state.exchange(peer, { action: 'group', op, before, group }).catch(() => undefined);
+  await b.state.transaction((state) => {
+    state.group = { ...group, arrangement: 'main' };
+    state.role = 'admin';
+    delete state.admin;
+  });
+  await Promise.all([a.group.tick(), c.group.tick()]);
+  for (const server of [a, c]) expect((await server.state.describe()).mainId).toBe(a.id);
+  await expect(command(b, c)).rejects.toThrow();
 });
 
 it('binds the main server public CA to each direct reverse connection', async () => {

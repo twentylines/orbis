@@ -28,8 +28,14 @@ const hello = (state: ClusterState, from: string) => ({
 const changed = () => new ConflictException('The group changed. Refresh the paired servers and try again.');
 const update = (peer: ClusterPeer) => new ConflictException(`Update Orbis on ${peer.name} first.`);
 
-function install(state: ClusterState, group: ClusterGroup) {
-  if (!newer(group, groupOf(state))) return;
+/** A managed server must not make itself the main one, so only the main server arranges the others. Equal servers trust each other. */
+const mayArrange = (state: ClusterState, id: string) => {
+  const { arrangement, mainId } = groupOf(state);
+  return arrangement === 'equal' || mainId === id;
+};
+
+function install(state: ClusterState, group: ClusterGroup, from: string) {
+  if (!newer(group, groupOf(state)) || !mayArrange(state, from)) return;
   const main = state.peers.find((p) => p.id === group.mainId);
   if (!main && group.mainId !== state.id) throw changed();
   if (main) {
@@ -156,6 +162,7 @@ export class ClusterGroupService implements OnModuleDestroy {
     const state = await this.snapshot();
     const before = groupOf(state);
     if (state.role === 'standalone') throw new ConflictException('Pair a server first.');
+    if (!mayArrange(state, state.id)) throw new ForbiddenException(`Change this on ${state.admin?.name ?? 'the main server'}.`);
     if (!state.peers.length)
       throw new ConflictException(`Wait for ${state.admin?.name ?? 'the main server'} to share the paired addresses or update Orbis there.`);
     if (before.arrangement === body.arrangement && before.mainId === (body.mainId ?? before.mainId) && !body.replaceLostMain) return before;
@@ -188,7 +195,7 @@ export class ClusterGroupService implements OnModuleDestroy {
     await this.state.transaction((current) => {
       if (sameJson(groupOf(current), group)) return;
       if (!sameJson(groupOf(current), before) || !sameJson(current.peers, state.peers)) throw changed();
-      install(current, group);
+      install(current, group, state.id);
     });
     await Promise.all(
       ready.map(async (peer) => {
@@ -207,9 +214,15 @@ export class ClusterGroupService implements OnModuleDestroy {
       const current = groupOf(state);
       const group = parseSync(groupSchema, body.group);
       if (body.op === 'decide') {
-        if (state.role !== 'admin' || group.author !== from || group.counter !== current.counter + 1 || !sameJson(body.before, current))
+        if (
+          state.role !== 'admin' ||
+          !mayArrange(state, from) ||
+          group.author !== from ||
+          group.counter !== current.counter + 1 ||
+          !sameJson(body.before, current)
+        )
           throw changed();
-        install(state, group);
+        install(state, group, from);
         return hello(state, from);
       }
       if (body.op === 'equal') {
@@ -240,12 +253,13 @@ export class ClusterGroupService implements OnModuleDestroy {
         if (
           !sameJson([state.id, ...state.peers.map((p) => p.id)].sort(), body.members) ||
           !sameJson(current, group) ||
+          !mayArrange(state, from) ||
           proposal.author !== from ||
           proposal.counter !== current.counter + 1 ||
           (proposal.mainId !== state.id && !state.peers.some((p) => p.id === proposal.mainId))
         )
           throw changed();
-      } else install(state, group);
+      } else install(state, group, from);
       return hello(state, from);
     });
   }
@@ -284,7 +298,7 @@ export class ClusterGroupService implements OnModuleDestroy {
               : undefined;
           await this.state.transaction(async (current) => {
             if (!current.peers.some((p) => p.id === peer.id && p.secret === peer.secret)) return;
-            install(current, result.group);
+            install(current, result.group, peer.id);
             if (answer && sameJson(group, groupOf(current))) await this.sync.reconcile(current, parseSync(replicaSchema, answer));
           });
           this.retry.delete(peer.id);
