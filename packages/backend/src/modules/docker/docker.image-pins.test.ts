@@ -43,6 +43,8 @@ vi.mock('./app-volume-invocation', async (original) => ({
 const readFailedContainers = vi.hoisted(() => vi.fn());
 vi.mock('./container-logs', async (original) => ({ ...(await original<typeof import('./container-logs')>()), readFailedContainers }));
 const helpersSettled = vi.hoisted(() => vi.fn());
+const settles = vi.hoisted(() => vi.fn());
+vi.mock('./restart-loops', async (original) => ({ ...(await original<typeof import('./restart-loops')>()), settles }));
 vi.mock('./finished-containers', async (original) => ({ ...(await original<typeof import('./finished-containers')>()), helpersSettled }));
 const urn = 'app:test' as AppUrn;
 const image = `sha256:${'9'.repeat(64)}`;
@@ -74,6 +76,7 @@ beforeEach(async () => {
   source = await service.getAppImagePinSource(urn);
   readEffectiveAppCompose.mockReset();
   readFailedContainers.mockReset().mockResolvedValue({ reason: '', text: '' });
+  settles.mockReset().mockResolvedValue(false);
   helpersSettled.mockReset().mockImplementation(async (_urn, { composeFailed }) => !composeFailed);
   prepareFrozenUpdateInvocation.mockReset().mockImplementation(async ({ effective, project, projectDirectory }) => ({
     args: ['--project-name', project, '--project-directory', projectDirectory, '--file', '/proc/self/fd/3'],
@@ -998,6 +1001,53 @@ describe('exact activation reconstruction after a restart', () => {
     const log = service.takeFailureLog(urn);
     if (failure) expect(log).toContain(failure.text);
     else expect(log).toBeUndefined();
+    await plan.release();
+  });
+  it.each([
+    [['running'], 1, true],
+    [['partly'], 2, true],
+    [['partly', 'running'], 2, true],
+    [['partly', false], 2, false],
+    [[false], 1, false],
+  ] as const)('gives a slow start its time when it is %j', async (looks, runs, starts) => {
+    const { local } = await prepared();
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    for (const look of looks) settles.mockResolvedValueOnce(look);
+    spawn.mockClear();
+    const rerunWorks = looks.length === 1;
+    spawn.mockImplementation((_command, args: string[]) => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('container app_test-web-1 exited (1)'));
+        child.emit('close', args.includes('--no-recreate') && rerunWorks ? 0 : 1);
+      });
+      return child;
+    });
+    if (starts) await plan.activate();
+    else await expect(plan.activate()).rejects.toThrow('could not be started');
+    expect(spawn).toHaveBeenCalledTimes(runs);
+    expect(spawn.mock.calls[1]?.[1].includes('--force-recreate') ?? false).toBe(false);
+    await plan.release();
+  });
+  it('does not wait when Docker itself refuses', async () => {
+    const { local } = await prepared();
+    if (!stage) throw new Error('Missing stage');
+    const plan = await service.prepareResumedAppUpdate(urn, stage, local);
+    await stage.publishTarget();
+    await stage.activationAttempted();
+    spawn.mockImplementation(() => {
+      const child = Object.assign(new EventEmitter(), { stdout: new EventEmitter(), stderr: new EventEmitter() });
+      process.nextTick(() => {
+        child.stderr.emit('data', Buffer.from('Error response from daemon: no space left on device'));
+        child.emit('close', 1);
+      });
+      return child;
+    });
+    await expect(plan.activate()).rejects.toThrow('no space left');
+    expect(settles).not.toHaveBeenCalled();
     await plan.release();
   });
   it('reads only explicit sealed target and user environment values for selected migration definitions', async () => {
