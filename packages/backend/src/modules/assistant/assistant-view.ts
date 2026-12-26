@@ -47,7 +47,8 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
     throw new ToolError('Keep the views in one answer under 256 KiB. Send fewer rows or replace a view.');
   if (previous) message.parts[message.parts.indexOf(previous)] = part;
   else message.parts.push(part);
-  if (input.storage === undefined) return JSON.stringify({ id: part.id });
+  const note = 'The person sees this view. Never repeat its figures or rows in text or a table, add only what it does not say.';
+  if (input.storage === undefined) return JSON.stringify({ id: part.id, note });
   const shown = viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' })));
-  return JSON.stringify({ id: part.id, shown, note: 'Use these figures in your words, not your own rounding.' });
+  return JSON.stringify({ id: part.id, shown, note: `${note} A figure you need in a sentence is written exactly as shown.` });
 }
