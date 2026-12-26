@@ -243,7 +243,7 @@ async function recolourTheme(
     next,
     note: joined(
       mended(seen),
-      `${theme.name} stays as it was. These colours are in ${copy.name}, which stays in your themes. The wallpaper follows when the theme has one that fits. Icons keep their colours.`,
+      `${theme.name} stays as it was. These colours are in ${copy.name}, which undo removes if unused. The wallpaper follows when the theme has one that fits. Icons keep their colours.`,
     ),
   };
 }

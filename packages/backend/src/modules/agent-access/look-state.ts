@@ -13,7 +13,8 @@ import { modeOfSurface } from '@runtipi/common/schemas/theme/decides';
 import { pictureFor } from '@runtipi/common/schemas/theme/pictures';
 import { isThemeCopy, type Palettes } from '@runtipi/common/schemas/theme/recolour';
 import { revisionOf } from '@/common/revision';
-import { isRecord, sameJson } from '@/common/values';
+import { randomUUID } from 'node:crypto';
+import { isRecord, sameJson, SHA256, UUID_V4 } from '@/common/values';
 import { type } from 'arktype';
 import type { ThemeColours } from '../themes/theme-copies.service';
 import type { AgentApi } from './agent-api';
@@ -28,6 +29,7 @@ export type LookState = {
   theme: WornTheme;
   recolour: Record<string, Palettes>;
   photo?: WallpaperPhoto;
+  removeCopy?: CopyReceipt;
   /** Made first, from the theme and the scheme it names. */
   copy?: { id: string; name: string; from: string; scheme: string | null; image?: string };
 };
@@ -161,6 +163,7 @@ export function colourRows(before: Seen, after: Seen, desk: LookDesk, drawn: boo
 
 /** Saves what themes keep, only over what was looked at. `back` gets how each part is taken back when a later one fails. */
 export async function saveThemeColours(api: AgentApi, desk: LookState & LookDesk, next: LookState, back: (() => Promise<unknown>)[]) {
+  const undoCopy = randomUUID();
   const digests = new Map(desk.themes.map(({ id, digest }) => [id, digest]));
   const paint = async (id: string, colours: Palettes) => {
     const { digest } = (await api.put('/themes/:id/colours', { id }, { colours, digest: digests.get(id) })) as ThemeColours;
@@ -171,10 +174,10 @@ export async function saveThemeColours(api: AgentApi, desk: LookState & LookDesk
     const { digest } = (await api.post(
       '/themes/:id/copy',
       { id: from },
-      { scheme, as: id, name, digest: digests.get(from), ...(image && { image }) },
+      { scheme, as: id, name, undoCopy, digest: digests.get(from), ...(image && { image }) },
     )) as { digest: string };
     digests.set(id, digest);
-    back.push(() => api.remove('/themes/:id', { id }, { digest: digests.get(id) }));
+    back.push(() => api.remove('/themes/:id', { id }, { digest: digests.get(id), undoCopy }));
   }
   for (const [id, colours] of Object.entries(next.recolour)) {
     const before = desk.recolour[id];
@@ -182,6 +185,8 @@ export async function saveThemeColours(api: AgentApi, desk: LookState & LookDesk
     await paint(id, colours);
     if (before) back.push(() => paint(id, before));
   }
+  const digest = next.copy && digests.get(next.copy.id);
+  return next.copy && digest ? { id: next.copy.id, digest, undoCopy } : undefined;
 }
 export async function saveWornTheme(api: AgentApi, desk: LookState, next: LookState) {
   if (!sameJson(desk.theme, next.theme)) await api.put('/themes/mine', {}, next.theme);
@@ -216,13 +221,17 @@ export function lookSeen(before: Seen & LookDesk, after: Seen) {
   ]);
 }
 
+const receipt = type({ id: 'string', digest: SHA256, undoCopy: UUID_V4 }).onUndeclaredKey('reject');
+type CopyReceipt = typeof receipt.infer;
 /** Lists with ids, because a name such as "Secret Garden" would hide what it is the key of. `after` is the revision that is ours to replace. */
 type LookBack = {
+  copy?: CopyReceipt;
   selection?: { before: Selection; own?: OwnPreset; name?: string; digest?: string; after: string };
   presets?: { id: string; before?: OwnPreset; after?: string }[];
   themes?: { id: string; name: string; before: Palettes; after: string }[];
 };
 const lookBackSchema = type({
+  'copy?': receipt,
   'selection?': {
     before: type('object').as<Selection>(),
     'own?': type('object').as<OwnPreset>(),
@@ -233,7 +242,7 @@ const lookBackSchema = type({
   'presets?': type({ id: 'string', 'before?': type('object').as<OwnPreset>(), 'after?': 'string' }).array(),
   'themes?': type({ id: 'string', name: 'string', before: type('object').as<Palettes>(), after: 'string' }).array(),
 }).onUndeclaredKey('reject');
-export function undoLook(before: Seen & LookDesk, now: Seen): LookBack | undefined {
+export function undoLook(before: Seen & LookDesk, now: Seen, copy?: CopyReceipt): LookBack | undefined {
   const [was, is] = [selectionOf(before), selectionOf(now)];
   const worn = before.themes.find(({ id }) => id === was.theme.theme);
   const own = presetsOf(before).find(({ id }) => id === was.chosen);
@@ -242,13 +251,13 @@ export function undoLook(before: Seen & LookDesk, now: Seen): LookBack | undefin
     const [from, to] = [before, now].map((state) => presetsOf(state).find((preset) => preset.id === id));
     return sameJson(from, to) ? [] : [{ id, ...(from && { before: from }), ...(to && { after: revisionOf(to) }) }];
   });
-  // The colours of a theme that was copied for this stay with the copy.
   const themes = Object.entries(before.recolour).flatMap(([id, from]) =>
     sameJson(from, now.recolour[id])
       ? []
       : [{ id, name: before.themes.find((theme) => theme.id === id)?.name ?? id, before: from, after: revisionOf(now.recolour[id]) }],
   );
   const back: LookBack = {
+    ...(copy && { copy }),
     ...(!sameJson(was, is) && {
       selection: { before: was, ...(own && { own }), ...(worn && { name: worn.name, digest: worn.digest }), after: revisionOf(is) },
     }),
@@ -269,6 +278,7 @@ function isGone(name: string, id: string, desk: Seen & LookDesk, preset: Selecti
 export async function lookBack(api: AgentApi, desk: Seen & LookDesk, sent: unknown) {
   const {
     selection,
+    copy,
     presets = [],
     themes = [],
   } = validate(lookBackSchema, sent ?? {}, 'Send the arguments of `undo` exactly as the result had them.') as LookBack;
@@ -324,5 +334,8 @@ export async function lookBack(api: AgentApi, desk: Seen & LookDesk, sent: unkno
     ...((colours.presets.length || preferences.colours) && { colours }),
     appearance: { ...preferences.appearance, themeColour, accent, wallpaperColours } as Preferences['appearance'],
   });
-  return { theme, recolour, wear, conflict, notes };
+  const made = copy && desk.themes.find((one) => one.id === copy.id && one.isCopy && one.digest === copy.digest);
+  const removeCopy = made && made.id !== theme.theme ? copy : undefined;
+  if (removeCopy && made) notes.push(`Remove ${made.name} if nobody has used it since.`);
+  return { theme, recolour, wear, conflict, notes, ...(removeCopy && { removeCopy }) };
 }

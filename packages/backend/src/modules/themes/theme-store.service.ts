@@ -114,6 +114,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   private readonly loaded = new Map<string, Promise<LoadedTheme | { reason: string; until: number }>>();
 
   private readonly list: ThemeList;
+  private readonly undoable = new Map<string, { key: string; worn: boolean }>();
 
   constructor(
     private readonly config: ConfigurationService,
@@ -191,7 +192,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   async install(
     files: Map<string, Uint8Array>,
     source: InstalledTheme['source'],
-    options: { replace?: string | undefined; expected?: { id: string; version: string; origin: Origin } } = {},
+    options: { undoCopy?: string | undefined; replace?: string | undefined; expected?: { id: string; version: string; origin: Origin } } = {},
   ) {
     const checked = checkTheme(files);
     if (checked.kind === 'widget') throw new RefusedTheme([{ ...start, file: 'widget.json', message: 'This is a widget.', fix: 'Add it on Home.' }]);
@@ -251,18 +252,26 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       if (!current) await this.forgetChoices((chosen) => chosen === id);
       await this.list.writeList([...others, theme].sort((a, b) => (a.id < b.id ? -1 : 1)));
       this.loaded.delete(digest);
+      if (options.undoCopy && !current) this.undoable.set(id, { key: options.undoCopy, worn: false });
+      else if (!current || this.undoable.get(id)?.worn) this.undoable.delete(id);
       return stopped;
     });
     return { theme: { id, name, version, digest }, messages: checked.messages, ...(withdrawn ? { withdrawn: withdrawn.reason } : {}) };
   }
 
-  async remove(id: string, digest?: string) {
+  async remove(id: string, digest?: string, undoCopy?: string) {
     await this.change(async ({ themes }) => {
       const theme = themes.find((entry) => entry.id === id);
       if (!theme) throw new NotFoundException('This theme is not installed.');
       if (digest && theme.digest !== digest) throw new ConflictException('This theme changed meanwhile. Look at it again.');
+      if (undoCopy) {
+        if (!digest || this.undoable.get(id)?.key !== undoCopy) throw new ConflictException('This copy may have been used since then.');
+        for (const who of await this.accounts())
+          if ((await this.readChoice(who)).theme === id) throw new ConflictException('This copy is still in use.');
+      }
       await this.list.writeList(themes.filter((entry) => entry.id !== id));
-      await this.forgetChoices((chosen) => chosen === id);
+      this.undoable.delete(id);
+      if (!undoCopy) await this.forgetChoices((chosen) => chosen === id);
     });
   }
 
@@ -299,24 +308,31 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     await this.writes.run('themes', () => this.forgetChoices((theme) => !known.themes.some(({ id }) => id === theme)));
   }
 
-  private async forgetChoices(isGone: (theme: string) => boolean) {
+  private async accounts() {
     const names = await fs.readdir(this.place('accounts')).catch((error) => {
       if (isMissing(error)) return [];
       throw error;
     });
-    const accounts = names.flatMap((name) => /^([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
-    for (const who of accounts) {
+    return names.flatMap((name) => /^([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
+  }
+
+  private async forgetChoices(isGone: (theme: string) => boolean) {
+    for (const who of await this.accounts()) {
       const { theme } = await this.choice(who);
       if (theme !== null && isGone(theme)) await fs.rm(this.choiceFile(who), { force: true });
     }
+  }
+
+  private async readChoice(who: number): Promise<Choice> {
+    const found = await readPrivateFile(this.choiceFile(who), { maximum: 4096 }).catch(absent);
+    return found ? { ...noChoice, ...choiceSchema.assert(JSON.parse(found.bytes.toString())) } : noChoice;
   }
 
   /** A choice that cannot be read is the Orbis look. */
   async choice(who: number | null): Promise<Choice> {
     if (who === null) return noChoice;
     try {
-      const found = await readPrivateFile(this.choiceFile(who), { maximum: 4096 }).catch(absent);
-      return found ? { ...noChoice, ...choiceSchema.assert(JSON.parse(found.bytes.toString())) } : noChoice;
+      return await this.readChoice(who);
     } catch (error) {
       this.logger.warn('A chosen theme could not be read, so the Orbis look is shown.', error);
       return noChoice;
@@ -341,6 +357,11 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       else {
         await this.directory('accounts');
         await writePrivateFile(this.choiceFile(who), `${JSON.stringify(choice)}\n`);
+      }
+      if (choice.theme) {
+        const copy = this.undoable.get(choice.theme);
+        if (copy?.worn) this.undoable.delete(choice.theme);
+        else if (copy) copy.worn = true;
       }
       return this.resolve(choice, await this.list.settle());
     });

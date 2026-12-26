@@ -209,7 +209,8 @@ export async function deskWorld() {
     get,
     put,
     post,
-    remove: async (_route: string, values: Values = {}, body: Values = {}) => themes.remove(String(values.id), body.digest as string),
+    remove: async (_route: string, values: Values = {}, body: Values = {}) =>
+      themes.remove(String(values.id), body.digest as string, body.undoCopy as string),
     call: async (method: string, route: string, body?: unknown) =>
       Object.hasOwn(world.answers, `${method} ${route}`)
         ? world.answers[`${method} ${route}`]

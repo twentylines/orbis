@@ -98,6 +98,32 @@ it('reports the mode on screen and a different saved preference separately', asy
   expect(await look()).not.toHaveProperty('saved_mode');
 });
 
+it('frees an unused theme copy on undo and never deletes a later copy with the same colours', async () => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  const edit = () => desk.use('change_colours', { colour: '#7c3aed' });
+  const first = await edit();
+  worked(await desk.undo(first));
+  expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp']);
+  await edit();
+  await desk.undo(first);
+  expect((await desk.themes.installed()).themes).toHaveLength(2);
+});
+
+it.each(['another account', 'chosen again', 'renamed'])('keeps a reused copy on undo (%s)', async (use) => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  const answer = await desk.use('change_colours', { colour: '#7c3aed' });
+  const theme = 'orbis-xp-copy';
+  if (use === 'renamed') {
+    const replace = (await desk.copies.colours(theme)).digest;
+    await desk.themes.install(folder(theme), 'file', { replace });
+  } else await desk.themes.choose(use === 'another account' ? 2 : 1, { theme });
+  await desk.undo(answer);
+  expect((await desk.themes.installed()).themes).toHaveLength(2);
+  if (use === 'another account') expect((await desk.themes.current(2)).theme).toBe(theme);
+});
+
 it('make my theme purple, while a theme from a package shows', async () => {
   await desk.installTheme();
   await desk.use('choose_look', { look: 'xp' });
