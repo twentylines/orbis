@@ -237,7 +237,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
                   </>
                 ) : null}
                 {failure ? (
-                  <p className="workspace-message is-error" role="alert">
+                  <p part="notice" data-level="error" className="workspace-message is-error" role="alert">
                     {failure.message}
                   </p>
                 ) : null}

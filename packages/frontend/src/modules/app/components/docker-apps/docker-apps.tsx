@@ -212,7 +212,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         </DialogDescription>
         <div className="docker-app-review-body" aria-busy={review.isFetching}>
           {review.isError ? (
-            <p className="workspace-message is-error" role="alert">
+            <p part="notice" data-level="error" className="workspace-message is-error" role="alert">
               An app could not be inspected. Refresh the review before uninstalling.
             </p>
           ) : null}
@@ -248,7 +248,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                 )}
               </div>
               {app.unavailableReason ? (
-                <p role="alert" className="workspace-message">
+                <p part="notice" data-level="error" role="alert" className="workspace-message">
                   {app.unavailableReason}
                 </p>
               ) : null}
@@ -322,7 +322,7 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
         </output>
       ) : null}
       {inventory.isError && !inventory.isFetching ? (
-        <p className="workspace-message is-error" role="alert">
+        <p part="notice" data-level="error" className="workspace-message is-error" role="alert">
           Docker apps could not be loaded. Refresh to try again.
         </p>
       ) : null}

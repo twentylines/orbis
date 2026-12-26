@@ -89,7 +89,7 @@ export function HomeSystemStatus() {
         </Link>
       </div>
       {system.isError ? (
-        <div className="workspace-message" role="alert">
+        <div part="notice" data-level="error" className="workspace-message" role="alert">
           System readings are unavailable.{' '}
           <button type="button" onClick={() => system.refetch()}>
             Retry

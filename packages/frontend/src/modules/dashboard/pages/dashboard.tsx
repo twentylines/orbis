@@ -301,7 +301,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           </div>
         </div>
         {apps.isLoadingError ? (
-          <div className="workspace-message" role="alert">
+          <div part="notice" data-level="error" className="workspace-message" role="alert">
             Applications could not be loaded.{' '}
             <button type="button" onClick={() => apps.refetch()}>
               Retry
@@ -342,7 +342,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           </div>
         ) : null}
         {installed.length > 0 && !homeIds.length ? (
-          <div className="workspace-message">
+          <div part="notice" className="workspace-message">
             <p>No pinned apps.</p>
             {editing ? null : (
               <button
