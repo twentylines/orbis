@@ -86,6 +86,35 @@ impl Reader {
         let deadline = Instant::now() + timeout;
         let generation = locked(&self.connection).generation;
         let _turn = crate::files::retry(timeout, 5, || self.turn.try_lock()).map_err(|_| io::ErrorKind::TimedOut)?;
+        match self.once(program, &bytes, deadline, generation) {
+            // The one that was still there ends after a while or when something changes, also in the middle of a question.
+            (true, Err(error)) if gone(&error) => self.once(program, &bytes, deadline, generation).1,
+            (_, answer) => answer,
+        }
+        .map_err(|error| {
+            if gone(&error) {
+                refuse("Reading the history was interrupted.")
+            } else {
+                error
+            }
+        })
+    }
+
+    /// Also says whether the reader was there before.
+    fn once(&self, program: &Path, bytes: &[u8], deadline: Instant, generation: u64) -> (bool, io::Result<Value>) {
+        let mut kept = false;
+        let answer = self.through(program, bytes, deadline, generation, &mut kept);
+        (kept, answer)
+    }
+
+    fn through(
+        &self,
+        program: &Path,
+        bytes: &[u8],
+        deadline: Instant,
+        generation: u64,
+        kept: &mut bool,
+    ) -> io::Result<Value> {
         let mut stream = {
             let mut connection = locked(&self.connection);
             if generation != connection.generation {
@@ -101,7 +130,8 @@ impl Reader {
                     connection.stream = None;
                 }
             }
-            if connection.stream.is_none() {
+            *kept = connection.stream.is_some();
+            if !*kept {
                 connection.stream = Some(start(program)?);
             }
             connection.stream.as_ref().unwrap().try_clone()?
@@ -112,7 +142,7 @@ impl Reader {
                 .ok_or(io::ErrorKind::TimedOut)?,
         )?;
         let response: io::Result<(bool, Result<Value, String>)> =
-            send(&mut stream, &bytes).and_then(|()| receive(&mut stream, REPLY));
+            send(&mut stream, bytes).and_then(|()| receive(&mut stream, REPLY));
         let mut connection = locked(&self.connection);
         if generation != connection.generation {
             return Err(refuse(BUSY));
@@ -123,17 +153,14 @@ impl Reader {
         match response {
             Ok((_, answer)) => answer.map_err(refuse),
             Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err(io::ErrorKind::TimedOut.into()),
-            Err(e)
-                if matches!(
-                    e.kind(),
-                    io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe | io::ErrorKind::ConnectionReset
-                ) =>
-            {
-                Err(refuse("Reading the history was interrupted."))
-            }
             Err(e) => Err(e),
         }
     }
+}
+
+fn gone(error: &io::Error) -> bool {
+    use io::ErrorKind::{BrokenPipe, ConnectionReset, UnexpectedEof};
+    matches!(error.kind(), UnexpectedEof | BrokenPipe | ConnectionReset)
 }
 
 fn watch(root: &Path, state: &Path) -> io::Result<OwnedFd> {
@@ -285,6 +312,20 @@ mod tests {
             reader.stop();
             assert_eq!(answer.join().unwrap().unwrap_err().to_string(), BUSY);
             assert_eq!(worker.read(&mut [0]).unwrap(), 0);
+        });
+    }
+
+    #[test]
+    fn a_reader_that_ends_in_the_middle_of_a_question_is_replaced() {
+        let reader = Reader::default();
+        let (ours, mut worker) = UnixStream::pair().unwrap();
+        locked(&reader.connection).stream = Some(ours);
+        std::thread::scope(|scope| {
+            let answer = scope.spawn(|| reader.ask(Path::new("/unused"), "moments", &()));
+            receive::<Value>(&mut worker, 128).unwrap();
+            drop(worker);
+            let error = answer.join().unwrap().unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::NotFound, "{error}");
         });
     }
 

@@ -294,6 +294,8 @@ pub struct Saver<'a> {
     pub chunker: Chunker,
     pub since: i64,
     pub bytes: u64,
+    /// The file systems that were written out. None if no program writes there.
+    settled: Option<BTreeSet<u64>>,
     /// Directories that links lead to. Only the links themselves were kept.
     pub linked: BTreeSet<PathBuf>,
     /// What could not be read, and why.
@@ -314,6 +316,7 @@ impl<'a> Saver<'a> {
             progress,
             since: 0,
             bytes: 0,
+            settled: None,
             linked: BTreeSet::new(),
             problems: Vec::new(),
             unread: 0,
@@ -339,6 +342,7 @@ impl<'a> Saver<'a> {
                 return Err(error);
             }
         }
+        self.settled = running.then(BTreeSet::new);
         let began = files::clock().as_secs() as i64;
         self.since = before.map_or(i64::MIN, |before| before.since - LAG);
         let mut old = match before {
@@ -402,6 +406,12 @@ impl<'a> Saver<'a> {
         if kind.is_dir() {
             node.kind = "dir".to_owned();
             node.mode |= DIRECTORY;
+            // Another drive can be mounted anywhere below, and writing out the first one leaves it alone.
+            if self.settled.as_mut().is_some_and(|known| known.insert(info.dev()))
+                && let Err(error) = settle(path)
+            {
+                self.problem(path, &error);
+            }
             let mut names = match fs::read_dir(path).and_then(|items| {
                 items
                     .map(|item| item.map(|item| item.file_name()))
