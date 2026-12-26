@@ -1,4 +1,14 @@
-import { IconChevronDown, IconSearch, IconStar, IconStarFilled } from '@tabler/icons-react';
+import {
+  IconChevronDown,
+  IconHandStop,
+  IconLockOpen,
+  IconMoon,
+  IconSearch,
+  IconShieldCheck,
+  IconSparkles,
+  IconStar,
+  IconStarFilled,
+} from '@tabler/icons-react';
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
@@ -87,6 +97,8 @@ function AllowUnattended({ onAllow }: { onAllow: (credentials: Credentials) => P
   );
 }
 
+const modeIcons = { ask: IconHandStop, auto: IconSparkles, full: IconLockOpen, unattended: IconMoon };
+
 type Listed = { program: AssistantProgram; model: UsableChoice['model'] };
 
 export function AskModels({
@@ -131,7 +143,13 @@ export function AskModels({
   const [search, setSearch] = useState('');
   const [hot, setHot] = useState(-1);
   const [wants, setWants] = useState<'full' | 'unattended'>();
+  const [isChanging, setIsChanging] = useState(false);
   const shownMode = wants ?? mode;
+  const ModeIcon = isChanging ? IconShieldCheck : modeIcons[mode];
+  const foldModes = () => {
+    setWants(undefined);
+    setIsChanging(false);
+  };
   usePour(open, body, button, onGone);
   useEffect(() => {
     if (open && byKey) field.current?.focus({ preventScroll: true });
@@ -147,9 +165,10 @@ export function AskModels({
     wanted ? `${one.model.name} ${one.program.name}`.toLowerCase().includes(wanted) : tab === 'favourites' ? loved(one) : one.program.id === tab,
   );
   const isChosen = ({ program, model }: Listed) => program.id === choice.program.id && model.id === choice.model.id;
-  const pick = ({ program, model }: Listed) => {
+  const pick = ({ program, model }: Listed, stays = false) => {
     onChoose({ program: program.id, model: model.id, effort: model.efforts.includes(choice.effort) ? choice.effort : 'default' });
-    onClose();
+    setHot(-1);
+    if (!stays) onClose();
   };
   const show = (next: string) => {
     setTab(next);
@@ -174,7 +193,7 @@ export function AskModels({
   return (
     <div part="popover" className="ask-models" role="dialog" aria-label="Model" data-open={open || undefined} inert={!open}>
       <div ref={body} className="ask-models-body">
-        <div className="ask-models-top">
+        <div className="ask-models-top" data-efforts={choice.model.efforts.length ? '' : undefined}>
           <SelectionGroup className="ask-rail" role="tablist" aria-orientation="vertical" aria-label="Where from" data-selection-joined="">
             <button
               type="button"
@@ -231,7 +250,7 @@ export function AskModels({
                     tabIndex={-1}
                     className="ask-model"
                     aria-selected={index === marked}
-                    onClick={() => pick(one)}
+                    onClick={() => pick(one, one.model.efforts.length > 0)}
                   >
                     <ProviderMark program={one.program.id} size={20} />
                     <span className="ask-row-text">
@@ -257,65 +276,99 @@ export function AskModels({
               {list.length ? null : <p>{wanted ? 'No model with this name' : 'Star a model to find it here'}</p>}
             </div>
           </div>
-        </div>
-        {choice.model.efforts.length ? (
           <div className="ask-effort">
-            <span id="ask-effort-label">Effort</span>
-            <SelectionGroup className="ask-efforts" role="radiogroup" aria-labelledby="ask-effort-label" data-selection-joined="">
-              {choice.model.efforts.map((effort) => (
-                // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
-                <button
-                  key={effort}
-                  type="button"
-                  role="radio"
-                  aria-checked={choice.effort === effort}
-                  data-selection-active={choice.effort === effort}
-                  onClick={() => onChoose({ program: choice.program.id, model: choice.model.id, effort })}
+            {choice.model.efforts.length ? (
+              <>
+                <span id="ask-effort-label">Effort</span>
+                <SelectionGroup
+                  key={`${choice.program.id} ${choice.model.id}`}
+                  className="ask-levels"
+                  role="radiogroup"
+                  aria-orientation="vertical"
+                  aria-labelledby="ask-effort-label"
+                  data-selection-joined=""
                 >
-                  {effortName(effort)}
-                </button>
-              ))}
-            </SelectionGroup>
+                  {choice.model.efforts.map((effort) => (
+                    // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
+                    <button
+                      key={effort}
+                      type="button"
+                      role="radio"
+                      aria-checked={choice.effort === effort}
+                      data-selection-active={choice.effort === effort}
+                      onClick={() => onChoose({ program: choice.program.id, model: choice.model.id, effort })}
+                    >
+                      <span>{effortName(effort)}</span>
+                    </button>
+                  ))}
+                </SelectionGroup>
+              </>
+            ) : null}
           </div>
-        ) : null}
-        <div className="ask-effort ask-mode">
-          <span id="ask-mode-label">Changes</span>
-          <SelectionGroup className="ask-efforts" role="radiogroup" aria-labelledby="ask-mode-label" data-selection-joined="">
-            {modesFor(paired, mode).map(({ id, name }) => (
-              // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
-              <button
-                key={id}
-                type="button"
-                role="radio"
-                aria-checked={shownMode === id}
-                data-selection-active={shownMode === id}
-                onClick={() => {
-                  const asks = (id === 'full' && !allowsFull) || (id === 'unattended' && !allowsUnattended) ? id : undefined;
-                  setWants(asks);
-                  if (!asks) onMode(id);
-                }}
-              >
-                {name}
-              </button>
-            ))}
-          </SelectionGroup>
-          <p>{modes.find(({ id }) => id === shownMode)?.about}</p>
-          {wants === 'full' ? (
-            <div className="ask-answers">
-              <button
-                type="button"
-                data-yes=""
-                onClick={() => {
-                  setWants(undefined);
-                  onMode('full');
-                }}
-              >
-                Allow full access
-              </button>
+        </div>
+        <div className="ask-mode">
+          <button
+            type="button"
+            className="ask-mode-now"
+            aria-expanded={isChanging}
+            aria-controls="ask-mode-more"
+            aria-label={`Changes: ${modes.find(({ id }) => id === mode)?.name}`}
+            onClick={() => (isChanging ? foldModes() : setIsChanging(true))}
+          >
+            <ModeIcon key={isChanging ? 'changing' : mode} size={18} aria-hidden="true" />
+            <span key={isChanging ? 'what' : `${mode} name`}>{isChanging ? 'Changes' : modes.find(({ id }) => id === mode)?.name}</span>
+            <IconChevronDown size={16} stroke={2.4} aria-hidden="true" />
+          </button>
+          <div id="ask-mode-more" className="ask-mode-more" data-open={isChanging || undefined} inert={!isChanging}>
+            <div>
+              <SelectionGroup className="ask-modes" role="radiogroup" aria-orientation="vertical" aria-label="Changes" data-selection-joined="">
+                {modesFor(paired, mode).map(({ id, name, about }) => {
+                  const Icon = modeIcons[id];
+                  return (
+                    // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
+                    <button
+                      key={id}
+                      type="button"
+                      role="radio"
+                      aria-label={name}
+                      aria-description={about}
+                      aria-checked={shownMode === id}
+                      data-selection-active={shownMode === id}
+                      onClick={() => {
+                        const asks = (id === 'full' && !allowsFull) || (id === 'unattended' && !allowsUnattended) ? id : undefined;
+                        setWants(asks);
+                        if (asks) return;
+                        onMode(id);
+                        setIsChanging(false);
+                      }}
+                    >
+                      <Icon size={18} aria-hidden="true" />
+                      <span>
+                        <b>{name}</b>
+                        <small>{about}</small>
+                      </span>
+                    </button>
+                  );
+                })}
+              </SelectionGroup>
+              {wants === 'full' ? (
+                <div className="ask-answers">
+                  <button
+                    type="button"
+                    data-yes=""
+                    onClick={() => {
+                      foldModes();
+                      onMode('full');
+                    }}
+                  >
+                    Allow full access
+                  </button>
+                </div>
+              ) : wants === 'unattended' ? (
+                <AllowUnattended onAllow={(credentials) => onUnattended(credentials).then(foldModes)} />
+              ) : null}
             </div>
-          ) : wants === 'unattended' ? (
-            <AllowUnattended onAllow={(credentials) => onUnattended(credentials).then(() => setWants(undefined))} />
-          ) : null}
+          </div>
         </div>
       </div>
     </div>

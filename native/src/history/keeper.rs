@@ -131,7 +131,7 @@ fn find(root: &Path) -> io::Result<Option<PathBuf>> {
 
 pub fn hold_place(state: &Path) -> io::Result<fs::File> {
     let lock = files::lock_file(&state.join("history-place.lock"))?;
-    if !files::try_lock(&lock)? {
+    if !files::wait_lock(&lock, Duration::from_secs(2))? {
         return Err(refuse("The backup location is in use. Try again in a moment."));
     }
     Ok(lock)

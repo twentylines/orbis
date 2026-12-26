@@ -317,6 +317,26 @@ it('offers only the efforts of the chosen model', async () => {
   expect(choose).toHaveBeenCalledWith({ program: 'claude:1', model: 'opus', effort: 'low' });
 });
 
+it('stays open after a press on a model whose effort can be set beside it', async () => {
+  const { choose, close } = picker();
+  await userEvent.click(screen.getByRole('option', { name: /Opus/ }));
+  expect(choose).toHaveBeenCalledWith({ program: 'claude:1', model: 'opus', effort: 'high' });
+  expect(close).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('option', { name: /Haiku/ }));
+  expect(close).toHaveBeenCalledTimes(1);
+});
+
+it('shows what may be changed only after a press', async () => {
+  picker();
+  const now = screen.getByRole('button', { name: 'Changes: Ask' });
+  const more = () => screen.getByRole('radiogroup', { name: 'Changes', hidden: true }).closest('[inert]');
+  expect(more()).not.toBeNull();
+  await userEvent.click(now);
+  expect(more()).toBeNull();
+  await userEvent.click(screen.getByRole('radio', { name: 'Auto' }));
+  expect(more()).not.toBeNull();
+});
+
 it('gives full access only after a second press that says what it means', async () => {
   const user = userEvent.setup();
   const { mode } = picker();
