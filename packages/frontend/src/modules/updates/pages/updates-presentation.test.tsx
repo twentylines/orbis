@@ -1,8 +1,9 @@
-import { expect, test } from 'bun:test';
+import { beforeAll, expect, test } from 'bun:test';
 import { orbisReleaseChannelStatus } from '@runtipi/common/schemas/orbis-release-channel';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
+import { preloadMarkdown } from '@/components/markdown/late-markdown';
 import { appContextQueryKey, getInstalledAppsOptions, userContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { AppContextProvider } from '@/context/app-context';
 import { UserContextProvider } from '@/context/user-context';
@@ -16,6 +17,8 @@ import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
 import { OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import Updates, { checkUpdateSources } from './updates';
+
+beforeAll(async () => void (await preloadMarkdown()));
 
 function renderVersions(blocked = false, failed = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Number.POSITIVE_INFINITY } } });

@@ -20,6 +20,7 @@ vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
 }));
 
 vi.mock('@tanstack/react-query', () => ({
+  queryOptions: (options: object) => options,
   useQueryClient: () => ({ invalidateQueries: vi.fn() }),
   useMutation: () => ({
     isPending: false,
