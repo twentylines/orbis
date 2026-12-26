@@ -865,6 +865,7 @@ mod tests {
         assert!(!valid(Path::new("/var/../srv")));
         let mut scan = Walk::new(Instant::now() + LIMIT, 2, 20, Some(&root));
         let found = scan.visit(&dir, &root, 0);
+        scan.totals.rank(20);
         let report = scan.totals.report("btrfs", found + 123, found, false, 0);
         assert_eq!(report["partial"], false);
         assert_eq!(report["unaccounted"], 123);
