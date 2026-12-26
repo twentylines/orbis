@@ -81,3 +81,23 @@ it('excludes destructive operations, privileged commands, new addresses, paths o
   ] as const)
     expect(check(tool, input)).toEqual(target);
 });
+
+it.each([
+  ['adguard:migrated', '/control/status'],
+  ['AdGuard Home', '/control/install/get_addresses'],
+  ['pi-hole', 'APP_PASSWORD'],
+  ['Jellyfin', '/Startup/Complete'],
+  ['immich', '/api/auth/admin-sign-up'],
+  ['nextcloud', 'NEXTCLOUD_ADMIN_PASSWORD'],
+  ['Vaultwarden', '/alive'],
+  ['homeassistant-1:migrated', '/api/onboarding/users'],
+])('returns the first-run instructions for %s', async (app, expected) => {
+  const { setupGuide, dialog } = await import('../assistant-dialog');
+  const guide = setupGuide(dialog('setup_guide', { app }).app);
+  expect(guide).toContain(expected);
+  expect(guide).not.toContain('/api/v3/downloadclient');
+});
+it('keeps temporary session and onboarding credentials out of results', () => {
+  const output = JSON.stringify(new Secrets().clean({ session: { sid: 'private-session', csrf: 'private-csrf' }, auth_code: 'private-code' }, app));
+  expect(output).not.toContain('private-');
+});

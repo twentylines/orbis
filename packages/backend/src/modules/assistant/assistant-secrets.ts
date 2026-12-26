@@ -14,6 +14,7 @@ export function privateName(name: string) {
     )
   )
     return false;
+  if (/^(?:sid|csrf|authcode)$/.test(compact)) return true;
   if (/(?:seedratio|seedcriteria)$/.test(compact)) return false;
   return (
     /password|passwd|passphrase|secret|token|credential|privatekey|apikey|accesskey|authkey|authorization|cookie|vapid/.test(compact) ||

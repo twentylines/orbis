@@ -1399,7 +1399,7 @@ export class AssistantService implements OnModuleDestroy {
             commandsAsRoot: !!(await this.store.preferences(conversation.userId)).rootAt,
             steps: message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous?.steps ?? [],
           });
-        if (name === 'setup_guide') return setupGuide;
+        if (name === 'setup_guide') return setupGuide(input.app);
         if (name === 'show_steps') {
           const steps = stepsPart(input);
           const old = message.parts.findIndex((p) => p.type === 'steps');
