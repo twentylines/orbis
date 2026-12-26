@@ -1,3 +1,5 @@
+/** How much the assistant does by itself. `ask`: a person allows every change. `auto`: only what deletes, opens something up or runs on the server itself. `full`: nothing. */
+export type AssistantMode = 'ask' | 'auto' | 'full';
 /** An action waits for the person, and only Orbis itself changes its state. */
 export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'expired' | 'unsure';
 export type AssistantApproval = {
@@ -27,12 +29,38 @@ export type AssistantAction = {
   result?: string;
   /** It only started and goes on as a task. */
   isTask?: boolean;
+  /** The exact command, request or file, as it will be sent. Secrets are only named in it. */
+  code?: string;
+  /** Nobody was asked, because the mode of the conversation allows it. */
+  isAutomatic?: boolean;
+  /** Similar actions that `always` would allow for the rest of this conversation, in words. Missing where that is not offered. */
+  similar?: string;
 };
+/** One value only the person has. A secret never comes back: not to the browser, the AI, the conversation or a log. */
+export type AssistantField = { name: string; label: string; isSecret: boolean; isOptional?: boolean; placeholder?: string };
+/** A question of the assistant that is answered in the conversation. */
+export type AssistantRequest = {
+  type: 'request';
+  id: string;
+  title: string;
+  reason?: string;
+  /** Which app the values are for. */
+  subject?: { name: string; app?: string };
+  fields?: AssistantField[];
+  options?: { id: string; label: string; description?: string }[];
+  isMultiple?: boolean;
+  state: 'waiting' | 'answered' | 'declined' | 'expired';
+  /** What was answered, in words, without secrets. */
+  answer?: string;
+  at: number;
+};
+/** The plan of a longer job. A conversation has at most one per answer, and it changes in place. */
+export type AssistantSteps = { type: 'steps'; steps: { text: string; state: 'open' | 'doing' | 'done' | 'failed' }[] };
 /** Something the assistant made that does nothing until the person approves it where such things are approved. */
 export type AssistantDraft = { type: 'draft'; kind: 'widget' | 'theme'; id: string; name: string; digest: string; at: number };
 /** Something the assistant looked at. `read` is what it got, shortened. */
 export type AssistantLook = { type: 'tool'; title: string; tool?: string; subject?: { name: string; app?: string }; read?: string };
-export type AssistantPart = { type: 'text'; text: string } | AssistantLook | AssistantAction | AssistantDraft;
+export type AssistantPart = { type: 'text'; text: string } | AssistantLook | AssistantAction | AssistantDraft | AssistantRequest | AssistantSteps;
 export type AssistantMessage = {
   id: string;
   role: 'person' | 'assistant';
@@ -46,7 +74,12 @@ export type AssistantModel = { id: string; name: string; efforts: string[] };
 export type AssistantChoice = { program: string; model: string; effort: string };
 export type AssistantFavourite = Pick<AssistantChoice, 'program' | 'model'>;
 export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };
-export type AssistantConversation = AssistantConversationSummary & { choice?: AssistantChoice; createdAt: number; messages: AssistantMessage[] };
+export type AssistantConversation = AssistantConversationSummary & {
+  choice?: AssistantChoice;
+  mode?: AssistantMode;
+  createdAt: number;
+  messages: AssistantMessage[];
+};
 export type AssistantProgram = {
   id: string;
   name: string;
@@ -69,6 +102,10 @@ export type AssistantStatus = {
   programs: AssistantProgram[];
   unavailable?: string;
   choice?: AssistantChoice;
+  /** The mode for a new conversation. */
+  mode?: AssistantMode;
+  /** The person accepted what full access means. Without it `full` is refused. */
+  allowsFull?: boolean;
   favourites?: AssistantFavourite[];
 };
 export type AssistantLive = { running: boolean; message: AssistantMessage | null };
