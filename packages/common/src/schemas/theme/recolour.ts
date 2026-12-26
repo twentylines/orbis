@@ -184,11 +184,11 @@ function around(part: string): string {
   if (/\.[^."]+"\]$/.test(part)) return part.replace(/\.[^."]+"\]$/, '"]');
   return /[\s>+~]/.test(part) ? part.replace(/[\s>+~]+[^\s>+~]*$/, '') : '';
 }
-type Scene = { names: Map<string, string>; behind: Map<string, string> };
+type Scene = { names: Map<string, string>; behind: Map<string, string>; letters: Map<string, string> };
 /** The variables of a theme and what lies behind its parts, for light and for dark. */
 function scenesOf(rules: Rule[], palettes: Palettes): Record<PaletteMode, Scene> {
   const tokens = (mode: PaletteMode) => paletteKeys.map((key) => [`--${themeColourNames[key]}`, palettes[mode][key]] as const);
-  const own = { light: { names: [], behind: [] }, dark: { names: [], behind: [] } } as Record<
+  const own = { light: { names: [], behind: [], letters: [] }, dark: { names: [], behind: [], letters: [] } } as Record<
     PaletteMode,
     Record<keyof Scene, (readonly [string, string])[]>
   >;
@@ -197,20 +197,22 @@ function scenesOf(rules: Rule[], palettes: Palettes): Record<PaletteMode, Scene>
       const isDark = dark || isDarkRule(head);
       if (body !== null && typeof body !== 'string') read(body, isDark);
       if (typeof body !== 'string') continue;
-      const { names, behind } = own[isDark ? 'dark' : 'light'];
+      const { names, behind, letters } = own[isDark ? 'dark' : 'light'];
       const selectors = split(head.replace(/\/\*[\s\S]*?\*\//g, ''), ',').map(partOf);
       for (const one of declarations(body)) {
         if (one.name.startsWith('--') && selectors.includes('')) names.push([one.name, one.value]);
         if (isBackground(one)) behind.push(...selectors.map((selector) => [selector, one.value] as const));
+        if (one.name === 'color') letters.push(...selectors.map((selector) => [selector, one.value] as const));
       }
     }
   };
   read(rules, false);
   return {
-    light: { names: new Map([...tokens('light'), ...own.light.names]), behind: new Map(own.light.behind) },
+    light: { names: new Map([...tokens('light'), ...own.light.names]), behind: new Map(own.light.behind), letters: new Map(own.light.letters) },
     dark: {
       names: new Map([...own.light.names, ...tokens('dark'), ...own.dark.names]),
       behind: new Map([...own.light.behind, ...own.dark.behind]),
+      letters: new Map([...own.light.letters, ...own.dark.letters]),
     },
   };
 }
@@ -237,12 +239,19 @@ function readableRules(before: Rule[], after: Rule[], was: Record<PaletteMode, S
       const letters = coloursIn(own.findLast(({ name }) => name === 'color')?.value ?? '', known);
       let under = own.filter(isBackground).flatMap(({ value }) => coloursIn(value, known));
       for (let part = selector; !under.length && part; part = around(part)) under = coloursIn(behind.get(part) ?? '', names);
-      return { letters, under, least: Math.min(...letters.flatMap((one) => under.map((other) => contrast(one, other)))) };
+      return { letters: letters[0], under };
     };
     const [then, now] = [seen(old, was[mode]), seen(body, is[mode])];
-    const [letters] = now.letters;
-    if (!letters || !now.under.length || now.least >= Math.min(then.least, 4.5)) return { head, body };
-    const readable = readableOn(letters, now.under, 4.5);
+    // Letters never have to be read on every colour of a gradient or of a frame.
+    const least = then.under.map((colour) => (then.letters ? Math.min(contrast(then.letters, colour), 4.5) : 0));
+    const under = now.under.filter((_, at) => (least[at] ?? 0) >= 3);
+    const { letters } = now;
+    if (!letters || now.under.every((colour, at) => (least[at] ?? 0) < 3 || contrast(letters, colour) >= (least[at] ?? 0))) return { head, body };
+    // The letters of a window are read in its body and its bars more than on its frame.
+    const { names, behind, letters: lettered } = is[mode];
+    const parts = [...behind].filter(([part]) => part.startsWith(selector.replace(/"\]$/, '.')) && around(part) === selector && !lettered.has(part));
+    if (parts.some(([, value]) => coloursIn(value, names).some((colour) => contrast(letters, colour) >= 4.5))) return { head, body };
+    const readable = readableOn(letters, under, 4.5);
     return {
       head,
       body: split(body, ';')

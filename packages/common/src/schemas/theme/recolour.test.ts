@@ -85,6 +85,17 @@ describe('letters of a theme that is recoloured', () => {
     expect(css).not.toContain('color: white');
     expect(css).toContain('background: #ffffe1; color: #000');
   });
+  it('stay as they are on a frame, and are not judged by the bright end of a gradient', () => {
+    const css = `[part="window"] { background: #7f95d6; color: #000 }
+[part="window.menubar"] { background: #ffffff }
+[part="title"] { background: linear-gradient(90deg, #0058e6, #a6caf0); color: #fff }`;
+    const shown = (accent: string) =>
+      recolourTheme({ ...plain, css }, from, { light: { ...from.light, accent, raised: accent }, dark: { ...from.dark, accent, raised: accent } })
+        .css;
+    expect(shown('#1d1030')).toContain('color: #000');
+    expect(shown('#1d1030')).toContain('color: #fff');
+    expect(lettersOf(shown('#c9b0ff'), 'title')).not.toMatch(/^#fff/);
+  });
   it('stay as they are while they can be read', () => {
     const css = recolour({ raised: '#7c1fd0' });
     expect(css).toContain('color: #ffffff');
