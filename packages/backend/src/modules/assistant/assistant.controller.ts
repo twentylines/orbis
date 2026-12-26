@@ -197,6 +197,11 @@ export class AssistantController {
     return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, false);
   }
 
+  @Post('conversations/:id/queued/:queued/steer')
+  steerQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
+    return this.assistant.steer(person(request), id, key, request.socket.localPort ?? 3000);
+  }
+
   @Post('conversations/:id/queued/:queued/send')
   sendQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
     return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, true);

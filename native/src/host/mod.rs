@@ -203,6 +203,7 @@ impl Host {
             ("POST", "/v1/recover") => answered(202, self.updates.recover(field("jobId"))),
             ("GET", "/v1/assistant") => answer(self.assistant.programs()),
             ("POST", "/v1/assistant/identify") => answered(200, self.assistant.identify(&body)),
+            ("POST", "/v1/assistant/steer") => answered(200, self.assistant.steer(&body)),
             ("POST", "/v1/assistant/code") => answered(200, self.assistant.code(&body)),
             ("POST", "/v1/assistant/reset") => answered(200, self.assistant.reset()),
             ("POST", "/v1/assistant/clear") => answer(self.assistant.clear()),

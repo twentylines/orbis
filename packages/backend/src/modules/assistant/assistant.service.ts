@@ -31,6 +31,7 @@ import { AgentApi } from '../agent-access/agent-api';
 import { approval } from './assistant-approval';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { currentUpdate } from '@/common/update-gate';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { UUID_V4, isRecord, sameJson } from '@/common/values';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -46,6 +47,7 @@ import type {
   AssistantMessage,
   AssistantProgram,
   AssistantStatus,
+  AssistantSteps,
 } from '@runtipi/common/schemas/assistant';
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
 import { type Plan, planOf } from '../agent-access/agent-effects';
@@ -56,6 +58,7 @@ import { McpService } from '../agent-access/mcp.service';
 import {
   HostProblem,
   askHost,
+  steerHost,
   readModels,
   manageProgram,
   sendCode,
@@ -87,6 +90,10 @@ type Run = {
   port: number;
   program: string;
   meter?: ContextMeter;
+  steer?: string;
+  compacting?: boolean;
+  steering?: { id: string; key: string; done: () => void };
+  previous?: { actions: number; looks: number; steps?: AssistantSteps['steps'] };
   manual?: boolean;
   resuming?: boolean;
   conversation: SavedConversation;
@@ -634,9 +641,32 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, (conversation) => this.visible(conversation));
   }
 
+  private steerable(run?: Run) {
+    return (
+      !!run?.steer &&
+      !run.steering &&
+      !run.compacting &&
+      !currentUpdate() &&
+      run.message.state === 'running' &&
+      !run.stop.signal.aborted &&
+      !Object.keys(run.conversation.suggestions).length
+    );
+  }
+
   private visible(current: SavedConversation): AssistantConversation {
     const { id, title, createdAt, updatedAt, messages, choice, mode = 'ask', context, queued } = current;
-    return { id, title, createdAt, updatedAt, messages, mode, context: context ?? nextContext(current), queued, ...(choice && { choice }) };
+    return {
+      id,
+      title,
+      createdAt,
+      updatedAt,
+      messages,
+      mode,
+      steerable: this.steerable(this.runs.get(id)),
+      context: context ?? nextContext(current),
+      queued,
+      ...(choice && { choice }),
+    };
   }
 
   remove(id: string, userId: number) {
@@ -687,10 +717,23 @@ export class AssistantService implements OnModuleDestroy {
   live(id: string, userId: number): Observable<{ data: AssistantLive }> {
     return defer(() => {
       const run = this.runs.get(id);
-      if (run?.conversation.userId !== userId) return of({ data: { running: false, message: null } });
-      const now = () => ({
-        data: { running: run.message.state === 'running', message: run.message, context: run.conversation.context, queued: run.conversation.queued },
-      });
+      if (run?.conversation.userId !== userId) return of({ data: { running: false, message: null, steerable: false } });
+      let last = run.previous ? undefined : run.message.id;
+      const now = () => {
+        const { message, conversation } = run;
+        const messages = last !== message.id ? conversation.messages : undefined;
+        last = message.id;
+        return {
+          data: {
+            running: message.state === 'running',
+            message,
+            messages,
+            steerable: this.steerable(run),
+            context: conversation.context,
+            queued: conversation.queued,
+          },
+        };
+      };
       return concat(
         run.changed.pipe(auditTime(80), startWith(undefined), map(now)),
         defer(() => from([now()])),
@@ -713,12 +756,76 @@ export class AssistantService implements OnModuleDestroy {
     if (current.queuedChoices) delete current.queuedChoices[key];
   }
 
+  async steer(userId: number, id: string, key: string, port: number) {
+    const original = this.runs.get(id);
+    await this.requireEnabled();
+    return this.hold(id, userId, async (current) => {
+      if (original && (original.message.state !== 'running' || original.stop.signal.aborted)) await original.over;
+      const run = this.runs.get(id);
+      const item = current.queued?.find((row) => row.id === key);
+      if (!item || this.sending.has(key)) {
+        if (current.messages.some((m) => m.role === 'person' && m.id === key)) return this.visible(current);
+        throw new ConflictException('This message is no longer waiting.');
+      }
+      if (!this.waiting.has(key)) throw new ConflictException('The answer stopped. Send this message separately.');
+      if (!run && !Object.keys(current.suggestions).length && !currentUpdate()) return this.queued(userId, id, key, port, true, true);
+      if (!run?.steer || run !== original || !this.steerable(run))
+        throw new ConflictException('Wait for the current step to finish. The message is still queued.');
+      if (current.queuedChoices?.[key]?.program !== run.program) throw new ConflictException('This message is queued for another AI program.');
+      if (Buffer.byteLength(JSON.stringify(current)) > maximumConversation)
+        throw new ConflictException('This conversation is full. Start a new one.');
+      const text = current.secrets?.mask(item.text) ?? item.text;
+      if (text.length > 8000) throw new ConflictException('This message is too long to steer.');
+      const token = run.steer;
+      const { promise, resolve } = Promise.withResolvers<void>();
+      run.steering = { id: token, key, done: resolve };
+      delete run.steer;
+      run.changed.next();
+      try {
+        await steerHost(token, text, run.stop.signal);
+      } catch (error) {
+        if (error instanceof HostProblem && error.refused && run.steering?.id === token) {
+          delete run.steering;
+          resolve();
+        }
+      }
+      await Promise.race([promise, run.over, delay(10000, undefined, { ref: false })]);
+      if (current.queued?.some((row) => row.id === key))
+        throw new ConflictException('The program has not taken this message yet. It is still queued.');
+      return this.visible(current);
+    });
+  }
+
+  private async steered(run: Run) {
+    const { conversation, message, steering } = run;
+    const item = conversation.queued?.find((row) => row.id === steering?.key);
+    if (!item || !steering) return;
+    this.dequeue(conversation, item.id);
+    delete run.steering;
+    const at = Date.now();
+    conversation.updatedAt = at;
+    const text = conversation.secrets?.mask(item.text) ?? item.text;
+    run.meter?.add(text);
+    run.previous ??= { actions: 0, looks: 0 };
+    run.previous.actions += message.parts.filter((p) => p.type === 'action').length;
+    run.previous.looks += message.parts.filter((p) => p.type === 'tool').length;
+    run.previous.steps = message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous.steps;
+    const previous: AssistantMessage = { ...message, state: 'done' };
+    const person: AssistantMessage = { id: item.id, role: 'person', at, parts: [{ type: 'text', text }] };
+    conversation.messages.splice(-1, 0, ...(previous.parts.length ? [previous] : []), person);
+    Object.assign(message, { id: randomUUID(), at, parts: [] });
+    await this.save(conversation);
+    steering.done();
+  }
+
   async queued(userId: number, id: string, key: string, port: number, send: boolean, automatic = false) {
     await this.requireEnabled();
     return this.hold(id, userId, async (current) => {
       const item = current.queued?.find((row) => row.id === key);
       const choice = current.queuedChoices?.[key] ?? current.choice;
-      if (!item || this.sending.has(key)) throw new ConflictException('This message is no longer waiting.');
+      if (automatic && (this.sending.has(key) || !this.waiting.has(key))) return this.visible(current);
+      if (!item || this.sending.has(key) || this.runs.get(id)?.steering?.key === key)
+        throw new ConflictException('This message is no longer waiting.');
       if (!send) {
         this.dequeue(current, key);
         await this.save(current);
@@ -739,7 +846,9 @@ export class AssistantService implements OnModuleDestroy {
   private async advance(run: Run) {
     const current = run.conversation;
     if (this.runs.has(current.id) || Object.keys(current.suggestions).length) return;
-    const next = current.queued?.find((item) => this.waiting.has(item.id));
+    const next =
+      current.queued?.find((item) => item.id === run.steering?.key && this.waiting.has(item.id)) ??
+      current.queued?.find((item) => this.waiting.has(item.id));
     if (next)
       await this.queued(current.userId, current.id, next.id, run.port, true, true).catch(() => {
         for (const item of current.queued ?? []) this.waiting.delete(item.id);
@@ -763,9 +872,10 @@ export class AssistantService implements OnModuleDestroy {
     if (id && this.runs.has(id)) {
       if (options.manual || options.queued) throw new ConflictException('Wait for the current answer.');
       return this.hold(id, userId, async (current) => {
-        if (mode !== undefined) await this.setMode(current, mode);
         const run = this.runs.get(id);
         if (!run || run.message.state !== 'running') throw new ConflictException('The answer just ended. Send the message again.');
+        if (mode !== undefined && mode !== (current.mode ?? 'ask'))
+          throw new ConflictException('Change the permission mode separately before queueing a message.');
         current.queued ??= [];
         if (current.queued.length >= 5) throw new ConflictException('Five messages are waiting. Take one back first.');
         const key = randomUUID();
@@ -812,7 +922,8 @@ export class AssistantService implements OnModuleDestroy {
             (conversation.choice?.model === model && conversation.choice.program === program ? conversation.context?.size : undefined);
           conversation.choice = choice;
           const message: AssistantMessage = { id: randomUUID(), role: 'assistant', at: now, parts: [], state: 'running' };
-          if (!options.manual) conversation.messages.push({ id: randomUUID(), role: 'person', at: now, parts: [{ type: 'text', text }] });
+          if (!options.manual)
+            conversation.messages.push({ id: options.queued ?? randomUUID(), role: 'person', at: now, parts: [{ type: 'text', text }] });
           conversation.context = nextContext(conversation, windowSize(size));
           conversation.messages.push(message);
           conversation.updatedAt = now;
@@ -890,6 +1001,14 @@ export class AssistantService implements OnModuleDestroy {
       }
       run.meter = new ContextMeter(conversation, message, conversation.context ?? estimate(request.question));
       for await (const event of askHost(request, stop.signal)) {
+        stop.signal.throwIfAborted();
+        if (event.steer) run.steer = event.steer;
+        if (event.compacting !== undefined || event.compacted) run.compacting = !!event.compacting;
+        if (event.steered && event.steered === run.steering?.id) await this.steered(run);
+        if (event.rejected && event.rejected === run.steering?.id) {
+          run.steering.done();
+          delete run.steering;
+        }
         if (event.size && windowSize(event.size) === event.size) {
           const size = event.size;
           const key = `${chosen.id}/${conversation.choice?.model ?? 'default'}`;
@@ -906,7 +1025,7 @@ export class AssistantService implements OnModuleDestroy {
         }
         run.meter.update(event);
         if (event.search) {
-          if (message.parts.filter((part) => part.type === 'tool').length >= maximumLooks) {
+          if ((run.previous?.looks ?? 0) + message.parts.filter((part) => part.type === 'tool').length >= maximumLooks) {
             message.problem = 'Reading limit reached. Ask again to continue.';
             break;
           }
@@ -1147,7 +1266,10 @@ export class AssistantService implements OnModuleDestroy {
           return result;
         }
         if (name === 'current_work')
-          return JSON.stringify({ mode: await this.currentMode(conversation), steps: message.parts.find((p) => p.type === 'steps')?.steps ?? [] });
+          return JSON.stringify({
+            mode: await this.currentMode(conversation),
+            steps: message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous?.steps ?? [],
+          });
         if (name === 'setup_guide') return setupGuide;
         if (name === 'show_steps') {
           const steps = stepsPart(input);
@@ -1206,7 +1328,7 @@ export class AssistantService implements OnModuleDestroy {
           ? -1
           : message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
         if (seen >= 0) message.parts[seen] = look;
-        else if (message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
+        else if ((run.previous?.looks ?? 0) + message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
         changed.next();
@@ -1221,7 +1343,7 @@ export class AssistantService implements OnModuleDestroy {
         );
         if (waiting.some((one) => one?.tool === tool && JSON.stringify(one.input) === JSON.stringify(input)))
           return 'The user already sees this suggestion and has not decided yet.';
-        if (message.parts.filter((part) => part.type === 'action').length >= maximumSuggestions)
+        if ((run.previous?.actions ?? 0) + message.parts.filter((part) => part.type === 'action').length >= maximumSuggestions)
           throw new ToolError(`Suggest at most ${maximumSuggestions} changes in one answer. Wait for the user.`);
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('This conversation has ended.');
@@ -1262,7 +1384,7 @@ export class AssistantService implements OnModuleDestroy {
       )
     )
       throw new ToolError('This request has already been shown. Do not repeat it.');
-    if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
+    if ((run.previous?.actions ?? 0) + message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
       throw new ToolError('The job reached its limit. Ask again to continue.');
     if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
       throw new ToolError('This conversation is full. Start a new one.');

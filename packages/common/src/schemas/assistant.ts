@@ -162,10 +162,10 @@ export type AssistantStatus = {
   favourites?: AssistantFavourite[];
 };
 export type AssistantLive = {
+  steerable?: boolean;
+  messages?: AssistantMessage[];
   running: boolean;
   message: AssistantMessage | null;
-  messages?: AssistantMessage[];
   context?: AssistantContext;
   queued?: AssistantQueued[];
-  steerable?: boolean;
 };
