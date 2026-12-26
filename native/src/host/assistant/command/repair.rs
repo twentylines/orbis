@@ -138,7 +138,30 @@ impl Edit {
         ));
         if self.old != new {
             files::replace(&backup, &self.old, 0o600)?;
-            files::replace(&self.target, &new, self.permissions)?;
+            let stage = self.target.with_file_name(self.copy.file_name().unwrap());
+            let mut file = fs::OpenOptions::new()
+                .write(true)
+                .mode(0o600)
+                .create_new(true)
+                .open(&stage)?;
+            let saved = (|| -> io::Result<()> {
+                file.write_all(&new)?;
+                file.set_permissions(fs::Permissions::from_mode(self.permissions))?;
+                if crate::systemd::enforced() {
+                    crate::systemd::run(
+                        "chcon",
+                        &["--reference", self.target.to_str().unwrap(), stage.to_str().unwrap()],
+                        Duration::from_secs(5),
+                    )?;
+                }
+                file.sync_all()?;
+                files::rename(&stage, &self.target)?;
+                files::certain(&self.target)
+            })();
+            if saved.is_err() {
+                let _ = fs::remove_file(stage);
+            }
+            saved?;
         }
         Ok(if self.old == new {
             String::new()

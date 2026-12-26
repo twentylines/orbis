@@ -42,7 +42,12 @@ fn reserve(config: &Config) -> io::Result<()> {
     Ok(())
 }
 
-fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Edit>) -> io::Result<Vec<String>> {
+fn arguments(
+    config: &Config,
+    body: &Value,
+    unit: &str,
+    edit: Option<&repair::Edit>,
+) -> io::Result<(Vec<String>, bool)> {
     let mode = access(body)?;
     let command = body["command"].text();
     let seconds = body["timeout"].as_u64().unwrap_or(30);
@@ -83,9 +88,9 @@ fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Ed
         "UMask=0077",
         "SystemCallFilter=~@debug @raw-io @reboot @swap @module @clock @keyring io_uring_setup open_by_handle_at pidfd_getfd",
         "SystemCallErrorNumber=EPERM",
-        "InaccessiblePaths=-/etc/shadow -/etc/shadow- -/etc/gshadow -/etc/gshadow- -/etc/ssh -/etc/sudoers -/etc/sudoers.d -/etc/orbis -/etc/ssl/private -/etc/pki/tls/private -/etc/credstore -/etc/credstore.encrypted -/etc/NetworkManager/system-connections -/etc/wireguard -/var/lib -/var/backups -/var/spool -/boot -/efi",
+        "InaccessiblePaths=-/etc/ssh -/etc/sudoers -/etc/sudoers.d -/etc/orbis -/etc/ssl/private -/etc/pki/tls/private -/etc/credstore -/etc/credstore.encrypted -/etc/NetworkManager/system-connections -/etc/wireguard -/var/lib -/var/backups -/var/spool -/boot -/efi",
         "TemporaryFileSystem=/run:ro /tmp:ro /var/tmp:ro /dev/shm:ro",
-        "BindReadOnlyPaths=-/run/log/journal",
+        "BindReadOnlyPaths=-/run/log/journal /run/systemd/inaccessible",
     ] {
         property(setting);
     }
@@ -116,43 +121,30 @@ fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Ed
         property(
             "ReadOnlyPaths=/opt/orbis /etc/systemd /usr/lib/systemd /usr/bin/systemctl /usr/bin/systemd-run /usr/local/bin -/usr/local/lib/systemd -/etc/tmpfiles.d -/etc/sysusers.d -/etc/cron.d -/etc/crontab -/etc/ld.so.preload /etc/passwd /etc/group",
         );
-        property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE");
+        property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP CAP_CHOWN CAP_FOWNER");
     } else {
         property("ProtectSystem=strict");
         property("LimitFSIZE=64K");
-        property(if direct {
-            "CapabilityBoundingSet="
-        } else {
-            "CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP"
-        });
+        property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP");
     }
     if let Some(edit) = edit {
         property(&format!("BindPaths={}:{}", edit.copy.display(), edit.target.display()));
         property(&format!("ReadWritePaths={}", edit.target.display()));
     }
     args.push("--".into());
+    args.push(
+        std::env::current_exe()?
+            .to_str()
+            .ok_or(io::ErrorKind::InvalidInput)?
+            .to_owned(),
+    );
+    args.push("command-work".into());
     if direct {
         let mut words = command.split_ascii_whitespace();
-        let program = words.next().unwrap();
-        let path = if program == "ss" && !Path::new("/usr/bin/ss").exists() {
-            "/usr/sbin/ss"
-        } else if program == "ss" {
-            "/usr/bin/ss"
-        } else {
-            "/usr/bin/systemctl"
-        };
-        args.push(path.into());
+        args.push(words.next().unwrap().to_owned());
         args.extend(words.map(str::to_owned));
-    } else {
-        args.push(
-            std::env::current_exe()?
-                .to_str()
-                .ok_or(io::ErrorKind::InvalidInput)?
-                .to_owned(),
-        );
-        args.push("command-work".into());
     }
-    Ok(args)
+    Ok((args, !direct))
 }
 
 #[derive(Default)]
@@ -196,9 +188,9 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
         u128::from_ne_bytes(crate::auth::random()?)
     );
     let edit = repair::prepare(body, mode, &unit)?;
-    let args = arguments(config, body, &unit, edit.as_ref())?;
+    let (args, shell) = arguments(config, body, &unit, edit.as_ref())?;
     let mut input = Vec::new();
-    if args.last().is_some_and(|s| s == "command-work") {
+    if shell {
         let script = body["command"].text().as_bytes();
         input.extend_from_slice(&(script.len() as u32).to_be_bytes());
         input.extend_from_slice(script);
@@ -275,22 +267,26 @@ fn system(result: libc::c_long) -> io::Result<()> {
     }
 }
 
-fn isolate() -> io::Result<()> {
-    system(unsafe { libc::unshare(libc::CLONE_NEWPID | libc::CLONE_NEWNS) }.into())?;
-    let pid = unsafe { libc::fork() };
-    if pid < 0 {
-        return Err(io::Error::last_os_error());
-    }
-    if pid != 0 {
-        let mut status = 0;
-        if unsafe { libc::waitpid(pid, &mut status, 0) } != pid {
+fn isolate(shell: bool) -> io::Result<()> {
+    if shell {
+        system(unsafe { libc::unshare(libc::CLONE_NEWPID | libc::CLONE_NEWNS) }.into())?;
+        let pid = unsafe { libc::fork() };
+        if pid < 0 {
             return Err(io::Error::last_os_error());
         }
-        std::process::exit(if libc::WIFEXITED(status) {
-            libc::WEXITSTATUS(status)
-        } else {
-            128 + libc::WTERMSIG(status)
-        });
+        if pid != 0 {
+            let mut status = 0;
+            if unsafe { libc::waitpid(pid, &mut status, 0) } != pid {
+                return Err(io::Error::last_os_error());
+            }
+            std::process::exit(if libc::WIFEXITED(status) {
+                libc::WEXITSTATUS(status)
+            } else {
+                128 + libc::WTERMSIG(status)
+            });
+        }
+    } else {
+        system(unsafe { libc::unshare(libc::CLONE_NEWNS) }.into())?;
     }
     system(
         unsafe {
@@ -304,22 +300,51 @@ fn isolate() -> io::Result<()> {
         }
         .into(),
     )?;
-    system(
-        unsafe {
-            libc::mount(
-                c"proc".as_ptr(),
-                c"/proc".as_ptr(),
-                c"proc".as_ptr(),
-                libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
-                std::ptr::null(),
-            )
+    if shell {
+        system(
+            unsafe {
+                libc::mount(
+                    c"proc".as_ptr(),
+                    c"/proc".as_ptr(),
+                    c"proc".as_ptr(),
+                    libc::MS_RDONLY | libc::MS_NOSUID | libc::MS_NODEV | libc::MS_NOEXEC,
+                    std::ptr::null(),
+                )
+            }
+            .into(),
+        )?;
+    }
+    // SELinux denies init_t mounton shadow_t. Cover these from the private service namespace before giving up CAP_SYS_ADMIN.
+    for path in ["/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-"] {
+        let file = Path::new(path);
+        match file.symlink_metadata() {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+            Ok(info) if info.is_file() => (),
+            _ => return Err(refuse(format!("Cannot protect {path}."))),
         }
-        .into(),
-    )?;
+        let to = std::ffi::CString::new(path)?;
+        system(
+            unsafe {
+                libc::mount(
+                    c"/run/systemd/inaccessible/sock".as_ptr(),
+                    to.as_ptr(),
+                    std::ptr::null(),
+                    libc::MS_BIND,
+                    std::ptr::null(),
+                )
+            }
+            .into(),
+        )?;
+    }
     let mut header = [0x20080522_u32, 0];
-    let sets = [[0u32; 3]; 2];
+    let mut sets = [[0u32; 3]; 2];
     for cap in 0..64 {
         if unsafe { libc::prctl(libc::PR_CAPBSET_READ, cap, 0, 0, 0) } == 1 {
+            if matches!(cap, 0 | 3) {
+                sets[0][0] |= 1 << cap;
+                sets[0][1] |= 1 << cap;
+                continue;
+            }
             system(unsafe { libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) }.into())?;
         }
     }
@@ -327,6 +352,22 @@ fn isolate() -> io::Result<()> {
 }
 
 pub fn work() -> io::Result<()> {
+    let mut args = std::env::args().skip(2);
+    if let Some(program) = args.next() {
+        let path = match program.as_str() {
+            "systemctl" => "/usr/bin/systemctl",
+            "ss" if Path::new("/usr/bin/ss").exists() => "/usr/bin/ss",
+            "ss" => "/usr/sbin/ss",
+            _ => return Err(refuse("Unknown server command.")),
+        };
+        isolate(false)?;
+        return Err(Command::new(path)
+            .env_clear()
+            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+            .env("LC_ALL", "C.UTF-8")
+            .args(args)
+            .exec());
+    }
     let mut input = ManuallyDrop::new(unsafe { File::from_raw_fd(0) });
     let mut size = [0; 4];
     input.read_exact(&mut size)?;
@@ -336,7 +377,7 @@ pub fn work() -> io::Result<()> {
     }
     let mut script = vec![0; size];
     input.read_exact(&mut script)?;
-    isolate()?;
+    isolate(true)?;
     Err(Command::new("/bin/sh")
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
@@ -390,7 +431,8 @@ mod tests {
         config.root = Some(dir.to_path_buf());
         config.state = dir.to_path_buf();
         let command = json!({"access":"read","command":"echo orbis; chmod 777 /etc/shadow","stdin":"private-marker"});
-        let args = arguments(&config, &command, "unit", None).unwrap();
+        let (args, shell) = arguments(&config, &command, "unit", None).unwrap();
+        assert!(shell);
         for required in [
             "KillMode=control-group",
             "PrivateNetwork=yes",
