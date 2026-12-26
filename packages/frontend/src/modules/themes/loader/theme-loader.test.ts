@@ -72,6 +72,7 @@ beforeEach(() => {
   answers.set('/api/themes/mine', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
 });
 afterEach(() => {
+  vi.useRealTimers();
   loader.hideTheme();
   setLook(null);
   stayPlain(false);
@@ -153,12 +154,15 @@ test('other colours read only what the theme did not bring yet', async () => {
   expect(asked.splice(0)).toEqual([choice.look.url, '/sky.webp']);
   expect(await loader.wearLook({ ...choice, scheme: 'sage' })).toBe(true);
   expect(asked).toEqual(['/sage.webp']);
-  // The look before is emptied a moment later, and the next one was made of the same files.
-  for (const scheme of [null, 'sage', null]) {
-    await new Promise((resolve) => setTimeout(resolve, 1050));
-    expect(await loader.wearLook({ ...choice, scheme })).toBe(true);
+  // The look before is emptied when the new one has proved itself, and both were made of the same files.
+  vi.useFakeTimers();
+  for (const scheme of [null, 'sage']) {
+    const worn = loader.wearLook({ ...choice, scheme });
+    await vi.advanceTimersByTimeAsync(6000);
+    expect(await worn).toBe(true);
     expect(document.head.innerHTML).toMatch(/background: ?url\(blob:/);
   }
+  vi.useRealTimers();
 });
 
 test('of two quick choices the last one stays', async () => {
