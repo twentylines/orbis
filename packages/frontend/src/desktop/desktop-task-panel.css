@@ -504,7 +504,7 @@
   line-height: 1.6;
   overflow-wrap: break-word;
 }
-.task-centre-details > .task-centre-reason {
+.task-centre-details > .task-centre-detail-title + p {
   margin-bottom: 12px;
   overflow-wrap: anywhere;
 }

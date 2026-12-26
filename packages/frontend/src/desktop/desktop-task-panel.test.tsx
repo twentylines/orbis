@@ -149,20 +149,31 @@ test('detail view retains exact attempts and supported diagnostics without decor
   expect(markup).not.toContain('>Cancel<');
 });
 
-test('a failed task shows its reason and the matching part of the app log', () => {
-  const failed = { ...task('failed'), action: 'reset' as const, error: 'Port 8080 is already in use.', log: 'web  | listening\nweb  | <exit>' };
+const failedDetails = (error: string) => {
+  const failed = { ...task('failed'), action: 'reset' as const, error, log: 'web  | listening\nweb  | <exit>' };
   const [record] = groupTaskCentreAttempts(taskCentreRecords({ tasks: [failed] }));
   if (!record) throw Error('Missing fixture');
-  const markup = renderToStaticMarkup(
+  return renderToStaticMarkup(
     <QueryClientProvider client={createAppQueryClient()}>
       <MemoryRouter>
         <TaskDetails record={record} close={mock()} />
       </MemoryRouter>
     </QueryClientProvider>,
   );
+};
+
+test('a failed task shows its reason and the matching part of the app log', () => {
+  const markup = failedDetails('Port 8080 is already in use.');
   expect(markup).toContain('<p>Port 8080 is already in use.</p>');
   expect(markup).toContain('App log</h4><pre tabindex="0">web  | listening\nweb  | &lt;exit&gt;</pre>');
   expect(markup).not.toContain('no reason is available');
+  expect(markup).not.toContain('raw-error');
+});
+
+test('a failed task keeps the raw text of its error under the facts', () => {
+  const markup = failedDetails('The app could not be started.\nexit status 1');
+  expect(markup).toContain('<p>The app could not be started.</p>');
+  expect(markup.split('</dl>')[1]).toContain('The app could not be started.\nexit status 1</span>');
 });
 
 test('incoming restore controls remain mounted for actual cancellation and transfer progress', () => {

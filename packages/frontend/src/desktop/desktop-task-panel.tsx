@@ -198,7 +198,7 @@ export function TaskDetails({
       <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
-      <p className="task-centre-reason">{line}</p>
+      <p>{line}</p>
       <div className="task-centre-detail-actions">
         {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
         {record.task?.action === 'update' && record.task.status === 'interrupted' && !record.task.server ? (
