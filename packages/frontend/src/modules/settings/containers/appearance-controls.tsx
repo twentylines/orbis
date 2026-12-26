@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { Range } from '@/components/ui/Range/Range';
 
 export function AppearanceRange({
   label,
@@ -50,11 +51,7 @@ export function AppearanceRange({
     };
   }, [dragging, commit]);
   return (
-    <div
-      className="appearance-range"
-      data-dragging={dragging || undefined}
-      style={{ '--range-position': (draft - min) / (max - min) } as CSSProperties}
-    >
+    <div className="appearance-range">
       <div>
         <label htmlFor={id}>{label}</label>
         <output htmlFor={id}>
@@ -62,43 +59,36 @@ export function AppearanceRange({
           {unit}
         </output>
       </div>
-      <span className="appearance-range-slider">
-        <span className="appearance-range-track" aria-hidden="true">
-          <span className="appearance-range-fill" />
-        </span>
-        <span className="appearance-range-thumb" aria-hidden="true" />
-        <input
-          id={id}
-          part="slider"
-          type="range"
-          min={min}
-          max={max}
-          step={1}
-          value={draft}
-          disabled={disabled}
-          aria-valuetext={`${draft}${unit}`}
-          onPointerDown={() => setDragging(true)}
-          onPointerUp={commit}
-          onPointerCancel={commit}
-          onLostPointerCapture={commit}
-          onKeyUp={commit}
-          onBlur={commit}
-          onChange={(event) => {
-            const next = Number(event.target.value);
-            current.current = next;
-            setDraft(next);
-            if (!onPreview) {
-              onChange(next);
-              return;
-            }
-            if (!frame.current)
-              frame.current = requestAnimationFrame(() => {
-                frame.current = 0;
-                onPreview(current.current);
-              });
-          }}
-        />
-      </span>
+      <Range
+        id={id}
+        min={min}
+        max={max}
+        step={1}
+        value={draft}
+        dragging={dragging}
+        disabled={disabled}
+        aria-valuetext={`${draft}${unit}`}
+        onPointerDown={() => setDragging(true)}
+        onPointerUp={commit}
+        onPointerCancel={commit}
+        onLostPointerCapture={commit}
+        onKeyUp={commit}
+        onBlur={commit}
+        onChange={(event) => {
+          const next = Number(event.target.value);
+          current.current = next;
+          setDraft(next);
+          if (!onPreview) {
+            onChange(next);
+            return;
+          }
+          if (!frame.current)
+            frame.current = requestAnimationFrame(() => {
+              frame.current = 0;
+              onPreview(current.current);
+            });
+        }}
+      />
     </div>
   );
 }

@@ -105,7 +105,7 @@ export type ViewNode = { key: string } & (
       rows: { choice: Choice; row: WidgetRow; cells: { text: string; icon?: string }[] }[];
     }
   | { type: 'scene'; seconds?: number; classes: string[]; children: ViewNode[] }
-  | Extract<TemplateNode, { type: 'module' | 'slot' }>
+  | Extract<TemplateNode, { type: 'module' | 'slot' | 'input' }>
 );
 /** One entry of a list somebody can choose from. */
 export type Choice = { items: string; id: string; chosen: boolean };
@@ -709,7 +709,7 @@ export function viewText(nodes: readonly ViewNode[]): string {
   const write = (list: readonly ViewNode[]) => {
     for (const node of list) {
       if (node.type === 'text') lines[lines.length - 1] += node.text;
-      else if (node.type === 'module' || node.type === 'slot') lines.push(`[${node.name}]`, '');
+      else if (node.type === 'module' || node.type === 'slot' || node.type === 'input') lines.push(`[${node.name}]`, '');
       else if (node.type === 'table')
         lines.push(
           node.columns.map(({ label }) => label).join(' | '),

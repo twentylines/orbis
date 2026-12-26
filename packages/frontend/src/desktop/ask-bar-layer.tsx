@@ -432,7 +432,8 @@ export function AskBarLayer({
     };
     const still = (event: WheelEvent | TouchEvent) => {
       if (event.ctrlKey || ('touches' in event && event.touches.length > 1)) return;
-      if (event.target instanceof Element && event.target.closest('.ask-scroll, .ask-model-list, [role="dialog"]:not(.ask-models)')) return;
+      if (event.target instanceof Element && event.target.closest('.ask-scroll, .ask-model-list, [role="menu"], [role="dialog"]:not(.ask-models)'))
+        return;
       event.preventDefault();
     };
     const options = { capture: true, passive: false };
@@ -510,7 +511,13 @@ export function AskBarLayer({
       }
       onBlur={(event) => {
         const next = event.relatedTarget;
-        if (!open || !(next instanceof Element) || layer.current?.contains(next) || next.closest('[role="dialog"], .orbis-notifications')) return;
+        if (
+          !open ||
+          !(next instanceof Element) ||
+          layer.current?.contains(next) ||
+          next.closest('[role="dialog"], [role="menu"], .orbis-notifications')
+        )
+          return;
         onClose();
       }}
       onPointerDownCapture={(event) => {

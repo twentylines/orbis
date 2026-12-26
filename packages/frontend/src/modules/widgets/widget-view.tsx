@@ -21,6 +21,7 @@ type ViewProps = {
   stale?: Stale | undefined;
   /** What only the conversation around it can do. */
   answer?: TemplateHost['press'];
+  controls?: Pick<TemplateHost, 'input' | 'part'>;
 };
 
 /** The checker writes these two exactly so. A draft gets a name of its own and leaves the active widget beside it alone. */
@@ -102,14 +103,14 @@ type Head = Extract<ViewNode, { type: 'part' }>;
 const isHead = (node: ViewNode): node is Head => node.type === 'part' && node.name === 'widget.header';
 
 /** One widget with the values it is given. */
-export function WidgetView({ content, size, scope, assets, draft = false, stale, answer }: ViewProps) {
+export function WidgetView({ content, size, scope, assets, draft = false, stale, answer, controls }: ViewProps) {
   const format = useWidgetFormat();
   const nodes = useMemo(() => resolveTemplate(content.nodes, scope, format), [content.nodes, format, scope]);
   const { press, question } = useTemplateActions();
   const { id, name: label, icon, tint } = content.manifest;
   const name = draft ? `${id}:draft` : id;
   const style = useMemo(() => widgetStyle(content, name, assets), [assets, content, name]);
-  const host: TemplateHost = { asset: assets, press: (action) => answer?.(action) ?? press(action) };
+  const host: TemplateHost = { asset: assets, press: (action) => answer?.(action) ?? press(action), ...controls };
   const own = style ? <style>{style}</style> : null;
   if (size === 'bar')
     return (

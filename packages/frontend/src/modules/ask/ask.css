@@ -430,6 +430,132 @@ output.ask-compaction::after,
 .ask-view [part="group"]:has(> [part="button"]):not(:has(> [part="value"])) {
   align-items: center;
 }
+.ask-input {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  min-width: 0;
+  font-size: 0.875rem;
+}
+.ask-input > * {
+  flex: 0 0 168px;
+  max-width: 100%;
+}
+.ask-input > [part~="form.label"] {
+  flex: 1 1 96px;
+}
+.ask-input[data-wide] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.ask-input :is(label, [part~="form.label"], output) {
+  min-width: 0;
+  margin: 0;
+  color: var(--desktop-ink);
+  font-size: inherit;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.ask-input small {
+  color: var(--desktop-muted);
+  font-size: inherit;
+  font-weight: 500;
+}
+.ask-input-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+}
+.ask-input-top > output {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
+.ask-input > [part~="form.problem"] {
+  flex-basis: 100%;
+  margin: 0;
+  color: var(--desktop-negative);
+  font-size: 0.8125rem;
+}
+.ask-input:not([data-wide]) > [part~="form.problem"] {
+  text-align: end;
+}
+.ask-unit {
+  display: grid;
+  align-items: center;
+}
+.ask-unit > * {
+  grid-area: 1 / 1;
+}
+.ask-unit > span {
+  justify-self: end;
+  margin-inline-end: 18px;
+  color: var(--desktop-muted);
+  pointer-events: none;
+}
+:root[data-orbis-theme] .ask-unit {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+:root[data-orbis-theme] .ask-unit > span {
+  grid-area: 1 / 2;
+  margin: 0;
+}
+.ask-input input[type="number"] {
+  appearance: textfield;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.ask-input input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+}
+.ask-input-switch > * {
+  flex: none;
+}
+.ask-input-switch > .form-check-label {
+  flex: 0 1 auto;
+}
+.orbis-switch.ask-input-switch {
+  flex-flow: row-reverse nowrap;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 40px;
+  margin: 0;
+  font-size: 0.875rem;
+}
+:root[data-orbis-theme] .orbis-switch.ask-input-switch {
+  flex-direction: row;
+  justify-content: start;
+  gap: 8px;
+  min-height: 0;
+}
+:root:not([data-orbis-theme]) .ask-segments.orbis-selection-group {
+  height: 40px;
+}
+.ask-given {
+  font-size: 0.875rem;
+  animation: ask-tile 480ms var(--ask-bounce) backwards;
+}
+.ask-given > [part~="fact.value"] {
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+.ask-sent {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  font-size: 0.875rem;
+  font-weight: 600;
+  outline: none;
+}
+.ask-sent > svg {
+  color: var(--desktop-positive);
+  animation: ask-pop 480ms var(--ask-bounce);
+}
 .ask-note {
   display: flex;
   align-items: center;
@@ -1058,4 +1184,26 @@ output.ask-compaction::after,
   .ask-row kbd {
     display: none;
   }
+}
+:root:not([data-orbis-theme]) .ask-unit > input {
+  padding-inline-end: calc(22px + var(--unit) * 1ch);
+}
+:root:not([data-orbis-theme]) .ask-input input:not([type="range"]) {
+  height: 40px;
+  min-height: 0;
+}
+:root:not([data-orbis-theme]) .ask-input > .orbis-range {
+  margin-block: -9px;
+}
+:root:not([data-orbis-theme]) .ask-input-switch > .form-check-label > span {
+  color: var(--desktop-ink);
+  font-weight: 600;
+}
+:root[data-orbis-theme] .ask-input > .orbis-range,
+:root[data-orbis-theme] .ask-input > .orbis-range > input {
+  height: 28px;
+}
+:root[data-orbis-theme] .ask-input > .ask-segments {
+  height: auto;
+  min-height: 0;
 }

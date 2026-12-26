@@ -1687,6 +1687,40 @@ it('draws and replaces a view in place, returns corrections and keeps only a sho
   expect(questions.at(-1)?.question).not.toContain(template);
 });
 
+it('draws controls the person sets, and refuses to ask for something private in them', async () => {
+  await enable();
+  const replies: string[] = [];
+  const args = (label: string, kind = 'text', title = 'Plan an evening') => ({
+    title,
+    inputs: { one: { kind, label, ...(kind === 'slider' && { min: 1, max: 9 }) } },
+    computed: kind === 'slider' ? { total: 'one * 12' } : {},
+    template: '<input name="one"/><part name="button" action="send">Plan it</part>',
+  });
+  program = async ({ key }, say) => {
+    for (const source of [
+      args('People', 'slider'),
+      args('Password length', 'slider'),
+      args('Password'),
+      args('Kennwort'),
+      args('PIN', 'number'),
+      args('Recovery key'),
+      args('Value', 'text', 'Enter your API key'),
+      { ...args('People', 'slider'), computed: { total: 'one *' } },
+    ])
+      replies.push((await use(key, 'show_view', source)).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Plan an evening');
+  const { parts } = await ended(id);
+  expect(parts).toHaveLength(2);
+  expect(parts[0]).toMatchObject({
+    type: 'view',
+    view: { inputs: { one: { kind: 'slider', label: 'People', value: 1 } }, formulas: [{ name: 'own.total' }] },
+  });
+  for (const refused of replies.slice(2, 7)) expect(refused).toContain('Use ask_person with a private field.');
+  expect(replies[7]).toContain('ends too early');
+});
+
 it('masks private values found in a previous tool result in a view, its validation errors and a search', async () => {
   await enable();
   const marker = 'view-marker-unique+?';
