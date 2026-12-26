@@ -47,6 +47,7 @@ export function AskContext({
       <span className="ask-context-more" inert={!open}>
         <span>
           <span>{contextWords(context)}</span>
+          <small>{contextShare(context)}</small>
           <button type="button" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={onCompact}>
             Compact
           </button>

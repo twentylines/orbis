@@ -163,6 +163,7 @@
 .ask-query > input::placeholder {
   color: color-mix(in srgb, var(--desktop-chrome-ink) 72%, transparent);
   font-weight: 500;
+  text-overflow: ellipsis;
   opacity: 1;
 }
 .ask-model-search > input::placeholder {
@@ -213,7 +214,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 10px;
+  padding: 0 11px;
   background: none;
   font-size: 0.875rem;
   font-weight: 600;
@@ -221,6 +222,10 @@
 }
 .ask-pick:is(:hover, [aria-expanded="true"]) {
   background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
+}
+.ask-pick > :is(span, em),
+.ask-context-more :is(small, span > span, button) {
+  text-box: trim-both cap alphabetic;
 }
 .ask-pick em {
   color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
@@ -242,6 +247,7 @@
   flex: none;
   align-items: center;
   height: 40px;
+  margin-inline-end: -4px;
   border-radius: 13px;
   color: var(--desktop-chrome-ink);
   font-size: 0.875rem;
@@ -293,7 +299,13 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  height: 40px;
+  margin-inline-start: -3px;
   overflow: hidden;
+}
+.ask-context-more small {
+  display: none;
+  font: inherit;
 }
 .ask-context-more button {
   flex: none;
@@ -388,6 +400,12 @@
 @media (max-width: 640px) {
   .ask-context-more > span > span {
     display: none;
+  }
+  .ask-context-more small {
+    display: block;
+  }
+  .ask-query:has(+ [data-open]) > input::placeholder {
+    opacity: 0;
   }
   .ask-pick :is(em, .ask-pick-name) {
     display: none;
