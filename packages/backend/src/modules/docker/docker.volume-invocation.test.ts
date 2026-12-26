@@ -174,3 +174,47 @@ it.each([
   expect(labels[`${prefix}middlewares`]).toBe('runtipi');
   expect(labels['traefik.http.routers.custom.tls.certresolver']).toBe('myresolver');
 });
+
+it.each([
+  'Host(`192.168.0.10:8091`) && PathPrefix(`/`)',
+  'Host(`tv.mydomain.net`, `192.168.0.10:8091`)',
+  'Host(`sub.example.com`)',
+  'Host(`jellyfin.internal`)',
+])('strips myresolver from compound, multi-host and private rules (%s)', async (rule) => {
+  const labels: Record<string, string> = {
+    'runtipi.appurn': migratedUrn,
+    'runtipi.managed': 'true',
+    'traefik.http.routers.jellyfin-public.rule': rule,
+    'traefik.http.routers.jellyfin-public.tls.certresolver': 'myresolver',
+  };
+  mocks.read.mockResolvedValue({ name: 'jellyfin_migrated', services: { web: { labels } } });
+  const run = service.composeApp(migratedUrn, 'up --detach');
+  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+  child.emit('close', 0);
+  await run;
+  expect(mocks.prepare).toHaveBeenCalledTimes(1);
+  expect(labels['traefik.http.routers.jellyfin-public.tls.certresolver']).toBeUndefined();
+  expect(labels['traefik.http.routers.jellyfin-public.tls']).toBe('true');
+});
+
+it('strips myresolver from a non-migrated app when a custom compose override targets an IP:port', async () => {
+  const files = Reflect.get(service, 'appFilesManager') as ReturnType<typeof mock<AppFilesManager>>;
+  files.getUserComposeFile.mockResolvedValue({
+    path: '/user.yml',
+    content: 'services:\n  web:\n    labels:\n      traefik.http.routers.app.tls.certresolver: myresolver\n',
+  });
+  const labels: Record<string, string> = {
+    'runtipi.appurn': urn,
+    'runtipi.managed': 'true',
+    'traefik.http.routers.app.rule': 'Host(`192.168.0.10:8091`)',
+    'traefik.http.routers.app.tls.certresolver': 'myresolver',
+  };
+  mocks.read.mockResolvedValue({ name: 'app_test', services: { web: { labels } } });
+  const run = service.composeApp(urn, 'up --detach');
+  await vi.waitFor(() => expect(mocks.spawn).toHaveBeenCalledOnce());
+  child.emit('close', 0);
+  await run;
+  expect(mocks.prepare).toHaveBeenCalledTimes(1);
+  expect(labels['traefik.http.routers.app.tls.certresolver']).toBeUndefined();
+  expect(labels['traefik.http.routers.app.tls']).toBe('true');
+});

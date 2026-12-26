@@ -143,12 +143,35 @@ pub fn is_host(name: &str) -> bool {
 
 /// Asking for a certificate for a name nobody can own only uses up the certificate authority's limits.
 fn is_certifiable(host: &str) -> bool {
-    let private = ["lan", "local", "home.arpa", "internal"];
+    let private = ["lan", "local", "localdomain", "home.arpa", "internal"];
     let host = host.to_ascii_lowercase();
-    host.contains('.')
+    is_host(&host)
+        && host.contains('.')
         && !host.ends_with(|last: char| last.is_ascii_digit())
         && !is_placeholder(&host)
         && !private.iter().any(|name| host.ends_with(&format!(".{name}")))
+}
+
+fn rule_hosts(rule: &str) -> Vec<&str> {
+    let mut hosts = Vec::new();
+    let mut rest = rule;
+    while let Some(pos) = rest.find("Host(") {
+        if pos > 0 && rest.as_bytes()[pos - 1].is_ascii_alphanumeric() {
+            rest = &rest[pos + 5..];
+            continue;
+        }
+        let after = &rest[pos + 5..];
+        let Some(end) = after.find(')') else { break };
+        let mut parts = after[..end].split('`').skip(1);
+        while let Some(host) = parts.next() {
+            if !host.is_empty() {
+                hosts.push(host);
+            }
+            let _ = parts.next();
+        }
+        rest = &after[end + 1..];
+    }
+    hosts
 }
 
 /// Runtipi asks for one for the dashboard whatever its name is, and Traefik asks again with every change of a container.
@@ -162,12 +185,8 @@ pub fn without_hopeless_certificates(labels: &mut Value) {
                 .get(&format!("{router}.rule"))
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let mut hosts = rule
-                .split("Host(`")
-                .skip(1)
-                .filter_map(|rest| rest.split('`').next())
-                .peekable();
-            hosts.peek().is_some() && !hosts.any(is_certifiable)
+            let hosts = rule_hosts(rule);
+            !hosts.is_empty() && !hosts.into_iter().all(is_certifiable)
         })
         .map(str::to_owned)
         .collect();
@@ -254,9 +273,15 @@ mod tests {
         };
         for host in [
             "example.com",
+            "sub.example.com",
             "home.lan",
+            "home.localdomain",
+            "app.internal",
             "192.168.1.10",
             "192.168.1.10:8091",
+            "[::1]",
+            "[::ffff:192.168.0.10]",
+            "orbis.some-family.net:8091",
             "server",
             "a.home.arpa",
         ] {
@@ -267,6 +292,13 @@ mod tests {
             assert_eq!(new["traefik.http.routers.mine.tls.certresolver"], "other");
             assert!(!routes(Some(host), None, None).contains("myresolver"));
         }
+        let mut mixed = json!({
+            "traefik.http.routers.dashboard-secure.rule": "Host(`orbis.some-family.net`, `192.168.0.10:8091`)",
+            "traefik.http.routers.dashboard-secure.tls.certresolver": "myresolver",
+        });
+        without_hopeless_certificates(&mut mixed);
+        assert_eq!(mixed["traefik.http.routers.dashboard-secure.tls"], "true");
+        assert!(mixed["traefik.http.routers.dashboard-secure.tls.certresolver"].is_null());
         let mut new = labels("orbis.some-family.net");
         without_hopeless_certificates(&mut new);
         assert_eq!(new, labels("orbis.some-family.net"));

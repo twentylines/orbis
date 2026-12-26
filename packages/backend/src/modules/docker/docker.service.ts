@@ -106,21 +106,35 @@ function activationArgs(args: string[], imageIds: Record<string, string>, helper
   );
 }
 
-// Migrated overrides can restore an old public router after Orbis has generated local-only labels.
-function repairMigratedTls(effective: unknown, appUrn: AppUrn) {
-  if (!appUrn.endsWith(':migrated') || !isRecord(effective) || !isRecord(effective.services)) return false;
-  const prefix = `traefik.http.routers.${appUrn.split(':')[0]}.`;
+function ruleHosts(rule: string): string[] {
+  const hosts: string[] = [];
+  for (const clause of rule.matchAll(/\bHost\(([^)]*)\)/g)) {
+    for (const host of (clause[1] ?? '').matchAll(/`([^`]+)`/g)) {
+      if (host[1]) hosts.push(host[1]);
+    }
+  }
+  return hosts;
+}
+
+// Migrated or custom overrides can attach myresolver to an IP, IP:port, or private name.
+function repairHopelessTls(effective: unknown, appUrn: AppUrn) {
+  if (!isRecord(effective) || !isRecord(effective.services)) return false;
   let changed = false;
   for (const service of Object.values(effective.services)) {
     if (!isRecord(service) || !isRecord(service.labels)) continue;
     const labels = service.labels;
-    const rule = labels[`${prefix}rule`];
-    if (labels['runtipi.appurn'] !== appUrn || labels['runtipi.managed'] !== 'true' || labels[`${prefix}tls.certresolver`] !== 'myresolver') continue;
-    const host = typeof rule === 'string' && /^Host\(`([^`]+)`\)$/.exec(rule)?.[1];
-    if (!host || supportsPublicCertificate(host)) continue;
-    delete labels[`${prefix}tls.certresolver`];
-    labels[`${prefix}tls`] = 'true';
-    changed = true;
+    if (labels['runtipi.appurn'] !== appUrn || labels['runtipi.managed'] !== 'true') continue;
+    for (const [key, value] of Object.entries(labels)) {
+      if (!key.endsWith('.tls.certresolver') || value !== 'myresolver') continue;
+      const prefix = key.slice(0, -'tls.certresolver'.length);
+      const rule = labels[`${prefix}rule`];
+      if (typeof rule !== 'string') continue;
+      const hosts = ruleHosts(rule);
+      if (!hosts.length || hosts.every(supportsPublicCertificate)) continue;
+      delete labels[key];
+      labels[`${prefix}tls`] = 'true';
+      changed = true;
+    }
   }
   return changed;
 }
@@ -475,7 +489,7 @@ export class DockerService {
           return readTargetCompose(project, paths, { fresh: options?.freshInstall, resolveImageDigests: true, signal: options?.signal });
         });
     const redact = isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(staged.env), original.env) : undefined;
-    if (!saved) repairMigratedTls(effective, appUrn);
+    if (!saved) repairHopelessTls(effective, appUrn);
     await this.checkPorts(appUrn, effective);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
@@ -640,7 +654,7 @@ export class DockerService {
     // A plan captured before the TLS repair must resume with its original labels.
     if (invocation.sha256 !== state.pulledImages.activationSha256) {
       await invocation.release();
-      if (!repairMigratedTls(effective, appUrn)) throw updateImageError();
+      if (!repairHopelessTls(effective, appUrn)) throw updateImageError();
       const repaired = capturePullConfiguration(effective, project, appUrn, state.id, state.pulledImages.imageIds);
       frozen = { ...configuration, services: Object.fromEntries(repaired.servicesToPull) };
       invocation = await freeze(frozen);
@@ -738,16 +752,28 @@ export class DockerService {
     if (options?.requiredImages && (!retained || canonicalJson(retained.pins.services) !== canonicalJson(options.requiredImages)))
       throw new Error('The images from before the update could not be verified.');
     if (retained) args.push('--file', retained.path);
+    const hasCustomCertResolver = Boolean(userComposeFile.content && userConfigEnabled && /certresolver/i.test(userComposeFile.content));
     const redact = info?.catalog_format === 'umbrel' ? umbrelRedactor(dotenv.parse(appEnv.content), userEnvFile.content) : undefined;
-    return { args, isCustomConfig, redact, retainedImages: Boolean(retained), projectDirectory: path.dirname(composeFile.path) };
+    return {
+      args,
+      isCustomConfig,
+      hasCustomCertResolver,
+      redact,
+      retainedImages: Boolean(retained),
+      projectDirectory: path.dirname(composeFile.path),
+    };
   };
 
-  private async prepareMigratedInvocation(base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>, migrated: AppUrn, signal?: AbortSignal) {
+  private async prepareTlsRepairedInvocation(
+    base: Awaited<ReturnType<DockerService['getBaseComposeArgsApp']>>,
+    appUrn: AppUrn,
+    signal?: AbortSignal,
+  ) {
     signal?.throwIfAborted();
     const effective = await readEffectiveAppCompose(base.args, signal);
     signal?.throwIfAborted();
-    if (!repairMigratedTls(effective, migrated)) return undefined;
-    return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
+    if (!repairHopelessTls(effective, appUrn)) return undefined;
+    return this.freezeInvocation({ effective, project: appUrn.replace(':', '_'), projectDirectory: base.projectDirectory });
   }
 
   private async checkPorts(appUrn: AppUrn, effective: unknown) {
@@ -865,8 +891,8 @@ export class DockerService {
       const effective = await readEffectiveAppCompose(args, AbortSignal.timeout(1300)).catch(() => undefined);
       await this.checkPorts(appUrn, effective);
     }
-    const migrated = appUrn.endsWith(':migrated') && (operation[0] === 'up' || operation[0] === 'create');
-    const frozen = migrated ? await this.prepareMigratedInvocation(base, appUrn, options?.signal) : undefined;
+    const checkTls = (operation[0] === 'up' || operation[0] === 'create') && (appUrn.endsWith(':migrated') || base.hasCustomCertResolver);
+    const frozen = checkTls ? await this.prepareTlsRepairedInvocation(base, appUrn, options?.signal) : undefined;
     try {
       const run = () =>
         this.runCompose([...(frozen?.args ?? args), ...operation], {
