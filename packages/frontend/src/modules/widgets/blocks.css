@@ -114,6 +114,9 @@
 :where([part="value.detail"], [part="line"], [part="fact.label"]) {
   color: var(--desktop-muted);
 }
+:where([part="value.detail"], [part="line"], [part="name"]) {
+  text-wrap: balance;
+}
 :where([part="name"]) {
   font-size: max(0.9375rem, calc(17 * var(--orbis-u)));
   font-weight: 600;
@@ -122,8 +125,12 @@
 }
 :where([part="fact"]) {
   display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 8px;
+}
+:where([part="fact.value"]) {
+  text-align: end;
 }
 :where([part="gauge"] > [part="fact"]) {
   position: absolute;

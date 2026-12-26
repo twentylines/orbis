@@ -50,6 +50,7 @@ yes or no value. first, middle and last write labels below it.
 success="below 13" warning="above 20" error="above 30" on value, gauge and chart choose the tone from the number.
 <part name="group"> puts blocks beside each other, kind="apart" the last one at the other edge. <part name="columns"> holds <part name="column">.
 <part name="name"> is what it is about, <part name="line"> smaller text, <part name="widget.foot"> stands at the bottom.
+<part name="fact" label="Today">{today}</part>   the label at the left edge, its value at the right one. Several below each other line up like a table.
 <part name="button" kind="round" icon="next" label="Open updates" action="open-page" target="updates"/>
 Icons: ${widgetIcons.join(', ')}, or the {icon} of an app or provider, or the logo of one app by its id: icon="app:jellyfin:runtipi". Tints: ${widgetTints.join(', ')}.
 A list by its name is how many entries it has: <if data="updates" above="0">.
@@ -65,6 +66,13 @@ ${attention}
 
 ## Blocks of a widget
 ${blocks}`;
+
+const text = `- One line says one thing. Never join two facts with a comma, "and" or brackets.
+- Values with a name each are facts below each other: "New week in" with "3 d" at the other edge, not "71% left this week, full again in 3 d".
+- Room in a small tile or one of two columns: about 24 letters for a line, 22 for a fact with its value.
+- Entries of a list have one shape: name first, the same line below it, the value at the other edge with kind="apart".
+- Start with a capital letter. No full stop after a few words, no words in capitals, no colon after a label.
+- Round what nobody reads exactly: 1.2 kW. The types bytes, duration, percent and date write numbers and keep their unit beside them.`;
 
 const whole = (id: keyof typeof widgetExamples) => `## ${id}
 widget.json
@@ -102,6 +110,9 @@ A good widget answers one question at a glance:
 - Say everything once. The header already names the widget, and Orbis writes units itself.
 - An empty list and a value nobody knows are normal. Say what is good about it: <if data="updates" above="0" not>Everything is up to date</if>.
 
+## Text
+${text}
+
 ## The files
 ${files()}
 
@@ -132,6 +143,8 @@ const comparison = {
 
 const answer = `Use show_view for a comparison, a trend, a choice, a small overview or something to set in the current answer.
 Write plain text for one number or a short explanation.
+Text in a view:
+${text}
 Send a title and template. The active theme draws the blocks from topic "start".
 Skip widget files, CSS, scripts and remote images. The title is already shown.
 Put your own values in data and use {own.name} in the template.

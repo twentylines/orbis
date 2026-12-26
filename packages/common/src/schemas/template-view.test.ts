@@ -107,7 +107,8 @@ describe('the format of a value', () => {
     ['error', 'level', 'Problem'],
     ['toString', 'level', 'toString'],
   ] as const)('writes %p as %s', (value, type, text) => {
-    expect(format(value, type)).toBe(text);
+    const tied = ['bytes', 'rate', 'duration'].includes(type);
+    expect(format(value, type)).toBe(tied ? text.replaceAll(' ', '\u00a0') : text);
   });
 });
 
