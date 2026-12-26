@@ -68,7 +68,11 @@ fn select(list: &Value, body: &Value) -> (Vec<String>, bool) {
         if matched.is_none() {
             return (vec![], true);
         }
-        args.extend(["--model".to_owned(), model.to_owned()]);
+        if body["live"] == true && body["program"].text().starts_with("codex:") {
+            args.extend(["-c".to_owned(), format!("model={}", json!(model))]);
+        } else {
+            args.extend(["--model".to_owned(), model.to_owned()]);
+        }
     }
     if effort != DEFAULT {
         if !token(effort) || !matched.is_some_and(|item| item["efforts"].texts().any(|e| e == effort)) {
@@ -181,6 +185,14 @@ mod tests {
         assert_eq!(
             select(&list, &json!({"model":"foo","effort":"high"})).0,
             ["--model", "foo", "-c", "model_reasoning_effort=\"high\""]
+        );
+        assert_eq!(
+            select(
+                &list,
+                &json!({"program":"codex:a", "live":true, "model":"foo","effort":"high"})
+            )
+            .0,
+            ["-c", "model=\"foo\"", "-c", "model_reasoning_effort=\"high\""]
         );
         assert_eq!(select(&list, &json!({"model":"gone","effort":"high"})), (vec![], true));
         assert!(select(&list, &json!({"model":"foo","effort":"high\nother=true"})).1);
