@@ -15,7 +15,6 @@
 .appearance .palette-editor-mode {
   display: grid;
   gap: 8px;
-  padding: 8px;
   text-align: center;
   border-radius: 14px;
   transition:
@@ -45,13 +44,23 @@
   align-content: start;
   gap: 6px;
   min-width: 0;
-  padding: 10px 2px;
   font-size: 0.75rem;
   line-height: 1.3;
   text-align: center;
   transition:
     transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
     background-color 0.2s ease;
+}
+.appearance .palette-editor-modes button.palette-editor-mode {
+  padding: 8px;
+}
+.appearance .palette-editor-wells button.palette-editor-well {
+  padding: 10px 2px;
+}
+@media (max-width: 379px) {
+  .appearance .palette-editor-wells .palette-editor-well {
+    font-size: 0.6875rem;
+  }
 }
 .palette-editor-colour {
   flex: none;
