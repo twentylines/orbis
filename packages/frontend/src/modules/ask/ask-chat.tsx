@@ -1,3 +1,4 @@
+import { RootCommands } from '../assistant/root-commands';
 import {
   IconActivity,
   IconAlertTriangle,
@@ -205,6 +206,18 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
   const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
+  const allow = (
+    <button
+      part="button"
+      type="button"
+      data-yes=""
+      disabled={pending}
+      aria-label={`${verb}: ${title}`}
+      onClick={() => onDecide(action, true, always)}
+    >
+      {verb}
+    </button>
+  );
   return (
     <section part="chat.permission" className="ask-permission" aria-label={action.server ? `${title} on ${action.server.name}` : title}>
       <div className="ask-permission-top">
@@ -264,16 +277,7 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
         <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
-          <button
-            part="button"
-            type="button"
-            data-yes=""
-            disabled={pending}
-            aria-label={`${verb}: ${title}`}
-            onClick={() => onDecide(action, true, always)}
-          >
-            {verb}
-          </button>
+          {action.rootCommand ? <RootCommands>{allow}</RootCommands> : allow}
           <button part="button" type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
             Decline
           </button>

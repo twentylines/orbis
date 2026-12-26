@@ -19,9 +19,10 @@ const api = vi.hoisted(() => ({
   updateAllApps: vi.fn(),
   updateApp: vi.fn(),
 }));
+const request = vi.hoisted(() => vi.fn());
 const history = vi.hoisted(() => vi.fn());
 vi.mock('@/api-client', () => api);
-vi.mock('@/lib/dashboard-json', () => ({ readJson: history }));
+vi.mock('@/lib/dashboard-json', () => ({ readJson: history, requestJson: request }));
 vi.mock('@/desktop/tasks-validators', () => ({ isTaskHistory: () => true }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {} }) }));
 const session = new AbortController();
@@ -276,7 +277,7 @@ it('gives full access only after a second press that says what it means', async 
   const { mode } = picker();
   await user.click(screen.getByRole('radio', { name: 'Full access' }));
   expect(mode).not.toHaveBeenCalled();
-  expect(screen.getByText(/any command on this server/)).toBeTruthy();
+  expect(screen.getByText(/Asks before server repairs/)).toBeTruthy();
   await user.click(screen.getByRole('button', { name: 'Allow full access' }));
   expect(mode).toHaveBeenCalledWith('full');
   await user.click(screen.getByRole('radio', { name: 'Auto' }));
@@ -572,4 +573,20 @@ it('lets the values be sent again when they did not arrive', async () => {
   await user.click(screen.getByRole('button', { name: 'Plan it' }));
   expect(await screen.findByText('Sent')).toBeVisible();
   expect(onReply).toHaveBeenCalledTimes(2);
+});
+
+it('keeps enabling root separate from running the exact command', async () => {
+  history.mockResolvedValueOnce({ allowsRoot: false, enabled: true, programs: [] });
+  request.mockResolvedValueOnce({ allowsRoot: true });
+  const onDecide = vi.fn();
+  const card = action({ title: 'Run as root', rootCommand: true, code: 'chmod 600 /etc/example' });
+  if (card.approval) card.approval.tool = 'run_on_server';
+  chat([message([card])], onDecide);
+  expect(screen.getByText(card.code ?? '')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Run: Run as root' })).toBeNull();
+  await userEvent.type(await screen.findByLabelText('Your password'), 'confirm');
+  await userEvent.click(screen.getByRole('button', { name: 'Allow commands as root' }));
+  expect(onDecide).not.toHaveBeenCalled();
+  await userEvent.click(await screen.findByRole('button', { name: 'Run: Run as root' }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false);
 });

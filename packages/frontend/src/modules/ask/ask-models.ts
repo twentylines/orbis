@@ -7,10 +7,9 @@ export const modes: { id: AssistantMode; name: string; about: string }[] = [
     name: 'Auto',
     about: 'Installs and sets up apps by itself. Asks before it deletes, opens something to the internet or changes the server.',
   },
-  { id: 'full', name: 'Full access', about: 'Never asks. Can delete apps and run any command on this server.' },
-  { id: 'unattended', name: 'Unattended', about: 'Never asks, here and on every paired server that allows everything.' },
+  { id: 'full', name: 'Full access', about: 'Can delete apps without asking. Asks before server repairs and root commands.' },
+  { id: 'unattended', name: 'Unattended', about: 'Works here and on paired servers that allow it. Asks before repairs. Cannot run root commands.' },
 ];
-/** Without another server, unattended is the same as full access. */
 export const modesFor = (paired: boolean, mode: AssistantMode) => modes.filter(({ id }) => id !== 'unattended' || paired || mode === id);
 export const providerOf = (program: string) => program.split(':')[0] ?? '';
 export const effortNames: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
