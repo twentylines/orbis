@@ -51,6 +51,20 @@ const opensItself = (nodes: readonly TemplateNode[]): string[] =>
     ...(node.type === 'part' && node.action === 'open-page' ? [(node.target ?? []).join('')] : []),
     ...('children' in node ? opensItself(node.children) : []),
   ]);
+/** Whether a click on an entry of its list of categories opens that category. */
+const opensListed = (nodes: readonly TemplateNode[], listed = false): boolean =>
+  nodes.some((node) => {
+    const here = listed || ((node.type === 'repeat' || node.type === 'chosen') && node.items === 'categories');
+    if (node.type === 'table') return node.items === 'categories' && node.action === 'open-page';
+    if (here && node.type === 'part' && node.action === 'open-page' && !node.target) return true;
+    return 'children' in node && opensListed(node.children, here);
+  });
+const listedIds = (nodes: readonly ViewNode[]): string[] =>
+  nodes.flatMap((node) => [
+    ...(node.type === 'part' ? [String(node.row?.id ?? node.press?.target)] : []),
+    ...(node.type === 'table' ? node.rows.map(({ row }) => String(row.id)) : []),
+    ...('children' in node ? listedIds(node.children as ViewNode[]) : []),
+  ]);
 const inWholeBefore = (names: ReadonlySet<string>) => [...names].filter((name) => name.endsWith('.live') || name === 'cores');
 
 /** Turns the checked template of a page, or of one of its categories, into its arrangement. `asset` finds the files of the theme. */
@@ -69,6 +83,7 @@ export function createPageArrangement(
     ...(catalogue ? Object.keys(contract).filter((entry) => entry.startsWith('store.') && entry !== 'store.themes') : []),
   ]);
   const linked = new Set(opensItself(nodes));
+  const lists = opensListed(nodes);
   const lively = inWholeBefore(namesIn(nodes));
   const shows = (id: string) => inside.has(`${page}.${id}`);
 
@@ -144,10 +159,12 @@ export function createPageArrangement(
       ...drawn.flatMap((node) => (node.type === 'module' ? [node.name] : [])),
       ...[...inside].filter((entry) => !closed.has(entry)),
     ]);
+    const listed = new Set(lists ? listedIds(view) : []);
     const left = available.filter(
       ({ id }) =>
         !there.has(`${page}.${id}`) &&
         !linked.has(`${page}.${id}`) &&
+        !listed.has(`category:${page}.${id}`) &&
         !(catalogue && tabbed.has(`${page}.${id}`)) &&
         (about === undefined || id === about),
     );
