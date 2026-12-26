@@ -131,7 +131,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 0 8px;
-  justify-self: start;
 }
 .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions {
   margin-block: 6px -2px;

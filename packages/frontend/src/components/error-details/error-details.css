@@ -42,6 +42,7 @@
 .error-details-toggle > :last-child {
   position: relative;
   top: -1px;
+  margin-block: -4px;
 }
 .error-details button.error-details-copy {
   position: sticky;
