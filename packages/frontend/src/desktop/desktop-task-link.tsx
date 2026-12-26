@@ -222,7 +222,7 @@ export function DesktopTaskLink() {
         <Dialog.Content
           ref={panel}
           className="desktop-task-panel"
-          style={{ ...position, maxHeight: `min(760px, 82dvh, calc(100dvh - ${position.top}px - 16px))` }}
+          style={{ ...position.style, maxHeight: `min(760px, 82dvh, calc(100dvh - ${position.taken}px - 16px))` }}
           aria-describedby={undefined}
           tabIndex={-1}
           onOpenAutoFocus={(event) => {

@@ -11,6 +11,11 @@
   padding-bottom: calc(var(--orbis-dock-height, 0px) + 12px);
 }
 
+/* A window of a theme has no settings page around this one. */
+.page-arrangement :has(> .mls) {
+  container: settings / inline-size;
+}
+
 .mls-pin,
 .mls-moments,
 .mls-older {
