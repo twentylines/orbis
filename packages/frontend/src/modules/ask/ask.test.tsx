@@ -382,6 +382,36 @@ it('shows the plan, what ran without a question, and what the next step is', asy
   expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
 });
 
+it('keeps showing an installation that outlives its answer, and marks where the plan stopped', () => {
+  const steps = [
+    { text: 'Look for updates', state: 'done' as const },
+    { text: 'Install the apps', state: 'doing' as const },
+  ];
+  const install = (name: string, over: Partial<AssistantAction> = {}) =>
+    action({ id: name, title: `Install ${name}`, state: 'running', isAutomatic: true, isTask: true, ...over });
+  const parts: AssistantMessage['parts'] = [
+    { type: 'steps', steps },
+    install('Jellyfin', { progress: { id: 't', status: 'running', phase: 'downloading' } }),
+    install('Immich'),
+  ];
+  const { container, unmount } = chat([message(parts, { state: 'running' })]);
+  expect(container.querySelectorAll('.ask-spin')).toHaveLength(1);
+  unmount();
+  const ended = chat([message(parts)]);
+  expect(screen.getByText('Install Jellyfin: downloading')).toBeVisible();
+  expect(screen.getByText('Install Immich')).toBeVisible();
+  expect(ended.container.querySelectorAll('.ask-spin')).toHaveLength(0);
+  expect(within(screen.getByRole('list', { name: 'Steps' })).getByLabelText('Not finished').parentElement).toHaveTextContent('Install the apps');
+});
+
+it('does not take another change of the same app for a retry', () => {
+  const failed = action({ id: 'f1', state: 'failed', result: 'The disk is full.' });
+  const other = action({ id: 'f2', state: 'done' });
+  if (other.approval) other.approval.changes = [{ label: 'Port', before: '80', after: '81' }];
+  chat([message([failed, other])]);
+  expect(screen.getByText('The disk is full.')).toBeVisible();
+});
+
 it('names an installation, shows the exact command and can allow similar ones', async () => {
   const user = userEvent.setup();
   const decide = vi.fn();
@@ -657,7 +687,7 @@ it('opens the result of an approved repair with its saved copy, status and outpu
   if (repair.approval) repair.approval.tool = 'run_on_server';
   chat([message([repair])]);
   expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
-  const button = screen.getByRole('button', { name: 'Change the greeting' });
+  const button = screen.getByRole('button', { name: 'Change the greeting, done' });
   await userEvent.click(button);
   const details = screen.getByRole('region', { name: 'Details' }).textContent;
   expect(details).toContain('echo hello >/etc/motd');
@@ -678,7 +708,7 @@ it('shows at once why an approved command failed, with its real reason first', (
   });
   if (repair.approval) repair.approval.tool = 'run_on_server';
   chat([message([repair])]);
-  expect(screen.getByRole('button', { name: 'Restart the time service' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Restart the time service, failed' })).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getAllByText('Unit nope.service not found.')).toHaveLength(1);
   expect(screen.queryByText(/"exit"/)).toBeNull();
 });
