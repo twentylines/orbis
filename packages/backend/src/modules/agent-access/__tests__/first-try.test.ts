@@ -326,3 +326,37 @@ it('limits the hardware reply to labels and sizes, and tolerates an older Host',
   read.mockImplementation(async (_path, _endpoint, _parse, unavailable) => unavailable('older') as never);
   expect(JSON.stringify(await ask('get_server', { show: ['hardware'] }))).not.toContain('SSD');
 });
+
+it('prepares a local install in one assistant search and never returns saved settings', async () => {
+  const { mcp } = conversation();
+  const person = { used: vi.fn(), suggest: vi.fn(), countRead: vi.fn() };
+  const caller = { ...agent, person };
+  const options = { search: 'Immich', prepare: true };
+  const get = vi.spyOn(AgentApi.prototype, 'get');
+  const apps = { data: [{ urn: 'immich:store', name: 'Immich' }], total: 1 };
+  const info = { urn: 'immich:store', port: 2283, form_fields: [{ env_variable: 'ADMIN', type: 'password', default: 'private-text' }] };
+  const metadata = { repository: 'lab:main' };
+  expect((await mcp.run('search_apps', options, agent)).isError).toBe(true);
+  expect(get).not.toHaveBeenCalled();
+  get.mockResolvedValueOnce(apps).mockResolvedValueOnce({ info, metadata, app: null });
+  const reply = await mcp.run('search_apps', options, caller);
+  expect(reply.isError).toBeUndefined();
+  const text = reply.content[0]?.text ?? '';
+  expect(JSON.parse(text)).toMatchObject({
+    apps: [{ app: 'immich:store', installed: false }],
+    install: {
+      app: 'immich:store',
+      repository: 'lab:main',
+      defaultPort: 2283,
+      fields: [{ env_variable: 'ADMIN' }],
+      setup: expect.stringContaining('password:ref'),
+    },
+  });
+  expect(text).not.toContain('private-text');
+  expect(person.countRead).toHaveBeenCalledTimes(2);
+  get.mockResolvedValueOnce(apps).mockResolvedValueOnce({ info, metadata, app: { status: 'running', config: { ADMIN: 'private-text' } } });
+  const installed = (await mcp.run('search_apps', options, caller)).content[0]?.text ?? '';
+  expect(JSON.parse(installed)).toMatchObject({ apps: [{ installed: true }] });
+  expect(installed).not.toMatch(/private-text|repository/);
+  expect(person.suggest).not.toHaveBeenCalled();
+});

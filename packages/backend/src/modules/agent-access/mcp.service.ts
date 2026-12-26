@@ -1,4 +1,5 @@
-import { assistantInstructions, assistantTools, coreTools } from './tool-list';
+import { setupGuide } from '../assistant/assistant-dialog';
+import { assistantInput, assistantInstructions, assistantTools, coreTools } from './tool-list';
 import { releasePicture } from '../desktop-preferences/wallpaper-search';
 import { askLookName } from './look-name';
 import { resultText } from './result-text';
@@ -23,7 +24,7 @@ import { checkInput, objectSchema, ToolError } from './agent-input';
 import { type Plan, planOf } from './agent-effects';
 import { HIDDEN, hidesSetting, hidePaths, hideSecretLines, hideSecretsDeep } from './agent-secrets';
 import type { TicketAgent } from './agent-tickets';
-import { type AgentAccess, agentTools, allows, installedId, readApp, subjectOf } from './agent-tools';
+import { type AgentAccess, agentTools, allows, installedId, installFields, readApp, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const maximumBatch = 20;
@@ -145,7 +146,7 @@ export class McpService {
           name,
           title,
           description,
-          inputSchema: objectSchema(input ?? {}, required),
+          inputSchema: objectSchema(person ? assistantInput(name, input) : (input ?? {}), required),
           annotations: {
             title,
             readOnlyHint: needed === 'view' || prepares === true,
@@ -191,7 +192,7 @@ export class McpService {
     if (tool.right && !agent.rights.includes(tool.right))
       return answer(`"${agent.name}" may not use ${name} yet. A person has to allow it for this app in Orbis, under Settings, Integrations.`, true);
     try {
-      let values = checkInput(input, tool.input ?? {}, tool.required);
+      let values = checkInput(input, agent.person ? assistantInput(name, tool.input) : (tool.input ?? {}), tool.required);
       if (name === 'run_orbis_action') {
         const action = String(values.action);
         if (action.startsWith('tool.')) {
@@ -295,12 +296,26 @@ export class McpService {
         },
         wait: (milliseconds) => delay(milliseconds),
       });
+      if (agent.person && name === 'search_apps' && values.prepare && isRecord(result) && Array.isArray(result.apps)) {
+        const first = result.apps[0];
+        if (isRecord(first) && typeof first.app === 'string' && !first.installed && first.available !== false) {
+          const { app } = checkInput({ app: first.app }, agentTools.get_app?.input ?? {}, ['app']);
+          agent.person.countRead?.();
+          const found = await readApp(api, app).catch(() => undefined);
+          if (found && found.info.urn === app) {
+            first.installed = Boolean(found.app && found.app.status !== 'missing');
+            if (!first.installed) result.install = { app, ...installFields(found) };
+          }
+        }
+      }
       if ((catalogue || agent.person) && name === 'list_orbis_actions' && Array.isArray(result)) {
         const actions = agent.person || agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
         const discovered = this.discover(agent, values.search);
         result = [...actions, ...(agent.person && !values.search ? discovered.map(({ action }) => ({ action })) : discovered)];
       }
       const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);
+      if (agent.person && name === 'search_apps' && values.prepare && isRecord(value) && isRecord(value.install))
+        value.install.setup = setupGuide(value.install.app);
       agent.person?.used(name, values, value);
       return answer(resultText(value ?? { done: true }));
     } catch (error) {

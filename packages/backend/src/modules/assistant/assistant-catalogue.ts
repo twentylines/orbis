@@ -17,6 +17,9 @@ const descriptions: Record<string, string> = {
   diagnose_app: 'Ranked causes, evidence, health, exits, logs and fixes. Include app even for failed installs to check name conflicts.',
   get_server_settings:
     'Network and general settings. Confirm address and recovery before network changes. Change with tool.set_server_settings, e.g. {timeZone:"Europe/Oslo"}.',
+  search_apps: 'Find store apps by name or purpose. Results include sources and installed state. Pass next as cursor. Set prepare for installation.',
+  install_app:
+    'Install using repository and fields from search_apps with prepare or get_app. Retry can remove only verified empty stopped containers, keeping data and volumes.',
   list_apps: 'URLs by network, status, last failure or stop, updates. Search by name or name:store. Pass next as cursor.',
   get_app_logs:
     'Last lines from this app or, without app, Orbis. For other containers use tool.list_docker_apps then tool.get_docker_app_logs {id,container}.',

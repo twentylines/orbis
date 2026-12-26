@@ -3,7 +3,7 @@ import type { AssistantCompaction, AssistantContext, AssistantMessage } from '@r
 import { agentTools } from '../agent-access/agent-tools';
 import { catalogue } from './assistant-catalogue';
 import { objectSchema } from '../agent-access/agent-input';
-import { assistantInstructions, assistantTools } from '../agent-access/tool-list';
+import { assistantInput, assistantInstructions, assistantTools } from '../agent-access/tool-list';
 import type { SavedConversation } from './assistant-store';
 import { turn, rules } from './assistant-text';
 
@@ -15,7 +15,7 @@ function overhead() {
   if (fixed === undefined) {
     const tools = Object.entries(agentTools)
       .filter(([name, tool]) => assistantTools.has(name) && !tool.outside && !tool.right)
-      .map(([name, tool]) => ({ name, description: tool.description, inputSchema: objectSchema(tool.input ?? {}, tool.required) }));
+      .map(([name, tool]) => ({ name, description: tool.description, inputSchema: objectSchema(assistantInput(name, tool.input), tool.required) }));
     fixed = tokens(rules + assistantInstructions + JSON.stringify(catalogue(tools, true)));
   }
   return fixed;

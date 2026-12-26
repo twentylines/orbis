@@ -146,6 +146,26 @@ export const pick = (value: unknown, keys: readonly string[]) =>
 
 export const appRepository = ({ app, info, metadata }: InstalledApp) =>
   app?.status === 'missing' && String(info.urn).endsWith(':_user') ? '_user' : metadata.repository;
+export const installFields = (found: InstalledApp) => ({
+  repository: appRepository(found),
+  settingFields,
+  fields: found.info.form_fields ?? [],
+  defaultPort: found.info.port,
+  ...pick(found.info, [
+    'catalog_format',
+    'https',
+    'url_suffix',
+    'dynamic_config',
+    'no_gui',
+    'exposable',
+    'force_expose',
+    'available',
+    'deprecated',
+    'supported_architectures',
+    'compatibility',
+  ]),
+});
+
 export function requireKnownSettings(values: unknown, info: InstalledApp['info'], saved: Input = {}) {
   const known = new Set<string>([...settingNames, ...(info.form_fields ?? []).map((field) => field.env_variable)]);
   const given = isRecord(values) ? values : {};
@@ -503,31 +523,9 @@ export const agentTools: Record<string, Tool> = {
           ? summary(found, await appContext(api))
           : { app: found.info.urn, name: found.info.name, latestVersion: found.metadata.latestVersion, addresses: [] }),
         installed: Boolean(found.app && found.app.status !== 'missing'),
-        repository: appRepository(found),
-        settingFields,
+        ...installFields(found),
         ...(settings ? { settings } : {}),
-        fields,
-        defaultPort: found.info.port,
-        ...pick(found.info, [
-          'catalog_format',
-          'release_notes',
-          'author',
-          'https',
-          'url_suffix',
-          'dynamic_config',
-          'no_gui',
-          'short_desc',
-          'description',
-          'categories',
-          'exposable',
-          'force_expose',
-          'available',
-          'deprecated',
-          'supported_architectures',
-          'website',
-          'source',
-          'compatibility',
-        ]),
+        ...pick(found.info, ['release_notes', 'author', 'short_desc', 'description', 'categories', 'website', 'source']),
       };
     },
   },
