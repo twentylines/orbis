@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
 import { type } from 'arktype';
-import type React from 'react';
+import React from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
@@ -47,6 +47,8 @@ export const LoginForm: React.FC<IProps> = ({
     register,
     handleSubmit,
     formState: { errors },
+    getValues,
+    setFocus,
     watch,
   } = useForm<FormValues>({
     resolver: arktypeResolver(schema),
@@ -54,6 +56,11 @@ export const LoginForm: React.FC<IProps> = ({
 
   const watchUsername = watch('username');
   const watchPassword = watch('password');
+
+  const refused = Boolean(error) && !loading;
+  React.useEffect(() => {
+    if (refused && getValues('password')) setFocus('password', { shouldSelect: true });
+  }, [refused, getValues, setFocus]);
 
   const isDisabled = !watchUsername?.trim() || !watchPassword;
 

@@ -213,6 +213,9 @@
 .cluster-deck-help > span:first-child {
   flex: 1;
 }
+.cluster-module-heading > span {
+  overflow: clip visible;
+}
 .cluster-module-heading > svg:last-child:not(:first-child) {
   color: var(--cluster-ink);
 }
