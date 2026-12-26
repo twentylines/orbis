@@ -14,11 +14,12 @@ const openSentinel = (
     Open Sentinel
   </a>
 );
+const loadAgain = () => window.location.reload();
 const patience = 8000;
 const wakePatience = 20_000;
 
 /** Shown at every dashboard address while the dashboard cannot answer. The address stays, so a reload continues there. A theme draws it itself. */
-export function SentinelStandby({ reload = () => window.location.reload() }: { reload?: () => void }) {
+export function SentinelStandby({ reload = loadAgain }: { reload?: () => void }) {
   const [plain, setPlain] = useState(() => !currentLook()?.theme);
   const [waited, setWaited] = useState(false);
   useEffect(() => {
