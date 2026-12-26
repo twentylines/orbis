@@ -180,7 +180,11 @@ async function fixture(
       [...children.values()]
         .filter(({ Config }) => Config.Labels['com.docker.compose.project'] === 'demo_store')
         .map((child) => ({ ...child, Labels: child.Config.Labels })),
-    getContainer: (id: string) => ({ remove: async () => children.delete(id), inspect: async () => children.get(id) }),
+    getContainer: (id: string) => ({
+      remove: async () => children.delete(id),
+      inspect: async () => children.get(id),
+      stop: async () => Object.assign(children.get(id)?.State ?? {}, { Running: false, Restarting: false }),
+    }),
     listNetworks: async () => [],
     listVolumes: async () => ({ Volumes: [...volumes.values()] }),
     getVolume: (name: string) => ({ remove: async () => volumes.delete(name) }),
@@ -353,7 +357,10 @@ async function fixture(
       const helper = children.get(helperId);
       if (helper) helper.State = { ...never(), Status: 'exited', ExitCode: options.helper, StartedAt: '2026-11-22T00:00:01Z' };
       await fs.writeFile(path.join(data, 'accepted-after-start'), 'keep-new-data');
-      if (options.fault === 'gives-up') Object.assign(value.State, { Running: false, Restarting: true, Pid: 0, ExitCode: 101 });
+      if (options.fault === 'gives-up') {
+        Object.assign(value, { RestartCount: 7 });
+        Object.assign(value.State, { Running: false, Restarting: true, Pid: 0, ExitCode: 101 });
+      }
       if (options.fault === 'start-partial') value.State.Health = { Status: 'unhealthy' };
       if (options.fault === 'start-lost' || options.fault === 'start-partial') throw new Error('Synthetic lost activation reply');
     },
@@ -531,9 +538,14 @@ it('allows uninstall after a verified failed first start only', async () => {
   expect(await fs.readdir(f.metadata)).toContain('config.json');
 });
 
-it('says which container gave up right after the start', async () => {
+it('says which container gives up after every start, and leaves nothing behind', async () => {
   const f = await fixture({ fault: 'gives-up' });
   expect(await f.execute()).toMatchObject({ success: false, message: 'The app could not be started. web stopped with exit code 101.' });
+  await stage?.close();
+  expect(await f.undo()).toBe(true);
+  await requireAppImagePinUpdate(f.pins, urn);
+  expect(await f.containers()).toEqual([]);
+  for (const directory of [f.data, f.metadata]) await expect(fs.stat(directory)).rejects.toThrow('ENOENT');
 });
 
 it('keeps the recovery guard if any container has started', async () => {

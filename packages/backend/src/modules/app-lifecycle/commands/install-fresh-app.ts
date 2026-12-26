@@ -18,6 +18,8 @@ import { DockerService } from '../../docker/docker.service';
 import { DockerComposeBuilder } from '../../docker/builders/compose.builder';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { AppUpdateStage } from '../../docker/app-update-stage';
+import { keepsRunning } from '../../docker/restart-loops';
+import { stopAppContainers } from '../../docker/app-containers';
 import { AppStorageWitnessError } from '../../host-updates/app-storage-observation';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { SubnetManagerService } from '../../network/subnet-manager.service';
@@ -225,6 +227,12 @@ export async function installFreshApp(input: {
       await plan.activate().catch(refuse);
     }
     await input.report('verifying');
+    if (!input.form.skipRun && !(await keepsRunning(input.docker, input.appUrn))) {
+      refused = (await docker.gaveUp(input.appUrn, since)) ?? refused;
+      // Between two restarts it would look as if it ran.
+      await stopAppContainers(input.docker, input.appUrn);
+      throw fail();
+    }
     await storage.verify(stage, !input.form.skipRun).catch(async (error: unknown) => {
       if (!input.form.skipRun) refused ??= await docker.gaveUp(input.appUrn, since);
       throw error;
