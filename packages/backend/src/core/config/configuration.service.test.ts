@@ -189,3 +189,19 @@ describe('parseTrustedProxyIps', () => {
     expect(result.invalidProxyIps).toEqual(['invalid', '192.0.2.0/33']);
   });
 });
+
+it('compares undo values inside the writer after the prior save finishes', async () => {
+  const config: ConfigurationService = Object.assign(Object.create(ConfigurationService.prototype), { config: { userSettings: { maxBackups: 2 } } });
+  const read = vi.spyOn(fs.promises, 'readFile').mockResolvedValue('{}');
+  write.mockClear();
+  try {
+    const edit = config.setUserSettings({ maxBackups: 4 });
+    const undo = config.setUserSettings({ maxBackups: 1, expected: { maxBackups: 2 } });
+    await edit;
+    await expect(undo).rejects.toThrow(/newer values/);
+    expect(config.get('userSettings').maxBackups).toBe(4);
+    expect(write).toHaveBeenCalledOnce();
+  } finally {
+    read.mockRestore();
+  }
+});

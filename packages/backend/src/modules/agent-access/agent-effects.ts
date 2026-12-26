@@ -178,7 +178,7 @@ export const agentEffects: Record<string, Effects> = {
         const access = diff.accessReview;
         if (!isRecord(access) || !input.accessConfirmation || access.confirmation !== input.accessConfirmation || !Array.isArray(access.items))
           throw new ToolError(`${REVIEW_ACCESS} Or read compose_changes and provide accessConfirmation after review.`);
-        review.push(row('New access', access.items));
+        for (const item of access.items) review.push(row('New access', item));
       }
     }
     const backup = await backsUpFirst(input, api);

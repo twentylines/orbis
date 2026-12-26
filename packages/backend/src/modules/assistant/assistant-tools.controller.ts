@@ -86,7 +86,7 @@ export class AssistantToolsController {
         const send = (text: string, isError = false) =>
           response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
         try {
-          if (name === 'list_servers' || (isRecord(args) && 'server' in args)) {
+          if (name === 'list_servers' || (name !== 'show_view' && isRecord(args) && 'server' in args)) {
             if (!agent.person.paired) throw new ToolError('Paired servers are unavailable.');
             if (name === 'list_servers') return send(await agent.person.paired(name, checkInput(args, {})));
             const definition = pairedTool(name);

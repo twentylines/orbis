@@ -1,3 +1,8 @@
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
+import { portNotice } from '../docker/published-ports';
+import { installedResult } from '../agent-access/app-ports';
+import { hideSecretLines } from '../agent-access/agent-secrets';
+import type { Secrets } from './assistant-secrets';
 import { isPower, powerActions } from './assistant-power';
 import { powerRequest } from './assistant-host';
 import { isRecord } from '@/common/values';
@@ -47,4 +52,23 @@ export async function jobStatus(api: AgentApi, tool: string, id: string, signal:
     finishedAt: done || failed,
     error: typeof job.message === 'string' ? job.message : undefined,
   };
+}
+
+export async function taskResult(
+  api: () => AgentApi,
+  tool: string,
+  id: string,
+  task: TaskRecord | NonNullable<Awaited<ReturnType<typeof jobStatus>>>,
+  secrets?: Secrets,
+) {
+  let text = task.error;
+  if (task.status === 'succeeded' && 'appUrn' in task && (tool === 'install_app' || task.portChanges?.length)) {
+    try {
+      text = (await installedResult(api(), task)) || text;
+    } catch {
+      text = task.portChanges?.map((change) => portNotice(change, task.displayName ?? task.appUrn, task.action)).join(' ') || text;
+    }
+  }
+  const result = text || `Task ${id} ${task.status}.`;
+  return hideSecretLines(secrets?.mask(result, true) ?? result).slice(0, 4000);
 }

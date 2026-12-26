@@ -136,7 +136,7 @@ export class McpOperations {
       const { card, access } = plan;
       if (this.pending.has(card.id) || !UUID_V4.test(card.id) || card.state !== 'waiting' || card.approval?.tool !== tool || !card.approval.revision)
         throw new ToolError('Invalid paired review.');
-      if (access !== 'all' || plan.personal) {
+      if (access !== 'all' || plan.personal || plan.requiresConfirmation !== false) {
         await this.cluster.exchange(peer, { action: 'assistant', op: 'stop', id: card.id });
         throw new ToolError('Confirm this change through Ask Orbis on the paired server.');
       }

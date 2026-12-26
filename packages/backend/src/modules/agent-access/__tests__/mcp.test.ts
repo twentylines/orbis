@@ -724,12 +724,17 @@ it('never turns an external confirmation into a paired human decision', async ()
   exchange.mockResolvedValueOnce({ card, access: 'ask' }).mockResolvedValueOnce({});
   expect((await call(key, 'paired_app', args)).error).toBe(true);
   expect(exchange).toHaveBeenLastCalledWith(peer, expect.objectContaining({ op: 'stop' }));
-  exchange.mockResolvedValueOnce({ card, access: 'all' }).mockResolvedValueOnce({ state: 'running' });
+  for (const requiresConfirmation of [true, undefined]) {
+    exchange.mockResolvedValueOnce({ card, access: 'all', requiresConfirmation }).mockResolvedValueOnce({});
+    expect((await call(key, 'paired_app', args)).error).toBe(true);
+    expect(exchange).toHaveBeenLastCalledWith(peer, expect.objectContaining({ op: 'stop' }));
+  }
+  exchange.mockResolvedValueOnce({ card, access: 'all', requiresConfirmation: false }).mockResolvedValueOnce({ state: 'running' });
   expect((await call(key, 'paired_app', args)).error).toBe(false);
   expect(exchange).toHaveBeenLastCalledWith(peer, { action: 'assistant', op: 'execute', revision: 'seen', id: card.id, confirmed: false });
   expect((await call(key, 'paired_app', { ...args, tool: 'run_on_server' })).error).toBe(true);
   expect((await call(key, 'paired_result', { server: 'peer', id: randomUUID() })).error).toBe(true);
-  expect(exchange).toHaveBeenCalledTimes(4);
+  expect(exchange).toHaveBeenCalledTimes(8);
 });
 
 it('does not accept a named dashboard proof or an arbitrary HTTP operation from an external key', async () => {
