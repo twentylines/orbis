@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { appLifecycleGetUnfinishedUpdateOptions } from '@/api-client/@tanstack/react-query.gen';
 import { appLifecycleFinishUpdate } from '@/api-client/sdk.gen';
 import type { UnfinishedUpdateDto } from '@/api-client/types.gen';
+import { ErrorDetails } from '@/components/error-details/error-details';
 import { Button } from '@/components/ui/Button';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
@@ -85,7 +86,7 @@ export function UnfinishedUpdate(props: Props) {
     <section className="app-job-progress" aria-label="Unfinished update">
       <div className="app-job-copy">
         <strong>This update did not finish</strong>
-        {unfinished.error ? <span>{unfinished.error}</span> : null}
+        {unfinished.error ? <ErrorDetails error={unfinished.error} /> : null}
         <span>
           {unfinished.keep ? (
             <>

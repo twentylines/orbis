@@ -1,3 +1,4 @@
+import { ErrorDetails } from '@/components/error-details/error-details';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { appDestinations } from '@/desktop/app-destinations';
 import { requestAppLaunch } from '@/desktop/app-launch-event';
@@ -30,7 +31,7 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   return (
     <>
       <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message}</p>
-      {reason ? <p part="notification.text">{reason}</p> : null}
+      {reason ? <ErrorDetails error={reason} part="notification.text" /> : null}
       {event !== 'uninstall_success' ? (
         <div part="notification.actions" className="orbis-notification-actions">
           {openable && url && entry ? (

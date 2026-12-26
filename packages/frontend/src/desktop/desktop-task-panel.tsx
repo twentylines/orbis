@@ -6,6 +6,7 @@ import { useDockBack } from './dock-back';
 import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconSearch, IconX } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
+import { ErrorDetails } from '@/components/error-details/error-details';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { SourceRestoreRequests } from '@/modules/host-transfer/source-restore-requests';
@@ -193,7 +194,7 @@ export function TaskDetails({
       <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
-      <p>{explanation}</p>
+      <ErrorDetails error={explanation} />
       {record.log ? (
         <section className="task-centre-log" aria-label="App log">
           <h4>App log</h4>
@@ -291,7 +292,7 @@ export function TaskDetails({
                   {attempt.time ? new Date(attempt.time).toLocaleString() : 'Time not reported'}
                 </time>
                 <code>{attempt.key}</code>
-                {attempt.message ? <p>{attempt.message}</p> : null}
+                {attempt.message ? <ErrorDetails error={attempt.message} /> : null}
               </li>
             ))}
           </ol>
