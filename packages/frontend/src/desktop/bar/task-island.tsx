@@ -12,6 +12,13 @@ const listWidth = 232;
 const rowGap = 4;
 const inset = 6;
 const pixels = (value: number) => `${value.toFixed(2)}px`;
+
+/** Later rows follow a little later, but every row ends fully drawn. */
+export const rowOpacity = (index: number, own: number) =>
+  index ? smooth(0.2 + Math.min(index * 0.12, 0.25), 0.75 + Math.min(index * 0.12, 0.25), own) : 1;
+/** The list is as tall as its rows, and scrolls when the screen has less room. */
+export const listHeight = (count: number, row: number, room: number) =>
+  Math.min(inset * 2 - rowGap + count * (row + rowGap), Math.max(room, row + inset * 2));
 const spoken = ({ text, tone, value }: BarTask) => [text, tone === 'running' ? percentOf(value) : undefined].filter(Boolean).join(', ');
 
 /** What runs on the server, beside the search field. It takes no room of its own, so nothing moves when it comes or goes. */
@@ -71,16 +78,21 @@ export function TaskIsland() {
     const width = mix(springs.width.value, wide, own);
     panel.style.left = pixels(reach * open);
     panel.style.width = pixels(width);
-    panel.style.height = pixels(mix(height, inset * 2 - rowGap + state.current.count * (height + rowGap), own));
+    const view = window.visualViewport;
+    const room = (view ? view.offsetTop + view.height : window.innerHeight) - slot.current.getBoundingClientRect().top - 12;
+    panel.style.height = pixels(mix(height, listHeight(state.current.count, height, room), own));
     panel.style.borderRadius = pixels(mix(12, 16, open));
     panel.style.opacity = smooth(0, 0.12, own).toFixed(3);
     panel.style.setProperty('--open', open.toFixed(3));
-    for (const [index, row] of [...panel.querySelectorAll<HTMLElement>('.bar-task-row')].entries()) {
+    const rows = [...panel.querySelectorAll<HTMLElement>('.bar-task-row')];
+    for (const [index, row] of rows.entries()) {
       row.style.left = pixels(inset * open);
       row.style.top = pixels(inset * open + index * (height + rowGap));
       row.style.width = pixels(width - 2 * inset * open);
-      row.style.opacity = index ? smooth(0.2 + index * 0.12, 0.75 + index * 0.12, own).toFixed(3) : '1';
+      row.style.opacity = rowOpacity(index, own).toFixed(3);
     }
+    const end = panel.querySelector<HTMLElement>('.bar-task-end');
+    if (end) end.style.top = pixels(inset * open * 2 + rows.length * (height + rowGap) - rowGap - 1);
   }, []);
 
   const wake = useCallback(() => {
@@ -176,7 +188,9 @@ export function TaskIsland() {
         event.preventDefault();
         const all = [...list.current.querySelectorAll<HTMLElement>('button')];
         const at = all.indexOf(document.activeElement as HTMLElement);
-        all[(at + (event.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length]?.focus({ preventScroll: true });
+        const next = all[(at + (event.key === 'ArrowDown' ? 1 : -1) + all.length) % all.length];
+        next?.focus({ preventScroll: true });
+        next?.scrollIntoView({ block: 'nearest' });
       }
     };
     document.addEventListener('pointerdown', away);
@@ -220,18 +234,21 @@ export function TaskIsland() {
             // biome-ignore lint/a11y/useSemanticElements: A fieldset cannot take the shape of the pill.
             <div ref={list} className="bar-task-list" role="group" aria-label="Tasks" inert={!listed}>
               <span className="workspace-widget-material bar-glass" aria-hidden="true" />
-              {rows.map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  className="bar-task-row"
-                  data-tone={task.tone}
-                  aria-label={spoken(task)}
-                  onClick={() => open(task)}
-                >
-                  <BarTaskFace task={task} />
-                </button>
-              ))}
+              <div className="bar-task-rows">
+                {rows.map((task) => (
+                  <button
+                    key={task.id}
+                    type="button"
+                    className="bar-task-row"
+                    data-tone={task.tone}
+                    aria-label={spoken(task)}
+                    onClick={() => open(task)}
+                  >
+                    <BarTaskFace task={task} />
+                  </button>
+                ))}
+                <i className="bar-task-end" aria-hidden="true" />
+              </div>
             </div>
           ) : null}
         </>

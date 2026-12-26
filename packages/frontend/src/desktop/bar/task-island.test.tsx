@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { BarTask } from './bar-tasks';
-import { TaskIsland } from './task-island';
+import { TaskIsland, listHeight, rowOpacity } from './task-island';
 
 const state = vi.hoisted(() => ({ rows: [] as BarTask[], head: null as BarTask | null, dismiss: vi.fn(), still: false }));
 vi.mock('./use-bar-tasks', () => ({ useBarTasks: () => state }));
@@ -33,6 +33,7 @@ beforeEach(() => {
     },
   );
   Object.assign(state, { rows: [], head: null, still: false, dismiss: vi.fn() });
+  Element.prototype.scrollIntoView = vi.fn();
 });
 afterEach(() => {
   cleanup();
@@ -89,4 +90,10 @@ it('opens several tasks into a list that the keyboard can walk through and leave
   expect(second).toHaveFocus();
   fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
   expect(pill).toHaveAttribute('aria-expanded', 'false');
+});
+
+it('draws every row of a long task list fully and keeps the list inside the screen', () => {
+  for (let index = 0; index < 14; index++) expect(rowOpacity(index, 1)).toBe(1);
+  expect(listHeight(3, 40, 800)).toBe(6 * 2 - 4 + 3 * 44);
+  expect(listHeight(14, 40, 500)).toBe(500);
 });

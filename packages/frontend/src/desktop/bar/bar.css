@@ -575,6 +575,20 @@ svg.bar-task-mark:not(.tabler-icon) {
 .bar-task-list > .bar-glass {
   inset: 0;
 }
+.bar-task-rows {
+  position: absolute;
+  inset: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.bar-task-end {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 1px;
+}
 .bar-task-row {
   border-color: transparent;
   border-radius: 10px;
