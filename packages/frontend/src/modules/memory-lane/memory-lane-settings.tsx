@@ -2,6 +2,7 @@ import './memory-lane-settings.css';
 import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer } from '@tabler/icons-react';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
+import { useAppContext } from '@/context/app-context';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Grow } from '@/components/ui/Grow/Grow';
@@ -47,7 +48,8 @@ function placeLabel(history: History) {
 /** The Memory Lane page in Settings: how the history is doing, the newest moments, and its settings. */
 export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const visible = useWindowVisible();
-  const query = useHistory(visible);
+  const operator = useAppContext().user?.operator === true;
+  const query = useHistory(visible && operator);
   const actions = useHistoryActions();
   const source = useOrbisLaneSource(visible);
   const { open, lane } = useMemoryLaneOpener(source);
@@ -171,6 +173,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   );
 
   const moments = history?.moments ?? [];
+  if (!operator) return null;
   return (
     <div className="mls">
       <section id="setting-memory-lane" className="mls-pin" data-tone={status.tone} aria-label={`${MEMORY_LANE} status`}>

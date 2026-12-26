@@ -222,7 +222,7 @@ export function settingsModules(access: SettingsAccess, panels: Record<SettingsS
     label,
     description: detail,
     Icon: sectionIcons[id],
-    available: (id !== 'https' || access.http === true) && id !== 'time-machine',
+    available: (id !== 'https' || access.http === true) && (id !== 'backups' || access.operator) && id !== 'time-machine',
     render: () => panels[id],
   }));
 }

@@ -71,7 +71,8 @@ export default function SettingsPage() {
         ? 'https'
         : 'security'
       : (allowedTarget?.section ?? resolveSettingsSection(viewParams.get('tab')));
-  const current = requested === 'time-machine' ? 'backups' : requested === 'https' && !access.http ? 'security' : requested;
+  const backups = requested === 'time-machine' ? 'backups' : requested;
+  const current = backups === 'backups' && !access.operator ? 'general' : backups === 'https' && !access.http ? 'security' : backups;
   useEffect(() => {
     if (!browsing) return;
     // A page that is still loading would slide in empty.
