@@ -6,6 +6,7 @@ import type {
   AssistantConversationSummary,
   AssistantFavourite,
   AssistantMode,
+  AssistantPage,
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
@@ -34,6 +35,17 @@ import { useAskRows, type AskScope } from './use-ask-rows';
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
 const earlierWords = /^(?:(?:my )?(?:earlier|previous|past|old|last) (?:questions?|chats?|conversations?|answers?)|conversations?|chats?)$/i;
+const pages: Record<AssistantPage, string> = {
+  passkeys: 'security&setting=passkeys',
+  'two-factor': 'security&setting=two-factor',
+  account: 'security&setting=username',
+  integrations: 'integrations&setting=assistant',
+  backups: 'backups&setting=server-backups',
+  'memory-lane': 'backups&setting=memory-lane',
+  pairing: 'cluster&setting=cluster-pairing',
+  network: 'general',
+  themes: 'customise&setting=theme-packs',
+};
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
@@ -71,6 +83,7 @@ export function useAsk({
   const [local, setLocal] = useState<AssistantChoice | undefined>(() => savedChoice(user.id));
   const [sent, setSent] = useState<{ text: string; from: number }>();
   const [wishedMode, setWishedMode] = useState<AssistantMode>();
+  const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
@@ -377,6 +390,18 @@ export function useAsk({
   };
 
   // What was done is shown for a moment, then the bar is ready for the next thing.
+  const openPage = (page: AssistantPage) => go(`/settings?tab=${pages[page]}`);
+  const openAsked = useRef<(asked: { id: string; page: AssistantPage }[]) => void>(undefined);
+  openAsked.current = (asked) => {
+    const known = seenPages.current;
+    seenPages.current = { of: data?.id, ids: asked.map((one) => one.id) };
+    const next = known && known.of === data?.id ? asked.find((one) => !known.ids.includes(one.id)) : undefined;
+    if (next && open && view === 'chat') openPage(next.page);
+  };
+  useEffect(() => {
+    if (data) openAsked.current?.(data.messages.flatMap(({ parts }) => parts.flatMap((part) => (part.type === 'tool' && part.pageRequest) || [])));
+  }, [data]);
+
   const over = doer.doing?.stage === 'done';
   const finish = useRef<() => void>(undefined);
   finish.current = () => {
@@ -479,6 +504,7 @@ export function useAsk({
       ?.message,
     loading: view === 'chat' && id !== null && !data && !conversation.isError,
     missing,
+    openPage,
     openSettings: () => go('/settings?tab=integrations&setting=assistant'),
     doing,
     yes: doer.confirm,

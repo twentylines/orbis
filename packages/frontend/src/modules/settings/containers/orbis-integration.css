@@ -23,6 +23,28 @@
   color: var(--desktop-muted);
 }
 
+.agent-rights {
+  display: grid;
+  gap: 1rem;
+}
+
+.agent-rights .orbis-switch {
+  margin: 0;
+}
+
+.agent-rights > div > :not(.orbis-switch) {
+  margin-inline-start: calc(var(--switch-width, 42px) + var(--switch-label-gap, 10px));
+}
+
+.agent-rights > div > p {
+  margin-block: 0.25rem 0;
+  color: var(--desktop-muted);
+}
+
+.agent-rights .agent-connect-form {
+  padding-block-start: 1rem;
+}
+
 .agent-setup pre {
   padding: 1rem;
   color: var(--desktop-log-ink);

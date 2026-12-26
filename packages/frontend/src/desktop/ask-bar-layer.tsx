@@ -676,6 +676,7 @@ export function AskBarLayer({
                 problem={ask.problem}
                 nameOf={ask.nameOf}
                 openerOf={ask.openerOf}
+                onPage={ask.openPage}
                 onDecide={ask.decide}
                 onAnswer={ask.answer}
                 onSend={ask.sendNow}

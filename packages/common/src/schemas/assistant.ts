@@ -71,9 +71,10 @@ export const assistantPages = [
   'network',
   'themes',
 ] as const;
+export type AssistantPage = (typeof assistantPages)[number];
 /** Something the assistant looked at. `read` is what it got, shortened. */
 export type AssistantLook = {
-  pageRequest?: { id: string; page: (typeof assistantPages)[number] };
+  pageRequest?: { id: string; page: AssistantPage };
   type: 'tool';
   title: string;
   tool?: string;

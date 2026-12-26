@@ -14,7 +14,16 @@ vi.mock('react-i18next', () => ({
   useTranslation: () => ({ t: (key: string) => (key === 'AUTH_ERROR_INVALID_PASSWORD' ? 'Wrong password' : key) }),
 }));
 
-const app = { id: 'one', name: 'Laptop', access: 'view', createdAt: 0, expiresAt: Date.now() + 1e9, lastUsedAt: null, active: true };
+const app = {
+  id: 'one',
+  name: 'Laptop',
+  access: 'view',
+  rights: [] as string[],
+  createdAt: 0,
+  expiresAt: Date.now() + 1e9,
+  lastUsedAt: null,
+  active: true,
+};
 const show = () =>
   render(
     <QueryClientProvider client={new QueryClient()}>
@@ -55,10 +64,55 @@ it('connects an AI app, shows its key once and offers ready setup lines', async 
 it('removes an AI app only after a confirmation', async () => {
   request.mockImplementation(async (_url, init) => Response.json(init?.method === 'DELETE' ? { removed: true } : { apps: [app] }));
   show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Remove Laptop' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Permissions of Laptop' }));
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Laptop' })).getByRole('button', { name: 'Remove' }));
   expect(sent('DELETE')).toHaveLength(0);
-  await userEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Remove' }));
+  await userEvent.click(within(await screen.findByRole('dialog', { name: 'Remove Laptop?' })).getByRole('button', { name: 'Remove' }));
   await waitFor(() => expect(sent('DELETE').map(([url]) => url)).toEqual(['/api/agent-access/one']));
+});
+
+it('allows more only with the password and takes it back at once', async () => {
+  const full = { ...app, access: 'full' };
+  request.mockImplementation(async (_url, init) => {
+    if (init?.method !== 'PUT') return Response.json({ apps: [full] });
+    const { appOperations, password } = JSON.parse(String(init.body));
+    if (appOperations && password !== 'right') return Response.json({ message: 'AUTH_ERROR_INVALID_PASSWORD' }, { status: 400 });
+    full.rights = appOperations ? ['app-operations'] : [];
+    return Response.json({ appOperations });
+  });
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: 'Permissions of Laptop' }));
+  const dialog = await screen.findByRole('dialog', { name: 'Laptop' });
+  const one = () => within(dialog).getByRole('switch', { name: 'Work inside apps' });
+  await userEvent.click(one());
+  expect(sent('PUT')).toHaveLength(0);
+  const password = within(dialog).getByLabelText('Your Orbis password');
+  await userEvent.type(password, 'wrong');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Allow' }));
+  expect(await within(dialog).findByText('Wrong password')).toBeInTheDocument();
+  await userEvent.clear(password);
+  await userEvent.type(password, 'right');
+  await userEvent.click(within(dialog).getByRole('button', { name: 'Allow' }));
+  await waitFor(() => expect(within(dialog).queryByLabelText('Your Orbis password')).not.toBeInTheDocument());
+  expect(one()).toBeChecked();
+  await userEvent.click(one());
+  await waitFor(() => expect(one()).not.toBeChecked());
+  expect(sent('PUT').map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+    ['/api/agent-access/one/rights', { appOperations: true, password: 'wrong' }],
+    ['/api/agent-access/one/rights', { appOperations: true, password: 'right' }],
+    ['/api/agent-access/one/rights', { appOperations: false }],
+  ]);
+});
+
+it('offers work on the server only with full control', async () => {
+  request.mockImplementation(async () => Response.json({ apps: [app] }));
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: 'Permissions of Laptop' }));
+  expect(
+    within(await screen.findByRole('dialog'))
+      .getAllByRole('switch')
+      .map((one) => one.getAttribute('id')?.split('-').slice(-2).join('-')),
+  ).toEqual(['publish-themes']);
 });
 
 it('names the server orbis in every setup', () => {

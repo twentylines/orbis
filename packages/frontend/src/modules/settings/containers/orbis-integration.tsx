@@ -1,11 +1,13 @@
-import { type FormEvent, useId, useRef, useState } from 'react';
+import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
+import { Grow } from '@/components/ui/Grow/Grow';
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
 import { readJson, requestJson } from '@/lib/dashboard-json';
@@ -17,7 +19,17 @@ import { agentClients, type AgentClientId } from './agent-clients';
 import './orbis-integration.css';
 
 type Access = 'view' | 'manage' | 'full';
-type AgentApp = { id: string; name: string; access: Access; createdAt: number; expiresAt: number; lastUsedAt: number | null; active: boolean };
+type Right = 'publish-themes' | 'app-operations' | 'server-commands';
+type AgentApp = {
+  id: string;
+  name: string;
+  access: Access;
+  rights: Right[];
+  createdAt: number;
+  expiresAt: number;
+  lastUsedAt: number | null;
+  active: boolean;
+};
 
 const queryKey = ['orbis-agent-access'];
 const accessLabels: Record<Access, string> = {
@@ -30,6 +42,23 @@ const accessHints: Record<Access, string> = {
   manage: 'Reads everything. Installs, starts, stops, updates and backs up apps, and changes their settings.',
   full: 'Does all of that. Deletes and restores apps, updates the system and restarts the server too.',
 };
+const extras: { right: Right; field: string; label: string; hint: string; onlyFull?: true }[] = [
+  { right: 'publish-themes', field: 'publishThemes', label: 'Publish themes', hint: 'Sends your own themes to the theme store.' },
+  {
+    right: 'app-operations',
+    field: 'appOperations',
+    label: 'Work inside apps',
+    hint: 'Reads and changes files of apps, runs commands in them and uses paired servers.',
+    onlyFull: true,
+  },
+  {
+    right: 'server-commands',
+    field: 'serverCommands',
+    label: 'Run commands on this server',
+    hint: 'Runs them as administrator, so it can change anything.',
+    onlyFull: true,
+  },
+];
 const lifetimes = { 30: '30 days', 90: '90 days', 365: '1 year' } as const;
 
 const date = (value: number) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -133,6 +162,85 @@ function ConnectForm({ onConnected }: { onConnected: (key: string) => void }) {
   );
 }
 
+function Permissions({ app, onChanged, onRemove }: { app: AgentApp; onChanged: () => Promise<unknown>; onRemove: () => void }) {
+  const id = useId();
+  const refused = useRefusal();
+  const [asking, setAsking] = useState<Right>();
+  const proof = useRef<HTMLFormElement>(null);
+  useEffect(() => {
+    if (!asking) return;
+    proof.current?.querySelector('input')?.focus({ preventScroll: true });
+    const grown = window.setTimeout(() => proof.current?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }), 440);
+    return () => window.clearTimeout(grown);
+  }, [asking]);
+  const change = useMutation({
+    meta: { invalidates: false },
+    mutationFn: async ({ field, allow, proof }: { field: string; allow: boolean; proof?: FormData }) => {
+      const code = proof?.get('totpCode');
+      await requestJson(`/api/agent-access/${app.id}/rights`, {
+        method: 'PUT',
+        body: { [field]: allow, ...(proof ? { password: proof.get('password') } : {}), ...(code ? { totpCode: code } : {}) },
+        timeout: 20_000,
+        refused,
+      });
+      await onChanged();
+    },
+    onSuccess: () => setAsking(undefined),
+  });
+  const busy = change.isPending;
+  return (
+    <>
+      <DialogDescription>{`${accessLabels[app.access]}. You can also let it do this:`}</DialogDescription>
+      <DialogSection className="agent-rights">
+        {extras
+          .filter(({ onlyFull }) => !onlyFull || app.access === 'full')
+          .map(({ right, field, label, hint }) => {
+            const allowed = app.rights.includes(right);
+            return (
+              <div key={right}>
+                <Switch
+                  id={`${id}-${right}`}
+                  label={label}
+                  aria-describedby={`${id}-${right}-hint`}
+                  checked={allowed || asking === right}
+                  disabled={busy}
+                  onCheckedChange={(on) => {
+                    change.reset();
+                    if (on) setAsking(right);
+                    else if (allowed) change.mutate({ field, allow: false });
+                    else setAsking(undefined);
+                  }}
+                />
+                <p id={`${id}-${right}-hint`}>{hint}</p>
+                <Grow open={asking === right && !allowed}>
+                  <form
+                    ref={asking === right ? proof : undefined}
+                    className="agent-connect-form"
+                    onSubmit={(event) => {
+                      event.preventDefault();
+                      change.mutate({ field, allow: true, proof: new FormData(event.currentTarget) });
+                    }}
+                  >
+                    <BackupAccountFields id={`${id}-${right}`} label="Your Orbis password" disabled={busy} />
+                    <Button type="submit" intent="primary" loading={busy}>
+                      Allow
+                    </Button>
+                  </form>
+                </Grow>
+              </div>
+            );
+          })}
+      </DialogSection>
+      {change.error ? <DialogFeedback variant="danger">{change.error.message}</DialogFeedback> : null}
+      <DialogFooter>
+        <Button type="button" intent="danger" variant="outline" disabled={busy} onClick={onRemove}>
+          Remove
+        </Button>
+      </DialogFooter>
+    </>
+  );
+}
+
 function Setup({ address, secret, onDone }: { address: string; secret: string; onDone: () => void }) {
   const id = useId();
   const [client, setClient] = useState<AgentClientId>('claude-code');
@@ -177,6 +285,7 @@ export function OrbisIntegration() {
   const [connecting, setConnecting] = useState(false);
   const [secret, setSecret] = useState<string>();
   const [removing, setRemoving] = useState<AgentApp>();
+  const [managing, setManaging] = useState<string>();
   const connectButton = useRef<HTMLButtonElement>(null);
   const list = useQuery({
     queryKey,
@@ -198,6 +307,7 @@ export function OrbisIntegration() {
     mutationFn: ({ id }: AgentApp) => requestJson(`/api/agent-access/${id}`, { method: 'DELETE', timeout: 20_000, refused }),
     onSuccess: () => {
       setRemoving(undefined);
+      setManaging(undefined);
       return refresh();
     },
   });
@@ -205,6 +315,7 @@ export function OrbisIntegration() {
     setConnecting(false);
     setSecret(undefined);
   };
+  const managed = list.data?.find((app) => app.id === managing);
   return (
     <section part="section" id="setting-orbis-integration" className="orbis-integration" aria-labelledby="orbis-integration-heading">
       <h2 id="orbis-integration-heading" tabIndex={-1}>
@@ -227,9 +338,15 @@ export function OrbisIntegration() {
                   <strong>{app.name}</strong>
                   <small>{`${accessLabels[app.access]}. ${appState(app)}`}</small>
                 </div>
-                <Button type="button" aria-label={`Remove ${app.name}`} onClick={() => setRemoving(app)}>
-                  Remove
-                </Button>
+                {app.active ? (
+                  <Button type="button" aria-label={`Permissions of ${app.name}`} onClick={() => setManaging(app.id)}>
+                    Permissions
+                  </Button>
+                ) : (
+                  <Button type="button" aria-label={`Remove ${app.name}`} onClick={() => setRemoving(app)}>
+                    Remove
+                  </Button>
+                )}
               </li>
             ))}
           </ul>
@@ -258,6 +375,14 @@ export function OrbisIntegration() {
               }}
             />
           )}
+        </PressedDialogContent>
+      </Dialog>
+      <Dialog open={managed !== undefined} onOpenChange={(open) => !open && setManaging(undefined)}>
+        <PressedDialogContent size="md">
+          <DialogHeader>
+            <DialogTitle>{managed?.name}</DialogTitle>
+          </DialogHeader>
+          {managed ? <Permissions key={managed.id} app={managed} onChanged={refresh} onRemove={() => setRemoving(managed)} /> : null}
         </PressedDialogContent>
       </Dialog>
       <ConfirmDialog

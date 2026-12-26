@@ -105,6 +105,7 @@ const chat = (
       problem={problem}
       nameOf={(app) => (app === 'home-assistant:store' ? 'Home Assistant' : undefined)}
       openerOf={waiting.openerOf ?? (() => undefined)}
+      onPage={vi.fn()}
       onDecide={onDecide}
       onAnswer={onAnswer}
       reveal={reveal}

@@ -245,6 +245,20 @@ it('keeps the text when a question is refused, and the answer when the connectio
   expect(screen.getByText('Half')).toBeInTheDocument();
 });
 
+it('opens a page the assistant asks for once, and again only on a press', async () => {
+  const router = show('Add a passkey');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  live({ parts: [{ type: 'tool', title: 'Open passkeys', pageRequest: { id: 'p1', page: 'passkeys' } }] });
+  await waitFor(() => expect(router.state.location.search).toBe('?tab=security&setting=passkeys'));
+  await act(() => router.navigate(-1));
+  const again = await screen.findByRole('button', { name: 'Open passkeys' });
+  expect(router.state.location.pathname).toBe('/ask');
+  await userEvent.click(again);
+  expect(router.state.location.pathname).toBe('/settings');
+});
+
 it('changes something only after a click', async () => {
   show('Restart it');
   await screen.findByRole('button', { name: /^Model/ });

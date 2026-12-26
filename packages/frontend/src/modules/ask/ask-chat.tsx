@@ -3,6 +3,7 @@ import {
   IconAlertTriangle,
   IconApps,
   IconArchive,
+  IconArrowUpRight,
   IconCheck,
   IconDatabase,
   IconDownload,
@@ -19,6 +20,7 @@ import type {
   AssistantAction,
   AssistantLook,
   AssistantMessage,
+  AssistantPage,
   AssistantPart,
   AssistantQueued,
   AssistantRequest,
@@ -34,6 +36,7 @@ import { AskView } from './ask-view';
 
 export type NameOf = (app: string) => string | undefined;
 type OpenerOf = (app: string) => (() => void) | undefined;
+type OpenPage = (page: AssistantPage) => void;
 type Decide = (action: AssistantAction, confirm: boolean, always?: boolean) => void;
 type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
 type Seen = AssistantLook | AssistantAction;
@@ -61,7 +64,7 @@ const saidOf = (one: Seen) =>
   one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
 
 /** What was looked at or done without a question, as small tiles. A press shows the details. */
-function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean; nameOf: NameOf }) {
+function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: boolean; nameOf: NameOf; onPage: OpenPage }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
   const open = shown === undefined ? undefined : looks[shown];
@@ -72,9 +75,10 @@ function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean;
         {looks.map((one, index) => {
           const { title, subject } = one;
           const did = one.type === 'action' ? one : undefined;
+          const page = one.type === 'tool' ? one.pageRequest?.page : undefined;
           const tool = one.type === 'action' ? one.approval?.tool : one.tool;
           const text = saidOf(one);
-          const reading = did ? did.state === 'running' : busy && index === looks.length - 1;
+          const reading = did ? did.state === 'running' : !page && busy && index === looks.length - 1;
           const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
           const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
           const phase = did?.state === 'running' && did.progress?.phase;
@@ -85,7 +89,7 @@ function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean;
               // biome-ignore lint/suspicious/noArrayIndexKey: Tiles are only ever added at the end.
               key={index}
               type="button"
-              disabled={!text}
+              disabled={!text && !page}
               aria-busy={reading || undefined}
               aria-expanded={text ? shown === index : undefined}
               aria-controls={text ? id : undefined}
@@ -98,7 +102,7 @@ function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean;
                       ? `${name}, ${title}`
                       : name
               }
-              onClick={() => setShown(shown === index ? undefined : index)}
+              onClick={() => (page ? onPage(page) : setShown(shown === index ? undefined : index))}
             >
               {reading ? (
                 <AskSpinner size={18} />
@@ -106,6 +110,8 @@ function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean;
                 <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
               ) : did ? (
                 <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
+              ) : page ? (
+                <IconArrowUpRight size={18} aria-hidden="true" />
               ) : subject?.app ? (
                 <AppLogo urn={subject.app} size={20} alt="" />
               ) : (
@@ -313,6 +319,7 @@ function Answer({
   deciding,
   nameOf,
   openerOf,
+  onPage,
   onDecide,
   onAnswer,
   onReply,
@@ -322,6 +329,7 @@ function Answer({
   deciding: ReadonlySet<string>;
   nameOf: NameOf;
   openerOf: OpenerOf;
+  onPage: OpenPage;
   onDecide: Decide;
   onAnswer: Given;
   onReply: (text: string) => void;
@@ -343,7 +351,7 @@ function Answer({
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} nameOf={nameOf} />
+          <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} nameOf={nameOf} onPage={onPage} />
         ) : block.type === 'action' ? (
           <Permission
             key={block.id}
@@ -408,6 +416,7 @@ export function AskChat({
   problem,
   nameOf,
   openerOf,
+  onPage,
   onDecide,
   onAnswer,
   onSend,
@@ -427,6 +436,7 @@ export function AskChat({
   problem?: string;
   nameOf: NameOf;
   openerOf: OpenerOf;
+  onPage: OpenPage;
   onDecide: Decide;
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
@@ -447,6 +457,7 @@ export function AskChat({
               deciding={deciding}
               nameOf={nameOf}
               openerOf={openerOf}
+              onPage={onPage}
               onDecide={onDecide}
               onAnswer={onAnswer}
               onReply={onReply}
