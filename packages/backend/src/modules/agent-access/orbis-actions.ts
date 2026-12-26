@@ -1,3 +1,4 @@
+import { skipVersion, updateRule } from './update-schedules';
 import { appContext, appStatus } from './addresses';
 import type { InstalledApp } from './agent-tools';
 import { matchesAction } from './action-search';
@@ -418,6 +419,8 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
     destructive: true,
     run: async (input, { api, inside, resolveProof }) => {
       const { name, action, path, data, proof, params } = prepare(input, !!inside);
+      if (name === 'save_app_schedule') return updateRule(api, params.urn, data);
+      if (name === 'skip_version' || name === 'undo_skip_version') return skipVersion(api, params.urn, name === 'skip_version');
       const values = { ...data };
       const previous = name === 'set_account_security' ? await accountPolicy(api, values, proof) : undefined;
 
@@ -450,7 +453,6 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       const verify: Record<string, { path: string; wanted: Input }> = {
         nearby_policy: { path: '/nearby-discovery', wanted: { enabled: data.enabled } },
         change_channel: { path: '/system/orbis-release-channels', wanted: { current: data.channel } },
-        save_app_schedule: { path: action.route, wanted: { rule: data } },
         set_account_security: {
           path: action.route,
           wanted: {

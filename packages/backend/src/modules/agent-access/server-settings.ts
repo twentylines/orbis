@@ -1,5 +1,6 @@
 import { settingsSchema } from '@/app.dto';
-import { parseTrustedProxyIps } from '@/core/config/configuration.service';
+import { setTimeout as wait } from 'node:timers/promises';
+import { NETWORK_SETTINGS, parseTrustedProxyIps } from '@/core/config/configuration.service';
 import { secureAccessOrigin } from '@runtipi/common/schemas/addresses';
 import { isRecord } from '@/common/values';
 import { desktopContext, serverAddresses } from './addresses';
@@ -57,7 +58,7 @@ export function serverChanges(input: Values, before: Values) {
   return changes;
 }
 
-export async function saveSettings(input: Values, api: AgentApi) {
+export async function saveSettings(input: Values, api: AgentApi, signal?: AbortSignal) {
   const read = async () => (await desktopContext(api)).userSettings;
   const before = await read();
   const changes = serverChanges(input, before);
@@ -70,23 +71,51 @@ export async function saveSettings(input: Values, api: AgentApi) {
   const receipt = await api.patch('/user-settings', {}, changes);
   const reversible = Object.values(undo).every((value) => value !== undefined && (typeof value !== 'string' || hidePaths(value) === value));
   const result = isRecord(receipt) ? receipt : {};
-  if (isRecord(receipt) && receipt.networkChange) {
-    const progress = await api.get('/user-settings/network/:id', { id: receipt.networkChange }).catch(() => null);
-    if (!isRecord(progress) || progress.state === 'running')
-      return { ...result, progress, pending: true, next: 'Follow network_change with the networkChange id before reporting success.' };
-    if (progress.state !== 'complete')
+  let outcome: Values = {};
+  if (result.networkChange) {
+    const id = result.networkChange;
+    const until = Date.now() + 20 * 60_000;
+    let progress: unknown;
+    let failures = 0;
+    while (!signal?.aborted && Date.now() < until) {
+      progress = await api.get('/user-settings/network/:id', { id }).catch(() => null);
+      if (isRecord(progress)) {
+        if (progress.state !== 'running') break;
+        failures = 0;
+      } else if (++failures >= 3) break;
+      await wait(1000, undefined, { signal }).catch(() => undefined);
+    }
+    const current = await read().catch(() => null);
+    const check = async (network: boolean) => {
+      const wanted = Object.fromEntries(Object.entries(changes).filter(([key]) => (NETWORK_SETTINGS as readonly string[]).includes(key) === network));
+      return Object.keys(wanted).length ? readBack(wanted, before, async () => current) : undefined;
+    };
+    const network = await check(true);
+    const general = await check(false);
+    outcome = { progress, network, general };
+    if (!isRecord(progress) || progress.state !== 'complete')
       return {
         ...result,
-        progress,
+        ...outcome,
         verified: false,
-        message: 'Orbis rolled back the network change. Read the current settings before trying again.',
+        pending: !isRecord(progress) || progress.state === 'running',
+        message:
+          isRecord(progress) && progress.state === 'undone'
+            ? 'Orbis rolled back the network change. Other settings may have been saved.'
+            : 'The network change could not be confirmed. Check network_change with this id before retrying.',
       };
+    const checked = await readBack(changes, before, async () => current);
+    return finish(checked);
   }
-  const checked = await readBack(changes, before, read);
-  return {
-    ...result,
-    ...checked,
-    ...(reversible && checked.verified && { undo: { tool: 'set_server_settings', arguments: undo } }),
-    addresses: checked.verified ? serverAddresses({ ...before, ...changes }) : undefined,
-  };
+  return finish(await readBack(changes, before, read));
+
+  function finish(checked: Awaited<ReturnType<typeof readBack>>) {
+    return {
+      ...result,
+      ...outcome,
+      ...checked,
+      ...(reversible && checked.verified && { undo: { tool: 'set_server_settings', arguments: undo } }),
+      addresses: checked.verified ? serverAddresses({ ...before, ...changes }) : undefined,
+    };
+  }
 }

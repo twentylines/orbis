@@ -78,7 +78,7 @@ const tools: Record<string, ExternalTool> = {
       'Send only changed values from get_server_settings. Network changes can disconnect MCP or change who can reach Orbis. Confirm the new address and recovery plan first. Follow networkChange with network_change.',
     input: settings,
     destructive: true,
-    run: (input, { api }) => saveSettings(input, api),
+    run: (input, { api, signal }) => saveSettings(input, api, signal),
   },
   get_desktop_preferences: {
     prepares: true,

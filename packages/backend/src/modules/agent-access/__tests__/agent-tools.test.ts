@@ -19,7 +19,8 @@ const run = async (name: string, input: Record<string, unknown>, targets?: Targe
     };
   const api = fromPartial<AgentApi>({
     call: async () => ({ userSettings: {} }),
-    get: method('GET'),
+    get: async (route: string) =>
+      route === '/apps/:urn' ? { app: { ignoredVersion: null }, metadata: { latestVersion: 2 } } : { rule: { mode: 'disabled' } },
     post: method('POST'),
     put: method('PUT'),
     patch: method('PATCH'),
@@ -402,3 +403,15 @@ it('still gives a LAN address if Docker hangs and separates pending ports', asyn
   app.pendingRestart = true;
   expect(await run()).toMatchObject([{ addresses: [], configuredAddresses: [{ url: 'http://10.1.1.8:8096/' }] }]);
 }, 4000);
+
+it.each([
+  ['skip_app_update', { app }],
+  ['set_app_automatic_updates', { app, mode: 'shared time' }],
+] as const)('detects an ignored %s write', async (name, input) => {
+  const api = fromPartial<AgentApi>({
+    get: async () => ({ app: { ignoredVersion: null }, metadata: { latestVersion: 2 }, rule: { mode: 'disabled' } }),
+    patch: async () => ({}),
+    put: async () => ({}),
+  });
+  expect(await agentTools[name]?.run(input, fromPartial({ api }))).toMatchObject({ verified: false });
+});

@@ -259,6 +259,7 @@ export class McpService {
       const operations = this.operations;
       let result = await tool.run(resolved, {
         docker: this.dockerode,
+        signal: agent.signal,
         operate: operations ? (tool, input) => operations.run(tool, input, agent, api) : undefined,
         resolveProof: agent.confirmed && agent.secrets ? () => agent.secrets?.resolve(name, values).proof as Record<string, string> : undefined,
         privateText: agent.secrets ? (text) => agent.secrets?.capture(text, app) ?? HIDDEN : undefined,

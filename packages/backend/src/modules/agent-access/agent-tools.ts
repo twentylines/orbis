@@ -1,4 +1,4 @@
-import { schedules } from './update-schedules';
+import { schedules, skipVersion, updateRule } from './update-schedules';
 import type Dockerode from 'dockerode';
 import { diagnosisTools } from './diagnosis-tools';
 import { diskUse } from './disk-use';
@@ -39,6 +39,7 @@ type Input = Record<string, unknown>;
 export type Target = AppInstallation & { app: string; version?: number; latestVersion?: number; performBackup?: boolean };
 type Context = {
   docker?: Dockerode | undefined;
+  signal?: AbortSignal | undefined;
   api: AgentApi;
   /** Only set after a confirmation. Nothing but these may be touched. */
   targets?: Target[];
@@ -846,10 +847,7 @@ export const agentTools: Record<string, Tool> = {
     description: 'Stop offering the current update of an app, or offer it again with skip set to false.',
     input: { app, skip: { type: 'boolean' } },
     required: ['app'],
-    run: async (input, { api }) =>
-      (await api.patch('/apps/:urn/:change', { urn: input.app, change: input.skip === false ? 'unignore-version' : 'ignore-version' })) ?? {
-        saved: true,
-      },
+    run: (input, { api }) => skipVersion(api, input.app, input.skip !== false),
   },
   set_app_automatic_updates: {
     access: 'manage',
@@ -861,7 +859,7 @@ export const agentTools: Record<string, Tool> = {
     run: (input, { api }) => {
       if ((input.mode === 'own time') !== (input.time !== undefined)) throw new ToolError('Give a time only together with the mode "own time".');
       const mode = { 'shared time': 'global', 'own time': 'custom', off: 'disabled' }[String(input.mode)];
-      return api.put('/host-updates/automatic/apps/:urn', { urn: input.app }, mode === 'custom' ? { mode, time: input.time } : { mode });
+      return updateRule(api, input.app, mode === 'custom' ? { mode, time: input.time } : { mode });
     },
   },
   change_settings: {
@@ -870,9 +868,9 @@ export const agentTools: Record<string, Tool> = {
     title: 'Change settings',
     description: 'Change general Orbis settings from get_settings. What is left out stays as it is.',
     input: generalSettings,
-    run: async (input, { api }) => {
+    run: async (input, { api, signal }) => {
       if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
-      return saveSettings(input, api);
+      return saveSettings(input, api, signal);
     },
   },
   test_drive: {

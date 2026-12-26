@@ -68,3 +68,25 @@ export async function schedules(input: Input, api: AgentApi) {
     },
   };
 }
+
+export async function updateRule(api: AgentApi, urn: unknown, rule: Input) {
+  const path = '/host-updates/automatic/apps/:urn';
+  const read = () => api.get(path, { urn }) as Promise<Input>;
+  const before = await read();
+  if (!before || (before.available === false && rule.mode !== 'disabled'))
+    throw new ToolError('Choose an installed app with available automatic updates.');
+  await api.put(path, { urn }, rule);
+  return readBack({ rule }, before, read);
+}
+
+export async function skipVersion(api: AgentApi, urn: unknown, skip: boolean) {
+  const read = async () => {
+    const { app, metadata } = (await api.get('/apps/:urn', { urn })) as { app: Input | null; metadata: Input };
+    if (!app) throw new ToolError('Choose an installed app.');
+    return { ignoredVersion: app.ignoredVersion ?? null, latestVersion: metadata.latestVersion };
+  };
+  const before = await read();
+  if (skip && before.latestVersion == null) throw new ToolError('Read get_app again when the store reports a version.');
+  await api.patch('/apps/:urn/:change', { urn, change: skip ? 'ignore-version' : 'unignore-version' });
+  return readBack({ ignoredVersion: skip ? before.latestVersion : null }, before, read);
+}

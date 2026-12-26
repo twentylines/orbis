@@ -41,6 +41,15 @@ it('distinguishes a pending network change from a no-op, mismatch or verified ch
     return { networkChange: null };
   });
   expect(await saveSettings({ guestDashboard: true }, api)).toMatchObject({ verified: true, undo: { arguments: { guestDashboard: false } } });
-  patch.mockResolvedValueOnce({ networkChange: 'pending' });
-  expect(await saveSettings({ port: 8080 }, api)).toMatchObject({ pending: true, networkChange: 'pending' });
+  patch.mockImplementationOnce(async () => {
+    settings.guestDashboard = false;
+    return { networkChange: 'pending' };
+  });
+  api.get = vi.fn().mockResolvedValueOnce({ state: 'running' }).mockResolvedValue({ state: 'undone' });
+  expect(await saveSettings({ port: 8080, guestDashboard: false }, api)).toMatchObject({
+    verified: false,
+    pending: false,
+    network: { verified: false, current: { port: 80 } },
+    general: { verified: true, current: { guestDashboard: false } },
+  });
 });
