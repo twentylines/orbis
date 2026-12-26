@@ -722,7 +722,7 @@ describe('exact activation reconstruction after a restart', () => {
     await stage?.close();
     stage = undefined;
   });
-  async function prepared(appUrn = urn, legacy = false, helper = false) {
+  async function prepared(appUrn = urn, legacy: boolean | '261226e' = false, helper = false) {
     const installed = path.join(root, 'installed');
     const data = path.join(root, 'data');
     await fs.mkdir(installed, { mode: 0o750 });
@@ -747,6 +747,8 @@ describe('exact activation reconstruction after a restart', () => {
             'runtipi.managed': 'true',
             'runtipi.appurn': appUrn,
             ...(appUrn.endsWith(':migrated') && {
+              'traefik.http.routers.extra.rule': 'Host(`sub.example.com`)',
+              'traefik.http.routers.extra.tls.certresolver': 'myresolver',
               'traefik.http.routers.app.rule': 'Host(`192.0.2.42:8080`)',
               'traefik.http.routers.app.tls.certresolver': 'myresolver',
             }),
@@ -774,6 +776,13 @@ describe('exact activation reconstruction after a restart', () => {
           },
         },
       };
+      if (legacy === '261226e') {
+        const labels: Record<string, string> = old.services.web.labels;
+        delete labels['traefik.http.routers.app.tls.certresolver'];
+        delete labels['io.orbis.app-update.stage'];
+        labels['traefik.http.routers.app.tls'] = 'true';
+        labels['io.orbis.app-update.stage'] = stage.id;
+      }
       binding.activationSha256 = createHash('sha256').update(JSON.stringify(old)).digest('hex');
     }
     await stage.recordPulledImages(binding);
@@ -831,7 +840,7 @@ describe('exact activation reconstruction after a restart', () => {
     }
   });
 
-  it.each([true, false])('resumes the exact migrated certificate labels captured at staging (legacy %s)', async (legacy) => {
+  it.each([true, false, '261226e'] as const)('resumes the exact migrated certificate labels captured at staging (legacy %s)', async (legacy) => {
     const app = 'app:migrated' as AppUrn;
     const { local, binding } = await prepared(app, legacy);
     if (!stage) throw new Error('Missing stage');
@@ -839,8 +848,9 @@ describe('exact activation reconstruction after a restart', () => {
     try {
       expect(resumed.binding).toEqual(binding);
       const labels = prepareFrozenUpdateInvocation.mock.lastCall?.[0].effective.services.web.labels;
-      expect(labels['traefik.http.routers.app.tls.certresolver']).toBe(legacy ? 'myresolver' : undefined);
-      expect(labels['traefik.http.routers.app.tls']).toBe(legacy ? undefined : 'true');
+      expect(labels['traefik.http.routers.app.tls.certresolver']).toBe(legacy === true ? 'myresolver' : undefined);
+      expect(labels['traefik.http.routers.extra.tls.certresolver']).toBe(legacy ? 'myresolver' : undefined);
+      expect(labels['traefik.http.routers.app.tls']).toBe(legacy === true ? undefined : 'true');
     } finally {
       await resumed.release();
     }

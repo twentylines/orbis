@@ -181,6 +181,28 @@ impl Definition {
         );
     }
 
+    pub fn writable_bind(&mut self, target: &str) {
+        let host = &mut self.body["HostConfig"];
+        for bind in host["Binds"].as_array_mut().into_iter().flatten() {
+            if let Some((source, rest)) = bind.text().split_once(':')
+                && source.starts_with('/')
+                && let Some((inside, options)) = rest.split_once(':')
+                && inside == target
+            {
+                let modes: Vec<_> = options
+                    .split(',')
+                    .map(|one| if one == "ro" { "rw" } else { one })
+                    .collect();
+                *bind = json!(format!("{source}:{target}:{}", modes.join(",")));
+            }
+        }
+        for mount in host["Mounts"].as_array_mut().into_iter().flatten() {
+            if mount["Type"] == "bind" && mount["Target"] == target && mount["ReadOnly"] == true {
+                mount["ReadOnly"] = json!(false);
+            }
+        }
+    }
+
     pub fn mount(&mut self, source: &str, target: &str, read_only: bool) {
         let host = &mut self.body["HostConfig"];
         let taken = list(&host["Binds"])
@@ -302,6 +324,25 @@ mod tests {
     fn copes_with_fields_that_are_not_there() {
         let new = renew(&json!({ "Id": "a" }), &Value::Null, "new", &[]);
         assert_eq!(new.body["Image"], "new");
+    }
+
+    #[test]
+    fn only_the_dashboard_proxy_bind_becomes_writable() {
+        let mut new = renew(
+            &json!({"HostConfig": {
+                "Binds": ["/old:/data/traefik:Z,ro,rprivate", "/keys:/data/traefik/keys:ro", "volume:/data/traefik:ro"],
+                "Mounts": [{"Type":"bind", "Source":"/old", "Target":"/data/traefik", "ReadOnly":true, "BindOptions":{"Propagation":"rslave"}},
+                           {"Type":"bind", "Target":"/etc/traefik", "ReadOnly":true}],
+            }}),
+            &Value::Null,
+            "new",
+            &[],
+        );
+        let mut expected = new.body.clone();
+        expected["HostConfig"]["Binds"][0] = json!("/old:/data/traefik:Z,rw,rprivate");
+        expected["HostConfig"]["Mounts"][0]["ReadOnly"] = json!(false);
+        new.writable_bind("/data/traefik");
+        assert_eq!(new.body, expected);
     }
 
     #[test]
