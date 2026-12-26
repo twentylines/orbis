@@ -34,6 +34,8 @@ export function TaskIsland() {
   const slot = useRef<HTMLDivElement>(null);
   const pill = useRef<HTMLButtonElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  /** The focus goes back to the pill once it can be seen again. */
+  const returns = useRef(false);
   const text = useRef<HTMLSpanElement>(null);
   const side = useRef<HTMLSpanElement>(null);
   if (head && head !== kept) setKept(head);
@@ -69,6 +71,10 @@ export function TaskIsland() {
       element.style.opacity = smooth(0, 0.5, come).toFixed(3);
       element.style.setProperty('--inside', smooth(0.3, 0.95, come).toFixed(3));
       element.style.visibility = own > 0.12 ? 'hidden' : '';
+      if (own <= 0.12 && returns.current) {
+        returns.current = false;
+        element.focus({ preventScroll: true });
+      }
     }
     const panel = list.current;
     if (!panel) return;
@@ -176,7 +182,7 @@ export function TaskIsland() {
   );
 
   const fold = useCallback(() => {
-    if (list.current?.contains(document.activeElement)) requestAnimationFrame(() => pill.current?.focus({ preventScroll: true }));
+    returns.current = Boolean(list.current?.contains(document.activeElement));
     setListed(false);
   }, []);
   useEffect(() => {

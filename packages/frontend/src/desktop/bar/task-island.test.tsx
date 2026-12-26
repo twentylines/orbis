@@ -114,3 +114,17 @@ it('shows the updates of this server when a local update is opened while another
   fireEvent.click(screen.getByRole('button', { name: 'Task a' }));
   expect(cluster.select).not.toHaveBeenCalled();
 });
+
+it('gives the focus back to the pill only once it can be seen again', () => {
+  show(task('a'), task('b'));
+  render(island());
+  const pill = screen.getByRole('button', { name: '2 tasks. Task a' });
+  fireEvent.click(pill);
+  for (let frame = 0; frame < 60; frame++) act(() => vi.advanceTimersByTime(16));
+  const seen: string[] = [];
+  const focus = vi.spyOn(pill, 'focus').mockImplementation(() => seen.push(pill.style.visibility));
+  fireEvent.keyDown(document.activeElement as Element, { key: 'Escape' });
+  for (let frame = 0; frame < 60; frame++) act(() => vi.advanceTimersByTime(16));
+  expect(focus).toHaveBeenCalled();
+  expect(seen).not.toContain('hidden');
+});
