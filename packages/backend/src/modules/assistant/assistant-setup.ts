@@ -8,7 +8,7 @@ import type { Suggestion } from './assistant-store';
 export const firstSetup = (name: string) => ({
   label: 'Setup',
   before: null,
-  after: `Sets up ${name} once it is installed, without asking for each step.`,
+  after: `Sets up ${name} once it is installed. Some steps may still ask first.`,
   setup: true as const,
 });
 
