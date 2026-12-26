@@ -26,7 +26,7 @@ export const AppStoresContainer = () => {
           </div>
           <div className="settings-store-update-controls">
             <AutomaticAppUpdateSwitch />
-            <Link className="btn btn-outline-primary" to="/settings?tab=updates&setting=store-app-updates">
+            <Link part="button" className="btn btn-outline-primary" to="/settings?tab=updates&setting=store-app-updates">
               More settings
             </Link>
           </div>

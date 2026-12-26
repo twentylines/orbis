@@ -16,7 +16,7 @@ export function AutosavedSettingSwitch({
   className?: string;
   showStatus?: boolean;
 }) {
-  useSettingsPreferenceActivity(toggle.pending, toggle.saved, Boolean(toggle.error));
+  useSettingsPreferenceActivity(toggle.pending, toggle.saved, Boolean(toggle.retry));
   return (
     <div>
       <Switch

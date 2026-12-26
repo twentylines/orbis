@@ -102,7 +102,7 @@ screen readers. Charts still show their values at the pointer.
 Files in templates: ${filesOf(templateNames.filter((name) => name !== 'widget'))}. A widget has template.html.
 <name> of a page is ${pages.join(', ')}, app (one app), or a category such as settings.security.
 Plain elements: ${plainTags.join(', ')}. class="own-name" is styled as .own-name in the css file.
-{value} shows a value. <repeat items="windows">...</repeat> repeats for each entry of a list, <repeat items="pinned" limit="6"> for the first six.
+{value} shows a value. The name of a list, such as {apps}, is how many entries it shows. <repeat items="windows">...</repeat> repeats for each entry of a list, <repeat items="pinned" limit="6"> for the first six.
 In a list of pages, apps, pinned or results, start.item and desktop.icon open their entry. Anywhere else they take action and target like a button.
 <if data="battery.percent" below="20">...</if> with is, above, below or not.
 <module name="settings.security" as="${moduleViews.join('|')}" size="${widgetSizes.join('|')}"/> puts a piece of a page. What a page template leaves out appears under More.

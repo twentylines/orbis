@@ -563,6 +563,7 @@ export function ClusterSettings() {
             <div className="cluster-settings-input-action">
               <input
                 id="cluster-name"
+                part="field"
                 disabled={busy}
                 value={clusterName}
                 onChange={(event) => setClusterName(event.target.value)}

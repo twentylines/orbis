@@ -153,3 +153,7 @@
     grid-column: 2;
   }
 }
+:root[data-orbis-theme] [part~="chat.answer"] .ask-text.markdown {
+  font-size: inherit;
+  line-height: inherit;
+}

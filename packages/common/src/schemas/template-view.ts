@@ -114,10 +114,10 @@ const own = <Value>(record: Record<string, Value> | undefined, name: string) => 
 
 type Row = { values: WidgetRow; types: Record<string, ValueType> };
 /** Finds and writes values as they stand at one place, which can be inside an entry of a list. */
-function reader(scope: TemplateScope, format: FormatValue, row?: Row) {
+function reader(scope: TemplateScope, format: FormatValue, row?: Row, count = (list: string) => own(scope.lists, list)?.length) {
   const find = (name: string) =>
-    own(row?.values, name) ?? (own(row?.types, name) ? undefined : (own(scope.values, name) ?? own(scope.lists, name)?.length));
-  const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? 'text';
+    own(row?.values, name) ?? (own(row?.types, name) ? undefined : (own(scope.values, name) ?? (own(scope.lists, name) && count(name))));
+  const kindOf = (name: string) => own(row?.types, name) ?? own(scope.types.values, name) ?? (own(scope.types.lists, name) ? 'number' : 'text');
   const write = (text: Text) =>
     text
       .map((piece) => {
@@ -194,8 +194,10 @@ export function openTabs(nodes: readonly TemplateNode[], page: PageState = {}): 
 
 export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateScope, format: FormatValue): ViewNode[] {
   const page = pageLists(nodes, scope);
+  // What somebody searched for leaves less to count.
+  const read = (row?: Row) => reader(scope, format, row, (list) => page.rows(list).length);
   const walk = (list: readonly TemplateNode[], row?: Row, prefix = '', choice?: Choice | 'waits'): ViewNode[] => {
-    const { find, write } = reader(scope, format, row);
+    const { find, write } = read(row);
     const inside = (children: readonly TemplateNode[]) => walk(children, row, '', choice);
     return list.flatMap((node, index): ViewNode[] => {
       const key = prefix + index;
@@ -210,8 +212,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
           return typeof src === 'string' && src ? [{ ...shared, children: [], image: { src, alt: write(node.alt ?? []) } }] : [];
         }
         case 'part': {
-          if (node.block || blockParts.has(node.name))
-            return drawBlock(node, key, reader(scope, format, row), scope, format, inside, row, choice === 'waits');
+          if (node.block || blockParts.has(node.name)) return drawBlock(node, key, read(row), scope, format, inside, row, choice === 'waits');
           const amount = node.value === undefined ? undefined : find(node.value);
           const press = pressOf(node, write, row, choice === 'waits');
           return [

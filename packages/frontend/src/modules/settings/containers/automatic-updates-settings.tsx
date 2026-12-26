@@ -86,8 +86,8 @@ export function AutomaticUpdatesSettings({ mode = 'all' }: { mode?: 'all' | 'app
               <fieldset disabled={!orbis.checked || !ready} className="automatic-updates-modes">
                 <legend>When to update Orbis</legend>
                 {(['idle', 'scheduled'] as const).map((choice) => (
-                  <label key={choice}>
-                    <input type="radio" name={`${id}-mode`} checked={selectedMode === choice} onChange={() => changeMode(choice)} />
+                  <label key={choice} part="form.row">
+                    <input part="radio" type="radio" name={`${id}-mode`} checked={selectedMode === choice} onChange={() => changeMode(choice)} />
                     <span>{choice === 'idle' ? 'When Orbis is idle' : 'After the daily update time'}</span>
                   </label>
                 ))}

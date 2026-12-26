@@ -282,10 +282,14 @@ export function checkTemplate(source: string, name: TemplateName, options: Templ
 function readTemplate(source: string, name: TemplateName, options: TemplateOptions, messages: Message[]): CheckedTemplate {
   const report = createReport(options.file ?? `templates/${name}.html`, messages);
   const api = options.api ?? contractVersion;
-  const values: Record<string, { type: ValueType }> =
-    options.data ?? Object.fromEntries(Object.entries(knownData).filter(([, entry]) => belongsTo(entry, name)));
   const lists: Record<string, { fields: Record<string, ValueType>; limit?: number }> =
     options.lists ?? Object.fromEntries(Object.entries(knownLists).filter(([, entry]) => belongsTo(entry, name)));
+  const counts: Record<string, { type: ValueType }> =
+    name === 'widget' ? {} : Object.fromEntries(Object.keys(lists).map((list) => [list, { type: 'number' as const }]));
+  const values: Record<string, { type: ValueType }> = {
+    ...counts,
+    ...(options.data ?? Object.fromEntries(Object.entries(knownData).filter(([, entry]) => belongsTo(entry, name)))),
+  };
   const assets = options.assets ? new Set(options.assets) : null;
   const classes = new Set<string>();
   const usedAssets = new Set<string>();

@@ -229,3 +229,27 @@ it('takes the best hour out of a list for one value', () => {
   expect([pick('lowest'), pick('highest'), pick('now', 'price')]).toEqual([3_601_000, 1000, 2]);
   expect(pickedValues({ best: { type: 'hour', list: 'gone', field: 'at', pick: 'lowest', by: 'price' } }, lists, 0)).toEqual({});
 });
+
+it('the name of a list is how many entries a search leaves in it', () => {
+  const { nodes, messages } = checkTemplate(
+    '<p>{tasks} objects</p><if data="tasks" is="0"><p>None</p></if><repeat items="tasks"><p>{title}</p></repeat>',
+    'page.tasks',
+  );
+  expect(messages).toEqual([]);
+  const drawn = (text: string) =>
+    viewText(
+      resolveTemplate(
+        nodes,
+        {
+          types: { values: {}, lists: { tasks: { title: 'text' } } },
+          values: {},
+          lists: { tasks: [{ title: 'Update Gitea' }, { title: 'Backup' }] },
+          page: { found: { tasks: { text } } },
+        },
+        format,
+      ),
+    );
+  expect(drawn('')).toBe('2 objects\nUpdate Gitea\nBackup');
+  expect(drawn('gitea')).toBe('1 objects\nUpdate Gitea');
+  expect(drawn('photos')).toBe('0 objects\nNone');
+});
