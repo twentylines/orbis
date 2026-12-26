@@ -1353,7 +1353,7 @@ impl Backups {
         Ok(())
     }
 
-    /// Work that is done keeps its unit for a moment. After a run the history is cleaned up, and nothing waits for that.
+    /// Work that is done keeps its unit for a moment.
     fn finish_tidying(&self) -> io::Result<()> {
         if files::wait_for(Duration::from_secs(2), 100, || !self.units.busy(UNITS)) {
             return Ok(());
@@ -1648,20 +1648,20 @@ impl Worker<'_> {
                 let _ = fs::remove_file(store.of(id).join(PARTIAL));
             }
         }
-        store.save(&mut backup)?;
         if action == "history" && (result.is_ok() || backup.size > 0) {
             // The moment is safe, so whatever goes wrong from here on is only worth a note.
-            let note = match keeper::tidy(&self.root, &self.state) {
-                Ok(damaged) if damaged.is_empty() => return result,
-                Ok(damaged) => format!(
+            match keeper::tidy(&self.root, &self.state) {
+                Ok(damaged) if damaged.is_empty() => (),
+                Ok(damaged) => backup.notes.push(format!(
                     "{} parts of the history are damaged. The disk may be failing. Older moments may not be complete.",
                     damaged.len()
-                ),
-                Err(error) => format!("Old moments could not be cleaned up: {error}"),
-            };
-            backup.notes.push(note);
-            store.save(&mut backup)?;
+                )),
+                Err(error) => backup
+                    .notes
+                    .push(format!("Old moments could not be cleaned up: {error}")),
+            }
         }
+        store.save(&mut backup)?;
         result
     }
 

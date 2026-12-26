@@ -1952,6 +1952,29 @@ fn the_history_is_never_part_of_its_own_backup() {
 }
 
 #[test]
+fn history_reports_success_only_after_cleanup_releases_the_repository() {
+    use crate::history::keeper;
+    let server = Server::new("history-release");
+    history(&server);
+    let directory = fs::File::open(keeper::place(&server.root).unwrap()).unwrap();
+    directory.try_lock_shared().unwrap();
+    let run = server.backups().remember(1, "hand").unwrap();
+    let store = Store::new(&server.root);
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| server.worker().run("history", &run.id));
+        assert!(files::wait_for(Duration::from_secs(5), 1, || keeper::tidying(
+            &server.place.state
+        )
+        .is_some()));
+        assert_eq!(store.read(&run.id).unwrap().state, crate::backup::State::Working);
+        directory.unlock().unwrap();
+        work.join().unwrap().unwrap();
+    });
+    assert_eq!(store.read(&run.id).unwrap().state, crate::backup::State::Ready);
+    directory.try_lock().unwrap();
+}
+
+#[test]
 fn history_status_during_cleanup_keeps_the_moments_and_reports_outside_locks() {
     let server = Server::new("history-tidying");
     let run = remember(&server, |id| server.worker().run("history", id));
