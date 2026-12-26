@@ -15,6 +15,7 @@ import {
   validDesktopIcons,
   type Cell,
 } from './desktop-icons';
+import { defaultDesktopPreferences, isPreferences, normalisePreferences } from './preferences';
 
 const app = (urn: string, createdAt: number, status = 'running') => ({ info: { urn }, app: { status, createdAt } });
 const before = [app('films:s', 10), app('notes:s', 20)];
@@ -85,4 +86,13 @@ test('only a sound record is read', () => {
     { since: 1, added: ['a'] },
   ])
     expect(validDesktopIcons(wrong)).toBe(false);
+});
+
+test('preferences with icons can be read and saved again unchanged', () => {
+  const desktopIcons = removeIcon({ since: 5, places: { 'app:a:s': [1, 2] }, added: ['app:b:s'] }, 'app:a:s', 9, 3);
+  const saved = { ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace, desktopIcons } };
+  const read: unknown = JSON.parse(JSON.stringify(saved));
+  if (!isPreferences(read)) throw new Error('refused');
+  expect(normalisePreferences(read).workspace).toEqual(saved.workspace);
+  expect(isPreferences(normalisePreferences(read))).toBe(true);
 });

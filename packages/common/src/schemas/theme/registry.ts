@@ -1218,7 +1218,11 @@ export const actions = {
   'turn-off': { target: null, in: ending, about: 'Turns off what power.target names. Prefer it here to turn-off-orbis and turn-off-server.' },
   'confirm-choice': { target: null, in: ['power'], about: 'Does what <slot name="choice"/> shows.' },
   cancel: { target: null, in: ['power'], about: 'Closes this box.' },
-  'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
+  'orbis-look': {
+    target: null,
+    about:
+      'Goes back to the look of Orbis. Always reachable, also when no template places it. With it in menu.desktop.html, pressing Esc three times no longer offers the way back.',
+  },
   'open-sentinel': { target: null, about: 'Opens Sentinel. Always reachable, also when no template places it.' },
   'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
   'cascade-windows': { target: null, about: 'Lays the open windows on top of each other, each a little further down.' },

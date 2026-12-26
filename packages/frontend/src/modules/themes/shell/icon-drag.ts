@@ -97,6 +97,8 @@ export function useIconDrag({
       on,
     );
     window.addEventListener('pointercancel', end, on);
+    // Otherwise the browser takes a quick drag for a flick and swallows the next tap.
+    window.addEventListener('touchmove', (event) => copy && event.cancelable && event.preventDefault(), { ...on, passive: false });
     window.addEventListener('blur', end, { signal: listening.signal });
     window.addEventListener(
       'keydown',

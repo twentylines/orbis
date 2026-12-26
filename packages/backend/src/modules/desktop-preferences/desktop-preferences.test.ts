@@ -430,6 +430,9 @@ describe('desktop preferences', () => {
     expect((await put(icons)).body.workspace.desktopIcons).toEqual(icons);
     const fetched = await request(app.getHttpServer()).get('/desktop-preferences').set('Authorization', 'Bearer test');
     expect(fetched.body.workspace.desktopIcons).toEqual(icons);
+    const unchanged = await request(app.getHttpServer()).put('/desktop-preferences').set('Authorization', 'Bearer test').send(fetched.body);
+    expect(unchanged.status).toBe(200);
+    expect(unchanged.body).toEqual(fetched.body);
     for (const wrong of [
       {},
       { since: 1, places: { 'app:maps:store': [0, 1] } },
