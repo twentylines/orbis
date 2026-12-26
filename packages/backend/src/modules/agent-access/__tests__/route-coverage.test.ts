@@ -428,6 +428,21 @@ it('routes disk questions and peer checks straight to a single answer view', asy
   expect(input?.folder?.pattern).toBe('^/');
 });
 
+it('keeps the initial assistant catalogue compact and routes deferred tools through the same checks', async () => {
+  const { mcp, agent, tools } = await askOrbis();
+  expect(Buffer.byteLength(JSON.stringify(tools))).toBeLessThan(34000);
+  for (const name of ['change_colours', 'clone_theme', 'check_theme', 'get_updates', 'restart_server', 'update_app']) {
+    expect(tools.some((tool) => tool.name === name)).toBe(false);
+    const discovery = await mcp.run('list_orbis_actions', { search: name }, agent);
+    expect(JSON.parse(discovery.content[0]?.text ?? '')).toContainEqual(
+      expect.objectContaining({ action: 'tool.' + name, bodySchema: expect.objectContaining({ type: 'object' }) }),
+    );
+  }
+  const call = await mcp.run('run_orbis_action', { action: 'tool.restart_server', body: {} }, agent);
+  expect(call.isError).toBe(true);
+  expect(call.content[0]?.text).toContain('"plan" is required');
+});
+
 it('names only tools that the caller has', async () => {
   const { mcp, agent, tools } = await askOrbis();
   const reply = async (method: string) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method }, outside)) as { result: Record<string, unknown> };

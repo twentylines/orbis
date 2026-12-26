@@ -1,7 +1,9 @@
 import { askHost, type HostEvent, type HostQuestion } from './assistant-host';
 import type { AssistantCompaction, AssistantContext, AssistantMessage } from '@runtipi/common/schemas/assistant';
 import { agentTools } from '../agent-access/agent-tools';
-import { dialogs, describeInside } from './assistant-dialog';
+import { catalogue } from './assistant-catalogue';
+import { objectSchema } from '../agent-access/agent-input';
+import { assistantInstructions, assistantTools } from '../agent-access/tool-list';
 import type { SavedConversation } from './assistant-store';
 import { turn, rules } from './assistant-text';
 
@@ -10,15 +12,12 @@ const summaryRules = `Write a compact factual handoff in the user's language, at
 const tokens = (text: string) => Math.ceil(Buffer.byteLength(text) / 3.5);
 let fixed: number | undefined;
 function overhead() {
-  fixed ??= tokens(
-    rules +
-      JSON.stringify([
-        ...Object.entries(agentTools)
-          .filter(([, tool]) => !tool.outside && !tool.right)
-          .map(([name, tool]) => ({ name, description: tool.description, input: tool.input, required: tool.required })),
-        ...Object.entries(dialogs).map(describeInside),
-      ]),
-  );
+  if (fixed === undefined) {
+    const tools = Object.entries(agentTools)
+      .filter(([name, tool]) => assistantTools.has(name) && !tool.outside && !tool.right)
+      .map(([name, tool]) => ({ name, description: tool.description, inputSchema: objectSchema(tool.input ?? {}, tool.required) }));
+    fixed = tokens(rules + assistantInstructions + JSON.stringify(catalogue(tools, true)));
+  }
   return fixed;
 }
 export const windowSize = (size?: number) => (size && Number.isSafeInteger(size) && size >= 8192 && size <= 10000000 ? size : 128000);
