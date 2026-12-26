@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'bun:test';
 import { createFormat, resolveTemplate, viewText } from '../template-view.js';
 import { readAnswerView } from './answer-view.js';
+import { widgetGuide } from './widget-guide.js';
 import { checkTemplate } from './template.js';
 
 const template = `<part name="widget.header" icon="disk">Disk</part>
@@ -58,4 +59,13 @@ describe('what the assistant draws', () => {
     expect(problems({ template: '<p>{own.missing}</p>', data })[0]).toContain('own.missing');
     expect(problems({ icon: 'nothing', template, data })).toEqual(['There is no icon called "nothing".']);
   });
+});
+
+it('accepts the complete show_view example from the answer guide', () => {
+  const example = JSON.parse(widgetGuide('answer').split('Example arguments for show_view\n')[1] ?? '');
+  const { view, messages } = readAnswerView(example);
+  expect(messages).toEqual([]);
+  expect(view?.data).toEqual(['storage.total']);
+  expect(view?.lists['own.apps']).toHaveLength(2);
+  expect(view?.types.lists['own.apps']?.used).toBe('bytes');
 });

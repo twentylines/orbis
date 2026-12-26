@@ -28,7 +28,6 @@ type Context = {
   targets?: Target[];
   /** The version of the settings or containers that the person saw. A later one is refused. */
   seen?: string;
-  /** Whether Ask Orbis runs this, and not the key of another AI app. */
   inside?: boolean;
   privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
@@ -47,9 +46,7 @@ export type Tool = {
   destructive?: boolean;
   /** Whether it changes nothing for anybody yet: a plan that another tool carries out, or a draft. */
   prepares?: boolean | ((input: Input) => boolean);
-  /** Only for Ask Orbis, where a person confirms each change. Keys of other AI apps were given without it. */
   inside?: boolean;
-  /** Not for Ask Orbis, which cannot show a theme or a publication yet. */
   outside?: boolean;
   run: (input: Input, context: Context) => Promise<unknown>;
 };

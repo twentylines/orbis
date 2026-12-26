@@ -12,6 +12,7 @@ import type { InsideTool } from './assistant-dialog';
 import { appFile } from './assistant-files';
 import { appRequest, endpoints, select, type Input } from './assistant-network';
 import { serverCommand } from './assistant-host';
+import { dangerousRequest } from './assistant-policy';
 import type { Secrets } from './assistant-secrets';
 
 const app = { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' } as const;
@@ -69,7 +70,7 @@ export const appTools: Record<string, InsideTool> = {
 export const isAppTool = (tool: string) => Object.hasOwn(appTools, tool);
 export const isRead = (tool: string, input: Input) =>
   ['app_places', 'read_app_file', 'list_app_files'].includes(tool) ||
-  (tool === 'app_request' && ['GET', 'HEAD'].includes(String(input.method ?? 'GET')));
+  (tool === 'app_request' && ['GET', 'HEAD'].includes(String(input.method ?? 'GET')) && !dangerousRequest(input));
 export const appTitles: Record<string, string> = {
   app_places: 'App addresses',
   app_request: 'Request to app',
@@ -85,7 +86,10 @@ export function commandCode(input: Input) {
 }
 
 const wrapper = `IFS= read -r data || exit 125
-command -v setsid >/dev/null && command -v base64 >/dev/null || exit 125
+command -v setsid >/dev/null && command -v base64 >/dev/null || {
+  echo "This container lacks the shell tools needed to run a command (setsid and base64)." >&2
+  exit 125
+}
 printf %s "$data" | base64 -d | setsid sh -c "$1" &
 job=$!
 exec 3<&0

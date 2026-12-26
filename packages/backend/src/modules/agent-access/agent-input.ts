@@ -11,6 +11,7 @@ type Property = {
   items?: Property;
   maxItems?: number;
   properties?: Record<string, Property>;
+  additionalProperties?: Property;
   required?: readonly string[];
 };
 export type ToolInput = Record<string, Property>;
@@ -52,6 +53,7 @@ function check(name: string, value: unknown, rule: Property): void {
       return;
     case 'object':
       if (!isRecord(value)) throw wrong('an object');
+      if (rule.additionalProperties) for (const item of Object.values(value)) check(name, item, rule.additionalProperties);
       if (rule.properties) checkProperties(value, rule.properties, rule.required, `${name}.`);
   }
 }

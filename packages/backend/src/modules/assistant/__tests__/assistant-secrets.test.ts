@@ -40,3 +40,121 @@ it('never substitutes short secrets inside another replacement', () => {
   expect(store.mask('longer')).toBe(ref);
   expect(store.mask('longer', true)).toBe('[hidden]');
 });
+
+it('keeps qBittorrent torrents/info and app/preferences as JSON without learning their counts, flags or limits', () => {
+  const store = new Secrets();
+  const torrents = [{ name: 'ubuntu', seeders: 12, size: 1212, num_seeds: 12, seeding_time: 3600, ratio: 2, seeding: true, state: 'uploading' }];
+  const preferences = {
+    web_ui_secure_cookie_enabled: true,
+    cookieSecure: true,
+    web_ui_session_timeout: 3600,
+    max_ratio: 2,
+    seedRatio: 2,
+    seed_ratio: '2',
+    seedCriteria: 'ratio',
+    apiKeyRequired: 'true',
+    token_expires: 3600,
+    tokenLifetime: '864000',
+    cookieTTL: '100000',
+    tokenType: 'bearer',
+    apiKeyName: 'access',
+    passwordLength: '12',
+    secretCount: '123456',
+    token_url: 'https://app.invalid',
+    tokenEnabled: 'true',
+    saltwater: 'fresh',
+    unseeded: 'ubuntu',
+    token: 12345678,
+    password: false,
+  };
+  for (const value of [torrents, preferences]) {
+    const body = JSON.stringify(value);
+    expect(store.capture(body)).toBe(body);
+    expect(store.clean({ status: 200, body })).toEqual({ status: 200, body });
+  }
+  for (const line of [
+    'cookieSecure: true',
+    'token_expires=3600',
+    'seed_ratio=2',
+    'apiKeyRequired: "true"',
+    'seeders=12',
+    'seedCriteria=unlimited',
+    'saltwater=brackish',
+  ])
+    expect(store.capture(line)).toBe(line);
+  for (const token of ['true', 'false', 'yes', 'no', 'on', 'off', 'null', 'none', 'empty', '', '12', '12345'])
+    expect(store.clean({ token })).toEqual({ token });
+  expect(store.mask('port 12, 1212, true, false, 3600, 2')).toBe('port 12, 1212, true, false, 3600, 2');
+  expect(store.dirty).toBe(false);
+});
+
+it('distinguishes Prowlarr indexer and Sonarr downloadclient credentials from switches and seeding settings', () => {
+  const store = new Secrets();
+  const data = [
+    {
+      name: 'Prowlarr',
+      fields: [
+        { name: 'apiKey', value: 'indexer-credential' },
+        { name: 'seedCriteria.seedRatio', value: 2 },
+        { name: 'seedCriteria.seedTime', value: 3600 },
+        { name: 'apiKeyRequired', value: 'true' },
+      ],
+    },
+    {
+      name: 'qBittorrent',
+      implementation: 'QBittorrent',
+      fields: [
+        { name: 'host', value: 'qbittorrent' },
+        { name: 'port', value: 8080 },
+        { name: 'useSsl', value: false },
+        { name: 'password', value: 'tiny' },
+        { name: 'pin', value: '1234' },
+      ],
+    },
+  ];
+  const body = JSON.stringify(data);
+  const result = JSON.parse(store.capture(body));
+  expect(result[0].fields[0].value).toBe('{{secret:apiKey}}');
+  expect(result[0].fields.slice(1)).toEqual(data[0]?.fields.slice(1));
+  expect(result[1].fields.slice(0, 3)).toEqual(data[1]?.fields.slice(0, 3));
+  expect(result[1].fields[3].value).toBe('{{secret:password}}');
+  expect(result[1].fields[4].value).toBe('{{secret:pin}}');
+  expect(store.mask('tiny 1234 12345 indexer-credential')).toBe('tiny 1234 12345 {{secret:apiKey}}');
+  expect(store.clean({ seed: 'anchor-phrase', seedPhrase: 'orchard-phrase', password_salt: 'salt-value' })).toEqual({
+    seed: '{{secret:seed}}',
+    seedPhrase: '{{secret:seedPhrase}}',
+    password_salt: '{{secret:password_salt}}',
+  });
+});
+
+it('protects typed short values as words and preserves typed JSON numbers, booleans and other words', () => {
+  const store = new Secrets();
+  const pin = store.put('pin', '12');
+  const flag = store.put('flag', 'true');
+  const word = store.put('word', 'on');
+  const data = { count: 12, enabled: true, other: 1212, note: 'on once 1212 true trueish 12', token: '12', value: 'true', port: 3123 };
+  const expected = { ...data, note: [word, 'once 1212', flag, 'trueish', pin].join(' '), token: pin, value: flag };
+  expect(JSON.parse(store.capture(JSON.stringify(data)))).toEqual(expected);
+  expect(JSON.parse(store.mask(JSON.stringify(data)))).toEqual(expected);
+  expect(store.mask('12 1212 one on', true)).toBe('[hidden] 1212 one [hidden]');
+});
+
+it('retains typed, generated and saved references as new captures displace the oldest unused ones', () => {
+  const store = new Secrets();
+  const typed = store.put('typed', 'a');
+  const generated = store.generate('generated', 'photos:store');
+  const saved = store.setting('token', 'keep-this-one');
+  const old = store.setting('token', 'evict-this-one');
+  store.retain(JSON.stringify({ messages: [{ text: saved }] }));
+  const values = Array.from({ length: 300 }, (_, index) => ({ token: `token-value-${index}` }));
+  const result = store.capture(JSON.stringify([{ note: 'echo token-value-0' }, ...values]));
+  expect(result).not.toContain('token-value-');
+  const copy = new Secrets(store.serialize());
+  expect(JSON.parse(copy.serialize()).entries).toHaveLength(256);
+  const resolve = (body: string) => copy.resolve('app_request', { body }).body;
+  expect(resolve(typed)).toBe('a');
+  expect(resolve(generated)).toHaveLength(32);
+  expect(resolve(saved)).toBe('keep-this-one');
+  expect(() => resolve(old)).toThrow('Unknown secret');
+  expect(resolve(JSON.parse(result).at(-1).token)).toBe('token-value-299');
+});

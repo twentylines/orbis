@@ -2,7 +2,7 @@
 //!
 //! An operator chooses one installation of each program, and only exactly that one is started. It runs as the account it
 //! belongs to, in an empty file system with nothing to run but itself, a copy of its sign-in, and no network but the gate.
-//! It gets the Orbis tools and nothing else. What it says about its tools is checked again before any answer is passed on.
+//! It gets the Orbis tools and provider-side web search. What it says about its tools is checked again before any answer is passed on.
 
 use std::collections::HashMap;
 use std::fs::{self, File};
@@ -82,12 +82,16 @@ impl Program {
             return [
                 "-p --restricted --strict-mcp-config --disable-slash-commands --no-session-persistence --no-chrome",
                 "--verbose --include-partial-messages --output-format stream-json --permission-mode dontAsk",
-                "--tools= --setting-sources= --allowedTools=mcp__orbis__*",
+                "--setting-sources=",
+                if summary {
+                    "--tools="
+                } else {
+                    "--tools=WebSearch --allowedTools=mcp__orbis__*,WebSearch"
+                },
                 &format!("--system-prompt-file {RULES}"),
             ]
             .iter()
             .flat_map(|part| part.split(' '))
-            .filter(|arg| !summary || !arg.starts_with("--allowedTools="))
             .map(str::to_owned)
             .chain((!summary).then(|| format!("--mcp-config={servers}")))
             .collect();
@@ -123,7 +127,8 @@ impl Program {
                 json!(server)
             ),
             "features.code_mode={direct_only_tool_namespaces=[\"mcp__orbis\"]}".to_owned(),
-            "web_search=\"disabled\"".to_owned(),
+            "analytics.enabled=false".to_owned(),
+            "check_for_update_on_startup=false".to_owned(),
             "approval_policy=\"never\"".to_owned(),
             "skills.include_instructions=false".to_owned(),
             "project_doc_max_bytes=0".to_owned(),
@@ -138,6 +143,10 @@ impl Program {
         fixed
             .split(' ')
             .map(str::to_owned)
+            .chain([
+                "--web-search".to_owned(),
+                if summary { "disabled" } else { "live" }.to_owned(),
+            ])
             .chain(settings.into_iter().flat_map(|one| ["-c".to_owned(), one]))
             .chain(["-".to_owned()])
             .collect()
@@ -306,6 +315,7 @@ impl Drop for Running {
 #[derive(Debug, PartialEq)]
 enum Step {
     Text(String),
+    Search(String),
     Paragraph,
     Done,
     /// The kind of failure and the words of the program.
@@ -406,7 +416,9 @@ impl Reader {
         let event = &line["event"];
         match line["type"].text() {
             "system" if line["subtype"] == "init" => {
-                let other = line["tools"].texts().find(|name| !name.starts_with(TOOLS));
+                let other = line["tools"]
+                    .texts()
+                    .find(|name| !name.starts_with(TOOLS) && *name != "WebSearch");
                 let foreign = line["mcp_servers"].each().find(|server| server["name"] != "orbis");
                 if !line["tools"].is_array()
                     || other.is_some()
@@ -416,7 +428,7 @@ impl Reader {
                 {
                     return Self::unlocked(other.unwrap_or("other tools"));
                 }
-                if !self.summary && line["tools"].each().next().is_none() {
+                if !self.summary && !line["tools"].texts().any(|name| name.starts_with(TOOLS)) {
                     return Step::Failed("unreachable", String::new());
                 }
                 self.checked = true;
@@ -437,8 +449,25 @@ impl Reader {
                 match block["type"].text() {
                     "text" => Step::Paragraph,
                     "thinking" | "redacted_thinking" => Step::Nothing,
-                    "tool_use" if !self.summary && block["name"].text().starts_with(TOOLS) => Step::Nothing,
+                    "tool_use"
+                        if !self.summary
+                            && (block["name"].text().starts_with(TOOLS) || block["name"] == "WebSearch") =>
+                    {
+                        Step::Nothing
+                    }
                     _ => Self::unlocked(block["name"].text()),
+                }
+            }
+            "assistant" if !self.summary => {
+                let searches = line["message"]["content"]
+                    .each()
+                    .filter(|block| block["type"] == "tool_use" && block["name"] == "WebSearch")
+                    .filter_map(|block| block["input"]["query"].as_str())
+                    .collect::<Vec<_>>();
+                if searches.is_empty() {
+                    Step::Nothing
+                } else {
+                    Step::Search(searches.join("\n"))
                 }
             }
             "stream_event" if event["delta"]["type"] == "text_delta" => {
@@ -480,6 +509,15 @@ impl Reader {
                 // Without its host a plain tool call only returns an error.
                 "tool_call" if !self.summary => Step::Nothing,
                 "agent_message" | "reasoning" | "error" | "todo_list" => Step::Nothing,
+                "web_search" if !self.summary && line["type"] != "item.completed" => Step::Nothing,
+                "web_search" if !self.summary && item["action"]["type"] == "search" => {
+                    let queries = item["action"]["queries"].texts().collect::<Vec<_>>();
+                    Step::Search(if queries.is_empty() {
+                        item["query"].text().to_owned()
+                    } else {
+                        queries.join("\n")
+                    })
+                }
                 "mcp_tool_call" if !self.summary && item["server"] == "orbis" => Step::Nothing,
                 other => Self::unlocked(other),
             },
@@ -1037,6 +1075,10 @@ impl Assistant {
                 };
                 match step {
                     Step::Nothing => {}
+                    Step::Search(query) => {
+                        let search: String = query.chars().take(2000).collect();
+                        stream.write_all(format!("{}\n", json!({"search":search})).as_bytes())?;
+                    }
                     Step::Paragraph => stream.write_all(b"{\"paragraph\":true}\n")?,
                     Step::Text(text) if program.id == CLAUDE.id => {
                         stream.write_all(format!("{}\n", json!({ "text": text })).as_bytes())?;
@@ -1634,7 +1676,7 @@ pub mod tests {
     }
 
     #[test]
-    fn a_program_with_more_than_the_orbis_tools_is_stopped() {
+    fn a_program_with_unapproved_tools_is_stopped() {
         let init = |tools: Value, servers: Value| json!({ "type": "system", "subtype": "init", "tools": tools, "mcp_servers": servers });
         let orbis = json!([{ "name": "orbis" }]);
         let unlocked = |step: Step| matches!(step, Step::Failed("unlocked", _));
@@ -1661,10 +1703,11 @@ pub mod tests {
         };
         assert_eq!(reader.claude(&begin("tool_use", "mcp__orbis__get_app")), Step::Nothing);
         assert!(unlocked(reader.claude(&begin("tool_use", "Read"))));
+        assert!(unlocked(reader.claude(&begin("tool_use", "WebFetch"))));
         assert!(unlocked(reader.claude(&begin("server_tool_use", "web_search"))));
 
         let item = |item: Value| json!({ "type": "item.started", "item": item });
-        for kind in ["command_execution", "file_change", "web_search", "something_new"] {
+        for kind in ["command_execution", "file_change", "web_fetch", "something_new"] {
             assert!(
                 unlocked(Reader::default().codex(&item(json!({ "type": kind })))),
                 "{kind}"
@@ -1675,6 +1718,37 @@ pub mod tests {
         ));
         let own = item(json!({ "type": "mcp_tool_call", "server": "orbis" }));
         assert_eq!(Reader::default().codex(&own), Step::Nothing);
+    }
+
+    #[test]
+    fn provider_search_reports_only_the_words_and_is_off_for_summaries() {
+        let tools = CLAUDE.arguments(false).join(" ");
+        assert!(tools.contains("--tools=WebSearch ") && !tools.contains("WebFetch"));
+        assert!(!CLAUDE.arguments(true).join(" ").contains("WebSearch"));
+        assert!(CODEX.arguments(false).join(" ").contains("--web-search live"));
+        assert!(CODEX.arguments(true).join(" ").contains("--web-search disabled"));
+        let mut reader = Reader::default();
+        let init = json!({"type":"system","subtype":"init","tools":["WebSearch","mcp__orbis__current_work"]});
+        assert_eq!(reader.claude(&init), Step::Nothing);
+        let begin = json!({"type":"stream_event","event":{"type":"content_block_start","content_block":{"type":"tool_use","name":"WebSearch"}}});
+        assert_eq!(reader.claude(&begin), Step::Nothing);
+        let search = json!({"type":"assistant","message":{"content":[{"type":"tool_use","name":"WebSearch","input":{"query":"orbis test query"}}]}});
+        assert_eq!(reader.claude(&search), Step::Search("orbis test query".into()));
+        assert_eq!(
+            reader.codex(
+                &json!({"type":"item.started","item":{"type":"web_search","query":"","action":{"type":"other"}}})
+            ),
+            Step::Nothing
+        );
+        let event = json!({"type":"item.completed","item":{"type":"web_search","query":"orbis test query","action":{"type":"search","queries":["orbis test query"]}}});
+        assert_eq!(reader.codex(&event), Step::Search("orbis test query".into()));
+        assert!(matches!(
+            reader.codex(&json!({"type":"item.completed","item":{"type":"web_search","action":{"type":"open_page"}}})),
+            Step::Failed("unlocked", _)
+        ));
+        reader.summary = true;
+        assert!(matches!(reader.codex(&event), Step::Failed("unlocked", _)));
+        assert!(matches!(reader.claude(&init), Step::Failed("unlocked", _)));
     }
 
     #[test]

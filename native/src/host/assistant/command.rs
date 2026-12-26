@@ -24,7 +24,8 @@ fn arguments(config: &Config, body: &Value, unit: &str) -> io::Result<Vec<String
         "-p","ProtectControlGroups=yes","-p","ProtectKernelModules=yes","-p","ProtectProc=invisible",
         "-p","CapabilityBoundingSet=~CAP_SYS_ADMIN CAP_SYS_PTRACE CAP_SYS_MODULE CAP_SYS_RAWIO CAP_SYS_BOOT CAP_SYS_TIME",
         "-p","InaccessiblePaths=-/run/docker.sock -/run/containerd -/run/orbis -/run/orbis-guard -/etc/orbis -/run/systemd/private -/run/dbus/system_bus_socket",
-        "-p","ReadOnlyPaths=/etc/passwd /etc/group -/etc/shadow -/etc/gshadow"].map(str::to_owned).to_vec();
+        "-p","InaccessiblePaths=-/etc/shadow -/etc/gshadow -/etc/shadow- -/etc/gshadow- -/etc/ssh",
+        "-p","ReadOnlyPaths=/etc/passwd /etc/group"].map(str::to_owned).to_vec();
     for path in [config.installed()?, &config.state] {
         let path = path.to_str().ok_or(io::ErrorKind::InvalidInput)?;
         if !path.starts_with('/') || path.contains(['%', '\\', '"', '\'']) || path.contains(char::is_whitespace) {
@@ -112,6 +113,13 @@ fn protected_commands_and_private_input() {
     let args = arguments(&config, &json!({"command":"cat","stdin":"private-marker"}), "unit").unwrap();
     assert!(!args.join(" ").contains("private-marker"));
     assert!(args.iter().any(|a| a == "InaccessiblePaths=-/example"));
+    for path in ["-/etc/shadow", "-/etc/gshadow", "-/etc/ssh"] {
+        assert!(
+            args.iter()
+                .filter_map(|arg| arg.strip_prefix("InaccessiblePaths="))
+                .any(|paths| paths.split_whitespace().any(|part| part == path))
+        );
+    }
     for command in [
         "rm -rf /etc/orbis",
         "userdel me",

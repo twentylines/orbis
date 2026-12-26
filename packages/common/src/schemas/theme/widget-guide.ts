@@ -111,12 +111,52 @@ ${blocks}
 ${sources.map((name) => `- ${sourceInfo(name).label}${sourceInfo(name).operator ? ' (only operators see it)' : ''}: ${sourceInfo(name).names.join(', ')}`).join('\n')}
 `;
 
+const comparison = {
+  title: 'Space by app',
+  icon: 'disk',
+  data: {
+    total: 5000000000,
+    apps: [
+      { title: 'Photos', used: 3000000000 },
+      { title: 'Music', used: 2000000000 },
+    ],
+  },
+  types: { total: 'bytes', 'apps.used': 'bytes' },
+  template: `<part name="value" value="{own.total}" detail="of {storage.total} on this server"/>
+<ul><repeat items="own.apps"><li><part name="group" kind="apart">
+<part name="name">{title}</part><part name="value" value="{used}"/>
+<part name="button" action="reply" target="Show me the files in {title}">Inspect</part>
+</part></li></repeat></ul>`,
+};
+
+const answer = `Use show_view for a comparison, a trend, a choice or a small overview in the current answer.
+Write plain text for one number or a short explanation.
+Send a title and template. The active theme draws the blocks from topic "start".
+Skip widget files, CSS, scripts and remote images. The title is already shown.
+Put your own values in data and use {own.name} in the template.
+Numbers, text, flags and series of numbers get their types automatically.
+For units or dates give types by field, e.g. {"size":"bytes","apps.load":"percent"}.
+Types include ${sourceTypes.join(', ')}.
+A series fits <part name="chart" kind="line" value="{own.history}"/>.
+For a list of objects use <ul><repeat items="own.x"><li><part name="group" kind="apart">…</part></li></repeat></ul>.
+Inside repeat use row fields directly, e.g. {title}.
+Live values like {cpu.percent} need no declaration. See topic "data" for names.
+<part name="button" action="reply" target="Words the person says with it">Choose</part> sends a reply when pressed.
+Use the returned id to replace a view in this answer. Correct any reported errors before retrying.
+Example arguments for show_view
+{
+${Object.entries(comparison)
+  .map(([key, value]) => `  "${key}": ${JSON.stringify(value)}`)
+  .join(',\n')}
+}`;
+
 export const guideTopics = {
   start: 'The files, all blocks, and what makes a good widget',
   data: 'Every value and list of this server, with types and fields',
   address: 'Reading from the web or from an app, with a secret',
   attention: 'Saying that something needs a person',
   examples: 'Three complete widgets',
+  answer: 'Draw a small view in an assistant answer with show_view',
 } as const;
 export type GuideTopic = keyof typeof guideTopics;
 export const isGuideTopic = (topic: string): topic is GuideTopic => Object.hasOwn(guideTopics, topic);
@@ -124,6 +164,8 @@ export const isGuideTopic = (topic: string): topic is GuideTopic => Object.hasOw
 /** What an AI reads before it writes a widget, one topic at a time. */
 export function widgetGuide(topic: GuideTopic): string {
   switch (topic) {
+    case 'answer':
+      return answer;
     case 'data':
       return `# Data of this server
 ${sources.map((name) => `## ${sourceInfo(name).label}, read every ${sourceInfo(name).every} seconds${sourceInfo(name).operator ? '. Only operators see it' : ''}\n${sourceInfo(name).names.map(describe).join('\n')}`).join('\n\n')}

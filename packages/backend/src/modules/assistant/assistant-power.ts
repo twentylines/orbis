@@ -48,7 +48,7 @@ export const powerPlan = () => ({ effects: [], targets: [] });
 
 export async function sendPower(tool: keyof typeof powerActions, plan: unknown, signal: AbortSignal) {
   const { action } = powerActions[tool];
-  const release = enterBackupMutation('Ask Orbis power request');
+  const release = enterBackupMutation('Assistant power request');
   if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
   try {
     const receipt = await powerRequest(action === 'reboot' ? { action, planId: plan } : { action }, signal);

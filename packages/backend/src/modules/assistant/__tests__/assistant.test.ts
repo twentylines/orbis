@@ -1324,7 +1324,7 @@ it('reports live usage, a CLI compaction, the next prompt estimate and model-spe
   expect((await ended(id)).parts).toContainEqual(expect.objectContaining({ type: 'compaction', state: 'done', isAutomatic: true, before: 184000 }));
   expect(await live).toContain('"used":4567');
   const after = (await read(id)).context;
-  expect(after).toMatchObject({ size: 200000, isEstimate: true, compactsAt: 32768 });
+  expect(after).toMatchObject({ size: 200000, isEstimate: true, compactsAt: 65536 });
   expect(after?.used).not.toBe(4567);
   expect((await app.get(AssistantService).status(3)).programs[0]?.models?.[0]?.contextWindow).toBe(200000);
   program = async (_q, say) => say({ done: true });
@@ -1370,7 +1370,7 @@ it('summarises only older messages without tools and preserves the full visible 
 it.each([true, false])('keeps answering after automatic compaction, summary succeeds %s', async (ok) => {
   await enable();
   program = async (_q, say) => {
-    say({ text: 'X'.repeat(115000) });
+    say({ text: '界'.repeat(80000) });
     say({ done: true });
   };
   const { id } = await ask('Earlier question');
@@ -1386,7 +1386,7 @@ it.each([true, false])('keeps answering after automatic compaction, summary succ
   expect(message.parts[0]).toMatchObject({ type: 'compaction', isAutomatic: true, state: ok ? 'done' : 'failed' });
   expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'Answered.' });
   expect(questions.at(-1)?.question).toContain('Newest question');
-  expect(questions.at(-1)?.question).not.toContain('XXXX');
+  expect(questions.at(-1)?.question).not.toContain('界界界界');
   if (ok) expect(questions.at(-1)?.question).toContain('Short summary.');
   else expect(message.parts[0]).toHaveProperty('problem');
 });
@@ -1526,4 +1526,76 @@ it('reads a lowered mode during the same answer', async () => {
   await vi.waitFor(async () => expect((await latest())[1]?.state).toBe('waiting'));
   expect(received).toHaveBeenCalledTimes(1);
   await send('POST', `/conversations/${id}/stop`);
+});
+
+it('draws and replaces a view in place, returns corrections and keeps only a short description in history', async () => {
+  await enable();
+  const replies: Awaited<ReturnType<typeof use>>[] = [];
+  const template = '<part name="value" value="{own.free}" detail="of {storage.total}"/>';
+  const args = { title: 'Free space', icon: 'disk', template, data: { free: 123456, detail: 'z'.repeat(1800) }, types: { free: 'bytes' } };
+  let viewId = '';
+  program = async ({ key }, say) => {
+    replies.push(await use(key, 'get_widget_guide', { topic: 'answer' }));
+    const first = await use(key, 'show_view', args);
+    replies.push(first);
+    viewId = JSON.parse(first.text).id;
+    await use(key, 'show_steps', { steps: [{ text: 'Inspect', state: 'done' }] });
+    replies.push(await use(key, 'show_view', { ...args, id: viewId, title: 'Updated space' }));
+    replies.push(await use(key, 'show_view', { ...args, id: viewId, template: '<script>unsafe()</script>' }));
+    replies.push(await use(key, 'show_view', { ...args, types: { free: 42 } }));
+    replies.push(await use(key, 'show_view', { ...args, title: 'x'.repeat(81) }));
+    say({ done: true });
+  };
+  const { id } = await ask('Compare disk space');
+  const result = await ended(id);
+  expect(replies[0]?.text).toContain('Example arguments for show_view');
+  expect(replies.map((r) => r.error)).toEqual([false, false, false, true, true, true]);
+  expect(JSON.parse(replies[3]?.text ?? '')).toMatchObject({
+    messages: [expect.objectContaining({ line: expect.any(Number), message: expect.any(String), fix: expect.any(String) })],
+  });
+  expect(result.parts).toMatchObject([
+    { type: 'tool' },
+    { type: 'view', id: viewId, title: 'Updated space', view: { icon: 'disk', data: ['storage.total'], values: { 'own.free': 123456 } } },
+    { type: 'steps' },
+  ]);
+  expect(received).not.toHaveBeenCalled();
+  program = async ({ key }, say) => {
+    replies.push(await use(key, 'show_view', { ...args, id: viewId }));
+    say({ done: true });
+  };
+  await ask('Continue', id);
+  expect((await ended(id)).parts).toEqual([]);
+  expect(replies.at(-1)?.error).toBe(true);
+  expect(questions.at(-1)?.question).toContain('Updated space');
+  expect(questions.at(-1)?.question).toContain('123456');
+  expect(questions.at(-1)?.question).not.toContain('z'.repeat(400));
+  expect(questions.at(-1)?.question).not.toContain(template);
+});
+
+it('masks private values found in a previous tool result in a view, its validation errors and a search', async () => {
+  await enable();
+  const marker = 'view-marker-unique+?';
+  docker.getLogsSnapshot.mockResolvedValue({ text: `password=${marker}`, truncated: false });
+  const replies: string[] = [];
+  program = async ({ key }, say) => {
+    replies.push((await use(key, 'get_app_logs', { app: 'photos:store' })).text);
+    const source = {
+      title: `Title ${marker}`,
+      template: `<p>${marker} {own.note}</p>`,
+      data: { note: Buffer.from(marker).toString('base64'), other: '{{secret:password}}' },
+    };
+    replies.push((await use(key, 'show_view', source)).text);
+    replies.push((await use(key, 'show_view', { ...source, icon: marker })).text);
+    say({ search: `Search words ${encodeURIComponent(marker)}` });
+    say({ done: true });
+  };
+  const { id } = await ask('Read and compare');
+  const message = await ended(id);
+  expect(message.parts).toMatchObject([
+    { type: 'tool' },
+    { type: 'view', title: 'Title [hidden]', view: { values: { 'own.note': '[hidden]', 'own.other': '[hidden]' } } },
+    { type: 'tool', tool: 'web_search', title: 'Web search', read: expect.stringContaining('Search words') },
+  ]);
+  const raw = JSON.stringify([message, replies, await fs.readFile(path.join(folder, 'state/assistant', `${id}.json`), 'utf8')]);
+  for (const value of [marker, encodeURIComponent(marker), Buffer.from(marker).toString('base64')]) expect(raw).not.toContain(value);
 });

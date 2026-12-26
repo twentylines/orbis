@@ -2,6 +2,21 @@ import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMode } from '@runtipi/common/schemas/assistant';
 import type { Suggestion } from './assistant-store';
 
+function dangerous(text: string) {
+  return (
+    /(?:\b(?:rm(?:dir)?|dd|mv)\b|unlink|delete|remove|truncate|purge|erase|reset|restore|uninstall|shred|\bmkfs|shutdown|reboot|drop|wipe|destroy|flush|kill|(?:^|[^a-z])format)/i.test(
+      text,
+    ) ||
+    (/\bfind\b/i.test(text) && /-exec(?:dir)?\b/i.test(text)) ||
+    (/\b(?:curl|wget)\b/i.test(text) && /\|[^|;\n]*\b(?:ba|da|a|k|z|fi)?sh\b/i.test(text))
+  );
+}
+
+export function dangerousRequest(input: Record<string, unknown>) {
+  const request = JSON.stringify(input).replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(Number.parseInt(hex, 16)));
+  return dangerous(request);
+}
+
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
   if (personal) return false;
@@ -39,12 +54,10 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
         return false;
       break;
     case 'app_request':
-      if (input.method === 'DELETE' || /(?:delete|remove|purge|erase|reset|restore|uninstall|shutdown|reboot)/i.test(JSON.stringify(input)))
-        return false;
+      if (dangerousRequest(input)) return false;
       break;
     case 'run_in_app':
-      if (/(?:\brm(?:dir)?\b|unlink|delete|remove|truncate|purge|erase|reset|restore|uninstall|shred|\bmkfs)/i.test(String(input.command)))
-        return false;
+      if (dangerous(String(input.command))) return false;
       break;
     case 'write_app_file':
     case 'control_app':
