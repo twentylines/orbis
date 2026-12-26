@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
 import type Dockerode from 'dockerode';
-import { publishedPorts } from '../../published-ports';
+import { portConflict, publishedPorts } from '../../published-ports';
 import { DockerComposeBuilder } from '../compose.builder';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { DynamicComposeSchemaYaml } from '@runtipi/common/schemas';
@@ -609,6 +609,21 @@ volumes:
 `);
       expect(result).not.toContain('nginx_logs: null');
     });
+  });
+
+  it('keeps the DNS stub and libvirt working, and detects a conflict on the LAN', async () => {
+    const stub = { address: '127.0.0.53', port: 53, protocol: 'udp', stub: true };
+    const bridge = { address: '192.168.122.1', port: 53, protocol: 'tcp', program: 'dnsmasq' };
+    const addresses = ['10.0.0.42', '100.68.0.5', 'fd00::1'];
+    composeBuilder = await DockerComposeBuilder.forApp({} as Dockerode, {}, '', '/data', undefined, { addresses, listeners: [stub, bridge] });
+    const result = build('services: {web: {image: dns, ports: ["53:53/udp", {published: 53, target: 53}, "127.0.0.1:9000:80"]}}');
+    const ports = publishedPorts(result);
+    expect(ports.filter((p) => p.port === 53)).toHaveLength(6);
+    expect(ports.filter((p) => p.protocol === 'udp').map((p) => p.address)).toEqual(addresses);
+    expect(portConflict(urn, ports, [stub, bridge]).holder).toBeUndefined();
+    const lan = { ...bridge, address: '10.0.0.42' };
+    expect(portConflict(urn, ports, [stub, bridge, lan]).holder).toBe(lan);
+    expect(ports.at(-1)?.address).toBe('127.0.0.1');
   });
 
   describe('Network mode exclusivity', () => {

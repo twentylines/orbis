@@ -52,10 +52,11 @@ it('does not reserve a preview and remembers both requested ports across install
   const check = service();
   expect((await check.preview(urn, form)).changes).toEqual({ port: 8081, API_PORT: 9001 });
   expect(ports.claims.size).toBe(0);
-  await check.choose(urn, info, form, 'install', 'one');
-  expect(form).toMatchObject({ port: 8081, API_PORT: 9001 });
   const other = appFormSchema.assert({ port: 8080 });
-  await check.choose('second:store' as AppUrn, info, other, 'install', 'two');
+  await Promise.all([check.choose(urn, info, form, 'install', 'one'), check.choose('second:store' as AppUrn, info, other, 'install', 'two')]);
+  expect(form).toMatchObject({ port: 8081, API_PORT: 9001 });
+  expect(ports.releasePorts('one')).toHaveLength(2);
+  expect(ports.claims.has('two')).toBe(true);
   expect(other.port).toBe(8082);
 });
 it('keeps a typed port in the form and explains who uses it', async () => {
@@ -64,7 +65,9 @@ it('keeps a typed port in the form and explains who uses it', async () => {
   expect(result.error).toBe('Port 8080 is used by nginx. Try port 8081.');
 });
 it('continues without a reservation when the host is unavailable', async () => {
-  vi.spyOn(ports, 'listeners').mockResolvedValue(undefined);
+  const sample = vi.spyOn(ports, 'listeners').mockResolvedValue(undefined);
+  expect(await service().preview(urn, { port: 8080 })).toMatchObject({ unknown: true });
+  expect(sample).toHaveBeenCalledTimes(2);
   const form = appFormSchema.assert({ port: 8080 });
   await service().choose(urn, info, form, 'install', 'one');
   expect(form.port).toBe(8080);

@@ -3,7 +3,7 @@ import type Dockerode from 'dockerode';
 import { cleanPreviousInstall } from '../app-containers';
 import { expect, it, vi } from 'vitest';
 import type { AppUrn } from '@runtipi/common/types';
-import { nextPort, portConflict, publishedPorts, reason, type Listener } from '../published-ports';
+import { nextPort, overlaps, portConflict, publishedPorts, reason, type Listener } from '../published-ports';
 import { portInUse } from '../docker.service';
 const urn = 'demo:store' as AppUrn;
 const tcp = { protocol: 'tcp', address: '0.0.0.0', port: 8080 };
@@ -72,4 +72,11 @@ it('removes only a previous Orbis install, never its volumes or a matching forei
   await clear();
   expect(docker.getContainer.mock.calls).toEqual([['0']]);
   expect(remove.mock.calls).toEqual([[{ force: true }]]);
+});
+
+it('handles dual stack and canonical addresses without inventing host sidecar ports', () => {
+  expect(nextPort(80, [], [])).toBe(1024);
+  expect(overlaps({ ...tcp, address: '::' }, { ...tcp, address: '192.0.2.1' })).toBe(true);
+  expect(overlaps({ ...tcp, address: '2001:0db8::1' }, { ...tcp, address: '2001:db8::1' })).toBe(true);
+  expect(publishedPorts({ services: { metrics: { network_mode: 'host' } } })).toEqual([]);
 });

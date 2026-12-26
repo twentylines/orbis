@@ -290,7 +290,6 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
           if (current.signal.aborted) return;
           setReview(checked);
           if (checked.error || (dirtyFields.port && checked.field === 'port' && checked.port)) return;
-          if (checked.notices?.some((n) => 'dns' in n) && !review.notices?.some((n) => 'dns' in n)) return;
         }
         onSubmit(values);
       }
