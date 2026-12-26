@@ -1,5 +1,6 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { Message } from '@runtipi/common/schemas/theme/messages';
+import { limits } from '@runtipi/common/schemas/theme/registry';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
@@ -40,7 +41,7 @@ type Installed = { manage: boolean; problem: string | null; themes: InstalledThe
 type Store = { available: boolean; problem: string | null; themes: StoreTheme[] };
 
 /** What the checker found is kept beside the first sentence of it. */
-type Replacement = Pick<InstalledTheme, 'id' | 'name' | 'version' | 'source' | 'digest'>;
+export type Replacement = Pick<InstalledTheme, 'id' | 'name' | 'version' | 'source' | 'digest'>;
 export class ThemeRefused extends Error {
   constructor(
     message: string,
@@ -51,13 +52,14 @@ export class ThemeRefused extends Error {
   }
 }
 
-async function ask<Answer>(path: string, init: RequestInit = {}): Promise<Answer> {
+async function reach(path: string, init: RequestInit = {}) {
   const response = await dashboardFetch(`/api/themes${path}`, { credentials: 'same-origin', cache: 'no-store', ...init });
-  if (response.ok) return (await response.json()) as Answer;
+  if (response.ok) return response;
   const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown; installed?: Replacement } | null;
   const message = typeof problem?.message === 'string' ? problem.message : 'The server did not answer. Try again.';
   throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : [], problem?.installed);
 }
+const ask = async <Answer>(path: string, init?: RequestInit) => (await (await reach(path, init)).json()) as Answer;
 
 const all = ['themes'];
 export function useInstalledThemes() {
@@ -89,14 +91,36 @@ const send = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
 });
+/** One package, the files of a folder by their paths, or texts by their paths. */
+export type SentTheme = File | [path: string, file: File][] | Record<string, string>;
+function parcel(theme: SentTheme): RequestInit {
+  if (!(theme instanceof File) && !Array.isArray(theme)) return send('POST', { files: theme });
+  const body = new FormData();
+  for (const [name, file] of theme instanceof File ? [['package', theme] as const] : theme) body.append(name, file);
+  return { method: 'POST', body };
+}
+
+/** What is hidden in a folder, such as the history of git, is no part of the theme. */
+export function filesOfFolder(files: Iterable<File>): [string, File][] {
+  const own = [...files]
+    .map((file): [string, File] => [file.webkitRelativePath.split('/').slice(1).join('/'), file])
+    .filter(([path]) => path && !path.split('/').some((name) => name.startsWith('.')));
+  if (!own.some(([path]) => path === 'theme.json')) throw new ThemeRefused('This folder has no theme.json. Choose the folder of one theme.', []);
+  const size = own.reduce((total, [, { size }]) => total + size, 0);
+  if (own.length > limits.files || size > limits.folderBytes)
+    throw new ThemeRefused(`A theme can have ${limits.files} files and ${limits.folderBytes / 1024 / 1024} MB. This folder has more.`, []);
+  return own;
+}
+
 export const themeRequests = {
-  add: (file: File, replace?: string) => {
-    const body = new FormData();
-    body.append('package', file);
-    return ask<{ theme: { name: string; version: string }; withdrawn?: string }>(replace ? `?replace=${encodeURIComponent(replace)}` : '', {
-      method: 'POST',
-      body,
-    });
+  add: (theme: SentTheme, replace?: string) =>
+    ask<{ theme: { id: string; name: string; version: string; digest: string }; withdrawn?: string }>(
+      replace ? `?replace=${encodeURIComponent(replace)}` : '',
+      parcel(theme),
+    ),
+  download: async ({ id, version }: InstalledTheme) => {
+    const { saveFile } = await import('@/lib/save-file');
+    saveFile(`${id}-${version}.zip`, await (await reach(`/packages/${encodeURIComponent(id)}`)).blob());
   },
   approve: (id: string, digest: string, replace?: string) =>
     ask<unknown>(`/drafts/${encodeURIComponent(id)}/approve`, send('POST', { digest, replace })),
