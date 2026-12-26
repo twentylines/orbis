@@ -297,6 +297,9 @@ function StaticNotificationCard({
         <div part="notification.actions" className="orbis-notification-choices">
           <button part="button" type="button" className="orbis-notification-dismiss" aria-label={item.cancelLabel} onClick={() => onDismiss(item.id)}>
             <IconX part="button.icon" size={20} aria-hidden="true" />
+            <span part="button.label" className="orbis-notification-word">
+              {item.cancelLabel}
+            </span>
           </button>
           <button
             part="button"
@@ -307,6 +310,9 @@ function StaticNotificationCard({
             onClick={item.onConfirm}
           >
             <IconCheck part="button.icon" size={20} aria-hidden="true" />
+            <span part="button.label" className="orbis-notification-word">
+              {item.confirmLabel}
+            </span>
           </button>
         </div>
       ) : (

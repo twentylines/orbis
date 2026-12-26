@@ -7,7 +7,7 @@ import { AccountSecurityService } from '../auth/account-security.service';
 import { AuthService } from '../auth/auth.service';
 import { HostUpdatesService } from '../host-updates/host-updates.service';
 import { authorizeBackupActionSession, authorizeBackupRestoreSession } from './backup-session-authorization';
-import { HostBackups, type HostBackup, type HostRestore } from './host-backups';
+import { HostBackups, type HostBackup, type HostRestore, restoreUpdatedAt } from './host-backups';
 
 type Credentials = { password: string; totpCode?: string };
 
@@ -132,7 +132,7 @@ export class HistoryService {
         message: this.restoreMessage(back),
         percent: back.state === 'changing' && back.percent !== null ? Math.min(99, back.percent) : null,
         canCancel: back.state === 'changing' && back.early,
-        updatedAt: back.changed,
+        updatedAt: restoreUpdatedAt(back),
       },
     };
   }

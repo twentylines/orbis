@@ -2,7 +2,7 @@ import { IconAlertTriangle, IconChevronDown, IconFold } from '@tabler/icons-reac
 import type { AssistantCompaction, AssistantContext, AssistantQueued } from '@runtipi/common/schemas/assistant';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Markdown } from '@/components/markdown/markdown';
+import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { frameSeconds, Spring } from '@/desktop/spring';
 import { withoutSecrets } from './ask-agent';
@@ -157,7 +157,7 @@ export function Compaction({ state, before, after, summary, problem }: Assistant
       )}
       {summary && open ? (
         <section id={id} aria-label="What the AI still knows">
-          <Markdown className="ask-text" content={withoutSecrets(summary)} isPassive />
+          <LateMarkdown className="ask-text" content={withoutSecrets(summary)} waiting={withoutSecrets(summary)} isPassive />
         </section>
       ) : null}
     </div>

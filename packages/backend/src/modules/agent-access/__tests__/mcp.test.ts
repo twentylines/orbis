@@ -11,6 +11,9 @@ import { WidgetApproverGuard } from '@/modules/widgets/widgets.guard';
 import { fullTools } from '../full-tools';
 import fs from 'node:fs/promises';
 import type { AddressInfo } from 'node:net';
+import { type } from 'arktype';
+import { appLaunchSchema } from '@runtipi/common/schemas';
+import { isRecord } from '@/common/values';
 import os from 'node:os';
 import path from 'node:path';
 import { CacheService } from '@/core/cache/cache.service';
@@ -24,7 +27,21 @@ import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
 import { FileInterceptor } from '@nestjs/platform-express';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import {
+  BadRequestException,
+  Body,
+  Controller,
+  Delete,
+  Get,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Req,
+  UploadedFile,
+  UseGuards,
+  UseInterceptors,
+} from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -106,7 +123,7 @@ class DashboardRoutes {
 
   @Get('desktop-preferences')
   preferences() {
-    return { serverName: 'Office', density: 'compact' };
+    return { serverName: 'Office', preset: 'graphite', density: 'compact' };
   }
 
   @Get('desktop-preferences/onboarding')
@@ -116,6 +133,10 @@ class DashboardRoutes {
 
   @Put('desktop-preferences')
   savePreferences(@Req() request: Request, @Body() body: unknown) {
+    if (isRecord(body) && isRecord(body.appLaunch)) {
+      const checked = appLaunchSchema(body.appLaunch);
+      if (checked instanceof type.errors) throw new BadRequestException(checked.summary.replace(/^/gm, 'appLaunch.'));
+    }
     received(request.headers['x-orbis-reset-generation'], body);
     return body;
   }
@@ -551,16 +572,36 @@ it('keeps desktop changes tied to the loaded preferences and reset generation', 
   expect(received).toHaveBeenCalledExactlyOnceWith('first', preferences);
 });
 
+it('saves one desktop change at the first attempt, and explains a wrong one', async () => {
+  const key = await connect('full');
+  const { revision, fields } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
+  expect(fields.appLaunch.properties.apps.additionalProperties.properties.bounds.required).toEqual(['height', 'width', 'x', 'y']);
+  expect((await call(key, 'save_desktop_preferences', { preferences: { density: 'comfortable' }, revision })).error).toBe(false);
+  expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Office', preset: 'graphite', density: 'comfortable' });
+  const apps = { 'notes:store': { x: 1, y: 2 } };
+  const wrong = await call(key, 'save_desktop_preferences', { preferences: { appLaunch: { mode: 'window', apps } }, revision });
+  expect(wrong.error).toBe(true);
+  expect(wrong.text.split('\n')).toEqual([
+    'Orbis did not understand all of this change, so nothing was saved.',
+    'appLaunch.apps["notes:store"].x must be removed',
+    'appLaunch.apps["notes:store"].y must be removed',
+    expect.stringContaining('get_theme_guide'),
+  ]);
+  expect((await call(key, 'save_desktop_preferences', { preferences: { accent: '#7c3aed' }, revision })).text).toContain(
+    'accent is not a preference',
+  );
+});
+
 it('leaves out what the theme decides, and keeps it as it was saved', async () => {
   const key = await connect('full');
   decided.push('spacing', 'nonsense');
   try {
     const { preferences, revision } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
-    expect(preferences).toEqual({ serverName: 'Office' });
+    expect(preferences).toEqual({ serverName: 'Office', preset: 'graphite' });
     expect((await call(key, 'save_desktop_preferences', { preferences: { serverName: 'Hall', density: 'comfortable' }, revision })).error).toBe(
       false,
     );
-    expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Hall', density: 'compact' });
+    expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Hall', preset: 'graphite', density: 'compact' });
   } finally {
     decided.length = 0;
   }

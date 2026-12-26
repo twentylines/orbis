@@ -12,3 +12,12 @@ it('puts a button beside a message only when it has no reason below it, and neve
   expect(beside[0]?.selector).toContain(':not(:has(> [part~="notification.title"]))');
   expect(beside[0]?.selector).toContain(':root:not([data-notices])');
 });
+
+it('keeps whatever a message shows as its icon inside the place a theme gives it', () => {
+  const place = rules.find(({ selector }) => selector === '.orbis-notification-icon')?.body;
+  expect(place).toMatch(/--app-logo-size:\s*min\(100%, 36px\)/);
+  expect(place).toMatch(/grid-template:\s*minmax\(0, 1fr\) \/ minmax\(0, 1fr\)/);
+  const inside = rules.find(({ selector }) => selector === '.orbis-notification-icon > *')?.body;
+  expect(inside).toMatch(/max-width:\s*100%/);
+  expect(inside).toMatch(/max-height:\s*100%/);
+});

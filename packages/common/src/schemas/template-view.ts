@@ -1,7 +1,8 @@
 import type { PartName, StateName, ValueType } from './theme/registry.js';
 import type { Block, PlainTag, TableColumn, TemplateNode, Text, Tone, Writing } from './theme/template.js';
 import type { AttentionLevel, AttentionRule } from './theme/widget-names.js';
-import { ownPrefix, type SourcePick } from './theme/widget-source.js';
+import { ownPrefix } from './theme/basics.js';
+import type { SourcePick } from './theme/widget-source.js';
 import type { WidgetRow, WidgetValue } from './widgets.js';
 
 /** What a template can name right now. A value that is not known is missing here. */

@@ -14,6 +14,7 @@ import {
   operationContinuityStorage,
 } from '@/components/recovery-progress/operation-continuity';
 import { useOperationDeparture } from '@/components/recovery-progress/use-operation-departure';
+import { useRestoreNotice } from '@/modules/memory-lane/restore-notice';
 import { hostPackageInventoryOptions } from './host-package-inventory';
 import { orbisName } from './orbis-version';
 import { useOrbisUpdateOffer } from './use-orbis-update-offer';
@@ -171,6 +172,7 @@ export function HostUpdateProvider({
   // The server consumes this notice once across all tabs. Wait for the desktop
   // reveal before claiming it, while status polling continues during startup.
   const canNotify = desktopReady && enabled && !active && !accepted && !continuity.departing;
+  useRestoreNotice(core.isError ? null : core.data?.restoreNotice, canNotify);
   const claimed = useRef<string | null>(null);
   const [pendingNotice, setPendingNotice] = useState<string | null>(null);
   useEffect(() => {

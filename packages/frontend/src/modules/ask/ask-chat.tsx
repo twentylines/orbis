@@ -28,7 +28,7 @@ import type {
 } from '@runtipi/common/schemas/assistant';
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
-import { Markdown } from '@/components/markdown/markdown';
+import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
@@ -435,7 +435,7 @@ function Answer({
           />
         ) : block.text ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Markdown key={index} className="ask-text" content={withoutSecrets(block.text)} isPassive hasWords={live.current} />
+          <LateMarkdown key={index} className="ask-text" content={withoutSecrets(block.text)} isPassive hasWords={live.current} />
         ) : null,
       )}
       {secrets.map((name) => (

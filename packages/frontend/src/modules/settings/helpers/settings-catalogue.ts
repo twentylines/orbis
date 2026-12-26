@@ -556,10 +556,10 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   {
     id: 'orbis-integration',
     look: 'every',
-    label: 'Other AI apps',
+    label: 'MCP server',
     section: 'integrations',
     anchor: 'setting-orbis-integration',
-    aliases: 'orbis mcp ai agent claude codex cursor chatgpt connect key token access',
+    aliases: 'orbis mcp other ai apps agent claude codex cursor chatgpt connect key token access',
     operator: true,
   },
   {

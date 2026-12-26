@@ -16,7 +16,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import type { ComponentProps, JSX, MouseEvent, ReactNode } from 'react';
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, type ButtonProps } from '@/components/ui/Button';
 import {
   DropdownMenu,
@@ -31,11 +31,9 @@ import { useTranslation } from 'react-i18next';
 import './app-actions.css';
 import { ignoreAppVersionMutation, startAppMutation, unignoreAppVersionMutation } from '@/api-client/@tanstack/react-query.gen';
 import type { AppDetails, AppInfo, AppMetadata } from '@/types/app.types';
-import { getAppJob } from '@/api-client/sdk.gen';
-import { useWindowVisible } from '@/desktop/window-visibility';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
-import { InstallDialog } from '../../components/dialogs/install-dialog/install-dialog';
+import { LateInstallDialog } from '../../components/dialogs/install-dialog/late-install-dialog';
 import { ResetDialog } from '../../components/dialogs/reset-dialog/reset-dialog';
 import { AppLifecycleDialog } from '../../components/dialogs/app-lifecycle-dialog';
 import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/uninstall-dialog';
@@ -54,7 +52,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useAppLauncher } from '@/desktop/app-launcher';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
-import { AppSettingsEditor } from '../../components/dialogs/update-settings-dialog/app-settings-editor';
+import { LateAppSettingsEditor, preloadAppSettingsEditor } from '../../components/dialogs/update-settings-dialog/late-app-settings-editor';
 import { AppUpdateReview } from '../../components/app-update-review/app-update-review';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
@@ -91,21 +89,9 @@ export const menuItem = (
 export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps) => {
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
+  useEffect(() => void preloadAppSettingsEditor(), []);
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
-  const [cancelRequest, setCancelRequest] = useState<string>();
-  const visible = useWindowVisible();
-  const download = useQuery({
-    queryKey: ['install-download', info.urn],
-    enabled: visible && app?.status === 'installing',
-    queryFn: async ({ signal }) => {
-      const { job } = (await getAppJob({ path: { urn: info.urn }, signal, throwOnError: true })).data;
-      return job?.command === 'install' && job.appUrn === info.urn && job.cancellable ? job.requestId : null;
-    },
-    gcTime: 0,
-    refetchInterval: 1000,
-    retry: false,
-  });
   const restartDisclosure = useDisclosure();
   const updateSettingsDisclosure = useDisclosure();
   const updateReview = useDisclosure();
@@ -115,16 +101,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
   const updateAnchor = useRef<HTMLElement | null>(null);
-  const stopReviewAnchor = useRef<HTMLButtonElement | null>(null);
   const [confirmationPoint, setConfirmationPoint] = useState<ConfirmationPoint>();
   const confirmationMenuItem = useRef<HTMLElement | null>(null);
-  const confirmingMenuAction =
-    !!cancelRequest ||
-    updateReview.isOpen ||
-    restartDisclosure.isOpen ||
-    uninstallDisclosure.isOpen ||
-    resetAppDisclosure.isOpen ||
-    (stopDisclosure.isOpen && stopReviewAnchor.current === moreAnchor.current);
+  const confirmingMenuAction = updateReview.isOpen || restartDisclosure.isOpen || uninstallDisclosure.isOpen || resetAppDisclosure.isOpen;
 
   const { t } = useTranslation();
   const showError = useErrorToast();
@@ -138,7 +117,7 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       openingInlineSettings.current = true;
       preview.openPanel(
         `${info.name} settings`,
-        <AppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
+        <LateAppSettingsEditor key={info.urn} info={info} config={app?.config ?? {}} revision={app?.settingsRevision} onSaved={preview.closePanel} />,
       );
     } else updateSettingsDisclosure.open();
   };
@@ -239,20 +218,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       className: 'updateAvailable',
     },
   );
-  const CancelListItem = menuItem(
-    'cancel',
-    IconPlayerPause,
-    'Stop download',
-    confirming(
-      () => {
-        if (download.data) setCancelRequest(download.data);
-      },
-      (event) => {
-        stopReviewAnchor.current = moreAnchor.current;
-        setConfirmationPoint(confirmationPointer(event, moreAnchor.current));
-      },
-    ),
-  );
   const ResetListItem = menuItem('reset', IconEraser, t('APP_INSTALL_FORM_RESET'), {
     ...confirming(resetAppDisclosure.open, (event) => captureConfirmationOpener(event.currentTarget)),
     className: 'text-danger',
@@ -270,9 +235,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       aria-haspopup="dialog"
       aria-expanded={stopDisclosure.isOpen}
       onClick={(event) => {
-        stopReviewAnchor.current = stopAnchor.current;
         confirmationMenuItem.current = null;
-        setConfirmationPoint(confirmationPointer(event, stopReviewAnchor.current));
+        setConfirmationPoint(confirmationPointer(event, stopAnchor.current));
         stopDisclosure.open();
       }}
       title={t('APP_ACTION_STOP')}
@@ -381,7 +345,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     case 'backing_up':
     case 'restoring':
       buttons.push(LoadingButton);
-      if (status === 'installing' && download.isSuccess && download.data) menuGroups.push([CancelListItem]);
       break;
     case 'missing':
       buttons.push(InstallButton);
@@ -398,28 +361,16 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
 
   return (
     <>
-      <InstallDialog
+      <LateInstallDialog
         isOpen={installDisclosure.isOpen}
         onClose={installDisclosure.close}
         info={info}
         requireNew={app?.status !== 'missing'}
         repository={metadata.repository}
       />
-      {cancelRequest && (
-        <AppLifecycleDialog
-          action="cancel-download"
-          requestId={cancelRequest}
-          anchor={stopReviewAnchor}
-          point={confirmationPoint}
-          menuItem={confirmationMenuItem}
-          isOpen
-          onClose={() => setCancelRequest(undefined)}
-          info={info}
-        />
-      )}
       <AppLifecycleDialog
         action="stop"
-        anchor={stopReviewAnchor}
+        anchor={stopAnchor}
         point={confirmationPoint}
         menuItem={confirmationMenuItem}
         isOpen={stopDisclosure.isOpen}

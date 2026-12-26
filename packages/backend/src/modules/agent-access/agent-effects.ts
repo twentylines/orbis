@@ -1,4 +1,4 @@
-import { withSaved } from '@runtipi/common/schemas/theme/decides';
+import { desktopChanges } from './desktop-changes';
 import { decidedParts } from './full-tools';
 import { actionEffects } from './orbis-actions';
 import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
@@ -131,7 +131,7 @@ export const agentEffects: Record<string, Effects> = {
   save_desktop_preferences: async (input, api) => {
     const saved = await api.get('/desktop-preferences');
     if (!isRecord(saved) || !isRecord(input.preferences)) throw new ToolError('Read desktop preferences again.');
-    const next = withSaved(input.preferences, saved, await decidedParts(api));
+    const next = desktopChanges(input.preferences, saved, await decidedParts(api));
     return Array.from(new Set([...Object.keys(saved), ...Object.keys(next)]))
       .filter((key) => revisionOf({ value: saved[key] }) !== revisionOf({ value: next[key] }))
       .map((key) => change(key, saved[key], next[key]));
