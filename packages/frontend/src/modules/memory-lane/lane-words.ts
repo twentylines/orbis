@@ -60,10 +60,18 @@ export function scheduleLabel(schedule: HistorySchedule) {
   return schedule.every === 'day' ? `Daily ${at}` : `Weekly · ${weekdays[schedule.day]} ${at}`;
 }
 
-export function serverClock(zone: History['zone']) {
-  if (!zone) return 'server time';
-  const offset = utcLabel(zone.offsetMinutes);
-  return zone.name ? `${zone.name} (${offset})` : offset;
+export const baseName = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
+
+/** What a put back is about: one file or folder, one app, or null for the whole server. */
+export function restoreSubject(appName: (urn: string) => string, app: string | null | undefined, path?: string | null) {
+  if (!app) return null;
+  return path ? `${baseName(path)} from ${appName(app)}` : appName(app);
+}
+
+/** The server's zone when its clock differs from this browser's, otherwise null. Schedules are kept in the server's clock. */
+export function serverClock(zone: History['zone'], at = Date.now()) {
+  if (!zone || zone.offsetMinutes === -new Date(at).getTimezoneOffset()) return null;
+  return zone.name ?? utcLabel(zone.offsetMinutes);
 }
 
 export function utcLabel(offset: number) {

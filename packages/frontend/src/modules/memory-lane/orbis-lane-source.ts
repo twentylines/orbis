@@ -4,7 +4,7 @@ import { useAppContext } from '@/context/app-context';
 import { accountSecurityKey, readAccountSecurity } from '@/desktop/account-security-api';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useAppNames } from '@/desktop/task-centre-records';
-import { readFolder, takeOut } from '../history/history-api';
+import { readFolder, searchMoment, takeOut } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { appIconPath, nameFromUrn, type LaneSource } from './lane-source';
 
@@ -56,6 +56,7 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
         return next;
       },
       cancel: (id) => cancel(id),
+      search: searchMoment,
       readFolder,
       takeOut,
     }),

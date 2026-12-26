@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Spring } from '@/desktop/spring';
 import type { BackupCredentials } from '../system-backups/backup-api';
+import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import type { HistoryCheck } from '../history/history-api';
 import {
   canClose,
@@ -15,6 +16,7 @@ import {
   type Target,
 } from './lane-model';
 import type { LaneSource } from './lane-source';
+import { markRestoreSeen } from './restore-notice';
 
 export type LaneView = 'lane' | 'inside' | 'files';
 
@@ -43,6 +45,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const [sheet, setSheet] = useState<PutBack | null>(null);
   const sheetRef = useRef<PutBack | null>(null);
   const [addFirst, setAddFirst] = useState(true);
+  const [account, setAccount] = useState<AccountProblem | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
   const [contents, setContents] = useState<{ moment: string; check?: HistoryCheck; reason?: string } | null>(null);
   const stopsRef = useRef(stops);
@@ -148,15 +151,16 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       sheetRef.current = state;
       setSheet(state);
       setAddFirst(true);
+      setAccount(null);
     },
     [current, scope, source.operator],
   );
   const runCheck = useCallback(async () => {
     const state = apply({ type: 'check' });
     if (state?.step !== 'checking') return;
-    const { moment, app } = state.target;
+    const { moment, app, path } = state.target;
     try {
-      const check = await source.check(app ? { moment, app } : { moment });
+      const check = await source.check({ moment, ...(app ? { app } : {}), ...(path ? { path } : {}) });
       apply({ type: 'checked', check, now: Date.now() });
     } catch (error) {
       apply({ type: 'check-failed', reason: message(error) });
@@ -174,11 +178,17 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const goBack = useCallback(async () => {
     const state = sheetRef.current;
     if (state?.step !== 'going') return;
-    const { moment, app } = state.target;
+    const { moment, app, path } = state.target;
     try {
-      await source.goBack({ moment, ...(app ? { app } : {}), ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}) });
+      await source.goBack({
+        moment,
+        ...(app ? { app } : {}),
+        ...(path ? { path } : {}),
+        ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}),
+      });
       apply({ type: 'started' });
     } catch (error) {
+      setAccount(accountProblem(error));
       apply({ type: 'refused', reason: message(error) });
     } finally {
       credentialsRef.current = undefined;
@@ -188,6 +198,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const confirm = useCallback(
     async (credentials?: BackupCredentials) => {
       credentialsRef.current = credentials;
+      setAccount(null);
       const state = apply({ type: 'confirm', now: Date.now(), addFirst, operator: source.operator });
       if (state?.step === 'going') return goBack();
       if (state?.step !== 'adding') return;
@@ -240,7 +251,17 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
 
   const restore = source.history?.restore ?? null;
   const ownRestore =
-    sheet?.step === 'started' && restore && restore.moment === sheet.target.moment && (restore.app ?? null) === sheet.target.app ? restore : null;
+    sheet?.step === 'started' &&
+    restore &&
+    restore.moment === sheet.target.moment &&
+    (restore.app ?? null) === sheet.target.app &&
+    restore.path === sheet.target.path
+      ? restore
+      : null;
+  const finished = ownRestore && ownRestore.status !== 'running' ? ownRestore.id : null;
+  useEffect(() => {
+    if (finished) markRestoreSeen(finished);
+  }, [finished]);
 
   return {
     source,
@@ -269,6 +290,9 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     confirm,
     addFirst,
     setAddFirst,
+    /** A wrong password or code, for its field. */
+    account,
+    setAccount,
     stopAdding,
     closeSheet,
     restore: ownRestore,

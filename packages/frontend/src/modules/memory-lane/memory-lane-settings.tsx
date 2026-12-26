@@ -11,12 +11,12 @@ import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import type { BackupCredentials } from '../system-backups/backup-api';
-import { BackupAccountFields } from '../system-backups/backup-account-fields';
+import { accountProblem, BackupAccountFields, type AccountProblem } from '../system-backups/backup-account-fields';
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
 import { shapeOf } from './lane-model';
-import { ago, dayLabel, nextLabel, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
+import { ago, dayLabel, nextLabel, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
@@ -34,6 +34,26 @@ const credentialsOf = (form: HTMLFormElement): BackupCredentials => {
   const totpCode = String(data.get('totpCode') ?? '').trim();
   return { password: String(data.get('password') ?? ''), ...(totpCode ? { totpCode } : {}) };
 };
+
+/** A refusal in plain words, or on the password or code field it is about. */
+function useRefusal() {
+  const [problem, setProblem] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountProblem | null>(null);
+  return {
+    problem,
+    account,
+    say: setProblem,
+    clear: () => {
+      setProblem(null);
+      setAccount(null);
+    },
+    fail: (error: unknown) => {
+      const field = accountProblem(error);
+      setAccount(field);
+      setProblem(field ? null : reason(error));
+    },
+  };
+}
 
 function placeLabel(history: History) {
   const { place } = history;
@@ -58,6 +78,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const foldId = useId();
   const data = query.data;
   const history = data?.available ? data : undefined;
+  const zone = history ? serverClock(history.zone) : null;
   const close = () => setFold(null);
   const backUp = () => {
     setFeedback(null);
@@ -71,7 +92,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (!history) return { tone: undefined, text: 'This server runs an older Orbis without Memory Lane. Update Orbis to use it.' };
     if (feedback) return { tone: 'danger', text: feedback };
     const { restore, run, place, moments } = history;
-    const subject = restore?.app ? [source.appName(restore.app), restore.path].filter(Boolean).join(' · ') : null;
+    const subject = restoreSubject(source.appName, restore?.app, restore?.path);
     if (restore?.status === 'rolled-back')
       return {
         tone: 'warning',
@@ -111,7 +132,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (run?.status === 'running')
       return {
         tone: undefined,
-        text: run.message ? `Backing up · ${run.message.replace(/\.$/, '')}` : 'Backing up · apps keep running',
+        text: run.message ? `Backing up · ${run.message.replace(/\.$/, '')}` : 'Backing up',
         value: run.percent === null ? undefined : `${run.percent}%`,
         action: { label: 'Cancel', run: () => cancel(run.id) },
       };
@@ -122,18 +143,6 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         value: restore.percent === null ? undefined : `${restore.percent}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => cancel(restore.id) } : undefined,
       };
-    if (
-      restore?.status === 'succeeded' &&
-      Date.now() - restore.updatedAt * 1000 < 30 * 60_000 &&
-      !(moments[0] && moments[0].at > restore.updatedAt * 1000)
-    ) {
-      const back = moments.find(({ id }) => id === restore.moment);
-      return {
-        tone: undefined,
-        text: `Put back ${subject ?? 'the whole server'}${back ? ` to ${dayLabel(back.at).toLowerCase()} ${time(back.at)}` : ''}`,
-        tail: ` · ${ago(restore.updatedAt * 1000)}`,
-      };
-    }
     if (history.keySaved === false) return { tone: undefined, text: 'The recovery key is not saved yet.' };
     const last = moments[0];
     if (!last) return { tone: undefined, text: place.folder ? 'Nothing saved on this disk yet' : 'Nothing saved yet' };
@@ -211,11 +220,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
                 history.place.folder ? IconDeviceFloppy : IconServer,
                 ['wrong', 'full'].includes(history.place.state ?? ''),
               )}
-              {chip(
-                'schedule',
-                `${scheduleLabel(history.schedule)}${history.schedule.every === 'never' ? '' : ` · ${serverClock(history.zone)}`}`,
-                IconClock,
-              )}
+              {chip('schedule', `${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`, IconClock)}
               {history.locked
                 ? chip('key', 'Locked · needs key', IconLock, true)
                 : history.keySaved === null
@@ -354,6 +359,7 @@ function ScheduleDialog({ history, onDone }: { history: History; onDone: () => v
   const { schedule: save } = useHistoryActions();
   const [draft, setDraft] = useState<HistorySchedule>(history.schedule);
   const [problem, setProblem] = useState<string | null>(null);
+  const zone = serverClock(history.zone);
   const hhmm = `${String(draft.hour).padStart(2, '0')}:${String(draft.minute).padStart(2, '0')}`;
   const clock = useTimeField({
     value: hhmm,
@@ -423,7 +429,7 @@ function ScheduleDialog({ history, onDone }: { history: History; onDone: () => v
           <p className="mls-quiet">
             {draft.every === 'never'
               ? 'Moments are only added by hand and before updates.'
-              : `Times follow the server clock · ${serverClock(history.zone)}. Each app stops briefly during a backup.`}
+              : `${zone ? `The time is in the server’s zone, ${zone}. ` : ''}Each app stops briefly during a backup.`}
           </p>
           {problem ? (
             <p className="mls-problem" role="alert">
@@ -441,15 +447,16 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
   const { move } = useHistoryActions();
   const { place } = history;
   const [where, setWhere] = useState<'orbis' | 'folder'>(place.folder ? 'folder' : 'orbis');
-  const [problem, setProblem] = useState<string | null>(null);
+  const refusal = useRefusal();
+  const { problem } = refusal;
   const id = useId();
   const keyFirst = where === 'folder' && history.keySaved === false;
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
     const folder = where === 'folder' ? String(new FormData(form).get('folder') ?? '').trim() : null;
-    setProblem(null);
-    move.mutate({ folder, credentials: credentialsOf(form) }, { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
+    refusal.clear();
+    move.mutate({ folder, credentials: credentialsOf(form) }, { onSuccess: onDone, onError: refusal.fail });
   };
   return (
     <>
@@ -493,11 +500,14 @@ function PlaceDialog({ history, onDone }: { history: History; onDone: () => void
               {keyFirst ? (
                 <p className="mls-warn">Save the recovery key first. Without it a disk with moments cannot be opened on another server.</p>
               ) : (
-                <BackupAccountFields id={`${id}-account`} label="Account password" disabled={move.isPending} />
+                <BackupAccountFields id={`${id}-account`} label="Account password" disabled={move.isPending} problem={refusal.account} />
               )}
             </div>
           </Grow>
-          <p className="mls-quiet">Nothing is moved. Moments from before stay where they are and come back when you choose that place again.</p>
+          <p className="mls-quiet">
+            {where === 'folder' ? 'Orbis makes the folder if it is missing. ' : ''}Nothing is moved. Moments from before stay where they are and come
+            back when you choose that place again.
+          </p>
           {problem ? (
             <p className="mls-problem" role="alert">
               {problem}
@@ -514,7 +524,8 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
   const { keySaved, unlock, beginNew } = useHistoryActions();
   const [key, setKey] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const refusal = useRefusal();
+  const { problem } = refusal;
   const [copied, setCopied] = useState(false);
   const [fresh, setFresh] = useState(false);
   const id = useId();
@@ -529,12 +540,12 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
     const submit = (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
       const data = event.currentTarget;
-      setProblem(null);
-      if (fresh) beginNew.mutate(credentialsOf(data), { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
+      refusal.clear();
+      if (fresh) beginNew.mutate(credentialsOf(data), { onSuccess: onDone, onError: refusal.fail });
       else
         unlock.mutate(
           { recoveryKey: String(new FormData(data).get('recoveryKey') ?? '').trim(), credentials: credentialsOf(data) },
-          { onSuccess: onDone, onError: (error) => setProblem(reason(error)) },
+          { onSuccess: onDone, onError: refusal.fail },
         );
     };
     const busy = unlock.isPending || beginNew.isPending;
@@ -549,7 +560,7 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
               {fresh ? (
                 <div className="mls-form">
                   <p className="mls-quiet">Nothing is deleted. The old history stays on the disk and opens again with its key.</p>
-                  <BackupAccountFields id={`${id}-new`} label="Account password" disabled={busy} />
+                  <BackupAccountFields id={`${id}-new`} label="Account password" disabled={busy} problem={refusal.account} />
                 </div>
               ) : (
                 <div className="mls-form">
@@ -564,7 +575,7 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
                     maxLength={512}
                     disabled={busy}
                   />
-                  <BackupAccountFields id={`${id}-unlock`} label="Account password" disabled={busy} />
+                  <BackupAccountFields id={`${id}-unlock`} label="Account password" disabled={busy} problem={refusal.account} />
                   <button type="button" className="mls-link" onClick={() => setFresh(true)} disabled={busy}>
                     Start a new history instead
                   </button>
@@ -588,20 +599,20 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = event.currentTarget;
-    setProblem(null);
+    refusal.clear();
     if (!key) {
       setReading(true);
       try {
         setKey(await readRecoveryKey(credentialsOf(data)));
       } catch (error) {
-        setProblem(reason(error));
+        refusal.fail(error);
       } finally {
         setReading(false);
       }
       return;
     }
     if (history.keySaved) return onDone();
-    keySaved.mutate(String(new FormData(data).get('end') ?? '').trim(), { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
+    keySaved.mutate(String(new FormData(data).get('end') ?? '').trim(), { onSuccess: onDone, onError: refusal.fail });
   };
   const copy = async () => {
     if (!key) return;
@@ -609,7 +620,7 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
       await navigator.clipboard.writeText(key);
       setCopied(true);
     } catch {
-      setProblem('Copying is not allowed here. Select the key and copy it by hand.');
+      refusal.say('Copying is not allowed here. Select the key and copy it by hand.');
     }
   };
   const groups = key?.replace(/[^0-9a-z]/gi, '').match(/.{1,4}/g) ?? [];
@@ -654,7 +665,7 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
                 )}
               </div>
             ) : (
-              <BackupAccountFields id={`${id}-show`} label="Account password" disabled={busy} />
+              <BackupAccountFields id={`${id}-show`} label="Account password" disabled={busy} problem={refusal.account} />
             )}
           </Grow>
           {alert}

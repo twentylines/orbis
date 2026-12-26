@@ -234,10 +234,15 @@ describe('putting back', () => {
 });
 
 describe('schedule clock', () => {
-  test('uses the server zone even before the first schedule and beyond UTC+12', () => {
-    expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: 840 })).toBe('Pacific/Kiritimati (UTC+14)');
-    expect(serverClock({ name: null, offsetMinutes: 345 })).toBe('UTC+5:45');
-    expect(serverClock(undefined)).toBe('server time');
+  test('names the server zone only when its clock differs from the browser', () => {
+    const at = Date.UTC(2026, 11, 26, 12);
+    const browser = -new Date(at).getTimezoneOffset();
+    expect(serverClock({ name: 'Here/Same', offsetMinutes: browser }, at)).toBeNull();
+    const other = browser === 840 ? 0 : 840;
+    expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: other }, at)).toBe('Pacific/Kiritimati');
+    expect(serverClock({ name: null, offsetMinutes: browser === 345 ? 330 : 345 }, at)).toBe(browser === 345 ? 'UTC+5:30' : 'UTC+5:45');
+    expect(serverClock(undefined, at)).toBeNull();
+    expect(serverClock(null, at)).toBeNull();
     expect(utcLabel(0)).toBe('UTC');
     expect(utcLabel(330)).toBe('UTC+5:30');
     expect(utcLabel(-300)).toBe('UTC−5');

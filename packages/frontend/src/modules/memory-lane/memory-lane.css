@@ -1409,6 +1409,19 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.ml-found {
+  height: 52px;
+}
+.ml-found img {
+  border-radius: 5px;
+}
+.ml-file-where {
+  display: block;
+  overflow: hidden;
+  color: var(--ml-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
 .ml-file-size,
 .ml-file-date {
   color: var(--ml-muted);

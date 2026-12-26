@@ -1,11 +1,11 @@
-import { IconAlertTriangle, IconCheck, IconChevronDown, IconClockHour4 } from '@tabler/icons-react';
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconClockHour4, IconFile } from '@tabler/icons-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
 import { canClose, canConfirm, replacedApps, safetyOf, targetsOf, type PutBack } from './lane-model';
-import { dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
+import { baseName, dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 
 export function NotIncluded({ notes }: { notes: readonly string[] }) {
@@ -31,7 +31,19 @@ function Mark({ state, number }: { state: 'done' | 'warn' | 'current' | 'later';
   return <span className="ml-step-mark">{state === 'done' ? <IconCheck size={14} stroke={2.2} aria-hidden="true" /> : number}</span>;
 }
 
-function CheckFacts({ check, whole, name, appName }: { check: HistoryCheck; whole: boolean; name: string; appName: (urn: string) => string }) {
+function CheckFacts({
+  check,
+  whole,
+  name,
+  item,
+  appName,
+}: {
+  check: HistoryCheck;
+  whole: boolean;
+  name: string;
+  item: string | null;
+  appName: (urn: string) => string;
+}) {
   const { replaces, returns, left } = replacedApps(check);
   return (
     <dl className="ml-check">
@@ -53,12 +65,12 @@ function CheckFacts({ check, whole, name, appName }: { check: HistoryCheck; whol
       <div>
         <dt>Contents</dt>
         <dd>
-          {whole ? `Orbis and ${replaces.length + returns.length} apps` : name} · <span className="ml-num">{size(check.bytes)}</span>
+          {whole ? `Orbis and ${replaces.length + returns.length} apps` : (item ?? name)} · <span className="ml-num">{size(check.bytes)}</span>
         </dd>
       </div>
       <div>
         <dt>Replaces</dt>
-        <dd>{whole ? `Settings, accounts and the data of ${replaces.length} apps` : `${name}’s data`}</dd>
+        <dd>{whole ? `Settings, accounts and the data of ${replaces.length} apps` : item ? `${item} in ${name}` : `${name}’s data`}</dd>
       </div>
       {returns.length ? (
         <div>
@@ -77,7 +89,7 @@ function CheckFacts({ check, whole, name, appName }: { check: HistoryCheck; whol
 }
 
 function confirmButtonLabel(state: PutBack, name: string, retry: boolean) {
-  if (state.step === 'ready' || retry) return state.target.app ? `Put back ${name}` : 'Put back whole server';
+  if (state.step === 'ready' || retry) return state.target.path ? 'Put back' : state.target.app ? `Put back ${name}` : 'Put back whole server';
   if (state.step === 'adding') return 'Adding a moment…';
   if (state.step === 'going') return 'Putting back…';
   return 'Check again';
@@ -88,7 +100,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
   const state = lane.sheet;
   const { source } = lane;
   const [choosing, setChoosing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+
   const stop = lane.current;
   const step = state?.step;
   useEffect(() => {
@@ -99,16 +111,20 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
   const targets = targetsOf(stop, lane.scope);
   const whole = state.target.app === null;
   const name = state.target.app ? source.appName(state.target.app) : 'the whole server';
+  const item = state.target.path ? baseName(state.target.path) : null;
+  const subject = item ?? name;
+  const account = lane.account;
   const check = 'check' in state ? state.check : null;
   const when = `${dayLabelLower(moment.at)} at ${time(moment.at)}`;
   const gone = check?.gone ?? [];
   const closing = canClose(state);
   const restore = lane.restore;
+  const keptAt = restore?.safetyMoment ? lane.stops.find((each) => each.kind === 'moment' && each.moment.id === restore.safetyMoment) : undefined;
   const proof = source.proof.restore;
   const retry = state.step === 'refused' && canConfirm(state, source.operator, Date.now());
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setError(null);
+    lane.setAccount(null);
     if (state.step !== 'ready' && !retry) {
       void lane.runCheck();
       return;
@@ -117,7 +133,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
     const password = form.get('password');
     const code = form.get('totpCode');
     if (proof && (typeof password !== 'string' || !password)) {
-      setError('Type your account password to put this back.');
+      lane.setAccount({ field: 'password', message: 'Type your account password to put this back.' });
       return;
     }
     void lane.confirm(
@@ -152,6 +168,13 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                 <span>
                   Everything <span className="ml-muted">· Orbis, accounts and {stop.shape.apps.length} apps</span>
                 </span>
+              ) : item ? (
+                <>
+                  <IconFile size={20} aria-hidden="true" />
+                  <span>
+                    {item} <span className="ml-muted">· from {name}</span>
+                  </span>
+                </>
               ) : (
                 <>
                   <img src={source.appIcon(state.target.app as string)} alt="" width={20} height={20} />
@@ -162,6 +185,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
               )}
             </span>
             {targets.length > 1 &&
+            !item &&
             (step === 'ready' || step === 'expired' || step === 'check-failed' || step === 'refused' || step === 'checking') ? (
               <button type="button" className="ml-link ml-step-change" aria-expanded={choosing} onClick={() => setChoosing(!choosing)}>
                 Change
@@ -226,7 +250,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                 </span>
               </p>
             ) : null}
-            {check && state.step !== 'expired' ? <CheckFacts check={check} whole={whole} name={name} appName={source.appName} /> : null}
+            {check && state.step !== 'expired' ? <CheckFacts check={check} whole={whole} name={name} item={item} appName={source.appName} /> : null}
             {check && gone.length && state.step !== 'expired' ? (
               <div className="ml-gone" role="note">
                 <p>
@@ -254,7 +278,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
               <h3>Confirm</h3>
             </div>
             <div className="ml-step-body">
-              <p className="ml-confirm-title">{whole ? `Put back the whole server to ${when}?` : `Put back ${name} to ${when}?`}</p>
+              <p className="ml-confirm-title">{whole ? `Put back the whole server to ${when}?` : `Put back ${subject} to ${when}?`}</p>
               {whole && check ? (
                 <>
                   <p className="ml-danger">
@@ -278,12 +302,18 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
               ) : (
                 <>
                   <p className="ml-danger">
-                    <b>Replaces {name}’s current data.</b> {name} stops for a moment.
+                    <b>{item ? `Replaces ${item} in ${name}.` : `Replaces ${name}’s current data.`}</b> {name} stops for a moment.
                   </p>
-                  <p className="ml-kept">
-                    <IconCheck size={16} aria-hidden="true" />
-                    <span>{name} as it is now is kept first, automatically.</span>
-                  </p>
+                  {check && safetyOf(check).warning ? null : (
+                    <p className="ml-kept">
+                      <IconCheck size={16} aria-hidden="true" />
+                      <span>
+                        {item
+                          ? `The present ${item} is kept in a new moment first, so you can take it out again.`
+                          : `${name} as it is now is kept first, automatically.`}
+                      </span>
+                    </p>
+                  )}
                 </>
               )}
               {check && safetyOf(check).warning ? (
@@ -294,9 +324,16 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                   </span>
                 </p>
               ) : null}
-              {proof && (step === 'ready' || retry) ? (
+              {proof && (step === 'ready' || step === 'going' || retry) ? (
                 <div className="ml-proof">
-                  <Input name="password" label="Your account password" type="password" autoComplete="current-password" maxLength={1024} />
+                  <Input
+                    name="password"
+                    label="Your account password"
+                    type="password"
+                    autoComplete="current-password"
+                    maxLength={1024}
+                    error={account?.field === 'password' ? account.message : undefined}
+                  />
                   {source.proof.code ? (
                     <Input
                       name="totpCode"
@@ -305,12 +342,12 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                       autoComplete="one-time-code"
                       pattern="[0-9]{6}"
                       maxLength={6}
+                      error={account?.field === 'totp' ? account.message : undefined}
                     />
                   ) : null}
                 </div>
               ) : null}
-              {error ? <p className="ml-problem">{error}</p> : null}
-              {state.step === 'refused' ? (
+              {state.step === 'refused' && !(account && proof) ? (
                 <p className="ml-problem" role="alert">
                   <IconAlertTriangle size={16} aria-hidden="true" />
                   <span>{state.reason}</span>
@@ -328,8 +365,17 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
             </div>
             <div className="ml-step-body">
               <p className={restore?.status === 'rolled-back' ? 'ml-problem' : undefined}>
-                {restore?.message ?? (whole ? 'Orbis is putting the server back. It restarts on its own.' : `Putting back ${name}.`)}
+                {restore?.message ?? (whole ? 'Orbis is putting the server back. It restarts on its own.' : `Putting back ${subject}.`)}
               </p>
+              {restore?.status === 'succeeded' && !whole && keptAt?.kind === 'moment' ? (
+                <p className="ml-kept">
+                  <IconCheck size={16} aria-hidden="true" />
+                  <span>
+                    {item ? 'The version it replaced' : `${name} as it was before`} is kept in the moment of {dayLabelLower(keptAt.moment.at)} at{' '}
+                    <span className="ml-num">{time(keptAt.moment.at)}</span>.
+                  </span>
+                </p>
+              ) : null}
               {restore?.status === 'running' ? (
                 <div className="ml-progress" role="progressbar" aria-label="Putting back" aria-valuenow={restore.percent ?? undefined}>
                   <span style={{ transform: `scaleX(${(restore.percent ?? 0) / 100})` }} data-unknown={restore.percent === null ? '' : undefined} />
