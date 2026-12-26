@@ -322,7 +322,7 @@ function Permission({
           </button>
           {action.similar ? (
             <label>
-              <input type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
+              <input part="checkbox" type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
               Always allow {action.similar} here
             </label>
           ) : null}

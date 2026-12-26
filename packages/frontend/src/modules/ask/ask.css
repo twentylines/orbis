@@ -816,6 +816,9 @@ output.ask-compaction::after,
   color: var(--desktop-muted);
   font-size: 0.875rem;
 }
+:root[data-orbis-theme] .ask-answers > label {
+  margin: 0;
+}
 .ask-answers > label > input {
   flex: none;
   width: 18px;
