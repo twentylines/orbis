@@ -59,6 +59,7 @@ const extras: { right: Right; field: string; label: string; hint: string; onlyFu
     onlyFull: true,
   },
 ];
+const extrasOf = (access: Access) => (access === 'view' ? [] : extras.filter(({ onlyFull }) => !onlyFull || access === 'full'));
 const lifetimes = { 30: '30 days', 90: '90 days', 365: '1 year' } as const;
 
 const date = (value: number) => new Date(value).toLocaleDateString(undefined, { dateStyle: 'medium' });
@@ -192,44 +193,42 @@ function Permissions({ app, onChanged, onRemove }: { app: AgentApp; onChanged: (
     <>
       <DialogDescription>{`${accessLabels[app.access]}. You can also let it do this:`}</DialogDescription>
       <DialogSection className="agent-rights">
-        {extras
-          .filter(({ onlyFull }) => !onlyFull || app.access === 'full')
-          .map(({ right, field, label, hint }) => {
-            const allowed = app.rights.includes(right);
-            return (
-              <div key={right}>
-                <Switch
-                  id={`${id}-${right}`}
-                  label={label}
-                  aria-describedby={`${id}-${right}-hint`}
-                  checked={allowed || asking === right}
-                  disabled={busy}
-                  onCheckedChange={(on) => {
-                    change.reset();
-                    if (on) setAsking(right);
-                    else if (allowed) change.mutate({ field, allow: false });
-                    else setAsking(undefined);
+        {extrasOf(app.access).map(({ right, field, label, hint }) => {
+          const allowed = app.rights.includes(right);
+          return (
+            <div key={right}>
+              <Switch
+                id={`${id}-${right}`}
+                label={label}
+                aria-describedby={`${id}-${right}-hint`}
+                checked={allowed || asking === right}
+                disabled={busy}
+                onCheckedChange={(on) => {
+                  change.reset();
+                  if (on) setAsking(right);
+                  else if (allowed) change.mutate({ field, allow: false });
+                  else setAsking(undefined);
+                }}
+              />
+              <p id={`${id}-${right}-hint`}>{hint}</p>
+              <Grow open={asking === right && !allowed}>
+                <form
+                  ref={asking === right ? proof : undefined}
+                  className="agent-connect-form"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    change.mutate({ field, allow: true, proof: new FormData(event.currentTarget) });
                   }}
-                />
-                <p id={`${id}-${right}-hint`}>{hint}</p>
-                <Grow open={asking === right && !allowed}>
-                  <form
-                    ref={asking === right ? proof : undefined}
-                    className="agent-connect-form"
-                    onSubmit={(event) => {
-                      event.preventDefault();
-                      change.mutate({ field, allow: true, proof: new FormData(event.currentTarget) });
-                    }}
-                  >
-                    <BackupAccountFields id={`${id}-${right}`} label="Your Orbis password" disabled={busy} />
-                    <Button type="submit" intent="primary" loading={busy}>
-                      Allow
-                    </Button>
-                  </form>
-                </Grow>
-              </div>
-            );
-          })}
+                >
+                  <BackupAccountFields id={`${id}-${right}`} label="Your Orbis password" disabled={busy} />
+                  <Button type="submit" intent="primary" loading={busy}>
+                    Allow
+                  </Button>
+                </form>
+              </Grow>
+            </div>
+          );
+        })}
       </DialogSection>
       {change.error ? <DialogFeedback variant="danger">{change.error.message}</DialogFeedback> : null}
       <DialogFooter>
@@ -338,7 +337,7 @@ export function OrbisIntegration() {
                   <strong>{app.name}</strong>
                   <small>{`${accessLabels[app.access]}. ${appState(app)}`}</small>
                 </div>
-                {app.active ? (
+                {app.active && app.access !== 'view' ? (
                   <Button type="button" aria-label={`Permissions of ${app.name}`} onClick={() => setManaging(app.id)}>
                     Permissions
                   </Button>
