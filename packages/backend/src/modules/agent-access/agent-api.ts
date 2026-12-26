@@ -41,7 +41,7 @@ export class AgentApi {
     if (method !== 'GET') await this.beforeWrite?.();
     const origin = `http://127.0.0.1:${this.port}`;
     const multipart = body instanceof FormData;
-    const timeout = AbortSignal.timeout(5 * 60_000);
+    const timeout = AbortSignal.timeout(path === '/api/system/platform-access/apps' ? 1500 : 5 * 60_000);
     const response = await fetch(origin + path, {
       method,
       redirect: 'error',

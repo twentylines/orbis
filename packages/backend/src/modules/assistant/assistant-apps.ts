@@ -1,7 +1,8 @@
+import { interruptible } from '@/common/interruptible';
 import { isRecord } from '@/common/values';
 import { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
-import { appStatus } from '../agent-access/addresses';
+import { appStatus, privateRoutes } from '../agent-access/addresses';
 import type Dockerode from 'dockerode';
 import { AppHeldException, enterAppChange } from '@/common/app-changes';
 import { enterBackupMutation } from '@/common/backup-maintenance';
@@ -85,18 +86,6 @@ export const appTitles: Record<string, string> = {
 export function commandCode(input: Input) {
   if (input.command) return String(input.command) + (input.stdin === undefined ? '' : `\n\nStandard input:\n${input.stdin}`);
   return JSON.stringify(input, null, 2);
-}
-
-export async function interruptible<T>(signal: AbortSignal, start: () => Promise<T>) {
-  signal.throwIfAborted();
-  const stopped = Promise.withResolvers<never>();
-  const stop = () => stopped.reject(signal.reason);
-  signal.addEventListener('abort', stop, { once: true });
-  try {
-    return await Promise.race([start(), stopped.promise]);
-  } finally {
-    signal.removeEventListener('abort', stop);
-  }
 }
 
 const wrapper = `IFS= read -r data || exit 125
@@ -237,9 +226,9 @@ export class AppTools {
             ? appRequest(main, { path: '/', method: 'HEAD' }, new Map(), AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(() => null)
             : null,
           appFile(this.root, app, '', 'list_app_files', signal).catch(() => null),
-          api.get('/system/platform-access/apps').catch(() => null),
+          privateRoutes(api),
         ]);
-        const { addresses } = appStatus(found, {
+        const { addresses, configuredAddresses } = appStatus(found, {
           settings: { ...this.settings, internalIp: this.ip },
           routes: isRecord(privateAccess) && isRecord(privateAccess.apps) ? privateAccess.apps : {},
           tasks: new Map(),
@@ -248,6 +237,7 @@ export class AppTools {
           addresses.find((item) => item.reachable !== false && item.label === 'Domain') ?? addresses.find((item) => item.reachable !== false);
         return {
           address: address?.url,
+          configuredAddresses,
           addresses,
           main: main?.main,
           status: status?.status ?? null,

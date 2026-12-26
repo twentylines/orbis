@@ -1,5 +1,5 @@
 import { matchesAction } from './action-search';
-import { interruptible } from '../assistant/assistant-apps';
+import { interruptible } from '@/common/interruptible';
 import type { Secrets } from '../assistant/assistant-secrets';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord, sameJson } from '@/common/values';

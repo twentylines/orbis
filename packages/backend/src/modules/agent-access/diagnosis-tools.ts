@@ -1,5 +1,5 @@
 import { privateName } from '../assistant/assistant-secrets';
-import { interruptible } from '../assistant/assistant-apps';
+import { interruptible } from '@/common/interruptible';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { containerReadiness } from '../system/container-telemetry.service';
 import { appNetwork, appStatus as destinations } from './addresses';

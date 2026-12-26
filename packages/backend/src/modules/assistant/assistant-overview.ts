@@ -113,8 +113,17 @@ export class AssistantOverview implements NestInterceptor {
   constructor(private readonly config: ConfigurationService) {}
   intercept(context: ExecutionContext, next: CallHandler) {
     const request = context.switchToHttp().getRequest<Request>();
-    if (request.method !== 'GET' || request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
+    if (request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
     const path = request.path.replace(/^\/api\//, '/');
+    if (request.method !== 'GET') {
+      if (
+        !/^\/(?:app-lifecycle|apps|widgets|desktop-preferences|themes|system-backups|backups|user-settings|host-updates|system\/platform-access|tasks)(?:\/|$)/.test(
+          path,
+        )
+      )
+        return next.handle();
+      return next.handle().pipe(tap({ next: () => this.clear(), error: () => this.clear() }));
+    }
     if (!paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
     const id = request.user.id;
     return next.handle().pipe(
@@ -134,9 +143,12 @@ export class AssistantOverview implements NestInterceptor {
   }
   read(id: number) {
     const samples = this.samples.get(id);
+    const observedAt: Record<string, number> = {};
     const get = (path: string) => {
       const sample = samples?.get(path);
-      return sample && Date.now() - sample.at < 300000 ? sample.value : undefined;
+      if (!sample || Date.now() - sample.at >= 300000) return undefined;
+      observedAt[path] = sample.at;
+      return sample.value;
     };
     const settings = this.config.get('userSettings');
     const apps = get('/apps/installed') as InstalledApp[] | undefined;
@@ -145,6 +157,7 @@ export class AssistantOverview implements NestInterceptor {
     const alerts = get('/tasks');
     const { workspace, ...look } = (get('/desktop-preferences') ?? {}) as Values;
     const summary = {
+      observedAt,
       server: serverAddresses(settings, get('/system/platform-access')).map((item) => item.url),
       look: Object.keys(look).length ? look : undefined,
       home: isRecord(workspace) ? homeSummary(workspace as Workspace, get('/widgets/places')) : undefined,

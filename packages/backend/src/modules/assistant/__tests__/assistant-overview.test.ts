@@ -5,8 +5,8 @@ import { AssistantOverview } from '../assistant-overview';
 
 it('projects a bounded, account-specific summary from existing dashboard reads', () => {
   const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
-  const record = (path: string, value: unknown) => {
-    const request = { method: 'GET', path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
+  const record = (path: string, value: unknown, method = 'GET') => {
+    const request = { method, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
     overview
       .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => of(value) })
       .subscribe();
@@ -66,6 +66,9 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
     memoryLane: { last: 'tue 2026-12-22 02:00', next: 'none, the schedule is off' },
   });
   expect(Buffer.byteLength(JSON.stringify(overview.read(1)))).toBeLessThan(4600);
+  expect(overview.read(1)).toMatchObject({ observedAt: { '/apps/installed': expect.any(Number) } });
+  record('app-lifecycle/demo:store/stop', {}, 'POST');
+  expect(overview.read(1)).not.toHaveProperty('apps');
   overview.clear();
   expect(overview.read(1)).not.toHaveProperty('apps');
 });

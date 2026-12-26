@@ -387,3 +387,18 @@ it('refuses raw credentials and private references outside the matching proof fi
   await expect(plan({ action: 'update_custom_app', params: { urn: app }, body: { config: { password: 'raw-password' } } })).rejects.toThrow();
   await expect(plan({ action: 'cluster_address', body: { url: '{{secret:password}}' } })).rejects.toThrow();
 });
+
+it('still gives a LAN address if Docker hangs and separates pending ports', async () => {
+  const app = { status: 'running', port: 8096, openPort: true, pendingRestart: false };
+  const api = fromPartial<AgentApi>({
+    call: async () => ({ userSettings: { internalIp: '10.1.1.8' } }),
+    get: async (route: string) => {
+      if (route === '/system/platform-access/apps' && !app.pendingRestart) return new Promise(() => {});
+      return { installed: [{ app, info: { urn: 'test:store' }, metadata: {} }] };
+    },
+  });
+  const run = () => agentTools.list_apps?.run({}, fromPartial({ api }));
+  expect(await run()).toMatchObject([{ addresses: [{ url: 'http://10.1.1.8:8096/' }] }]);
+  app.pendingRestart = true;
+  expect(await run()).toMatchObject([{ addresses: [], configuredAddresses: [{ url: 'http://10.1.1.8:8096/' }] }]);
+}, 4000);
