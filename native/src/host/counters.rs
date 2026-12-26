@@ -71,6 +71,7 @@ pub(super) fn space(path: &Path) -> io::Result<(u64, u64, u64)> {
 }
 
 pub(super) struct Mount {
+    pub id: String,
     pub kind: String,
     pub source: String,
     pub root: String,
@@ -233,6 +234,7 @@ impl Counters {
                 mounts.insert(
                     mount,
                     Mount {
+                        id: fields[0].to_owned(),
                         kind: kind.chars().take(128).collect(),
                         read_only,
                         source: right.split_whitespace().nth(1).unwrap_or(fields[2]).to_owned(),

@@ -11,7 +11,8 @@ use std::io;
 use std::os::fd::{AsRawFd, FromRawFd};
 use std::os::unix::{ffi::OsStrExt, fs::MetadataExt};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, Mutex, mpsc};
+use std::process::{Command, Stdio};
+use std::sync::{Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 const LIMIT: Duration = Duration::from_secs(8);
@@ -260,7 +261,7 @@ impl Walk {
     }
 }
 
-fn deleted_files(proc: &Path, until: Instant) -> HashMap<u64, u64> {
+fn deleted_files(proc: &Path, local: &HashSet<String>, until: Instant) -> HashMap<u64, u64> {
     let mut sizes = HashMap::new();
     let mut seen = HashSet::new();
     for process in crate::files::items(proc) {
@@ -274,7 +275,12 @@ fn deleted_files(proc: &Path, until: Instant) -> HashMap<u64, u64> {
             if Instant::now() >= until || seen.len() >= 8192 {
                 return sizes;
             }
-            if let Ok(meta) = fs::metadata(fd.path())
+            let info = process.path().join("fdinfo").join(fd.file_name());
+            if sample::read(&info, 4096).is_ok_and(|text| {
+                text.lines()
+                    .filter_map(|line| line.strip_prefix("mnt_id:"))
+                    .any(|id| local.contains(id.trim()))
+            }) && let Ok(meta) = fs::metadata(fd.path())
                 && meta.is_file()
                 && meta.nlink() == 0
                 && seen.insert((meta.dev(), meta.ino()))
@@ -294,6 +300,7 @@ fn collect(
     until: Instant,
 ) -> io::Result<Value> {
     let mut disks: BTreeMap<(String, String), BTreeMap<PathBuf, PathBuf>> = BTreeMap::new();
+    let mut local = HashSet::new();
     let mut omitted = 0;
     for (mount, info) in counters.mounts()? {
         let path = PathBuf::from(OsStr::from_bytes(&mount));
@@ -324,6 +331,7 @@ fn collect(
         if !fs::symlink_metadata(&path).is_ok_and(|m| m.is_dir()) {
             continue;
         }
+        local.insert(info.id);
         let btrfs = info.kind == "btrfs";
         let mounts = disks.entry((info.kind, info.source)).or_default();
         let at = PathBuf::from(info.root);
@@ -347,7 +355,7 @@ fn collect(
         }
     }
     let mut deleted = if folder.is_none() {
-        deleted_files(&counters.proc, Instant::now() + Duration::from_millis(250))
+        deleted_files(&counters.proc, &local, Instant::now() + Duration::from_millis(250))
     } else {
         HashMap::new()
     };
@@ -418,7 +426,7 @@ fn collect(
     )
 }
 
-pub(super) fn read(body: &Value, counters: Arc<Counters>, root: Option<PathBuf>) -> io::Result<Value> {
+fn options(body: &Value) -> io::Result<(Option<PathBuf>, usize)> {
     if !body.is_object()
         || body.get("folder").is_some_and(|v| !v.is_string())
         || body.get("depth").is_some_and(|v| !v.is_u64())
@@ -430,27 +438,58 @@ pub(super) fn read(body: &Value, counters: Arc<Counters>, root: Option<PathBuf>)
     if !(1..=4).contains(&depth) || folder.as_deref().is_some_and(|path| !valid(path)) {
         return Err(refuse("Choose a listed folder and depth 1 to 4."));
     }
+    Ok((folder, depth as usize))
+}
+
+pub fn work(input: &str) -> io::Result<()> {
+    let (folder, depth) = options(&serde_json::from_str(input)?)?;
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+        libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
+    }
+    let value = collect(
+        &Counters::new("/proc", "/sys"),
+        crate::config::Config::load().root.as_deref(),
+        folder.as_deref(),
+        depth,
+        Instant::now() + LIMIT,
+    )?;
+    serde_json::to_writer(io::stdout(), &value)?;
+    Ok(())
+}
+
+pub(super) fn read(body: &Value) -> io::Result<Value> {
+    let (folder, depth) = options(body)?;
+    let _guard = BUSY.try_lock().map_err(|_| refuse("A disk scan is already running."))?;
+    let mut request = json!({"depth":depth});
+    if let Some(path) = folder {
+        request["folder"] = json!(path);
+    }
+    let mut child = Command::new("/proc/self/exe")
+        .arg("disk-use-work")
+        .arg(request.to_string())
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let stdout = child.stdout.take().unwrap();
     let (tx, rx) = mpsc::sync_channel(1);
-    std::thread::Builder::new().name("disk-use".into()).spawn(move || {
-        let Ok(_guard) = BUSY.try_lock() else {
-            let _ = tx.send(Err(refuse("A disk scan is already running.")));
-            return;
-        };
-        unsafe {
-            libc::setpriority(libc::PRIO_PROCESS, 0, 19);
-            libc::syscall(libc::SYS_ioprio_set, 1, 0, 3 << 13);
+    std::thread::spawn(move || {
+        let _ = tx.send(serde_json::from_reader(stdout));
+    });
+    let result = rx.recv_timeout(LIMIT + Duration::from_secs(1));
+    if result.is_err() {
+        let _ = child.kill();
+    }
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    match result {
+        Ok(value) => value.map_err(|_| refuse("The scan failed. Choose a folder on a listed local disk.")),
+        Err(_) => {
+            Ok(json!({"partial":true,"disks":[],"reason":"A disk stopped responding. Retry with a single folder."}))
         }
-        let _ = tx.send(collect(
-            &counters,
-            root.as_deref(),
-            folder.as_deref(),
-            depth as usize,
-            Instant::now() + LIMIT,
-        ));
-    })?;
-    rx.recv_timeout(LIMIT + Duration::from_secs(1)).unwrap_or_else(|_| {
-        Ok(json!({"partial":true,"disks":[],"reason":"A disk stopped responding. Retry with a single folder."}))
-    })
+    }
 }
 
 #[cfg(test)]
@@ -558,7 +597,12 @@ mod tests {
             )
             .unwrap();
         }
-        let deleted = deleted_files(&root, Instant::now() + LIMIT);
+        fs::create_dir_all(root.join("10/fdinfo")).unwrap();
+        for i in 1..=2 {
+            fs::write(root.join(format!("10/fdinfo/{i}")), "mnt_id: 17\n").unwrap();
+        }
+        assert!(deleted_files(&root, &HashSet::from(["18".into()]), Instant::now() + LIMIT).is_empty());
+        let deleted = deleted_files(&root, &HashSet::from(["17".into()]), Instant::now() + LIMIT);
         assert_eq!(deleted[&meta.dev()], meta.blocks() * 512);
     }
 }

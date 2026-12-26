@@ -8,7 +8,7 @@ mod assistant_sign_in;
 mod battery;
 pub mod counters;
 mod dbus;
-mod disk_use;
+pub mod disk_use;
 mod doors;
 pub mod drives;
 mod nearby;
@@ -150,10 +150,7 @@ impl Host {
             ("POST", "/v1/app-windows") => answered(200, self.windows.open(&body)),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
-            ("POST", "/v1/disk-use") => answered(
-                200,
-                disk_use::read(&body, self.counters.clone(), self.config.root.clone()),
-            ),
+            ("POST", "/v1/disk-use") => answered(200, disk_use::read(&body)),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
