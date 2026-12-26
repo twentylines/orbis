@@ -110,6 +110,48 @@ it('redacts Umbrel credentials from app log output without changing native logs'
   expect(redact?.('read generated-value in configuration')).toBe('read [hidden] in configuration');
 });
 
+describe('an app whose images are not on this server', () => {
+  const answers = (...failures: string[]) =>
+    spawn.mockImplementation(() => {
+      const child = new EventEmitter() as EventEmitter & { stdout: EventEmitter; stderr: EventEmitter };
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      const failure = failures.shift();
+      process.nextTick(() => {
+        if (failure) child.stderr.emit('data', Buffer.from(failure));
+        child.emit('close', failure ? 1 : 0);
+      });
+      return child;
+    });
+  const missing = `Error response from daemon: No such image: ${image}`;
+
+  it('downloads them by name, as after a move to another server', async () => {
+    const { path: pins } = await retain();
+    answers(missing);
+    await service.composeApp(urn, 'up --detach');
+    expect(spawn.mock.calls.map(([, args]) => [args.includes(pins), args.includes('never')])).toEqual([
+      [true, true],
+      [false, false],
+    ]);
+    expect(await service.readAppImagePins(urn)).toBeNull();
+  });
+
+  it('says why when they cannot be downloaded either, and tries only once', async () => {
+    await retain();
+    answers(missing, missing, missing);
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('No such image');
+    expect(spawn).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps them for every other failure', async () => {
+    await retain();
+    answers('Error response from daemon: port is already allocated');
+    await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow();
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(await service.readAppImagePins(urn)).not.toBeNull();
+  });
+});
+
 describe('uninstall active-image cleanup', () => {
   async function installed() {
     const appInstalledDir = path.join(root, 'apps/test/app');
