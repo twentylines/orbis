@@ -453,7 +453,7 @@ describe('publishing', () => {
     }
     for (const person of ['agent', 'member', 'operator'] as const) await call('post', '/api/themes/publishing/hills/request', person).expect(403);
     const refused = await call('post', '/api/themes/publishing/hills/request', 'publisher').expect(409);
-    expect(refused.body.message).toBe('This server has no theme store.');
+    expect(refused.body.message).toBe('This theme store does not take themes from Orbis yet.');
     expect((await call('get', '/api/themes/publishing', 'agent').expect(200)).body).toMatchObject({ available: false, waiting: [] });
   });
 
