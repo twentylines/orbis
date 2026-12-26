@@ -57,9 +57,9 @@ it('puts steps of the same kind into one line and shows what each of them did on
   await user.click(screen.getByRole('button', { name: '3 commands, 1 failed' }));
   const details = within(screen.getByRole('region', { name: 'Details' }));
   expect(details.getAllByRole('button').map((one) => one.textContent)).toEqual([
-    'See which folders use the most spacedu -xhd1 /8.4 s',
-    'Check the snapshotsbtrfs subvolume list /Failed8.4 s',
-    'Read how full the disk isbtrfs filesystem usage /0.1 s',
+    'See which folders use the most spacedu -xhd1 /, done8.4 s',
+    'Check the snapshotsbtrfs subvolume list /, failed8.4 s',
+    'Read how full the disk isbtrfs filesystem usage /, done0.1 s',
   ]);
   expect(details.queryByText('24G /var/lib')).toBeNull();
   await user.click(details.getByRole('button', { name: /See which/ }));
@@ -76,6 +76,50 @@ it('opens a single step at once, and keeps the open list while the answer goes o
   expect(screen.getByText('all fine')).toBeVisible();
   rerender(<Looks looks={[log, { type: 'tool', tool: 'get_server', title: 'Server status' }]} nameOf={nameOf} />);
   expect(screen.getByRole('button', { name: 'Jellyfin log, Server status' })).toHaveAttribute('aria-expanded', 'true');
+});
+
+it('takes only the same command for a retry, and keeps the failed try with its error', async () => {
+  const user = userEvent.setup();
+  const failed = command('Check the disk', 'df -h /data', 1, 'No such file');
+  const other = command('Check the disk', 'df -h /', 0, '12 GB');
+  const { container, rerender } = render(<Looks looks={[failed, other]} />);
+  const warning = () => container.querySelector('.ask-looks > div svg[data-bad]');
+  expect(warning()).not.toBeNull();
+  rerender(<Looks looks={[failed, other, command('Look again', 'df -h /data', 0, '3 GB', { id: 'again' })]} />);
+  expect(warning()).toBeNull();
+  await user.click(screen.getByRole('button', { name: '3 commands, 1 failed' }));
+  await user.click(screen.getByRole('button', { name: /data ?, failed/ }));
+  await user.click(screen.getByRole('button', { name: 'Details' }));
+  expect(screen.getByText(/No such file\s+Exit status 1/)).toBeVisible();
+});
+
+it('keeps an open result and the focus in it when the next reading arrives', async () => {
+  const { rerender } = render(<Looks looks={[log]} nameOf={nameOf} />);
+  await userEvent.click(screen.getByRole('button', { name: 'Jellyfin log' }));
+  const result = screen.getByText('all fine');
+  result.focus();
+  rerender(<Looks looks={[log, { type: 'tool', tool: 'get_server', title: 'Server status', read: 'up' }]} nameOf={nameOf} />);
+  expect(result).toBeVisible();
+  expect(result).toHaveFocus();
+  expect(screen.getByRole('button', { name: 'Jellyfin log' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByRole('button', { name: 'Server status' })).toHaveAttribute('aria-expanded', 'false');
+});
+
+it.each([
+  ['done', 'done'],
+  ['failed', 'failed'],
+  ['declined', 'declined'],
+  ['unsure', 'not sure'],
+] as const)('names how a single step ended: %s', async (state, words) => {
+  const step = command('Check the disk', 'df -h /', 0, '12 GB', { state });
+  render(<Looks looks={[step]} />);
+  await userEvent.click(screen.getByRole('button', { name: `Check the disk, ${words}` }));
+  const details = screen.getByRole('region', { name: 'Details' });
+  expect(details).toHaveTextContent(`Check the disk, ${words}`);
+  if (state !== 'failed') expect(details).not.toHaveTextContent(/failed/i);
+  cleanup();
+  render(<Looks looks={[step, command('Look around', 'ls', 0, 'x')]} />);
+  expect(screen.getByRole('button')).toHaveTextContent(new RegExp(`^2 commands${['failed', 'unsure'].includes(state) ? `, 1 ${words}` : ''}$`));
 });
 
 it('says what is done now in the words of the assistant, long enough to be read', () => {
