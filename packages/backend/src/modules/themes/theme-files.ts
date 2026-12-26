@@ -59,7 +59,7 @@ const notZip = () => new PackageProblem('theme.json', 'This is not a theme packa
 const broken = () => new PackageProblem('theme.json', 'This package is damaged.', 'Download or pack it again.');
 
 /** Reads an .orbis or .zip file. Everything is counted before and while it is unpacked, so a small file cannot become a huge one. */
-export async function readPackage(bytes: Buffer): Promise<Map<string, Uint8Array>> {
+export async function readPackage(bytes: Buffer, storedOnly = false): Promise<Map<string, Uint8Array>> {
   if (bytes.toString('latin1', 0, 4) !== 'PK\u0003\u0004') throw notZip();
   const archive = await fromBufferPromise(bytes, { strictFileNames: true }).catch(() => {
     throw broken();
@@ -70,6 +70,8 @@ export async function readPackage(bytes: Buffer): Promise<Map<string, Uint8Array
   let total = 0;
   try {
     for await (const entry of archive.eachEntry()) {
+      if (storedOnly && entry.compressionMethod !== 0)
+        throw new PackageProblem('theme.json', 'Orbis did not pack this theme.', 'Publish it from Orbis.');
       const name = entry.fileName;
       const kind = (entry.externalFileAttributes >>> 16) & 0o170000;
       if (name.endsWith('/')) continue;
@@ -137,6 +139,10 @@ export function writePackage(files: Files): { bytes: Buffer; places: Map<string,
     version: 1,
     files: Object.fromEntries(listed.map(([path, contents]) => [path, { bytes: contents.byteLength, sha256: sha256Hex(contents) }])),
   };
+  return writeZip([[LIST, Buffer.from(JSON.stringify(list))], ...listed]);
+}
+
+export function writeZip(entries: [string, Uint8Array][]) {
   const parts: Uint8Array[] = [];
   const directory: Buffer[] = [];
   const places = new Map<string, Place>();
@@ -145,7 +151,7 @@ export function writePackage(files: Files): { bytes: Buffer; places: Map<string,
     parts.push(part);
     at += part.byteLength;
   };
-  for (const [path, contents] of [[LIST, Buffer.from(JSON.stringify(list))] as const, ...listed]) {
+  for (const [path, contents] of entries) {
     const name = Buffer.from(path);
     // Version 2.0, names in UTF-8, stored, 1 January 1980, checksum, size, size, length of the name, no extra field.
     const common = Buffer.alloc(26);

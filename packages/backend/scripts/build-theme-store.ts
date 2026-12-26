@@ -28,7 +28,10 @@ An AI that is connected to Orbis can read the whole guide by itself and make a t
 
 ## Submit it
 
-Add its signed letter and .orbis package to \`inbox/\` in a pull request.
+1. In Orbis, choose Publish, check what will be public and save the ZIP.
+2. Sign in to GitHub in the tab Orbis opens, drop the ZIP into the form and submit the issue.
+3. Read the automatic check in the issue. If it asks for changes, edit the issue and replace the ZIP.
+4. The store owner reviews the pictures and publishes the theme if approved.
 `;
 
 async function source(directory: string) {
@@ -90,6 +93,22 @@ export async function buildStore(directory: string, key: KeyObject, date: string
       'SPDX-License-Identifier: AGPL-3.0-only\nhttps://www.gnu.org/licenses/agpl-3.0.txt\nIndividual themes and fonts carry their own licences.\n',
     );
     await put(directory, 'inbox/.gitkeep', '');
+    await put(directory, '.github/ISSUE_TEMPLATE/config.yml', 'blank_issues_enabled: false\n');
+    await put(
+      directory,
+      '.github/ISSUE_TEMPLATE/theme.yml',
+      `name: Submit a theme
+description: Drop the ZIP saved by Orbis here.
+body:
+  - type: textarea
+    id: theme
+    attributes:
+      label: Theme ZIP
+      description: Drop the ZIP saved by Orbis here.
+    validations:
+      required: true
+`,
+    );
     await put(directory, '.github/workflows/store.yml', await fs.readFile(path.join(import.meta.dirname, 'theme-inbox.yml')));
     if (outputs.length) await saveCatalogue(store, key);
   } finally {
