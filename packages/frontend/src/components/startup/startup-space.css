@@ -482,3 +482,45 @@ html[data-orbis-reset-phase="handoff"] .orbis-startup-redesigned[data-centered-l
 .orbis-startup-redesigned[data-themed] .orbis-session-galaxy {
   display: none;
 }
+
+/* The last picture of the wake screen stands here first. It falls into its star, and the mark opens out of it. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  :root[data-orbis-wake-arrival]:not([data-orbis-motion="reduced"], [data-orbis-effects="low"], [data-orbis-theme]) {
+    &::before,
+    &::after {
+      content: "";
+      position: fixed;
+      z-index: 2147483647;
+      inset: 0;
+      pointer-events: none;
+      mix-blend-mode: screen;
+    }
+    &::before {
+      --fall: calc(50vh - var(--wake-star));
+      background: var(--wake-scene) center / 100% 100%;
+      mask-image: radial-gradient(circle at 50% var(--wake-star), black 55%, transparent);
+      transform-origin: 50% var(--wake-star);
+      animation:
+        wake-arrival-fall 800ms cubic-bezier(0.5, 0, 0.3, 1) both,
+        wake-arrival-fade 380ms 150ms ease-in-out both;
+    }
+    &::after {
+      top: var(--wake-words);
+      background: var(--wake-text) top / 100% auto no-repeat;
+      animation: wake-arrival-fade 260ms ease-out both;
+    }
+    .orbis-startup-redesigned[data-workspace-space] .orbis-startup-copy {
+      animation: orbit-arrival 420ms 160ms ease-out both;
+    }
+  }
+}
+@keyframes wake-arrival-fall {
+  to {
+    transform: translateY(var(--fall)) rotate(38deg) scale(0.09);
+  }
+}
+@keyframes wake-arrival-fade {
+  to {
+    opacity: 0;
+  }
+}
