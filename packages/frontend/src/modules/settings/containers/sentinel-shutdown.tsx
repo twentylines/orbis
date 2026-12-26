@@ -1,6 +1,8 @@
 import { readCachedAppearance } from '@/desktop/appearance-cache';
 import { leaveForGood } from '@/lib/departure';
 import { orbisAnswers } from '@/lib/orbis-answers';
+import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
+import { useThemed } from '@/modules/themes/theme-box';
 import { drawsCover, currentCover, rememberArrival, useSessionCover } from '@/modules/themes/session/session-cover';
 import { useEffect, useState } from 'react';
 import './sentinel-shutdown.css';
@@ -10,6 +12,7 @@ type State = 'stopping' | 'offline' | 'review';
 // Only the initiating Sentinel tab may close. Other tabs stay on the offline screen.
 export function SentinelShutdown({ host, closeTab = false }: { host: boolean; closeTab?: boolean }) {
   const [state, setState] = useState<State>('stopping');
+  const themed = useThemed();
   const [preset] = useState(() => readCachedAppearance().preset);
   useEffect(() => {
     const controller = new AbortController();
@@ -78,6 +81,19 @@ export function SentinelShutdown({ host, closeTab = false }: { host: boolean; cl
   }, [state]);
 
   const title = host ? 'Shutting down the server' : 'Shutting down Orbis';
+  if (themed && state === 'review')
+    return (
+      <RecoveryScene
+        title="Shutdown unconfirmed"
+        variant="restart"
+        active={false}
+        actions={
+          <a part="button" className="btn" href="/recovery/">
+            Return to Sentinel
+          </a>
+        }
+      />
+    );
   return (
     <section part="shutdown" className="sentinel-shutdown" data-state={state} data-theme={preset} aria-live="polite">
       <svg part="shutdown.icon" viewBox="0 0 160 160" fill="none" stroke="currentColor" aria-hidden="true">

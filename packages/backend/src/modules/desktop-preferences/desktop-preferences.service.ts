@@ -13,8 +13,24 @@ import { patchSelectedPreferences, selectedPreferences, UnsupportedDesktopPrefer
 import { notifyClientStatusChanged } from '@/common/restoration-status';
 import { record, unsplashLibrarySchema } from './desktop-unsplash-state';
 import { writePrivateFile } from '@/common/write-private-file';
+import { requireRevision, revisionOf } from '@/common/revision';
+import { holdsExtras, joinExtras, readExtras, splitExtras } from './desktop-preferences-extras';
+import { withFields } from './desktop-preferences-fields';
 
 export type DesktopPreferences = typeof desktopPreferencesSchema.infer;
+/** What a client says about its change. Without any of it, everything that was sent counts, as older clients expect. */
+export type ClientWrite = {
+  generation: string | null;
+  expectedSelection?: string;
+  /** The names of what changed. The rest stays as it is saved. */
+  fields?: string;
+  /** The revision of the preferences the change was made from. */
+  loaded?: string;
+  /** The same for the workspace alone. */
+  workspace?: string;
+  /** Everything is meant to start over, also what the sender does not know. */
+  reset?: boolean;
+};
 export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences & { workspace: NonNullable<DesktopPreferences['workspace']> } = {
   serverName: 'Server',
   preset: 'frost',
@@ -114,8 +130,57 @@ export class DesktopPreferencesService {
     return path.join(dataDir, 'state', 'desktop', `${userId}.json`);
   }
 
+  private extrasFileFor(userId: number) {
+    const { dataDir } = this.config.get('directories');
+    return path.join(dataDir, 'state', 'desktop-extras', `${userId}.json`);
+  }
+
+  private async extras(userId: number) {
+    const text = (await fs.readFile(this.extrasFileFor(userId), 'utf8').catch(absent)) ?? undefined;
+    const reset = await new ResetState(this.config.get('directories').dataDir).read();
+    return { text, saved: readExtras(text, reset?.id ?? null) };
+  }
+
   private async readStored(userId: number): Promise<unknown> {
-    return JSON.parse((await fs.readFile(this.fileFor(userId), 'utf8').catch(absent)) ?? 'null');
+    const stored: unknown = JSON.parse((await fs.readFile(this.fileFor(userId), 'utf8').catch(absent)) ?? 'null');
+    return joinExtras(stored, (await this.extras(userId)).saved);
+  }
+
+  private async divided(userId: number, value: object) {
+    const { text, saved } = await this.extras(userId);
+    const { known, stored } = splitExtras(value, saved);
+    const extras = `${JSON.stringify(stored)}\n`;
+    const changed = extras !== text && (text !== undefined || Object.keys(stored.values).length > 0);
+    return { known: `${JSON.stringify(known)}\n`, extras: changed ? extras : null, before: text };
+  }
+
+  /** The files that hold these preferences. A settings restore writes them itself. */
+  async filesOf(userId: number, value: DesktopPreferences) {
+    const { known, extras } = await this.divided(userId, value);
+    return [
+      { relative: `desktop/${userId}.json`, data: Buffer.from(known) },
+      ...(extras === null ? [] : [{ relative: `desktop-extras/${userId}.json`, data: Buffer.from(extras) }]),
+    ];
+  }
+
+  private async save(userId: number, value: object) {
+    const { known, extras, before } = await this.divided(userId, value);
+    const file = this.extrasFileFor(userId);
+    if (extras !== null) await this.writeRawState(file, extras);
+    try {
+      await this.writeRawState(this.fileFor(userId), known);
+    } catch (error) {
+      if (extras !== null) await (before === undefined ? fs.rm(file, { force: true }) : this.writeRawState(file, before)).catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** Builds between two releases kept everything in one file. The published build cannot make a settings backup of that. */
+  private async separate(userId: number) {
+    const text = (await fs.readFile(this.fileFor(userId), 'utf8').catch(absent)) ?? 'null';
+    if (!holdsExtras(JSON.parse(text))) return;
+    const stored = record(await this.readStored(userId));
+    if (stored) await this.save(userId, stored);
   }
 
   private clientPreferences(parsed: unknown): DesktopPreferences {
@@ -151,14 +216,15 @@ export class DesktopPreferencesService {
     return this.writes.run(userId, async () => {
       const reset = await new ResetState(this.config.get('directories').dataDir).read();
       if (reset && reset.phase !== 'complete') throw new ConflictException('Wait for Orbis to finish resetting before loading preferences.');
+      await this.separate(userId).catch(() => undefined);
       return { preferences: await this.read(userId), generation: reset?.id ?? null };
     });
   }
 
-  async write(userId: number, preferences: DesktopPreferences, generation?: string | null, expectedSelection?: string): Promise<DesktopPreferences> {
+  async write(userId: number, preferences: DesktopPreferences, client?: ClientWrite): Promise<DesktopPreferences> {
     return this.writes.run(userId, async () => {
-      await this.assertClientGeneration(generation);
-      return this.writePreferences(userId, preferences, generation !== undefined, expectedSelection);
+      await this.assertClientGeneration(client?.generation);
+      return this.writePreferences(userId, preferences, client);
     });
   }
 
@@ -181,7 +247,7 @@ export class DesktopPreferencesService {
 
   backupSnapshot(userId: number): Promise<DesktopPreferences> {
     return this.writes.run(userId, async () => {
-      const raw: unknown = JSON.parse(await this.readSelectedRaw(userId));
+      const raw: unknown = joinExtras(JSON.parse(await this.readSelectedRaw(userId)), (await this.extras(userId)).saved);
       const stored = record(raw);
       const { unsplashLibrary: _serverOnlyLibrary, ...portable } = stored ?? {};
       const value = desktopPreferencesSchema.onDeepUndeclaredKey('reject').assert(stored ? portable : raw);
@@ -206,16 +272,14 @@ export class DesktopPreferencesService {
     }
   }
 
-  private async writePreferences(
-    userId: number,
-    preferences: DesktopPreferences,
-    clientWrite: boolean,
-    expectedSelection?: string,
-  ): Promise<DesktopPreferences> {
-    const file = this.fileFor(userId);
+  private async writePreferences(userId: number, sent: DesktopPreferences, client?: ClientWrite): Promise<DesktopPreferences> {
     const stored = await this.readStored(userId);
     const library = record(stored)?.unsplashLibrary;
     const previous = this.clientPreferences(stored);
+    requireRevision(client?.loaded, revisionOf(previous));
+    requireRevision(client?.workspace, revisionOf(previous.workspace));
+    const preferences = client?.fields === undefined ? sent : withFields(previous, sent, client.fields);
+    const expectedSelection = client?.expectedSelection;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
     const powerControl = preferences.powerControl ?? previous.powerControl;
     const previousSelection = previous.appearance?.wallpaperUnsplash ?? null;
@@ -224,14 +288,14 @@ export class DesktopPreferencesService {
       throw new BadRequestException('Choose an Unsplash wallpaper using the wallpaper picker.');
     }
     if (
-      clientWrite &&
+      client &&
       requestedSelection === null &&
       (previousSelection !== null || expectedSelection !== undefined) &&
       expectedSelection !== (previousSelection ?? 'none')
     ) {
       throw new ConflictException('The selected wallpaper changed. Reload the selection and try again.');
     }
-    const value = {
+    const whole = {
       ...DEFAULT_DESKTOP_PREFERENCES,
       ...preferences,
       showLogicalProcessors,
@@ -241,8 +305,11 @@ export class DesktopPreferencesService {
       workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, ...preferences.workspace },
       appearance: normaliseDesktopAppearance(preferences.appearance),
     };
+    // A page of the published build sends everything it knows, and would delete the rest.
+    const older = client && client.fields === undefined && !client.loaded && !client.reset;
+    const value = older ? joinExtras(whole, splitExtras(previous, readExtras(undefined, null)).stored) : whole;
     value.appearance.wallpaperUnsplash = requestedSelection === null ? null : previousSelection;
-    await this.writeState(file, library === undefined ? value : { ...value, unsplashLibrary: library });
+    await this.save(userId, library === undefined ? value : { ...value, unsplashLibrary: library });
     this.changes.next(userId);
     return value;
   }

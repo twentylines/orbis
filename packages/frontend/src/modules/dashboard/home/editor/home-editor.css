@@ -663,6 +663,9 @@
   line-height: 20px;
   translate: -50% 0;
 }
+.page-window > .home-alert {
+  bottom: calc(var(--limit-control, 44px) + 24px);
+}
 /* In a window there is no menu bar to carry them. */
 .home-edit-bar {
   position: fixed;
@@ -676,6 +679,26 @@
   padding: 8px;
   background: var(--desktop-menu-surface);
 }
+/* A theme draws the frame of the window in its padding, so the bar leaves that free. */
+.page-window > .home-edit-bar {
+  padding: inherit;
+  padding-top: 0;
+  background: none;
+}
+.page-window > .home-edit-bar::before {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  padding: inherit;
+  background: var(--desktop-menu-surface) content-box;
+}
+.page-window > .home-edit-bar::after {
+  content: "";
+}
+.page-window > .home-edit-bar > button {
+  margin-block: 8px;
+}
 @media (max-width: 760px) {
   .desktop-dock-tools > .home-undo > span {
     display: none;
@@ -685,6 +708,35 @@
     width: 48px;
     padding: 0;
   }
+}
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"] {
+  position: relative;
+  cursor: default;
+}
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"] > span {
+  opacity: 0;
+}
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: home-saving 800ms linear infinite;
+}
+@keyframes home-saving {
+  to {
+    rotate: 360deg;
+  }
+}
+:root[data-orbis-motion="reduced"] .home-edit-bar > [data-main]::after,
+:root[data-orbis-motion="reduced"] .desktop-dock-tools > [data-main]::after {
+  animation: none;
 }
 @media (pointer: coarse) {
   .home-tools button:not([role="switch"]) {

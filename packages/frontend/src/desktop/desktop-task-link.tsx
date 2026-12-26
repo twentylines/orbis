@@ -221,6 +221,7 @@ export function DesktopTaskLink() {
       <Dialog.Portal>
         <Dialog.Content
           ref={panel}
+          part="popover"
           className="desktop-task-panel"
           style={{ ...position, maxHeight: `min(760px, 82dvh, calc(100dvh - ${position.top}px - 16px))` }}
           aria-describedby={undefined}

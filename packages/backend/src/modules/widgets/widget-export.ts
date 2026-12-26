@@ -7,7 +7,8 @@ import type { WidgetPlacesService } from './widget-places.service';
 
 const pieceBytes = 4 * 1024 * 1024;
 const stateSchema = type({
-  formatVersion: '1',
+  /** The published build passes over 2. It would take all widgets away for a backup that has none. */
+  formatVersion: '1 | 2',
   /** The contents below as JSON, cut into pieces. */
   pieces: type(SHA256).array().atMostLength(24),
   /** How many widgets and places somebody finds in there. */
@@ -15,15 +16,22 @@ const stateSchema = type({
 }).onUndeclaredKey('reject');
 type WidgetsState = typeof stateSchema.infer;
 /** Only the frame. Each widget and each place is judged by itself, so that one bad one is only missing. */
-const contentsSchema = type({ own: { '[string]': 'unknown' }, places: { '[string]': 'unknown' } });
+const contentsSchema = type({ own: { '[string]': 'unknown' }, places: { '[string]': 'unknown' }, 'desktop?': { '[string]': 'unknown' } });
 type Asset = { id: string; data: Buffer };
 export type SavedWidgets = { state: WidgetsState; assets: Asset[] };
 export type WidgetStores = { library: WidgetLibraryService; places: WidgetPlacesService };
 
 export const isWidgetsState = (value: unknown): value is WidgetsState => stateSchema.allows(value);
 
-/** The widgets people made here, what was approved, and where this account has put widgets. Secrets are not in it, like all other passwords. */
-export async function exportWidgets({ library, places }: WidgetStores, ownerId: number): Promise<SavedWidgets | null> {
+/**
+ * The widgets people made here, what was approved, and where this account has put widgets. Secrets are not in it, like all other passwords.
+ * `desktop` is what the published build does not know about the desktop. It refuses that in the dashboard part, and passes over it here.
+ */
+export async function exportWidgets(
+  { library, places }: WidgetStores,
+  ownerId: number,
+  desktop: Record<string, unknown> = {},
+): Promise<SavedWidgets | null> {
   const own: Record<string, StoredWidget> = {};
   for (const [id, { active, ...stored }] of await library.stored()) {
     if (active) {
@@ -33,8 +41,9 @@ export async function exportWidgets({ library, places }: WidgetStores, ownerId: 
   }
   const placed = (await places.stored(ownerId)).places;
   const items = Object.keys(own).length + Object.values(placed).reduce((sum, content) => sum + (content?.widgets.length ?? 0), 0);
-  if (!items) return null;
-  const all = Buffer.from(JSON.stringify({ own, places: placed }));
+  const more = Object.keys(desktop).length > 0;
+  if (!items && !more) return null;
+  const all = Buffer.from(JSON.stringify({ own, places: placed, ...(more && { desktop }) }));
   const pieces: string[] = [];
   const assets = new Map<string, Buffer>();
   for (let at = 0; at < all.length; at += pieceBytes) {
@@ -43,7 +52,7 @@ export async function exportWidgets({ library, places }: WidgetStores, ownerId: 
     pieces.push(id);
     assets.set(id, data);
   }
-  return { state: { formatVersion: 1, pieces, items }, assets: [...assets].map(([id, data]) => ({ id, data })) };
+  return { state: { formatVersion: items ? 1 : 2, pieces, items }, assets: [...assets].map(([id, data]) => ({ id, data })) };
 }
 
 function goodPlaces(saved: Record<string, unknown>): StoredWidgetPlaces['places'] {
@@ -62,7 +71,7 @@ function goodPlaces(saved: Record<string, unknown>): StoredWidgetPlaces['places'
  * did not save them. Widgets made here after the backup stay too.
  */
 export async function importWidgets({ library, places }: WidgetStores, ownerId: number, saved?: SavedWidgets) {
-  if (!saved) return { files: [], notes: [] };
+  if (!saved) return { files: [], notes: [], desktop: {} };
   const pieces = new Map(saved.assets.map(({ id, data }) => [id, data]));
   const contents = contentsSchema(JSON.parse(Buffer.concat(saved.state.pieces.map((id) => pieces.get(id) ?? Buffer.alloc(0))).toString()));
   if (contents instanceof type.errors) throw new Error('The widgets in this backup are damaged.');
@@ -73,6 +82,6 @@ export async function importWidgets({ library, places }: WidgetStores, ownerId: 
     relative: `widgets/own/${id}.json`,
     data: Buffer.from(JSON.stringify(stored)),
   }));
-  files.push({ relative: `widgets/places/${ownerId}.json`, data: Object.keys(placed).length ? places.encode(placed) : null });
-  return { files, notes };
+  if (saved.state.items) files.push({ relative: `widgets/places/${ownerId}.json`, data: Object.keys(placed).length ? places.encode(placed) : null });
+  return { files, notes, desktop: contents.desktop ?? {} };
 }

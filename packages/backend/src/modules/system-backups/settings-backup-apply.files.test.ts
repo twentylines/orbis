@@ -16,6 +16,7 @@ import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpape
 import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { ogg, wav } from '../themes/__tests__/sound.fixture';
+import { exportWidgets } from '../widgets/widget-export';
 import { digestOf, WidgetLibraryService } from '../widgets/widget-library.service';
 import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { EncryptionService } from '@/core/encryption/encryption.service';
@@ -24,7 +25,7 @@ import { folder, replacing } from '../themes/__tests__/theme-package.fixture';
 import { writePackage } from '../themes/theme-files';
 import { writeRetiredThemesPart } from './retired-themes.fixture';
 import { exportSettingsBundle } from './settings-backup-format';
-import { writeSettingsJsonPart } from './settings-backup-json-parts';
+import * as jsonParts from './settings-backup-json-parts';
 import { SettingsBackupSourceService } from './settings-backup-source.service';
 import { SettingsBackupImportsService } from './settings-backup-imports.service';
 import { SettingsBackupApplyService } from './settings-backup-apply.service';
@@ -332,7 +333,7 @@ it('restores a backup from a release with theme packs and skips only the old pac
     passphrase,
     signal,
     parts: [
-      await writeSettingsJsonPart({
+      await jsonParts.writeSettingsJsonPart({
         kind: 'dashboard',
         value: { version: 1, desktop: { workspace: dashboard } },
         destination: path.join(work, 'dashboard.orbis'),
@@ -692,6 +693,38 @@ it('leaves out one broken widget, and makes one that does not pass any more a dr
   expect(list[0]).toMatchObject({ draft: { ok: true } });
   expect(list[1]).toMatchObject({ draft: { ok: false, digest: digestOf(packed) } });
   expect(list[1]?.active).toBeUndefined();
+});
+
+it('carries what the published build does not know, where that build passes over it', async () => {
+  const grid = { version: 1 as const, wide: { columns: 6 as const, tiles: [{ id: 'activity', x: 4 }] } };
+  const workspace = { ...DEFAULT_DESKTOP_PREFERENCES.workspace, grid, desktopIcons: { since: 20 } };
+  const json = vi.spyOn(jsonParts, 'writeSettingsJsonPart');
+  await desktop.write(7, { ...DEFAULT_DESKTOP_PREFERENCES, workspace });
+  await backup();
+  const dashboard = json.mock.calls.map(([{ kind, value }]) => ({ kind, value })).find(({ kind }) => kind === 'dashboard');
+  expect(dashboard?.value).toMatchObject({ desktop: { workspace: DEFAULT_DESKTOP_PREFERENCES.workspace } });
+  expect(JSON.stringify(dashboard)).not.toMatch(/"grid"|desktopIcons/);
+  const state = async () => (await exportWidgets({ library: widgets, places }, 7, { 'workspace.grid': grid }))?.state;
+  // The published build knows only version 1, and takes the widgets away when it holds none.
+  expect(await state()).toMatchObject({ formatVersion: 2, items: 0 });
+  await desktop.write(7, DEFAULT_DESKTOP_PREFERENCES);
+  await put(7, place('clock'));
+  expect(await restoreDashboard()).toEqual({ status: 'succeeded', notes: [] });
+  expect((await desktop.read(7)).workspace).toEqual(workspace);
+  expect((await places.read(7)).places.home).toEqual(place('clock'));
+  expect(await state()).toMatchObject({ formatVersion: 1, items: 1 });
+});
+
+it('clears an arrangement that the backup does not have, and takes that back when a restore cannot finish', async () => {
+  await backup();
+  const workspace = { ...DEFAULT_DESKTOP_PREFERENCES.workspace, desktopIcons: { since: 20 } };
+  await desktop.write(7, { ...DEFAULT_DESKTOP_PREFERENCES, workspace });
+  const complete = vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockRejectedValue(new Error('The power is gone.'));
+  expect((await restoreDashboard()).status).toBe('rolled-back');
+  expect((await desktop.read(7)).workspace).toEqual(workspace);
+  complete.mockRestore();
+  expect((await restoreDashboard()).status).toBe('succeeded');
+  expect((await desktop.read(7)).workspace).toEqual(DEFAULT_DESKTOP_PREFERENCES.workspace);
 });
 
 it('leaves the widgets of this server alone when the backup has none', async () => {

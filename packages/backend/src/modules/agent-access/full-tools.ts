@@ -126,6 +126,8 @@ const tools: Record<string, ExternalTool> = {
       return api.call('PUT', '/api/desktop-preferences', next, {
         'x-orbis-reset-generation': String(generation),
         'x-orbis-unsplash-selection': String(selection ?? 'none'),
+        // Somebody can save something between reading this and now.
+        'if-match': revisionOf(preferences),
       });
     },
   },

@@ -172,7 +172,7 @@ export function AskModels({
   };
   const marked = hot >= 0 ? hot : list.findIndex(isChosen);
   return (
-    <div className="ask-models" role="dialog" aria-label="Model" data-open={open || undefined} inert={!open}>
+    <div part="popover" className="ask-models" role="dialog" aria-label="Model" data-open={open || undefined} inert={!open}>
       <div ref={body} className="ask-models-body">
         <div className="ask-models-top">
           <SelectionGroup className="ask-rail" role="tablist" aria-orientation="vertical" aria-label="Where from" data-selection-joined="">

@@ -23,7 +23,7 @@ import { contentOf, watchTiles } from '../home-room';
 import { createFrames } from './frames';
 import { type AppChoice, type DrawerHandle, type DrawerPlace, HomeDrawer, type Piece } from './home-drawer';
 import { appEntry, createHomeGestures, glideApps, type HomeGestures, type HomeModel, type Offer, type Target, without } from './home-gestures';
-import { keepDraft, type SavedHome, textOf, useHomeSave } from './home-save';
+import { changedMeanwhile, type HalfSavedHome, keepDraft, type SavedHome, textOf, useHomeSave, wasRefused } from './home-save';
 import { createHomeStage, type HomeStage } from './home-stage';
 import { useHomeKeys } from './home-keys';
 import { type Choice, TileBar, type TileTools } from './tile-bar';
@@ -79,12 +79,17 @@ export function HomeEditor(props: HomeEditorProps) {
   const cancel = useRef<HTMLButtonElement>(null);
   const now = useRef(draft);
   const base = useRef(saved);
+  const half = useRef<HalfSavedHome>({});
+  /** While Home is saved, nothing may change that the save would not know about. */
+  const locked = useRef(false);
   const [past, setPast] = useState<HomeDraft[]>(draft === start ? [] : [start]);
   const [open, setOpen] = useState(begin !== undefined);
   const [chosen, setChosen] = useState<{ target: Target; focus: boolean } | null>(null);
   const [words, setWords] = useState('Editing Home.');
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** Most saves are done before anybody could see that the buttons wait. */
+  const [waiting, setWaiting] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [newer, setNewer] = useState<SavedHome>();
   const [replacing, setReplacing] = useState(false);
@@ -186,6 +191,7 @@ export function HomeEditor(props: HomeEditorProps) {
   const commit = useCallback(
     (next: HomeDraft, said: string) => {
       const before = now.current;
+      if (locked.current) return void show(before);
       const settled = { ...next, tiles: [...show(next)] };
       setWords(said);
       if (markOf(settled) === markOf(before)) return void show(before);
@@ -207,7 +213,7 @@ export function HomeEditor(props: HomeEditorProps) {
   );
   const undo = useCallback(() => {
     const before = past.at(-1);
-    if (!before || gestures.current?.busy) return;
+    if (!before || locked.current || gestures.current?.busy) return;
     back(before);
     setPast(past.slice(0, -1));
     setWords('Undone.');
@@ -473,43 +479,88 @@ export function HomeEditor(props: HomeEditorProps) {
     setWords(said);
     onEnd();
   };
-  const discard = async () => {
-    setAsking(false);
-    try {
-      // Saving may have stopped between the two places it writes to.
-      if (base.current !== saved && !newer) await save.sendWidgets(saved.places);
-    } catch (error) {
-      return setFailure((error as Error).message);
-    }
-    back(start);
-    if (newer) update({ workspace: newer.workspace });
-    end('Nothing was changed.');
-  };
-  const finish = async (over = false) => {
-    if (saving) return;
-    if (!changed) return end('Nothing was changed.');
+  const hold = async (work: () => Promise<void>) => {
+    if (locked.current || gestures.current?.busy) return;
+    locked.current = true;
     setSaving(true);
     setFailure(undefined);
     setChosen(null);
     try {
-      const next = savedHome(now.current, view, columns, base.current.places.order);
-      const server = await save.read();
-      if (!over && textOf(server) !== textOf(base.current)) {
-        setNewer(server);
-        return setReplacing(true);
-      }
-      if (textOf(next.places) !== textOf(server.places)) {
-        await save.sendWidgets(next.places);
-        base.current = { ...server, places: next.places };
-      }
-      await save.sendWorkspace(next.workspace);
-      end('Home saved.');
+      await work();
     } catch (error) {
       setFailure((error as Error).message);
     } finally {
+      locked.current = false;
       setSaving(false);
     }
   };
+  const isHalfSaved = () => Object.keys(half.current).length > 0;
+  /** Saving may have stopped between the two places it writes to. */
+  const leave = async () => {
+    if (isHalfSaved()) await save.takeBack(half.current);
+    if (newer) {
+      keep(start);
+      show(start);
+      save.refresh();
+    } else back(start);
+    end('Nothing was changed.');
+  };
+  const discard = () => {
+    setAsking(false);
+    void hold(leave);
+  };
+  const finish = async (over = false) => {
+    if (!changed && !isHalfSaved()) return end('Nothing was changed.');
+    await hold(async () => {
+      if (!changed) return leave();
+      setWords('Saving Home.');
+      const next = savedHome(now.current, view, columns, base.current.places.order);
+      const ask = (server: SavedHome) => {
+        setNewer(server);
+        setReplacing(true);
+      };
+      const server = await save.read();
+      const ours = (part: keyof SavedHome) => half.current[part]?.sent.some((sent) => textOf(sent) === textOf(server[part]));
+      const known = (part: keyof SavedHome) => textOf(server[part]) === textOf(base.current[part]) || ours(part);
+      if (!over && !(known('places') && known('workspace'))) return ask(server);
+      const write = async <Part extends keyof SavedHome>(part: Part, send: () => Promise<unknown>) => {
+        const earlier = half.current;
+        const { before, sent } = (ours(part) && half.current[part]) || { before: server[part], sent: [] };
+        half.current = { ...half.current, [part]: { before, sent: [...sent, next[part]] } };
+        try {
+          await send();
+          half.current = { ...half.current, [part]: { before, sent: [next[part]] } };
+        } catch (error) {
+          if (wasRefused(error)) half.current = earlier;
+          throw error;
+        }
+      };
+      try {
+        if (textOf(next.places) !== textOf(server.places)) {
+          await write('places', () => save.sendWidgets(next.places));
+          base.current = { workspace: server.workspace, places: next.places };
+        }
+        await write('workspace', () => save.sendWorkspace(next.workspace, server));
+      } catch (error) {
+        if (!changedMeanwhile(error)) throw error;
+        return ask(await save.read());
+      }
+      end('Home saved.');
+    });
+  };
+  useEffect(() => {
+    if (!saving) return setWaiting(false);
+    const timer = window.setTimeout(() => setWaiting(true), 250);
+    return () => window.clearTimeout(timer);
+  }, [saving]);
+  useEffect(() => {
+    const home = grid.current;
+    if (!home || !saving) return;
+    home.inert = true;
+    return () => {
+      home.inert = false;
+    };
+  }, [grid, saving]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: The way out is taken once, when everything has come to rest.
   useEffect(() => (active ? undefined : frames.rest(onGone)), [active, frames]);
 
@@ -518,7 +569,7 @@ export function HomeEditor(props: HomeEditorProps) {
     add.current?.focus({ preventScroll: true });
   }, []);
   const help = useHomeKeys({
-    enabled: active,
+    enabled: active && !saving,
     stage,
     gestures,
     model,
@@ -720,7 +771,9 @@ export function HomeEditor(props: HomeEditorProps) {
         part="button"
         aria-expanded={open}
         aria-controls="home-drawer"
+        aria-disabled={waiting}
         onClick={() => {
+          if (locked.current) return;
           setChosen(null);
           setOpen(!open);
         }}
@@ -728,7 +781,7 @@ export function HomeEditor(props: HomeEditorProps) {
         <IconPlus aria-hidden="true" />
         Add
       </button>
-      <button type="button" part="button" className="home-undo" aria-label="Undo" aria-disabled={!past.length} onClick={undo}>
+      <button type="button" part="button" className="home-undo" aria-label="Undo" aria-disabled={waiting || !past.length} onClick={undo}>
         <IconArrowBackUp aria-hidden="true" />
         <span>Undo</span>
       </button>
@@ -736,12 +789,17 @@ export function HomeEditor(props: HomeEditorProps) {
         ref={cancel}
         type="button"
         part="button"
-        onClick={() => (changed || base.current !== saved ? setAsking(true) : end('Nothing was changed.'))}
+        aria-disabled={waiting}
+        onClick={() => {
+          if (locked.current) return;
+          if (changed || isHalfSaved()) setAsking(true);
+          else end('Nothing was changed.');
+        }}
       >
         Cancel
       </button>
-      <button type="button" part="button" data-main data-kind="primary" aria-busy={saving} onClick={() => void finish()}>
-        Done
+      <button type="button" part="button" data-main data-kind="primary" aria-busy={waiting} onClick={() => void finish()}>
+        <span>Done</span>
       </button>
     </>
   );
@@ -782,6 +840,7 @@ export function HomeEditor(props: HomeEditorProps) {
             frames={frames}
             gestures={() => gestures.current}
             open={open && active}
+            locked={saving}
             place={place}
             arrange={arrange}
             groups={groups}
@@ -848,7 +907,7 @@ export function HomeEditor(props: HomeEditorProps) {
         isOpen={asking}
         restoreFocusTo={focusAfter}
         onClose={() => setAsking(false)}
-        onConfirm={() => void discard()}
+        onConfirm={discard}
       >
         {newer ? 'You get Home from the other window.' : 'Home goes back to how it was.'}
       </ConfirmDialog>

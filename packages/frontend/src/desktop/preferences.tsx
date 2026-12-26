@@ -7,6 +7,7 @@ import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
 import { createContext, useLayoutEffect, useContext, useEffect, useRef, useState, type PropsWithChildren, useMemo, useCallback } from 'react';
 import { useUserContext } from '@/context/user-context';
+import { changedFields, sameFields, savedInPieces } from './preference-fields';
 import { PreferenceSaveQueue } from './preference-save-queue';
 import { OperationStartupContext } from '@/components/startup/operation-startup';
 import { publishServerAppearance, restoredPreferencesState } from './restore-readiness';
@@ -223,7 +224,11 @@ export type PreferenceContext = {
   resolvedMode: ResolvedColourMode;
   cacheAvailable: boolean;
   update: (value: Partial<DesktopPreferences>) => void;
-  commit: (value: Partial<DesktopPreferences>) => Promise<void>;
+  /**
+   * `base` is what the server was last seen to hold, if that is newer than what this page knows. With the revision of its workspace
+   * nothing is saved when somebody changed that since.
+   */
+  commit: (value: Partial<DesktopPreferences>, base?: Partial<DesktopPreferences>, workspaceRevision?: string) => Promise<void>;
   commitWallpaperChoice: (value: WallpaperChoicePatch) => Promise<void>;
   updateAppearance: (value: Partial<DesktopAppearance>) => void;
   displayedWallpaperColours: WallpaperPresentationColours | null;
@@ -329,6 +334,12 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const [cache] = useState(readPreferenceCache);
   const [preferences, setPreferences] = useState(cache.preferences);
   const currentPreferences = useRef(preferences);
+  /** What the server is known to hold. Only what differs from it is saved, so other windows and the assistant keep what they changed. */
+  const serverPreferences = useRef(preferences);
+  /** Fields that the server took although its answer got lost. The next save names them again. */
+  const unconfirmedFields = useRef<string[]>([]);
+  /** A save without an answer. The server can hold either state of these fields until it is asked. */
+  const unclear = useRef<{ value: DesktopPreferences; fields: string[] } | null>(null);
   const replacePreferences = useCallback((value: DesktopPreferences | ((previous: DesktopPreferences) => DesktopPreferences)) => {
     const next = typeof value === 'function' ? value(currentPreferences.current) : value;
     currentPreferences.current = next;
@@ -403,17 +414,51 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     () => isCurrentSession() && isLoggedIn && loadedSession.current === sessionEpoch && resetGeneration.current !== undefined,
     [isCurrentSession, isLoggedIn, sessionEpoch],
   );
+  const acceptServerPreferences = useCallback((value: DesktopPreferences) => {
+    serverPreferences.current = value;
+    unconfirmedFields.current = [];
+    unclear.current = null;
+  }, []);
+  const settleUnclear = useCallback(async () => {
+    const sent = unclear.current;
+    if (!sent) return;
+    const { value } = await loadServerPreferences(AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(10_000)])).catch(() => {
+      throw new Error('Orbis did not answer. Try again.');
+    });
+    if (sent !== unclear.current) return;
+    unconfirmedFields.current = sameFields(sent.fields, sent.value, normalisePreferences(value));
+    unclear.current = null;
+  }, [sessionAbortSignal]);
   const putPreferences = useCallback(
-    (value: DesktopPreferences, generation: string | null | undefined, keepalive = false) =>
-      dashboardFetch('/api/desktop-preferences', {
+    async (
+      value: DesktopPreferences,
+      generation: string | null | undefined,
+      options: { keepalive?: boolean; fields?: string[]; whole?: boolean | undefined; workspaceRevision?: string | undefined } = {},
+    ) => {
+      const fields = options.fields && [...new Set([...options.fields, ...unconfirmedFields.current])];
+      const sent = { value, fields: fields ?? changedFields(value, serverPreferences.current) };
+      unclear.current = sent;
+      const response = await dashboardFetch('/api/desktop-preferences', {
         method: 'PUT',
         credentials: 'include',
-        keepalive,
+        keepalive: options.keepalive,
         signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
-        headers: { 'Content-Type': 'application/json', 'X-Orbis-Reset-Generation': generation ?? 'none' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Orbis-Reset-Generation': generation ?? 'none',
+          ...(fields && { 'X-Orbis-Preference-Fields': fields.join(' ') || 'none' }),
+          ...(options.whole && { 'X-Orbis-Preference-Reset': 'all' }),
+          ...(options.workspaceRevision && { 'X-Orbis-Workspace-Revision': options.workspaceRevision }),
+        },
         body: JSON.stringify(savePayload(value, capabilityRef.current)),
-      }),
-    [sessionAbortSignal],
+      });
+      if (sent === unclear.current && generation === resetGeneration.current) {
+        if (response.ok) acceptServerPreferences(value);
+        else if (response.status < 500) unclear.current = null;
+      }
+      return response;
+    },
+    [acceptServerPreferences, sessionAbortSignal],
   );
   const requireUnchanged = (session: boolean, generation: string | null | undefined, subject: string) => {
     if (!session) throw new Error('Your session changed. Reload your settings before saving.');
@@ -452,6 +497,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     revision.current = 0;
     fieldEdits.current.clear();
     acknowledgedRevision.current = 0;
+    unconfirmedFields.current = [];
+    unclear.current = null;
     resetGeneration.current = undefined;
     setServerReady(false);
     capabilityRef.current = unavailableWorkspaceCapabilities;
@@ -544,7 +591,9 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
         if (disposed || controller.signal.aborted || !isCurrentSession()) return;
         if (revision.current === loadRevision && canReplace) {
           acknowledgedRevision.current = loadRevision;
-          replacePreferences(normalisePreferences(value));
+          const next = normalisePreferences(value);
+          acceptServerPreferences(next);
+          replacePreferences(next);
         }
         acceptCapabilities(capabilities);
         loadedSession.current = sessionEpoch;
@@ -573,7 +622,17 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [isLoggedIn, loadAttempt, sessionEpoch, sessionAbortSignal, isCurrentSession, replacePreferences, acceptCapabilities, requiresFreshRestore]);
+  }, [
+    isLoggedIn,
+    loadAttempt,
+    sessionEpoch,
+    sessionAbortSignal,
+    isCurrentSession,
+    replacePreferences,
+    acceptServerPreferences,
+    acceptCapabilities,
+    requiresFreshRestore,
+  ]);
 
   useEffect(() => {
     if (!canSave() || !serverReady) return;
@@ -614,6 +673,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
           setOnboardingOrigin(status.origin);
           if (reset || (revision.current === currentRevision && acknowledgedRevision.current === currentRevision)) {
             const next = normalisePreferences(value);
+            acceptServerPreferences(next);
             replacePreferences((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
           }
         }
@@ -642,7 +702,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       window.removeEventListener(preferenceChangeEvent, changed);
       if (remoteRefresh.current === refresh) remoteRefresh.current = null;
     };
-  }, [serverReady, sessionAbortSignal, canSave, replacePreferences, acceptCapabilities]);
+  }, [serverReady, sessionAbortSignal, canSave, replacePreferences, acceptServerPreferences, acceptCapabilities]);
 
   useEffect(() => {
     if (isLoggedIn) return;
@@ -691,9 +751,13 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     setSyncState('saving');
     const timer = window.setTimeout(() => {
       const save = async () => {
-        if (superseded || !canSave() || saveRevision !== revision.current || generation !== resetGeneration.current) return;
+        const stale = () => superseded || !canSave() || saveRevision !== revision.current || generation !== resetGeneration.current;
+        if (stale()) return;
         try {
-          const response = await putPreferences(currentPreferences.current, generation, true);
+          await settleUnclear();
+          if (stale()) return;
+          const next = currentPreferences.current;
+          const response = await putPreferences(next, generation, { keepalive: true, fields: changedFields(next, serverPreferences.current) });
           if (!isCurrentSession()) return;
           if (generation !== resetGeneration.current) return;
           if (!response.ok) throw new Error('Preference save failed');
@@ -710,7 +774,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       superseded = true;
       window.clearTimeout(timer);
     };
-  }, [preferences, serverReady, saveQueue, canSave, isCurrentSession, putPreferences]);
+  }, [preferences, serverReady, saveQueue, canSave, isCurrentSession, putPreferences, settleUnclear]);
 
   const recordEdits = (keys: string[]) => {
     revision.current += 1;
@@ -729,12 +793,21 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     });
   };
 
-  const commitPatch = async (makePatch: (current: DesktopPreferences) => Partial<DesktopPreferences>) => {
+  const commitPatch = async (
+    makePatch: (current: DesktopPreferences) => Partial<DesktopPreferences>,
+    {
+      base,
+      whole,
+      workspaceRevision,
+    }: { base?: Partial<DesktopPreferences> | undefined; whole?: boolean; workspaceRevision?: string | undefined } = {},
+  ) => {
     if (!canSave() || !serverReady || completingSetup.current) throw new Error('These settings cannot be saved yet. Try again.');
     const expectedRevision = revision.current;
     const generation = resetGeneration.current;
     setSyncState('saving');
     const write = async () => {
+      requireUnchanged(canSave(), generation, 'your settings');
+      await settleUnclear();
       requireUnchanged(canSave(), generation, 'your settings');
       if (revision.current !== expectedRevision) throw new Error('Settings changed while saving. Try again.');
       const baseline = currentPreferences.current;
@@ -742,7 +815,9 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const value = makePatch(baseline);
       const next = { ...baseline, ...value };
       if (!isPreferences(next)) throw new Error('Invalid settings. Try again.');
-      const response = await putPreferences(next, generation);
+      const plain = Object.keys(value).filter((key) => !savedInPieces(key));
+      const fields = [...new Set([...plain, ...changedFields(next, { ...serverPreferences.current, ...base })])];
+      const response = await putPreferences(next, generation, { ...(!whole && { fields }), whole, workspaceRevision });
       if (!response.ok) throw await refusal(response, 'The settings could not be saved. Try again.');
       if (typeof value.showLogicalProcessors === 'boolean') {
         const saved: unknown = await response.json();
@@ -779,14 +854,16 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     }
   };
 
-  const commit = (value: Partial<DesktopPreferences>) => commitPatch(() => value);
+  const commit: PreferenceContext['commit'] = (value, base, workspaceRevision) => commitPatch(() => value, { base, workspaceRevision });
   const commitWallpaperChoice = ({ appearance, ...value }: WallpaperChoicePatch) =>
     commitPatch((baseline) => ({ ...value, appearance: { ...baseline.appearance, ...appearance } }));
 
   const reset = () => {
     if (!canEdit() || completingSetup.current) return;
     if (canSave() && serverReady) {
-      void commitPatch(() => ({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } })).catch(() => undefined);
+      void commitPatch(() => ({ ...defaultDesktopPreferences, workspace: { ...defaultDesktopPreferences.workspace } }), { whole: true }).catch(
+        () => undefined,
+      );
       return;
     }
     recordEdits(Object.keys(defaultDesktopPreferences));
