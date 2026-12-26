@@ -1,13 +1,8 @@
-import { type CSSProperties, type RefObject, useEffect, useId, useRef } from 'react';
+import { type RefObject, useEffect, useId, useRef } from 'react';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import './ask-thinks.css';
-import './thinks-dots.css';
-import './thinks-shape.css';
-import './thinks-tiles.css';
-import './thinks-drop.css';
 
-const three = [0, 1, 2].map((index) => <i key={index} style={{ '--turn': index } as CSSProperties} />);
-
+/** A small drop pulls away from a larger one and falls back into it. */
 function Drop() {
   const id = useId();
   return (
@@ -24,15 +19,10 @@ function Drop() {
   );
 }
 
-const icons = { dots: () => three, shape: () => <i />, tiles: () => three, drop: Drop };
-
-/** What happens at this moment: a small sign of its own that moves, and the words beside it. */
+/** What happens at this moment: a drop that moves, and the words beside it. */
 export function AskThinks({ line, words }: { line: RefObject<HTMLParagraphElement | null>; words: string }) {
   const sign = useRef<HTMLSpanElement>(null);
   const last = useRef(words);
-  const chosen = document.documentElement.dataset.thinking as keyof typeof icons;
-  const icon = chosen in icons ? chosen : 'tiles';
-  const Icon = icons[icon];
   useEffect(() => {
     if (last.current === words) return;
     last.current = words;
@@ -50,9 +40,9 @@ export function AskThinks({ line, words }: { line: RefObject<HTMLParagraphElemen
     );
   }, [words]);
   return (
-    <p ref={line} part="chat.note" className="ask-thinks" data-icon={icon}>
+    <p ref={line} part="chat.note" className="ask-thinks">
       <span ref={sign} className="ask-thinks-icon" aria-hidden="true">
-        <Icon />
+        <Drop />
       </span>
       <span key={words}>{words}</span>
     </p>
