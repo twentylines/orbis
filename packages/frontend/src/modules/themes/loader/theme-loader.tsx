@@ -14,6 +14,8 @@ import { hideWayBack, showPreview, showWayBack } from './way-back';
 const notice = 'orbis-theme';
 /** A look that breaks this soon after it was chosen gives way to the one before. */
 const probationTime = 4000;
+/** The desktop waits this long for pictures that the sign-in page did not need. */
+const restTime = 1500;
 const reasonOf = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Its files could not be read.');
 
 /** The theme on the screen. Undefined is the look of Orbis. */
@@ -34,8 +36,8 @@ const failedPage = (page: string, error: unknown) => {
   const { [page]: _broken, ...pages } = look.theme.pages;
   setLook({ ...look, theme: { ...look.theme, pages } });
 };
-const load = (choice: Named, signal: AbortSignal, complete = false) =>
-  loadTheme(choice, { signal, complete, before: shown, onPageFailed: failedPage });
+const load = (choice: Named, signal: AbortSignal, complete = false, forSignIn = false) =>
+  loadTheme(choice, { signal, complete, forSignIn, before: shown, onPageFailed: failedPage });
 
 /** Whatever was on its way stops when another look is shown or the session ends, and an offer that nobody took goes. */
 let waiting = new AbortController();
@@ -190,7 +192,10 @@ export async function startTheme(choice: ThemeChoice, { who, signal, late }: { w
     return;
   }
   const named: Named = { ...choice, look };
-  if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) return guard();
+  if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) {
+    if (who === 'mine') await Promise.race([shown.whole, pause(restTime)]);
+    return guard();
+  }
   if (keepsFailing(look.url)) {
     forget(put(undefined));
     forgetFirstScreen();
@@ -199,7 +204,7 @@ export async function startTheme(choice: ThemeChoice, { who, signal, late }: { w
   const finished = recordStart(look.url);
   const wanted = whileWanted(signal);
   try {
-    const next = await load(named, wanted);
+    const next = await load(named, wanted, false, who === 'sign-in');
     if (late()) {
       finished();
       next.dispose();

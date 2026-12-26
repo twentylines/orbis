@@ -5,7 +5,7 @@ import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { currentLook, endLookSession, setLook, staysPlain, useLook, type Who } from './active-look';
-import { firstScreenIsUp } from './first-screen/first-screen';
+import { dropEmptyScreen, firstScreenIsDrawn } from './first-screen/first-screen';
 import {
   afterCover,
   coverSession,
@@ -19,7 +19,7 @@ import {
 import { expectsTheme, firstChoice, knowsTheme, onChoiceElsewhere, readChoice } from './theme-choice';
 
 /** A start waits this long for a theme. Then the look of Orbis is there. */
-const patience = () => (firstScreenIsUp() ? 20_000 : 2500);
+const patience = () => (firstScreenIsDrawn() ? 20_000 : 2500);
 const readAgain = 30_000;
 /** Themes are updated shortly after Orbis itself, when this page is already open again. */
 const followsUpdate = 2 * 60_000;
@@ -39,11 +39,11 @@ export function ThemeHost({ children }: PropsWithChildren) {
   const startedNow = useRef(started);
   startedNow.current = started;
   const [settled, setSettled] = useState<object | null>(null);
-  // After a logout the look before stays until the one of the sign-in page is known, so neither shows the look of Orbis in between.
+  // After signing in or out the look before stays until the next one is known, so neither shows the look of Orbis in between.
   const isExpected = () => ({
     session: sessionEpoch,
     who,
-    value: expectsTheme(who) || knowsTheme(who) || (who === 'sign-in' && Boolean(look?.theme)),
+    value: expectsTheme(who) || knowsTheme(who) || Boolean(look?.theme),
   });
   const [expected, setExpected] = useState(isExpected);
   if (expected.session !== sessionEpoch || expected.who !== who) setExpected(isExpected());
@@ -55,7 +55,9 @@ export function ThemeHost({ children }: PropsWithChildren) {
     const { signal } = controller;
     let late = false;
     const settle = () => {
-      if (!signal.aborted) setSettled(sessionEpoch);
+      if (signal.aborted) return;
+      if (!currentLook()?.theme) dropEmptyScreen();
+      setSettled(sessionEpoch);
     };
     let timer: number | undefined;
     const begin = async () => {

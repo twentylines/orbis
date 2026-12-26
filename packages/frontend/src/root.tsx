@@ -27,7 +27,8 @@ import { useShutdown } from './lib/shutdown';
 import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdown';
 import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
 import { openPages } from './desktop/open-pages';
-import { readChoiceEarly } from './modules/themes/theme-choice';
+import { readFirstLook } from './modules/themes/theme-choice';
+import { hasDashboardSessionAuthorization } from './lib/dashboard-session-transport';
 import { firstScreenBootstrap, settleFirstScreen } from './modules/themes/first-screen/first-screen';
 import { SessionCoverHost } from './modules/themes/session/session-cover-host';
 import { watchSuspension } from './lib/suspension';
@@ -63,6 +64,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   const first = !reloadDestinationChecked;
   const session = first && !url.pathname.startsWith('/recovery') ? routeSession(request) : undefined;
   session?.catch(() => undefined);
+  const firstLook = session && readFirstLook(hasDashboardSessionAuthorization() ? 'mine' : 'sign-in');
   const font = first ? interfaceFont() : undefined;
   const restoration = await loadOperationStatus();
   if (restoration.state !== 'idle' && !['/login', '/reset-password'].includes(url.pathname)) return { restoration };
@@ -86,6 +88,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   }
   const user = await (session ?? routeSession(request));
   request.signal.throwIfAborted();
+  if (restoration.state === 'idle' && user.data?.isConfigured) await firstLook?.(user.data.isLoggedIn ? 'mine' : 'sign-in');
   const initialSession = restoration.state === 'idle' && user.data ? { data: user.data, at: Date.now() } : undefined;
   if (restoration.state === 'idle' && !reloadDestinationChecked) {
     reloadDestinationChecked = true;
@@ -102,7 +105,6 @@ export async function clientLoader({ request }: Route.ActionArgs) {
       return redirect(destination);
     }
   }
-  if (first && restoration.state === 'idle' && user.data?.isConfigured) readChoiceEarly(user.data.isLoggedIn ? 'mine' : 'sign-in');
   if (first && user.data?.isLoggedIn && restoration.state === 'idle' && url.pathname !== '/' && !isAuthOrRecoveryPath(url.pathname)) {
     const early = readServerPreferencesEarly(request.signal);
     await Promise.all([early, prepareStartupData(user.data, url.pathname, request.signal)]);

@@ -456,6 +456,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return this.resolve(await this.choice(who), await this.installed());
   }
 
+  /** What a browser shows that nobody signed in with yet: the look of the owner. A theme that is not from the store may carry private pictures, so it stays hidden. */
+  async currentForStrangers(owner: number | null): Promise<Current> {
+    const [{ theme, scheme }, known] = await Promise.all([this.choice(owner), this.installed()]);
+    const isPublic = known.themes.some(({ id, source }) => id === theme && source === 'catalogue');
+    return this.resolve(isPublic ? { ...noChoice, theme, scheme } : noChoice, known);
+  }
+
   /** What the theme of this account brings itself, so that its own settings for it have no effect. */
   async decides(who: number): Promise<LookPart[]> {
     const { theme: id, scheme } = await this.current(who);
@@ -473,10 +480,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return { bin: opensBin(look), widgets: showsWidgets(look) };
   }
 
-  /** One file of a theme. Without a session, `reader` is the account that used this browser last, and only its theme exists. */
-  async file(digest: string, name: string, reader: true | number | null): Promise<{ bytes: Buffer; type: string } | null> {
+  /** One file of a theme. Without a session only the theme that this browser may show exists. */
+  async file(digest: string, name: string, shown: true | string | null): Promise<{ bytes: Buffer; type: string } | null> {
     const theme = (await this.installed()).themes.find((entry) => entry.digest === digest);
-    if (!theme || (reader !== true && (await this.choice(reader)).theme !== theme.id)) return null;
+    if (!theme || (shown !== true && shown !== theme.id)) return null;
     const loaded = await this.load(theme);
     return 'reason' in loaded ? null : readPart(this.packageFile(digest), loaded, name);
   }

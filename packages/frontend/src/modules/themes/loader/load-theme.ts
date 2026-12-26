@@ -10,6 +10,7 @@ import type { FirstScreenSource } from '../first-screen/make-first-screen';
 import { followLimits } from './own-limits';
 import { paint, valueSheet } from './paint';
 import { asData, cssOfSuspended, withPictures, type SavedLook } from './saved-look';
+import { namesOf, usedCss } from './used-css';
 
 export type ThemeFiles = {
   manifest: ThemeManifest;
@@ -47,6 +48,8 @@ export type LoadedTheme = {
   /** What its suspended screen needs, for a page that cannot ask the server. */
   keep: () => Promise<SavedLook>;
   dispose: () => void;
+  /** Settles when every file is in this browser. */
+  whole: Promise<unknown>;
   /** What the first screen of the next page is made of. */
   first: FirstScreenSource;
 };
@@ -74,8 +77,43 @@ function filesUsed({ manifest, css, templates }: ThemeFiles, scheme: string | nu
   return [...used];
 }
 
-async function get(url: string, signal: AbortSignal) {
-  const response = await dashboardFetch(url, { credentials: 'same-origin', redirect: 'error', signal });
+const signInParts = [
+  'session',
+  'startup',
+  'startup.icon',
+  'startup.title',
+  'startup.text',
+  'progress',
+  'progress.bar',
+  'login',
+  'login.form',
+  'login.picture',
+  'login.title',
+  'login.text',
+  'form.label',
+  'form.problem',
+  'field',
+  'button',
+  'button.label',
+  'button.icon',
+  'link',
+  'notice',
+  'notice.icon',
+  'notice.text',
+];
+/** A small piece of the theme, so that the first visit does not wait for icons and wallpapers nobody sees yet. */
+function filesOfSignIn({ manifest, css, templates: { login, startup } }: ThemeFiles, scheme: string | null) {
+  const [parts, classes] = [new Set(signInParts), new Set<string>()];
+  namesOf([login, startup], parts, classes);
+  const templates = { ...(login && { login }), ...(startup && { startup }) };
+  const plain = { ...manifest, icons: {}, ...(login && { wallpaper: undefined, schemes: [] }) } as ThemeManifest;
+  const used = filesUsed({ manifest: plain, css: usedCss(css, parts, classes), templates, assets: {} }, scheme);
+  const { font } = mergeTokens(manifest, scheme).light;
+  return new Set(typeof font === 'string' ? [...used, font] : used);
+}
+
+async function get(url: string, signal: AbortSignal, priority: RequestPriority = 'auto') {
+  const response = await dashboardFetch(url, { credentials: 'same-origin', redirect: 'error', signal, priority });
   if (!response.ok)
     throw new Error(response.status === 404 || response.status === 401 ? 'Its files are not there any more.' : 'Its files could not be read.');
   return response;
@@ -90,6 +128,7 @@ export async function loadTheme(
     before,
     onPageFailed,
     elsewhere = false,
+    forSignIn = false,
   }: {
     signal: AbortSignal;
     complete: boolean;
@@ -97,6 +136,8 @@ export async function loadTheme(
     onPageFailed: (page: string, error: unknown) => void;
     /** It is only drawn in a document of its own. */
     elsewhere?: boolean;
+    /** It only waits for what the sign-in page shows. The rest follows. */
+    forSignIn?: boolean;
   },
 ): Promise<LoadedTheme> {
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
@@ -107,15 +148,19 @@ export async function loadTheme(
     for (const url of urls.values()) URL.revokeObjectURL(url);
     urls.clear();
   };
+  const read = async (path: string, wanted: AbortSignal, priority?: RequestPriority) => {
+    const url = files.assets[path];
+    if (!url) throw new Error('Its files are not there any more.');
+    blobs.set(path, await (await get(url, wanted, priority)).blob());
+  };
+  const used = filesUsed(files, choice.scheme);
+  const first = forSignIn ? filesOfSignIn(files, choice.scheme) : new Set(used);
   try {
     await Promise.all(
-      filesUsed(files, choice.scheme).map(async (path) => {
+      [...first].map(async (path) => {
         try {
-          const url = files.assets[path];
-          if (!url) throw new Error('Its files are not there any more.');
-          const blob = await (await get(url, signal)).blob();
-          blobs.set(path, blob);
-          urls.set(path, URL.createObjectURL(blob));
+          await read(path, signal);
+          urls.set(path, URL.createObjectURL(blobs.get(path) as Blob));
         } catch (error) {
           signal.throwIfAborted();
           if (complete) throw new Error(`"${path}" could not be read.`, { cause: error });
@@ -127,7 +172,7 @@ export async function loadTheme(
     dispose();
     throw error;
   }
-  const asset = (path: string) => urls.get(path);
+  const asset = (path: string) => urls.get(path) ?? (first.has(path) ? undefined : files.assets[path]);
   const tokens = mergeTokens(manifest, choice.scheme);
   const glass = tokens.light.glass !== false;
   const chosen = manifest.schemes.find(({ id }) => id === choice.scheme);
@@ -218,6 +263,9 @@ export async function loadTheme(
     if (signal.aborted) limited.stop();
     signal.throwIfAborted();
   }
+  const following = new AbortController();
+  const rest = used.filter((path) => !first.has(path));
+  const whole = Promise.allSettled(rest.map((path) => read(path, following.signal, 'low')));
   const { theme, mode, scheme } = choice;
   const decided = decidedBy(manifest, { css: files.css, scheme, windows });
   const decides = new Set(decided.parts);
@@ -302,6 +350,7 @@ export async function loadTheme(
       delete document.documentElement.dataset.themeScheme;
     },
     async keep() {
+      await whole;
       const shutdown = templates.shutdown ?? null;
       const plain = { ...manifest, icons: {}, schemes: [], wallpaper: undefined } as ThemeManifest;
       const own = cssOfSuspended(files.css, shutdown);
@@ -325,7 +374,9 @@ export async function loadTheme(
         pictures: Object.fromEntries(written),
       };
     },
+    whole,
     dispose() {
+      following.abort();
       limited?.stop();
       limited = undefined;
       blobs.clear();
