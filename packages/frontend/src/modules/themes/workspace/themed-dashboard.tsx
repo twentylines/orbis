@@ -37,7 +37,7 @@ import { AskAppContext, ShellActionsContext, type AppQuestion, type ShellActions
 import { leavingForGood } from '@/lib/departure';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
-import { assistantConversation, assistantEvent, assistantQuestion, assistantReport } from '@/modules/assistant/assistant-access';
+import { assistantConversation, assistantEvent, assistantNow, assistantQuestion, assistantReport } from '@/modules/assistant/assistant-access';
 import { AskCaller } from '@/modules/ask/ask-caller';
 import { fillAskWindow } from '@/modules/ask/ask-window';
 import type { Look } from '../active-look';
@@ -75,7 +75,11 @@ export default function ThemedDashboard({ look }: { look: Look }) {
   useWindowMotion(look.theme?.motion);
   useEffect(() => {
     const ask = (event: Event) => {
-      fillAskWindow(assistantQuestion(event), { conversation: assistantConversation(event), report: assistantReport(event) });
+      fillAskWindow(assistantQuestion(event), {
+        conversation: assistantConversation(event),
+        now: assistantNow(event),
+        report: assistantReport(event),
+      });
       workspace.openPage('assistant');
     };
     window.addEventListener(assistantEvent, ask);

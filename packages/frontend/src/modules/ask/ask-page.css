@@ -18,6 +18,11 @@
 .ask-page:has(> .ask-unready) {
   grid-template-rows: auto minmax(0, 1fr);
 }
+.ask-page:has(> .ask-unready:only-child),
+.page-window .desktop-main > .page-arrangement.ask-page:has(> .ask-unready:only-child) {
+  grid-template-rows: auto;
+  align-content: start;
+}
 .ask-room {
   height: 100%;
   min-height: 0;
@@ -156,4 +161,7 @@
 :root[data-orbis-theme] [part~="chat.answer"] .ask-text.markdown {
   font-size: inherit;
   line-height: inherit;
+}
+:root[data-orbis-theme] .ask-permission ins:only-child {
+  color: inherit;
 }
