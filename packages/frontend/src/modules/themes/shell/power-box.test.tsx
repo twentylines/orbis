@@ -10,7 +10,14 @@ vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ prefer
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
 vi.mock('../templates/theme-scope', async () => {
   const { themeTypes } = await vi.importActual<typeof import('../templates/template-names')>('../templates/template-names');
-  return { useThemeScope: (_: unknown, given: { values: object; lists: object }) => ({ types: themeTypes, ...given }) };
+  const { powerWords } = await vi.importActual<typeof import('../templates/power-words')>('../templates/power-words');
+  return {
+    useThemeScope: (_: unknown, { values, lists }: { values: object; lists: object }) => ({
+      types: themeTypes,
+      values: { ...powerWords(world.operator ? (world.control ?? 'orbis') : null), ...values },
+      lists,
+    }),
+  };
 });
 vi.mock('@/modules/widgets/template-actions', () => ({
   useTemplateActions: (shell: ShellActions) => ({

@@ -31,11 +31,6 @@ const choices: Record<Ending, { title: string; icon: string; detail: Record<Targ
     detail: { orbis: 'Turns Orbis off. Your apps keep running.', server: 'Stops every app and turns the server off.' },
   },
 };
-const kept = 'Your apps keep running.';
-const said: Record<Target, Record<string, string>> = {
-  orbis: { 'power.target': 'orbis', 'power.title': 'Turn off Orbis', 'power.text': kept },
-  server: { 'power.target': 'server', 'power.title': 'Turn off this server', 'power.text': 'Turn off and Restart stop all apps.' },
-};
 const actionOf = ({ id }: WidgetRow) => endings.find((action) => id === `choice:${action}`);
 
 /** Draws power.html. Escape and a click beside it close it whatever the template holds. */
@@ -49,10 +44,7 @@ export function createPowerBox({ nodes, asset, icons = {} }: { nodes: readonly T
     const offered = endings.filter((action) => able(meant(action)));
     const [chosen, choose] = useState<Ending>('log-out');
     const scope = useThemeScope(nodes, {
-      values: {
-        ...(able(meant('turn-off')) ? said[target] : { 'power.title': 'Log out', 'power.text': kept }),
-        'choice.detail': choices[chosen].detail[target],
-      },
+      values: { 'choice.detail': choices[chosen].detail[target] },
       lists: {
         choices: offered.map((action): WidgetRow => ({ id: `choice:${action}`, ...choices[action], detail: choices[action].detail[target] })),
       },

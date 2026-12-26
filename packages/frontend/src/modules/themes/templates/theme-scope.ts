@@ -15,6 +15,7 @@ import { useWindowVisible } from '@/desktop/window-visibility';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
 import { usePlaceRows } from '../workspace/page-names';
+import { powerWords } from './power-words';
 import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
@@ -113,6 +114,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'server.address': window.location.host,
       'server.version': version.current,
       'sounds.on': sounds,
+      ...powerWords(user.operator ? (preferences.powerControl ?? 'orbis') : null),
       'assistant.ready': assistantReady === true && user.operator === true,
       ...known(given.values),
     },

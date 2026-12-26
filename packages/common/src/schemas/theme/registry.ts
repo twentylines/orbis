@@ -866,16 +866,16 @@ export const data = {
   'question.icon': { type: 'image', in: ask, about: 'The picture of that sign, message.question, message.warning or message.info in "icons".' },
   'power.target': {
     type: 'text',
-    in: ending,
+    in: themeOnly,
     values: ['orbis', 'server'],
     about: 'What restart and turn-off act on. An operator chooses it in Settings, Orbis is the default.',
   },
   'power.title': {
     type: 'text',
-    in: ending,
+    in: themeOnly,
     about: 'A true title: Turn off Orbis, Turn off this server, or Log out for an account that may do no more.',
   },
-  'power.text': { type: 'text', in: ending, about: 'Whether the apps keep running, in one sentence.' },
+  'power.text': { type: 'text', in: themeOnly, about: 'Whether the apps keep running, in one sentence.' },
   'choice.detail': { type: 'text', in: ['power'], about: 'What the choice in <slot name="choice"/> does.' },
   'session.reason': {
     type: 'text',
