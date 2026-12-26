@@ -60,7 +60,13 @@ export class LocalTlsService {
         try {
           await fs.mkdir(directory, { mode: 0o700 });
         } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error;
+          const code = (error as NodeJS.ErrnoException).code;
+          if (code === 'EROFS') {
+            const exists = await fs.lstat(directory).catch(() => null);
+            if (!exists) throw error;
+          } else if (code !== 'EEXIST') {
+            throw error;
+          }
         }
       }
       const details = await fs.lstat(directory);
@@ -69,11 +75,33 @@ export class LocalTlsService {
 
     await this.repair(folder);
 
+    const existingRoot = await this.validRoot(folder, 'ca.pem', 'ca-key.pem');
+    if (existingRoot && (await this.validLeaf(folder, existingRoot, localDomain))) {
+      for (const name of ['ca-key.pem', 'key.pem']) {
+        const keyPath = path.join(folder, name);
+        const details = await fs.lstat(keyPath);
+        if ((details.mode & 0o777) !== 0o600) {
+          await fs.chmod(keyPath, 0o600).catch((error) => {
+            if ((error as NodeJS.ErrnoException).code === 'EROFS') {
+              this.logger.warn(`Could not tighten permissions on ${keyPath} because local TLS storage is read-only.`);
+              return;
+            }
+            throw error;
+          });
+        }
+      }
+      return;
+    }
+
     const stage = await fs.mkdtemp(path.join(folder, STAGE));
 
     try {
       await fs.chmod(stage, 0o700);
-      const root = await this.selectRoot(folder);
+      const root = existingRoot
+        ? { cert: path.join(folder, 'ca.pem'), key: path.join(folder, 'ca-key.pem') }
+        : (await this.validRoot(folder, 'cert.pem', 'key.pem'))
+          ? { cert: path.join(folder, 'cert.pem'), key: path.join(folder, 'key.pem') }
+          : undefined;
 
       if (root) {
         await fs.copyFile(root.cert, path.join(stage, 'ca.pem'));
@@ -104,12 +132,6 @@ export class LocalTlsService {
       await fs.chmod(path.join(stage, 'ca-key.pem'), 0o600);
       const issuer = await this.validRoot(stage, 'ca.pem', 'ca-key.pem');
       if (!issuer) throw new Error('Generated local TLS CA is invalid');
-
-      if (root?.cert === path.join(folder, 'ca.pem') && (await this.validLeaf(folder, issuer, localDomain))) {
-        await fs.chmod(path.join(folder, 'ca-key.pem'), 0o600);
-        await fs.chmod(path.join(folder, 'key.pem'), 0o600);
-        return;
-      }
 
       const days = Math.min(365, Math.floor((Date.parse(issuer.validTo) - Date.now()) / DAY));
       await fs.writeFile(
