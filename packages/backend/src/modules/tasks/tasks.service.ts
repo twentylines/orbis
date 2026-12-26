@@ -191,6 +191,16 @@ export class TasksService implements OnModuleInit {
     return this.storage === 'persistent';
   }
 
+  portChanges(event: TaskEvent, changes: TaskRecord['portChanges']) {
+    return this.change(
+      event,
+      (task) => {
+        task.portChanges = changes;
+      },
+      'known',
+    );
+  }
+
   start(event: TaskEvent) {
     return this.change(event, (task) => {
       this.transition(task, 'running');

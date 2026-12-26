@@ -29,6 +29,9 @@ test('isTaskHistory matches taskHistorySchema on good and bad samples', () => {
   };
   const samples: unknown[] = [
     validHistory,
+    { ...validHistory, tasks: [{ ...validTask, portChanges: [{ dns: true }, { from: 8080, to: 8081 }] }] },
+    { ...validHistory, tasks: [{ ...validTask, portChanges: [null] }] },
+    { ...validHistory, tasks: [{ ...validTask, portChanges: [{ from: 53 }] }] },
     {
       ...validHistory,
       storage: 'unavailable',

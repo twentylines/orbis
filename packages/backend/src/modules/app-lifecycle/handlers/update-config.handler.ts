@@ -1,7 +1,9 @@
+import { releasePorts } from '../../docker/published-ports';
+import { AppPorts } from '../services/app-ports';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { requireRevision } from '@/common/revision';
 import { LoggerService } from '@/core/logger/logger.service';
-import { ConflictException, HttpStatus, Injectable } from '@nestjs/common';
+import { ConflictException, HttpStatus, Injectable, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppFilesManager } from '../../apps/app-files-manager';
@@ -27,6 +29,7 @@ export class UpdateConfigHandler {
     private readonly appEventsQueue: AppEventsQueue,
     private readonly appFilesManager: AppFilesManager,
     private readonly validationService: AppValidationService,
+    @Optional() private readonly ports?: AppPorts,
   ) {}
 
   async prepare(appUrn: AppUrn, params?: UpdateConfigParams) {
@@ -53,9 +56,14 @@ export class UpdateConfigHandler {
       throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
     }
 
-    await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
-
     const requestId = randomUUID();
+    await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings', requestId);
+    try {
+      await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
+    } catch (error) {
+      releasePorts(requestId);
+      throw error;
+    }
 
     const completion = this.appEventsQueue
       .publish({
@@ -67,7 +75,10 @@ export class UpdateConfigHandler {
       })
       .then(
         (result) => ({ result }),
-        (error) => ({ error }),
+        (error) => {
+          releasePorts(requestId);
+          return { error };
+        },
       );
 
     return {

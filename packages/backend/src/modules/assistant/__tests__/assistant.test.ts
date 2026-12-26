@@ -150,6 +150,11 @@ class DashboardRoutes {
     return { links: [{ id: 1, title: 'Camera', url: 'https://me:hunter2@cam.test/hook/Ab3dEf6hIj9lMn2pQr5t?token=abc#x' }] };
   }
 
+  @Post('app-lifecycle/:urn/ports')
+  ports(@Body() body: { port?: number }) {
+    return body.port === 8104 ? { notices: [{ dns: true }, { from: 8104, to: 8105 }], changes: { port: 8105 } } : { notices: [] };
+  }
+
   @Post('app-lifecycle/:urn/install')
   install(@Param('urn') urn: string, @Body() body: unknown) {
     if (lab) return lab.install(urn);
@@ -877,6 +882,20 @@ it('forgets a suggestion after an hour', async () => {
   const [action] = actions(await ended(id));
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 });
   expect((await decide(id, String(action?.id), true)).status).toBe(409);
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('keeps a DNS adjustment and the selected web port in a single install approval', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'install_app', { app: 'music:store', repository: 'store:main', settings: { port: 8104, openPort: true } });
+    say({ done: true });
+  };
+  const { id } = await ask('Install Music');
+  const cards = actions(await ended(id));
+  expect(cards).toHaveLength(1);
+  expect(cards[0]?.approval?.access.network).toEqual(['8080:80', '8105']);
+  expect(cards[0]?.details).toContainEqual({ label: 'Port 53', value: expect.stringContaining('DNS settings') });
   expect(received).not.toHaveBeenCalled();
 });
 

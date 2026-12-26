@@ -1,3 +1,5 @@
+import { PortBusy } from '../../docker/published-ports';
+import { AppPorts } from '../services/app-ports';
 import path from 'node:path';
 import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
@@ -67,7 +69,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
     super(moduleRef, docker);
   }
 
-  public async execute(appUrn: AppUrn, form: AppEventFormInput): Promise<typeof appEventResultSchema.infer> {
+  public async execute(appUrn: AppUrn, form: AppEventFormInput, retry = true): Promise<typeof appEventResultSchema.infer> {
     const appFilesManager = this.moduleRef.get(AppFilesManager, { strict: false });
     const appHelpers = this.moduleRef.get(AppHelpers, { strict: false });
     const repository = this.moduleRef.get(AppsRepository, { strict: false });
@@ -105,6 +107,10 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       const targetForm = appFormSchema.assert(structuredClone(form));
       await keepSavedPasswords(targetInfo, targetForm, () => appFilesManager.getAppEnv(appUrn));
+      if (process.env.ORBIS_HOST_SOCKET)
+        await this.moduleRef
+          .get(AppPorts, { strict: false })
+          .choose(appUrn, targetInfo, targetForm, 'update', this.requestId, update.targetDirectory);
       await this.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(appUrn, targetInfo, targetForm, installed.id);
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);
@@ -115,6 +121,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         config.get('internalIp'),
         appFilesManager.getAppPaths(appUrn).appDataDir,
         (await appFilesManager.getUserComposeFile(appUrn))?.content,
+        undefined,
+        process.env.ORBIS_HOST_SOCKET ? (await appFilesManager.getUserEnv(appUrn))?.content : undefined,
       );
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
       await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);
@@ -293,6 +301,13 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         const failure = await this.handleAppError(error);
         const rollback = await this.handleAppError(rollbackError);
         return { ...failure, message: `${failure.message} ${rollback.message}` };
+      }
+      if (error instanceof PortBusy && !runtimeTouched && !migrations && retry) {
+        await plan?.release();
+        await stage?.close();
+        plan = undefined;
+        stage = undefined;
+        return this.execute(appUrn, form, false);
       }
       const failure = await this.handleAppError(error);
       return { ...failure, statePreserved: true, updateStatus: previous?.status };

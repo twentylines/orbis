@@ -108,7 +108,7 @@ export async function approval(
     const config = { ...app, ...(isRecord(app?.config) ? app.config : {}), ...(isRecord(input.settings) ? input.settings : {}) };
     if (config.exposed && typeof config.domain === 'string') access.addresses.push(words(config.domain));
     if (config.exposedLocal && typeof config.localSubdomain === 'string') access.addresses.push(words(config.localSubdomain));
-    if (config.openPort === true) access.network.push(String(config.port ?? info.port));
+    if (tool !== 'install_app' && config.openPort === true) access.network.push(String(config.port ?? info.port));
     if (tool === 'control_app' || tool === 'change_app_settings' || tool === 'restore_app_backup' || tool === 'reset_app') {
       access.complete = false;
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app }).catch(() => null);
