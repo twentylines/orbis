@@ -61,11 +61,31 @@ const phaseWords = (phase: string) => {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 };
 const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
+function resultOf(action: AssistantAction) {
+  const { result } = action;
+  if (!result || action.approval?.tool !== 'run_on_server') return result;
+  try {
+    const value = JSON.parse(result);
+    if (typeof value?.exit !== 'number' || typeof value.output !== 'string') return result;
+    return [
+      value.exit < 0 ? 'Exit status unknown' : `Exit status ${value.exit}`,
+      typeof value.hint === 'string' && value.hint,
+      typeof value.backup === 'string' && value.backup && `Saved copy at ${value.backup}`,
+      value.cut && !value.output.includes('[Middle of output omitted]') && 'Some output was omitted.',
+      value.output,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } catch {
+    return result;
+  }
+}
+
 const saidOf = (one: Seen) =>
-  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
+  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', resultOf(one)].filter(Boolean).join('\n\n');
 
 /** What was looked at or done without a question, as small tiles. A press shows the details. */
-function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: boolean; nameOf: NameOf; onPage: OpenPage }) {
+function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: boolean; nameOf?: NameOf; onPage?: OpenPage }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
   const open = shown === undefined ? undefined : looks[shown];
@@ -80,7 +100,7 @@ function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: 
           const tool = one.type === 'action' ? one.approval?.tool : one.tool;
           const text = saidOf(one);
           const reading = did ? did.state === 'running' : !page && busy && index === looks.length - 1;
-          const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
+          const about = subject && ((subject.app && nameOf?.(subject.app)) ?? subject.name);
           const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
           const phase = did?.state === 'running' && did.progress?.phase;
           const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
@@ -103,7 +123,7 @@ function Looks({ looks, busy, nameOf, onPage }: { looks: readonly Seen[]; busy: 
                       ? `${name}, ${title}`
                       : name
               }
-              onClick={() => (page ? onPage(page) : setShown(shown === index ? undefined : index))}
+              onClick={() => (page ? onPage?.(page) : setShown(shown === index ? undefined : index))}
             >
               {reading ? (
                 <AskSpinner size={18} />
@@ -288,6 +308,8 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
             </label>
           ) : null}
         </div>
+      ) : approval?.tool === 'run_on_server' && action.result && state !== 'running' ? (
+        <Looks looks={[{ ...action, title: 'Command result' }]} busy={false} />
       ) : (
         <Steps action={action} />
       )}

@@ -590,3 +590,24 @@ it('keeps enabling root separate from running the exact command', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Run: Run as root' }));
   expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false);
 });
+
+it('opens the result of an approved repair with its saved copy, status and output', async () => {
+  const repair = action({
+    state: 'done',
+    title: 'Repair server',
+    code: 'echo hello >/etc/motd',
+    result: JSON.stringify({ exit: 0, backup: '/var/lib/orbis/repairs/123.motd', output: 'first\nlast', cut: true }),
+  });
+  if (repair.approval) repair.approval.tool = 'run_on_server';
+  chat([message([repair])]);
+  expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
+  const button = screen.getByRole('button', { name: 'Command result. Done' });
+  await userEvent.click(button);
+  const details = screen.getByRole('region', { name: 'Details' }).textContent;
+  expect(details).toContain('Exit status 0');
+  expect(details).toContain('Saved copy at /var/lib/orbis/repairs/123.motd');
+  expect(details).toContain('Some output was omitted.');
+  expect(details).toContain('first\nlast');
+  await userEvent.click(button);
+  expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
+});

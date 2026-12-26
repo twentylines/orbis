@@ -1,7 +1,8 @@
 import fs from 'node:fs/promises';
 import Dockerode from 'dockerode';
 import { Resolver } from 'node:dns/promises';
-import { expect } from 'vitest';
+import { expect, vi } from 'vitest';
+import { serverCommand } from '../assistant-host';
 import type { AssistantConversation, AssistantMessage } from '@runtipi/common/schemas/assistant';
 
 const ports: Record<string, number> = { adguard: 3000, sonarr: 8989, prowlarr: 9696, qbittorrent: 8080 };
@@ -169,7 +170,9 @@ export class AgentLab {
     if (!id || JSON.stringify(await read(id)).includes(revealed)) throw Error('The password escaped.');
     for (const name of ['run_in_app', 'run_on_server']) {
       const server = name === 'run_on_server';
-      const command = server ? 'sleep 15 & wait' : `touch /config/${name}.started; sleep 3; touch /config/${name}.late`;
+      const command = server
+        ? 'exec 9</etc/os-release; flock -n 9 && sleep 15 & wait'
+        : `touch /config/${name}.started; sleep 3; touch /config/${name}.late`;
       const text = JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
@@ -185,7 +188,11 @@ export class AgentLab {
           await new Promise((resolve) => setTimeout(resolve, 100));
         }
         expect((await read(current.id)).messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ type: 'action', state: 'running' }));
+        const probe = () => serverCommand({ access: 'read', command: 'exec 9</etc/os-release; flock -n 9' }, AbortSignal.timeout(3000));
+        await vi.waitFor(async () => expect(probe()).rejects.toThrow('Another server command is running'), { timeout: 3000 });
+        await new Promise((resolve) => setTimeout(resolve, 350));
         await send('POST', `/conversations/${current.id}/stop`);
+        await vi.waitFor(async () => expect((await probe()).exit).toBe(0), { timeout: 4000 });
         expect((await read(current.id)).messages.at(-1)?.parts).not.toContainEqual(expect.objectContaining({ state: 'done' }));
         continue;
       }

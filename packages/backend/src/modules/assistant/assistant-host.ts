@@ -38,7 +38,7 @@ export class HostProblem extends Error {
   }
 }
 
-function open(endpoint: string, body: unknown, signal: AbortSignal) {
+function open(endpoint: string, body: unknown, signal: AbortSignal, stop?: AbortSignal) {
   const socketPath = process.env.ORBIS_HOST_SOCKET;
   if (!socketPath || !path.isAbsolute(socketPath)) throw new HostProblem('The Orbis host service is not connected.', true);
   const payload = body === undefined ? undefined : JSON.stringify(body);
@@ -56,6 +56,15 @@ function open(endpoint: string, body: unknown, signal: AbortSignal) {
     request.on('error', (error: NodeJS.ErrnoException) =>
       reject(['ENOENT', 'ECONNREFUSED'].includes(error.code ?? '') ? new HostProblem('The Orbis host service is not running.', true) : error),
     );
+    if (stop) {
+      // The Host sees EOF as cancellation. Keep the response side open for the final service state.
+      const cancel = () => {
+        if (request.socket) request.socket.end();
+        else request.destroy();
+      };
+      stop.addEventListener('abort', cancel, { once: true });
+      request.on('close', () => stop.removeEventListener('abort', cancel));
+    }
     request.end(payload);
   });
 }
@@ -140,16 +149,27 @@ export async function powerRequest(body: { action: string; planId?: unknown } | 
   return whole(await open('/v1/orbis/power', body, within(15000, signal)), body ? 202 : 200);
 }
 
-export async function serverCommand(body: Record<string, unknown>, signal: AbortSignal) {
-  const answer = await whole(await open('/v2/assistant/command', body, within(130000, signal)));
+export async function diskOverview(signal: AbortSignal) {
+  return whole(await open('/v2/assistant/disks', undefined, within(10000, signal)));
+}
+
+export async function serverCommand(body: Record<string, unknown>, stop: AbortSignal) {
+  stop.throwIfAborted();
+  const service = /^\s*systemctl\s/.test(String(body.command)) && body.access !== 'read';
+  const deadline = AbortSignal.timeout(130000);
+  const answer = await whole(
+    await open('/v2/assistant/command', body, service ? deadline : AbortSignal.any([deadline, stop]), service ? stop : undefined),
+  );
   if (!isRecord(answer) || typeof answer.exit !== 'number' || typeof answer.output !== 'string')
     throw new HostProblem('The Host could not confirm the result. Check the server before trying again.');
   let output = privateCommandText(answer.output);
   const cut = JSON.stringify(output).length > 57000;
   if (cut) output = `${output.slice(0, 4500)}\n[Middle of output omitted]\n${output.slice(-4500)}`;
   const hint =
-    body.access === 'read' && answer.exit !== 0 && /read-only file system|operation not permitted|permission denied/i.test(output)
-      ? 'Read access cannot make changes. If a change is needed, submit a separate repair for approval.'
-      : undefined;
-  return { ...answer, exit: answer.exit, output, cut: cut || answer.cut === true, hint };
+    typeof answer.hint === 'string'
+      ? privateCommandText(answer.hint)
+      : body.access === 'read' && answer.exit !== 0 && /read-only file system|operation not permitted|permission denied/i.test(output)
+        ? 'Read access cannot make changes. If a change is needed, submit a separate repair for approval.'
+        : undefined;
+  return { ...answer, uncertain: answer.uncertain === true || undefined, exit: answer.exit, output, cut: cut || answer.cut === true, hint };
 }

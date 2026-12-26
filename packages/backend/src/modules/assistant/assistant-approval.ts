@@ -257,6 +257,7 @@ export async function approval(
   const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (rootCommand) warnings.push(rootWarning);
+  if (server) warnings.push('Closing this page does not stop an approved command.');
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');
   if (tool === 'update_all_apps') warnings.push('Your apps are not available for a moment.');
   else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);

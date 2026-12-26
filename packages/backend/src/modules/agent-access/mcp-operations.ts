@@ -1,3 +1,4 @@
+import { HostProblem } from '../assistant/assistant-host';
 import { randomUUID } from 'node:crypto';
 import { Inject, Injectable } from '@nestjs/common';
 import type Dockerode from 'dockerode';
@@ -147,10 +148,15 @@ export class McpOperations {
       return { server, id: card.id, result: redact(secrets.clean(result)) };
     }
     const apps = new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'), this.config.get('userSettings'));
-    const timeout = AbortSignal.timeout(130000);
-    const signal = agent.signal ? AbortSignal.any([agent.signal, timeout]) : timeout;
+    const stop = agent.signal ?? new AbortController().signal;
+    const signal = name === 'run_on_server' ? stop : AbortSignal.any([stop, AbortSignal.timeout(130000)]);
     const plan = isRead(name, args) ? undefined : await apps.plan(name, args, api, signal);
     await check();
-    return redact(secrets.clean(await apps.run(name, args, api, secrets, signal, plan)));
+    try {
+      return redact(secrets.clean(await apps.run(name, args, api, secrets, signal, plan)));
+    } catch (error) {
+      if (error instanceof HostProblem) throw new ToolError(hideSecretLines(error.message));
+      throw error;
+    }
   }
 }

@@ -1,3 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { createServer } from 'node:net';
+import { once } from 'node:events';
+import { serverCommand } from '../assistant-host';
 import { it, expect, vi } from 'vitest';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { auditCommand, commandPlan, privateCommandText } from '../assistant-command';
@@ -29,4 +35,30 @@ it('records exit status without including credentials, standard input or output'
       'Authorization: Bearer private-marker\nAPI_KEY=private-key\n-----BEGIN PRIVATE KEY-----\nprivate-line\n-----END PRIVATE KEY-----',
     ),
   ).not.toContain('private-');
+});
+
+it('stops the service client and reads the final service state from the Host', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'command-'));
+  const file = join(folder, 'sock');
+  const stop = new AbortController();
+  const server = createServer({ allowHalfOpen: true }, (socket) => {
+    socket.on('data', () => stop.abort());
+    socket.once('end', () => {
+      const body = JSON.stringify({ exit: -1, output: '', uncertain: true, hint: 'example.service is still restarting.' });
+      socket.end(`HTTP/1.1 200 OK\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`);
+    });
+  });
+  try {
+    server.listen(file);
+    await once(server, 'listening');
+    vi.stubEnv('ORBIS_HOST_SOCKET', file);
+    expect(await serverCommand({ command: 'systemctl restart example', access: 'repair' }, stop.signal)).toMatchObject({
+      uncertain: true,
+      hint: 'example.service is still restarting.',
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    server.close();
+    await rm(folder, { recursive: true, force: true });
+  }
 });

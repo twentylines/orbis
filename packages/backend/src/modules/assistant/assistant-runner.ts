@@ -99,7 +99,12 @@ export class AssistantRunner {
     } else if (isAppTool(tool)) {
       const run = () => this.apps().run(tool, secrets.resolve(tool, input), api, secrets, signal, plan);
       const value = tool === 'run_on_server' ? await auditCommand(this.logger, userId, 'Assistant', input, run) : await run();
-      action.state = isRecord(value) && 'exit' in value && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
+      action.state =
+        isRecord(value) && 'uncertain' in value && value.uncertain
+          ? 'unsure'
+          : isRecord(value) && 'exit' in value && typeof value.exit === 'number' && value.exit !== 0
+            ? 'failed'
+            : 'done';
       action.result = JSON.stringify(secrets.clean(value, input.app ? String(input.app) : undefined));
     } else {
       const answer = isPower(tool)

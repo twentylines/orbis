@@ -254,7 +254,12 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v2/assistant/disks') return void response.end(JSON.stringify({ devices: [{ device: '/dev/vdb', filesystem: 'xfs' }] }));
     if (route === '/v2/assistant/command') {
+      if (JSON.parse(body).command === 'systemctl restart example')
+        return void response.writeHead(409).end(JSON.stringify({ error: 'Use the service’s own name.' }));
+      if (JSON.parse(body).command === 'sleep 5')
+        return void response.end(JSON.stringify({ exit: -1, output: 'starting', uncertain: true, hint: 'The command reached its time limit.' }));
       received(JSON.parse(body));
       if (JSON.parse(body).command === 'sleep 20') return;
       response.end(JSON.stringify({ exit: 0, output: 'ready\nAPI_KEY=private-marker' }));
@@ -2268,4 +2273,35 @@ it.each(['auto', 'ask', 'unattended'])('names Full access without offering a roo
   expect(reply).toContain('Full access');
   expect(reply).toContain('Commands as root');
   expect(received).not.toHaveBeenCalled();
+});
+
+it('reads disks from the Host without starting a command', async () => {
+  await enable();
+  let value = '';
+  program = async ({ key }, say) => {
+    value = (await use(key, 'disk_overview')).text;
+    say({ done: true });
+  };
+  const { id } = await ask('Show disks');
+  const message = await ended(id);
+  expect(value).toContain('/dev/vdb');
+  expect(message.parts).toContainEqual(expect.objectContaining({ tool: 'disk_overview', read: expect.stringContaining('xfs') }));
+  expect(asked).not.toContain('/v2/assistant/command');
+});
+
+it.each([
+  ['systemctl restart example', 'failed', 'Use the service’s own name.'],
+  ['sleep 5', 'unsure', 'The command reached its time limit.'],
+])('reports the Host outcome for %s', async (command, state, reason) => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', { command, access: 'repair', reason: 'Check maintenance', changes: 'Restart the service' });
+    say({ done: true });
+  };
+  const { id } = await ask('Check');
+  const [card] = actions(await ended(id));
+  if (!card) throw Error('Missing command');
+  expect(card.approval?.effects.warnings).toContain('Closing this page does not stop an approved command.');
+  await decide(id, card.id, true);
+  expect(actions(await ended(id))[0]).toMatchObject({ state, result: expect.stringContaining(reason) });
 });

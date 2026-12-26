@@ -68,6 +68,7 @@ import {
   clearPrograms,
   identifyProgram,
   readHostPrograms,
+  diskOverview,
 } from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import {
@@ -1263,6 +1264,13 @@ export class AssistantService implements OnModuleDestroy {
           await this.save(conversation);
           return JSON.stringify(value);
         }
+        if (name === 'disk_overview') {
+          conversation.secrets ??= new Secrets();
+          const value = conversation.secrets.clean(await diskOverview(stop.signal));
+          person.used(name, input, value);
+          await this.save(conversation);
+          return JSON.stringify(value);
+        }
         if (name === 'open_page') {
           const page = input.page as typeof import('@runtipi/common/schemas/assistant').assistantPages[number];
           message.parts.push({ type: 'tool', tool: name, title: `Open ${page.replaceAll('-', ' ')}`, pageRequest: { id: randomUUID(), page } });
@@ -1872,7 +1880,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       }
     } catch (error) {
       if (!dispatched && interrupts(tool)) await this.rollout.finish(action.id);
-      action.state = dispatched ? 'unsure' : 'failed';
+      action.state = dispatched && !(error instanceof HostProblem && error.refused && tool === 'run_on_server') ? 'unsure' : 'failed';
       action.result =
         error instanceof ToolError || error instanceof HostProblem
           ? hideSecretLines(conversation.secrets?.capture(error.message) ?? error.message)
