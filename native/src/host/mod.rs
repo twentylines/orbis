@@ -62,6 +62,7 @@ pub struct Host {
     processes: Arc<Processes>,
     sensors: Arc<Sensors>,
     drives: Arc<Drives>,
+    disk_use: Arc<disk_use::DiskUse>,
     nearby: Nearby,
     packages: Packages,
     restart: Arc<Restart>,
@@ -116,6 +117,7 @@ impl Host {
             processes: Processes::new("/proc"),
             sensors: Sensors::new("/sys"),
             drives: Drives::new(state),
+            disk_use: disk_use::DiskUse::new(&config.state),
             nearby: Nearby::new(state),
             updates: Updates::new(&config, program.clone(), Box::new(Systemd)),
             packages: Packages::new(state, program, Box::new(Systemd), Arc::clone(&restart)),
@@ -145,6 +147,25 @@ impl Host {
     }
 
     fn respond(&self, request: &Request) -> Response {
+        if request.method == "POST"
+            && matches!(
+                request.path.as_str(),
+                "/v1/backups"
+                    | "/v1/backups/restore"
+                    | "/v1/history"
+                    | "/v1/history/restore"
+                    | "/v1/history/back"
+                    | "/v1/history/back-item"
+                    | "/v1/orbis/power"
+                    | "/v1/restart/apply"
+                    | "/v1/packages/apply"
+                    | "/v1/download"
+                    | "/v1/apply"
+                    | "/v1/recover"
+            )
+        {
+            self.disk_use.stop();
+        }
         let answer = |value: Value| answered(200, Ok(value));
         let body = request.json().unwrap_or_default();
         let field = |name: &str| body[name].text();
@@ -153,7 +174,7 @@ impl Host {
             ("GET", "/v1/listeners") => answered(200, listeners::read(&Docker::context(&self.config.context))),
             ("GET", "/v1/status") => answer(self.status()),
             ("GET", "/v1/telemetry") => answer(self.counters.read()),
-            ("POST", "/v1/disk-use") => answered(200, disk_use::read(&body)),
+            ("POST", "/v1/disk-use") => answered(200, self.disk_use.read(&body)),
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
@@ -386,6 +407,8 @@ impl Host {
                 app_data.keep();
             }
         })?;
+        let usage = self.disk_use.clone();
+        std::thread::Builder::new().spawn(move || usage.keep())?;
         let tailscale = Arc::clone(&self.tailscale);
         std::thread::Builder::new()
             .stack_size(256 << 10)

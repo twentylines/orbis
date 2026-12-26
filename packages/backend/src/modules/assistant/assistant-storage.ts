@@ -1,5 +1,6 @@
 import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
 import { isRecord } from '@/common/values';
+import { diskStatus } from '../agent-access/disk-use';
 import { ToolError } from '../agent-access/agent-input';
 
 type Folder = { folder: string; depth: number; bytes: number };
@@ -14,6 +15,7 @@ const sentence = (words: string) => {
 /** Every name and block here is fixed, so an app or a folder can only ever be text in it. */
 const template = `<part name="widget.header" icon="disk" detail="{own.free} free"/>
 <part name="value" value="{own.used}" detail="used of {own.total}"/>
+<if data="own.measurement"><part name="line">{own.measurement}</part></if>
 <part name="gauge" kind="bar" value="{own.full}" label="Used" warning="above 85" error="above 95"/>
 <ul>
 <repeat items="own.rows"><li>
@@ -79,7 +81,8 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
       missing,
       missingShare: share(missing),
       reasons: reasons.slice(0, 4).map((text) => ({ text: sentence(text) })),
-      partial: measured.partial === true || disk.partial === true,
+      measurement: diskStatus(disk),
+      partial: disk.measuring !== true && (disk.partial === true || (disk.measuredAt === undefined && measured.partial === true)),
     },
     types: {
       used: 'bytes',

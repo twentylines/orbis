@@ -292,3 +292,16 @@ it('pin Jellyfin to Home, then unpin Jellyfin from Home', async () => {
     await desk.clean();
   }
 });
+
+it.each(['what is on my disk', 'what takes up space', 'how full is it'])(
+  'finds disk_use for %s even on a Host without folder measurements',
+  async (search) => {
+    const socket = await import('../../system/host-socket');
+    vi.spyOn(socket, 'readHostSocket').mockImplementation(async (_socket, _endpoint, _parse, unavailable) => unavailable('older') as never);
+    const { action } = conversation();
+    expect(JSON.parse(await action(search, 'tool.disk_use'))).toMatchObject({
+      partial: true,
+      reason: 'Update the Orbis Host for a folder breakdown.',
+    });
+  },
+);

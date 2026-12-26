@@ -52,6 +52,15 @@ const show = (measured: unknown, storage = '/', more: object = {}) => {
   return { view: part.view, shown: answer.shown.replaceAll('\u00a0', ' ') };
 };
 
+it('distinguishes an old measurement from a first scan in progress', () => {
+  const measuredAt = new Date(Date.now() - 12 * 60_000).toISOString();
+  const old = show({ partial: true, disks: [{ ...disk, measuredAt, measuring: true }] });
+  expect(old.shown).toContain('Measured 12 minutes ago · refreshing');
+  const first = show({ partial: true, disks: [{ ...disk, partial: true, measuring: true, foldersMeasured: 3, foldersTotal: 9 }] });
+  expect(first.shown).toContain('Still measuring, 3 of 9 folders');
+  expect(first.shown).not.toContain('Measuring stopped early');
+});
+
 it('draws what fills a disk only from the measurement, with what is missing as its own row', () => {
   const { view, shown } = show({ partial: false, disks: [disk] }, '/home', { template: '<p>{own.used}</p>', data: { used: 1 } });
   expect(view.values['own.used']).toBe(786 * GB);
