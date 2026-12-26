@@ -6,7 +6,6 @@ import { armAcceptedRestore, clearMatchingRestoreContinuity, operationContinuity
 import { readOperationStatus } from '@/components/recovery-progress/operation-status';
 import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
 import { measuredPercent, restorePresentation } from '@/components/recovery-progress/restore-presentation';
-import { Link } from 'react-router';
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@/components/ui/Button';
@@ -1091,9 +1090,9 @@ export function SystemBackupsSettings({
             ) : null}
             {showRestoreScene && status.isError ? <Button onClick={refresh}>Reconnect</Button> : null}
             {showRestoreScene && status.error instanceof BackupApiError && status.error.status === 401 ? (
-              <Link className="btn" to="/login">
+              <a className="btn" href="/login">
                 Sign in
-              </Link>
+              </a>
             ) : null}
             {showRestoreScene && !status.isError && !continuity.departing && ['succeeded', 'rolled-back'].includes(restore?.status ?? '') ? (
               <Button onClick={() => window.location.assign('/')}>Open server</Button>
