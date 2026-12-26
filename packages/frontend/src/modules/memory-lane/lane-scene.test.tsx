@@ -1,3 +1,4 @@
+import { fireEvent } from '@testing-library/react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { HistoryMoment } from '../history/history-api';
@@ -57,5 +58,21 @@ it('puts a moment that just arrived in its place behind the present before anyth
   await vi.waitFor(() => expect(arrived.length).toBeGreaterThan(0));
   watch.disconnect();
   expect(arrived).toEqual([expect.stringMatching(/^translate3d\(0px, 0px, -\d/)]);
+  root.unmount();
+});
+
+it('dims the lane once for a scroll over several moments with less motion, not at every step', async () => {
+  const root = createRoot(document.querySelector('#here') as Element);
+  root.render(<Lane given={source([moment('a', 4000), moment('b', 3000), moment('c', 2000), moment('d', 1000)])} />);
+  await vi.waitFor(() => expect(document.querySelector('.ml-card')).not.toBeNull());
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  const front = () => document.querySelector('.ml-card[data-front]')?.getAttribute('data-i');
+  const dim = vi.fn(() => ({ cancel() {}, finished: Promise.resolve() }));
+  (document.querySelector('.ml-stage') as HTMLElement).animate = dim as never;
+  for (const at of ['1', '2', '3']) {
+    fireEvent.keyDown(document, { key: 'ArrowUp' });
+    await vi.waitFor(() => expect(front()).toBe(at));
+  }
+  expect(dim).toHaveBeenCalledOnce();
   root.unmount();
 });

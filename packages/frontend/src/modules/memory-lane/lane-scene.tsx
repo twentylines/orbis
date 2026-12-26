@@ -257,6 +257,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     near: -1,
     snapTimer: 0,
     glidedAt: Number.NEGATIVE_INFINITY,
+    steppedAt: Number.NEGATIVE_INFINITY,
     sky: null as LaneSky | null,
     leaving: false,
     entering: true,
@@ -429,7 +430,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (reducedRef.current) {
         travel.snap();
         render();
-        if (was !== Math.round(travel.target)) stage.current?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        if (was === Math.round(travel.target)) return;
+        const now = performance.now();
+        // One soft change per movement. At every step of a scroll it would strobe.
+        if (now - motion.current.steppedAt > 400) stage.current?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        motion.current.steppedAt = now;
         return;
       }
       kick();
