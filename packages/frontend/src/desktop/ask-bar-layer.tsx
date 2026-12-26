@@ -355,8 +355,8 @@ export function AskBarLayer({
   }, [draw, wake]);
 
   /** Somebody looks back, so nothing moves by itself. */
-  const look = () => {
-    if (!content.current || content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5) return;
+  const look = (grows = false) => {
+    if (!content.current || (!grows && content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5)) return;
     follow.current = false;
     content.current.style.translate = '';
   };
@@ -713,8 +713,9 @@ export function AskBarLayer({
           ref={scroller}
           className="ask-scroll"
           onWheel={({ deltaY }) => deltaY < 0 && look()}
-          onTouchMove={look}
+          onTouchMove={() => look()}
           onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
+          onClickCapture={({ target }) => target instanceof Element && target.closest('[aria-expanded="false"]') && look(!ask.working)}
           onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
           onScroll={({ currentTarget }) => {
             const motion = springs.current;

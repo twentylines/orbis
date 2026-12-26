@@ -4,7 +4,6 @@ import {
   IconAlertTriangle,
   IconApps,
   IconArchive,
-  IconArrowUpRight,
   IconCheck,
   IconDatabase,
   IconDownload,
@@ -26,27 +25,29 @@ import type {
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { readErrorQuestion } from '@/components/error-details/error-question';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
-import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
+import { currentStep, Looks, Now } from './ask-activity';
+import { Plan, Request, Secret, secretsIn, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
 import { ApprovalPreview, hasPreview } from './ask-preview';
 import { AskView } from './ask-view';
 import { waitingIn } from './ask-waiting';
+import { endings, type NameOf, phaseWords, type Seen, wasRepeated, wentWrong } from './ask-words';
 
-export type NameOf = (app: string) => string | undefined;
+export type { NameOf };
+
 type OpenerOf = (app: string) => (() => void) | undefined;
 type OpenPage = (page: AssistantPage) => void;
 type Decide = (action: AssistantAction, confirm: boolean, always?: boolean) => void;
 type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
 /** Says no when another window is applying the same review, or it is over. */
 type Claim = (action: AssistantAction) => Promise<void>;
-type Seen = AssistantLook | AssistantAction;
 
 const glyphs: [RegExp, Icon][] = [
   [/log/, IconFileText],
@@ -61,133 +62,6 @@ const glyphs: [RegExp, Icon][] = [
   [/read|monitor|history|reading/, IconActivity],
 ];
 const glyphOf = (words: string) => glyphs.find(([about]) => about.test(words))?.[1] ?? IconApps;
-
-const phaseWords = (phase: string) => {
-  const plain = phase.replaceAll('_', ' ');
-  return plain.charAt(0).toUpperCase() + plain.slice(1);
-};
-const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
-function resultOf(action: AssistantAction) {
-  const { result } = action;
-  if (!result || action.approval?.tool !== 'run_on_server') return result;
-  try {
-    const value = JSON.parse(result);
-    if (typeof value?.exit !== 'number' || typeof value.output !== 'string') return result;
-    return [
-      value.exit < 0 ? 'Exit status unknown' : `Exit status ${value.exit}`,
-      typeof value.hint === 'string' && value.hint,
-      typeof value.backup === 'string' && value.backup && `Saved copy at ${value.backup}`,
-      value.cut && !value.output.includes('[Middle of output omitted]') && 'Some output was omitted.',
-      value.output,
-    ]
-      .filter(Boolean)
-      .join('\n');
-  } catch {
-    return result;
-  }
-}
-
-const saidOf = (one: Seen) =>
-  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', resultOf(one)].filter(Boolean).join('\n\n');
-
-/** The assistant did the same thing again, and then it worked. */
-const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
-  one.type === 'action' &&
-  wentWrong(one.state) &&
-  parts
-    .slice(parts.indexOf(one) + 1)
-    .some((next) => next.type === 'action' && next.state === 'done' && next.title === one.title && next.server?.id === one.server?.id);
-
-/** What was looked at or done without a question, as small tiles. A press shows the details. */
-function Looks({
-  looks,
-  parts = [],
-  busy,
-  nameOf,
-  onPage,
-}: {
-  looks: readonly Seen[];
-  /** The whole answer. */
-  parts?: readonly AssistantPart[];
-  busy: boolean;
-  nameOf?: NameOf;
-  onPage?: OpenPage;
-}) {
-  const [shown, setShown] = useState<number>();
-  const id = useId();
-  const open = shown === undefined ? undefined : looks[shown];
-  const read = open && saidOf(open);
-  return (
-    <div className="ask-looks">
-      <div>
-        {looks.map((one, index) => {
-          const { title, subject } = one;
-          const did = one.type === 'action' ? one : undefined;
-          const page = one.type === 'tool' ? one.pageRequest?.page : undefined;
-          const tool = one.type === 'action' ? one.approval?.tool : one.tool;
-          const text = saidOf(one);
-          const reading = did ? did.state === 'running' : !page && busy && index === looks.length - 1;
-          const about = subject && ((subject.app && nameOf?.(subject.app)) ?? subject.name);
-          const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
-          const phase = did?.state === 'running' && did.progress?.phase;
-          const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
-          return (
-            <button
-              part="chat.source"
-              // biome-ignore lint/suspicious/noArrayIndexKey: Tiles are only ever added at the end.
-              key={index}
-              type="button"
-              disabled={!text && !page}
-              aria-busy={reading || undefined}
-              aria-expanded={text ? shown === index : undefined}
-              aria-controls={text ? id : undefined}
-              aria-label={
-                did
-                  ? `${title}. ${reading ? 'Running' : endings[did.state as 'done']}`
-                  : reading
-                    ? `Reading ${name}`
-                    : subject
-                      ? `${name}, ${title}`
-                      : name
-              }
-              onClick={() => (page ? onPage?.(page) : setShown(shown === index ? undefined : index))}
-            >
-              {reading ? (
-                <AskSpinner size={18} />
-              ) : did && wentWrong(did.state) ? (
-                <IconAlertTriangle size={18} data-bad={wasRepeated(one, parts) ? undefined : ''} aria-hidden="true" />
-              ) : did ? (
-                <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
-              ) : page ? (
-                <IconArrowUpRight size={18} aria-hidden="true" />
-              ) : subject?.app ? (
-                <AppLogo urn={subject.app} size={20} alt="" />
-              ) : (
-                <Glyph size={18} aria-hidden="true" />
-              )}
-              <span>{name}</span>
-              {phase ? <small>{phaseWords(phase)}</small> : null}
-            </button>
-          );
-        })}
-      </div>
-      {read ? (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Long readings need keyboard scrolling.
-        <section part="chat.reading" id={id} tabIndex={0} aria-label="Details">
-          <pre>{read}</pre>
-        </section>
-      ) : null}
-    </div>
-  );
-}
-
-const endings: Record<Exclude<AssistantAction['state'], 'waiting' | 'running'>, string> = {
-  done: 'Done',
-  failed: 'This did not work',
-  declined: 'Declined. Nothing was changed.',
-  expired: 'Too old to allow. Ask for it again.',
-  unsure: 'Orbis cannot tell how this ended. Check it before you try again.',
-};
 
 const verbs: Record<string, string> = {
   install_app: 'Install',
@@ -269,6 +143,7 @@ function Permission({
   const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
   const no = isDrawn ? 'Cancel' : 'Decline';
   const changes = approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? [];
+  const ran = approval?.tool === 'run_on_server' && action.result && !open && state !== 'running';
   const allow = (
     <button
       part="button"
@@ -357,12 +232,12 @@ function Permission({
             </label>
           ) : null}
         </div>
-      ) : approval?.tool === 'run_on_server' && action.result && state !== 'running' ? (
-        <Looks looks={[{ ...action, title: 'Command result' }]} busy={false} />
+      ) : ran ? (
+        <Looks looks={[action]} isOpen={wentWrong(state)} />
       ) : (
         <Steps action={action} />
       )}
-      {action.result && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
+      {action.result && !ran && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
         <div className="ask-reason">
           <ErrorDetails error={action.result} />
         </div>
@@ -442,18 +317,19 @@ function Answer({
   // Only words that arrive while somebody looks appear one by one.
   const live = useRef(running);
   const blocks = blocksOf(parts);
-  const isBusy =
+  const step = running ? currentStep(message, nameOf) : undefined;
+  const isElsewhere =
     parts.at(-1)?.type === 'text' ||
     stepOf(message) !== undefined ||
     waitingIn(message).length > 0 ||
-    parts.some((part) => (part.type === 'action' || part.type === 'compaction') && part.state === 'running');
+    parts.some((part) => (part.type === 'compaction' || part.type === 'action') && part.state === 'running');
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
     <article part="chat.answer" aria-label="Answer" aria-busy={running}>
       {blocks.map((block, index) =>
         'looks' in block ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Looks key={index} looks={block.looks} parts={parts} busy={running && index === blocks.length - 1} nameOf={nameOf} onPage={onPage} />
+          <Looks key={index} looks={block.looks} parts={parts} nameOf={nameOf} onPage={onPage} />
         ) : block.type === 'action' && wasRepeated(block, parts) ? (
           <p key={block.id} part="chat.note" className="ask-note">
             {block.title}: this did not work the first time
@@ -501,7 +377,7 @@ function Answer({
       {secrets.map((name) => (
         <Secret key={name} name={name} reveal={reveal} />
       ))}
-      {running && !isBusy ? <Thinking /> : null}
+      {running && (step || !isElsewhere) ? <Now step={step} /> : null}
       {state === 'stopped' && !problem ? (
         <p part="chat.note" className="ask-note">
           Stopped

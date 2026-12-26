@@ -382,7 +382,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
     prepares: true,
     title: 'Look at Memory Lane',
     description:
-      'The backups of this server over time: schedule, next and last one, what is running, problems, folder, free space, recovery key, and the moments with their apps. Filter with app. Then browse_memory_lane or search_memory_lane look inside, and back_up_to_memory_lane, schedule_memory_lane and run_orbis_action memory_lane_restore_app change things.',
+      'The backups of this server over time: schedule, next and last one, what is running, problems, folder, free space, recovery key, and the moments with their apps. Filter with app. Then browse_memory_lane or search_memory_lane look inside, and back_up_to_memory_lane and schedule_memory_lane change things.',
     input: { app, limit: { type: 'integer', minimum: 1, maximum: 60, description: 'How many moments, 10 if left out' } },
     run: async (input, { api }) => {
       const [lane, installed] = await Promise.all([readLane(api), appsOf(api)]);

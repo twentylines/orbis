@@ -34,6 +34,8 @@ export type AssistantAction = {
   at: number;
   /** What Orbis answered, in the words of its tool. */
   result?: string;
+  /** Milliseconds from its start to its end. */
+  took?: number;
   /** It only started and goes on as a task. */
   isTask?: boolean;
   /** The exact command, request or file, as it will be sent. Secrets are only named in it. */
@@ -84,7 +86,9 @@ export type AssistantLook = {
   title: string;
   tool?: string;
   subject?: { name: string; app?: string };
+  server?: { id: string; name: string };
   read?: string;
+  took?: number;
 };
 /** The earlier part of the conversation was replaced by a summary for the AI. The person still sees everything. */
 export type AssistantCompaction = {
@@ -120,6 +124,8 @@ export type AssistantMessage = {
   role: 'person' | 'assistant';
   at: number;
   parts: AssistantPart[];
+  /** What is being read right now, until its result is one of the parts. */
+  now?: Pick<AssistantLook, 'title' | 'tool' | 'subject'>;
   /** Only for answers. */
   state?: 'running' | 'done' | 'stopped' | 'failed';
   problem?: string;

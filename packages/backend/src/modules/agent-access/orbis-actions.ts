@@ -405,7 +405,7 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
   run_orbis_action: {
     title: 'Run a named Orbis action',
     description:
-      'Use list_orbis_actions first. For tool.* pass tool arguments in body. Otherwise supply params and query as named text values and body as described. Outside Orbis confirm writes by repeating the action in confirmation after user approval. In Ask Orbis use ask_person with forAction, then put its private references in proof under matching field names. Follow returned job ids.',
+      'Use list_orbis_actions first. For tool.* pass tool arguments in body. Otherwise supply params and query as named text values and body as described. Outside Orbis confirm writes by repeating the action in confirmation after user approval. privateFields take private references in proof under matching field names. Follow returned job ids.',
     input: {
       action: { type: 'string', maxLength: 80 },
       params: { type: 'object' },
