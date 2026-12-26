@@ -545,7 +545,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Search the app stores',
     description:
-      'Find apps to install. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
+      'Find apps to install by name or purpose like adblock dns. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
