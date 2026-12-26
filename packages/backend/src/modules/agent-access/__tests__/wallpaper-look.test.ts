@@ -255,6 +255,21 @@ it('clones files into a separately reviewed draft and refuses to write over an i
   await expect(desk.drafts.save(files, 'ai', undefined, true)).rejects.toThrow('separate copy');
 });
 
+it('adds rules to a copy and refuses to lose the style of the theme', async () => {
+  const css = Array.from({ length: 80 }, (_, row) => `[part="button"] {\n  padding: ${row}px;\n}`).join('\n');
+  await desk.installTheme({}, { 'theme.css': Buffer.from(css) });
+  const { id } = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Night' });
+  const onto = { id: String(id), version: 'draft' as const };
+  const round = '[part="button"] { border-radius: 999px; }';
+  const sent = new Map([['theme.css', Buffer.from(round)]]);
+  const written = async (...given: Parameters<typeof desk.drafts.completed>) =>
+    Buffer.from((await desk.drafts.completed(...given)).files.get('theme.css') ?? '').toString();
+  await expect(written(sent, onto, true)).rejects.toThrow('as addCss');
+  expect(await written(new Map(), onto, true, { addCss: round })).toBe(`${css}\n\n${round}\n`);
+  expect(await written(sent, onto, true, { rewrite: true })).toBe(round);
+  await expect(written(new Map(), undefined, true, { addCss: round })).rejects.toThrow('needs onto');
+});
+
 it('asks for a suggested name only when making a new unnamed look', async () => {
   const mcp = new McpService(fromPartial({}), fromPartial({ getTranslation: async () => ({}) }), fromPartial({ info: vi.fn(), error: vi.fn() }));
   vi.spyOn(AgentApi.prototype, 'get').mockImplementation(desk.api.get);

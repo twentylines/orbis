@@ -40,6 +40,12 @@ export function baseOf(onto: unknown) {
   if (given instanceof type.errors) throw new BadRequestException('Say which theme these files belong to: its id, and "draft" or "installed".');
   return given;
 }
+const added = type({ 'addCss?': 'string <= 100000', 'rewrite?': 'boolean' });
+export function stylesOf({ addCss, rewrite }: Record<string, unknown>) {
+  const given = added({ ...(addCss === undefined ? {} : { addCss }), ...(rewrite === undefined ? {} : { rewrite }) });
+  if (given instanceof type.errors) throw new BadRequestException('addCss is text, and rewrite is true or false.');
+  return given;
+}
 const author = (request: Request) => (request.dashboardSessionId ? ('person' as const) : ('ai' as const));
 function versionOf(version = 'installed'): Version {
   if (version !== 'draft' && version !== 'installed') throw new BadRequestException('Ask for the version "draft" or "installed".');
@@ -71,7 +77,7 @@ export class ThemeDraftsController {
   @HttpCode(200)
   @UseInterceptors(ThemeUpload)
   async save(@Req() request: Request, @Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
-    const { replaces, onto, ownDraft, ...sent } = isRecord(body) ? body : {};
+    const { replaces, onto, ownDraft, addCss, rewrite, ...sent } = isRecord(body) ? body : {};
     if (replaces !== undefined && !digest.allows(replaces)) throw new BadRequestException('"replaces" is the digest of the draft you have read.');
     const files = await sentFiles(sent, uploads).catch((error) => {
       throw error instanceof PackageProblem ? new RefusedTheme(error.findings) : error;
@@ -79,7 +85,7 @@ export class ThemeDraftsController {
     if (uploads?.length) return this.drafts.save(files, author(request), replaces);
     const base = baseOf(onto);
     if (ownDraft === true && base?.version === 'installed') throw new BadRequestException('Use clone_theme before editing installed files.');
-    const { files: complete, gone } = await this.drafts.completed(files, base, ownDraft === true);
+    const { files: complete, gone } = await this.drafts.completed(files, base, ownDraft === true, stylesOf({ addCss, rewrite }));
     return { ...(await this.drafts.save(complete, author(request), replaces, ownDraft === true)), ...(gone.length ? { gone } : {}) };
   }
 

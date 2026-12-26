@@ -375,6 +375,8 @@ it('asks to publish a theme only after a person allowed it with the password, an
     from = part.next;
   }
   expect(text).toBe(css);
+  const found = JSON.parse((await call(key, 'get_theme', { id: 'hills', find: 'no such part' })).text);
+  expect(found.rules).toBe('');
   expect((await call(key, 'get_theme', { id: 'hills', file: 'other.css' })).text).toContain('It has theme.json, theme.css.');
   expect((await call(key, 'check_theme', { files: { 'theme.css': css, 'theme.json': '{}' } })).text).toBe('{"ok":true,"messages":[]}');
   expect((await call(key, 'save_theme_draft', { files: { 'theme.css': 7 } })).text).toBe('"files.theme.css" must be text.');

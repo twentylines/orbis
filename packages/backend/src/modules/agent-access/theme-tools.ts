@@ -27,9 +27,15 @@ const texts = (value: unknown) => {
 
 const onto = {
   type: 'object',
-  description: 'Send only the changed files: all others are taken from this theme. A file stays as it is unless it is sent.',
+  description:
+    'Send only the changed files: all others are taken from this theme. A file that is sent replaces the whole old one, so add rules with addCss.',
   properties: { id, version: { type: 'string', enum: ['draft', 'installed'] } },
   required: ['id', 'version'],
+} as const;
+
+const styles = {
+  addCss: { type: 'string', maxLength: 100_000, description: 'New rules for the end of theme.css. Everything else in it stays. Needs onto.' },
+  rewrite: { type: 'boolean', description: 'Only for a completely different design: theme.css may lose most of its rules.' },
 } as const;
 
 type Pack = { version: string; digest: string; files: Record<string, string>; others: Item[] };
@@ -42,7 +48,7 @@ export const themeTools: Record<string, Tool> = {
     prepares: true,
     title: 'Make a separate theme draft',
     description:
-      'Only when colours and wallpaper cannot do it. Copy every file of an installed theme to a new draft. Read the copy with get_theme version draft. Use check_theme and save_theme_draft with onto {id,version:"draft"} and replaces from the copy, then install_theme for review before choose_look.',
+      'Only when colours and wallpaper cannot do it. Copy every file of an installed theme to a new draft. Read the rules of a part with get_theme version draft and find. Then check_theme and save_theme_draft with addCss for the new rules, onto {id,version:"draft"} and replaces from the copy, then install_theme for review before choose_look.',
     input: { from: id, ...naming },
     required: ['from'],
     run: async ({ from, name }, { api }) => api.post('/themes/drafts/clone', {}, { from, name }),
@@ -85,10 +91,16 @@ export const themeTools: Record<string, Tool> = {
       version,
       file: { type: 'string', maxLength: 200, description: 'Read only this file' },
       from: { type: 'integer', minimum: 0, description: 'next from the answer before' },
+      find: { type: 'string', maxLength: 80, description: 'Only the rules of theme.css with this text, such as part="button' },
     },
     required: ['id'],
     run: async (input, { api }) => {
       const { files: all, others, ...pack } = await readPack(api, input);
+      if (input.find !== undefined) {
+        const rules = (all['theme.css'] ?? '').split(/(?<=^\})\s*\n/m).filter((rule) => rule.includes(String(input.find)));
+        const text = rules.join('\n');
+        return { ...pack, rules: text.slice(0, piece), ...(text.length > piece ? { cut: 'Search for something more exact.' } : {}) };
+      }
       if (input.file !== undefined) {
         const text = Object.hasOwn(all, String(input.file)) ? all[String(input.file)] : undefined;
         if (text === undefined) throw new ToolError(`This theme has no text file "${input.file}". It has ${Object.keys(all).join(', ')}.`);
@@ -111,10 +123,8 @@ export const themeTools: Record<string, Tool> = {
     access: 'view',
     title: 'Theme check',
     description: 'Finds the mistakes in a theme. Saves nothing.',
-    input: { files, onto },
-    required: ['files'],
-    run: async (input, { api }) =>
-      pick((await api.post('/themes/check', {}, { files: texts(input.files), onto: input.onto })) as Item, ['ok', 'messages']),
+    input: { files, onto, ...styles },
+    run: async (input, { api }) => pick((await api.post('/themes/check', {}, { ...input, files: texts(input.files) })) as Item, ['ok', 'messages']),
   },
   save_theme_draft: {
     access: 'manage',
@@ -122,10 +132,9 @@ export const themeTools: Record<string, Tool> = {
     title: 'Save a theme as a draft',
     description:
       'Saves a theme as a draft. gone names text files of the version before that were not sent and are no longer part of it. It can then be installed in Orbis or with install_theme. To change a draft a person saved, read it with get_theme and pass its digest as replaces.',
-    input: { files, onto, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_theme' } },
-    required: ['files'],
+    input: { files, onto, ...styles, replaces: { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'digest from get_theme' } },
     run: async (input, { api }) => {
-      const saved = (await api.post('/themes/drafts', {}, { files: texts(input.files), onto: input.onto, replaces: input.replaces })) as Item;
+      const saved = (await api.post('/themes/drafts', {}, { ...input, files: texts(input.files) })) as Item;
       return saved.saved
         ? { ...saved, next: 'With Full Control, use review_theme_draft and install_theme. Otherwise ask the person to install it in Orbis.' }
         : saved;

@@ -34,7 +34,7 @@ import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { harmless } from './harmless';
 import { rememberedAccount, rememberLook } from './look-cookie';
-import { baseOf } from './theme-drafts.controller';
+import { baseOf, stylesOf } from './theme-drafts.controller';
 import { ThemeDraftsService } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
 import { noChoice, versionSchema, withdrawnSchema } from './theme-schemas';
@@ -169,9 +169,11 @@ export class ThemesController {
   @UseInterceptors(ThemeUpload)
   async check(@Body() body: unknown, @UploadedFiles() uploads?: Upload[]) {
     try {
-      const { onto, ...sent } = isRecord(body) ? body : {};
+      const { onto, addCss, rewrite, ...sent } = isRecord(body) ? body : {};
       const files = await sentFiles(sent, uploads);
-      const { ok, kind, manifest, messages } = checkTheme(uploads?.length ? files : (await this.drafts.completed(files, baseOf(onto))).files);
+      const { ok, kind, manifest, messages } = checkTheme(
+        uploads?.length ? files : (await this.drafts.completed(files, baseOf(onto), false, stylesOf({ addCss, rewrite }))).files,
+      );
       return { ok, kind, manifest, messages, text: verdict(messages, ok) };
     } catch (error) {
       if (!(error instanceof PackageProblem)) throw error;

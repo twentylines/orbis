@@ -125,7 +125,7 @@ export class AssistantToolsController {
             return send(await agent.person.suggest(name, input, { effects: [], targets: [] }));
           }
           agent.person.countRead?.();
-          const input = checkInput(args, save?.input ?? {}, ['files']);
+          const input: Record<string, unknown> = { files: {}, ...checkInput(args, save?.input ?? {}) };
           const owner = agent.person as { ownsTheme?: (digest: unknown) => boolean };
           if (input.replaces && !owner.ownsTheme?.(input.replaces)) throw new ToolError('Only continue a draft from this conversation.');
           const saved = await api.post('/themes/drafts', {}, { ...input, ownDraft: true });
@@ -149,8 +149,8 @@ export class AssistantToolsController {
       reply.result.tools.push({
         name: 'save_theme_draft',
         description:
-          'Save a new theme for review. To edit an installed theme, first clone_theme, then use onto with that draft and its digest as replaces. Keep its id, author and licence.',
-        inputSchema: objectSchema(save?.input ?? {}, ['files']),
+          'Save a new theme for review. To edit an installed theme, first clone_theme, then send new rules as addCss with onto for that draft and its digest as replaces. Keep its id, author and licence.',
+        inputSchema: objectSchema(save?.input ?? {}),
       });
       if ((await this.users.getFirstOperator())?.id === agent.userId)
         reply.result.tools.push({

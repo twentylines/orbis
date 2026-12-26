@@ -6,7 +6,7 @@ import { sameJson, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
-import { ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { type } from 'arktype';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -34,6 +34,7 @@ const LIST = 'list.json';
 const draftsFolder = (dataDir: string) => path.join(dataDir, 'state', 'themes', 'drafts');
 /** Drafts stay on this server, so a backup has to say that it goes without them. */
 export const hasDrafts = async (dataDir: string) => ((await fs.readdir(draftsFolder(dataDir)).catch(absent)) ?? []).some((name) => name !== LIST);
+export type Styles = { addCss?: string; rewrite?: boolean };
 const gone = () => new NotFoundException('This draft is no longer there.');
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
 
@@ -240,11 +241,23 @@ export class ThemeDraftsService {
     };
   }
 
+  /** A sent file replaces the whole one, which is easy to forget with a style sheet of thousands of lines. */
+  private styled(before: Uint8Array | undefined, sent: Uint8Array | undefined, { addCss, rewrite }: Styles) {
+    const old = Buffer.from(before ?? '').toString();
+    const next = sent && Buffer.from(sent).toString();
+    if (next !== undefined && !rewrite && old.length > 2000 && next.length < old.length / 2)
+      throw new BadRequestException(
+        `theme.css has ${old.length} characters and yours has ${next.length}. A sent file replaces the whole file, so the theme would lose its look. Send only new rules as addCss. Pass rewrite: true only when the person wants a completely different design.`,
+      );
+    return addCss ? Buffer.from(`${(next ?? old).trimEnd()}\n\n${addCss.trim()}\n`) : sent;
+  }
+
   /**
    * Text cannot carry pictures, fonts and sounds, so those of the theme stay. With `onto` its other files stay too, and only
    * what was sent is new. `gone` names the texts of the theme that were not sent and do not stay.
    */
-  async completed(sent: Map<string, Uint8Array>, onto?: { id: string; version: Version }, ownDraft = false) {
+  async completed(sent: Map<string, Uint8Array>, onto?: { id: string; version: Version }, ownDraft = false, styles: Styles = {}) {
+    if (styles.addCss && !onto) throw new BadRequestException('addCss needs onto: the theme these rules are added to.');
     const id = onto?.id ?? themeOf(checkTheme(sent))?.id;
     if (!id || !themeIdSchema.allows(id)) return { files: sent, gone: [] };
     const before = onto
@@ -254,10 +267,13 @@ export class ThemeDraftsService {
           .catch(() => null);
     if (ownDraft && onto && sent.has('theme.json') && themeOf(checkTheme(sent))?.id !== onto.id)
       throw new ConflictException('Keep the id of the new draft.');
-    const kept = [...(before ? await readPackage(before.bytes) : [])].filter(([name]) => !sent.has(name));
+    const old: Map<string, Uint8Array> = before ? await readPackage(before.bytes) : new Map();
+    const css = onto && this.styled(old.get('theme.css'), sent.get('theme.css'), styles);
+    const files = css ? new Map([...sent, ['theme.css', css] as const]) : sent;
+    const kept = [...old].filter(([name]) => !files.has(name));
     const stays = (name: string) => onto !== undefined || name.startsWith('assets/');
     return {
-      files: new Map([...kept.filter(([name]) => stays(name)), ...sent]),
+      files: new Map([...kept.filter(([name]) => stays(name)), ...files]),
       gone: kept.flatMap(([name]) => (stays(name) ? [] : [name])),
     };
   }
