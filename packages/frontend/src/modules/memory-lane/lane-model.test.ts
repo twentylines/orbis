@@ -13,6 +13,7 @@ import {
   putBack,
   replacedApps,
   shapeOf,
+  passing,
   startPutBack,
   targetsOf,
   wheelTravel,
@@ -109,6 +110,23 @@ describe('travel', () => {
     expect(keyTarget('a', 0, 10)).toBeNull();
   });
 
+  test('a moment flies past over several frames at any speed, and as before when the travel is slow', () => {
+    const frame = 1 / 60;
+    let past: number | undefined = 0;
+    const seen: number[] = [];
+    for (let depth = -1; seen.length < 30 && past !== undefined && past < 1; depth -= 1) {
+      const next: number = passing(depth, past, frame).past;
+      expect(next - past).toBeLessThan(0.2);
+      past = next;
+      seen.push(past);
+    }
+    expect(seen.length).toBeGreaterThanOrEqual(5);
+    for (let was = 0; was <= 1; was += 0.07) expect(passing(-0.09, was, 1).late).toBe(0);
+    expect(passing(0.5, 1, frame, -57).past).toBeLessThan(0.5);
+    expect(passing(3, undefined, 0)).toEqual({ past: 0, depth: 3, late: 0 });
+    expect(passing(-3, undefined, 0).past).toBe(1);
+  });
+
   test('one wheel notch is one moment, a trackpad glides and a flick lands further on', () => {
     expect(wheelTravel({ y: 100, x: 0, mode: 0 }, 3, 10)).toEqual({ target: 2, notch: true });
     expect(wheelTravel({ y: -3, x: 0, mode: 1 }, 3, 10)).toEqual({ target: 4, notch: true });
@@ -116,6 +134,8 @@ describe('travel', () => {
     expect(glide.notch).toBe(false);
     expect(glide.target).toBeCloseTo(3.2);
     expect(wheelTravel({ y: 20, x: 0, mode: 0 }, 0, 10).target).toBe(-0.15);
+    const fast = wheelTravel({ y: -165, x: 0, mode: 0 }, 3, 10, true);
+    expect(fast).toEqual({ target: 4.5, notch: false });
     expect(flickTarget(2.2, 12, 10)).toBe(4);
     expect(flickTarget(2.2, -40, 10)).toBe(0);
   });

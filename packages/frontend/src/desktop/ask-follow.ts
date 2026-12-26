@@ -14,6 +14,17 @@ export class Follow {
     this.top = top;
   }
 
+  /** For a plain scroller: shows its end, unless somebody went up in it. */
+  toEnd(room: HTMLElement) {
+    if (!this.on) return;
+    room.scrollTop = room.scrollHeight;
+    this.put(room.scrollTop);
+  }
+
+  moved({ scrollTop, scrollHeight, clientHeight }: HTMLElement) {
+    this.scrolled(scrollTop, scrollHeight - scrollTop - clientHeight, performance.now());
+  }
+
   /** Somebody scrolls. The momentum of a trackpad says so as long as it runs. */
   touch(now: number) {
     this.until = Math.max(this.until, now + holding);

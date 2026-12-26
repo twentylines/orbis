@@ -180,6 +180,18 @@ const scrolls = (html = '') => {
   return { room, wheel, written, end };
 };
 
+it('is out of sight in the same frame that brings the small field back', () => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { rerender } = render(layer());
+  settle();
+  const bar = document.querySelector<HTMLElement>('.ask-bar');
+  rerender(layer(undefined, false));
+  settle();
+  expect(bar?.isConnected).toBe(false);
+  expect(bar?.style.visibility).toBe('hidden');
+});
+
 it('never moves the conversation while somebody scrolls, and follows its end again afterwards', () => {
   vi.useFakeTimers({ toFake: ['performance'] });
   const { room, wheel, written, end } = scrolls();
