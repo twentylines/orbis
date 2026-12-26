@@ -120,7 +120,7 @@ it('a darker copy with rounder buttons, in whichever order it is tried', async (
   if (!saved.saved) throw new Error(JSON.stringify(saved.messages));
   await desk.drafts.approve(onto.id, saved.digest);
   worked(await desk.use('choose_look', { look: 'Night' }));
-  worked(await desk.use('change_colours', early));
+  worked(await desk.use('change_colours', { ...early, dark: { surface: '#1B2230', text: '#E8ECF4' } }));
   expect(await look()).toMatchObject({ theme: { id: onto.id, name: 'Night' }, colours: { dark } });
   const { 'theme.css': css } = (await desk.drafts.texts(onto.id, 'installed')).files;
   expect(css).toContain('border-radius: 10px');

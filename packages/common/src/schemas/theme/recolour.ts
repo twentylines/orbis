@@ -116,12 +116,13 @@ function split(text: string, mark: string) {
 /** Where a colour is used. A state, a chart or a button that closes something keeps what stands for itself. */
 type Role = 'state' | 'ground' | 'other';
 type Roles = { of: (selectors: string[], name: string) => Role; depth: number | undefined };
-type Shift = (value: string, isText: boolean, role: Role) => string;
+type Shift = (value: string, isText: boolean, role: Role, isBack?: boolean) => string;
 const strong = 0.06;
 const white = '#ffffff';
 const red = 0.55;
 const isWarm = (hue: number) => hueDistance(hue, 0.96) < 1.05;
 const turnBetween = (from: number, to: number) => Math.atan2(Math.sin(to - from), Math.cos(to - from));
+const goesDark = (from: Palette, to: Palette) => lchOf(rgbOf(from.surface))[0] - lchOf(rgbOf(to.surface))[0] > 0.3;
 /** Where the main colour goes, and the deeper neighbour of it that a second colour becomes. */
 function turnOf(from: Palette, to: Palette, second: number | undefined) {
   // White letters on a bar stay, so a colour that is only a little too pale for them makes deeper bars.
@@ -132,6 +133,7 @@ function turnOf(from: Palette, to: Palette, second: number | undefined) {
   const under = accent.to[0] - 0.13;
   return {
     accent,
+    bars: goesDark(from, to) && accent.to[0] > accent.from[0] ? { ...accent, to: [accent.from[0] - 0.06, chroma, hue] as const } : accent,
     isLeft: hasLeft(from.accent, to.accent),
     depth: Math.min(under < 0.27 ? accent.to[0] + 0.13 : under, 0.47) - (second ?? accent.from[0]),
     beside: accent.to[2] + Math.min(0.22, Math.max(-0.22, turnBetween(accent.to[2], 0.35))),
@@ -145,17 +147,20 @@ function turnOf(from: Palette, to: Palette, second: number | undefined) {
  */
 function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift {
   const moves = paletteKeys.map((key) => ({ key, from: lchOf(rgbOf(from[key])), to: lchOf(rgbOf(to[key])), same: from[key] === to[key] }));
-  const { accent, isLeft, depth, beside, strength: other } = turnOf(from, to, second);
+  const { accent, bars, isLeft, depth, beside, strength: other } = turnOf(from, to, second);
   const written = ([lightness, chroma, hue]: readonly [number, number, number], alpha: string) => {
     const rgb = rgbFromLch([Math.min(1, Math.max(0, lightness)), chroma, hue]);
     return alpha ? `rgb(${rgb.join(' ')} / ${alpha})` : hexOf(rgb);
   };
   if (moves.every(({ same }) => same)) return (value) => value;
-  return (value, isText, role) => {
+  const isNight = goesDark(from, to);
+  return (value, isText, role, isBack) => {
     const colour = readColour(value);
     if (!colour) return value;
     const [lightness, chroma, hue] = lchOf(colour.rgb);
     if (role === 'state' && chroma > strong && hueDistance(hue, red) < 0.45) return value;
+    // The black screen behind a chart is no ink, which would turn white.
+    if (isBack && isNight && lightness < 0.3 && chroma < 0.03) return value;
     const isOther = isSecond([lightness, chroma, hue], from);
     if (isOther && isLeft)
       return role === 'state' || (role === 'other' && isWarm(hue)) ? value : written([lightness + depth, chroma * other, beside], colour.alpha);
@@ -163,7 +168,8 @@ function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift
       Math.hypot(l - lightness, c * Math.cos(h) - chroma * Math.cos(hue), c * Math.sin(h) - chroma * Math.sin(hue));
     const nearest = [...moves].sort((a, b) => away(a.from) - away(b.from))[0];
     const isAccent = chroma > strong && accent.from[1] > strong && hueDistance(hue, accent.from[2]) < 0.6;
-    const move = isAccent && nearest && away(nearest.from) > 0.02 ? { ...accent, key: 'accent', same: from.accent === to.accent } : nearest;
+    const move =
+      isAccent && nearest && away(nearest.from) > 0.02 ? { ...(isText ? accent : bars), key: 'accent', same: from.accent === to.accent } : nearest;
     if (!move) return value;
     const exact = away(move.from) < 0.002;
     // A pale tint of the old main colour becomes one of the new.
@@ -172,6 +178,11 @@ function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift
         [move.same ? lightness : lightness + move.to[0] - move.from[0], (chroma * accent.to[1]) / accent.from[1], accent.to[2]],
         colour.alpha,
       );
+    // The cream of a tooltip is paper. On a dark page it is that page, not brown.
+    if (role !== 'state' && !isAccent && lightness > 0.95 && chroma > 0.012 && chroma <= 0.08 && !exact && isNight) {
+      const [across, along] = [Math.cos, Math.sin].map((of) => move.to[1] * of(move.to[2]) + chroma * 0.15 * of(hue)) as [number, number];
+      return written([lightness + move.to[0] - move.from[0], Math.hypot(across, along), Math.atan2(along, across)], colour.alpha);
+    }
     if (move.same) return value;
     if (!exact) {
       if (colour.alpha && chroma < 0.03) return value;
@@ -180,13 +191,11 @@ function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift
       if (isText && lightness > 0.9 && moves.some(({ key, from }) => key === 'text' && from[0] < 0.6)) return value;
     }
     if (exact) return written(move.to, colour.alpha);
-    // The cream of a tooltip is paper. On a dark page it is that page, not brown.
-    if (role !== 'state' && !isAccent && lightness > 0.95 && chroma > 0.012 && chroma <= strong && move.from[0] - move.to[0] > 0.3) {
-      const [across, along] = [Math.cos, Math.sin].map((of) => move.to[1] * of(move.to[2]) + chroma * 0.15 * of(hue)) as [number, number];
-      return written([lightness + move.to[0] - move.from[0], Math.hypot(across, along), Math.atan2(along, across)], colour.alpha);
-    }
     const strength = move.from[1] > 0.012 ? Math.min(3, move.to[1] / move.from[1]) : 1;
     const turned = turnBetween(move.from[2], hue);
+    // A pale blue on a beige page is no shade of the beige. Turned along with it, it would end up brown.
+    if (Math.abs(turned) > 0.9 && move.from[1] < strong)
+      return written([lightness + move.to[0] - move.from[0], Math.min(chroma, 0.05), hue], colour.alpha);
     return written(
       [
         lightness + move.to[0] - move.from[0],
@@ -214,8 +223,9 @@ const recolourBody = (body: string, shift: Shift, roleOf: (name: string) => Role
       if (at < 0) return declaration;
       const name = declaration.slice(0, at).replace(/\/\*[\s\S]*?\*\//g, '');
       const isText = /^\s*(?:color|fill|--[-\w]*(?:ink|text)[-\w]*)\s*$/i.test(name);
+      const isBack = /^\s*(?:background[-\w]*|--[-\w]*back[-\w]*)\s*$/i.test(name);
       const role = roleOf(name.trim().toLowerCase());
-      return declaration.slice(0, at + 1) + declaration.slice(at + 1).replace(literal, (found) => shift(found, isText, role));
+      return declaration.slice(0, at + 1) + declaration.slice(at + 1).replace(literal, (found) => shift(found, isText, role, isBack));
     })
     .join(';');
 const isDarkRule = (head: string) => /\[dark\]/.test(head.replace(/:not\([^)]*\)/g, ''));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { contrast, lchOf, rgbOf } from '../colour-maths.js';
+import { contrast, hueDistance, lchOf, rgbOf } from '../colour-maths.js';
 import { builtInPalettes, palettesFrom, readablePalette } from '../colour-palette.js';
 import { checkFolder } from './check.js';
 import { copyTheme, isThemeCopy, nameOfCopy, recolourTheme, themePalettes, themePalettesFrom } from './recolour.js';
@@ -77,6 +77,23 @@ it('turns the cream of a tooltip into the dark page, not into brown', () => {
   expect(chroma).toBeLessThan(0.05);
   expect(Math.abs(hue - lchOf(rgbOf(night.surface))[2])).toBeLessThan(0.5);
   expect(contrast(tip, night.text)).toBeGreaterThan(7);
+});
+
+it('makes a dark copy without brown tints, light bars or white charts', () => {
+  const from = palettes(texts.json);
+  const night = { accent: '#79afff', surface: '#151d29', raised: '#202b3a', text: '#edf3fb' };
+  const blue = {
+    json: texts.json,
+    css: ':root { --side: #d8e2f9; } [part="bar"] { background: #0058e6; color: #fff; } [part="chart.plot"] { background: #000; }',
+  };
+  const dark = recolourTheme(blue, from, { light: { ...from.light, ...night }, dark: { ...from.dark, ...night } }).css;
+  const [side, bar, chart] = [/--side: (#[\da-f]+)/, /bar"\] \{ background: (#[\da-f]+)/, /plot"\] \{ background: (#[\da-f]+)/].map(
+    (found) => found.exec(dark)?.[1] ?? '',
+  ) as [string, string, string];
+  expect(lchOf(rgbOf(side))[0]).toBeLessThan(0.4);
+  expect(hueDistance(lchOf(rgbOf(side))[2], lchOf(rgbOf('#d8e2f9'))[2])).toBeLessThan(0.4);
+  expect(contrast(bar, '#ffffff')).toBeGreaterThan(4.5);
+  expect(chart).toBe('#000');
 });
 
 describe('letters of a theme that is recoloured', () => {

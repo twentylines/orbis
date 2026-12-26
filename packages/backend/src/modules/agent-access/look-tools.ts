@@ -258,7 +258,9 @@ async function changeColours(desk: Desk, input: Input, api: AgentApi): Promise<P
     next.preferences.appearance = { ...next.preferences.appearance, wallpaperColours: true };
     return { next, note: 'The desktop takes its colours from the current wallpaper.' };
   }
-  const change = { ...(light !== undefined && { light }), ...(dark !== undefined && { dark }) } as PaletteChange;
+  // Colours are saved in small letters, and compared with what was asked for.
+  const small = (given: unknown) => Object.fromEntries(Object.entries(given as Partial<Palette>).map(([key, value]) => [key, value.toLowerCase()]));
+  const change: PaletteChange = { ...(light !== undefined && { light: small(light) }), ...(dark !== undefined && { dark: small(dark) }) };
   if (colour === undefined && !Object.keys(change).length)
     throw new ToolError('Give colour for a whole new palette, or light and dark with the colours that change. get_look shows the ones in use.');
   const themed = await recolourTheme(desk, change, input, api);
