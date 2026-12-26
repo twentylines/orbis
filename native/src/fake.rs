@@ -443,7 +443,10 @@ const TOOLS: [(&str, &str); 4] = [
     ("mount", "mv \"$3\" \"$3.below\" && ln -s \"$2\" \"$3\""),
     ("umount", "rm \"$1\" && mv \"$1.below\" \"$1\""),
     ("chattr", ""),
-    ("findmnt", "[ \"$2\" != -M ] || [ -e \"$3.below\" ]"),
+    (
+        "findmnt",
+        "case \"$2\" in -M) [ -e \"$3.below\" ];; -o) exec /usr/bin/findmnt \"$@\";; esac",
+    ),
 ];
 
 impl FakeUnits {
