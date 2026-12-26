@@ -77,8 +77,8 @@ it('draws what fills a disk only from the measurement, with what is missing as i
 it('says when measuring stopped early, sums up small folders and hides a row for nothing missing', () => {
   const folders = Array.from({ length: 11 }, (_, at) => ({ folder: `/f${at}`, depth: 1, bytes: (20 - at) * GB }));
   const { view, shown } = show({ partial: true, disks: [{ ...disk, folders, unaccounted: 0 }] });
-  expect(view.lists['own.rows']).toHaveLength(9);
-  expect(view.lists['own.rows']?.at(-1)).toMatchObject({ title: '3 smaller folders', used: 33 * GB });
+  expect(view.lists['own.rows']).toHaveLength(6);
+  expect(view.lists['own.rows']?.at(-1)).toMatchObject({ title: '6 others', used: 75 * GB });
   expect(shown).toContain('Measuring stopped early');
   expect(shown).not.toContain('Not accounted for');
 });
@@ -102,4 +102,43 @@ it('draws a totals-only reading from an older Host', () => {
   const { shown } = show({ partial: true, disks: [{ mount: '/', sizeBytes: 100 * GB, usedBytes: 18 * GB }] });
   expect(shown).toContain('18 GB used of 100 GB');
   expect(shown).toContain('Measuring stopped early');
+});
+
+it('looks below dominant folders and counts every measured byte once, including the rest', () => {
+  const folders = [
+    ['/home', 700],
+    ['/home/a', 690],
+    ['/home/a/photos', 360],
+    ['/home/a/photos/old', 120],
+    ['/home/a/music', 300],
+    ['/home/a/music', 300],
+    ['/home2', 45],
+  ].map(([folder, size]) => ({ folder, bytes: Number(size) * GB }));
+  const { view, shown } = show({
+    disks: [
+      { ...disk, folders, accountedBytes: 745 * GB, unaccounted: 41 * GB },
+      { mount: '/media', sizeBytes: 50 * GB, usedBytes: 17 * GB },
+    ],
+  });
+  const rows = view.lists['own.rows'] ?? [];
+  expect(rows.map((r) => r.title)).toEqual(['/home/a/photos', '/home/a/music', '/home2', 'Other in /home/a', 'Other in /home']);
+  expect(rows[0]?.inside).toBe('/home/a/photos/old');
+  expect(rows.reduce((sum, row) => sum + Number(row.used), 0)).toBe(745 * GB);
+  expect(view.lists['own.disks']).toEqual([{ title: '/media', used: 17 * GB, total: 50 * GB }]);
+  expect(shown).toContain('/media');
+  expect(shown).toContain('17 GB of 50 GB');
+});
+
+it('distinguishes the rest of the disk from missing data in a focused scan', () => {
+  const { view, shown } = show({ folder: '/srv', disks: [{ ...disk, folders: [{ folder: '/srv/app', bytes: 40 * GB }] }] });
+  expect(view.values['own.missing']).toBe(0);
+  expect(shown).toContain('Only /srv');
+  expect(shown).not.toContain('Not accounted for');
+});
+
+it('reports shared blocks and a missing breakdown in the visible note', () => {
+  expect(show({ disks: [{ ...disk, accountedBytes: 800 * GB, unaccounted: -14 * GB }] }).view.values['own.note']).toContain('share data');
+  const { view } = show({ disks: [{ mount: '/', usedBytes: 10, sizeBytes: 20, partial: true }] });
+  expect(view.values['own.note']).toContain('No folder breakdown');
+  expect(view.values['own.missing']).toBe(10);
 });

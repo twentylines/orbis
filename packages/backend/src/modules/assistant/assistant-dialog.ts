@@ -24,7 +24,7 @@ export const dialogs: Record<string, InsideTool> = {
   },
   show_view: {
     description:
-      'Draw an answer about this server. For apps, addresses, backups, updates, load and what this answer changed send only source: Orbis reads and draws it and returns what it shows, so read nothing before. After disk_use send only storage and the same server. For your own numbers send title, kind and rows. For anything else read get_widget_guide topic "answer" and send a template. Supply the returned id to replace it in this answer.',
+      'Use source alone to read and draw in one call. For a disk use source "storage", optionally with folder or mount (storage). For custom bars or facts send title, kind and rows. Otherwise read get_widget_guide topic "answer" for templates. Reuse id to replace.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
       source: { type: 'string', enum: viewSources },
@@ -45,7 +45,8 @@ export const dialogs: Record<string, InsideTool> = {
         maxLength: 64,
         description: 'For storage and the source server, use the paired server name or id, or "local" for this server.',
       },
-      storage: { type: 'string', maxLength: 4096, description: 'Mount of a disk that disk_use measured in this answer, instead of a template.' },
+      folder: { type: 'string', pattern: '^/', maxLength: 512, description: 'For source storage, e.g. /srv.' },
+      storage: { type: 'string', maxLength: 4096, description: 'Disk mount. Without source, reuse a disk_use reading.' },
       data: { type: 'object' },
       types: { type: 'object', additionalProperties: { type: 'string' } },
       inputs: { type: 'object' },

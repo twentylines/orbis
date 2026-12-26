@@ -8,19 +8,28 @@ import { hardware, hardwareOf, homeUsage } from '../agent-access/server-hardware
 import { serverNetwork } from '../agent-access/addresses';
 import { ToolError } from '../agent-access/agent-input';
 import { agentTools } from '../agent-access/agent-tools';
+import { mainMount, storageView } from './assistant-storage';
 
 type Input = Record<string, unknown>;
 type Filled = { title: string; source: AnswerViewSource };
 /** A paired server as it answered just now. `read` is its get_server and missing while it is away. */
 export type Peer = { name: string; url: string; latency?: number; read?: unknown };
-type Wanted = { app?: string; api: AgentApi; message: AssistantMessage; peer?: () => Promise<Peer> };
-type Source = { title: string; kind: Exclude<AnswerKind, 'storage'>; read: (wanted: Wanted) => Promise<AnswerViewSource> };
+type Wanted = {
+  app?: string;
+  api: AgentApi;
+  message: AssistantMessage;
+  folder?: string;
+  storage?: string;
+  remoteDisk?: (args: Input) => Promise<unknown>;
+  peer?: () => Promise<Peer>;
+};
+type Source = { title: string; kind: AnswerKind; read: (wanted: Wanted) => Promise<AnswerViewSource & { title?: string }> };
 
 const shownRows = 6;
 const recordsOf = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
 const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
 const words = (value: unknown) => (typeof value === 'string' ? value : '');
-const readTool = async (name: 'list_apps' | 'get_updates', input: Input, api: AgentApi) => {
+const readTool = async (name: 'list_apps' | 'get_updates' | 'disk_use', input: Input, api: AgentApi) => {
   const value = await agentTools[name]?.run(input, { api, logs: async () => ({ text: '', truncated: false }), wait: async () => undefined });
   return value;
 };
@@ -224,7 +233,17 @@ async function server({ api, peer }: Wanted) {
   });
 }
 
+async function storage({ api, folder, storage, remoteDisk }: Wanted) {
+  const input = folder && folder !== '/' ? { folder, depth: 1 } : { depth: 4 };
+  const measured = remoteDisk ? await remoteDisk(input) : await readTool('disk_use', input, api);
+  if ('folder' in input && (!isRecord(measured) || measured.folder !== folder))
+    throw new ToolError('No folder breakdown is available for that path.');
+  const mount = storage ?? mainMount(measured);
+  return { ...storageView(measured, mount), kind: 'storage' as const, title: mount === '/' ? 'Main disk' : mount };
+}
+
 const sources: Record<string, Source> = {
+  storage: { title: 'Main disk', kind: 'storage', read: storage },
   apps: { title: 'Apps', kind: 'apps', read: appStates },
   addresses: { title: 'Addresses', kind: 'addresses', read: addresses },
   backups: { title: 'Backups', kind: 'backups', read: backups },
@@ -252,7 +271,9 @@ export const sourceOf = (name: unknown) => (typeof name === 'string' && Object.h
 export async function fillView(name: unknown, wanted: Wanted): Promise<Filled> {
   const source = sourceOf(name);
   if (!source) throw new ToolError(`There is no such source. Use ${viewSources.join(', ')}.`);
-  return { title: source.title, source: await source.read(wanted) };
+  if (wanted.peer && name !== 'server' && name !== 'storage') throw new ToolError('Only server and storage views can read a paired server.');
+  const filled = await source.read(wanted);
+  return { title: filled.title ?? source.title, source: filled };
 }
 
 export const writtenKinds = ['bars', 'facts'] as const;

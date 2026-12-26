@@ -2772,3 +2772,60 @@ it.each([true, false])('reads a paired server in one view, including older peers
   if (older) expect(exchange.mock.calls[2]?.[1]).toMatchObject({ input: { show: ['load', 'software'] } });
   expect(asked).not.toContain('/v2/assistant/command');
 });
+
+it('reserves a storage view immediately, then fills the same view with one read', async () => {
+  await enable();
+  const disk = agentTools.disk_use;
+  if (!disk) throw Error();
+  const scan = Promise.withResolvers<unknown>();
+  const measure = vi.spyOn(disk, 'run').mockReturnValueOnce(scan.promise);
+  let result = '';
+  program = async ({ key }, say) => {
+    result = (await use(key, 'show_view', { source: 'storage', data: { used: 999 } })).text;
+    say({ done: true });
+  };
+  const { id } = await ask("What's on my disk?");
+  const pending = await vi.waitFor(async () => {
+    const part = (await read(id)).messages.at(-1)?.parts[0];
+    expect(part).toMatchObject({ type: 'view', isPending: true, view: { kind: 'storage' } });
+    return part;
+  });
+  scan.resolve({
+    disks: [
+      { mount: '/media', usedBytes: 40, sizeBytes: 100 },
+      { mount: '/', usedBytes: 20, sizeBytes: 100 },
+    ],
+  });
+  const { parts } = await ended(id);
+  expect(measure).toHaveBeenCalledExactlyOnceWith({ depth: 4 }, expect.anything());
+  expect(parts).toMatchObject([
+    { id: pending?.type === 'view' ? pending.id : '', view: { values: { 'own.used': 20 }, lists: { 'own.disks': [{ title: '/media' }] } } },
+  ]);
+  expect(result).toContain('/media');
+  expect(JSON.parse(result).shown).not.toContain('999');
+});
+
+it('reads a folder on a paired server without measuring this server', async () => {
+  await enable();
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Vault', url: 'https://vault.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const exchange = vi.spyOn(cluster, 'exchange').mockResolvedValue({
+    read: JSON.stringify({
+      folder: '/srv',
+      disks: [{ mount: '/', usedBytes: 50, sizeBytes: 100, accountedBytes: 35, folders: [{ folder: '/srv/apps', bytes: 35 }] }],
+    }),
+  });
+  let reply = '';
+  program = async ({ key }, say) => {
+    reply = (await use(key, 'show_view', { source: 'storage', folder: '/srv', server: 'Vault' })).text;
+    say({ done: true });
+  };
+  const { id } = await ask('What is in /srv on Vault?');
+  await ended(id);
+  expect(reply).toContain('/srv/apps');
+  expect(exchange.mock.calls[0]?.[1]).toMatchObject({ tool: 'disk_use', input: { folder: '/srv', depth: 1 } });
+  expect(asked).not.toContain('/v1/disk-use');
+});

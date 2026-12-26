@@ -1450,13 +1450,18 @@ export class AssistantService implements OnModuleDestroy {
                 app: input.app as string,
                 api: this.api(port, conversation.userId),
                 message,
-                ...(peer && { peer }),
+                folder: input.folder as string | undefined,
+                storage: input.storage as string | undefined,
+                ...(peer && {
+                  peer,
+                  remoteDisk: async (args: Record<string, unknown>) => parsed(await person.paired('disk_use', args, server, true)),
+                }),
               }));
             result = showView(
               message,
               { ...input, id: waiting?.id ?? input.id, title: input.title ?? filled?.title ?? 'Storage' },
               conversation.secrets,
-              measured.get(input),
+              filled ? undefined : measured.get(input),
               filled?.source,
             );
           } catch (error) {
