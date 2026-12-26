@@ -3,6 +3,7 @@ import type { PropsWithChildren } from 'react';
 import { appContextQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { AskError } from './ask-error';
 import { ErrorDetails } from './error-details';
 import { errorQuestion, readErrorQuestion } from './error-question';
 import { plainLine } from './plain-line';
@@ -24,6 +25,9 @@ it('keeps plain reasons whole and cuts technical ones', () => {
   expect(endless.more).toBe(true);
   expect(endless.line.length).toBeLessThan(130);
   expect(plainLine('Use a free port, e.g. 8080. Then try again.').more).toBe(false);
+  const long = `${'The folder for backups is not reachable. '.repeat(6)}Try again.`;
+  expect(plainLine(long).more).toBe(false);
+  expect(plainLine(long, 180)).toEqual({ line: 'The folder for backups is not reachable. '.repeat(4).trim(), more: true });
   expect(plainLine('')).toEqual({ line: '', more: false });
 });
 
@@ -32,7 +36,7 @@ it('opens the whole text and copies it', async () => {
   expect(screen.getByText('The app could not be started.').getAttribute('part')).toBe('notification.text');
   const toggle = screen.getByRole('button', { name: 'Details' });
   expect(toggle.getAttribute('aria-expanded')).toBe('false');
-  expect(screen.queryByRole('button', { name: 'Copy' })).toBeNull();
+  expect(screen.getByRole('button', { name: 'Copy' }).closest('[inert]')).toBeTruthy();
   expect(screen.getByText(docker).closest('[inert]')).toBeTruthy();
   fireEvent.click(toggle);
   expect(screen.getByText(docker).closest('[inert]')).toBeNull();
@@ -61,7 +65,7 @@ it('sends the raw error to the AI at the press of a button', async () => {
   const listen = (event: Event) => asked((event as CustomEvent).detail);
   window.addEventListener('orbis-open-assistant', listen);
   const onAsk = vi.fn();
-  render(<ErrorDetails error={docker} context={context} onAsk={onAsk} />, { wrapper: ready(true) });
+  render(<AskError error={docker} context={context} onAsk={onAsk} />, { wrapper: ready(true) });
   fireEvent.click(screen.getByRole('button', { name: 'Ask Orbis' }));
   await waitFor(() => expect(onAsk).toHaveBeenCalledOnce());
   window.removeEventListener('orbis-open-assistant', listen);
@@ -73,7 +77,7 @@ it('sends the raw error to the AI at the press of a button', async () => {
 });
 
 it('offers the AI only when one is set up', () => {
-  render(<ErrorDetails error="The disk is full." context={context} />, { wrapper: ready(false) });
+  render(<AskError error="The disk is full." context={context} />, { wrapper: ready(false) });
   expect(screen.queryByRole('button')).toBeNull();
 });
 

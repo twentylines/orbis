@@ -496,7 +496,10 @@
   line-height: 1.5;
   overflow-wrap: break-word;
 }
-.task-centre-details > :is(p, .error-details) {
+.task-centre-details > .error-details {
+  margin: 0 0 12px;
+}
+.task-centre-details > p {
   margin: 0 0 16px;
   line-height: 1.6;
   overflow-wrap: break-word;
@@ -522,18 +525,14 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.task-centre-view .error-details-row {
-  gap: 8px;
-  margin-top: 8px;
-}
-.task-centre-view .error-details-fold[data-open] {
-  margin-top: 8px;
-}
 .task-centre-detail-actions {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   margin-bottom: 20px;
+}
+.task-centre-detail-actions:empty {
+  display: none;
 }
 .task-centre-log pre {
   max-height: 220px;

@@ -1,7 +1,6 @@
 .orbis-notifications {
   --notice-top: calc(var(--orbis-bar-bottom, 80px) + 14px);
   --notice-room: max(92px, min(62dvh, calc(100dvh - var(--notice-top) - var(--orbis-dock-height, 78px) - 36px)));
-  --notice-lines: 4;
   container: orbis-notices / inline-size;
   position: fixed;
   inset: var(--notice-top) 0 auto;
@@ -128,17 +127,37 @@
   font-size: 0.875rem;
   font-weight: 450;
 }
-.orbis-notification-message > .error-details > p {
-  max-height: calc(var(--notice-lines) * 1lh);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
 .orbis-notification-message > .orbis-notification-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 8px;
   justify-self: start;
 }
 .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions {
   margin-block: 6px -2px;
+}
+:root:not([data-notices]) .orbis-notification:has(> .orbis-notification-message > [part~="notification.title"]) {
+  --notice-inset: 12px;
+  --notice-pill: 34px;
+  padding-block: var(--notice-inset);
+}
+/* The buttons are 44 px high for fingers; only the drawn part counts for the gaps. */
+:root:not([data-notices]) .orbis-notification:has(> .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions) {
+  padding-bottom: calc(var(--notice-inset) - (44px - var(--notice-pill)) / 2);
+}
+:root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ :is(.error-details, [part~="notification.text"]) {
+  margin-top: var(--notice-inset);
+}
+:root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions {
+  margin-block: calc(var(--notice-inset) - (44px - var(--notice-pill)) / 2) 0;
+  font-size: 0.875rem;
+}
+:root:not([data-notices]) .orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions span {
+  display: flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: var(--notice-pill);
+  padding: 0 12px;
 }
 @container orbis-notices (width > 18em) {
   :root:not([data-notices]) .orbis-notification:has(.orbis-notification-actions):not(:has([part~="notification.title"])) {
@@ -228,11 +247,6 @@
 @container orbis-notices (max-width: 18em) {
   .orbis-notification-message:has(> .orbis-notification-actions) {
     gap: 4px;
-  }
-}
-@media (width < 760px) {
-  .orbis-notifications {
-    --notice-lines: 3;
   }
 }
 @container orbis-notices (max-width: 14em) {
