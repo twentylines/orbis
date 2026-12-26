@@ -330,7 +330,7 @@ impl Host {
     fn serve(&self, mut stream: UnixStream) {
         let limit = || Instant::now() + Duration::from_secs(10);
         let response = match Request::read(&mut stream, BODY, limit()) {
-            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/command") => {
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/assistant/command") => {
                 answered(
                     200,
                     assistant::command::run(&self.config, &request.json().unwrap_or_default(), &stream),
