@@ -1,3 +1,6 @@
+import type { Palettes } from '@runtipi/common/schemas/theme/recolour';
+import type { PaletteChange } from '@runtipi/common/schemas/colour-presets';
+import type { PaletteMode } from '@runtipi/common/schemas/colour-palette';
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { Message } from '@runtipi/common/schemas/theme/messages';
 import type {
@@ -45,6 +48,14 @@ export type StoreTheme = {
   installed: string | null;
   newest: (Offer & { date: string; notes: string; bytes: number; engine: string; orbis?: string }) | null;
   problem: string | null;
+};
+export type ThemeColours = {
+  digest: string;
+  isCopy: boolean;
+  hasColours: boolean;
+  modes: PaletteMode[];
+  palettes: Palettes;
+  usual: Palettes;
 };
 type Finding = { file: string; line: number; text: string; what: string };
 /** Everything that would be public. `digest` stands for exactly this. */
@@ -170,6 +181,18 @@ export function useThemeGithub(enabled = true) {
   });
 }
 
+/** What a theme paints with. Nobody asks for it unless its colours can be changed here. */
+export function useThemeColours(theme: InstalledTheme | undefined) {
+  const { user } = useAppContext();
+  const enabled = useWindowVisible() && Boolean(theme);
+  return useQuery({
+    queryKey: [...all, 'colours', user.id, theme?.id, theme?.digest],
+    queryFn: ({ signal }) => ask<ThemeColours>(`/${encodeURIComponent(theme?.id ?? '')}/colours`, { signal }),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+
 const send = (method: string, body?: unknown): RequestInit => ({
   method,
   ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
@@ -214,6 +237,8 @@ export const themeRequests = {
   allow: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}/withdrawn`, send('PUT', { reason: null })),
   repair: () => ask<unknown>('/repair', send('POST')),
   remove: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}`, send('DELETE')),
+  copy: (id: string, scheme: string | null) => ask<{ id: string; name: string }>(`/${encodeURIComponent(id)}/copy`, send('POST', { scheme })),
+  recolour: (id: string, colours: PaletteChange) => ask<ThemeColours>(`/${encodeURIComponent(id)}/colours`, send('PUT', { colours })),
 };
 
 const publishing = (id: string, action = '') => `/publishing/${encodeURIComponent(id)}${action}`;
@@ -301,6 +326,18 @@ export function useThemeChanges() {
       }),
     [client, run, user.id],
   );
+  /** A copy with the colours that are on the screen, which can be changed. The theme it comes from stays. */
+  const copy = useCallback(
+    (theme: InstalledTheme, scheme: string | null) =>
+      run(`copy ${theme.id}`, async () => {
+        const { id } = await themeRequests.copy(theme.id, scheme);
+        const known = await client.fetchQuery({ queryKey: [...all, 'installed', user.id], queryFn: () => ask<Installed>(''), staleTime: 0 });
+        const made = known.themes.find((one) => one.id === id);
+        if (!made) throw new Error(known.problem ?? 'The copy was not made. Try again.');
+        await wear(made);
+      }),
+    [client, run, user.id],
+  );
   /** A theme that is on the screen changes at once. */
   const update = useCallback(
     (theme: InstalledTheme, isShown: boolean) =>
@@ -310,7 +347,7 @@ export function useThemeChanges() {
       }),
     [run],
   );
-  return { busy, problem, run, use, install, update };
+  return { busy, problem, run, use, install, copy, update };
 }
 
 /** A change on the server that concerns the theme on the screen shows at once, not at the next visit. */

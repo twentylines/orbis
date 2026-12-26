@@ -5,6 +5,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useLook } from '../active-look';
+import { ThemeColourSetting } from './theme-colours';
 import { usable, useInstalledThemes, useShownTheme, useThemeChanges } from './themes-api';
 import './themes.css';
 
@@ -105,6 +106,7 @@ export function ThemeSetting() {
           ) : null}
         </div>
       </section>
+      {current && installed.data?.manage && usable(current) ? <ThemeColourSetting theme={current} scheme={shown?.scheme ?? null} /> : null}
       {hasBox && user.operator ? <PowerSetting /> : null}
     </>
   );

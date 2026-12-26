@@ -43,7 +43,7 @@ export function useThemeActions() {
   const shown = useShownTheme();
   const installed = useInstalledThemes();
   const store = useStoreThemes();
-  const { busy, problem, run, use, install, update } = useThemeChanges();
+  const { busy, problem, run, use, install, copy, update } = useThemeChanges();
   const [message, setMessage] = useState('');
   const [removal, setRemoval] = useState<{ theme: InstalledTheme; open: boolean } | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
@@ -90,6 +90,19 @@ export function useThemeActions() {
       ? inStore(theme)
         ? [...review(theme), ...withdrawal(theme)]
         : [
+            ...(usable(theme)
+              ? [
+                  [
+                    'Make an editable copy',
+                    () => {
+                      setMessage('');
+                      void copy(theme, shown?.id === theme.id ? shown.scheme : null).then(
+                        (done) => done && setMessage('Change its colours in Settings, under Customisation.'),
+                      );
+                    },
+                  ] as Choice,
+                ]
+              : []),
             ...(theme.source === 'file' && publishing?.available ? [['Publish', () => share(theme, 'publish')] as Choice] : []),
             ...review(theme),
             ...withdrawal(theme),
