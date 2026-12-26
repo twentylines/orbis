@@ -15,6 +15,7 @@ export type AssistantAction = {
   server?: { id: string; name: string };
   approval?: AssistantApproval;
   reviewing?: boolean;
+  rootCommand?: boolean;
   appearance?: { digest: string; replace?: string };
   progress?: { id: string; status: string; phase?: string };
 
@@ -158,6 +159,7 @@ export type AssistantStatus = {
   mode?: AssistantMode;
   /** The person accepted what full access means. Without it `full` is refused. */
   allowsFull?: boolean;
+  allowsRoot?: boolean;
   allowsUnattended?: boolean;
   favourites?: AssistantFavourite[];
 };

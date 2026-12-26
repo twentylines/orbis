@@ -673,9 +673,10 @@ it('uses only the Host command endpoint after the independent server opt-in', as
   try {
     expect((await permission(id, { serverCommands: true, password: 'right' })).ok).toBe(true);
     expect((await call(key, 'run_in_app', { command: 'date', app: 'demo:store' })).error).toBe(true);
-    expect((await call(key, 'run_on_server', { command: 'systemctl restart orbis' })).error).toBe(true);
+    const read = { command: 'systemctl status systemd-resolved', access: 'read', reason: 'Check DNS' };
+    expect((await call(key, 'run_on_server', { ...read, access: 'root', changes: 'Change service' })).error).toBe(true);
     expect((await call(key, 'run_on_server', { command: 'date', server: 'other' })).error).toBe(true);
-    const result = await call(key, 'run_on_server', { command: 'date' });
+    const result = await call(key, 'run_on_server', read);
     expect(result.error).toBe(false);
     expect(result.text).toContain('ready');
     expect(result.text).not.toContain('private-marker');
@@ -683,7 +684,7 @@ it('uses only the Host command endpoint after the independent server opt-in', as
     const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text);
     expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.read_app_file', confirmationRequired: false }));
     expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.run_on_server', confirmationRequired: true }));
-    expect(received).toHaveBeenCalledExactlyOnceWith('POST', '/v1/assistant/command', { command: 'date' });
+    expect(received).toHaveBeenCalledExactlyOnceWith('POST', '/v2/assistant/command', read);
   } finally {
     host.close();
   }

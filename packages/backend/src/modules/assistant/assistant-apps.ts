@@ -12,6 +12,7 @@ import { ToolError } from '../agent-access/agent-input';
 import type { InsideTool } from './assistant-dialog';
 import { appFile } from './assistant-files';
 import { appRequest, endpoints, select, type Input } from './assistant-network';
+import { commandPlan, repairFiles } from './assistant-command';
 import { serverCommand } from './assistant-host';
 import { dangerousRequest } from './assistant-policy';
 import type { Secrets } from './assistant-secrets';
@@ -63,9 +64,20 @@ export const appTools: Record<string, InsideTool> = {
     required: ['app', 'command'],
   },
   run_on_server: {
-    description: `Run a root command on the server through the Host. Never change Orbis itself, accounts or security controls. ${commands}`,
-    input: command,
-    required: ['command'],
+    description: `Run an exact non-interactive command on this server. Start with read, e.g. ss -lntup, journalctl -n 50 or systemctl status SERVICE. Run systemctl alone. Repair supports start, stop, reload or restart of one ordinary service, or writes to one listed file (set file, redirect directly, no rename). Keeps a backup. Root requires Full access, Commands as root and individual approval in Ask Orbis. No network, Docker socket, Orbis data or power controls. Use app tools for containers. ${commands}`,
+    input: {
+      ...command,
+      access: { type: 'string', enum: ['read', 'repair', 'root'] },
+      reason: { type: 'string', pattern: '\\S', maxLength: 320 },
+      changes: {
+        type: 'string',
+        pattern: '\\S',
+        maxLength: 512,
+        description: 'Required for repair and root. Describe the expected change and risks.',
+      },
+      file: { type: 'string', enum: repairFiles },
+    },
+    required: ['command', 'access', 'reason'],
   },
 };
 export const isAppTool = (tool: string) => Object.hasOwn(appTools, tool);
@@ -170,6 +182,7 @@ export class AppTools {
   ) {}
   async plan(tool: string, input: Input, api: AgentApi, stop: AbortSignal): Promise<Plan> {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(15_000)]);
+    if (tool === 'run_on_server') return commandPlan(input);
     if (
       typeof input.command === 'string' &&
       (/\{\{secret:|\0/.test(input.command) ||
@@ -178,7 +191,6 @@ export class AppTools {
         ))
     )
       throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
-    if (tool === 'run_on_server') return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
     const app = String(input.app);
     const found = await interruptible(signal, () => readApp(api, app));
     if (!found.app || found.info.urn !== app || found.app.status === 'missing') throw new ToolError('Install this app first.');
@@ -208,7 +220,7 @@ export class AppTools {
     let leave: (() => Promise<void>) | undefined;
     try {
       signal.throwIfAborted();
-      if (tool === 'run_on_server') return await serverCommand(input, signal);
+      if (tool === 'run_on_server') return await serverCommand(input, AbortSignal.any([stop, AbortSignal.timeout(130000)]));
       const app = String(input.app);
       if (!isRead(tool, input)) leave = await enterAppChange(app, 'update');
       const found = await interruptible(signal, () => readApp(api, app));

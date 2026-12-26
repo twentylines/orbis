@@ -159,6 +159,17 @@ export class AssistantController {
     return this.assistant.full(id, body.allow, 'unattended');
   }
 
+  @Post('root')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async root(@Req() request: Request, @Body() body: AssistantUnattendedDto) {
+    const id = person(request);
+    if (body.allow) {
+      if (!body.password) throw new ForbiddenException('Confirm your password first.');
+      await this.auth.verifySensitiveAction(id, body.password, body.totpCode);
+    }
+    return this.assistant.root(id, body.allow);
+  }
+
   @Post('full')
   full(@Req() request: Request, @Body() body: AssistantFullDto) {
     return this.assistant.full(person(request), body.allow);

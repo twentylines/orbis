@@ -254,6 +254,11 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v2/assistant/command') {
+      received(JSON.parse(body));
+      response.end(JSON.stringify({ exit: 0, output: 'ready\nAPI_KEY=private-marker' }));
+      return;
+    }
     if (route === '/v1/orbis/power') {
       if (!body) {
         if (powerJob !== undefined) return void response.end(JSON.stringify({ job: powerJob }));
@@ -2201,4 +2206,32 @@ it('accepts only the inline private answer for the selected action and never put
   await ended(id);
   expect(received).toHaveBeenCalledExactlyOnceWith('browser', { ...restore, password });
   expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
+});
+
+it('checks a password separately from Full access and runs only the reviewed command', async () => {
+  await enable();
+  await send('POST', '/full', { allow: true });
+  const input = { access: 'root', reason: 'Check file permissions', changes: 'Set permissions', command: 'chmod 600 /etc/example' };
+  const auth = vi.mocked(app.get(AuthService).verifySensitiveAction);
+  auth.mockResolvedValue(fromPartial(user));
+  expect((await send('POST', '/root', { allow: true })).status).toBe(403);
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', input);
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Fix permissions', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  const [card] = actions(await ended(id));
+  expect(card).toMatchObject({ state: 'waiting', code: input.command, rootCommand: true });
+  if (!card) throw Error('Missing card');
+  expect((await decide(id, card.id, true)).status).toBe(403);
+  expect(received).not.toHaveBeenCalled();
+  expect((await send('POST', '/root', { allow: true, password: 'verify-once', totpCode: '123456' })).ok).toBe(true);
+  expect(auth).toHaveBeenCalledWith(3, 'verify-once', '123456');
+  expect((await decide(id, card.id, true)).ok).toBe(true);
+  expect(received).toHaveBeenCalledExactlyOnceWith(input);
+  expect(JSON.stringify(await read(id))).not.toContain('private-marker');
+  expect((await send('POST', '/root', { allow: false })).ok).toBe(true);
+  expect((await app.get(AssistantService).status(3)).allowsRoot).toBe(false);
 });

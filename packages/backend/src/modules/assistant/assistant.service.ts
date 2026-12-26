@@ -14,6 +14,7 @@ import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
 import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
+import { rootMode } from './assistant-command';
 import { automatic, similarity, backupRequired } from './assistant-policy';
 import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
 import { Secrets } from './assistant-secrets';
@@ -123,6 +124,7 @@ export class AssistantService implements OnModuleDestroy {
   private era = 0;
   /** Everything that is looked up outside of an answer ends with it. */
   private life = new AbortController();
+  private rootAccess = new AbortController();
 
   constructor(
     private readonly config: ConfigurationService,
@@ -354,7 +356,7 @@ export class AssistantService implements OnModuleDestroy {
             };
           })
           .finally(release);
-      const { fullAt, unattendedAt, windows, ...prefs } = await this.store.preferences(userId);
+      const { fullAt, unattendedAt, rootAt, windows, ...prefs } = await this.store.preferences(userId);
       for (const program of list)
         for (const model of program.models ?? []) {
           const observed = windows?.[`${program.id}/${model.id}`];
@@ -363,6 +365,7 @@ export class AssistantService implements OnModuleDestroy {
       return {
         enabled: true,
         ...prefs,
+        allowsRoot: (await this.owner(userId)) ? !!rootAt : undefined,
         allowsUnattended: !!unattendedAt && (await this.owner(userId)),
         allowsFull: !!fullAt && (await this.owner(userId)),
         program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null,
@@ -464,6 +467,22 @@ export class AssistantService implements OnModuleDestroy {
 
   private async owner(userId: number) {
     return (await this.users.getFirstOperator())?.id === userId;
+  }
+
+  async root(userId: number, allow: boolean) {
+    await this.requireEnabled();
+    if (!(await this.owner(userId))) throw new ForbiddenException('Only the owner can allow commands as root.');
+    await this.store.preferences(userId, (saved) => ({ ...saved, rootAt: allow ? Date.now() : undefined }));
+    if (!allow) {
+      this.rootAccess.abort();
+      this.rootAccess = new AbortController();
+    }
+    return { allowsRoot: allow };
+  }
+
+  private async checkRoot(conversation: SavedConversation) {
+    if ((await this.currentMode(conversation)) !== 'full' || !(await this.store.preferences(conversation.userId)).rootAt)
+      throw new ForbiddenException(rootMode);
   }
 
   async full(userId: number, allow: boolean, mode: 'full' | 'unattended' = 'full') {
@@ -981,7 +1000,7 @@ export class AssistantService implements OnModuleDestroy {
         model: conversation.choice?.model ?? 'default',
         effort: conversation.choice?.effort ?? 'default',
         key: grant.key,
-        rules,
+        rules: `${rules}\nCurrent mode: ${await this.currentMode(conversation)}. Commands as root: ${(await this.store.preferences(conversation.userId)).rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`,
         question: asked,
       };
       request.question = await prepare(conversation, message, request, stop.signal, () => this.save(conversation), run.manual, run.resuming);
@@ -1219,6 +1238,7 @@ export class AssistantService implements OnModuleDestroy {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
         if (!isAppTool(name) || isRead(name, input)) countRead();
+        if (name === 'run_on_server' && input.access === 'root' && (await this.currentMode(conversation)) !== 'full') throw new ToolError(rootMode);
         if (isAppTool(name)) {
           const api = this.api(port, conversation.userId);
           const apps = this.apps();
@@ -1259,6 +1279,7 @@ export class AssistantService implements OnModuleDestroy {
         if (name === 'current_work')
           return JSON.stringify({
             mode: await this.currentMode(conversation),
+            commandsAsRoot: !!(await this.store.preferences(conversation.userId)).rootAt,
             steps: message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous?.steps ?? [],
           });
         if (name === 'setup_guide') return setupGuide;
@@ -1704,7 +1725,13 @@ ${JSON.stringify({ requested, outcomes })}`;
     this.deciding.add(action.id);
     const stop = new AbortController();
     this.watching.set(action.id, stop);
-    const signal = AbortSignal.any([stop.signal, this.life.signal, this.runs.get(conversation.id)?.stop.signal ?? stop.signal]);
+    const root = tool === 'run_on_server' && input.access === 'root';
+    const signal = AbortSignal.any([
+      stop.signal,
+      this.life.signal,
+      this.runs.get(conversation.id)?.stop.signal ?? stop.signal,
+      ...(root ? [this.rootAccess.signal] : []),
+    ]);
     try {
       const settings = await this.store.settings();
       if (
@@ -1714,6 +1741,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         !(await this.users.getUserById(userId))?.operator
       )
         throw new ToolError('This request was stopped or permissions changed.');
+      if (root && (suggestion.remote || suggestion.automatic || !action.rootCommand)) throw new ToolError(rootMode);
       if (tool === 'publish_theme' && (suggestion.remote || suggestion.automatic))
         throw new ToolError('Only the owner can confirm publication here.');
       if (suggestion.remote) {
@@ -1778,7 +1806,11 @@ ${JSON.stringify({ requested, outcomes })}`;
         publication?.subject ?? look?.subject ?? (await subjectOf(input, api).catch(() => undefined)),
       );
       if (look) card.appearance = look.appearance;
-      if (!sameJson(current, plan) || action.approval?.revision !== card.approval?.revision) {
+      if (
+        !sameJson(current, plan) ||
+        action.approval?.revision !== card.approval?.revision ||
+        (tool === 'run_on_server' && action.code !== card.code)
+      ) {
         action.state = 'failed';
         action.result = 'What this would do has changed meanwhile. Review the new request.';
         delete conversation.suggestions[action.id];
@@ -1807,6 +1839,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
         throw new ToolError('This request was stopped.');
       await this.rollout.reserve(action.id, suggestion, api, port);
+      if (root) await this.checkRoot(conversation);
       signal.throwIfAborted();
       dispatched = true;
       conversation.secrets ??= new Secrets();
@@ -1904,6 +1937,10 @@ ${JSON.stringify({ requested, outcomes })}`;
       }
       if (action.state === 'expired') throw new ConflictException('This suggestion is too old. Ask for it again.');
       if (action.state !== 'waiting' || !suggestion || suggestion.stage) throw new ConflictException('This was already decided.');
+      if (confirm && suggestion.tool === 'run_on_server' && suggestion.input.access === 'root') {
+        await this.checkRoot(conversation);
+        if (action.state !== 'waiting' || suggestion.stage) throw new ConflictException('This was already decided.');
+      }
       if (confirm && always && action.similar) {
         const key = similarity(suggestion);
         conversation.always ??= [];

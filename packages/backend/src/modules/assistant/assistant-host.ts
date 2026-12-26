@@ -1,6 +1,7 @@
 import type { AssistantModel, AssistantChoice } from '@runtipi/common/schemas/assistant';
 import http from 'node:http';
 import path from 'node:path';
+import { hideSecretLines } from '../agent-access/agent-secrets';
 import { isRecord } from '@/common/values';
 import type { FoundProgram } from './assistant-origin';
 
@@ -140,5 +141,8 @@ export async function powerRequest(body: { action: string; planId?: unknown } | 
 }
 
 export async function serverCommand(body: unknown, signal: AbortSignal) {
-  return whole(await open('/v1/assistant/command', body, within(130000, signal)));
+  const answer = await whole(await open('/v2/assistant/command', body, within(130000, signal)));
+  if (!isRecord(answer) || typeof answer.exit !== 'number' || typeof answer.output !== 'string')
+    throw new HostProblem('The Host could not confirm the result. Check the server before trying again.');
+  return { ...answer, exit: answer.exit, output: hideSecretLines(answer.output) };
 }

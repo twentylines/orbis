@@ -73,6 +73,12 @@ export class AgentLab {
       const until = Date.now() + 30000;
       while (Date.now() < until) {
         const current = (await read(id)).messages.at(-1) as AssistantMessage;
+        const waiting = current.parts.find((part) => part.type === 'action' && part.state === 'waiting');
+        if (name === 'run_on_server' && waiting?.type === 'action') {
+          expect(waiting.code).toContain(String(args.command));
+          expect((await send('POST', `/conversations/${id}/actions/${waiting.id}`, { confirm: true })).ok).toBe(true);
+          continue;
+        }
         if (current.state === 'running') {
           await new Promise((resolve) => setTimeout(resolve, 100));
           continue;
@@ -153,23 +159,36 @@ export class AgentLab {
       const result = await request(name, path, options);
       expect(JSON.parse(result).id).toBeGreaterThan(0);
     }
-    const rootResult = JSON.parse(await step('run_on_server', { command: 'id -u; cat', stdin: password }));
+    const rootResult = JSON.parse(
+      await step('run_on_server', { access: 'read', reason: 'Check private input', command: 'id -u; cat', stdin: password }),
+    );
     expect(rootResult.output.startsWith('0\n')).toBe(true);
     expect(rootResult.output.includes(revealed)).toBe(false);
     const echo = JSON.parse(await step('run_in_app', { app: 'sonarr:lab', command: 'cat', stdin: password }));
     expect(echo.output).toBe(password);
     if (!id || JSON.stringify(await read(id)).includes(revealed)) throw Error('The password escaped.');
     for (const name of ['run_in_app', 'run_on_server']) {
-      const dir = name === 'run_in_app' ? '/config' : '/work/apps/lab/sonarr';
-      const command = `touch ${dir}/${name}.started; sleep 3; touch ${dir}/${name}.late`;
+      const server = name === 'run_on_server';
+      const command = server ? 'sleep 15 & wait' : `touch /config/${name}.started; sleep 3; touch /config/${name}.late`;
       const text = JSON.stringify({
         jsonrpc: '2.0',
         id: 1,
         method: 'tools/call',
-        params: { name, arguments: { command, ...(name === 'run_in_app' ? { app: 'sonarr:lab' } : {}) } },
+        params: { name, arguments: { command, ...(server ? { access: 'read', reason: 'Check cancellation' } : { app: 'sonarr:lab' }) } },
       });
       const running = await send('POST', '/messages', { text, program: 'claude:anna', mode: 'full' });
       const current = (await running.json()) as AssistantConversation;
+      if (server) {
+        for (let n = 0; n < 80; n++) {
+          const part = (await read(current.id)).messages.at(-1)?.parts.find((p) => p.type === 'action');
+          if (part?.state === 'running') break;
+          await new Promise((resolve) => setTimeout(resolve, 100));
+        }
+        expect((await read(current.id)).messages.at(-1)?.parts).toContainEqual(expect.objectContaining({ type: 'action', state: 'running' }));
+        await send('POST', `/conversations/${current.id}/stop`);
+        expect((await read(current.id)).messages.at(-1)?.parts).not.toContainEqual(expect.objectContaining({ state: 'done' }));
+        continue;
+      }
       const files = () => fs.readdir('/work/apps/lab/sonarr');
       for (let n = 0; n < 80 && !(await files()).includes(`${name}.started`); n++) await new Promise((resolve) => setTimeout(resolve, 100));
       expect(await files()).toContain(`${name}.started`);

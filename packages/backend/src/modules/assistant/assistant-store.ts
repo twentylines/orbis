@@ -42,6 +42,7 @@ export type SavedConversation = AssistantConversation & {
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
 type Preferences = {
+  rootAt?: number;
   windows?: Record<string, number>;
   choice?: AssistantChoice;
   favourites: AssistantFavourite[];
@@ -152,7 +153,8 @@ export class AssistantStore {
       const unattendedAt = isRecord(data) && typeof data.unattendedAt === 'number' ? data.unattendedAt : undefined;
       const fullAt = isRecord(data) && typeof data.fullAt === 'number' ? data.fullAt : undefined;
       const windows = isRecord(data) && isRecord(data.windows) ? (data.windows as Record<string, number>) : undefined;
-      const saved: Preferences = { windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
+      const rootAt = isRecord(data) && typeof data.rootAt === 'number' ? data.rootAt : undefined;
+      const saved: Preferences = { rootAt, windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
       if (!edit) return saved;
       const next = edit(saved);
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });

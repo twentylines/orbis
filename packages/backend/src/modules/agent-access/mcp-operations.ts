@@ -52,10 +52,14 @@ export const operationTools: Record<string, Tool> = Object.fromEntries(
     name,
     {
       ...definition,
+      required: name === 'run_on_server' ? ['command'] : definition.required,
       description: definition.description
         .replace('Cookies stay with this app.', 'Local requests do not retain cookies.')
         .replace('Only stdin may contain secret references.', 'Do not submit credentials or secret references.'),
-      input: { ...definition.input, ...(Object.hasOwn(appTools, name) && name !== 'run_on_server' ? { server } : {}) },
+      input:
+        name === 'run_on_server'
+          ? { ...definition.input, access: { type: 'string', enum: ['read', 'repair'] } }
+          : { ...definition.input, ...(Object.hasOwn(appTools, name) ? { server } : {}) },
       access: 'full',
       right: name === 'run_on_server' ? 'server-commands' : 'app-operations',
       title: appTitles[name] ?? name.replaceAll('_', ' '),
@@ -64,7 +68,7 @@ export const operationTools: Record<string, Tool> = Object.fromEntries(
       destructive: !reads.has(name),
       run: async (input, context) => {
         if (!context.operate) throw new ToolError('This operation is unavailable.');
-        return context.operate(name, input);
+        return context.operate(name, name === 'run_on_server' ? { access: 'read', reason: 'Inspect the server', ...input } : input);
       },
     } satisfies Tool,
   ]),
@@ -87,6 +91,7 @@ export class McpOperations {
   ) {}
 
   async run(name: string, input: Input, agent: Agent, api: AgentApi) {
+    if (name === 'run_on_server' && input.access === 'root') throw new ToolError('Only Ask Orbis can approve root commands.');
     const right = operationTools[name]?.right;
     const connection = agent.connectionId;
     const check = async () => {
