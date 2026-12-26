@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -20,6 +21,7 @@ import { useSettingsToggleSaving } from '../hooks/use-autosaved-toggle';
 import { wholeModule } from '@/desktop/shown-modules';
 import {
   resolveSettingsSection,
+  settingApplies,
   settingAvailable,
   settingsLocation,
   settingsCatalogue,
@@ -54,15 +56,18 @@ export default function SettingsPage() {
   const savingToggle = useSettingsToggleSaving();
   const visible = useWindowVisible();
   const platformAccess = usePlatformAccess();
+  const decided = useDecided();
   const access = {
     operator: user.operator === true,
     advanced: userSettings.advancedSettings === true,
     http: httpsSetupVisible(typeof window === 'undefined' ? '' : window.location.protocol),
     tailscale: platformAccess.detected,
+    decided,
   };
-  const target = settingsCatalogue.find(
+  const asked = settingsCatalogue.find(
     (entry) => entry.id === viewParams.get('setting') || (!viewParams.has('setting') && `#${entry.anchor}` === viewHash),
   );
+  const target = asked && !settingApplies(asked, decided) ? settingsCatalogue.find(({ id }) => id === 'theme-packs') : asked;
   const allowedTarget = target && settingAvailable(target, access) ? target : undefined;
   const browsing = !allowedTarget && !viewParams.has('tab') && viewParams.get('secure_setup') !== '1';
   const requested =

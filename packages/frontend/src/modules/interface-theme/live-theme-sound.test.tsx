@@ -7,7 +7,7 @@ import { publishThemeSound, takeEarlySounds } from './theme-sound-events';
 const { played, state, session } = vi.hoisted(() => ({
   played: [] as string[],
   session: { sessionAbortSignal: new AbortController().signal },
-  state: { own: {} as Record<string, { url: string }>, enabled: true, closed: 0 },
+  state: { own: {} as Record<string, { url: string }>, enabled: true, closed: 0, allowed: true },
 }));
 vi.mock('@/context/user-context', () => ({ useUserContext: () => session }));
 vi.mock('react-router', () => ({ useLocation: () => ({ pathname: '/', search: '' }) }));
@@ -19,7 +19,7 @@ vi.mock('@/lib/dashboard-session-transport', () => ({
 vi.mock('./theme-sound-engine', async (original) => ({
   ...(await original<typeof import('./theme-sound-engine')>()),
   createBrowserSoundTransport: () => ({
-    resume: async () => true,
+    resume: async () => state.allowed,
     suspend: async () => undefined,
     decode: async (bytes: ArrayBuffer) => ({ durationMs: 500, bytes: 10, name: new TextDecoder().decode(bytes) }),
     play: ({ name }: { name: string }) => {
@@ -42,6 +42,8 @@ beforeEach(() => {
   state.own = {};
   state.enabled = true;
   state.closed = 0;
+  state.allowed = true;
+  localStorage.clear();
 });
 afterEach(async () => {
   cleanup();
@@ -93,4 +95,67 @@ test('switching sounds off is silent at once', async () => {
   publishThemeSound('notification.info');
   await pass(200);
   expect(played).toEqual([]);
+});
+
+const refused = () => {
+  vi.stubGlobal('navigator', { ...navigator, userActivation: { hasBeenActive: false }, getAutoplayPolicy: () => 'disallowed' });
+};
+/** jsdom marks no event as trusted, so the listener gets one that says so. */
+const listened = vi.spyOn(document, 'addEventListener');
+const press = () => {
+  const heard = listened.mock.calls.filter(([type]) => type === 'keydown').at(-1)?.[1] as (event: unknown) => void;
+  heard({ isTrusted: true, key: 'a' });
+};
+
+test('after a reload that may not sound, the first press still brings the greeting, but not a late one', async () => {
+  refused();
+  const first = render(<LiveThemeSound sounds={theme} accountId={1} />);
+  await pass(100);
+  publishThemeSound('session.startup');
+  await pass(2000);
+  expect(played).toEqual([]);
+  press();
+  await pass(100);
+  expect(played).toEqual(['/startup']);
+  first.unmount();
+  takeEarlySounds();
+  await pass(11_000);
+
+  render(<LiveThemeSound sounds={theme} accountId={1} />);
+  await pass(100);
+  publishThemeSound('session.startup');
+  await pass(4000);
+  press();
+  await pass(100);
+  expect(played).toEqual(['/startup']);
+  publishThemeSound('notification.info');
+  await pass(200);
+  expect(played).toEqual(['/startup', '/info']);
+});
+
+test('a browser that refused once is asked again with every press', async () => {
+  state.allowed = false;
+  render(<LiveThemeSound sounds={theme} accountId={1} />);
+  await pass(100);
+  press();
+  await pass(100);
+  state.allowed = true;
+  press();
+  await pass(100);
+  publishThemeSound('notification.info');
+  await pass(200);
+  expect(played).toEqual(['/info']);
+});
+
+test('what another window just said is not said twice', async () => {
+  render(<LiveThemeSound sounds={theme} accountId={1} />);
+  await pass(100);
+  localStorage.setItem('orbis-sound', `other notification.info ${Date.now()}`);
+  publishThemeSound('notification.info');
+  await pass(200);
+  expect(played).toEqual([]);
+  await pass(2000);
+  publishThemeSound('notification.info');
+  await pass(200);
+  expect(played).toEqual(['/info']);
 });

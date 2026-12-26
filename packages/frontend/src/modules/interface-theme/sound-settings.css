@@ -16,6 +16,9 @@
   padding-block: 8px;
   border-block-end: 1px solid var(--desktop-line);
 }
+:root[data-orbis-theme] .sound-settings-list > li {
+  padding-inline: 8px;
+}
 .sound-settings-list > li:last-child {
   border-block-end: 0;
 }

@@ -1,4 +1,5 @@
 import type { SoundName } from '@runtipi/common/schemas/theme/registry';
+import { takePrimedSound } from './sound-permission';
 
 /** Where the sound of each event is. */
 export type ThemeSounds = Partial<Record<SoundName, string>>;
@@ -173,11 +174,14 @@ export class ThemeSoundEngine<T extends Decoded> {
 }
 
 export type BrowserDecodedSound = Decoded & { buffer: AudioBuffer };
+/** A browser that refuses leaves this open for good instead of answering. */
+const resumeWithin = 1500;
+
 export function createBrowserSoundTransport(): SoundTransport<BrowserDecodedSound> {
-  const context = new AudioContext();
+  const context = takePrimedSound() ?? new AudioContext();
   return {
     async resume() {
-      await context.resume();
+      await Promise.race([context.resume(), new Promise((done) => setTimeout(done, resumeWithin))]);
       return context.state === 'running';
     },
     async suspend() {

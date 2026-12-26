@@ -3,12 +3,10 @@ import { Link } from 'react-router';
 import { engineVersion } from '@runtipi/common/schemas/theme/registry';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
-import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useLook } from '../active-look';
-import { orbisLook } from '../theme-choice';
-import { themeRequests, usable, useInstalledThemes, useShownTheme, useSignInTheme, useThemeChanges } from './themes-api';
+import { usable, useInstalledThemes, useShownTheme, useThemeChanges } from './themes-api';
 import './themes.css';
 
 const own = 'orbis';
@@ -47,12 +45,9 @@ export function ThemeSetting() {
   const hasBox = Boolean(useLook()?.theme?.power);
   const shown = useShownTheme();
   const installed = useInstalledThemes();
-  const { busy, problem, run, use } = useThemeChanges();
+  const { busy, problem, use } = useThemeChanges();
   const themes = installed.data?.themes ?? [];
   const current = themes.find((theme) => theme.id === shown?.id);
-  const signIn = useSignInTheme(user.operator && (themes.length > 0 || Boolean(shown)));
-  const atSignIn = signIn.data?.look ? signIn.data : null;
-  const forSignIn = current ?? themes.find((theme) => theme.id === atSignIn?.theme);
   const failed = problem?.message ?? installed.data?.problem ?? (installed.error ? 'The installed themes could not be read.' : null);
   return (
     <>
@@ -105,19 +100,6 @@ export function ThemeSetting() {
           <Button asChild className="theme-settings-store-link">
             <Link to="/app-store?view=themes">Browse themes</Link>
           </Button>
-          {forSignIn && signIn.data ? (
-            <Switch
-              className="theme-setting-line"
-              label={`Use ${forSignIn.name} on the sign-in page`}
-              checked={atSignIn?.theme === forSignIn.id}
-              disabled={busy !== null}
-              onCheckedChange={(checked) =>
-                void run('sign-in', () =>
-                  themeRequests.signIn(checked ? { theme: forSignIn.id, mode: null, scheme: shown?.scheme ?? null } : orbisLook),
-                )
-              }
-            />
-          ) : null}
           {failed ? (
             <p className="theme-setting-line" role="alert">
               {failed}

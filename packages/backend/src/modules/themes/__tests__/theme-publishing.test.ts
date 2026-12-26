@@ -13,7 +13,7 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { sha256Hex } from '@/common/values';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { exportThemes, importThemes } from '../theme-export';
+import { exportThemes, importThemes, isThemesState } from '../theme-export';
 import { maximumCatalogue, openCatalogue } from '../theme-catalogue-schema';
 import { sealCatalogue } from '../theme-catalogue-writer';
 import { ThemeCatalogueService } from '../theme-catalogue.service';
@@ -295,20 +295,32 @@ describe('a published theme', () => {
     expect((await two.store.installed()).themes).toMatchObject([{ version: '1.2.0' }]);
   });
 
-  it('keeps both choices when a different local copy has the same id and version', async () => {
+  it('keeps the choice when a different local copy has the same id and version', async () => {
     const [one, two] = [server('one'), server('two')];
     await one.store.install(theme(), 'file');
     await two.store.install(folder(), 'file');
     await two.store.install(folder('lake'), 'file');
-    for (const who of [7, 'sign-in'] as const) {
-      await one.store.choose(who, { theme: 'hills' });
-      await two.store.choose(who, { theme: 'lake' });
-    }
+    await one.store.choose(7, { theme: 'hills' });
+    await two.store.choose(7, { theme: 'lake' });
     const { saved } = await exportThemes(one.store, 7);
     if (!saved) throw new Error('nothing saved');
     const { files, notes } = await importThemes(two.store, 7, saved);
     expect(files.map(({ relative }) => relative)).toEqual(['themes/withdrawals.json', 'themes/installed.json']);
-    expect(notes.join(' ')).toMatch(/your account.*sign-in/);
+    expect(notes.join(' ')).toContain('your account stayed the same');
+  });
+
+  it('takes a backup of an older Orbis with its own look for the sign-in page, and leaves that look out', async () => {
+    const [one, two] = [server('one'), server('two')];
+    await one.store.install(theme(), 'file');
+    await one.store.choose(7, { theme: 'hills' });
+    const { saved } = await exportThemes(one.store, 7);
+    if (!saved) throw new Error('nothing saved');
+    expect(saved.state.signIn).toEqual({ theme: null, mode: null, scheme: null });
+    const older = { ...saved, state: { ...saved.state, signIn: { theme: 'hills', mode: null, scheme: null } } };
+    expect(isThemesState(older.state)).toBe(true);
+    const { files, notes } = await importThemes(two.store, 7, older);
+    expect(notes).toEqual([]);
+    expect(files.map(({ relative }) => relative).slice(1)).toEqual(['themes/withdrawals.json', 'themes/installed.json', 'themes/accounts/7.json']);
   });
 
   it('can be updated from another server with the key of a settings backup, which never replaces a key', async () => {

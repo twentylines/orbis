@@ -26,6 +26,8 @@ function wear(saved: SavedLook) {
       identity: saved.id,
       mode: saved.mode,
       scheme: saved.scheme,
+      decides: new Set(),
+      only: null,
       pages: {},
       screens: { shutdown: createSessionScreen('shutdown', saved.shutdown, (path) => saved.pictures[path]) },
       paint: () => () => undefined,

@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef } from 'react';
 import { useLocation } from 'react-router';
 import { createBrowserSoundTransport, ThemeSoundEngine, type ThemeSounds } from './theme-sound-engine';
 import { useOwnSounds } from './own-sounds';
+import { claimSound, mayPlayNow } from './sound-permission';
 import { publishThemeSound, subscribeThemeSound, takeEarlySounds } from './theme-sound-events';
 import { useThemeSoundPreferences } from './theme-sound-preferences';
 
@@ -47,6 +48,9 @@ async function read(url: string, signal: AbortSignal) {
 /** They play while the page, the session or the server that they came from goes away. */
 const goodbyes: readonly SoundName[] = ['session.logout', 'session.shutdown', 'session.wake'];
 const longest = 10_500;
+/** A greeting that the browser refused still fits to a press this soon after it. */
+const greetingTime = 3000;
+const greets = (event: SoundName) => event === 'session.startup' || event === 'session.login';
 let silenceLast: (() => void) | undefined;
 
 function connect(sounds: ThemeSounds, session: AbortSignal) {
@@ -65,44 +69,59 @@ function connect(sounds: ThemeSounds, session: AbortSignal) {
   let activation = 0;
   let frame = 0;
   let pending: SoundName | null = null;
+  let held: { event: SoundName; at: number } | undefined;
 
   const flush = () => {
     frame = 0;
     if (unlocking) return;
     const event = pending;
     pending = null;
-    if (event && unlocked) {
+    if (event && unlocked && (event === 'control' || claimSound(event))) {
       void engine.emit(event).then((result) => {
         if (result === 'failed') unlocked = false;
       });
     }
   };
   const queue = (event: SoundName) => {
-    if (inactive || (!unlocked && !unlocking) || !sounds[event] || (leaving && !goodbyes.includes(event))) return;
+    if (inactive || !sounds[event] || (leaving && !goodbyes.includes(event))) return;
+    if (!unlocked && !unlocking) {
+      if (greets(event)) held = { event, at: Date.now() };
+      return;
+    }
     if (!pending || priority[event] >= priority[pending]) pending = event;
     if (!frame && !unlocking) frame = requestAnimationFrame(flush);
   };
-  const unlock = () => {
-    if (unlocked || unlocking) return;
+  const unlock = (pressed = false) => {
+    if (inactive || unlocked || (unlocking && !pressed)) return;
     unlocking = true;
     const attempt = ++activation;
     void engine.unlock().then((granted) => {
       if (attempt !== activation) return;
       unlocking = false;
       unlocked = granted;
+      if (!granted && pending && greets(pending)) held = { event: pending, at: Date.now() };
+      if (!granted) pending = null;
+      else if (held) {
+        if (Date.now() - held.at < greetingTime) pending ??= held.event;
+        held = undefined;
+      }
       if (pending && !frame) frame = requestAnimationFrame(flush);
     });
   };
   const click = (event: MouseEvent) => {
     if (!event.isTrusted || event.button !== 0 || document.hidden || !(event.target instanceof Element)) return;
-    if (event.target.closest('[inert], .orbis-startup-overlay')) return;
-    unlock();
-    if (event.target.closest('[data-theme-sound-settings]')) return;
+    unlock(true);
+    if (event.target.closest('[inert], .orbis-startup-overlay, [data-theme-sound-settings]')) return;
     if (event.target.closest('button:enabled, [role="button"]:not([aria-disabled="true"]), input[type="checkbox"]:enabled, select:enabled'))
       queue('control');
   };
+  const key = (event: KeyboardEvent) => {
+    if (event.isTrusted && !document.hidden) unlock(true);
+  };
+  let playedBefore = false;
   const suspend = () => {
     activation++;
+    playedBefore ||= unlocked;
     unlocked = false;
     unlocking = false;
     pending = null;
@@ -112,11 +131,15 @@ function connect(sounds: ThemeSounds, session: AbortSignal) {
   };
   const visibility = () => {
     if (document.hidden) suspend();
-    else void engine.setVisible(true);
+    else {
+      void engine.setVisible(true);
+      if (playedBefore) unlock();
+    }
   };
   const unsubscribe = subscribeThemeSound(queue);
   visibility();
   document.addEventListener('click', click, true);
+  document.addEventListener('keydown', key, true);
   document.addEventListener('visibilitychange', visibility);
   window.addEventListener('pagehide', suspend);
   window.addEventListener('pageshow', visibility);
@@ -127,6 +150,7 @@ function connect(sounds: ThemeSounds, session: AbortSignal) {
     suspend();
     unsubscribe();
     document.removeEventListener('click', click, true);
+    document.removeEventListener('keydown', key, true);
     document.removeEventListener('visibilitychange', visibility);
     window.removeEventListener('pagehide', suspend);
     window.removeEventListener('pageshow', visibility);
@@ -139,6 +163,7 @@ function connect(sounds: ThemeSounds, session: AbortSignal) {
     if (leaving) return;
     leaving = true;
     document.removeEventListener('click', click, true);
+    document.removeEventListener('keydown', key, true);
     window.setTimeout(dispose, longest);
   };
   silenceLast = unsubscribe;
@@ -151,19 +176,19 @@ function connect(sounds: ThemeSounds, session: AbortSignal) {
     setVolume,
     start(volume: number) {
       setVolume(volume);
-      for (const event of goodbyes) {
+      for (const event of [...goodbyes, 'session.startup'] as const) {
         const url = sounds[event];
         if (url && !ahead.has(url)) ahead.set(url, read(url, session));
       }
       for (const kept of ahead.values()) kept.catch(() => undefined);
-      // Somebody who just signed in has clicked already.
       if (navigator.userActivation?.hasBeenActive) unlock();
+      else void mayPlayNow().then((allowed) => allowed && unlock());
       for (const event of takeEarlySounds()) queue(event);
     },
   };
 }
 
-/** Plays the sounds of the look for an account that asked for them. Browsers allow none before the first click. */
+/** Plays the sounds of the look unless the account turned them off. */
 export default function LiveThemeSound({ sounds: ofTheme, accountId }: { sounds: ThemeSounds | undefined; accountId: number }) {
   const { sessionAbortSignal } = useUserContext();
   const { enabled, volume } = useThemeSoundPreferences(accountId);

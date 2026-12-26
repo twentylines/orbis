@@ -324,7 +324,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const displayedWallpaper = resolveWallpaperKey(displayed);
   const [wallpaperRevision, setWallpaperRevision] = useState(0);
   const theme = useLook()?.theme;
-  const mode = theme?.mode ?? displayed.mode;
+  const mode = theme?.only ?? theme?.mode ?? displayed.mode;
   const resolvedMode = useResolvedColourMode(mode);
   const unpaint = useRef<(() => void) | undefined>(undefined);
   const [cacheAvailable, setCacheAvailable] = useState(cache.available);
@@ -364,7 +364,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const presentation =
     presentedWallpaper?.session === sessionEpoch && presentedWallpaper.generation === onboardingGeneration ? presentedWallpaper : null;
   const displayedWallpaperColours = presentation?.colours ?? null;
-  const automaticColours = !theme && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
+  const automaticColours = !theme?.decides.has('palette') && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);

@@ -1,10 +1,10 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { documentDrafts } from '@/desktop/page-frame';
-import { currentLook, endLookSession, setLook, staysPlain, stayPlain } from '../active-look';
-import type { ThemeChoice } from '../theme-choice';
+import { currentLook, endLookSession, lookBroke, setLook, staysPlain, stayPlain } from '../active-look';
+import { firstChoice, type ThemeChoice } from '../theme-choice';
 import * as loader from './theme-loader';
-import { showWayBack } from './way-back';
+import { showPreview, showWayBack } from './way-back';
 
 const { answers, toastError, dismiss, confirm } = vi.hoisted(() => ({
   dismiss: vi.fn(),
@@ -12,16 +12,15 @@ const { answers, toastError, dismiss, confirm } = vi.hoisted(() => ({
   toastError: vi.fn(),
   confirm: vi.fn(async () => true),
 }));
-const sent: { url: string; body: unknown }[] = [];
-let keep: boolean | Promise<boolean> = true;
+const sent: { url: string; body: unknown; keepalive?: boolean }[] = [];
 
 vi.mock('react-hot-toast', () => ({ default: { error: toastError, dismiss } }));
 vi.mock('@/desktop/confirmation', () => ({ confirmDiscard: confirm }));
 vi.mock('./theme-page', () => ({ createThemePage: () => ({ View: () => null, shows: () => false }) }));
-vi.mock('./way-back', () => ({ showWayBack: vi.fn(), hideWayBack: () => undefined, askToKeep: async () => keep }));
+vi.mock('./way-back', () => ({ showWayBack: vi.fn(), showPreview: vi.fn(), hideWayBack: vi.fn() }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, init?: RequestInit) => {
-    if (init?.method === 'PUT') sent.push({ url, body: JSON.parse(String(init.body)) });
+    if (init?.method === 'PUT') sent.push({ url, body: JSON.parse(String(init.body)), ...(init.keepalive && { keepalive: true }) });
     return answers.get(url)?.() ?? new Response('{}', { status: 404 });
   },
 }));
@@ -79,7 +78,6 @@ afterEach(() => {
   documentDrafts.clear();
   answers.clear();
   sent.length = 0;
-  keep = true;
   confirm.mockReset().mockResolvedValue(true);
   toastError.mockReset();
   dismiss.mockReset();
@@ -120,44 +118,93 @@ test('a theme that arrives after the start is offered and changes nothing by its
   expect(said()).toContain('took longer than usual');
 });
 
-test('trying a look keeps and saves it only after somebody said so', async () => {
+test('a chosen look is there and saved at once, without a question', async () => {
   const choice = offerTheme('hills');
-  expect(await loader.tryLook(choice)).toBe(true);
-  expect(sent).toEqual([{ url: '/api/themes/mine', body: { theme: 'hills', mode: null, scheme: null } }]);
+  expect(await loader.wearLook(choice)).toBe(true);
+  expect(sent).toEqual([{ url: '/api/themes/mine', body: { theme: 'hills', mode: null, scheme: null }, keepalive: true }]);
   expect(styles()).toEqual(['hills', 'hills']);
+  expect(toastError).not.toHaveBeenCalled();
 });
 
-test('without an answer the look before is back and nothing was saved', async () => {
+test('other colours of the same theme are saved at once and keep the mode and unsaved work', async () => {
+  const schemes = [{ id: 'sage', name: 'Sage', tokens: { accent: '#667744' }, dark: {} }];
+  const choice = offerTheme('lake', { schemes });
+  await start({ ...choice, mode: 'dark' });
+  documentDrafts.add('form');
+  expect(await loader.wearLook({ ...choice, scheme: 'sage' })).toBe(true);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(currentLook()?.theme).toMatchObject({ scheme: 'sage', mode: 'dark' });
+  expect(sent.at(-1)?.body).toEqual({ theme: 'lake', mode: 'dark', scheme: 'sage' });
+});
+
+test('of two quick choices the last one stays', async () => {
+  const first = offerTheme('hills');
+  const answer = Promise.withResolvers<Response>();
+  answers.set(first.look.url, () => answer.promise);
+  const both = [loader.wearLook(first), loader.wearLook(offerTheme('lake'))];
+  answer.resolve(Response.json({ manifest: manifest('hills'), css: '', templates: {}, assets: {} }));
+  expect(await Promise.all(both)).toEqual([false, true]);
+  expect(currentLook()?.id).toBe('lake');
+  expect(sent.map(({ body }) => (body as { theme: string }).theme)).toEqual(['lake']);
+
+  const saved = Promise.withResolvers<Response>();
+  answers.set('/api/themes/mine', () => saved.promise);
+  const slow = loader.wearLook(offerTheme('hills'));
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  answers.set('/api/themes/mine', () => Response.json({ look: null }));
+  const last = loader.wearLook(offerTheme('sea'));
+  await vi.waitFor(() => expect(currentLook()?.id).toBe('sea'));
+  saved.resolve(Response.json({ look: null }));
+  await Promise.all([slow, last]);
+  expect(currentLook()?.id).toBe('sea');
+  expect(sent.map(({ body }) => (body as { theme: string }).theme)).toEqual(['lake', 'hills', 'sea']);
+});
+
+test('a chosen look that hides everything is never saved, and the look before is back with the reason', async () => {
   await start(offerTheme('lake'));
   const before = currentLook();
-  keep = false;
-  expect(await loader.tryLook(offerTheme('hills'))).toBe(false);
+  document.body.innerHTML = '<div class="desktop"><button>Settings</button></div>';
+  Element.prototype.checkVisibility = () => currentLook()?.id !== 'hills';
+  document.elementFromPoint = () => document.querySelector('button');
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 10, 80, 30));
+  await expect(loader.wearLook(offerTheme('hills'))).rejects.toThrow('Theme hills does not work here, so your look before is back.');
   expect(currentLook()).toBe(before);
-  expect(styles()).toEqual(['lake', 'lake']);
   expect(sent).toEqual([]);
+  expect(await loader.wearLook(offerTheme('sea'))).toBe(true);
+  document.body.replaceChildren();
+});
+
+test('a chosen look that breaks a moment later gives way to the one before, also on the server', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  await start(offerTheme('lake'));
+  await loader.wearLook(offerTheme('hills'));
+  loader.failTheme(new Error('x'));
+  expect(currentLook()?.id).toBe('lake');
+  expect(said()).toContain('Theme hills does not work here, so your look before is back.');
+  await vi.waitFor(() => expect(sent.at(-1)?.body).toEqual({ theme: 'lake', mode: null, scheme: null }));
 });
 
 test('a new look that cannot be loaded completely never replaces the old one', async () => {
   await start(offerTheme('lake'));
   const before = currentLook();
   const broken = offerTheme('hills', { css: 'x{background:url("orbis-asset:assets/gone.png")}' });
-  await expect(loader.tryLook(broken)).rejects.toThrow('"assets/gone.png" could not be read.');
+  await expect(loader.wearLook(broken)).rejects.toThrow('"assets/gone.png" could not be read.');
   expect(currentLook()).toBe(before);
-  await expect(loader.tryLook({ ...broken, look: { ...broken.look, url: '/nowhere' } })).rejects.toThrow('not there any more');
+  await expect(loader.wearLook({ ...broken, look: { ...broken.look, url: '/nowhere' } })).rejects.toThrow('not there any more');
   expect(styles()).toEqual(['lake', 'lake']);
 });
 
 test('a choice the server does not take brings the look before back with its reason', async () => {
   await start(offerTheme('lake'));
   answers.set('/api/themes/mine', () => Response.json({ message: 'Hills cannot be used.' }, { status: 409 }));
-  await expect(loader.tryLook(offerTheme('hills'))).rejects.toThrow('Hills cannot be used.');
+  await expect(loader.wearLook(offerTheme('hills'))).rejects.toThrow('Hills cannot be used.');
   expect(currentLook()?.id).toBe('lake');
 });
 
 test('unsaved work is asked about before a look changes, and "Keep editing" changes nothing', async () => {
   documentDrafts.add('form');
   confirm.mockResolvedValue(false);
-  expect(await loader.tryLook(offerTheme('hills'))).toBe(false);
+  expect(await loader.wearLook(offerTheme('hills'))).toBe(false);
   expect(currentLook()).toBeNull();
   await start(offerTheme('lake'));
   await loader.returnToOrbis();
@@ -175,6 +222,36 @@ test('the way back works in this tab even when the server does not answer', asyn
   expect(said()).toContain('This tab shows the Orbis look.');
 });
 
+test('another theme chosen in another tab comes at once, but only offers itself over unsaved work', async () => {
+  const { signal } = new AbortController();
+  await start(offerTheme('lake'));
+  const windows = offerTheme('windows', { presentation: { pages: 'window' } });
+  documentDrafts.add('form');
+  await loader.followChoice(windows, { who: 'mine', signal });
+  expect(currentLook()?.id).toBe('lake');
+  expect(said()).toContain('is ready');
+  documentDrafts.clear();
+  await loader.followChoice(windows, { who: 'mine', signal });
+  expect(currentLook()?.id).toBe('windows');
+  await loader.followChoice({ theme: null, mode: null, scheme: null, look: null }, { who: 'mine', signal });
+  expect(currentLook()).toBeNull();
+});
+
+test('a choice that did not reach the server before the page was loaded again is sent once more', async () => {
+  const choice = offerTheme('hills');
+  const answer = Promise.withResolvers<Response>();
+  answers.set('/api/themes/mine', () => answer.promise);
+  const wearing = loader.wearLook(choice);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  answers.set('/api/themes/mine', () => Response.json(choice));
+  expect(await firstChoice('mine', new AbortController().signal)).toMatchObject({ theme: 'hills' });
+  expect(sent.map(({ body }) => body)).toEqual([sent[0]?.body, sent[0]?.body]);
+  answer.resolve(Response.json(choice));
+  await wearing;
+  await firstChoice('mine', new AbortController().signal);
+  expect(sent).toHaveLength(2);
+});
+
 test('an updated theme of the same shape comes in quietly, another shape is offered', async () => {
   const { signal } = new AbortController();
   await start(offerTheme('lake'));
@@ -182,7 +259,8 @@ test('an updated theme of the same shape comes in quietly, another shape is offe
   await loader.followChoice(update, { who: 'mine', signal });
   expect(currentLook()?.id).toBe('lake2');
   expect(styles()).toEqual(['lake2', 'lake2']);
-  await loader.followChoice(offerTheme('windows', { presentation: { pages: 'window' } }), { who: 'mine', signal });
+  const other = offerTheme('lake3', { presentation: { pages: 'window' } });
+  await loader.followChoice({ ...other, theme: 'lake2' }, { who: 'mine', signal });
   expect(currentLook()?.id).toBe('lake2');
   expect(said()).toContain('is ready');
 });
@@ -220,7 +298,8 @@ test('new colours keep the pages that are drawn, and only another arrangement is
   await loader.followChoice(offerTheme('lake2', { templates, tokens: { accent: '#990000' } }), { who: 'mine', signal });
   expect(currentLook()?.id).toBe('lake2');
   expect(currentLook()?.theme?.pages.settings).toBe(page);
-  await loader.followChoice(offerTheme('lake3', { templates: { 'page.settings': [] } }), { who: 'mine', signal });
+  const other = offerTheme('lake3', { templates: { 'page.settings': [] } });
+  await loader.followChoice({ ...other, theme: 'lake2' }, { who: 'mine', signal });
   expect(currentLook()?.id).toBe('lake2');
   expect(said()).toContain('is ready');
 });
@@ -276,12 +355,6 @@ test('without a session the way back changes only the sign-in page of this tab',
   sessionStorage.clear();
 });
 
-test('even a colour-only theme with unreadable text has an independent way back', async () => {
-  vi.mocked(showWayBack).mockClear();
-  await start(offerTheme('white', { tokens: { ink: '#ffffff', surface: '#ffffff' } }));
-  expect(showWayBack).toHaveBeenCalledOnce();
-});
-
 test('retry asks about work started during the download and releases the refused theme', async () => {
   const choice = offerTheme('hills');
   const at = Date.now() - 60_000;
@@ -299,43 +372,56 @@ test('retry asks about work started during the download and releases the refused
   expect(currentLook()).toBeNull();
 });
 
-test.each([true, false])('keeping a draft prevents trial rollback after Keep = %s', async (save) => {
+test('unsaved work stays when a choice cannot be saved', async () => {
   await start(offerTheme('lake'));
-  const decision = Promise.withResolvers<boolean>();
-  keep = decision.promise;
   answers.set('/api/themes/mine', () => Response.json({ message: 'Not saved.' }, { status: 409 }));
-  const trying = loader.tryLook(offerTheme('windows', { presentation: { pages: 'window' } }));
-  await vi.waitFor(() => expect(currentLook()?.id).toBe('windows'));
-  documentDrafts.add('form');
-  confirm.mockResolvedValue(false);
-  vi.mocked(showWayBack).mockClear();
-  decision.resolve(save);
-  if (save) await expect(trying).rejects.toThrow('Not saved.');
-  else expect(await trying).toBe(false);
-  expect(confirm).toHaveBeenCalledOnce();
-  expect(currentLook()?.id).toBe('windows');
-  expect(showWayBack).toHaveBeenCalledOnce();
+  await expect(loader.wearLook(offerTheme('windows', { presentation: { pages: 'window' } }))).rejects.toThrow('Not saved.');
+  expect(currentLook()?.id).toBe('lake');
 });
 
-test('a cancelled trial cannot restore a theme from an ended session', async () => {
+test('a choice of an ended session is not saved in the next one', async () => {
   await start(offerTheme('lake'));
-  const decision = Promise.withResolvers<boolean>();
-  keep = decision.promise;
-  const trying = loader.tryLook(offerTheme('hills'));
-  await vi.waitFor(() => expect(currentLook()?.id).toBe('hills'));
+  const choice = offerTheme('hills');
+  const answer = Promise.withResolvers<Response>();
+  answers.set(choice.look.url, () => answer.promise);
+  const choosing = loader.wearLook(choice);
   endLookSession();
   loader.hideTheme();
-  decision.resolve(false);
-  expect(await trying).toBe(false);
+  answer.resolve(Response.json({ manifest: manifest('hills'), css: '', templates: {}, assets: {} }));
+  expect(await choosing).toBe(false);
   expect(currentLook()).toBeNull();
+  expect(sent).toEqual([]);
 });
 
-test('a draft preview always goes back and cannot save a choice', async () => {
+test('a draft preview goes back when somebody says so and saves nothing', async () => {
   await start(offerTheme('lake'));
   const before = currentLook();
-  keep = true;
-  expect(await loader.tryLook(offerTheme('hills'), true)).toBe(false);
-  expect(currentLook()).toBe(before);
-  expect(styles()).toEqual(['lake', 'lake']);
+  await loader.previewLook(offerTheme('hills'));
+  expect(currentLook()?.id).toBe('hills');
+  expect(vi.mocked(showPreview).mock.lastCall?.[0]).toBe('Theme hills');
+  await loader.followChoice(offerTheme('sea'), { who: 'mine', signal: new AbortController().signal });
+  expect(currentLook()?.id).toBe('hills');
+  vi.mocked(showPreview).mock.lastCall?.[1]();
+  await vi.waitFor(() => expect(currentLook()).toBe(before));
   expect(sent).toEqual([]);
+});
+
+test('the way back stays out of sight until the look has trouble or somebody presses Esc three times', async () => {
+  vi.useFakeTimers();
+  vi.mocked(showWayBack).mockClear();
+  await start(offerTheme('white', { tokens: { ink: '#ffffff', surface: '#ffffff' } }));
+  await vi.advanceTimersByTimeAsync(10_000);
+  expect(showWayBack).not.toHaveBeenCalled();
+  const pressEscape = () => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  pressEscape();
+  pressEscape();
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }));
+  pressEscape();
+  expect(showWayBack).not.toHaveBeenCalled();
+  pressEscape();
+  pressEscape();
+  expect(showWayBack).toHaveBeenCalledWith(expect.objectContaining({ name: 'Theme white' }), true);
+  window.dispatchEvent(new Event(lookBroke));
+  expect(showWayBack).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Theme white' }), false);
+  vi.useRealTimers();
 });

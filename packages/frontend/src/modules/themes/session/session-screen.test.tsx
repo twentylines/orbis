@@ -103,6 +103,14 @@ test('the next look waits for the goodbye, but not longer than its scenes may ta
   expect(document.querySelector('dialog')).toBeNull();
 });
 
+test('a look that arrives after the screen went dark draws it as well', () => {
+  setLook(null);
+  act(() => void openCover(logout));
+  expect(document.querySelector('dialog')).toBeNull();
+  act(() => setLook(look('late')));
+  expect(document.querySelector('dialog')).not.toBeNull();
+});
+
 test('Skip and Escape end it at once and tell whoever covers the screen', () => {
   const skipped = vi.fn();
   act(() => void openCover(logout, skipped));

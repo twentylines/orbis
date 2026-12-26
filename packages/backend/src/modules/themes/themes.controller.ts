@@ -1,6 +1,7 @@
 import { isRecord, sameJson, SHA256 } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthService } from '@/modules/auth/auth.service';
+import { ConfigurationService } from '@/core/config/configuration.service';
 import {
   BadRequestException,
   Body,
@@ -32,10 +33,11 @@ import type { Request, Response } from 'express';
 import { checkTheme } from './theme-check';
 import { ThemeCatalogueService } from './theme-catalogue.service';
 import { harmless } from './harmless';
+import { rememberedAccount, rememberLook } from './look-cookie';
 import { baseOf } from './theme-drafts.controller';
 import { ThemeDraftsService } from './theme-drafts.service';
 import { PackageProblem } from './theme-files';
-import { versionSchema, withdrawnSchema } from './theme-schemas';
+import { noChoice, versionSchema, withdrawnSchema } from './theme-schemas';
 import { themeGuide, themeGuideTopic } from './theme-guide';
 import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-store.service';
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
@@ -67,6 +69,7 @@ export class ThemesController {
     private readonly drafts: ThemeDraftsService,
     private readonly catalogue: ThemeCatalogueService,
     private readonly auth: AuthService,
+    private readonly config: ConfigurationService,
   ) {}
 
   @Get()
@@ -121,28 +124,26 @@ export class ThemesController {
   @Get('mine')
   @UseGuards(AuthGuard)
   @Header('Cache-Control', 'private, no-store')
-  async mine(@Req() request: Request) {
-    return { ...(await this.store.current(person(request))), manage: request.user?.operator === true };
+  async mine(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
+    rememberLook(request, response, this.config.get('jwtSecret'));
+    const account = person(request);
+    return { ...(await this.store.current(account)), decides: await this.store.decides(account), manage: request.user?.operator === true };
   }
 
   @Put('mine')
   @UseGuards(AuthGuard)
-  choose(@Req() request: Request, @Body() body: unknown) {
+  choose(@Req() request: Request, @Res({ passthrough: true }) response: Response, @Body() body: unknown) {
+    rememberLook(request, response, this.config.get('jwtSecret'));
     return this.store.choose(person(request), body);
   }
 
+  /** The look of the account that used this browser last. A browser nobody signed in with gets the one of Orbis. */
   @Get('sign-in')
   @SkipThrottle()
-  @Header('Cache-Control', 'no-store')
-  async signIn() {
-    const { problem: _reason, ...current } = await this.store.current('sign-in');
-    return current.look ? current : { ...current, theme: null, scheme: null };
-  }
-
-  @Put('sign-in')
-  @UseGuards(AuthGuard, ThemeLocalGuard)
-  chooseSignIn(@Body() body: unknown) {
-    return this.store.choose('sign-in', body);
+  @Header('Cache-Control', 'private, no-store')
+  async signIn(@Req() request: Request) {
+    const { problem: _reason, ...current } = await this.store.current(rememberedAccount(request, this.config.get('jwtSecret')));
+    return current.look ? current : { ...noChoice, look: null };
   }
 
   @Post()
@@ -231,7 +232,8 @@ export class ThemesController {
     const signedIn = isSignedIn(request);
     const name = [file].flat().join('/');
     const found =
-      (await this.store.file(digest, name, signedIn)) ?? (signedIn && request.user?.operator === true ? await this.drafts.file(digest, name) : null);
+      (await this.store.file(digest, name, signedIn || rememberedAccount(request, this.config.get('jwtSecret')))) ??
+      (signedIn && request.user?.operator === true ? await this.drafts.file(digest, name) : null);
     // Without a session every other address answers the same, whether there is something or not.
     response.set(harmless);
     if (!found) {

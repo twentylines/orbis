@@ -28,6 +28,7 @@ import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { contractSessionMorph, settleSessionMorphViewport, type SessionMorph } from './session-morph';
 import { waitForStartupWallpaper } from './wallpaper-ready';
 import { readResetStartupPhase, resetElapsed, resetStartupBootstrap, resetStartupPhaseServerSnapshot, subscribeResetStartup } from './reset-startup';
+import { useLook } from '@/modules/themes/active-look';
 import './startup-space.css';
 import './session-morph.css';
 
@@ -183,6 +184,7 @@ export function StartupSurface({
     };
   }, [morph, expandingAuth]);
   const needsDetail = attention || Boolean(children);
+  const themed = Boolean(useLook()?.theme);
   const workspaceSpace =
     !morph && !firstBoot && !setupSpace && !setupHandoff && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
   const scanning = !setupSigningIn && !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;
@@ -208,6 +210,7 @@ export function StartupSurface({
       {...screen.whole}
       className={`orbis-startup orbis-startup-redesigned orbis-startup-loading-space${morph ? ' orbis-startup-session' : ''}${current ? ' orbis-theme' : ''}${setupSpace || setupHandoff ? ' orbis-startup-setup-space' : ''}${loggingOff ? ' orbis-logout-surface' : signingIn ? ' orbis-login-surface' : ''}${overlay ? ' orbis-startup-overlay' : ''}`}
       data-session-state={loggingOff || resumingLogout ? 'logging-out' : signingIn || setupSigningIn ? 'signing-in' : status ? 'updating' : 'loading'}
+      data-themed={themed || undefined}
       data-first-boot={firstBoot || undefined}
       data-text-only={textOnly || undefined}
       data-workspace-space={workspaceSpace || undefined}
@@ -242,7 +245,7 @@ export function StartupSurface({
       data-desktop-preset={current?.preset}
       data-desktop-wallpaper={current ? resolveWallpaperKey(current) : undefined}
     >
-      {morph?.backdrop ? (
+      {themed ? null : morph?.backdrop ? (
         <div part="wallpaper" className="desktop-wallpaper-layer" data-wallpaper-state="ready" aria-hidden="true">
           <img src={morph.backdrop.src} alt="" decoding="async" style={{ ...morph.backdrop.style, opacity: 1 } as CSSProperties} />
           <div className="desktop-wallpaper-shade" />
@@ -251,7 +254,7 @@ export function StartupSurface({
       ) : (!setupSpace || prepareWallpaper || landing || morph) && current ? (
         <WallpaperLayer choice={current} />
       ) : null}
-      {resetting && !needsDetail && !morph ? (
+      {themed ? null : resetting && !needsDetail && !morph ? (
         resetPhase === 'accepted' && <ResetSky elapsed={elapsed} />
       ) : morph || resetting ? null : workspaceSpace && !setupSigningIn && !signingIn ? (
         <div className="orbis-interstellar orbit-sky" aria-hidden="true" />
@@ -269,7 +272,7 @@ export function StartupSurface({
           }
           aria-hidden="true"
         >
-          {resetting || textOnly ? null : (
+          {resetting || textOnly || themed ? null : (
             <StartupMark
               {...screen.icon}
               ready={morphVisible}
