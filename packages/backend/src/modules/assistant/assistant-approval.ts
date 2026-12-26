@@ -205,7 +205,7 @@ export async function approval(
     access.network.push('Only the source you approve in the widget review');
   }
   if (typeof input.app === 'string' && tool !== 'uninstall_app' && isRecord(state) && state.custom) access.complete = false;
-  const details = rows.map(({ label, value, drawn }) => {
+  const details = rows.map(({ label, value, drawn, names }) => {
     const hide = hidden.has(label) || secret.test(label);
     const safe = hide && value !== 'Made by Orbis' ? '[hidden]' : words(value);
     const after = safe.split(' → ').at(-1) ?? safe;
@@ -213,7 +213,7 @@ export async function approval(
       if (['Reads from', 'Internet address', 'Local address', 'Address'].includes(label)) access.addresses.push(after);
       if (label === 'Port open on this network') access.network.push(after);
     }
-    return { label: words(label), value: safe, ...(drawn && { drawn }) };
+    return { label: words(label), value: safe, ...(drawn && { drawn }), ...(names && { names: names.map(words) }) };
   });
 
   for (const name of new Set([...JSON.stringify(input).matchAll(/\{\{secret:([\w-]+)\}\}/g)].map((match) => match[1]))) {
@@ -221,7 +221,7 @@ export async function approval(
   }
   access.addresses = [...new Set(access.addresses)];
   access.network = [...new Set(access.network)];
-  const changes = details
+  const changes: AssistantApproval['changes'] = details
     .filter(
       ({ label, value }) =>
         (tool !== 'update_app' || label !== 'Backups that are kept') &&
@@ -234,9 +234,15 @@ export async function approval(
         !value.endsWith(', as now') &&
         !/^Stay(s)?( |$)/.test(value),
     )
-    .map(({ label, value, drawn }) => {
+    .map(({ label, value, drawn, names }) => {
       const at = value.indexOf(' → ');
-      return { label, before: at < 0 ? null : value.slice(0, at), after: at < 0 ? value : value.slice(at + 3), ...(drawn && { drawn }) };
+      return {
+        label,
+        before: at < 0 ? null : value.slice(0, at),
+        after: at < 0 ? value : value.slice(at + 3),
+        ...(drawn && { drawn }),
+        ...(names && { names }),
+      };
     })
     .filter((row) => row.before !== row.after);
   if (tool === 'control_app') changes.push({ label: 'Action', before: null, after: String(input.action) });
@@ -250,7 +256,7 @@ export async function approval(
       access.complete &&
       access.folders.every((folder) => /^\$\{APP_DATA_DIR\}\/[^: ]+(?:[: ]|$)/.test(folder) && !folder.includes('..'))
     )
-      changes.push(firstSetup);
+      changes.push(firstSetup(target.name));
   }
   if (power) changes.push({ label: 'Power', before: 'Running', after: power.title });
   const named = tool === 'run_orbis_action' ? actionFor(input) : undefined;

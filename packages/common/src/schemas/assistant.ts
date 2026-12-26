@@ -7,8 +7,8 @@ export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | '
 export type AssistantApproval = {
   tool: string;
   target: { kind: 'app' | 'theme' | 'widget' | 'file' | 'server' | 'link' | 'store' | 'drive'; id: string; name: string };
-  /** `drawn` changes are in the picture that `look` gives. */
-  changes: { label: string; before: string | null; after: string; drawn?: true }[];
+  /** `drawn` changes are in the picture that `look` gives, `names` stay folded and only Orbis itself sets `setup`. */
+  changes: { label: string; before: string | null; after: string; drawn?: true; names?: string[]; setup?: true }[];
   access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean };
   effects: { restart: boolean; downtime: boolean; dataLoss: boolean; irreversible: boolean; disconnect: boolean; warnings: string[] };
   revision: string;
@@ -28,7 +28,7 @@ export type AssistantAction = {
   title: string;
   /** What it is about, by name. The address belongs to an app of Orbis, which has a picture. */
   subject?: { name: string; app?: string };
-  details: { label: string; value: string }[];
+  details: { label: string; value: string; names?: string[] }[];
   destructive: boolean;
   state: AssistantActionState;
   at: number;

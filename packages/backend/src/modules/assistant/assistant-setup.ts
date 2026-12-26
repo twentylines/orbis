@@ -6,7 +6,12 @@ import { requiresConfirmation } from './assistant-policy';
 import { jellyfinClient, type Secrets } from './assistant-secrets';
 import type { Suggestion } from './assistant-store';
 
-export const firstSetup = { label: 'First setup', before: null, after: 'Included for this answer' };
+export const firstSetup = (name: string) => ({
+  label: 'Setup',
+  before: null,
+  after: `Sets up ${name} once it is installed. Some steps may still ask first.`,
+  setup: true as const,
+});
 
 const password = /^\{\{secret:[\w-]+\}\}$/;
 const account = { username: 'string > 0', password } as const;
@@ -84,7 +89,7 @@ export class FirstSetup {
       suggestion.tool !== 'install_app' ||
       card.approval?.tool !== 'install_app' ||
       card.approval.target.id !== target.app ||
-      !card.approval.changes.some((row) => row.label === firstSetup.label && row.after === firstSetup.after)
+      !card.approval.changes.some((row) => row.setup)
     )
       return;
     const grants = this.installs.get(message) ?? [];

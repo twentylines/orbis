@@ -944,7 +944,9 @@ it('uses the single install approval for setup in the resumed answer, then asks 
   };
   const { id } = await ask('Set up music');
   const [install] = actions(await ended(id));
-  expect(install?.approval?.changes).toContainEqual(expect.objectContaining({ label: 'First setup' }));
+  expect(install?.approval?.changes).toContainEqual(
+    expect.objectContaining({ label: 'Setup', after: 'Sets up Music once it is installed. Some steps may still ask first.', setup: true }),
+  );
   await decide(id, String(install?.id), true);
   await vi.waitFor(async () => expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done', isAutomatic: true }]), {
     timeout: 3500,

@@ -33,8 +33,8 @@ import {
 } from './agent-tools';
 
 type Input = Record<string, unknown>;
-/** `drawn` is shown as a picture where pictures can be shown. */
-export type Effect = { label: string; value: string; drawn?: true };
+/** `drawn` is shown as a picture where pictures can be shown, and `names` say what the value counts. */
+export type Effect = { label: string; value: string; drawn?: true; names?: string[] };
 type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean; seen?: string })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });

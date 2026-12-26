@@ -10,7 +10,7 @@ const target = { app, id: 42, createdAt: 35 };
 const message = fromPartial<AssistantMessage>({ id: 'answer' });
 const card = fromPartial<AssistantAction>({
   state: 'done',
-  approval: { tool: 'install_app', target: { id: app }, changes: [{ label: 'First setup', after: 'Included for this answer' }] },
+  approval: { tool: 'install_app', target: { id: app }, changes: [{ label: 'Setup', setup: true }] },
 });
 const plan = { effects: [], targets: [target], mainPort: 3000 };
 const secrets = new Secrets();
@@ -44,6 +44,7 @@ it('keeps the original approval through automatic continuation and corrected cal
   for (const action of [
     { ...card, state: 'failed' as const },
     { ...card, isAutomatic: true },
+    fromPartial<AssistantAction>({ ...card, approval: { ...card.approval, changes: [{ label: 'Setup' }] } }),
   ]) {
     const other = new FirstSetup();
     other.record(message, action, suggestion, target);
