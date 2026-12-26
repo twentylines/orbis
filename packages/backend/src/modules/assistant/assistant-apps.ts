@@ -1,3 +1,5 @@
+import { validateAppUrn } from '@/common/helpers/app-helpers';
+import { readFreshInstallResult } from '../app-lifecycle/install-result';
 import { interruptible } from '@/common/interruptible';
 import { isRecord } from '@/common/values';
 import { Writable } from 'node:stream';
@@ -169,7 +171,13 @@ export class AppTools {
     private readonly root: string,
     private readonly ip: string,
     private readonly settings?: { localDomain?: string; sslPort?: number },
+    private readonly dataDir?: string,
   ) {}
+  async freshInstall(app: unknown, task: string) {
+    if (!this.dataDir || typeof app !== 'string') return;
+    const receipt = await readFreshInstallResult(this.dataDir, validateAppUrn(app), task);
+    if (receipt) return { app, id: receipt.appId, createdAt: receipt.appCreatedAt };
+  }
   async plan(tool: string, input: Input, api: AgentApi, stop: AbortSignal): Promise<Plan> {
     if (tool === 'run_on_server') return commandPlan(input);
     const signal = AbortSignal.any([stop, AbortSignal.timeout(15_000)]);
@@ -197,7 +205,7 @@ export class AppTools {
       const inspection = await interruptible(signal, () => this.docker.getContainer(place.id).inspect({ abortSignal: signal }));
       if (place.wide || inspection.HostConfig.Privileged || inspection.HostConfig.PidMode === 'host' || inspection.HostConfig.CapAdd?.length)
         throw new ToolError('Commands are unavailable for containers with host privileges.');
-      effects.push({ label: 'User', value: String(input.user ?? 'Container default') });
+      effects.push({ label: 'User', value: String(input.user ?? (inspection.Config?.User || 'Container default')) });
     } else
       effects.push({ label: 'Request', value: `${input.method ?? 'GET'} ${place.name}:${input.port ?? place.main ?? place.ports[0]}${input.path}` });
     return { targets, effects, seen: revisionOf(place) };

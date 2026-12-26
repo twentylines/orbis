@@ -1,4 +1,5 @@
 import { actionFor } from '../agent-access/orbis-actions';
+import { firstSetup } from './assistant-setup';
 import { rootWarning } from './assistant-command';
 import { backupRequired } from './assistant-policy';
 import { isAppTool, commandCode } from './assistant-apps';
@@ -235,7 +236,16 @@ export async function approval(
     .filter((row) => row.before !== row.after);
   if (tool === 'control_app') changes.push({ label: 'Action', before: null, after: String(input.action) });
   if (tool === 'uninstall_app') changes.push({ label: 'Installed', before: 'Yes', after: 'No' });
-  if (tool === 'install_app') changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
+  if (tool === 'install_app') {
+    changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
+    if (
+      !plan.targets.length &&
+      !suggestion.personal &&
+      access.complete &&
+      access.folders.every((folder) => /^\$\{APP_DATA_DIR\}\/[^: ]+(?:[: ]|$)/.test(folder) && !folder.includes('..'))
+    )
+      changes.push(firstSetup);
+  }
   if (power) changes.push({ label: 'Power', before: 'Running', after: power.title });
   const named = tool === 'run_orbis_action' ? actionFor(input) : undefined;
   const restart =

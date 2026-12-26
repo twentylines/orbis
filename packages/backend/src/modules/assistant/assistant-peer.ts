@@ -1,3 +1,5 @@
+import { setupTarget } from './assistant-setup';
+import type { Target } from '../agent-access/agent-tools';
 import { localSettings } from '../agent-access/full-tools';
 import { healthy, interrupts } from './assistant-rollout';
 import { randomUUID } from 'node:crypto';
@@ -44,8 +46,11 @@ type Work = {
 };
 export const privatePlan = (pairing: string, card: AssistantAction, tool: string, input: Input, names: string[]) =>
   revisionOf({ pairing, id: card.id, approval: card.approval, code: card.code, tool, input, names });
-export type PeerPlan = { card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom } | { read: string } | { error: string };
-export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> & { settled?: boolean };
+export type PeerPlan =
+  | { setup?: Target; card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom }
+  | { read: string }
+  | { error: string };
+export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> & { settled?: boolean; fresh?: Target };
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
 export function pairedTool(name: string): { input?: import('../agent-access/agent-input').ToolInput; required?: readonly string[] } | undefined {
@@ -193,7 +198,13 @@ export class AssistantPeer {
       if (card.state === 'running' && suggestion.task) await this.progress(item);
       if (op === 'peek' && suggestion.tool === 'restart_orbis' && card.state === 'unsure')
         return { ...unsure, settled: await healthy(this.port, 'restart_orbis') };
-      return { state: card.state, result: card.result, progress: card.progress };
+      const fresh =
+        card.state === 'done' && suggestion.tool === 'install_app' && suggestion.task
+          ? await this.apps()
+              .freshInstall(suggestion.input.app, suggestion.task)
+              .catch(() => undefined)
+          : undefined;
+      return { state: card.state, result: card.result, progress: card.progress, fresh };
     } catch (error) {
       this.logger.info(`${audit} — refused.`);
       return { error: error instanceof ToolError ? hideSecretLines(error.message) : 'This server refused the assistant request.' };
@@ -272,7 +283,7 @@ export class AssistantPeer {
     const work: Work = { card, suggestion, session, owner, actor, pairing, from, stop, missing };
     this.work.set(pairing + card.id, work);
     const binding = privateValues ? privatePlan(pairing, card, tool, input, missing) : undefined;
-    return { card: structuredClone(card), personal: suggestion.personal, access, binding };
+    return { card: structuredClone(card), setup: setupTarget(suggestion), personal: suggestion.personal, access, binding };
   }
 
   private async card(suggestion: Suggestion, owner: number, signal: AbortSignal) {

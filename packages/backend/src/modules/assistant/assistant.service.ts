@@ -1,3 +1,4 @@
+import { FirstSetup, setupTarget } from './assistant-setup';
 import { Optional } from '@nestjs/common';
 import { AssistantOverview } from './assistant-overview';
 import { installedResult } from '../agent-access/app-ports';
@@ -121,6 +122,8 @@ type Asked = {
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
+  private readonly setup = new FirstSetup();
+  private readonly covered = new WeakSet<Suggestion>();
   private readonly sessions = new WeakMap<SavedConversation, DashboardSession>();
   private readonly store: AssistantStore;
   private readonly runner: AssistantRunner;
@@ -598,7 +601,15 @@ export class AssistantService implements OnModuleDestroy {
       if (dashboard) this.sessions.set(current, dashboard);
       request.answer = secrets.mask(
         answerRequest(request, body, (name, value) =>
-          secrets.put(name, value, request.subject?.app, false, false, pending.input.forAction as string | undefined),
+          secrets.put(
+            name,
+            value,
+            request.subject?.app,
+            false,
+            false,
+            pending.input.forAction as string | undefined,
+            pending.input.forServer ? `${message.id}:${pending.input.forServer}` : message.id,
+          ),
         ),
       );
       request.state = body.decline ? 'declined' : 'answered';
@@ -1209,7 +1220,13 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private apps() {
-    return new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'), this.config.get('userSettings'));
+    return new AppTools(
+      this.docker,
+      this.config.get('directories').appDataDir,
+      this.config.get('internalIp'),
+      this.config.get('userSettings'),
+      this.config.get('directories').dataDir,
+    );
   }
 
   private person(run: Run) {
@@ -1310,12 +1327,13 @@ export class AssistantService implements OnModuleDestroy {
         if (!era || stop.signal.aborted) throw new ToolError('This answer ended.');
         const suggestion: Suggestion = {
           tool,
-          input: binding ? input : {},
+          input: binding || response.setup || tool === 'install_app' ? input : {},
           era,
           plan: powerPlan(),
           personal,
           remote: { id: peer.id, pairing, access, binding },
         };
+        if (response.setup && this.setup.includes(message, suggestion, response.setup, secrets)) this.covered.add(suggestion);
         this.logger.info(`${audit} — planned.`);
         return this.offer(run, card, suggestion);
       },
@@ -1379,7 +1397,11 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'generate_secret') {
           conversation.secrets ??= new Secrets();
-          const secret = conversation.secrets.generate(String(input.name), String(input.app));
+          const secret = conversation.secrets.generate(
+            String(input.name),
+            String(input.app),
+            input.forServer ? `${message.id}:${input.forServer}` : message.id,
+          );
           message.parts.push({
             type: 'tool',
             title: 'Generated password',
@@ -1394,7 +1416,7 @@ export class AssistantService implements OnModuleDestroy {
         const part = requestPart(input);
         conversation.suggestions[part.id] = {
           tool: name,
-          input: input.forAction ? { forAction: input.forAction } : {},
+          input: input.forAction ? { forAction: input.forAction } : input.forServer ? { forServer: input.forServer } : {},
           era,
           plan: { targets: [], effects: [] },
         };
@@ -1475,6 +1497,7 @@ export class AssistantService implements OnModuleDestroy {
           publication?.subject ?? look?.subject ?? subject,
         );
         if (look) card.appearance = look.appearance;
+        if (this.setup.includes(message, suggestion, setupTarget(suggestion), conversation.secrets)) this.covered.add(suggestion);
         return this.offer(run, card, suggestion);
       },
     };
@@ -1499,7 +1522,7 @@ export class AssistantService implements OnModuleDestroy {
       throw new ToolError('The job reached its limit. Ask again to continue.');
     if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
       throw new ToolError('This conversation is full. Start a new one.');
-    if (automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
+    if (this.covered.has(suggestion) || automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
       card.isAutomatic = true;
       card.state = 'running';
       suggestion.stage = 'approved';
@@ -1705,6 +1728,12 @@ ${JSON.stringify({ requested, outcomes })}`;
             const result = await installedResult(this.api(port, conversation.userId), task).catch(() => undefined);
             if (result) action.result = hideSecretLines(result).slice(0, 4000);
           }
+          if (action.state === 'done' && suggestion.tool === 'install_app') {
+            const fresh = await this.apps()
+              .freshInstall(suggestion.input.app, taskId)
+              .catch(() => undefined);
+            this.setup.record(message, action, suggestion, fresh);
+          }
           delete action.isTask;
           suggestion.stage = 'resume';
           await this.save(conversation);
@@ -1757,15 +1786,15 @@ ${JSON.stringify({ requested, outcomes })}`;
         id,
         revision,
         ...(values && { values, binding: remote.binding }),
-        confirmed: op === 'execute' ? !suggestion.automatic : undefined,
+        confirmed: op === 'execute' ? !suggestion.automatic || this.covered.has(suggestion) : undefined,
       },
       remote.pairing,
     );
     if (!isRecord(result)) throw new ToolError('The paired answer could not be verified.');
     if (typeof result.error === 'string') return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.error };
-    const { state, result: text, progress } = result as PeerResult;
+    const { state, result: text, progress, fresh } = result as PeerResult;
     if (!['running', 'failed', 'done', 'unsure', 'declined'].includes(state)) throw new ToolError('The paired result could not be checked.');
-    return { state, result: text, progress };
+    return { state, result: text, progress, fresh };
   }
 
   private follow(
@@ -1799,6 +1828,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         const changed = !sameJson(card.progress, answer.progress);
         card.progress = answer.progress;
         if (answer.state !== 'running') {
+          this.setup.record(message, card, suggestion, answer.fresh);
           delete card.isTask;
           this.logger.info(
             `Operator ${conversation.userId} from ${(await this.cluster.read())?.serverName} requested ${suggestion.tool} on ${card.server?.name} — ${answer.state}.`,
@@ -1853,7 +1883,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (tool === 'publish_theme' && (suggestion.remote || suggestion.automatic))
         throw new ToolError('Only the owner can confirm publication here.');
       if (suggestion.remote) {
-        if (suggestion.automatic && !automatic(await this.currentMode(conversation), action, suggestion, []))
+        if (suggestion.automatic && !this.covered.has(suggestion) && !automatic(await this.currentMode(conversation), action, suggestion, []))
           throw new ToolError('Permissions changed.');
         suggestion.stage = 'dispatching';
         await this.save(conversation);
@@ -1870,13 +1900,13 @@ ${JSON.stringify({ requested, outcomes })}`;
               op: 'check',
               id: action.id,
               revision: action.approval.revision,
-              confirmed: !suggestion.automatic,
+              confirmed: !suggestion.automatic || this.covered.has(suggestion),
               binding,
             },
             pairing,
           );
           if (!isRecord(check) || check.ready !== binding) throw new ToolError('The paired request changed or expired. Review it again.');
-          if (suggestion.automatic && !automatic(await this.currentMode(conversation), action, suggestion, []))
+          if (suggestion.automatic && !this.covered.has(suggestion) && !automatic(await this.currentMode(conversation), action, suggestion, []))
             throw new ToolError('Permissions changed.');
           values = conversation.secrets?.forPeer(tool, input);
           const names = values?.map(({ name }) => name);
@@ -1936,7 +1966,9 @@ ${JSON.stringify({ requested, outcomes })}`;
         return;
       }
       const permitted = async () =>
-        !suggestion.automatic || automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? []);
+        !suggestion.automatic ||
+        this.covered.has(suggestion) ||
+        automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? []);
       if (!(await permitted())) throw new ToolError('Permissions changed. Ask again to continue.');
       suggestion.stage = 'dispatching';
       await this.save(conversation);

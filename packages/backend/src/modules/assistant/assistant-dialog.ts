@@ -10,6 +10,7 @@ import { checkInput, objectSchema, ToolError, type ToolInput } from '../agent-ac
 const label = { type: 'string', pattern: '\\S', maxLength: 240 } as const;
 const name = { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9_-]{0,47}$' } as const;
 const app = { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' } as const;
+const forServer = { type: 'string', maxLength: 64, description: 'Paired server id for this app. Omit for this server.' } as const;
 const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
@@ -75,6 +76,7 @@ export const dialogs: Record<string, InsideTool> = {
         description: 'For privateFields returned by list_orbis_actions, supply the action name and fields with exactly those names.',
       },
       app,
+      forServer,
       isMultiple: flag,
       fields: {
         type: 'array',
@@ -95,7 +97,7 @@ export const dialogs: Record<string, InsideTool> = {
   },
   generate_secret: {
     description: 'Make a strong password for this app. Returns its reference. The person may reveal it once.',
-    input: { app, name },
+    input: { app, name, forServer },
     required: ['app', 'name'],
   },
 };
@@ -119,7 +121,7 @@ export function dialog(name: string, args: unknown) {
   return checkInput(args, tool.input, tool.required);
 }
 export function requestPart(input: Record<string, unknown>): AssistantRequest {
-  const { app, forAction, ...form } = input;
+  const { app, forAction, forServer: _server, ...form } = input;
   if (
     input.tool !== undefined ||
     input.arguments !== undefined ||
