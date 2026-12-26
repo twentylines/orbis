@@ -51,7 +51,7 @@ export function placeOfRow({ id, act }: Pick<AskRow, 'id' | 'act'>): string | un
 
 function SearchWindow() {
   const [params, setParams] = useSearchParams();
-  const ask = useAsk({ open: useWindowVisible(), scope: 'all', reduced: true, onLeave: stay });
+  const ask = useAsk({ open: useWindowVisible(), scope: 'all', onLeave: stay });
   const { text, write } = ask;
   const navigate = useNavigate();
   const arrangement = usePageArrangement('search');

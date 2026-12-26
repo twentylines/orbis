@@ -17,7 +17,7 @@ import { ThemesController } from './themes.controller';
   imports: [AuthModule],
   controllers: [ThemeSoundsController, ThemeDraftsController, ThemePublishingController, ThemesController],
   providers: [ThemeStoreService, ThemeDraftsService, ThemeSoundsService, ThemeCatalogueService, ThemePublishingService],
-  exports: [ThemeStoreService, ThemeSoundsService],
+  exports: [ThemeStoreService, ThemeSoundsService, ThemeCatalogueService],
 })
 export class ThemesModule implements OnApplicationBootstrap {
   constructor(

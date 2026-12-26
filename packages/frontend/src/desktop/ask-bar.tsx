@@ -3,6 +3,7 @@ import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
+import { AskMark } from '@/modules/ask/ask-mark';
 import { assistantEvent, assistantQuestion } from '@/modules/assistant/assistant-access';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 
@@ -14,12 +15,15 @@ const layer = createLazy(
 /** What the bar was opened for. The number tells two equal wishes apart. */
 export type AskWish = { count: number; scope: 'all' | 'apps'; text: string };
 
+export type AskNews = { text: string; working: boolean };
+
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
 export function AskBar() {
   const { user, assistantReady } = useAppContext();
   const trigger = useRef<HTMLButtonElement>(null);
   const [wish, setWish] = useState<AskWish>();
   const [open, setOpen] = useState(false);
+  const [news, setNews] = useState<AskNews>();
   const early = useRef('');
   useIdlePreload(layer.preload, !wish);
 
@@ -54,14 +58,15 @@ export function AskBar() {
         ref={trigger}
         type="button"
         className="desktop-search-trigger"
-        aria-label="Search Orbis"
+        aria-label={news ? `Ask Orbis: ${news.text}` : 'Search Orbis'}
+        data-news={news ? (news.working ? 'working' : 'waiting') : undefined}
         aria-expanded={open}
         onPointerEnter={layer.preload}
         onFocus={layer.preload}
         onClick={() => show('all')}
       >
-        <IconSearch size={20} aria-hidden="true" />
-        <span>{assistantReady && user.operator ? 'Search or ask' : 'Search'}</span>
+        {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
+        <span>{news ? news.text : assistantReady && user.operator ? 'Search or ask' : 'Search'}</span>
         <kbd>⌘/Ctrl K</kbd>
       </button>
       {wish ? (
@@ -78,7 +83,7 @@ export function AskBar() {
             />
           }
         >
-          <Layer trigger={trigger} wish={wish} early={early} open={open} onClose={close} />
+          <Layer trigger={trigger} wish={wish} early={early} open={open} onClose={close} onNews={setNews} />
         </Suspense>
       ) : null}
     </>

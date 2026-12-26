@@ -1,11 +1,11 @@
 import { IconBrandOpenai, IconChevronDown, IconSearch, IconSparkles, IconStar, IconStarFilled } from '@tabler/icons-react';
-import type { AssistantChoice, AssistantFavourite, AssistantProgram } from '@runtipi/common/schemas/assistant';
+import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { Spring } from '@/desktop/spring';
 import { claudeMark } from '@/modules/widgets/provider-marks';
-import { effortName, modelsOf, providerOf, type UsableChoice } from './ask-models';
+import { effortName, modelsOf, modes, providerOf, type UsableChoice } from './ask-models';
 
 export function ProviderMark({ program, size }: { program: string; size: number }) {
   const kind = providerOf(program);
@@ -28,16 +28,19 @@ const nameOf = ({ program, model }: Pick<UsableChoice, 'program' | 'model'>) => 
 
 export function AskModelButton({
   choice,
+  mode,
   open,
   buttonRef,
   onOpen,
 }: {
   choice: UsableChoice;
+  mode: AssistantMode;
   open: boolean;
   buttonRef: RefObject<HTMLButtonElement | null>;
   onOpen: (open: boolean, byKey: boolean) => void;
 }) {
   const effort = choice.effort === 'default' ? '' : effortName(choice.effort);
+  const free = mode === 'ask' ? '' : (modes.find(({ id }) => id === mode)?.name ?? '');
   return (
     <button
       ref={buttonRef}
@@ -45,7 +48,7 @@ export function AskModelButton({
       className="ask-pick"
       aria-haspopup="dialog"
       aria-expanded={open}
-      aria-label={`Model: ${[nameOf(choice), effort].filter(Boolean).join(', ')}`}
+      aria-label={`Model: ${[nameOf(choice), effort, free].filter(Boolean).join(', ')}`}
       onPointerDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();
@@ -59,6 +62,7 @@ export function AskModelButton({
       <ProviderMark program={choice.program.id} size={18} />
       <span className="ask-pick-name">{nameOf(choice)}</span>
       {effort ? <em>{effort}</em> : null}
+      {free ? <em data-mode={mode}>{free}</em> : null}
       <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
     </button>
   );
@@ -130,22 +134,28 @@ type Listed = { program: AssistantProgram; model: UsableChoice['model'] };
 export function AskModels({
   programs,
   choice,
+  mode,
+  allowsFull,
   favourites,
   open,
   byKey,
   button,
   onChoose,
+  onMode,
   onFavourite,
   onClose,
   onGone,
 }: {
   programs: readonly AssistantProgram[];
   choice: UsableChoice;
+  mode: AssistantMode;
+  allowsFull: boolean;
   favourites: readonly AssistantFavourite[];
   open: boolean;
   byKey: boolean;
   button: RefObject<HTMLButtonElement | null>;
   onChoose: (choice: AssistantChoice) => void;
+  onMode: (mode: AssistantMode) => void;
   onFavourite: (favourite: AssistantFavourite & { favourite: boolean }) => void;
   onClose: () => void;
   onGone: () => void;
@@ -155,6 +165,8 @@ export function AskModels({
   const [tab, setTab] = useState(choice.program.id);
   const [search, setSearch] = useState('');
   const [hot, setHot] = useState(-1);
+  const [wantsFull, setWantsFull] = useState(false);
+  const shownMode = wantsFull ? 'full' : mode;
   usePour(open, body, button, onGone);
   useEffect(() => {
     if (open && byKey) field.current?.focus({ preventScroll: true });
@@ -301,6 +313,43 @@ export function AskModels({
             </SelectionGroup>
           </div>
         ) : null}
+        <div className="ask-effort ask-mode">
+          <span id="ask-mode-label">Changes</span>
+          <SelectionGroup className="ask-efforts" role="radiogroup" aria-labelledby="ask-mode-label" data-selection-joined="">
+            {modes.map(({ id, name }) => (
+              // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={shownMode === id}
+                data-selection-active={shownMode === id}
+                onClick={() => {
+                  const asks = id === 'full' && !allowsFull;
+                  setWantsFull(asks);
+                  if (!asks) onMode(id);
+                }}
+              >
+                {name}
+              </button>
+            ))}
+          </SelectionGroup>
+          <p>{modes.find(({ id }) => id === shownMode)?.about}</p>
+          {wantsFull ? (
+            <div className="ask-answers">
+              <button
+                type="button"
+                data-yes=""
+                onClick={() => {
+                  setWantsFull(false);
+                  onMode('full');
+                }}
+              >
+                Allow full access
+              </button>
+            </div>
+          ) : null}
+        </div>
       </div>
     </div>
   );

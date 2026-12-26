@@ -19,7 +19,7 @@ export const LIST = 'catalogue.json';
 /** What was sent and waits for the store: a signed letter, and next to it the package it speaks about. */
 export const INBOX = 'inbox';
 const STORE = 'store.json';
-const maximumLetter = 64 * 1024;
+export const maximumLetter = 64 * 1024;
 const storeSchema = type({ version: '1', key: publicKeySchema }).onUndeclaredKey('reject');
 
 type Store = { directory: string; keyText: string; catalogue: Catalogue };
@@ -153,17 +153,22 @@ export async function saveCatalogue({ directory, keyText, catalogue }: Store, ke
 
 async function receive(store: Store, read: ReturnType<typeof readLetter>, file: string) {
   if (!read) throw new DeskRefusal('The signature is not right.');
-  const { statement, key } = read;
+  const { statement } = read;
+  const bytes = statement.action === 'publish' ? await readUpTo(file, maximumPackage) : null;
+  return receiveSubmission(store, read, bytes);
+}
+
+export async function receiveSubmission(store: Store, { statement, key }: NonNullable<ReturnType<typeof readLetter>>, bytes: Buffer | null) {
   if (statement.store !== store.keyText) throw new DeskRefusal('This was written for another store.');
   if (statement.action === 'withdraw') return withdraw(store, statement, key);
-  const bytes = await readUpTo(file, maximumPackage);
+
   if (!bytes) throw new DeskRefusal('The theme itself is missing.');
   return publish(store, statement, key, bytes);
 }
 
 async function publish({ catalogue, directory }: Store, { id, version, sha256, bytes: size, notes }: Publish, key: string, bytes: Buffer) {
   if (bytes.length !== size || sha256Hex(bytes) !== sha256) throw new DeskRefusal('The theme arrived damaged. Send it again.');
-  const files = await readPackage(bytes).catch((error) => {
+  const files = await readPackage(bytes, true).catch((error) => {
     throw error instanceof PackageProblem ? new DeskRefusal(error.message) : error;
   });
   const checked = checkTheme(files);
@@ -184,7 +189,8 @@ async function withdraw({ catalogue }: Store, { id, versions, reason }: Withdraw
   const entry = catalogue.themes.find((theme) => theme.id === id);
   if (entry?.publisher?.key !== key) throw new DeskRefusal('Only its publisher can withdraw a theme.');
   const known = versions.filter((version) => entry.versions.some((release) => release.version === version) && !reasonFor(catalogue, id, version));
-  if (!known.length) throw new DeskRefusal('These versions are not public.');
+  if (!known.length || known.length !== versions.length || new Set(known).size !== known.length)
+    throw new DeskRefusal('These versions are not public.');
   const withdrawn = [...catalogue.withdrawn, { id, versions: known, reason }];
   checkChange({ ...catalogue, withdrawn });
   catalogue.withdrawn = withdrawn;

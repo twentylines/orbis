@@ -15,15 +15,19 @@ import {
   IconShoppingBag,
   type Icon,
 } from '@tabler/icons-react';
-import type { AssistantAction, AssistantLook, AssistantMessage, AssistantPart } from '@runtipi/common/schemas/assistant';
+import type { AssistantAction, AssistantLook, AssistantMessage, AssistantPart, AssistantRequest } from '@runtipi/common/schemas/assistant';
 import { useEffect, useId, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Markdown } from '@/components/markdown/markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
+import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { AskSpinner } from './ask-doing';
 
 export type NameOf = (app: string) => string | undefined;
-type Decide = (action: AssistantAction, confirm: boolean) => void;
+type OpenerOf = (app: string) => (() => void) | undefined;
+type Decide = (action: AssistantAction, confirm: boolean, always?: boolean) => void;
+type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
+type Seen = AssistantLook | AssistantAction;
 
 const glyphs: [RegExp, Icon][] = [
   [/log/, IconFileText],
@@ -39,19 +43,33 @@ const glyphs: [RegExp, Icon][] = [
 ];
 const glyphOf = (words: string) => glyphs.find(([about]) => about.test(words))?.[1] ?? IconApps;
 
-/** What was looked at, as small tiles. A press shows what was read there. */
-function Looks({ looks, busy, nameOf }: { looks: readonly AssistantLook[]; busy: boolean; nameOf: NameOf }) {
+const phaseWords = (phase: string) => {
+  const plain = phase.replaceAll('_', ' ');
+  return plain.charAt(0).toUpperCase() + plain.slice(1);
+};
+const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
+const saidOf = (one: Seen) =>
+  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
+
+/** What was looked at or done without a question, as small tiles. A press shows the details. */
+function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean; nameOf: NameOf }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
-  const read = shown === undefined ? undefined : looks[shown]?.read;
+  const open = shown === undefined ? undefined : looks[shown];
+  const read = open && saidOf(open);
   return (
     <div className="ask-looks">
       <div>
-        {looks.map(({ title, tool = '', subject, read: text }, index) => {
-          const reading = busy && index === looks.length - 1;
+        {looks.map((one, index) => {
+          const { title, subject } = one;
+          const did = one.type === 'action' ? one : undefined;
+          const tool = one.type === 'action' ? one.approval?.tool : one.tool;
+          const text = saidOf(one);
+          const reading = did ? did.state === 'running' : busy && index === looks.length - 1;
           const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
-          const name = about ? (/log/i.test(title) ? `${about} log` : about) : title;
-          const Glyph = glyphOf(`${tool} ${title}`.toLowerCase());
+          const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : title;
+          const phase = did?.state === 'running' && did.progress?.phase;
+          const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
           return (
             <button
               part="chat.source"
@@ -62,24 +80,37 @@ function Looks({ looks, busy, nameOf }: { looks: readonly AssistantLook[]; busy:
               aria-busy={reading || undefined}
               aria-expanded={text ? shown === index : undefined}
               aria-controls={text ? id : undefined}
-              aria-label={reading ? `Reading ${name}` : subject ? `${name}, ${title}` : name}
+              aria-label={
+                did
+                  ? `${title}. ${reading ? 'Running' : endings[did.state as 'done']}`
+                  : reading
+                    ? `Reading ${name}`
+                    : subject
+                      ? `${name}, ${title}`
+                      : name
+              }
               onClick={() => setShown(shown === index ? undefined : index)}
             >
               {reading ? (
                 <AskSpinner size={18} />
+              ) : did && wentWrong(did.state) ? (
+                <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
+              ) : did ? (
+                <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
               ) : subject?.app ? (
                 <AppLogo urn={subject.app} size={20} alt="" />
               ) : (
                 <Glyph size={18} aria-hidden="true" />
               )}
-              {name}
+              <span>{name}</span>
+              {phase ? <small>{phaseWords(phase)}</small> : null}
             </button>
           );
         })}
       </div>
       {read ? (
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Long readings need keyboard scrolling.
-        <section part="chat.reading" id={id} tabIndex={0} aria-label="What was read">
+        <section part="chat.reading" id={id} tabIndex={0} aria-label="Details">
           <pre>{read}</pre>
         </section>
       ) : null}
@@ -94,9 +125,15 @@ const endings: Record<Exclude<AssistantAction['state'], 'waiting' | 'running'>, 
   expired: 'Too old to allow. Ask for it again.',
   unsure: 'Orbis cannot tell how this ended. Check it before you try again.',
 };
-const phaseWords = (phase: string) => {
-  const plain = phase.replaceAll('_', ' ');
-  return plain.charAt(0).toUpperCase() + plain.slice(1);
+
+const verbs: Record<string, string> = {
+  install_app: 'Install',
+  update_app: 'Update',
+  uninstall_app: 'Uninstall',
+  reset_app: 'Reset',
+  restore_app_backup: 'Restore',
+  run_on_server: 'Run',
+  run_in_app: 'Run',
 };
 
 /** The steps Orbis reported so far. The last one is still going on. */
@@ -108,7 +145,7 @@ function Steps({ action }: { action: AssistantAction }) {
     if (phase) setPassed((before) => (before.at(-1) === phase ? before : [...before, phase]));
   }, [phase]);
   const running = state === 'running';
-  const steps = running ? passed.slice(0, -1) : state === 'done' ? passed : [];
+  const steps = running ? passed.slice(0, -1) : [];
   return (
     <output className="ask-steps">
       {steps.map((step) => (
@@ -143,14 +180,16 @@ function Steps({ action }: { action: AssistantAction }) {
 }
 
 /** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
-function Permission({ action, pending, onDecide }: { action: AssistantAction; pending: boolean; onDecide: Decide }) {
+function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAction; pending: boolean; onDecide: Decide; onOpen?: () => void }) {
   const { title, subject, details, approval, state } = action;
   const target = approval?.target;
   const app = subject?.app;
   const Glyph = glyphOf(`${approval?.tool ?? ''} ${target?.kind ?? ''}`);
+  const [always, setAlways] = useState(false);
   const access = approval ? [...approval.access.network, ...approval.access.folders, ...approval.access.addresses] : [];
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
+  const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
   return (
     <section part="chat.permission" className="ask-permission" aria-label={title}>
       <div className="ask-permission-top">
@@ -199,50 +238,94 @@ function Permission({ action, pending, onDecide }: { action: AssistantAction; pe
           ) : null}
         </dl>
       ) : null}
+      {open && action.code ? (
+        // biome-ignore lint/a11y/noNoninteractiveTabindex: Long commands need keyboard scrolling.
+        <pre part="code" className="ask-code" tabIndex={0}>
+          {action.code}
+        </pre>
+      ) : null}
       {action.reviewing ? (
         <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
-          <button part="button" type="button" data-yes="" disabled={pending} aria-label={`Allow: ${title}`} onClick={() => onDecide(action, true)}>
-            Allow
+          <button
+            part="button"
+            type="button"
+            data-yes=""
+            disabled={pending}
+            aria-label={`${verb}: ${title}`}
+            onClick={() => onDecide(action, true, always)}
+          >
+            {verb}
           </button>
           <button part="button" type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
             Decline
           </button>
+          {action.similar ? (
+            <label>
+              <input type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
+              Always allow {action.similar} here
+            </label>
+          ) : null}
         </div>
       ) : (
         <Steps action={action} />
       )}
+      {onOpen ? (
+        <div part="chat.permission.actions" className="ask-answers">
+          <button part="button" type="button" data-yes="" aria-label={`Open ${subject?.name}`} onClick={onOpen}>
+            Open
+          </button>
+        </div>
+      ) : null}
     </section>
   );
 }
 
-type Block = { looks: AssistantLook[] } | Exclude<AssistantPart, AssistantLook>;
+type Block = { looks: Seen[] } | Exclude<AssistantPart, AssistantLook>;
+const isQuiet = (part: AssistantPart): part is Seen => part.type === 'tool' || (part.type === 'action' && part.isAutomatic === true);
 const blocksOf = (parts: readonly AssistantPart[]) =>
   parts.reduce<Block[]>((blocks, part) => {
     const last = blocks.at(-1);
-    if (part.type !== 'tool') blocks.push(part);
+    if (!isQuiet(part)) blocks.push(part);
     else if (last && 'looks' in last) last.looks.push(part);
     else blocks.push({ looks: [part] });
     return blocks;
   }, []);
+/** Nothing goes on until the person answers this. */
+export const waitsFor = (message: AssistantMessage | undefined) =>
+  message?.parts.some((part) => (part.type === 'action' || part.type === 'request') && part.state === 'waiting') ?? false;
+export const stepOf = (message: AssistantMessage | undefined) =>
+  message?.parts.flatMap((part) => (part.type === 'steps' ? part.steps : [])).find(({ state }) => state === 'doing')?.text;
 
 function Answer({
   message,
   deciding,
   nameOf,
+  openerOf,
   onDecide,
+  onAnswer,
+  reveal,
 }: {
   message: AssistantMessage;
   deciding: ReadonlySet<string>;
   nameOf: NameOf;
+  openerOf: OpenerOf;
   onDecide: Decide;
+  onAnswer: Given;
+  reveal: (name: string) => Promise<string>;
 }) {
   const { parts, state, problem } = message;
   const running = state === 'running';
   // Only words that arrive while somebody looks appear one by one.
   const live = useRef(running);
   const blocks = blocksOf(parts);
+  const isBusy =
+    parts.at(-1)?.type === 'text' ||
+    stepOf(message) !== undefined ||
+    waitsFor(message) ||
+    parts.some((part) => part.type === 'action' && part.state === 'running');
+  const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
     <article part="chat.answer" aria-label="Answer" aria-busy={running}>
       {blocks.map((block, index) =>
@@ -250,7 +333,22 @@ function Answer({
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Looks key={index} looks={block.looks} busy={running && index === blocks.length - 1} nameOf={nameOf} />
         ) : block.type === 'action' ? (
-          <Permission key={block.id} action={block} pending={deciding.has(block.id)} onDecide={onDecide} />
+          <Permission
+            key={block.id}
+            action={block}
+            pending={deciding.has(block.id)}
+            onDecide={onDecide}
+            onOpen={
+              !running && block.state === 'done' && block.approval?.tool === 'install_app' && block.subject?.app
+                ? openerOf(block.subject.app)
+                : undefined
+            }
+          />
+        ) : block.type === 'request' ? (
+          <Request key={block.id} request={block} pending={deciding.has(block.id)} onAnswer={onAnswer} />
+        ) : block.type === 'steps' ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
+          <Plan key={index} {...block} />
         ) : block.type === 'draft' ? (
           <AssistantDraft
             key={`${block.kind}:${block.id}`}
@@ -261,9 +359,13 @@ function Answer({
           />
         ) : block.text ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Markdown key={index} className="ask-text" content={block.text} isPassive hasWords={live.current} />
+          <Markdown key={index} className="ask-text" content={withoutSecrets(block.text)} isPassive hasWords={live.current} />
         ) : null,
       )}
+      {secrets.map((name) => (
+        <Secret key={name} name={name} reveal={reveal} />
+      ))}
+      {running && !isBusy ? <Thinking /> : null}
       {state === 'stopped' && !problem ? (
         <p part="chat.note" className="ask-note">
           Stopped
@@ -286,17 +388,23 @@ export function AskChat({
   deciding,
   problem,
   nameOf,
+  openerOf,
   onDecide,
+  onAnswer,
+  reveal,
 }: {
   messages: readonly AssistantMessage[];
-  /** Questions from this place on were just asked, so they fall out of the bar. */
+  /** Questions from this place on were just asked, so they come out of the bar. */
   from: number;
   /** A question on its way to the server. */
   sent?: string;
   deciding: ReadonlySet<string>;
   problem?: string;
   nameOf: NameOf;
+  openerOf: OpenerOf;
   onDecide: Decide;
+  onAnswer: Given;
+  reveal: (name: string) => Promise<string>;
 }) {
   return (
     <div part="chat" className="ask-chat" role="log" aria-label="Conversation">
@@ -308,7 +416,16 @@ export function AskChat({
             {typeof message === 'string' ? message : message.parts.map((part) => (part.type === 'text' ? part.text : ''))}
           </p>
         ) : (
-          <Answer key={message.id} message={message} deciding={deciding} nameOf={nameOf} onDecide={onDecide} />
+          <Answer
+            key={message.id}
+            message={message}
+            deciding={deciding}
+            nameOf={nameOf}
+            openerOf={openerOf}
+            onDecide={onDecide}
+            onAnswer={onAnswer}
+            reveal={reveal}
+          />
         ),
       )}
       {problem ? (

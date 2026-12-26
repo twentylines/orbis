@@ -58,13 +58,15 @@ const MarkdownCodeBlock = ({ children, part }: { children?: React.ReactNode; par
   </section>
 );
 
+const textOf = ({ value = '', children = [] }: Element): string => value + children.map(textOf).join('');
+
 /** Loads and opens nothing, so that text written by an AI cannot send anything away. */
 const passive: Components = {
   img: ({ alt }) => <>{alt}</>,
-  a: ({ href, children }) => (
+  a: ({ href, children, node }) => (
     <>
       {children}
-      {href && children !== href ? ` (${href})` : null}
+      {href && textOf(node as Element) !== href ? ` (${href})` : null}
     </>
   ),
 };

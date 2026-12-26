@@ -1113,6 +1113,21 @@ p.desktop-host-package-versions {
   color: inherit;
   text-decoration: none;
 }
+.desktop-update-app-info > .desktop-update-theme {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  overflow: hidden;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
+}
+.desktop-update-theme > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .desktop-update-app-info > span {
   min-width: 0;
   flex: 1;

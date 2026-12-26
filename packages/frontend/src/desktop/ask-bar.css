@@ -169,17 +169,32 @@
   color: var(--desktop-muted);
   opacity: 1;
 }
-.ask-letters {
+.ask-flight {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 1;
+  box-sizing: border-box;
+  max-width: none;
+  background: none;
+  color: color-mix(in srgb, var(--desktop-ink) calc(var(--ask-body, 0) * 100%), var(--desktop-chrome-ink));
+  transform-origin: 0 0;
+  will-change: transform;
+}
+.ask-flight::before,
+.ask-flight::after {
+  content: "";
   position: absolute;
   inset: 0;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  white-space: pre;
-  pointer-events: none;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--ask-mark-fill);
+  opacity: var(--ask-body, 0);
 }
-.ask-letters > span {
-  animation: ask-pull 260ms cubic-bezier(0.5, 0, 0.7, 0.4) both;
+.ask-flight::after {
+  z-index: -2;
+  background: rgb(from var(--desktop-surface) r g b);
+  opacity: var(--ask-under, 0);
 }
 .ask-pick,
 .ask-go {
@@ -260,7 +275,6 @@
   backdrop-filter: var(--desktop-search-menu-filter);
 }
 .ask-scroll {
-  max-height: var(--ask-room);
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
@@ -271,7 +285,7 @@
 }
 .ask-tools {
   position: absolute;
-  top: 16px;
+  top: var(--ask-tools, 16px);
   left: 18px;
   z-index: 1;
   display: flex;
@@ -308,11 +322,5 @@
   .ask-layer > .ask-models {
     left: var(--bar-left);
     width: var(--bar-width);
-  }
-}
-@keyframes ask-pull {
-  to {
-    opacity: 0;
-    translate: -16px;
   }
 }

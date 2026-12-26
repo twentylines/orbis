@@ -37,6 +37,11 @@ export function AssistantSettings() {
       if (enabled) return client.invalidateQueries({ queryKey: assistantStatus.queryKey });
     },
   });
+  const full = useMutation({
+    meta: { invalidates: false },
+    mutationFn: () => requestJson('/api/assistant/full', { body: { allow: false }, timeout: 20_000, refused }),
+    onSuccess: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
+  });
   const choose = useMutation({
     meta: { invalidates: false },
     mutationFn: ({ program, use }: { program: string; use: boolean }) =>
@@ -93,8 +98,8 @@ export function AssistantSettings() {
           Ask Orbis
         </h3>
         <p>
-          Ask questions about this server in Orbis. An AI tool that you choose here answers. It can only look, and changes wait for you to confirm
-          them. Your questions and what it looks up go to the company of that tool.
+          Ask about this server, or let it install and set up apps for you. An AI tool that you choose here does the work, and you decide when it has
+          to ask first. Your questions and what it looks up go to the company of that tool.
         </p>
       </div>
       <Switch
@@ -103,6 +108,8 @@ export function AssistantSettings() {
         disabled={!data || change.isPending}
         onCheckedChange={(enabled) => change.mutate(enabled)}
       />
+      {data?.allowsFull ? <Switch label="Allow full access" checked disabled={full.isPending} onCheckedChange={() => full.mutate()} /> : null}
+      {full.error ? <InlineFeedback>{full.error.message}</InlineFeedback> : null}
       {change.error ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
       {choose.error ? <InlineFeedback>{choose.error.message}</InlineFeedback> : null}
       {failure ? <InlineFeedback>{failure.message}</InlineFeedback> : null}

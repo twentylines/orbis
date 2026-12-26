@@ -1,3 +1,4 @@
+import { eventStep, localIssue } from './theme-issue';
 import { buildStore } from './build-theme-store';
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -11,6 +12,8 @@ const usage = `The store's side of publishing themes. STORE is its folder.
   bun scripts/theme-store.ts build STORE YYYY-MM-DD THEME...  add new releases from source folders
   bun scripts/theme-store.ts check STORE                look at the inbox and at everything public, change nothing
   bun scripts/theme-store.ts accept STORE               put what is right in the inbox into the store
+  bun scripts/theme-store.ts review-issue STORE NUMBER  check the issue and save pictures locally
+  bun scripts/theme-store.ts accept-issue STORE NUMBER SHA256  sign the reviewed ZIP and commit locally
   bun scripts/theme-store.ts stop STORE THEME_ID REASON take a theme out for good
 The signing key is read from THEME_STORE_KEY or STORE-key.pem beside the store folder. Keep it private.
 `;
@@ -52,7 +55,10 @@ async function look(key: KeyObject | null) {
 }
 
 try {
-  if (command === 'create' && folder) await create();
+  if ((command === 'check-issue' || command === 'report-issue') && folder && id && reason[0]) await eventStep(command, directory, id, reason[0]);
+  else if (command === 'review-issue' && folder && id) say(await localIssue(directory, id, undefined, readKey));
+  else if (command === 'accept-issue' && folder && id && reason[0]) say(await localIssue(directory, id, reason[0], readKey));
+  else if (command === 'create' && folder) await create();
   else if (command === 'build' && folder && id && reason.length) await buildStore(directory, await readKey(), id, reason);
   else if (command === 'check' && folder) await look(null);
   else if (command === 'accept' && folder) await look(await readKey());

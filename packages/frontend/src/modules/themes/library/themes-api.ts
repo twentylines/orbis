@@ -1,7 +1,7 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { Message } from '@runtipi/common/schemas/theme/messages';
 import { limits } from '@runtipi/common/schemas/theme/registry';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
@@ -63,6 +63,10 @@ async function reach(path: string, init: RequestInit = {}) {
 const ask = async <Answer>(path: string, init?: RequestInit) => (await (await reach(path, init)).json()) as Answer;
 
 const all = ['themes'];
+export const checkThemeUpdates = async (client: QueryClient) => {
+  await reach('/catalogue?refresh=1');
+  await client.invalidateQueries({ queryKey: all });
+};
 export function useInstalledThemes() {
   const { user } = useAppContext();
   const enabled = useWindowVisible();
@@ -217,7 +221,16 @@ export function useThemeChanges() {
       }),
     [client, run, user.id],
   );
-  return { busy, problem, run, use, install };
+  /** A theme that is on the screen changes at once. */
+  const update = useCallback(
+    (theme: InstalledTheme, isShown: boolean) =>
+      run(`update ${theme.id}`, async () => {
+        await themeRequests.install(theme.id, theme.update);
+        if (isShown) await followNow();
+      }),
+    [run],
+  );
+  return { busy, problem, run, use, install, update };
 }
 
 /** A change on the server that concerns the theme on the screen shows at once, not at the next visit. */

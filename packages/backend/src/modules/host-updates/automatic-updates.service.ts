@@ -28,6 +28,7 @@ import { AppAccessRequired } from '../app-lifecycle/handlers/update-app.handler'
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
 import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
+import { busyHost, isSettled } from './host-settled';
 import { HostUpdatesService, MAX_PACKAGES, type HostUpdateStatus } from './host-updates.service';
 import {
   automaticUpdateStateSchema,
@@ -59,7 +60,6 @@ const QUIET_MS = 10 * 60_000;
 const SYSTEM_WAIT_MS = 60 * 60_000;
 const normalApp = new Set(['running', 'stopped']);
 const stableApp = new Set(['running', 'stopped', 'missing']);
-const busyHost = new Set(['queued', 'running', 'recovering', 'interrupted']);
 const appCapacityReason = 'Automatic app update tracking reached the 256-app limit. Review installed apps and retained update history.';
 const appWarningRecord = { version: 1 as const, reason: 'capacity' as const };
 type AppWarningChange = 'capacity-warning' | 'clear-app-warning';
@@ -813,7 +813,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
   }
   private async systemIdle() {
     const status = await this.host.status();
-    return this.healthy(status) && (await this.appsStable()) && this.systemReady();
+    return isSettled(status) && (await this.appsStable()) && this.systemReady();
   }
   private async continueSystem() {
     const previous = this.system.attempt;
@@ -930,17 +930,6 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     }
     return this.pending;
   }
-  private healthy(status: HostUpdateStatus) {
-    return (
-      status.available &&
-      status.enrolled &&
-      status.imageMatches &&
-      status.coreState === 'running' &&
-      status.coreHealth === 'healthy' &&
-      status.currentTag === process.env.ORBIS_VERSION &&
-      !busyHost.has(status.job?.state ?? '')
-    );
-  }
   private quiet(revision: number) {
     return (
       !this.stopped &&
@@ -992,13 +981,7 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
         return await record('deferred', 'This release requires stopped applications. Review it manually in Updates.', { pause: true });
       const status = await this.host.status();
       const appsStable = await this.appsStable();
-      if (
-        !this.quiet(revision) ||
-        !this.healthy(status) ||
-        !appsStable ||
-        plan.currentTag !== process.env.ORBIS_VERSION ||
-        plan.targetTag !== targetTag
-      )
+      if (!this.quiet(revision) || !isSettled(status) || !appsStable || plan.currentTag !== process.env.ORBIS_VERSION || plan.targetTag !== targetTag)
         return await record('deferred', 'Waiting until Orbis is idle and other operations have finished.');
       stage = 'applying';
       await record(stage, 'Starting the Orbis update.');
@@ -1044,11 +1027,11 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
     if (!dueCore && !dueSystem && !dueApps.length) return;
     const status = await this.host.status();
     if (this.state.revision !== state.revision || this.stopped) return;
-    if (dueCore && this.healthy(status) && status.job?.state !== 'failed' && (await this.appsStable())) {
+    if (dueCore && isSettled(status) && status.job?.state !== 'failed' && (await this.appsStable())) {
       await this.runCore(slot.key, state.revision);
       return;
     }
-    if (dueSystem && this.healthy(status) && !this.systemUnsupported(status) && (await this.appsStable())) {
+    if (dueSystem && isSettled(status) && !this.systemUnsupported(status) && (await this.appsStable())) {
       if (this.system.revision !== systemRevision || this.state.revision !== state.revision) return;
       await this.changeSystem((next) => {
         next.policyRevision = systemRevision;

@@ -21,7 +21,7 @@ import { AskRing } from '@/modules/ask/ask-ring';
 import { useAsk } from '@/modules/ask/use-ask';
 import '@/modules/ask/ask.css';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
-import type { AskWish } from './ask-bar';
+import type { AskNews, AskWish } from './ask-bar';
 import './ask-bar.css';
 import { prefersReducedMotion } from './motion-setting';
 import { clamp, frameSeconds, mix, Spring } from './spring';
@@ -58,7 +58,7 @@ function measure(trigger: HTMLElement): Place | null {
   const box = bar.getBoundingClientRect();
   const field = trigger.getBoundingClientRect();
   const icon = trigger.querySelector('svg')?.getBoundingClientRect();
-  const label = trigger.querySelector('span')?.getBoundingClientRect();
+  const label = trigger.querySelector(':scope > span:not(.ask-mark)')?.getBoundingClientRect();
   const logo = bar.querySelector('.desktop-brand .orbis-logo')?.getBoundingClientRect();
   const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
   const view = window.visualViewport;
@@ -87,19 +87,8 @@ function measure(trigger: HTMLElement): Place | null {
   };
 }
 
-function Letters({ text }: { text: string }) {
-  const letters = [...text].slice(0, 90);
-  return (
-    <span className="ask-letters" aria-hidden="true">
-      {letters.map((letter, index) => (
-        // biome-ignore lint/suspicious/noArrayIndexKey: The letters of a sent question never change.
-        <span key={index} style={{ animationDelay: `${Math.round(index * Math.min(7, 220 / letters.length))}ms` }}>
-          {letter}
-        </span>
-      ))}
-    </span>
-  );
-}
+/** The question on its way from the field to its place in the conversation. */
+type Flight = { ghost: HTMLElement; bubble: HTMLElement; from: DOMRect; size: number; x: Spring; y: Spring };
 
 export function AskBarLayer({
   trigger,
@@ -107,6 +96,7 @@ export function AskBarLayer({
   early,
   open,
   onClose,
+  onNews,
 }: {
   trigger: RefObject<HTMLButtonElement | null>;
   wish: AskWish;
@@ -114,6 +104,8 @@ export function AskBarLayer({
   early: RefObject<string>;
   open: boolean;
   onClose: () => void;
+  /** Tells the small field what goes on while the bar is closed. */
+  onNews: (news: AskNews | undefined) => void;
 }) {
   const id = useId();
   const [shown, setShown] = useState(false);
@@ -131,13 +123,25 @@ export function AskBarLayer({
   const pick = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const follow = useRef(true);
-  const [reduced] = useState(prefersReducedMotion);
-  const ask = useAsk({ open: open && shown, scope: wish.scope, reduced, onLeave: onClose });
+  /** Everything that was said before is in sight too, not only the last question and its answer. */
+  const all = useRef(false);
+  const flight = useRef<Flight>(undefined);
+  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose });
+  const { working, waits, step, view } = ask;
+  const news = open || view !== 'chat' ? undefined : waits ? 'Waiting for you' : working ? (step ?? 'Working on it') : 'Answer ready';
+  useEffect(() => onNews(news ? { text: news, working: working && !waits } : undefined), [news, working, waits, onNews]);
   const current = useRef({ ask, open, place });
   current.current = { ask, open, place };
 
-  const springs = useRef<{ left: Spring; right: Spring; height: Spring; frame: number; last: number }>(null);
-  springs.current ??= { left: new Spring(0, 430, 29), right: new Spring(0, 300, 25), height: new Spring(0, 430, 29), frame: 0, last: 0 };
+  const springs = useRef<{ left: Spring; right: Spring; height: Spring; scroll: Spring; frame: number; last: number }>(null);
+  springs.current ??= {
+    left: new Spring(0, 430, 29),
+    right: new Spring(0, 300, 25),
+    height: new Spring(0, 430, 29),
+    scroll: new Spring(0, 260, 32),
+    frame: 0,
+    last: 0,
+  };
 
   const draw = useCallback(() => {
     const motion = springs.current;
@@ -174,7 +178,37 @@ export function AskBarLayer({
       panel.current.style.height = pixels(height);
       panel.current.style.opacity = String(clamp(height / 18));
       panel.current.style.visibility = height < 0.5 ? 'hidden' : 'visible';
+      const room = scroller.current;
+      const inner = content.current;
+      if (room && inner) {
+        const tall = Math.max(height, motion.height.target);
+        room.style.height = pixels(tall);
+        if (follow.current && current.current.ask.view === 'chat') {
+          // Where the end cannot be scrolled to yet, because the panel is still changing, the rest is only drawn there.
+          const reach = clamp(motion.scroll.value, 0, Math.max(0, inner.offsetHeight - tall));
+          room.scrollTop = reach;
+          const rest = motion.scroll.value - reach;
+          inner.style.translate = Math.abs(rest) < 0.5 ? '' : `0 ${pixels(-rest)}`;
+        }
+      }
     }
+    const flying = flight.current;
+    if (flying) {
+      const to = flying.bubble.getBoundingClientRect();
+      const across = flying.x.value / 100;
+      const down = flying.y.value / 100;
+      flying.ghost.style.transform = `translate(${pixels(mix(flying.from.left, to.left, across))}, ${pixels(mix(flying.from.top, to.top, down))}) scale(${mix(flying.size, 1, clamp(down)).toFixed(4)})`;
+      flying.ghost.style.setProperty('--ask-body', clamp(down * 1.6).toFixed(3));
+      flying.ghost.style.setProperty('--ask-under', clamp(down * (1 - down) * 6).toFixed(3));
+    }
+  }, []);
+
+  const land = useCallback(() => {
+    const flying = flight.current;
+    if (!flying) return;
+    flight.current = undefined;
+    flying.bubble.style.opacity = '';
+    flying.ghost.remove();
   }, []);
 
   const settle = useCallback(() => {
@@ -205,29 +239,57 @@ export function AskBarLayer({
       motion.last = now;
       const still = prefersReducedMotion();
       let busy = false;
-      for (const spring of [motion.left, motion.right, motion.height]) busy = spring.step(seconds, still) || busy;
+      for (const spring of [motion.left, motion.right, motion.height, motion.scroll]) busy = spring.step(seconds, still) || busy;
+      const flying = flight.current;
+      if (flying) {
+        const across = flying.x.step(seconds, still);
+        if (flying.y.step(seconds, still) || across) busy = true;
+        else land();
+      }
       draw();
       const flat = !current.current.open && motion.left.value < 0.004 && motion.right.value < 0.004 && motion.height.value < 0.5;
       motion.frame = busy && !flat ? requestAnimationFrame(tick) : 0;
       if (!motion.frame && !current.current.open) {
-        for (const spring of [motion.left, motion.right, motion.height]) spring.snap(0);
+        for (const spring of [motion.left, motion.right, motion.height, motion.scroll]) spring.snap(0);
+        land();
         settle();
       }
     };
     motion.frame = requestAnimationFrame(tick);
-  }, [draw, settle]);
+  }, [draw, land, settle]);
 
-  /** Lets the panel be as high as what is in it, and keeps the end of a conversation in sight. */
+  /** Lets the panel be as high as the last question and its answer, and keeps the end of them in sight. */
   const fit = useCallback(() => {
     const motion = springs.current;
     const { ask: now, open: wanted, place: at } = current.current;
-    if (!motion || !content.current) return;
-    const height = wanted && at && !now.flying ? Math.min(at.room, content.current.offsetHeight) : 0;
-    if (now.view === 'chat' && follow.current && scroller.current) scroller.current.scrollTop = scroller.current.scrollHeight;
-    if (Math.abs(motion.height.target - height) < 0.5) return;
-    motion.height.target = height;
+    const inner = content.current;
+    if (!motion || !inner) return;
+    const question = inner.querySelector<HTMLElement>('.ask-question[data-new]');
+    const above = now.view === 'chat' && question && !all.current ? question.offsetTop - 16 : 0;
+    inner.style.setProperty('--ask-tools', `${above + 16}px`);
+    const height = wanted && at ? Math.min(at.room, inner.offsetHeight - above) : 0;
+    const scroll = wanted && now.view === 'chat' ? inner.offsetHeight - height : 0;
+    const changes = Math.abs(motion.height.target - height) >= 0.5 || Math.abs(motion.scroll.target - scroll) >= 0.5;
+    if (!changes) return;
+    if (wanted) {
+      motion.height.target = height;
+      motion.scroll.target = scroll;
+      // A conversation that was opened starts at its end. Only what is added to it glides.
+      if (!question || !follow.current) motion.scroll.snap(follow.current ? scroll : (scroller.current?.scrollTop ?? 0));
+    } else motion.height.target = 0;
+    draw();
     wake();
-  }, [wake]);
+  }, [draw, wake]);
+
+  /** Somebody looks back, so nothing moves by itself and everything that was said is there. */
+  const look = () => {
+    if (!content.current || content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5) return;
+    follow.current = false;
+    content.current.style.translate = '';
+    if (all.current) return;
+    all.current = true;
+    fit();
+  };
 
   const { write } = ask;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each wish opens the bar once.
@@ -277,7 +339,48 @@ export function AskBarLayer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
     if (shown) fit();
-  }, [shown, ask.flying, ask.view, place, fit]);
+  }, [shown, ask.view, place, fit]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Each question that is sent flies once.
+  useLayoutEffect(() => {
+    const bubble = content.current?.querySelector<HTMLElement>('.ask-question[data-new]');
+    const from = input.current;
+    if (!ask.sent || !bubble || !from || !layer.current) return;
+    land();
+    follow.current = true;
+    all.current = false;
+    fit();
+    if (prefersReducedMotion()) return;
+    const ghost = bubble.cloneNode(true) as HTMLElement;
+    const { width, height } = bubble.getBoundingClientRect();
+    const field = from.getBoundingClientRect();
+    const style = getComputedStyle(bubble);
+    const size = Number.parseFloat(getComputedStyle(from).fontSize) / Number.parseFloat(style.fontSize);
+    const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5;
+    ghost.classList.add('ask-flight');
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.width = `${width}px`;
+    ghost.style.height = `${height}px`;
+    layer.current.append(ghost);
+    bubble.style.opacity = '0';
+    const x = new Spring(0, 190, 24);
+    const y = new Spring(0, 240, 25);
+    x.target = 100;
+    y.target = 100;
+    flight.current = {
+      ghost,
+      bubble,
+      from: new DOMRect(
+        field.left - Number.parseFloat(style.paddingLeft) * size,
+        field.top + field.height / 2 - (Number.parseFloat(style.paddingTop) + line / 2) * size,
+      ),
+      size,
+      x,
+      y,
+    };
+    draw();
+    wake();
+  }, [ask.sent]);
   useEffect(() => {
     if (!shown || !content.current) return;
     const watch = new ResizeObserver(fit);
@@ -300,12 +403,13 @@ export function AskBarLayer({
   useEffect(
     () => () => {
       if (springs.current) cancelAnimationFrame(springs.current.frame);
+      land();
       const bar = document.querySelector<HTMLElement>('.desktop-system-bar[data-ask]');
       if (!bar) return;
       bar.removeAttribute('data-ask');
       bar.inert = false;
     },
-    [],
+    [land],
   );
 
   const away = useRef(onClose);
@@ -446,7 +550,7 @@ export function AskBarLayer({
               aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
               placeholder={
                 ask.working
-                  ? ''
+                  ? (ask.step ?? (ask.waits ? 'Waiting for you' : 'Working on it'))
                   : ask.view === 'chat'
                     ? 'Ask something else'
                     : wish.scope === 'apps'
@@ -464,11 +568,11 @@ export function AskBarLayer({
               onChange={(event) => ask.write(event.target.value)}
               onKeyDown={keys}
             />
-            {ask.flying ? <Letters text={ask.sent} /> : null}
           </span>
           {ask.ai && ask.choice ? (
             <AskModelButton
               choice={ask.choice}
+              mode={ask.mode}
               open={picking === 'open'}
               buttonRef={pick}
               onOpen={(next, key) => {
@@ -478,7 +582,7 @@ export function AskBarLayer({
             />
           ) : null}
           {ask.ai ? (
-            ask.working && !ask.flying ? (
+            ask.working ? (
               <button
                 type="button"
                 className="ask-go"
@@ -495,7 +599,6 @@ export function AskBarLayer({
                 className="ask-go"
                 aria-label="Ask Orbis"
                 data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
-                disabled={ask.flying}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={ask.askNow}
               >
@@ -506,11 +609,19 @@ export function AskBarLayer({
         </div>
       </search>
       <div ref={panel} className="ask-panel">
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: It only notices that somebody looks back. */}
         <div
           ref={scroller}
           className="ask-scroll"
+          onWheel={({ deltaY }) => deltaY < 0 && look()}
+          onTouchMove={look}
+          onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
+          onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
           onScroll={({ currentTarget }) => {
-            follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
+            const motion = springs.current;
+            if (follow.current || !motion) return;
+            motion.scroll.snap(currentTarget.scrollTop);
+            follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 4;
           }}
         >
           <div ref={content} className="ask-content">
@@ -548,7 +659,10 @@ export function AskBarLayer({
                 deciding={ask.deciding}
                 problem={ask.problem}
                 nameOf={ask.nameOf}
+                openerOf={ask.openerOf}
                 onDecide={ask.decide}
+                onAnswer={ask.answer}
+                reveal={ask.reveal}
               />
             ) : ask.rows.length ? (
               <AskList
@@ -577,11 +691,14 @@ export function AskBarLayer({
         <AskModels
           programs={ask.programs}
           choice={models}
+          mode={ask.mode}
+          allowsFull={ask.allowsFull}
           favourites={ask.favourites}
           open={picking === 'open'}
           byKey={byKey}
           button={pick}
           onChoose={ask.choose}
+          onMode={ask.chooseMode}
           onFavourite={ask.favour}
           onClose={() => {
             setPicking('closing');

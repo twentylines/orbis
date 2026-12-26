@@ -17,11 +17,13 @@ export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
   const refused = useRefusal();
   const [attempt, setAttempt] = useState(0);
+  // An answer that is still being written is followed even while nobody looks.
+  const active = open || client.getQueryData<AssistantConversation>(conversationKey(id))?.messages.at(-1)?.state === 'running';
   const query = useQuery({
     queryKey: conversationKey(id),
     queryFn: ({ signal }) =>
       requestJson(`/api/assistant/conversations/${id}`, { signal, timeout: 20_000, refused }) as Promise<AssistantConversation>,
-    enabled: open && id !== null,
+    enabled: active && id !== null,
     retry: false,
     refetchInterval: ({ state }) =>
       state.data?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ? 3000 : false,
@@ -31,7 +33,7 @@ export function useConversation(id: string | null, open: boolean) {
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: A new attempt opens the stream again after it broke.
   useEffect(() => {
-    if (!open || !running || !id) return;
+    if (!active || !running || !id) return;
     const queryKey = conversationKey(id);
     let timer: number | undefined;
     const refresh = (wait: number) => {
@@ -55,7 +57,7 @@ export function useConversation(id: string | null, open: boolean) {
       window.clearTimeout(timer);
       close();
     };
-  }, [open, running, id, client, attempt]);
+  }, [active, running, id, client, attempt]);
 
   const tracking = query.data?.messages.some((m) => m.parts.some((p) => p.type === 'action' && p.state === 'running'));
   return { ...query, running: running || Boolean(tracking), show };

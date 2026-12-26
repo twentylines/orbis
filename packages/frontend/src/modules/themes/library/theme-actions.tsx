@@ -9,7 +9,6 @@ import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/componen
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import {
-  followNow,
   themeRequests,
   usable,
   useInstalledThemes,
@@ -30,7 +29,7 @@ export function useThemeActions() {
   const shown = useShownTheme();
   const installed = useInstalledThemes();
   const store = useStoreThemes();
-  const { busy, problem, run, use, install } = useThemeChanges();
+  const { busy, problem, run, use, install, update } = useThemeChanges();
   const [message, setMessage] = useState('');
   const [removal, setRemoval] = useState<{ theme: InstalledTheme; open: boolean } | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
@@ -56,15 +55,7 @@ export function useThemeActions() {
     if (!theme.update || !manage) return undefined;
     return [
       busy === `update ${theme.id}` ? 'Updating…' : 'Update',
-      () =>
-        void change(
-          `update ${theme.id}`,
-          async () => {
-            await themeRequests.install(theme.id, theme.update);
-            if (using) await followNow();
-          },
-          `${theme.name} was updated.`,
-        ),
+      () => void update(theme, using).then((done) => done && setMessage(`${theme.name} was updated.`)),
     ];
   };
   const restFor = (theme: AnyTheme, menu: RefObject<HTMLButtonElement | null>): Choice[] =>

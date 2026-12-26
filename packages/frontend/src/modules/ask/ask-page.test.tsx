@@ -276,7 +276,7 @@ it('deletes a conversation after a confirmation and starts empty', async () => {
   await userEvent.click(await screen.findByRole('button', { name: 'Delete' }));
   expect(await screen.findByText('No questions yet')).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Earlier questions' }));
-  expect(await screen.findByText(/Nothing changes until/)).toBeInTheDocument();
+  expect(await screen.findByText(/install and set up an app/)).toBeInTheDocument();
 });
 
 it('goes on with its conversation after a reload, and keeps the choice of the model', async () => {

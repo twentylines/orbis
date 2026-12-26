@@ -1,5 +1,14 @@
-import type { AssistantChoice, AssistantModel, AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import type { AssistantChoice, AssistantMode, AssistantModel, AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
 
+export const modes: { id: AssistantMode; name: string; about: string }[] = [
+  { id: 'ask', name: 'Ask', about: 'You allow every change.' },
+  {
+    id: 'auto',
+    name: 'Auto',
+    about: 'Installs and sets up apps by itself. Asks before it deletes, opens something to the internet or changes the server.',
+  },
+  { id: 'full', name: 'Full access', about: 'Never asks. Can delete apps and run any command on this server.' },
+];
 export const providerOf = (program: string) => program.split(':')[0] ?? '';
 export const effortNames: Record<string, string> = { minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'X-high', max: 'Max' };
 export const effortName = (effort: string) => effortNames[effort] ?? effort.charAt(0).toUpperCase() + effort.slice(1);
