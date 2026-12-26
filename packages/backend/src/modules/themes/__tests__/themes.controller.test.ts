@@ -251,6 +251,25 @@ describe('without signing in', () => {
     await call('get', picture).set('Cookie', cookie).expect(401);
   });
 
+  it('shows the theme of the owner in a browser nobody signed in with, when it comes from the store', async () => {
+    const origin = { store: `${'A'.repeat(43)}=`, publisher: null };
+    await app.get(ThemeStoreService).install(folder('hills'), 'catalogue', { expected: { id: 'hills', version: '1.0.0', origin } });
+    await install('lake');
+    await call('put', '/api/themes/mine', 'member').send({ theme: 'hills' }).expect(200);
+    expect((await call('get', '/api/themes/sign-in')).body).toEqual(nothing);
+    await call('put', '/api/themes/mine', 'operator').send({ theme: 'lake', mode: 'dark' }).expect(200);
+    expect((await call('get', '/api/themes/sign-in')).body).toEqual(nothing);
+
+    const { body } = await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills', mode: 'dark' }).expect(200);
+    const seen = await call('get', '/api/themes/sign-in').expect(200);
+    expect(seen.body).toEqual({ theme: 'hills', mode: null, scheme: null, look: body.look });
+    expect(seen.headers['set-cookie']).toBeUndefined();
+    expect((await call('get', body.look.url).expect(200)).headers['content-encoding']).toBe('gzip');
+    expect((await call('get', body.look.url).set('Accept-Encoding', 'identity').expect(200)).headers['content-encoding']).toBeUndefined();
+    const lake = (await call('put', '/api/themes/mine', 'member').send({ theme: 'lake' }).expect(200)).body.look.url;
+    await call('get', lake).expect(401);
+  });
+
   it('believes no cookie that this server did not make', async () => {
     await install('hills');
     const cookie = cookieOf(await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200));

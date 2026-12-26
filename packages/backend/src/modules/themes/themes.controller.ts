@@ -1,6 +1,9 @@
+import { promisify } from 'node:util';
+import { gzip } from 'node:zlib';
 import { isRecord, sameJson, SHA256, UUID_V4 } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import { AuthService } from '@/modules/auth/auth.service';
+import { UserRepository } from '@/modules/user/user.repository';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import {
   BadRequestException,
@@ -43,6 +46,8 @@ import { filesUrl, lookAddress, RefusedTheme, ThemeStoreService } from './theme-
 import { sentFiles, ThemeUpload, ThemeUploadProblems, type Upload } from './theme-upload';
 import { ThemeAuthorGuard, ThemeManagerGuard, ThemeLocalGuard } from './themes.guard';
 
+const packed = promisify(gzip);
+
 function person(request: Request) {
   if (!request.user?.id) throw new UnauthorizedException();
   return request.user.id;
@@ -71,7 +76,15 @@ export class ThemesController {
     private readonly catalogue: ThemeCatalogueService,
     private readonly auth: AuthService,
     private readonly config: ConfigurationService,
+    private readonly users: UserRepository,
   ) {}
+
+  /** The look of the account that used this browser last, or of the owner in a browser nobody signed in with. */
+  private async withoutSession(request: Request) {
+    const account = rememberedAccount(request, this.config.get('jwtSecret'));
+    if (account !== null) return this.store.current(account);
+    return this.store.currentForStrangers((await this.users.getFirstOperator())?.id ?? null);
+  }
 
   @Get()
   @UseGuards(AuthGuard)
@@ -143,12 +156,11 @@ export class ThemesController {
     return this.store.choose(person(request), body);
   }
 
-  /** The look of the account that used this browser last. A browser nobody signed in with gets the one of Orbis. */
   @Get('sign-in')
   @SkipThrottle()
   @Header('Cache-Control', 'private, no-store')
   async signIn(@Req() request: Request) {
-    const { problem: _reason, ...current } = await this.store.current(rememberedAccount(request, this.config.get('jwtSecret')));
+    const { problem: _reason, ...current } = await this.withoutSession(request);
     return current.look ? current : { ...noChoice, look: null };
   }
 
@@ -240,7 +252,7 @@ export class ThemesController {
     const signedIn = isSignedIn(request);
     const name = [file].flat().join('/');
     const found =
-      (await this.store.file(digest, name, signedIn || rememberedAccount(request, this.config.get('jwtSecret')))) ??
+      (await this.store.file(digest, name, signedIn || (await this.withoutSession(request)).look?.id || null)) ??
       (signedIn && request.user?.operator === true ? await this.drafts.file(digest, name) : null);
     // Without a session every other address answers the same, whether there is something or not.
     response.set(harmless);
@@ -254,7 +266,9 @@ export class ThemesController {
       'Content-Type': found.type,
       'Cache-Control': 'private, max-age=31536000, immutable',
     });
-    response.send(found.bytes);
+    const packs = found.type.startsWith('application/json') && request.acceptsEncodings('gzip') === 'gzip';
+    if (packs) response.set({ 'Content-Encoding': 'gzip', Vary: 'Accept-Encoding' });
+    response.send(packs ? await packed(found.bytes) : found.bytes);
   }
 
   @Put(':id/withdrawn')

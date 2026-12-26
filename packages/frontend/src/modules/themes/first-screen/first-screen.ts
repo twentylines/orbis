@@ -1,4 +1,6 @@
 import type { ColourMode } from '@/desktop/colour-mode';
+import { expectedKey } from '../expected-theme';
+import type { ThemeChoice } from '../theme-choice';
 
 /** The screen a page starts with while a theme is in use, written out so that it can be drawn before anything was loaded. */
 export type FirstScreen = {
@@ -35,6 +37,12 @@ export function cleanFirstScreen(markup: ParentNode, more: readonly string[] = [
       if (!allowed.attributes.includes(name) && !name.startsWith('aria-')) element.removeAttribute(name);
   }
 }
+declare global {
+  interface Window {
+    /** The look of the sign-in page, asked before the page itself was loaded. */
+    orbisFirstLook?: Promise<ThemeChoice> | undefined;
+  }
+}
 const names = {
   key: firstScreenKey,
   mark: firstScreenMark,
@@ -43,11 +51,23 @@ const names = {
   look: 'orbis-look',
   session: 'orbis.dashboard.authorization.v1',
   restarted: 'orbis-restarted',
+  expected: expectedKey,
   resetting: ['orbis-reset-startup-v1', 'orbis-reset-startup-phase-v1'],
 };
 
+/** Nothing but the ground of the page, for a theme that this browser has no picture of yet. */
+function emptyScreen(mark: string, look: string, scheme: string | null) {
+  const host = document.createElement('div');
+  host.setAttribute(mark, JSON.stringify([look, scheme]));
+  host.setAttribute('data-empty', '');
+  host.setAttribute('aria-hidden', 'true');
+  Object.assign(host.style, { position: 'fixed', inset: '0', zIndex: '2147483647', background: '#05080e' });
+  document.documentElement.append(host);
+  return host;
+}
+
 /** Runs as text in the head of the page, so it can only use what it is given. */
-function paintFirstScreen(given: typeof names) {
+function paintFirstScreen(given: typeof names, drawEmpty: typeof emptyScreen) {
   try {
     const { pathname, search } = window.location;
     const asked = new URLSearchParams(search).get('look');
@@ -56,6 +76,23 @@ function paintFirstScreen(given: typeof names) {
     if (kept === 'sign-in' && !localStorage.getItem(given.session)) return;
     if (given.resetting.some((key) => sessionStorage.getItem(key) !== null)) return;
     const raw = localStorage.getItem(given.key);
+    const seen = JSON.parse(localStorage.getItem(given.expected) ?? '{}');
+    if (!raw && !localStorage.getItem(given.session) && !seen[seen.last]) {
+      const answer = fetch('/api/themes/sign-in', { cache: 'no-store', redirect: 'error' }).then((response) =>
+        response.ok ? (response.json() as Promise<ThemeChoice>) : Promise.reject(new Error(String(response.status))),
+      );
+      window.orbisFirstLook = answer;
+      answer.then(
+        ({ look, scheme }) => {
+          if (!look || window.orbisFirstLook !== answer) return;
+          const host = drawEmpty(given.mark, look.url, scheme);
+          setTimeout(() => host.remove(), 4000);
+          const files = Object.assign(document.createElement('link'), { rel: 'preload', as: 'fetch', crossOrigin: 'anonymous', href: look.url });
+          document.head.append(files);
+        },
+        () => undefined,
+      );
+    }
     if (!raw || raw.length > given.limit) return;
     const screen = JSON.parse(raw) as FirstScreen;
     if (screen.v !== 1 || /@import|url\((?!\s*["']?data:(image|font)\/)/i.test(screen.css)) return;
@@ -85,7 +122,7 @@ function paintFirstScreen(given: typeof names) {
     // Orbis starts with its own screen then.
   }
 }
-export const firstScreenBootstrap = `(${paintFirstScreen.toString()})(${JSON.stringify(names)})`;
+export const firstScreenBootstrap = `(${paintFirstScreen.toString()})(${JSON.stringify(names)}, ${emptyScreen.toString()})`;
 
 /** The small script in the head looked at what is stored and drew it, so this visit may use it. */
 let isTrusted = false;
@@ -95,6 +132,14 @@ const shown = () => {
   return host;
 };
 export const firstScreenIsUp = () => shown() !== null;
+export function raiseEmptyScreen(look: string, scheme: string | null) {
+  if (!shown()) emptyScreen(firstScreenMark, look, scheme);
+}
+/** There is a picture of the theme on the screen, so nobody misses anything while it loads. */
+export const firstScreenIsDrawn = () => shown()?.hasAttribute('data-empty') === false;
+export function dropEmptyScreen() {
+  if (shown()?.hasAttribute('data-empty')) takeDown();
+}
 const left = new Set<() => void>();
 export function onFirstScreenGone(listener: () => void) {
   left.add(listener);

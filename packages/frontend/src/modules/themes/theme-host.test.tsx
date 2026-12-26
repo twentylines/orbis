@@ -1,7 +1,8 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, stayPlain, type ThemeOfLook } from './active-look';
-import { choiceMayDiffer } from './theme-choice';
+import { firstScreenIsUp } from './first-screen/first-screen';
+import { choiceMayDiffer, readFirstLook } from './theme-choice';
 import { coverSession, currentCover, endSessionCover, openCover, rememberArrival } from './session/session-cover';
 import { ThemeHost } from './theme-host';
 
@@ -200,4 +201,35 @@ test('the first visit of a browser takes the theme of the sign-in page until som
   expect(late()).toBe(false);
   (screen.getByLabelText('Name') as HTMLInputElement).value = 'ada';
   expect(late()).toBe(true);
+});
+
+test('a browser that never showed the theme starts empty and waits for it', async () => {
+  session.isLoggedIn = false;
+  state.answer = async () => Response.json(themed);
+  const first = readFirstLook('sign-in')('sign-in');
+  await pass();
+  await first;
+  expect(state.asked).toEqual(['/api/themes/sign-in']);
+  expect(firstScreenIsUp()).toBe(true);
+  loader.startTheme.mockImplementationOnce(() => new Promise(() => undefined));
+  show();
+  expect(screen.queryByText('Home')).toBeNull();
+  await pass(2500);
+  expect(screen.getByText('Home')).toBeTruthy();
+  expect(firstScreenIsUp()).toBe(false);
+});
+
+test('without a theme the first visit is not covered, and a slow answer does not hold it', async () => {
+  state.answer = async () => Response.json(plain);
+  const first = readFirstLook('sign-in')('sign-in');
+  await pass();
+  await first;
+  expect(firstScreenIsUp()).toBe(false);
+  await pass(6000);
+  state.answer = () => new Promise(() => undefined);
+  const done = vi.fn();
+  void readFirstLook('mine')('mine').then(done);
+  await pass(1000);
+  expect(done).toHaveBeenCalled();
+  expect(firstScreenIsUp()).toBe(false);
 });

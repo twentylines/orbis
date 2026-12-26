@@ -289,4 +289,25 @@ describe('damaged files', () => {
     );
     expect((await start().current(7)).look?.version).toBe('1.0.0');
   });
+
+  it('takes no memory for a theme that nobody asks for', async () => {
+    const store = start();
+    await store.install(folder('hills'), 'file');
+    await store.choose(7, { theme: 'hills' });
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      const read = vi.spyOn(store, 'readPackageFile');
+      await store.current(7);
+      vi.advanceTimersByTime(50 * 60_000);
+      await store.current(7);
+      vi.advanceTimersByTime(50 * 60_000);
+      await store.current(7);
+      expect(read).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(61 * 60_000);
+      expect((await store.current(7)).look?.id).toBe('hills');
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

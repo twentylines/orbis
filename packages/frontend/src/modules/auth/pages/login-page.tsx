@@ -29,6 +29,7 @@ import { LoginForm } from '../components/login-form';
 import { TotpForm } from '../components/totp-form/totp-form';
 import { AuthBack, AuthStages, type AuthStage } from '../components/auth-stages';
 import { IconFingerprint } from '@tabler/icons-react';
+import { readChoiceEarly } from '@/modules/themes/theme-choice';
 import ResetPasswordPage from './reset-password-page';
 import {
   browserPasskeyReason,
@@ -161,6 +162,7 @@ export default () => {
 
   const completeSignIn = async (redirectUrl?: string) => {
     if (!boot.isActive()) return;
+    readChoiceEarly('mine');
     signInHandoff.current = true;
     try {
       forgetAuthenticatedSession(window.sessionStorage);

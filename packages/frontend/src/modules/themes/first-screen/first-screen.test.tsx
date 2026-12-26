@@ -188,3 +188,28 @@ function markupBox() {
   ];
   return boxOf(nodes as never, {}).innerHTML;
 }
+
+test('a browser without a picture asks for the look at once and stays empty when there is a theme', async () => {
+  const look = { id: 'a', name: 'A', version: '1.0.0', api: 1, url: '/themes/a/' };
+  const ask = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({ theme: 'a', mode: null, scheme: 'sage', look }));
+  const visit = async () => {
+    new Function(firstScreenBootstrap)();
+    await vi.advanceTimersByTimeAsync(0);
+    return document.querySelector('[data-orbis-first-screen]');
+  };
+  localStorage.setItem('orbis.dashboard.authorization.v1', 'x');
+  expect(await visit()).toBeNull();
+  localStorage.clear();
+  localStorage.setItem('orbis-theme-expected', JSON.stringify({ last: 'sign-in', 'sign-in': true }));
+  expect(await visit()).toBeNull();
+  expect(ask).not.toHaveBeenCalled();
+  localStorage.clear();
+  expect((await visit())?.childElementCount).toBe(0);
+  expect(await window.orbisFirstLook).toMatchObject({ look });
+  await vi.advanceTimersByTimeAsync(4000);
+  expect(document.querySelector('[data-orbis-first-screen]')).toBeNull();
+  ask.mockImplementation(async () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
+  expect(await visit()).toBeNull();
+  window.orbisFirstLook = undefined;
+  ask.mockRestore();
+});

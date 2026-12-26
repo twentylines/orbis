@@ -63,6 +63,7 @@ export const lookAddress = (
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';
 const retryAfter = 30_000;
+const idleTime = 60 * 60_000;
 const start = { level: 'error', file: 'theme.json', line: 1, column: 1 } as const;
 
 const opensBin = (node: unknown): boolean =>
@@ -112,6 +113,7 @@ export class RefusedTheme extends UnprocessableEntityException {
 export class ThemeStoreService implements OnApplicationBootstrap {
   private readonly writes = new KeyedQueue();
   private readonly loaded = new Map<string, Promise<LoadedTheme | { reason: string; until: number }>>();
+  private readonly idle = new Map<string, NodeJS.Timeout>();
 
   private readonly list: ThemeList;
   private readonly undoable = new Map<string, { key: string; worn: boolean }>();
@@ -441,9 +443,20 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return loaded;
   }
 
+  /** A theme that nobody asks for any more takes no memory. */
+  private forgetLater(digest: string) {
+    clearTimeout(this.idle.get(digest));
+    const timer = setTimeout(() => {
+      this.loaded.delete(digest);
+      this.idle.delete(digest);
+    }, idleTime);
+    this.idle.set(digest, timer.unref());
+  }
+
   async load(theme: ListedTheme): Promise<LoadedTheme | { reason: string }> {
     if (theme.withdrawn) return { reason: `It was withdrawn: ${theme.withdrawn.reason}` };
     if (theme.api > contractVersion) return { reason: 'It was made for a newer Orbis. Update Orbis to use it.' };
+    this.forgetLater(theme.digest);
     const known = this.loaded.get(theme.digest);
     const result = known && (await known);
     if (result && (!('until' in result) || result.until > Date.now())) return result;
@@ -481,6 +494,13 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return this.resolve(await this.choice(who), await this.installed());
   }
 
+  /** What a browser shows that nobody signed in with yet: the look of the owner. A theme that is not from the store may carry private pictures, so it stays hidden. */
+  async currentForStrangers(owner: number | null): Promise<Current> {
+    const [{ theme, scheme }, known] = await Promise.all([this.choice(owner), this.installed()]);
+    const isPublic = known.themes.some(({ id, source }) => id === theme && source === 'catalogue');
+    return this.resolve(isPublic ? { ...noChoice, theme, scheme } : noChoice, known);
+  }
+
   /** What the theme of this account brings itself, so that its own settings for it have no effect. */
   async decides(who: number): Promise<LookPart[]> {
     const { theme: id, scheme } = await this.current(who);
@@ -498,10 +518,10 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return { bin: opensBin(look), widgets: showsWidgets(look) };
   }
 
-  /** One file of a theme. Without a session, `reader` is the account that used this browser last, and only its theme exists. */
-  async file(digest: string, name: string, reader: true | number | null): Promise<{ bytes: Buffer; type: string } | null> {
+  /** One file of a theme. Without a session only the theme that this browser may show exists. */
+  async file(digest: string, name: string, shown: true | string | null): Promise<{ bytes: Buffer; type: string } | null> {
     const theme = (await this.installed()).themes.find((entry) => entry.digest === digest);
-    if (!theme || (reader !== true && (await this.choice(reader)).theme !== theme.id)) return null;
+    if (!theme || (shown !== true && shown !== theme.id)) return null;
     const loaded = await this.load(theme);
     return 'reason' in loaded ? null : readPart(this.packageFile(digest), loaded, name);
   }

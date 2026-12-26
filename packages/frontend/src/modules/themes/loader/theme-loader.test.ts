@@ -444,3 +444,34 @@ test('the sign-in page has no such menu, so Esc three times still leads out of t
   for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
   expect(showWayBack).toHaveBeenCalledWith(expect.objectContaining({ name: 'Theme classic' }), true);
 });
+
+test('the sign-in page waits only for its own pictures, and the desktop for the others', async () => {
+  const [mark, icon] = ['assets/mark.png', 'assets/start.png'];
+  const choice = offerTheme('hills', {
+    css: `[part="login"] { background: url("orbis-asset:${mark}"); } [part="taskbar"] { background: url("orbis-asset:${icon}"); }`,
+    assets: { [mark]: '/files/mark.png', [icon]: '/files/start.png' },
+  });
+  let arrive: (response: Response) => void = () => undefined;
+  answers.set('/files/mark.png', () => new Response('mark'));
+  answers.set(
+    '/files/start.png',
+    () =>
+      new Promise((done) => {
+        arrive = done;
+      }),
+  );
+  const begin = (who: 'sign-in' | 'mine') => loader.startTheme(choice, { who, signal: new AbortController().signal, late: () => false });
+  await begin('sign-in');
+  const text = [...document.querySelectorAll('style[data-orbis-theme-style]')].map(({ textContent }) => textContent).join('');
+  expect(text).toContain('url("blob:');
+  expect(text).toContain('url("/files/start.png")');
+  let isReady = false;
+  const signedIn = begin('mine').then(() => {
+    isReady = true;
+  });
+  await Promise.resolve();
+  expect(isReady).toBe(false);
+  arrive(new Response('icon'));
+  await signedIn;
+  expect(isReady).toBe(true);
+});

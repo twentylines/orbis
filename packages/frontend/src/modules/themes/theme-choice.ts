@@ -1,8 +1,8 @@
 import type { ColourMode } from '@/desktop/colour-mode';
 import { requestJson } from '@/lib/dashboard-json';
-import { forgetFirstScreen } from './first-screen/first-screen';
+import { forgetFirstScreen, raiseEmptyScreen } from './first-screen/first-screen';
 import { noteOperator, staysPlain, type Who } from './active-look';
-import { expectedKey, readExpected } from './expected-theme';
+import { expectedKey, lastSeen, readExpected } from './expected-theme';
 
 export type LookAddress = { id: string; name: string; version: string; api: number; url: string; isReviewed?: boolean };
 export type ThemeChoice = {
@@ -62,7 +62,13 @@ const ask = (who: Who, request: { method?: string; body?: unknown; signal?: Abor
   }) as Promise<ThemeChoice & { manage?: boolean; decides?: unknown }>;
 
 export async function readChoice(who: Who, signal?: AbortSignal): Promise<ThemeChoice> {
-  const { manage, decides: _decides, ...choice } = await ask(who, { signal });
+  const asked = who === 'sign-in' ? window.orbisFirstLook : undefined;
+  window.orbisFirstLook = undefined;
+  const {
+    manage,
+    decides: _decides,
+    ...choice
+  }: Awaited<ReturnType<typeof ask>> = await (asked?.catch(() => ask(who, { signal })) ?? ask(who, { signal }));
   noteOperator(manage === true);
   remember(who, choice.look !== null);
   return choice;
@@ -123,6 +129,22 @@ export function readChoiceEarly(who: Who) {
       if (early === entry) early = undefined;
     },
   );
+}
+const askTime = 1000;
+/**
+ * A browser that has not shown a theme yet asks for the look beside the session, so that it starts with it. The page then stays
+ * empty until the theme is there, instead of showing the look of Orbis first.
+ */
+export function readFirstLook(likely: Who) {
+  const isNew = !lastSeen();
+  if (isNew && !usable(likely)) readChoiceEarly(likely);
+  return async (who: Who) => {
+    if (!isNew || who !== likely) readChoiceEarly(who);
+    if (!isNew || !early) return;
+    const answer = early.promise.catch(() => null);
+    const choice = await Promise.race([answer, new Promise<null>((done) => setTimeout(done, askTime, null))]);
+    if (choice?.look) raiseEmptyScreen(choice.look.url, choice.scheme);
+  };
 }
 const usable = (who: Who) => (early?.who === who && Date.now() - early.at < 5000 ? early : undefined);
 /** True once the early answer named a theme. */
