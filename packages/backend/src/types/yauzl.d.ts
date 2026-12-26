@@ -11,6 +11,7 @@ declare module 'yauzl' {
   type ZipArchive = import('node:events').EventEmitter & {
     entryCount: number;
     eachEntry(): AsyncIterableIterator<ZipEntry>;
+    readLocalFileHeaderPromise(entry: ZipEntry, options: { minimal: true }): Promise<{ fileDataStart: number }>;
     readLocalFileHeaderPromise(entry: ZipEntry): Promise<{
       fileName: Buffer;
       compressionMethod: number;
