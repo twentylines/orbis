@@ -10,7 +10,8 @@ import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
 import { AssistantRunner, previewResult } from './assistant-runner';
-import { showView } from './assistant-view';
+import { pendingView, showView } from './assistant-view';
+import { fillView, sourceOf } from './assistant-view-sources';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
 import { Inject } from '@nestjs/common';
@@ -1356,7 +1357,24 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
-          const result = showView(message, input, conversation.secrets, measured);
+          const asked = sourceOf(input.source);
+          const waiting = asked && input.id === undefined ? pendingView(message, asked) : undefined;
+          if (waiting) changed.next();
+          let result: string;
+          try {
+            const filled = asked && (await fillView(input.source, { app: input.app as string, api: this.api(port, conversation.userId), message }));
+            result = showView(
+              message,
+              { ...input, id: waiting?.id ?? input.id, title: input.title ?? filled?.title ?? 'Storage' },
+              conversation.secrets,
+              measured,
+              filled?.source,
+            );
+          } catch (error) {
+            if (waiting) message.parts.splice(message.parts.indexOf(waiting), 1);
+            changed.next();
+            throw error;
+          }
           run.meter?.add(JSON.stringify(input));
           await this.save(conversation);
           return result;

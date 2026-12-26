@@ -105,7 +105,15 @@ export type AssistantCompaction = {
   at: number;
 };
 /** Something the assistant drew for this answer, in the blocks of widgets. The active theme paints it, and it runs no code. */
-export type AssistantView = { type: 'view'; id: string; title: string; view: AnswerView; at: number };
+export type AssistantView = {
+  type: 'view';
+  id: string;
+  title: string;
+  view: AnswerView;
+  at: number;
+  /** Its kind is known and its numbers are still being read. It takes its room already. */
+  isPending?: true;
+};
 export type AssistantPart =
   | { type: 'text'; text: string }
   | AssistantLook

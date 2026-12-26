@@ -1,0 +1,243 @@
+import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
+import type { AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow } from '@runtipi/common/schemas/theme/answer-kinds';
+import { answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
+import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
+import { isRecord } from '@/common/values';
+import type { AgentApi } from '../agent-access/agent-api';
+import { serverNetwork } from '../agent-access/addresses';
+import { ToolError } from '../agent-access/agent-input';
+import { agentTools } from '../agent-access/agent-tools';
+
+type Input = Record<string, unknown>;
+type Filled = { title: string; source: AnswerViewSource };
+type Wanted = { app?: string; api: AgentApi; message: AssistantMessage };
+type Source = { title: string; kind: Exclude<AnswerKind, 'storage'>; read: (wanted: Wanted) => Promise<AnswerViewSource> };
+
+const shownRows = 6;
+const recordsOf = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
+const amount = (value: unknown) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined);
+const words = (value: unknown) => (typeof value === 'string' ? value : '');
+const readTool = async (name: 'list_apps' | 'get_updates', input: Input, api: AgentApi) => {
+  const value = await agentTools[name]?.run(input, { api, logs: async () => ({ text: '', truncated: false }), wait: async () => undefined });
+  return value;
+};
+const appsOf = async ({ app, api }: Wanted) => {
+  const value = await readTool('list_apps', app ? { search: app } : {}, api);
+  return recordsOf(isRecord(value) ? value.apps : value);
+};
+
+/** Largest first, with everything small in one last row, so that the rows add up to all of it. */
+export function ranked(rows: Omit<BarRow, 'share'>[]): BarRow[] {
+  const sorted = rows.filter(({ value }) => value > 0).sort((one, other) => other.value - one.value);
+  const [shown, rest] = sorted.length > shownRows + 1 ? [sorted.slice(0, shownRows), sorted.slice(shownRows)] : [sorted, []];
+  const full = Math.max(...sorted.map(({ value }) => value), 0) || 1;
+  const others = rest.reduce((sum, { value }) => sum + value, 0);
+  return [
+    ...shown.map((row) => ({ ...row, share: (row.value / full) * 100 })),
+    ...(rest.length ? [{ title: `${rest.length} others`, value: others, share: Math.min(100, (others / full) * 100) }] : []),
+  ];
+}
+
+async function byApp({ api }: Wanted, measure: (container: Input) => number, type: string, detail: string) {
+  const [telemetry, installed] = await Promise.all([api.get('/system/containers'), api.get('/apps/installed')]);
+  if (!isRecord(telemetry) || telemetry.available !== true)
+    throw new ToolError('Docker does not report its containers right now. Try again in a minute.');
+  const names = new Map(
+    recordsOf(isRecord(installed) ? installed.installed : []).flatMap(({ info }) => (isRecord(info) ? [[info.urn, words(info.name)]] : [])),
+  );
+  const totals = new Map<string, Omit<BarRow, 'share'>>();
+  for (const container of recordsOf(telemetry.containers)) {
+    const urn = words(container.appUrn);
+    const title = names.get(urn) || words(container.displayName) || words(container.name);
+    const known = totals.get(urn || title) ?? { title, ...(urn && { icon: urn }), value: 0 };
+    totals.set(urn || title, { ...known, value: known.value + measure(container) });
+  }
+  return answerSource('bars', { detail, rows: ranked([...totals.values()]) }, { 'rows.value': type });
+}
+
+function appRow(app: Input, unhealthy: ReadonlySet<unknown>): AppRow {
+  const task = isRecord(app.lastTask) ? app.lastTask : {};
+  const row = { title: words(app.name), icon: words(app.app) };
+  if (app.status === 'running')
+    return unhealthy.has(app.app)
+      ? { ...row, level: 'warning', state: 'Not answering', line: 'It runs, but its own check fails.', action: 'logs' }
+      : { ...row, level: 'success', state: 'Running' };
+  if (app.status !== 'stopped') return { ...row, level: 'warning', state: words(app.status).replace(/^./, (letter) => letter.toUpperCase()) };
+  if (task.action === 'stop' && task.status === 'succeeded')
+    return { ...row, level: 'success', state: 'Off', line: 'Turned off on purpose', action: 'start' };
+  return {
+    ...row,
+    level: 'error',
+    state: 'Stopped',
+    line: words(task.error).split('\n')[0]?.slice(0, 160) || 'It stopped by itself',
+    action: 'start',
+  };
+}
+
+async function appStates(wanted: Wanted) {
+  const [apps, telemetry] = await Promise.all([appsOf(wanted), wanted.api.get('/system/containers').catch(() => null)]);
+  if (!apps.length) throw new ToolError(wanted.app ? 'That app is not installed. Read list_apps.' : 'No app is installed yet.');
+  const unhealthy = new Set(
+    recordsOf(isRecord(telemetry) ? telemetry.containers : []).flatMap(({ health, appUrn }) => (health === 'unhealthy' ? [appUrn] : [])),
+  );
+  const rows = apps.map((app) => appRow(app, unhealthy));
+  const order = ({ level, action }: AppRow) => ['error', 'warning', 'success'].indexOf(level) + (action ? 0 : 1);
+  rows.sort((one, other) => order(one) - order(other) || one.title.localeCompare(other.title));
+  return answerSource('apps', { running: apps.filter(({ status }) => status === 'running').length, rows: rows.slice(0, 100) });
+}
+
+const places: Record<string, [title: string, icon: string, line?: string]> = {
+  Tailscale: ['Tailscale', 'shield', 'Also away from home'],
+  Domain: ['Your domain', 'world', 'Wherever the domain leads'],
+  'Local domain': ['HTTPS at home', 'lock'],
+};
+async function addresses(wanted: Wanted) {
+  const [app] = wanted.app ? await appsOf(wanted) : [];
+  if (wanted.app && !app) throw new ToolError('That app is not installed. Read list_apps.');
+  const found = recordsOf(app ? app.addresses : (await serverNetwork(wanted.api)).addresses);
+  if (!found.length) throw new ToolError(words(app?.reason) || 'There is no address yet. Read get_app for the reason.');
+  const rows = found.map(({ label, url }) => {
+    const [title, icon, line] = places[words(label)] ?? ['At home', 'home'];
+    return { title, icon, url: words(url), ...(line && { line }) };
+  });
+  return answerSource('addresses', { name: words(app?.name) || 'Orbis', ...(app && { app: words(app.app) }), rows });
+}
+
+async function backups({ api }: Wanted) {
+  const lane = await api.get('/system-backups/history');
+  if (!isRecord(lane) || lane.available !== true)
+    throw new ToolError('Memory Lane is not there on this server. Look for an update with get_updates.');
+  const place = isRecord(lane.place) ? lane.place : {};
+  const run = isRecord(lane.run) ? lane.run : {};
+  const moments = recordsOf(lane.moments).filter(({ at }) => amount(at));
+  moments.sort((one, other) => Number(one.at) - Number(other.at));
+  const last = amount(moments.at(-1)?.at);
+  const broken = words(lane.problem) || (place.state === 'full' && 'The disk is full') || (place.state === 'away' && 'The disk is not connected');
+  const failed = run.status === 'failed' ? words(run.message) || 'The last try failed' : '';
+  const level: AnswerLevel = broken || lane.locked === true ? 'error' : failed || !last ? 'warning' : 'success';
+  return answerSource('backups', {
+    level,
+    line: broken || (lane.locked === true && 'The recovery key is missing') || failed || (last ? 'Backups are fine' : 'No backup yet'),
+    last,
+    next: amount(lane.next),
+    free: amount(place.freeBytes),
+    kept: moments.length,
+    moments: moments.slice(-60).map(({ at, apps }) => ({
+      at: Number(at),
+      level: recordsOf(apps).some(({ complete }) => complete === false) ? ('warning' as const) : ('success' as const),
+    })),
+  });
+}
+
+async function updates({ api }: Wanted) {
+  const value = await readTool('get_updates', {}, api);
+  const found = isRecord(value) ? value : {};
+  const apps = recordsOf(found.apps);
+  const release = isRecord(found.latest) ? words(found.latest.tag) : '';
+  const build = isRecord(found.build) ? words(found.build.version) : '';
+  const rows: ChangeRow[] = [
+    ...(found.orbisUpdateAvailable === true ? [{ title: 'Orbis', icon: 'updates', before: build, after: release }] : []),
+    ...apps.map(({ app, name, version, latest }) => ({
+      title: words(name),
+      icon: words(app),
+      before: String(version ?? ''),
+      after: String(latest ?? ''),
+    })),
+  ];
+  if (!rows.length) throw new ToolError('Everything is up to date. Say so in one sentence, without a view.');
+  return answerSource(
+    'changes',
+    { rows: rows.slice(0, 100), ...(apps.length && { action: 'update', button: apps.length > 1 ? 'Update apps' : 'Update' }) },
+    {},
+    'updates',
+  );
+}
+
+/** What was changed in this answer, out of the approvals and not out of the words of the AI. */
+async function changes({ message }: Wanted) {
+  const rows = message.parts.flatMap((part): ChangeRow[] =>
+    part.type === 'action' && part.state === 'done'
+      ? (part.approval?.changes ?? []).map(({ label, before, after }) => ({
+          title: label,
+          ...(part.subject?.app && { icon: part.subject.app }),
+          before: before ?? '',
+          after,
+        }))
+      : [],
+  );
+  if (!rows.length) throw new ToolError('Nothing was changed in this answer yet.');
+  return answerSource('changes', { rows: rows.slice(0, 100), button: 'Undo', reply: 'Take these changes back' });
+}
+
+async function server({ api }: Wanted) {
+  const [load, sensors, installed] = await Promise.all([
+    api.get('/system/load'),
+    api.get('/system/host-sensors').catch(() => null),
+    api.get('/apps/installed').catch(() => null),
+  ]);
+  if (!isRecord(load)) throw new ToolError('This server does not report its load right now. Try again in a minute.');
+  const hottest = Math.max(0, ...recordsOf(isRecord(sensors) ? sensors.temperatures : []).map(({ celsius }) => amount(celsius) ?? 0));
+  const apps = recordsOf(isRecord(installed) ? installed.installed : []);
+  const running = apps.filter(({ app }) => isRecord(app) && app.status === 'running').length;
+  const share = (title: string, icon: string, value: unknown): FactRow[] => {
+    const percent = amount(value);
+    return percent === undefined ? [] : [{ title, icon, value: String(Math.round(percent)), unit: '%', share: percent }];
+  };
+  return answerSource('facts', {
+    rows: [
+      ...share('Processor', 'processor', load.cpuLoad),
+      ...share('Memory', 'memory', load.percentUsedMemory),
+      ...share('Disk', 'disk', load.percentUsed),
+      ...(hottest ? [{ title: 'Temperature', icon: 'temperature', value: String(Math.round(hottest)), unit: '°C' }] : []),
+      ...(apps.length ? [{ title: 'Apps running', icon: 'apps', value: String(running), unit: `of ${apps.length}` }] : []),
+    ],
+  });
+}
+
+const sources: Record<string, Source> = {
+  apps: { title: 'Apps', kind: 'apps', read: appStates },
+  addresses: { title: 'Addresses', kind: 'addresses', read: addresses },
+  backups: { title: 'Backups', kind: 'backups', read: backups },
+  updates: { title: 'Updates', kind: 'changes', read: updates },
+  changes: { title: 'Changed', kind: 'changes', read: changes },
+  server: { title: 'Server', kind: 'facts', read: server },
+  cpu: { title: 'Processor by app', kind: 'bars', read: (wanted) => byApp(wanted, ({ cpuPercent }) => amount(cpuPercent) ?? 0, 'percent', 'Now') },
+  memory: { title: 'Memory by app', kind: 'bars', read: (wanted) => byApp(wanted, ({ memoryBytes }) => amount(memoryBytes) ?? 0, 'bytes', 'Now') },
+  network: {
+    title: 'Network by app',
+    kind: 'bars',
+    read: (wanted) =>
+      byApp(
+        wanted,
+        ({ receivedBytes, transmittedBytes }) => (amount(receivedBytes) ?? 0) + (amount(transmittedBytes) ?? 0),
+        'bytes',
+        'Since their start',
+      ),
+  },
+};
+export const viewSources = Object.keys(sources);
+export const sourceOf = (name: unknown) => (typeof name === 'string' && Object.hasOwn(sources, name) ? sources[name] : undefined);
+
+/** Orbis reads the numbers itself, so none of them passes through the answer of the AI. */
+export async function fillView(name: unknown, wanted: Wanted): Promise<Filled> {
+  const source = sourceOf(name);
+  if (!source) throw new ToolError(`There is no such source. Use ${viewSources.join(', ')}.`);
+  return { title: source.title, source: await source.read(wanted) };
+}
+
+export const writtenKinds = ['bars', 'facts'] as const;
+/** Numbers only the AI has, for example out of a command. It sends rows, and Orbis ranks and draws them. */
+export function writtenView(kind: unknown, rows: unknown, unit: unknown): AnswerViewSource {
+  const given = recordsOf(rows);
+  if (!given.length) throw new ToolError('Send rows such as [{"title":"Photos","value":12}].');
+  const read = given.map((row) => ({ ...row, title: words(row.title) }));
+  if (read.some(({ title }) => !title)) throw new ToolError('Every row needs a title.');
+  if (kind === 'facts')
+    return answerSource('facts', { rows: read.map((row: Input & { title: string }): FactRow => ({ ...row, value: String(row.value ?? '') })) });
+  if (read.some((row: Input) => amount(row.value) === undefined)) throw new ToolError('Every value of bars is a number. Give bytes as bytes.');
+  return answerSource(
+    'bars',
+    { rows: ranked(read.map((row: Input & { title: string }) => ({ ...row, value: Number(row.value) }))) },
+    { 'rows.value': words(unit) || 'number' },
+  );
+}

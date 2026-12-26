@@ -1,4 +1,5 @@
 import type { TemplateTypes } from '../template-view.js';
+import type { AnswerKind } from './answer-kinds.js';
 import { widgetSources, type WidgetRow, type WidgetValue } from '../widgets.js';
 import type { Message } from './messages.js';
 import { data as knownData, lists as knownLists, type DataName, type ListName, type ValueType, type WidgetIcon, widgetIcons } from './registry.js';
@@ -9,6 +10,8 @@ import { sourceTypes } from './widget-source.js';
 
 /** Checked blocks with the numbers of the assistant in them. `data` are the live values of this server they show besides. */
 export type AnswerView = {
+  /** A kind Orbis draws itself. A theme paints `nodes`, which say the same. */
+  kind?: AnswerKind;
   icon?: WidgetIcon;
   nodes: TemplateNode[];
   types: TemplateTypes;
@@ -19,6 +22,7 @@ export type AnswerView = {
   formulas?: ViewFormula[];
 };
 export type AnswerViewSource = {
+  kind?: AnswerKind;
   icon?: string;
   template: string;
   data?: unknown;
@@ -89,7 +93,12 @@ function readOwn(data: unknown, types: Record<string, string>) {
     }
     if (value.length > answerViewLimits.rows)
       throw new Refused(`"${name}" has more than ${answerViewLimits.rows} entries.`, 'Send the most important ones.');
-    const fields: Record<string, ValueType> = {};
+    // A named type also declares a field that no entry has this time.
+    const fields = Object.fromEntries(
+      Object.entries(types).flatMap(([path, type]) =>
+        path.startsWith(`${name}.`) && (sourceTypes as readonly string[]).includes(type) ? [[path.slice(name.length + 1), type as ValueType]] : [],
+      ),
+    );
     own.lists[key] = value.map((row) => {
       const read_: WidgetRow = {};
       for (const [field, content] of Object.entries(row)) {
@@ -111,7 +120,7 @@ function readOwn(data: unknown, types: Record<string, string>) {
 const served = Object.values(widgetSources).flatMap(({ names }): (DataName | ListName)[] => [...names]);
 
 /** Turns what an AI wrote into something that can be drawn, or says what to correct. */
-export function readAnswerView({ icon, template, data, types = {}, inputs: asked, computed }: AnswerViewSource): {
+export function readAnswerView({ kind, icon, template, data, types = {}, inputs: asked, computed }: AnswerViewSource): {
   view: AnswerView | null;
   messages: Message[];
 } {
@@ -161,6 +170,7 @@ export function readAnswerView({ icon, template, data, types = {}, inputs: asked
   return {
     messages,
     view: {
+      ...(kind && { kind }),
       ...(icon === undefined ? {} : { icon: icon as WidgetIcon }),
       nodes,
       data: uses,
