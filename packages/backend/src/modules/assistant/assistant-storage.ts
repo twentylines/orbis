@@ -68,7 +68,7 @@ function rankedFolders(input: unknown, root: string, used: number) {
     const bytes = bytesOf(one.bytes);
     if (typeof one.folder !== 'string' || !bytes) continue;
     const folder = one.folder.replace(/\/+$/, '');
-    if (folder && folder !== root) distinct.set(folder, { folder, bytes });
+    if (folder && folder !== root.replace(/\/+$/, '')) distinct.set(folder, { folder, bytes });
   }
   const folders = [...distinct.values()].sort((a, b) => b.bytes - a.bytes);
   function split(entries: Folder[]): Folder[] {
@@ -139,12 +139,15 @@ export function storageView(measured: unknown, mount: string): AnswerViewSource 
   const partial = disk.measuring !== true && (disk.partial === true || (disk.measuredAt === undefined && measured.partial === true));
   const overlap = sum > used || (accounted !== undefined && accounted > used);
   const note = [
-    focus && `Only ${focus} was measured. The ring shows the whole disk.`,
+    focus && `Only ${focus} was measured. Space used and free is for the whole disk.`,
     diskStatus(disk),
     partial && (typeof measured.reason === 'string' ? measured.reason : 'Measuring stopped early.'),
     !folders.length && !focus && disk.measuring !== true && !measured.reason && used && 'No folder breakdown is available.',
-    overlap && 'Some folders share data, so together they show more than the disk uses.',
-    !focus && missing > 0 && missing <= used / 100 && 'Up to 1% of used space is unaccounted for.',
+    overlap &&
+      (disk.measuredAt && Number(disk.usedChangeBytes) < 0
+        ? 'Disk use has fallen since these folders were measured.'
+        : 'Some folders share data, so together they show more than the disk uses.'),
+    !focus && missing > 0 && missing <= used / 100 && 'At most 1% of used space is unaccounted for.',
     (Number(measured.omittedMounts) > 0 || measured.truncated === true) && 'Some mounts were left out.',
   ]
     .filter(Boolean)

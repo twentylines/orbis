@@ -690,11 +690,17 @@ export function createFormat({ hour12, locale, timeZone }: { hour12: boolean; lo
   };
 }
 
-function blockText({ name, block = {}, percent, press }: Extract<ViewNode, { type: 'part' }>): string {
+function blockText({ name, block = {}, percent, press }: Extract<ViewNode, { type: 'part' }>, plain: boolean): string {
   const { kind, icon, tone, label, detail, number, unit, text, entries, labels, more } = block;
   const said = [label, detail].filter(Boolean).join(', ');
   const amount = percent === undefined ? '' : percent === null ? missingValue : `${Math.round(percent)}%`;
   const inBrackets = (...words: (string | false | undefined)[]) => `[${words.filter(Boolean).join(' ')}] `;
+  if (plain) {
+    if (name === 'widget.header') return detail ?? '';
+    if (name === 'value') return [number, unit, said].filter(Boolean).join(' ');
+    if (name === 'status' || name === 'button') return '';
+    if (name === 'gauge') return '';
+  }
   if (name === 'widget.header') return inBrackets('heading', icon) + (detail ? `(${detail}) ` : '');
   if (name === 'value') return `${inBrackets('large', tone)}${[number, unit].filter(Boolean).join(' ')} ${said} `;
   if (name === 'gauge' || name === 'progress') return inBrackets(kind ?? 'bar', amount, tone, icon, label);
@@ -708,7 +714,7 @@ function blockText({ name, block = {}, percent, press }: Extract<ViewNode, { typ
 }
 
 /** What a template says, line by line. An AI and a test can read a widget this way without a screen. */
-export function viewText(nodes: readonly ViewNode[]): string {
+export function viewText(nodes: readonly ViewNode[], plain = false): string {
   const lines: string[] = [''];
   const write = (list: readonly ViewNode[]) => {
     for (const node of list) {
@@ -724,7 +730,7 @@ export function viewText(nodes: readonly ViewNode[]): string {
         const inline = node.type === 'element' && ['span', 'strong', 'small', 'img'].includes(node.tag);
         if (!inline) lines.push('');
         if (node.type === 'element' && node.image) lines[lines.length - 1] += node.image.alt ? `[${node.image.alt}]` : '';
-        if (node.type === 'part') lines[lines.length - 1] += blockText(node);
+        if (node.type === 'part') lines[lines.length - 1] += blockText(node, plain);
         if (node.type === 'tabs') lines.push(node.tabs.map(({ label }, at) => (at === node.open ? `[${label}]` : label)).join(' '), '');
         write(node.children);
         if (inline) lines[lines.length - 1] += ' ';

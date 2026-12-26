@@ -1,5 +1,6 @@
 import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
 import type { AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow, SpecRow } from '@runtipi/common/schemas/theme/answer-kinds';
+import { daysOf } from '@runtipi/common/schemas/theme/answer-format';
 import { answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
 import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
 import { isRecord } from '@/common/values';
@@ -34,8 +35,15 @@ const readTool = async (name: 'list_apps' | 'get_updates' | 'disk_use', input: I
   return value;
 };
 const appsOf = async ({ app, api }: Wanted) => {
-  const value = await readTool('list_apps', app ? { search: app } : {}, api);
-  return recordsOf(isRecord(value) ? value.apps : value);
+  const query = app ? { search: app } : {};
+  const apps: Input[] = [];
+  for (;;) {
+    const value = await readTool('list_apps', { ...query, ...(apps.length && { cursor: apps.length }) }, api);
+    apps.push(...recordsOf(isRecord(value) ? value.apps : value));
+    if (apps.length > 100 || (isRecord(value) && (value.partial || Number(value.total) > 100)))
+      throw new ToolError('The app list is incomplete. Use list_apps to check the remaining apps.');
+    if (!isRecord(value) || !value.next || value.next !== apps.length) return app ? apps.filter((one) => one.app === app) : apps;
+  }
 };
 
 /** Largest first, with everything small in one last row, so that the rows add up to all of it. */
@@ -81,7 +89,7 @@ function appRow(app: Input, unhealthy: ReadonlySet<unknown>): AppRow {
     ...row,
     level: 'error',
     state: 'Stopped',
-    line: words(task.error).split('\n')[0]?.slice(0, 160) || 'It stopped by itself',
+    line: words(task.error).split('\n')[0]?.slice(0, 160) || 'The reason is unknown',
     action: 'start',
   };
 }
@@ -124,20 +132,31 @@ async function backups({ api }: Wanted) {
   const moments = recordsOf(lane.moments).filter(({ at }) => amount(at));
   moments.sort((one, other) => Number(one.at) - Number(other.at));
   const last = amount(moments.at(-1)?.at);
-  const broken = words(lane.problem) || (place.state === 'full' && 'The disk is full') || (place.state === 'away' && 'The disk is not connected');
+  const broken =
+    words(lane.problem) ||
+    (place.state === 'full' && 'The disk is full') ||
+    (place.state === 'away' && 'The disk is not connected') ||
+    (place.state === 'wrong' && 'The backup folder is unavailable');
   const failed = run.status === 'failed' ? words(run.message) || 'The last try failed' : '';
-  const level: AnswerLevel = broken || lane.locked === true ? 'error' : failed || !last ? 'warning' : 'success';
+  const history = moments.slice(-60).map(({ at, apps, whole, why }) => ({
+    at: Number(at),
+    level:
+      (whole === false && (why === 'hand' || why === 'schedule')) || recordsOf(apps).some(({ complete }) => complete === false)
+        ? ('warning' as const)
+        : ('success' as const),
+  }));
+  const incomplete = daysOf(history, Date.now(), undefined, 14).filter((day) => day.state === 'warning').length;
+  const warning = failed || (history.at(-1)?.level === 'warning' && 'The last backup was incomplete') || (!last && 'No backup yet');
+  const level: AnswerLevel = broken || lane.locked === true ? 'error' : warning ? 'warning' : 'success';
   return answerSource('backups', {
     level,
-    line: broken || (lane.locked === true && 'The recovery key is missing') || failed || (last ? 'Backups are fine' : 'No backup yet'),
+    line: broken || (lane.locked === true && 'The recovery key is missing') || warning || 'Backups are fine',
     last,
     next: amount(lane.next),
     free: amount(place.freeBytes),
     kept: moments.length,
-    moments: moments.slice(-60).map(({ at, apps }) => ({
-      at: Number(at),
-      level: recordsOf(apps).some(({ complete }) => complete === false) ? ('warning' as const) : ('success' as const),
-    })),
+    moments: history,
+    incomplete,
   });
 }
 
@@ -235,11 +254,12 @@ async function server({ api, peer }: Wanted) {
 
 async function storage({ api, folder, storage, remoteDisk }: Wanted) {
   const input = folder && folder !== '/' ? { folder, depth: 1 } : { depth: 4 };
+  if (folder?.split('/').includes('..')) throw new ToolError('Choose an absolute folder without ..');
   const measured = remoteDisk ? await remoteDisk(input) : await readTool('disk_use', input, api);
   if ('folder' in input && (!isRecord(measured) || measured.folder !== folder))
     throw new ToolError('No folder breakdown is available for that path.');
   const mount = storage ?? mainMount(measured);
-  return { ...storageView(measured, mount), kind: 'storage' as const, title: mount === '/' ? 'Main disk' : mount };
+  return { ...storageView(measured, mount), kind: 'storage' as const, title: mount === '/' ? 'Main disk' : mount.slice(0, 80) };
 }
 
 const sources: Record<string, Source> = {

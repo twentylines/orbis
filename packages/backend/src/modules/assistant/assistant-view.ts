@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import type { AssistantMessage, AssistantView } from '@runtipi/common/schemas/assistant';
 import type { AnswerKind } from '@runtipi/common/schemas/theme/answer-kinds';
 import { readAnswerView, type AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
-import { createFormat, resolveTemplate, viewText } from '@runtipi/common/schemas/template-view';
+import { figuresIn, sizesIn } from '@runtipi/common/schemas/theme/answer-format';
+import { createFormat, resolveTemplate, viewText, type FormatValue } from '@runtipi/common/schemas/template-view';
 import { isRecord } from '@/common/values';
 import { ToolError } from '../agent-access/agent-input';
 import { privateName, type Secrets } from './assistant-secrets';
@@ -67,8 +68,34 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
     throw new ToolError('Keep the views in one answer under 256 KiB. Send fewer rows or replace a view.');
   if (previous) message.parts[message.parts.indexOf(previous)] = part;
   else message.parts.push(part);
-  const note = 'The person sees this view. Never repeat its figures or rows in text or a table, add only what it does not say.';
-  if (!known) return JSON.stringify({ id: part.id, note });
-  const shown = viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' })));
-  return JSON.stringify({ id: part.id, shown, note: `${note} A figure you need in a sentence is written exactly as shown.` });
+  if (!known) return JSON.stringify({ id: part.id, note: 'Shown. Do not repeat.' });
+  const format = createFormat({ hour12: false, locale: 'en' });
+  const rows = view.lists['own.rows'] ?? [];
+  const disks = view.lists['own.disks'] ?? [];
+  const type = view.types.lists['own.rows']?.value;
+  const figure =
+    view.kind === 'storage'
+      ? sizesIn([
+          Number(view.values['own.total']),
+          Number(view.values['own.free']),
+          ...rows.map((row) => Number(row.used)),
+          ...disks.map((disk) => Number(disk.used)),
+        ])
+      : view.kind === 'bars'
+        ? figuresIn(
+            type,
+            rows.map((row) => Number(row.value)),
+          )
+        : undefined;
+  const write: FormatValue = (value, unit, as) => {
+    if (filled && figure && typeof value === 'number' && unit === (view.kind === 'storage' ? 'bytes' : type)) {
+      const amount = figure(value);
+      return amount.unit === '%' ? `${amount.number}%` : [amount.number, amount.unit].filter(Boolean).join(' ');
+    }
+    return format(value, unit, as);
+  };
+  const summary = viewText(resolveTemplate(view.nodes, view, write), !!filled);
+  const full = view.values['own.full'];
+  const shown = filled && view.kind === 'storage' && typeof full === 'number' ? `${format(full, 'percent')} used\n${summary}` : summary;
+  return JSON.stringify({ id: part.id, shown });
 }

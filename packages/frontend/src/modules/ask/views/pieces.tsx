@@ -1,3 +1,4 @@
+import type { Figure } from '@runtipi/common/schemas/theme/answer-format';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import {
   IconBox,
@@ -18,7 +19,7 @@ import {
 import { type CSSProperties, Fragment, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { WidgetPicture } from '@/modules/widgets/widget-icons';
-import { type Figure, keysOf, numberOf, textOf } from './view-data';
+import { keysOf, numberOf, textOf } from './view-data';
 
 export const vars = (values: Record<`--${string}`, number | string>) => values as CSSProperties;
 

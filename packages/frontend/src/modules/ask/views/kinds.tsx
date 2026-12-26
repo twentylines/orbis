@@ -1,3 +1,4 @@
+import { daysOf, figuresIn, sizesIn } from '@runtipi/common/schemas/theme/answer-format';
 import { IconAlertTriangle, IconArrowNarrowRight, IconCheck, IconCopy } from '@tabler/icons-react';
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
@@ -8,7 +9,7 @@ import { copyText } from '@/lib/clipboard';
 import { useMinute, useWidgetFormat } from '@/modules/widgets/widget-data';
 import { WidgetPicture } from '@/modules/widgets/widget-icons';
 import { Amount, barOf, Bars, Head, Picture, Ring, Spec, vars, Written } from './pieces';
-import { daysOf, figuresIn, folderName, fromNow, keysOf, numberOf, sizesIn, textOf, type ViewData } from './view-data';
+import { folderName, fromNow, keysOf, numberOf, textOf, type ViewData } from './view-data';
 
 export type KindProps = {
   title: string;
@@ -48,7 +49,7 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
     ...(restUsed ? [{ title: `${rest.length} others`, icon: '', share: share(restUsed), figure: size(restUsed) }] : []),
     ...(missing > used / 100 ? [{ title: 'Not accounted for', icon: '', share: share(missing), figure: size(missing), isMissing: true }] : []),
   ];
-  const note = sum > used * 1.02 ? 'Some folders share data, so together they show more than the disk uses.' : text('note');
+  const note = text('note') || (sum > used * 1.02 ? 'Some folders share data, so together they show more than the disk uses.' : '');
   return (
     <div className="view-card view-storage">
       <div className="view-disk">

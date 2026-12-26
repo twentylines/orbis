@@ -17,7 +17,17 @@ export type AnswerData = {
   bars: { detail?: string; rows: BarRow[] };
   apps: { running: number; rows: AppRow[] };
   addresses: { name: string; app?: string; rows: AddressRow[] };
-  backups: { last?: number; next?: number; level: AnswerLevel; line?: string; used?: number; free?: number; kept: number; moments: MomentRow[] };
+  backups: {
+    last?: number;
+    next?: number;
+    level: AnswerLevel;
+    line?: string;
+    used?: number;
+    free?: number;
+    incomplete?: number;
+    kept: number;
+    moments: MomentRow[];
+  };
   changes: { button?: string; reply?: string; action?: 'update'; rows: ChangeRow[] };
   facts: { rows: FactRow[] };
   /** This server or a paired one. `latency` is in milliseconds, and `url` opens it. */
@@ -69,7 +79,9 @@ ${list(
 <if data="own.last"><part name="fact" label="Last">{own.last}</part></if>
 <if data="own.next"><part name="fact" label="Next">{own.next}</part></if>
 <if data="own.used"><part name="fact" label="Size">{own.used}</part></if>
-<part name="fact" label="Kept">{own.kept}</part>`,
+<part name="fact" label="Kept">{own.kept}</part>
+<if data="own.free"><part name="fact" label="Free">{own.free}</part></if>
+<if data="own.incomplete" above="0"><part name="fact" label="Incomplete days">{own.incomplete}</part></if>`,
     types: { level: 'level', last: 'date', next: 'date', used: 'bytes', free: 'bytes', 'moments.at': 'date', 'moments.level': 'level' },
   },
   changes: {
@@ -117,7 +129,7 @@ const fields: { [Kind in keyof AnswerData]: { own?: Plain; rows: Plain } } = {
   bars: { own: { detail: null }, rows: {} },
   apps: { rows: { line: '', action: '' } },
   addresses: { rows: { line: '' } },
-  backups: { own: { last: null, next: null, line: '', used: null }, rows: {} },
+  backups: { own: { last: null, next: null, line: '', used: null, free: null, incomplete: 0 }, rows: {} },
   changes: { own: { action: '', reply: '', button: '' }, rows: {} },
   facts: { rows: { line: '', unit: '' } },
   server: { own: { model: '', address: '', url: '', latency: null, cpu: null, memory: null, disk: null }, rows: {} },

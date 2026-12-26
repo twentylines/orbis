@@ -1,10 +1,11 @@
+import { sizesIn } from '@runtipi/common/schemas/theme/answer-format';
 import type { AssistantView } from '@runtipi/common/schemas/assistant';
 import { type AnswerData, answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
 import { readAnswerView } from '@runtipi/common/schemas/theme/answer-view';
 import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { AnswerCard } from './answer-card';
-import { folderName, sizesIn } from './view-data';
+import { folderName } from './view-data';
 
 const pressed = vi.hoisted(() => vi.fn());
 vi.mock('@/modules/widgets/template-actions', () => ({
