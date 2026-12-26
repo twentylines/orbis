@@ -481,6 +481,10 @@
   --back: 8.9cqi;
   background: var(--orbis-tint);
 }
+/* The date stands where the hour hand is not. */
+:where(:root:not([data-orbis-theme]) [part="clock"][data-hour] > [part="clock.date"]) {
+  inset-block: auto 63.4%;
+}
 :where(:root:not([data-orbis-theme]) [part="clock.minute"]) {
   --long: 28.2cqi;
 }

@@ -251,15 +251,17 @@ function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
   const at = new Date(now);
   const day = `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${at.getDate()}`;
   const [time, date] = [format(now, 'time'), format(now, 'date')];
+  const hour = (at.getHours() % 12) * 30 + at.getMinutes() / 2;
   return (
     <div
       ref={ref}
       part="clock"
       data-kind={kind}
+      data-hour={hour > 90 && hour < 270 ? 'low' : undefined}
       role="img"
       aria-label={`${time}, ${date}`}
       style={numbers({
-        '--orbis-hour': (at.getHours() % 12) * 30 + at.getMinutes() / 2,
+        '--orbis-hour': hour,
         '--orbis-minute': at.getMinutes() * 6,
         '--orbis-second': seconds ? start : undefined,
       })}

@@ -43,6 +43,13 @@ export async function requestJson(url: string, { refused, unreadable, limit, ...
   }
 }
 
+/** The server says what is wrong in words for people. Only when it says nothing, `otherwise` does. */
+export async function refusal(response: Response, otherwise = 'Orbis did not answer. Try again.') {
+  const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
+  const message = typeof body?.message === 'string' && /\s/.test(body.message) ? body.message : otherwise;
+  return Object.assign(new Error(message), { status: response.status });
+}
+
 export async function readJson<T>(url: string, signal: AbortSignal, failure: string, cache?: RequestCache): Promise<T> {
   const response = await dashboardFetch(url, { credentials: 'same-origin', signal, cache });
   if (!response.ok) throw new Error(failure);

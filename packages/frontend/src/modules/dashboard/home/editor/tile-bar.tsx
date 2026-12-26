@@ -92,7 +92,7 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
           height: `${h.value}px`,
           transform: `translate(${x.value}px, ${y.value}px) scale(${0.4 + 0.6 * up.value})`,
           transformOrigin: above ? '50% 100%' : '50% 0',
-          opacity: up.value > 0.98 ? '' : String(clamp(up.value * 1.7)),
+          opacity: up.value > 0.98 ? '1' : String(clamp(up.value * 1.7)),
         });
         if (thumb.current) {
           thumb.current.style.width = `${thumbW.value}px`;
@@ -117,6 +117,7 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
   useLayoutEffect(() => frames.wake(), [frames, tools, open]);
   useLayoutEffect(() => {
     if (!focus || key === undefined) return;
+    bar.current?.toggleAttribute('data-on', true);
     (row.current?.querySelector<HTMLElement>('[aria-pressed="true"]') ?? row.current?.querySelector('button'))?.focus({ preventScroll: true });
   }, [focus, key]);
 

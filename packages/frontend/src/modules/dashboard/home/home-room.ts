@@ -6,7 +6,7 @@ import { across, columnsOf, pack, type Room, type Tile } from './home-layout';
 
 export const tilesOf = (grid: HTMLElement) =>
   new Map([...grid.querySelectorAll<HTMLElement>('[data-home-tile]')].map((element) => [element.dataset.homeTile ?? '', element]));
-export const contentOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>(':scope > .workspace-widget-content');
+export const contentOf = (tile: HTMLElement) => tile.querySelector<HTMLElement>(':scope > .workspace-widget-content:not(.home-old)');
 const pixels = (value: string) => Number.parseFloat(value) || 0;
 
 /** The columns of Home on this screen, in pixels that no transform changes. */

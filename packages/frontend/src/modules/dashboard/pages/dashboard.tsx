@@ -191,12 +191,10 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     if (wantsEditor && loaded) void edit();
   }, [wantsEditor, loaded]);
   const changeDraft = useCallback((draft: HomeDraft) => setEditor((now) => now && { ...now, draft }), []);
-  const endEditing = () => {
-    setEditor((now) => now && { ...now, active: false });
-    editToggle.current?.focus({ preventScroll: true });
-  };
+  const endEditing = () => setEditor((now) => now && { ...now, active: false });
   const leaveEditor = () => {
     setEditor(undefined);
+    if (!grid.current?.contains(document.activeElement)) editToggle.current?.focus({ preventScroll: true });
     if (wantsEditor) void navigate(pathname, { replace: true });
   };
   useLayoutEffect(() => {
@@ -503,6 +501,7 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
           <homeEditor.Component
             key={`${editor.view} ${editor.columns}`}
             grid={grid}
+            opener={editToggle}
             view={editor.view}
             columns={editor.columns}
             userId={userId}

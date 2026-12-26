@@ -21,15 +21,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { requestJson } from '@/lib/dashboard-json';
+import { refusal, requestJson } from '@/lib/dashboard-json';
 import { useLook } from '@/modules/themes/active-look';
 
-/** The server says what is wrong in words for people. Only when it says nothing, this does. */
-export async function refusal(response: Response) {
-  const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
-  const message = typeof body?.message === 'string' && /\s/.test(body.message) ? body.message : 'Orbis did not answer. Try again.';
-  return Object.assign(new Error(message), { status: response.status });
-}
 /** The server refused it or no longer has it. What was read before is not for this person any more. */
 const isWithdrawn = (error: Error | null) => [401, 403, 404, 410].includes((error as { status?: number } | null)?.status ?? 0);
 const read = <Answer>(url: string, signal: AbortSignal, timeout = 20_000) =>

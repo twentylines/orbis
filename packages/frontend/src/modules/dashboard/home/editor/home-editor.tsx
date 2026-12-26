@@ -6,7 +6,7 @@ import { createPortal, flushSync } from 'react-dom';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { Switch } from '@/components/ui/Switch/Switch';
-import { DockTools } from '@/desktop/dock-tools';
+import { DockTools, useDockInUse } from '@/desktop/dock-tools';
 import { defaultDesktopPreferences, useDesktopPreferences, type WidgetId, widgetIds } from '@/desktop/preferences';
 import { maximumHomePins } from '@/desktop/workspace-apps';
 import { type HomeView, type SmallCard, toolbarActionIds } from '@/desktop/workspace-layout';
@@ -31,6 +31,8 @@ import './home-editor.css';
 
 export type HomeEditorProps = {
   grid: RefObject<HTMLElement | null>;
+  /** What opened the editor. */
+  opener: RefObject<HTMLElement | null>;
   view: HomeView;
   columns: number;
   userId: number;
@@ -74,7 +76,7 @@ export function HomeEditor(props: HomeEditorProps) {
   const gestures = useRef<HomeGestures>(undefined);
   const drawer = useRef<DrawerHandle>(null);
   const add = useRef<HTMLButtonElement>(null);
-  const done = useRef<HTMLButtonElement>(null);
+  const cancel = useRef<HTMLButtonElement>(null);
   const now = useRef(draft);
   const base = useRef(saved);
   const [past, setPast] = useState<HomeDraft[]>(draft === start ? [] : [start]);
@@ -85,6 +87,7 @@ export function HomeEditor(props: HomeEditorProps) {
   const [saving, setSaving] = useState(false);
   const [failure, setFailure] = useState<string>();
   const [newer, setNewer] = useState<SavedHome>();
+  const [replacing, setReplacing] = useState(false);
   const [library, setLibrary] = useState<{ key: number; open: boolean; make?: true; review?: string }>({ key: 0, open: false });
   const [place, setPlace] = useState<DrawerPlace>({ sheet: view === 'phone', fit: 1, unit: 180, gap: 18, pad: 18, columns: 2 });
   const { preferences, update } = useDesktopPreferences();
@@ -93,6 +96,12 @@ export function HomeEditor(props: HomeEditorProps) {
   const changed = markOf(now.current) !== markOf(start);
   const state = useRef({ open, chosen, asking, changed });
   state.current = { open, chosen, asking, changed };
+
+  const [focusAfter] = useState(() => ({
+    get current() {
+      return (latest.current.active ? cancel : latest.current.opener).current;
+    },
+  }));
 
   const page = grid.current?.closest<HTMLElement>('.page-window') ?? null;
   const layer = page ?? grid.current?.closest<HTMLElement>('.desktop') ?? document.body;
@@ -464,11 +473,12 @@ export function HomeEditor(props: HomeEditorProps) {
     setAsking(false);
     try {
       // Saving may have stopped between the two places it writes to.
-      if (base.current !== saved) await save.sendWidgets(saved.places);
+      if (base.current !== saved && !newer) await save.sendWidgets(saved.places);
     } catch (error) {
       return setFailure((error as Error).message);
     }
     back(start);
+    if (newer) update({ workspace: newer.workspace });
     end('Nothing was changed.');
   };
   const finish = async (over = false) => {
@@ -480,7 +490,10 @@ export function HomeEditor(props: HomeEditorProps) {
     try {
       const next = savedHome(now.current, view, columns, base.current.places.order);
       const server = await save.read();
-      if (!over && textOf(server) !== textOf(base.current)) return setNewer(server);
+      if (!over && textOf(server) !== textOf(base.current)) {
+        setNewer(server);
+        return setReplacing(true);
+      }
       if (textOf(next.places) !== textOf(server.places)) {
         await save.sendWidgets(next.places);
         base.current = { ...server, places: next.places };
@@ -536,7 +549,13 @@ export function HomeEditor(props: HomeEditorProps) {
     document.addEventListener('pointerdown', away, true);
     return () => document.removeEventListener('pointerdown', away, true);
   }, [active, sheet]);
-  useEffect(() => add.current?.focus({ preventScroll: true }), []);
+
+  const docked = useDockInUse();
+  // The bar lets nobody in before it has made room.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: The bar is the reason to try again.
+  useEffect(() => {
+    if (!state.current.open) add.current?.focus({ preventScroll: true });
+  }, [docked]);
 
   const target = chosen?.target;
   useLayoutEffect(() => {
@@ -709,10 +728,15 @@ export function HomeEditor(props: HomeEditorProps) {
         <IconArrowBackUp aria-hidden="true" />
         <span>Undo</span>
       </button>
-      <button type="button" part="button" onClick={() => (changed || base.current !== saved ? setAsking(true) : end('Nothing was changed.'))}>
+      <button
+        ref={cancel}
+        type="button"
+        part="button"
+        onClick={() => (changed || base.current !== saved ? setAsking(true) : end('Nothing was changed.'))}
+      >
         Cancel
       </button>
-      <button ref={done} type="button" part="button" data-main data-kind="primary" aria-busy={saving} onClick={() => void finish()}>
+      <button type="button" part="button" data-main data-kind="primary" aria-busy={saving} onClick={() => void finish()}>
         Done
       </button>
     </>
@@ -818,29 +842,24 @@ export function HomeEditor(props: HomeEditorProps) {
         cancelLabel="Keep editing"
         intent="danger"
         isOpen={asking}
+        restoreFocusTo={focusAfter}
         onClose={() => setAsking(false)}
         onConfirm={() => void discard()}
       >
-        Home goes back to how it was.
+        {newer ? 'You get Home from the other window.' : 'Home goes back to how it was.'}
       </ConfirmDialog>
       <ConfirmDialog
-        title="Home was changed in another window"
-        submitLabel="Save mine"
-        cancelLabel="Use the newer version"
+        title="Replace the newer Home?"
+        submitLabel="Replace"
         intent="danger"
-        isOpen={newer !== undefined}
-        onClose={() => {
-          setNewer(undefined);
-          back(start);
-          if (newer) update({ workspace: newer.workspace });
-          end('This is the newer version.');
-        }}
+        isOpen={replacing}
+        onClose={() => setReplacing(false)}
         onConfirm={() => {
-          setNewer(undefined);
+          setReplacing(false);
           void finish(true);
         }}
       >
-        Saving yours replaces it.
+        It was changed in another window.
       </ConfirmDialog>
     </>
   );

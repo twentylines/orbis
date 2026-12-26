@@ -472,6 +472,7 @@
     inset 0 0 0 1px var(--desktop-line),
     0 12px 28px rgb(0 0 0 / 28%);
   color: var(--desktop-ink);
+  opacity: 0;
   visibility: hidden;
 }
 .home-tools[data-on] {

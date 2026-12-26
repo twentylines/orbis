@@ -1,3 +1,4 @@
+import { refusal } from '@/lib/dashboard-json';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DesktopPreferencesContext as Context } from './preferences-context';
 import { useLook } from '@/modules/themes/active-look';
@@ -737,7 +738,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       const next = { ...baseline, ...value };
       if (!isPreferences(next)) throw new Error('Invalid settings. Try again.');
       const response = await putPreferences(next, generation);
-      if (!response.ok) throw new Error('The settings could not be saved. Try again.');
+      if (!response.ok) throw await refusal(response, 'The settings could not be saved. Try again.');
       if (typeof value.showLogicalProcessors === 'boolean') {
         const saved: unknown = await response.json();
         if (!isPreferences(saved)) throw new Error('The saved preferences could not be verified.');

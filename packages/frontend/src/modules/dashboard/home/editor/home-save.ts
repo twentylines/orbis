@@ -1,7 +1,7 @@
-import { requestJson } from '@/lib/dashboard-json';
+import { refusal, requestJson } from '@/lib/dashboard-json';
 import { isPreferences, normaliseWorkspace, useDesktopPreferences, type WorkspacePreferences } from '@/desktop/preferences';
 import type { HomeView } from '@/desktop/workspace-layout';
-import { refusal, useWidgetPlace } from '@/modules/widgets/widget-data';
+import { useWidgetPlace } from '@/modules/widgets/widget-data';
 import type { WidgetPlaceContent } from '@runtipi/common/schemas/widgets';
 import type { HomeDraft } from '../home-content';
 

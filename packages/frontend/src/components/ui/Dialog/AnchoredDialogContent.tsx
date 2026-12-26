@@ -191,7 +191,7 @@ export function AnchoredDialogContent({
       data-painted-confirmation={morph || undefined}
       hideClose={(action && !(form && kind === 'dialog')) || props.hideClose}
       closeDisabled={closeDisabled}
-      restoreFocusTo={anchor}
+      restoreFocusTo={props.restoreFocusTo ?? anchor}
       onOpenAutoFocus={(event) => {
         outside.current = null;
         props.onOpenAutoFocus?.(event);
