@@ -85,6 +85,8 @@ export async function appContext(api: AgentApi) {
   return { ...network, tasks };
 }
 
+export const stoppedOnRequest = 'It was stopped on request. It did not crash.';
+
 export function appStatus({ app, info, metadata }: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {
   if (!app) return { addresses: [] };
   const urn = String(info.urn);
@@ -109,7 +111,7 @@ export function appStatus({ app, info, metadata }: InstalledApp, context: Awaite
     ...(!running && {
       reason:
         current && task?.action === 'stop' && task.status === 'succeeded'
-          ? 'The last stop request succeeded.'
+          ? stoppedOnRequest
           : 'The cause is unknown. The last task, if shown, is evidence only.',
     }),
   };
