@@ -65,7 +65,9 @@ import type {
 import {
   type Observable,
   Subject,
-  throttleTime,
+  auditTime,
+  switchMap,
+  distinctUntilChanged,
   ignoreElements,
   endWith,
   concat,
@@ -852,9 +854,11 @@ export class AssistantService implements OnModuleDestroy {
       };
       return concat(
         run.changed.pipe(
-          throttleTime(24, undefined, { leading: true, trailing: true }),
-          takeUntil(run.changed.pipe(ignoreElements(), endWith(undefined))),
           startWith(undefined),
+          map(() => run.message.now ?? run.message.parts.at(-1)),
+          distinctUntilChanged(),
+          switchMap(() => run.changed.pipe(auditTime(80), startWith(undefined))),
+          takeUntil(run.changed.pipe(ignoreElements(), endWith(undefined))),
           map(now),
         ),
         defer(() => from([now()])),

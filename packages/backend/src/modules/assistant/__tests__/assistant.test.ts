@@ -749,11 +749,14 @@ it('delivers a first word immediately and flushes the last one on completion', a
     const part = data.message?.parts.at(-1);
     if (part?.type === 'text') updates.push(part.text);
   });
-  run.message.parts.push({ type: 'text', text: 'First' });
+  run.changed.next();
+  const word = { type: 'text' as const, text: 'First' };
+  run.message.parts.push(word);
   run.changed.next();
   expect(updates).toEqual(['First']);
-  run.message.parts.push({ type: 'text', text: 'Last' });
+  word.text = 'Last';
   run.changed.next();
+  expect(updates).toEqual(['First']);
   finish.resolve();
   await run.over;
   expect(events.closed).toBe(true);
