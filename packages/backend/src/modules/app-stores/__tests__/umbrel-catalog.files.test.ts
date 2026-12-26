@@ -363,10 +363,46 @@ describe('Umbrel package translation', () => {
       ['CMD', 'wget', 'http://localhost:3000/health'],
       ['CMD', 'wget', 'http://127.0.0.1:3000/health'],
     ],
+    [
+      ['CMD-SHELL', 'curl -fsS "http://$$(hostname -i):2288/api/health"'],
+      ['CMD-SHELL', 'curl -fsS "http://127.0.0.1:2288/api/health"'],
+    ],
     ['curl https://localhost/ || pg_isready -h localhost', 'curl https://127.0.0.1/ || pg_isready -h localhost'],
   ])('asks an app over IPv4 whether it is ready: %j', (test, asked) => {
     const { compose } = translate(web({ healthcheck: { test, interval: '30s' } }));
     expect(compose?.services.web?.healthcheck).toEqual({ test: asked, interval: '30s' });
+  });
+  it('gives ArchiveBox its non-root data owner without overriding a package user', () => {
+    const image = 'archivebox/archivebox:0.9.77@sha256:f63170551ec48d7aa087c71e2d093156dbf4b4ed8680e2f97f22483e3bc71e55';
+    expect(translate(web({ image })).compose?.services.web?.user).toBe('911:911');
+    expect(translate(web({ image, user: '1000' })).compose?.services.web?.user).toBe('1000');
+  });
+  it('gives a wallet binding only its first IP one reachable address and no shared aliases', () => {
+    const entrypoint = ['/bin/sh', '-c', 'exec ./bisonw --webaddr $(hostname -I|cut -d\\  -f1 ):5758'];
+    const { compose } = translate(web({ entrypoint }));
+    if (!compose) throw new Error('Expected supported Compose');
+    const output = parse(new DockerComposeBuilder().getDockerCompose(compose, protectedForm, urn, '10.0.0.0/24'));
+    const main = output.services[Object.keys(output.services)[0] as string];
+    expect(main.networks).toEqual({ tipi_main_network: { gw_priority: 1 } });
+    expect(main.labels['io.orbis.umbrel']).toBe('true');
+  });
+  it('makes an in-memory mount explicit even when the image declares its own volume there', () => {
+    const { compose } = translate(web({ tmpfs: ['/data'] }));
+    expect(compose?.services.web?.volumes).toEqual(['${APP_DATA_DIR}/data:/app/data', { type: 'tmpfs', target: '/data' }]);
+    expect(compose?.services.web).not.toHaveProperty('tmpfs');
+    expect(translate(web({ tmpfs: ['/data:size=4096'] })).compose?.services.web?.tmpfs).toEqual(['/data:size=4096']);
+  });
+  it('checks guacd before the startup deadline and keeps explicit checks', () => {
+    const image = 'guacamole/guacd:1.6.0@sha256:8974eaa9ba32f713daf311e7cc8cd7e4cdfba1edea39eed75524e78ef4b08f4f';
+    expect(translate(web({ image })).compose?.services.web?.healthcheck).toEqual({ interval: '10s' });
+    const healthcheck = { test: ['CMD', 'true'] };
+    expect(translate(web({ image, healthcheck })).compose?.services.web?.healthcheck).toEqual(healthcheck);
+  });
+  it('waits for MariaDB to accept TCP connections instead of its temporary setup socket', () => {
+    const test = ['CMD-SHELL', 'mysqladmin ping -h localhost -u $$MYSQL_USER --password=$$MYSQL_PASSWORD'];
+    const { compose } = translate({ services: { ...web({ depends_on: ['db'] }).services, db: { image: 'mariadb:10.11.8', healthcheck: { test } } } });
+    expect(compose?.services.db?.healthcheck).toEqual({ test: ['CMD-SHELL', test[1]?.replace('localhost', '127.0.0.1')] });
+    expect(compose?.services.web?.depends_on).toEqual({ db: { condition: 'service_healthy' } });
   });
   it('refuses an image that is not public, but not the next one of the app', () => {
     const image = 'ghcr.io/sikkalabs/sikka:0.2.0@sha256:9472a9f214e812685bb8a6b829755bbbdb196fe8beccaad19f0d2116590af417';

@@ -37,6 +37,26 @@ it('recognises only helpers that ended well and that Docker leaves alone', () =>
     expect(hasFinished(container({ state }), awaited)).toBe(false);
 });
 
+it('recognises pre-label Umbrel helpers only in the matching managed project and service namespace', () => {
+  const prefix = 'umbrel_d42269c90e6f4616f4e6_';
+  const labels = {
+    'runtipi.managed': 'true',
+    'runtipi.appurn': 'affine:hist',
+    'com.docker.compose.project': 'affine_hist',
+    'com.docker.compose.service': `${prefix}web`,
+    'com.docker.compose.depends_on': `${prefix}migration:service_completed_successfully:false,other:service_completed_successfully:false`,
+  };
+  expect([...awaitedHelpers([labels])]).toEqual([`affine_hist/${prefix}migration`]);
+  const changes: Record<string, string>[] = [
+    { 'runtipi.managed': 'false' },
+    { 'io.orbis.umbrel': 'false' },
+    { 'com.docker.compose.project': 'other_hist' },
+    { 'com.docker.compose.service': 'web' },
+    { 'runtipi.appurn': 'other:hist', 'com.docker.compose.project': 'other_hist' },
+  ];
+  for (const change of changes) expect(awaitedHelpers([{ ...labels, ...change }]).size).toBe(0);
+});
+
 it('finds helpers in a Compose file', () => {
   const db = { restart: 'unless-stopped' };
   expect(hasHelpers({ services: { db, web: { ...db, depends_on: { db: { condition: 'service_healthy' } } } } })).toBe(false);

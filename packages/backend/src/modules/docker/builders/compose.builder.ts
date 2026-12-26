@@ -293,7 +293,10 @@ export class DockerComposeBuilder {
     }
 
     const services = Object.values(inputCopy.services).filter(Boolean);
-    const hasMultipleServices = services.length > 1 || Boolean(umbrel);
+    const entrypoint = services[0]?.entrypoint;
+    const bindsFirstAddress =
+      Array.isArray(entrypoint) && entrypoint.some((part) => typeof part === 'string' && part.includes('--webaddr $(hostname -I|cut -d\\  -f1 )'));
+    const hasMultipleServices = services.length > 1 || (Boolean(umbrel) && !bindsFirstAddress);
     // A package field can supply a different APP_PORT during environment generation.
     const defaultAppPort = appInfo?.form_fields?.some((field) => field.env_variable === 'APP_PORT') ? undefined : appInfo?.port;
     const publicationForm = { ...form, port: form.port ?? defaultAppPort };
