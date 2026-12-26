@@ -616,7 +616,9 @@ volumes:
     const bridge = { address: '192.168.122.1', port: 53, protocol: 'tcp', program: 'dnsmasq' };
     const addresses = ['10.0.0.42', '100.68.0.5', 'fd00::1'];
     composeBuilder = await DockerComposeBuilder.forApp({} as Dockerode, {}, '', '/data', undefined, { addresses, listeners: [stub, bridge] });
-    const result = build('services: {web: {image: dns, ports: ["53:53/udp", {published: 53, target: 53}, "127.0.0.1:9000:80"]}}');
+    const result = build(
+      'services: {web: {image: dns, ports: ["${NETWORK_INTERFACE:-0.0.0.0}:53:53/udp", {published: 53, target: 53}, "127.0.0.1:9000:80"]}}',
+    );
     const ports = publishedPorts(result);
     expect(ports.filter((p) => p.port === 53)).toHaveLength(6);
     expect(ports.filter((p) => p.protocol === 'udp').map((p) => p.address)).toEqual(addresses);

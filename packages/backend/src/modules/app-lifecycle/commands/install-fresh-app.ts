@@ -158,7 +158,15 @@ export async function installFreshApp(input: {
     const environment = await input.moduleRef.get(AppHelpers, { strict: false }).renderAppEnv(input.appUrn, info, input.form);
     const subnet = await subnets.planUpdateSubnet(input.appUrn, app.subnet);
     await stage.recordFreshSubnet(subnet);
-    const builder = await DockerComposeBuilder.forApp(input.docker, input.form, config.get('internalIp'), files.getAppPaths(input.appUrn).appDataDir);
+    const builder = await DockerComposeBuilder.forApp(
+      input.docker,
+      input.form,
+      config.get('internalIp'),
+      files.getAppPaths(input.appUrn).appDataDir,
+      undefined,
+      undefined,
+      process.env.ORBIS_HOST_SOCKET ? (await files.getUserEnv(input.appUrn))?.content : undefined,
+    );
     await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);
     const controller = new AbortController();

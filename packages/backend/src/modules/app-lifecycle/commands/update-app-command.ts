@@ -121,6 +121,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         config.get('internalIp'),
         appFilesManager.getAppPaths(appUrn).appDataDir,
         (await appFilesManager.getUserComposeFile(appUrn))?.content,
+        undefined,
+        process.env.ORBIS_HOST_SOCKET ? (await appFilesManager.getUserEnv(appUrn))?.content : undefined,
       );
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
       await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);

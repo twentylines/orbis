@@ -122,6 +122,7 @@ export class AppPorts {
       this.files.getAppPaths(urn).appDataDir,
       override?.content,
       live,
+      env?.content,
     );
     let scoped = false;
     const render = async (values: AppEventFormInput) => {

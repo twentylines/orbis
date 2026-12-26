@@ -182,12 +182,24 @@ export class DockerComposeBuilder {
   private selinux?: { overrides: Record<string, unknown>; dataToo: boolean };
 
   private network?: Network;
+  private explicitInterface = false;
   constructor(private readonly lanAddress?: string) {}
 
   // A loopback-default bridge otherwise turns "Open port" into a host-only
   // listener. Limit the extra binding to this Orbis installation's LAN IP.
-  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, dataDir: string, userCompose?: string | null, network?: Network) {
+  static async forApp(
+    docker: Dockerode,
+    form: AppEventFormInput,
+    address: string,
+    dataDir: string,
+    userCompose?: string | null,
+    network?: Network,
+    userEnv?: string | null,
+  ) {
     const builder = await DockerComposeBuilder.forAddress(docker, form, address);
+    builder.explicitInterface = Boolean(
+      form.NETWORK_INTERFACE || process.env.NETWORK_INTERFACE || /^\s*(?:export\s+)?NETWORK_INTERFACE\s*=/m.test(userEnv ?? ''),
+    );
     builder.network = network ?? (process.env.ORBIS_HOST_SOCKET ? await listeners() : undefined);
     if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose), dataToo: await keptFromContainers(dataDir) };
     return builder;
@@ -284,8 +296,10 @@ export class DockerComposeBuilder {
       live.listeners.some((l) => l.port === 53 && !own(appUrn, l) && !['', '0.0.0.0', '::'].includes(l.address))
     ) {
       serviceCopy.ports = serviceCopy.ports.flatMap((entry): unknown[] => {
-        const binding = portBinding(entry);
-        if (!binding || String(binding.published) !== '53' || !['', '0.0.0.0', '::', '[::]'].includes(String(binding.host_ip ?? ''))) return [entry];
+        let binding = portBinding(entry);
+        if (!binding || String(binding.published) !== '53') return [entry];
+        if (binding.host_ip === '${NETWORK_INTERFACE:-0.0.0.0}' && !this.explicitInterface) binding = { ...binding, host_ip: '' };
+        if (!['', '0.0.0.0', '::', '[::]'].includes(String(binding.host_ip ?? ''))) return [entry];
         const ips = live.addresses.filter((ip) => !binding.host_ip || isIP(ip) === (binding.host_ip === '0.0.0.0' ? 4 : 6));
         if (!ips.length) return [entry];
         (serviceCopy.labels as NormalizedComposeService['labels'])[dnsLabel] = live.addresses.join(',');

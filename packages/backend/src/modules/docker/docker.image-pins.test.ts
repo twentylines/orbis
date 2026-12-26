@@ -317,7 +317,7 @@ describe('a start that fails', () => {
     fail('Error response from daemon: driver failed: Bind for 0.0.0.0:8096 failed: port is already allocated');
     readFailedContainers.mockRejectedValue(new Error('Docker is busy'));
     await expect(service.composeApp(urn, 'up --detach')).rejects.toThrow('Port 8096 is already in use.');
-    expect(service.takeFailureLog(urn)).toBeUndefined();
+    expect(service.takeFailureLog(urn)).toContain('Bind for 0.0.0.0:8096 failed: port is already allocated');
     readFailedContainers.mockClear();
     await expect(service.composeApp(urn, 'down')).rejects.toThrow('Port 8096');
     expect(readFailedContainers).not.toHaveBeenCalled();
