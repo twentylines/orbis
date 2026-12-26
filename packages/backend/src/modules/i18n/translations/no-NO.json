@@ -520,6 +520,7 @@
   "ASK_CALL_OK": "Venter på ditt OK",
   "ASK_CALL_ANSWER": "Har et spørsmål",
   "ASK_CALL_COUNT": "{{number}} venter",
+  "ASK_CALL_LATER": "Senere",
   "ASK_CALL_OPEN": "Åpne",
   "ASK_CALL_REPLY": "Svar"
 }

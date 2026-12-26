@@ -74,6 +74,7 @@ const excluded: Record<string, string[]> = {
     'POST assistant/conversations/:id/stop',
     'POST assistant/conversations/:id/actions/:action',
     'POST assistant/conversations/:id/actions/:action/reviewed',
+    'POST assistant/conversations/:id/actions/:action/claim',
     'POST agent-access',
   ],
   'Transport and browser lifecycle': [

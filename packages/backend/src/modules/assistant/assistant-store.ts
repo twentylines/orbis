@@ -176,19 +176,23 @@ export class AssistantStore {
     });
   }
 
-  async pending() {
+  private async saved() {
     const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
-    const pending: { id: string; userId: number }[] = [];
+    const conversations: SavedConversation[] = [];
     for (const name of names) {
       const id = name.slice(0, -5);
       if (!name.endsWith('.json') || !UUID_V4.test(id)) continue;
       const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(() => null);
       const saved = file && parsed(file.bytes.toString());
-      if (isConversation(saved) && saved.id === id && Object.values(saved.suggestions).some((one) => one.stage))
-        pending.push({ id, userId: saved.userId });
+      if (isConversation(saved) && saved.id === id && Object.keys(saved.suggestions).length) conversations.push(saved);
     }
-    return pending;
+    return conversations;
   }
+  /** Conversations with work that goes on without the person. */
+  pending = async () => (await this.saved()).filter(({ suggestions }) => Object.values(suggestions).some((one) => one.stage));
+  /** Conversations that wait for an answer of the person. */
+  waiting = async () =>
+    (await this.saved()).filter(({ suggestions }) => Object.values(suggestions).some((one) => !one.stage || one.stage === 'review'));
 
   async list(userId: number) {
     const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);

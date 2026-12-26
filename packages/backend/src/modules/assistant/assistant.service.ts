@@ -86,6 +86,7 @@ const maximumAnswer = 200_000;
 const maximumSuggestions = 128;
 const maximumLooks = 320;
 const suggestionLife = 60 * 60_000;
+const claimLife = 2 * 60_000;
 const saveEvery = 2_000;
 
 type Run = {
@@ -127,6 +128,10 @@ export class AssistantService implements OnModuleDestroy {
   private readonly deciding = new Set<string>();
   /** Conversations that wait for the person, also after the answer that asked has ended. */
   private readonly unanswered = new Map<string, { userId: number; until: number }>();
+  /** What was already waiting when Orbis started. */
+  private remembered?: Promise<void>;
+  /** The window that may apply a review now. It is free again by itself if that window went away. */
+  private readonly claims = new Map<string, { claim: string; until: number }>();
   private starting = 0;
   private readonly waiting = new Set<string>();
   private readonly sending = new Set<string>();
@@ -187,6 +192,7 @@ export class AssistantService implements OnModuleDestroy {
     const open = [...this.held.keys()];
     this.held.clear();
     this.unanswered.clear();
+    this.claims.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
   }
 
@@ -584,14 +590,37 @@ export class AssistantService implements OnModuleDestroy {
     return this.store.list(userId);
   }
 
-  /** The conversation that waits for this person or that Orbis works on, whether or not a page looks at it. */
+  /** The conversations that wait for this person or that Orbis works on, whether or not a page looks at them. What waits comes first. */
   async running(userId: number) {
-    for (const [id, one] of this.unanswered) if (one.userId === userId && one.until > Date.now()) return id;
+    this.remembered ??= this.remember();
+    await this.remembered;
+    const found = new Set<string>();
+    for (const [id, one] of this.unanswered) if (one.userId === userId && one.until > Date.now()) found.add(id);
     for (const [id, { conversation }] of [...this.held].reverse()) {
       const current = await conversation.catch(() => null);
-      if (current?.userId === userId && (this.runs.has(id) || Object.values(current.suggestions).some(({ stage }) => stage))) return id;
+      if (current?.userId === userId && (this.runs.has(id) || Object.values(current.suggestions).some(({ stage }) => stage))) found.add(id);
     }
-    return null;
+    return [...found];
+  }
+
+  private async remember() {
+    for (const { id, userId } of await this.store.waiting())
+      await this.hold(id, userId, (conversation) => this.remind(conversation)).catch((error) =>
+        this.logger.warn(`A saved question of the assistant could not be read: ${String(error)}`),
+      );
+  }
+
+  /** Keeps in mind until when this conversation waits for the person. */
+  private remind({ id, userId, suggestions, messages }: SavedConversation) {
+    const open = messages.flatMap(({ parts }) =>
+      parts.flatMap((part) => {
+        if (part.type !== 'action' && part.type !== 'request') return [];
+        const pending = suggestions[part.id];
+        return pending && (!pending.stage || pending.stage === 'review') ? [part.at + suggestionLife] : [];
+      }),
+    );
+    if (open.length) this.unanswered.set(id, { userId, until: Math.max(...open) });
+    else this.unanswered.delete(id);
   }
 
   private async hold<T>(id: string, userId: number, work: (conversation: SavedConversation) => Promise<T> | T, fresh?: SavedConversation) {
@@ -920,9 +949,11 @@ export class AssistantService implements OnModuleDestroy {
             throw new ConflictException('Wait for the task or stop following it.');
           if (Buffer.byteLength(JSON.stringify(conversation)) > maximumConversation)
             throw new ConflictException('This conversation is full. Start a new one.');
-          if (mode !== undefined || fresh) await this.setMode(conversation, mode ?? (await this.store.preferences(userId)).mode ?? 'ask');
+          // An error can hold words of an app, so what follows it is always asked for, whatever was chosen before.
+          if (context) Object.assign(conversation, { mode: 'ask', always: [], fullAt: undefined, unattendedAt: undefined });
+          else if (mode !== undefined || fresh) await this.setMode(conversation, mode ?? (await this.store.preferences(userId)).mode ?? 'ask');
           text = conversation.secrets?.capture(text) ?? text;
-          if (fresh) conversation.title = text.replace(/\s+/g, ' ').trim().slice(0, 80);
+          if (fresh) conversation.title = (context ? `${context.action} failed` : text).replace(/\s+/g, ' ').trim().slice(0, 80);
           const choice = { program, model, effort };
           const prefs = await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
@@ -974,11 +1005,8 @@ export class AssistantService implements OnModuleDestroy {
     const entry = this.held.get(conversation.id);
     if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) {
       await this.store.save(conversation);
-      const { id, userId, suggestions } = conversation;
-      if (Object.values(suggestions).some(({ stage }) => !stage || stage === 'review'))
-        this.unanswered.set(id, { userId, until: Date.now() + suggestionLife });
-      else this.unanswered.delete(id);
-      this.runs.get(id)?.changed.next();
+      this.remind(conversation);
+      this.runs.get(conversation.id)?.changed.next();
     }
   }
 
@@ -1887,6 +1915,26 @@ ${JSON.stringify({ requested, outcomes })}`;
     await this.resume(conversation, message, port);
   }
 
+  private checkClaim(action: string, claim?: string) {
+    const held = this.claims.get(action);
+    if (held && held.until > Date.now() && held.claim !== claim)
+      throw new ConflictException('This is being applied in another window. Wait a moment.');
+  }
+
+  /** Before a window applies what it reviewed: only one may, and only while the review is open. */
+  async claim(userId: number, id: string, actionId: string, own?: string) {
+    await this.requireEnabled();
+    return this.hold(id, userId, (conversation) => {
+      const action = conversation.messages.flatMap(({ parts }) => parts).find((part) => part.type === 'action' && part.id === actionId);
+      if (action?.type !== 'action' || !action.reviewing || conversation.suggestions[actionId]?.stage !== 'review' || this.deciding.has(actionId))
+        throw new ConflictException('This review is no longer open.');
+      this.checkClaim(actionId, own);
+      const claim = own ?? randomUUID();
+      this.claims.set(actionId, { claim, until: Date.now() + claimLife });
+      return { claim };
+    });
+  }
+
   private async finishReview(
     conversation: SavedConversation,
     message: AssistantMessage,
@@ -1906,6 +1954,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           ? 'Orbis could not verify that this version is in use.'
           : 'The review was cancelled.';
       delete action.reviewing;
+      this.claims.delete(action.id);
       suggestion.stage = 'resume';
       await this.save(conversation);
       await this.resume(conversation, message, port);
@@ -1923,6 +1972,7 @@ ${JSON.stringify({ requested, outcomes })}`;
     reviewed = false,
     always = false,
     dashboard?: DashboardSession,
+    claim?: string,
   ): Promise<AssistantConversation> {
     await this.requireEnabled();
     return this.hold(id, userId, async (conversation) => {
@@ -1932,6 +1982,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (!message || action?.type !== 'action') throw new NotFoundException('This suggestion is no longer there.');
       if (reviewed) {
         if (suggestion?.stage !== 'review' || !action.reviewing) throw new ConflictException('This review is no longer open.');
+        this.checkClaim(actionId, claim);
         await this.finishReview(conversation, message, action, suggestion, port, confirm);
         return this.visible(conversation);
       }

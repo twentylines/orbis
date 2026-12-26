@@ -521,6 +521,7 @@
   "ASK_CALL_OK": "Potrzebuje Twojej zgody",
   "ASK_CALL_ANSWER": "Ma pytanie",
   "ASK_CALL_COUNT": "Oczekuje: {{number}}",
+  "ASK_CALL_LATER": "Później",
   "ASK_CALL_OPEN": "Otwórz",
   "ASK_CALL_REPLY": "Odpowiedz"
 }

@@ -50,7 +50,7 @@ function AskWindow() {
     onLeave: stay,
     home: 'chat',
     first: params.get('conversation'),
-    resumes: useResumes(),
+    resumes: useResumes().first,
   });
   const arrangement = usePageArrangement('assistant');
   const [listed, setListed] = useState(false);
@@ -219,6 +219,7 @@ function Conversation({ ask }: { ask: Ask }) {
             openerOf={ask.openerOf}
             onPage={ask.openPage}
             onDecide={ask.decide}
+            onClaim={ask.claim}
             onAnswer={ask.answer}
             onSend={ask.sendNow}
             onSteer={ask.steer}

@@ -29,6 +29,17 @@ export const withLive = (
 const isTracking = (conversation: AssistantConversation | undefined) =>
   conversation?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ?? false;
 
+const goesOn = (conversation: AssistantConversation) => {
+  const { messages, queued } = conversation;
+  const last = messages.at(-1);
+  return (
+    last?.state === 'running' ||
+    (last?.state === 'done' && Boolean(queued?.length)) ||
+    isTracking(conversation) ||
+    messages.some((one) => waitingIn(one).length > 0)
+  );
+};
+
 /** Follows one conversation while the panel is open. The answer itself is written on the server either way. */
 export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
@@ -36,7 +47,7 @@ export function useConversation(id: string | null, open: boolean) {
   const [attempt, setAttempt] = useState(0);
   // An answer that is still being written or waits for the person is followed even while nobody looks, and read once to know whether it is.
   const known = client.getQueryData<AssistantConversation>(conversationKey(id));
-  const active = open || !known || known.messages.at(-1)?.state === 'running' || isTracking(known) || waitingIn(known.messages.at(-1)).length > 0;
+  const active = open || !known || goesOn(known);
   const query = useQuery({
     queryKey: conversationKey(id),
     queryFn: ({ signal }) =>
@@ -44,7 +55,7 @@ export function useConversation(id: string | null, open: boolean) {
     enabled: active && id !== null,
     retry: false,
     refetchInterval: ({ state }) =>
-      isTracking(state.data) || waitingIn(state.data?.messages.at(-1)).length
+      isTracking(state.data) || state.data?.messages.some((one) => waitingIn(one).length > 0)
         ? // It may be answered on another device.
           3000
         : // The next question goes out by itself after an answer that ended well.

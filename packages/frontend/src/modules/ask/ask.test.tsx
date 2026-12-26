@@ -109,6 +109,7 @@ const chat = (
       openerOf={waiting.openerOf ?? (() => undefined)}
       onPage={vi.fn()}
       onDecide={onDecide}
+      onClaim={vi.fn()}
       onAnswer={onAnswer}
       reveal={reveal}
     />,
@@ -172,7 +173,7 @@ it('offers to steer only while the answer takes something in, and moves the ques
   const show = (messages: AssistantMessage[], waiting: typeof queued, steer?: typeof onSteer) => (
     <AskChat
       {...{ messages, queued: waiting, onSteer: steer, running: true, from: 99, deciding: new Set<string>() }}
-      {...{ nameOf: () => undefined, openerOf: () => undefined, onPage: vi.fn(), onDecide: vi.fn(), onAnswer: vi.fn() }}
+      {...{ nameOf: () => undefined, openerOf: () => undefined, onPage: vi.fn(), onDecide: vi.fn(), onClaim: vi.fn(), onAnswer: vi.fn() }}
       {...{ onSend: vi.fn(), onReply: vi.fn(), onTakeBack: vi.fn(), reveal: vi.fn() }}
     />
   );
@@ -190,7 +191,7 @@ it('offers to steer only while the answer takes something in, and moves the ques
 
 it('folds the raw text of an error that was handed over', () => {
   chat([{ id: 'p1', role: 'person', at: 0, parts: [{ type: 'text', text: errorQuestion('exit code 1: port in use', 'Start Gitea') }] }]);
-  expect(screen.getByText('Start Gitea failed. Find out why and fix it.')).toBeVisible();
+  expect(screen.getByText('Start Gitea failed')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
   expect(screen.getByRole('log')).not.toHaveTextContent('```');
 });

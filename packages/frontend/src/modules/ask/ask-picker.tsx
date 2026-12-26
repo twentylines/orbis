@@ -46,10 +46,12 @@ export function AskModelButton({
       }}
     >
       <ProviderMark program={choice?.program.id ?? ''} size={18} />
-      <span className="ask-pick-name">{name ?? 'Model'}</span>
-      {effort ? <em>{effort}</em> : null}
+      <span className="ask-pick-model">
+        <span>{name ?? 'Model'}</span>
+        {effort ? <em>{effort}</em> : null}
+      </span>
       {free ? <em data-mode={mode}>{free}</em> : null}
-      <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
+      <IconChevronDown width={10} height={6} viewBox="4.5 7.5 15 9" stroke={2.6} aria-hidden="true" />
     </button>
   );
 }

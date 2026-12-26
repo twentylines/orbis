@@ -28,6 +28,7 @@ import type {
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
+import { readErrorQuestion } from '@/components/error-details/error-question';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
@@ -41,6 +42,8 @@ type OpenerOf = (app: string) => (() => void) | undefined;
 type OpenPage = (page: AssistantPage) => void;
 type Decide = (action: AssistantAction, confirm: boolean, always?: boolean) => void;
 type Given = (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
+/** Says no when another window is applying the same review, or it is over. */
+type Claim = (action: AssistantAction) => Promise<void>;
 type Seen = AssistantLook | AssistantAction;
 
 const glyphs: [RegExp, Icon][] = [
@@ -222,12 +225,14 @@ function Permission({
   isBare,
   pending,
   onDecide,
+  onClaim,
   onOpen,
 }: {
   action: AssistantAction;
   isBare?: boolean;
   pending: boolean;
   onDecide: Decide;
+  onClaim: Claim;
   onOpen?: () => void;
 }) {
   const { title, subject, details, approval, state } = action;
@@ -299,7 +304,7 @@ function Permission({
         </pre>
       ) : null}
       {action.reviewing ? (
-        <AppearanceReview action={action} pending={pending} onDone={(confirm) => onDecide(action, confirm)} />
+        <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
           <button
@@ -347,17 +352,20 @@ export type DecisionProps = {
   isBare?: boolean;
   pending: boolean;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   /** Opens the app this installed. */
   onOpen?: () => void;
+  /** Puts a question with fields aside. */
+  onLater?: () => void;
 };
 
 /** What the person has to allow or answer, in the conversation and wherever else Orbis asks for it. */
-export function Decision({ part, isBare, pending, onDecide, onAnswer, onOpen }: DecisionProps) {
+export function Decision({ part, isBare, pending, onDecide, onClaim, onAnswer, onOpen, onLater }: DecisionProps) {
   return part.type === 'action' ? (
-    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onOpen={onOpen} />
+    <Permission action={part} isBare={isBare} pending={pending} onDecide={onDecide} onClaim={onClaim} onOpen={onOpen} />
   ) : (
-    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} />
+    <Request request={part} isBare={isBare} pending={pending} onAnswer={onAnswer} onLater={onLater} />
   );
 }
 
@@ -381,6 +389,7 @@ function Answer({
   openerOf,
   onPage,
   onDecide,
+  onClaim,
   onAnswer,
   onReply,
   reveal,
@@ -391,6 +400,7 @@ function Answer({
   openerOf: OpenerOf;
   onPage: OpenPage;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   onReply: (text: string) => Promise<boolean>;
   reveal: (name: string) => Promise<string>;
@@ -422,6 +432,7 @@ function Answer({
             part={block}
             pending={deciding.has(block.id)}
             onDecide={onDecide}
+            onClaim={onClaim}
             onAnswer={onAnswer}
             onOpen={
               block.type === 'action' &&
@@ -474,11 +485,10 @@ function Answer({
   );
 }
 
-const handed = /^([^\n]+)\n\n[^\n]+:\n(`{3,})text\n([\s\S]+)\n\2$/;
 /** An error that was handed over with one press keeps its raw text folded. */
 function Asked({ text }: { text: string }) {
-  const [, summary, , error] = handed.exec(text) ?? [];
-  return summary && error ? <ErrorDetails summary={summary} error={error} /> : text;
+  const handed = readErrorQuestion(text);
+  return handed ? <ErrorDetails {...handed} /> : text;
 }
 
 /** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
@@ -529,6 +539,7 @@ export function AskChat({
   openerOf,
   onPage,
   onDecide,
+  onClaim,
   onAnswer,
   onSend,
   onSteer,
@@ -550,6 +561,7 @@ export function AskChat({
   openerOf: OpenerOf;
   onPage: OpenPage;
   onDecide: Decide;
+  onClaim: Claim;
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
   /** Missing while the answer that is being written takes nothing in. */
@@ -574,6 +586,7 @@ export function AskChat({
               openerOf={openerOf}
               onPage={onPage}
               onDecide={onDecide}
+              onClaim={onClaim}
               onAnswer={onAnswer}
               onReply={onReply}
               reveal={reveal}
