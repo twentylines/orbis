@@ -469,3 +469,11 @@
     font-size: 1rem;
   }
 }
+@supports (-webkit-touch-callout: none) {
+  @media (max-width: 760px) and (pointer: coarse) {
+    body .ask-layer .ask-model-search > input,
+    body .appearance .appearance-name > div > input {
+      font-size: 1rem;
+    }
+  }
+}

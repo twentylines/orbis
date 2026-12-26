@@ -34,7 +34,8 @@ export async function copyText(text: string, environment?: ClipboardEnvironment)
     field.readOnly = true;
     field.tabIndex = -1;
     field.style.cssText = 'position:fixed;left:0;top:0;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px';
-    page.body.appendChild(field);
+    // The focus trap of an open dialog or menu takes focus back from a field outside it, and nothing would be copied.
+    (previous?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') ?? page.body).appendChild(field);
     field.focus({ preventScroll: true });
     field.select();
     field.setSelectionRange(0, text.length);
