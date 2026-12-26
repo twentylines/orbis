@@ -208,6 +208,22 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     }
   }
 
+  private join(state: ClusterState, job: Job) {
+    if (this.stop.signal.aborted || state.id !== job.local.id || state.role !== 'standalone' || job.view.expiresAt <= Date.now()) throw missing();
+    const secret = job.channel.pairingSecret();
+    state.name = job.view.clusterName;
+    state.serverName = job.local.name;
+    state.role = 'member';
+    state.pairingRequest = job.view.id;
+    state.admin = { id: job.remote.id, name: job.remote.name, secret };
+    state.peers = [{ ...job.remote, secret, insecureLan: false }];
+    state.nonces = [];
+    delete state.invite;
+    delete state.group;
+    delete state.access;
+    delete state.received;
+  }
+
   async control(action: Control, raw: unknown, address: string) {
     const input = requestFields(raw, ['id', 'seq', 'data']);
     const entry = this.entry(input.id, address);
@@ -220,21 +236,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
       job.committing = true;
       try {
         await this.owner(entry.owner);
-        await this.state.transaction((state) => {
-          if (this.stop.signal.aborted || state.id !== job.local.id || state.role !== 'standalone' || entry.expiresAt <= Date.now()) throw missing();
-          const secret = job.channel.pairingSecret();
-          state.name = job.view.clusterName;
-          state.serverName = job.local.name;
-          state.role = 'member';
-          state.pairingRequest = job.view.id;
-          state.admin = { id: job.remote.id, name: job.remote.name, secret };
-          state.peers = [{ ...job.remote, secret, insecureLan: false }];
-          state.nonces = [];
-          delete state.invite;
-          delete state.group;
-          delete state.access;
-          delete state.received;
-        });
+        await this.state.transaction((state) => this.join(state, job));
         update(job, 'complete');
       } catch {
         update(job, 'failed');
@@ -248,18 +250,27 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
   async recover(raw: unknown, address: string) {
     const { id, packet } = requestFields(raw, ['id', 'packet'], 8192);
     if (!privateAddress(address) || !requestId(id)) throw invalid();
+    const owner = this.incoming.get(id)?.owner;
+    const allowed = owner !== undefined && (await this.owner(owner).catch(() => undefined)) === owner;
     return this.state.transaction((state) => {
       if (!state.pairingKey) throw missing();
       const query = inbound(recoveryPath, packet, state.id, recoveryKey(state.pairingKey, id));
       this.clean();
       const job = this.incoming.get(id)?.job;
       if (job?.committing) throw busy();
+      const cancel = query.body.cancel === true;
+      const approved =
+        job?.view.status === 'approved' &&
+        job.remote.id === query.from &&
+        pairingId(query.from, state.id, job.channel.pairingSecret()) === query.body.pairing;
+      // The confirmation got lost on its way, and both sides approved exactly this pairing.
+      if (job && approved && allowed && !cancel && state.role === 'standalone') this.join(state, job);
       const complete =
         state.pairingRequest === id && state.admin?.id === query.from && pairingId(query.from, state.id, state.admin.secret) === query.body.pairing;
-      const cancel = query.body.cancel === true;
       if (complete && cancel) clearMembership(state);
       acceptNonce(state, query.nonce);
-      if (job && (job.view.status === 'approved' || (complete && cancel))) update(job, cancel ? 'cancelled' : 'failed');
+      if (job && complete && !cancel) update(job, 'complete');
+      else if (job && (job.view.status === 'approved' || complete)) update(job, cancel ? 'cancelled' : 'failed');
       return query.respond(this.state.address(state), async () => (complete && !cancel ? 'complete' : 'failed'));
     });
   }

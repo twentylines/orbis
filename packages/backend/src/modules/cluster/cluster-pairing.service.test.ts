@@ -175,7 +175,40 @@ it.each(['main', 'member', 'both', 'neither'])('recovers a committed pairing aft
   expect(verify).toHaveBeenCalledTimes(1);
 });
 
-it.each(['expire', 'cancel', 'restart', 'delayed'])('releases an undelivered confirmation before pairing again (%s)', async (step) => {
+it('finishes a pairing both sides approved when only the confirmation got lost', async () => {
+  vi.useFakeTimers();
+  const { id, digits } = await ask();
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  dropConfirm = true;
+  await a.pairing.approve(id, 1, { digits });
+  const sent = vi.mocked(post).mock.calls.at(-1)?.[2];
+  expect((await b.state.read()).role).toBe('standalone');
+  dropConfirm = false;
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).peers).toHaveLength(1));
+  const member = await b.state.read();
+  expect(member.admin?.secret).toBe((await a.state.read()).peers[0]?.secret);
+  expect(a.pairing.list(1).outgoing[0]?.status).toBe('complete');
+  expect(b.pairing.list(42).incoming[0]?.status).toBe('complete');
+  await b.pairing.control('confirm', sent, address).catch(() => undefined);
+  expect((await b.state.read()).admin).toEqual(member.admin);
+});
+
+it('never joins through a lost confirmation once the main server cancelled', async () => {
+  vi.useFakeTimers();
+  const { id, digits } = await ask();
+  await b.pairing.decide(id, 42, { ...credentials, digits }, true);
+  dropConfirm = true;
+  await a.pairing.approve(id, 1, { digits });
+  dropConfirm = false;
+  await a.pairing.cancel(id, 1, false);
+  await vi.advanceTimersByTimeAsync(3000);
+  await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
+  expect((await b.state.read()).role).toBe('standalone');
+  expect(b.pairing.list(42).incoming[0]?.status).toBe('cancelled');
+});
+
+it.each(['expire', 'cancel', 'restart'])('releases an undelivered confirmation before pairing again (%s)', async (step) => {
   vi.useFakeTimers();
   const { id, digits, expiresAt } = await ask();
   await b.pairing.decide(id, 42, { ...credentials, digits }, true);
