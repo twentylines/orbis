@@ -9,7 +9,7 @@ function Drop() {
     <svg viewBox="0 0 24 24" focusable="false" aria-hidden="true">
       <filter id={id} x="-50%" y="-50%" width="200%" height="200%" colorInterpolationFilters="sRGB">
         <feGaussianBlur stdDeviation="1.5" />
-        <feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 20 -9" />
+        <feColorMatrix values="1 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 8 -3.3" />
       </filter>
       <g filter={`url(#${id})`}>
         <circle cx="12" cy="12" r="6.4" />
