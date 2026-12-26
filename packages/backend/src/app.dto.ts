@@ -50,7 +50,10 @@ const appContextSchema = type({
   updatesAvailable: 'number',
 });
 
-export class UserSettingsBody extends createArkDto(settingsSchema.partial(), { name: 'PartialUserSettingsDto', input: true }) {}
+export class UserSettingsBody extends createArkDto(settingsSchema.partial().merge({ 'expected?': settingsSchema.partial() }), {
+  name: 'PartialUserSettingsDto',
+  input: true,
+}) {}
 
 const updatedSettingsSchema = type({ networkChange: 'string | null', tailnetAddress: 'string | null' });
 
