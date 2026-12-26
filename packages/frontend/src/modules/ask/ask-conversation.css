@@ -852,7 +852,7 @@
     flex: none;
     color: var(--desktop-warning);
   }
-  .ask-answers > .ask-effect {
+  .ask-answers > :is(.ask-effect, label) {
     flex: 1 0 100%;
     order: -2;
     margin: 0;
