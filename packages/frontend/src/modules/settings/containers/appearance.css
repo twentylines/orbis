@@ -463,82 +463,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--desktop-muted);
 }
-.appearance-range-slider {
-  position: relative;
-  display: block;
-  height: 40px;
+.appearance-range > .orbis-range {
   margin-top: 6px;
-}
-.appearance-range-track,
-.appearance-range-thumb {
-  position: absolute;
-  top: 9px;
-  height: 22px;
-  pointer-events: none;
-}
-.appearance-range-track {
-  inset-inline: 0;
-  border-radius: 999px;
-  overflow: hidden;
-  background: var(--desktop-line);
-  transform: scaleY(0.272727);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
-}
-.appearance-range-fill {
-  display: block;
-  width: calc(22px + (100% - 22px) * var(--range-position));
-  height: 100%;
-  border-radius: inherit;
-  background: var(--desktop-accent);
-}
-.appearance-range-thumb {
-  left: calc(11px + (100% - 22px) * var(--range-position));
-  width: 22px;
-  border-radius: 50%;
-  transform: translateX(-50%);
-  background: var(--desktop-accent);
-}
-:root[data-orbis-theme] .appearance-range-slider > span {
-  display: none;
-}
-:root[data-orbis-theme] .appearance-range input {
-  appearance: auto;
-}
-.appearance-range[data-dragging] .appearance-range-track {
-  transform: scaleY(1);
-}
-.appearance-range input {
-  position: relative;
-  appearance: none;
-  display: block;
-  width: 100%;
-  height: 40px;
-  min-height: 0;
-  accent-color: var(--desktop-accent);
-  color-scheme: light;
-  background: transparent;
-  cursor: pointer;
-}
-.appearance-range input::-webkit-slider-runnable-track,
-.appearance-range input::-moz-range-track {
-  height: 22px;
-  border-radius: 999px;
-  background: transparent;
-}
-.appearance-range input::-webkit-slider-thumb {
-  appearance: none;
-  margin-top: 0;
-}
-.appearance-range input::-webkit-slider-thumb,
-.appearance-range input::-moz-range-thumb {
-  width: 22px;
-  height: 22px;
-  border: 0;
-  border-radius: 50%;
-  background: transparent;
-}
-.appearance-range input::-moz-range-progress {
-  background: transparent;
 }
 :where(html)[data-desktop-mode="dark"] .desktop .appearance-range input {
   color-scheme: dark;
@@ -608,7 +534,7 @@
   gap: 18px;
   align-content: start;
 }
-.appearance-range-slider:has(input:disabled) {
+.appearance-range > .orbis-range:has(input:disabled) {
   opacity: 0.6;
 }
 .appearance-range input:disabled {

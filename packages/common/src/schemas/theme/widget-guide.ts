@@ -1,5 +1,6 @@
 import { lists as knownLists, shellLists, valueInfo, widgetIcons, widgetTints } from './registry.js';
 import { markedEntries } from './template.js';
+import { formulaHelp } from './view-inputs.js';
 import { widgetExamples } from './widget-examples.js';
 import { attentionLevels } from './widget-names.js';
 import { sourceLimits, sourcePicks, sourceTypes } from './widget-source.js';
@@ -129,7 +130,7 @@ const comparison = {
 </part></li></repeat></ul>`,
 };
 
-const answer = `Use show_view for a comparison, a trend, a choice or a small overview in the current answer.
+const answer = `Use show_view for a comparison, a trend, a choice, a small overview or something to set in the current answer.
 Write plain text for one number or a short explanation.
 Send a title and template. The active theme draws the blocks from topic "start".
 Skip widget files, CSS, scripts and remote images. The title is already shown.
@@ -142,6 +143,15 @@ For a list of objects use <ul><repeat items="own.x"><li><part name="group" kind=
 Inside repeat use row fields directly, e.g. {title}.
 Live values like {cpu.percent} need no declaration. See topic "data" for names.
 <part name="button" action="reply" target="Words the person says with it">Choose</part> sends a reply when pressed.
+To let the person set values, describe them in "inputs" and place each once with <input name="people"/>, e.g.
+{"people":{"kind":"slider","label":"People","min":1,"max":12,"value":4,"unit":"guests"},"size":{"kind":"choice","label":"Size","options":["Small","Large"]}}
+Kinds: slider and number (min, max, step, unit), switch, choice, text (length, placeholder), date and time (min, max). "optional":true may stay empty.
+For options you can name a list of data: its titles are offered, and {own.size.price} is a field of the chosen entry.
+{own.people} and everything made from it follows at once, also in <if>. "computed" works it out, each from those above it, e.g.
+{"total":"people * 12 + drinks * 5","years.saved":"year * monthly","apps":"used >= least and (kind = type or type = 'All')"}
+That is a value, a field of every entry of a list, and which entries of a list stay. ${formulaHelp}
+<part name="button" action="send">Plan it</part> sends what was set as the next message. One per view, without reply buttons.
+Passwords, keys and codes only with ask_person.
 Use the returned id to replace a view in this answer. Correct any reported errors before retrying.
 Example arguments for show_view
 {

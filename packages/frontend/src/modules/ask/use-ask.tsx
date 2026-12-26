@@ -301,8 +301,8 @@ export function useAsk({
     setView('chat');
   };
   const busy = ask.isPending || running;
-  const send = (question = text.trim() || suggestion) => {
-    if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return;
+  const send = async (question = text.trim() || suggestion): Promise<boolean> => {
+    if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return false;
     const follows = view === 'chat';
     if (!follows) setId(null);
     decide.reset();
@@ -310,10 +310,16 @@ export function useAsk({
     compact.reset();
     release.reset();
     setText('');
-    if (follows && id && question === '/compact') return compact.mutate();
+    if (follows && id && question === '/compact') {
+      compact.mutate();
+      return true;
+    }
     setSent({ text: question, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
     setView('chat');
-    ask.mutate(question);
+    return ask.mutateAsync(question).then(
+      () => true,
+      () => false,
+    );
   };
 
   const typed = text.trim();

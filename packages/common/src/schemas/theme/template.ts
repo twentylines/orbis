@@ -84,7 +84,7 @@ export type TemplateNode =
   | ({
       type: 'part';
       name: PartName;
-      action?: ActionName | 'reply';
+      action?: ActionName | 'reply' | 'send';
       target?: Text;
       value?: string;
       block?: Block;
@@ -95,6 +95,7 @@ export type TemplateNode =
     } & Common)
   | { type: 'module'; name: ModuleName | (string & {}); as?: (typeof moduleViews)[number]; size?: WidgetSize; classes?: string[] }
   | { type: 'slot'; name: SlotName; classes?: string[] }
+  | { type: 'input'; name: string; classes?: string[] }
   | ({ type: 'repeat'; items: ListName | (string & {}); limit?: number; selects?: Selects } & Common)
   /** Shows one of its tabs. `id` tells it apart from others on the page. */
   | ({ type: 'tabs'; id: number; side?: true } & Common)
@@ -126,6 +127,7 @@ export type TemplateOptions = {
   lists?: Record<string, { fields: Record<string, ValueType> }>;
   /** Buttons may answer the assistant. Only what it draws in a conversation has somebody to answer. */
   replies?: boolean;
+  inputs?: readonly string[];
 };
 export type CheckedTemplate = { messages: Message[]; nodes: TemplateNode[]; classes: string[]; assets: string[]; modules: string[] };
 
@@ -172,6 +174,7 @@ const allowedAttributes: Record<string, readonly string[]> = {
   part: ['name', 'class'],
   module: ['name', 'as', 'size', 'class'],
   slot: ['name', 'class'],
+  input: ['name', 'class'],
   repeat: ['items', 'limit', 'selects', 'class'],
   tabs: ['side', 'class'],
   tab: ['label', 'icon', 'category', 'class'],
@@ -299,6 +302,9 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
   const usedModules = new Set<string>();
   const usedSlots = new Set<string>();
   const usedParts = new Set<string>();
+  const inputs = options.inputs ?? [];
+  const usedInputs = new Set<string>();
+  let sends = 0;
   const top: TemplateNode[] = [];
   const stack: Open[] = [];
   const page = name.startsWith('page.') ? (name.slice(5).split('.')[0] ?? null) : null;
@@ -648,7 +654,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         return null;
       }
       usedParts.add(part);
-      let action: ActionName | 'reply' | undefined;
+      let action: ActionName | 'reply' | 'send' | undefined;
       let target: Text | undefined;
       const inFrame = page !== null || name === 'window';
       const entry = part !== 'button' && !inFrame && openable.includes(inside ?? '');
@@ -660,7 +666,21 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const plain = opens || part === 'list.item';
       if (part === 'list.item' && !selecting() && !given.has('action') && given.has('target'))
         report(given.get('target') ?? tag, 'target needs an action.', 'Add action="...".');
-      if (options.replies && part === 'button' && given.get('action')?.value === 'reply') {
+      const says = options.replies && part === 'button' ? given.get('action')?.value : undefined;
+      if (says === 'send') {
+        if (!inputs.length || sends++ || inside || given.has('target')) {
+          report(
+            given.get('action') ?? tag,
+            '"send" sends everything the person set, once and outside of lists.',
+            inputs.length ? 'Keep one such button without target.' : 'Add "inputs", or use action="reply" target="...".',
+          );
+          return null;
+        }
+        action = 'send';
+      } else if (says === 'reply' && inputs.length) {
+        report(given.get('action') ?? tag, 'A view with inputs has no other answers.', 'Use one button with action="send".');
+        return null;
+      } else if (says === 'reply') {
         const said = given.get('target');
         if (!said?.value?.trim()) {
           report(said ?? tag, '"reply" needs target="...".', 'Write what the person says with it, for example target="Update {title}".');
@@ -818,6 +838,25 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           children,
         }),
       };
+    }
+
+    if (tag.name === 'input' && options.inputs) {
+      const written = given.get('name');
+      const input = inputs.find((entry) => entry === written?.value);
+      if (!input) {
+        report(
+          written ?? tag,
+          written?.value ? `There is no input called "${written.value}".` : '<input> needs a name.',
+          inputs.length ? `Inputs are ${inputs.join(', ')}.` : 'Describe it in "inputs".',
+        );
+        return null;
+      }
+      if (usedInputs.has(input) || around() || inButton()) {
+        report(tag, `The input "${input}" can only be there once, outside of lists and buttons.`, 'Move it out, or remove the others.');
+        return null;
+      }
+      usedInputs.add(input);
+      return { control: false, finish: () => ({ type: 'input', name: input, ...common }) };
     }
 
     if ((tag.name === 'module' || tag.name === 'slot') && stack.some(({ progress }) => progress)) {
@@ -1186,7 +1225,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
     if (open.repeat && !open.single && count - open.nodes > limits.repeatNodes)
       report(open.tag, `One entry of this list has more than ${limits.repeatNodes} elements.`, 'Make the entry simpler.');
     if (open.control && !open.named && node?.type === 'part' && node.name !== 'select' && !node.block?.label && !hasText(node.children))
-      report(open.tag, 'This button has no words, so a screen reader cannot name it.', 'Add text, or a picture with alt="...".', 'warning');
+      report(
+        open.tag,
+        'This button has no words, so a screen reader cannot name it.',
+        'Add text, or a picture with alt="...".',
+        node.action === 'send' ? 'error' : 'warning',
+      );
   };
 
   let stopped = false;
@@ -1217,7 +1261,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const started = start(tag);
       const open: Open = { tag, children: [], nodes: count, ...(started ?? { control: false, finish: () => null }) };
       const empty = tag.name === 'column' || tag.name === 'img' || tag.name === 'module' || tag.name === 'slot';
-      if (tag.closed || tag.name === 'img') finish(open);
+      if (tag.closed || tag.name === 'img' || tag.name === 'input') finish(open);
       else {
         stack.push(open);
         if (empty && started)
@@ -1228,7 +1272,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       }
     },
     (closing, place) => {
-      if (stopped || closing === 'img') return;
+      if (stopped || closing === 'img' || closing === 'input') return;
       const index = stack.findLastIndex(({ tag }) => tag.name === closing);
       if (index < 0) {
         report(place, `</${closing}> closes nothing.`, 'Remove it.');
@@ -1265,6 +1309,8 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         `The slot "${slot}" is missing.`,
         `Add <slot name="${slot}"/> where ${slot === 'windows' ? 'pages and windows' : 'it'} should appear.`,
       );
+  for (const input of inputs)
+    if (!usedInputs.has(input)) report(end, `The input "${input}" is nowhere in the template.`, `Add <input name="${input}"/>.`);
   if (name === 'window')
     for (const [part, fix] of [
       ['window.title', 'Add <part name="window.title">{window.title}</part>. It moves the window.'],

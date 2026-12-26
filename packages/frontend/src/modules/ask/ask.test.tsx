@@ -1,7 +1,7 @@
 import type { AssistantAction, AssistantMessage, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { readAnswerView } from '@runtipi/common/schemas/theme/answer-view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -35,6 +35,7 @@ beforeEach(() => {
     'ResizeObserver',
     class {
       observe() {}
+      unobserve() {}
       disconnect() {}
     },
   );
@@ -507,4 +508,68 @@ it('says which apps were left out of an update of all, instead of waiting for ev
   } finally {
     vi.useRealTimers();
   }
+});
+
+const party = readAnswerView({
+  inputs: {
+    guests: { kind: 'slider', label: 'Guests', min: 1, max: 10, value: 4 },
+    room: { kind: 'choice', label: 'Room', options: ['Garden', 'Cellar', 'Attic'] },
+    snacks: { kind: 'switch', label: 'Snacks', value: true },
+    film: { kind: 'text', label: 'Film' },
+    wishes: { kind: 'text', label: 'Wishes', optional: true },
+  },
+  computed: { cost: 'guests * (3 + snacks * 4)' },
+  template:
+    '<input name="guests"/><input name="room"/><input name="snacks"/><input name="film"/><input name="wishes"/><part name="value" value="{own.cost}" unit="€"/><part name="button" action="send">Plan it</part>',
+}).view;
+const invite = (id: string, onReply: (text: string) => Promise<boolean>) => {
+  if (!party) throw new Error('no view');
+  chat([message([{ type: 'view', id, title: 'Party', view: party, at: 1 }])], undefined, undefined, undefined, undefined, { onReply });
+};
+
+it('follows what the person sets, sends exactly that, and shows it afterwards', async () => {
+  const user = userEvent.setup();
+  const onReply = vi.fn().mockResolvedValue(true);
+  invite('party-1', onReply);
+  expect(screen.getByText('28')).toBeVisible();
+  fireEvent.change(screen.getByRole('slider', { name: 'Guests' }), { target: { value: '6' } });
+  expect(screen.getByText('42')).toBeVisible();
+  await user.click(screen.getByRole('switch', { name: 'Snacks' }));
+  expect(screen.getByText('18')).toBeVisible();
+
+  await user.click(screen.getByRole('radio', { name: 'Garden' }));
+  await user.keyboard('{ArrowLeft}');
+  expect(screen.getByRole('radio', { name: 'Attic' })).toBeChecked();
+  expect(screen.getByRole('radio', { name: 'Attic' })).toHaveFocus();
+
+  await user.click(screen.getByRole('button', { name: 'Plan it' }));
+  expect(onReply).not.toHaveBeenCalled();
+  expect(screen.getByRole('textbox', { name: 'Film' })).toHaveFocus();
+  expect(screen.getByRole('textbox', { name: 'Film' })).toHaveAccessibleDescription('Fill this in.');
+
+  await user.keyboard('Paddington');
+  expect(screen.queryByRole('alert')).toBeNull();
+  await user.keyboard('{Enter}');
+  expect(onReply).toHaveBeenCalledExactlyOnceWith('Plan it\nGuests: 6\nRoom: Attic\nSnacks: No\nFilm: Paddington');
+  expect(await screen.findByText('Sent')).toBeVisible();
+  expect(screen.getByText('Paddington')).toBeVisible();
+  expect(screen.queryByRole('textbox', { name: 'Film' })).toBeNull();
+  expect(screen.queryByText('Wishes')).toBeNull();
+
+  cleanup();
+  invite('party-1', onReply);
+  expect(screen.getByText('Sent')).toBeVisible();
+  expect(screen.getByText('Attic')).toBeVisible();
+});
+
+it('lets the values be sent again when they did not arrive', async () => {
+  const user = userEvent.setup();
+  const onReply = vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true);
+  invite('party-2', onReply);
+  await user.type(screen.getByRole('textbox', { name: 'Film' }), 'Up');
+  await user.click(screen.getByRole('button', { name: 'Plan it' }));
+  expect(await screen.findByRole('textbox', { name: 'Film' })).toHaveValue('Up');
+  await user.click(screen.getByRole('button', { name: 'Plan it' }));
+  expect(await screen.findByText('Sent')).toBeVisible();
+  expect(onReply).toHaveBeenCalledTimes(2);
 });

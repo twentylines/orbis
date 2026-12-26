@@ -23,6 +23,7 @@ export type TemplateHost = {
   slot?: (node: Extract<ViewNode, { type: 'slot' }>) => ReactNode;
   /** Scenes beside each other play one after the other. */
   scenes?: (scenes: Scene[]) => ReactNode;
+  input?: (node: Extract<ViewNode, { type: 'input' }>) => ReactNode;
   /** Draws parts that need more than their place, for example a window button of the taskbar. */
   part?: (node: Part, children: ReactNode) => ReactNode | undefined;
   page?: (node: PageNode) => ReactNode;
@@ -79,6 +80,8 @@ function draw(node: ViewNode, host: TemplateHost): ReactNode {
       return host.module?.(node);
     case 'slot':
       return host.slot?.(node);
+    case 'input':
+      return host.input?.(node);
     case 'scene':
       return (
         <div {...own(node.classes)}>

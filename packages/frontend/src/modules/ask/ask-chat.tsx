@@ -332,7 +332,7 @@ function Answer({
   onPage: OpenPage;
   onDecide: Decide;
   onAnswer: Given;
-  onReply: (text: string) => void;
+  onReply: (text: string) => Promise<boolean>;
   reveal: (name: string) => Promise<string>;
 }) {
   const { parts, state, problem } = message;
@@ -441,7 +441,7 @@ export function AskChat({
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
   /** A button in something the assistant drew says this. */
-  onReply: (text: string) => void;
+  onReply: (text: string) => Promise<boolean>;
   onTakeBack: (message: AssistantQueued) => void;
   reveal: (name: string) => Promise<string>;
 }) {
