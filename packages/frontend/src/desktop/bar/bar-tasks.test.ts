@@ -68,3 +68,11 @@ it('forgets a failure when the same app is worked on again', () => {
   const failed = followBarTasks(before, reading([task('a', 'failed')], []));
   expect(followBarTasks(failed, reading([task('b', 'running')], ['b'])).failed).toEqual([]);
 });
+
+it('opens a drive self-test where drive health is', () => {
+  const groups = [
+    { percentage: 40, items: [{ kind: 'drives', id: 'sda', title: 'Testing sda', detail: '', state: 'running' }] },
+  ] as unknown as DesktopActivity[];
+  const { running } = followBarTasks(nothingFollowed, { tasks: [], names, groups, system: [] });
+  expect(running[0]?.path).toBe('/monitor?section=drives');
+});

@@ -26,7 +26,7 @@ const paths: Record<DesktopActivityItem['kind'], string> = {
   app: '/tasks',
   core: '/updates',
   packages: '/updates',
-  drives: '/monitor?section=devices',
+  drives: '/monitor?section=drives',
 };
 const phases: Partial<Record<string, string>> = {
   pulling_images: 'Downloading',
