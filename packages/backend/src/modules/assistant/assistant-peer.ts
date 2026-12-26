@@ -1,3 +1,9 @@
+import { HttpException } from '@nestjs/common';
+import { pairingId } from '../cluster/cluster-certificate';
+import { commandDigest, suggestionLife, decisionDigest, type CommandScope, rootOff, unknownCommand } from './assistant-peer-command';
+import { HostProblem } from './assistant-host';
+import { actionFor } from '../agent-access/orbis-actions';
+import { peerViewData, peerViewInput } from './assistant-view-sources';
 import { setupTarget } from './assistant-setup';
 import type { Target } from '../agent-access/agent-tools';
 import { localSettings } from '../agent-access/full-tools';
@@ -45,23 +51,34 @@ type Work = {
   requiresConfirmation: boolean;
   secrets?: Secrets;
   ready?: string;
+  command?: { scope: CommandScope; digest: string; signal: AbortSignal; name: string };
 };
 export const privatePlan = (pairing: string, card: AssistantAction, tool: string, input: Input, names: string[]) =>
   revisionOf({ pairing, id: card.id, approval: card.approval, code: card.code, tool, input, names });
 export type PeerPlan =
-  | { setup?: Target; requiresConfirmation?: boolean; card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom }
+  | {
+      setup?: Target;
+      requiresConfirmation?: boolean;
+      card: AssistantAction;
+      digest?: string;
+      binding?: string;
+      personal?: boolean;
+      access: AssistantFrom;
+    }
   | { read: string }
   | { error: string };
 export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> & { settled?: boolean; fresh?: Target };
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
 export function pairedTool(name: string): { input?: import('../agent-access/agent-input').ToolInput; required?: readonly string[] } | undefined {
-  if (name === 'open_app' || localSettings.has(name) || name === 'run_orbis_action' || name === 'list_orbis_actions') return;
-  if (name === 'run_on_server') return;
+  if (name === 'open_app') return;
+  if (name === 'current_work' || name === 'list_servers') return { input: {} };
+  if (name === 'read_view') return peerViewInput;
   if (isReview(name)) return { input: { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } }, required: ['id'] } as const;
   if (isPower(name) && name !== 'restart_server') return { input: {} };
   if (isAppTool(name)) return appTools[name];
   const tool = Object.hasOwn(agentTools, name) ? agentTools[name] : undefined;
+  if (localSettings.has(name) && tool?.access !== 'view' && tool?.prepares !== true) return;
   if (!tool || tool.right || (tool.outside && name !== 'save_theme_draft')) return;
   return tool;
 }
@@ -93,6 +110,8 @@ export class AssistantPeer {
     private readonly runner: AssistantRunner,
     private readonly logger: LoggerService,
     private readonly port: number,
+    private readonly root?: (owner: number) => Promise<AbortSignal | undefined>,
+    private readonly overview?: (owner: number) => unknown,
   ) {}
 
   private async access(from: string, pairing: string) {
@@ -100,14 +119,16 @@ export class AssistantPeer {
     const peer = sourcePeer(state, from, pairing);
     const access = assistantFrom(state, from);
     const owner = await this.users.getFirstOperator();
-    if (!owner || access === 'nobody') throw new ToolError('This server does not allow that assistant.');
-    return { access, owner: owner.id, name: peer.name };
+    if (!owner) throw new ToolError('This server has no owner.');
+    if (access === 'nobody') throw new ToolError('This server does not allow that assistant.');
+    return { access, owner: owner.id, name: peer.name, to: state.id, serverName: state.serverName, reverse: pairingId(state.id, from, peer.secret) };
   }
 
   async receive(from: string, pairing: string, body: Input): Promise<PeerPlan | PeerResult | { ready: string }> {
     const { op, id } = body;
     if (
-      !['plan', 'planPrivate', 'check', 'execute', 'status', 'peek', 'stop'].includes(String(op)) ||
+      typeof op !== 'string' ||
+      !['plan', 'planCommand', 'planPrivate', 'check', 'execute', 'status', 'peek', 'stop'].includes(op) ||
       typeof id !== 'string' ||
       !UUID_V4.test(id) ||
       'server' in body
@@ -117,39 +138,62 @@ export class AssistantPeer {
     const item = this.work.get(key);
     let audit = 'Assistant from a paired server';
     try {
-      const { owner, access, name } = await this.access(from, pairing);
+      const { owner, access, name, to, serverName, reverse } = await this.access(from, pairing);
       if (op !== 'execute' && body.values !== undefined && !sameJson(body.values, [])) throw new ToolError('Update Orbis on the requesting server.');
-      if (op === 'plan' || op === 'planPrivate') {
+      if (op === 'plan' || op === 'planPrivate' || op === 'planCommand') {
         const { tool, actor, conversation } = body;
         if (typeof tool !== 'string' || !Number.isSafeInteger(actor) || typeof conversation !== 'string' || !UUID_V4.test(conversation))
           throw new ToolError('Invalid assistant request.');
+        if ((tool === 'run_on_server') !== (op === 'planCommand')) throw new ToolError('Update Orbis on the requesting server.');
         const definition = pairedTool(tool);
-        if (!definition || ['control_all_apps', 'update_all_apps'].includes(tool)) throw new ToolError('Choose one supported tool and one app.');
+        if (!definition) throw new ToolError('Choose one supported tool and one app.');
+        if (['control_all_apps', 'update_all_apps'].includes(tool)) throw new ToolError('Choose one app at a time.');
         audit = `Operator ${actor} from ${name} requested ${tool}`;
         const input = checkInput(body.input, definition.input ?? {}, definition.required);
         for (const [key, item] of this.work) if (Date.now() - item.card.at > 3 * 3600000) this.work.delete(key);
         for (const [key, session] of this.sessions) if (Date.now() - session.at > 3 * 3600000) this.sessions.delete(key);
-        const scope = pairing + conversation + actor;
-        if (this.work.size >= 256 || (!this.sessions.has(scope) && this.sessions.size >= 64)) throw new ToolError('Try again later.');
-        const session = this.sessions.get(scope) ?? { secrets: new Secrets(), reviews: new Map(), drafts: new Set<string>(), at: 0 };
-        this.sessions.set(scope, session);
+        const sessionKey = pairing + conversation + actor;
+        if (this.work.size >= 256 || (!this.sessions.has(sessionKey) && this.sessions.size >= 64))
+          throw new ToolError('Too many paired assistant requests. Try again later.');
+        const session = this.sessions.get(sessionKey) ?? { secrets: new Secrets(), reviews: new Map(), drafts: new Set<string>(), at: 0 };
+        this.sessions.set(sessionKey, session);
         session.at = Date.now();
         const release = protectOutput((text) => session.secrets.mask(text, true));
         try {
-          const result = await this.plan(tool, input, session, owner, access, audit, pairing, from, op === 'planPrivate');
+          const scope = { actor: Number(actor), conversation, access, pairing, from, to };
+          const privateValues = op === 'planPrivate' || (op === 'planCommand' && body.private === true);
+          const result = await this.plan(tool, input, session, scope, { owner, actor: audit, name, serverName, privateValues });
           this.logger.info(`${audit} — ${'card' in result ? 'planned' : 'read'}.`);
           return result;
         } finally {
           release();
         }
       }
-      if (!item || item.owner !== owner) {
+      if (item && (item.from !== from || item.owner !== owner)) throw new ToolError('The server or owner changed.');
+      if (!item && body.digest !== undefined) throw new ToolError('The command approval is missing or expired.');
+      if (!item) {
         const result = await this.recover(pairing, id, owner, op === 'stop');
         if (op === 'peek' && body.tool === 'restart_orbis' && result.state === 'unsure')
           return { ...result, settled: await healthy(this.port, 'restart_orbis') };
         return result;
       }
-      const { card, suggestion } = item;
+      const { card, suggestion, command } = item;
+      if (command && (op === 'execute' || op === 'check')) {
+        if (card.state !== 'waiting') throw new ToolError('This command approval was already used.');
+        if (
+          body.digest !== command.digest ||
+          command.scope.to !== to ||
+          command.scope.from !== from ||
+          'input' in body ||
+          'command' in body ||
+          'tool' in body
+        )
+          throw new ToolError('The approved command or target changed.');
+        if (command.signal.aborted) {
+          if (suggestion.input.access === 'root' && !(await this.root?.(owner))) throw new ToolError(rootOff(serverName));
+          throw new ToolError('The pairing or command permissions changed. Ask again.');
+        }
+      }
       audit = item.actor;
       if (op === 'stop') {
         suggestion.stop = true;
@@ -162,13 +206,10 @@ export class AssistantPeer {
         if (card.state === 'waiting') card.state = 'declined';
         this.logger.info(`${audit} — stop requested.`);
       } else if ((op === 'check' || op === 'execute') && card.state === 'waiting') {
-        if (
-          Date.now() - card.at >= 3600000 ||
-          !card.approval ||
-          body.revision !== card.approval.revision ||
-          (body.confirmed !== true && (access !== 'all' || item.requiresConfirmation))
-        )
-          throw new ToolError('Confirmation is missing or expired.');
+        if (Date.now() - card.at >= suggestionLife) throw new ToolError('The approval expired.');
+        if (!card.approval || body.revision !== card.approval.revision) throw new ToolError('The approved plan changed.');
+        if (body.confirmed !== true && (access !== 'all' || item.requiresConfirmation))
+          throw new ToolError('A person must approve this in Ask Orbis.');
         let secrets = item.session.secrets;
         if (item.missing.length) {
           const binding = privatePlan(pairing, card, suggestion.tool, suggestion.input, item.missing);
@@ -180,7 +221,7 @@ export class AssistantPeer {
               card.state !== 'waiting' ||
               current.owner !== owner ||
               (body.confirmed !== true && (current.access !== 'all' || item.requiresConfirmation)) ||
-              Date.now() - card.at >= 3600000
+              Date.now() - card.at >= suggestionLife
             )
               throw new ToolError('Confirmation is missing or expired.');
             item.ready = binding;
@@ -192,8 +233,21 @@ export class AssistantPeer {
           secrets.importValues(body.values);
         } else if (op === 'check' || body.values !== undefined || body.binding !== undefined) throw new ToolError('Unexpected private values.');
         card.state = 'running';
+        if (command) {
+          const digest = decisionDigest(command.digest, body.confirmed === true, body.values);
+          const request = { action: 'assistant', op: 'decision', id, digest };
+          const decision = await this.state.send(from, request, reverse).catch((error: unknown) => ({
+            error: error instanceof HttpException ? hideSecretLines(error.message) : 'The requesting server did not answer.',
+          }));
+          if (!isRecord(decision) || decision.approved !== digest) {
+            card.state = 'failed';
+            const reason = isRecord(decision) && typeof decision.error === 'string' ? decision.error : 'The decision did not match.';
+            card.result = `Orbis could not verify the command approval. ${reason} Nothing ran.`;
+            return { error: card.result };
+          }
+        }
         void this.execute(item, body.confirmed === true, secrets);
-      } else if (card.state === 'waiting' && (op === 'status' || (op === 'peek' && Date.now() - card.at >= 3600000))) {
+      } else if (card.state === 'waiting' && (op === 'status' || (op === 'peek' && Date.now() - card.at >= suggestionLife))) {
         card.state = 'failed';
         card.result = 'The change was not received. Nothing ran.';
       }
@@ -209,7 +263,12 @@ export class AssistantPeer {
       return { state: card.state, result: card.result, progress: card.progress, fresh };
     } catch (error) {
       this.logger.info(`${audit} — refused.`);
-      return { error: error instanceof ToolError ? hideSecretLines(error.message) : 'This server refused the assistant request.' };
+      return {
+        error:
+          error instanceof ToolError || error instanceof HttpException
+            ? hideSecretLines(error.message)
+            : 'This server could not verify the assistant request.',
+      };
     }
   }
 
@@ -217,17 +276,26 @@ export class AssistantPeer {
     tool: string,
     args: Input,
     session: Session,
-    owner: number,
-    access: AssistantFrom,
-    actor: string,
-    pairing: string,
-    from: string,
-    privateValues: boolean,
+    scope: CommandScope,
+    context: { owner: number; actor: string; name: string; serverName: string; privateValues: boolean },
   ): Promise<PeerPlan> {
+    const { owner, actor, name, serverName, privateValues } = context;
+    const { access, pairing, from } = scope;
     const { secrets } = session;
     const api = this.runner.api(this.port, owner);
     const input = tool === 'control_app' ? { ...args, app: await installedId(api, args.app) } : args;
     const standard = agentTools[tool];
+    if (tool === 'run_orbis_action') {
+      const action = actionFor(input);
+      if (action.dashboard) throw new ToolError('Use this action in your dashboard session on that server.');
+      if (input.action === 'paired_status' || input.action === 'paired_access') throw new ToolError('Choose the destination server directly.');
+      if (typeof standard?.prepares !== 'function' || !standard.prepares(input))
+        throw new ToolError('Only read actions are available on paired servers.');
+    }
+    if (tool === 'read_view') return { read: JSON.stringify(secrets.clean(await peerViewData(input, api))) };
+    if (tool === 'current_work')
+      return { read: JSON.stringify(secrets.clean({ dashboard: this.overview?.(owner), commandsAsRoot: !!(await this.root?.(owner)) })) };
+    if (tool === 'list_servers') return { read: JSON.stringify(secrets.clean(await servers(this.state))) };
     const stop = new AbortController();
     const app = String(input.app);
     if (isRecord(input.settings) && ['install_app', 'change_app_settings'].includes(tool)) {
@@ -249,7 +317,7 @@ export class AssistantPeer {
       const result = await this.apps().run(tool, secrets.resolve(tool, input), api, secrets, stop.signal);
       return { read: JSON.stringify(secrets.clean(result, app)) };
     }
-    if (standard?.access === 'view' || standard?.prepares === true) {
+    if (standard?.access === 'view' || standard?.prepares === true || tool === 'run_orbis_action') {
       const result = await this.mcp.run(tool, input, {
         name: 'Paired assistant',
         userId: owner,
@@ -282,7 +350,16 @@ export class AssistantPeer {
     if (!review) throw new ToolError('Review this on the same server first.');
     const suggestion: Suggestion = { tool, input, era: pairing, plan: powerPlan(), review };
     const card = await this.card(suggestion, owner, stop.signal);
+    let command: Work['command'];
+    if (tool === 'run_on_server') {
+      const permission = await this.state.commandSignal(from, pairing, access);
+      const root = input.access === 'root' ? await this.root?.(owner) : undefined;
+      if (input.access === 'root' && (!root || root.aborted)) throw new ToolError(rootOff(serverName));
+      const signal = AbortSignal.any([stop.signal, permission, ...(root ? [root] : [])]);
+      command = { scope, digest: commandDigest(scope, card, input), signal, name };
+    }
     const work: Work = {
+      command,
       card,
       suggestion,
       session,
@@ -298,6 +375,7 @@ export class AssistantPeer {
     const binding = privateValues ? privatePlan(pairing, card, tool, input, missing) : undefined;
     return {
       card: structuredClone(card),
+      digest: command?.digest,
       requiresConfirmation: work.requiresConfirmation,
       setup: work.requiresConfirmation ? undefined : setupTarget(suggestion),
       personal: suggestion.personal,
@@ -326,7 +404,13 @@ export class AssistantPeer {
     return card;
   }
 
-  private async verify({ suggestion, owner, stop, card }: Work) {
+  private async verify({ suggestion, owner, stop, card, command }: Work) {
+    if (command) {
+      if (command.signal.aborted || Date.now() - card.at >= suggestionLife)
+        throw new ToolError('The command approval expired or permissions changed.');
+      if (command.digest !== commandDigest(command.scope, card, suggestion.input)) throw new ToolError('The approved command changed.');
+      if (suggestion.input.access === 'root' && !(await this.root?.(owner))) throw new ToolError('Commands as root is off on this server.');
+    }
     const next = { ...suggestion };
     const current = await this.card(next, owner, stop.signal);
     if (!sameJson(next.plan, suggestion.plan) || current.approval?.revision !== card.approval?.revision)
@@ -334,15 +418,8 @@ export class AssistantPeer {
   }
 
   private async execute(item: Work, confirmed: boolean, secrets: Secrets) {
-    const {
-      owner,
-      suggestion,
-      card,
-      stop: { signal },
-      actor,
-      pairing,
-      from,
-    } = item;
+    const { owner, suggestion, card, command, actor, pairing, from } = item;
+    const signal = command?.signal ?? item.stop.signal;
     const allowed = async () => {
       const current = await this.access(from, pairing);
       return !signal.aborted && current.owner === owner && (confirmed || (current.access === 'all' && !item.requiresConfirmation));
@@ -361,7 +438,7 @@ export class AssistantPeer {
         await verify();
       }
       dispatched = true;
-      await this.runner.start(owner, this.port, card, suggestion, secrets, signal, allowed);
+      await this.runner.start(owner, this.port, card, suggestion, secrets, signal, allowed, undefined, command && `Assistant from ${command.name}`);
       const saved = parsed(card.result ?? '');
       if (suggestion.tool === 'save_theme_draft' && isRecord(saved) && typeof saved.digest === 'string') item.session.drafts.add(saved.digest);
       if (suggestion.task) {
@@ -370,8 +447,12 @@ export class AssistantPeer {
         if (suggestion.stop && !hostJob(jobTool(suggestion.tool, suggestion.input))) await this.recover(pairing, card.id, owner, true);
       }
     } catch (error) {
-      card.state = dispatched ? 'unsure' : 'failed';
-      card.result = error instanceof ToolError ? hideSecretLines(secrets.mask(error.message, true)) : 'Could not verify this action.';
+      card.state = dispatched && !(error instanceof HostProblem && error.refused) ? 'unsure' : 'failed';
+      const reason =
+        error instanceof ToolError || error instanceof HostProblem
+          ? hideSecretLines(secrets.mask(error.message, true))
+          : 'Could not verify this action.';
+      card.result = command && card.state === 'unsure' ? `${reason} ${unknownCommand}` : reason;
     } finally {
       this.logger.info(`${actor} — ${card.state}.`);
       release();

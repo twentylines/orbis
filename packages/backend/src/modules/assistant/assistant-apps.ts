@@ -68,7 +68,7 @@ export const appTools: Record<string, InsideTool> = {
     required: ['app', 'command'],
   },
   run_on_server: {
-    description: `Run an exact non-interactive command on this server. Start with read, e.g. ss -lntup, journalctl -n 50 or systemctl status SERVICE. Run systemctl alone. For service changes use systemctl --show-transaction restart NAME.service (or start, stop, reload) so Orbis can identify the queued job. Repair supports start, stop, reload or restart of one ordinary service, or writes to one listed file (set file, redirect directly, no rename, 64 KiB maximum, shell stops on errors). Keeps the last 20 file backups in total. Root requires Full access or Unattended, Commands as root and individual approval in Ask Orbis. No network, Docker socket, Orbis data or power controls. Use app tools for containers. ${commands}`,
+    description: `Run an exact non-interactive command on the server. Start with read, e.g. ss -lntup, journalctl -n 50 or systemctl status SERVICE. Run systemctl alone. For service changes use systemctl --show-transaction restart NAME.service (or start, stop, reload) so Orbis can identify the queued job. Repair supports start, stop, reload or restart of one ordinary service, or writes to one listed file (set file, redirect directly, no rename, 64 KiB maximum, shell stops on errors). Keeps the last 20 file backups in total. Root requires Full access or Unattended, Commands as root on the target server and individual approval in Ask Orbis. No network, Docker socket, Orbis data or power controls. Use app tools for containers. ${commands}`,
     input: {
       ...command,
       access: { type: 'string', enum: ['read', 'repair', 'root'] },

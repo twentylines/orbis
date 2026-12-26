@@ -20,10 +20,10 @@ export function dangerousRequest(input: Record<string, unknown>) {
 }
 
 export function requiresConfirmation({ tool, input, transfer, remote, plan }: Suggestion) {
+  if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
   if (remote) return remote.requiresConfirmation !== false;
   if (tool === 'install_app' && plan.seen) return true;
   if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return true;
-  if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
     const reduction =
       isRecord(input.body) &&
@@ -38,7 +38,7 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   const { tool, input, personal, transfer } = suggestion;
   if (requiresConfirmation(suggestion) || (personal && mode !== 'unattended')) return false;
   if (tool === 'run_on_server') {
-    if (suggestion.remote) return false;
+    if (suggestion.remote) return mode !== 'ask' && suggestion.remote.access === 'all';
     action.similar = 'This exact read-only command';
     return mode !== 'ask' || always.includes(similarity(suggestion));
   }

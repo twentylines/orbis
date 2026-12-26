@@ -204,7 +204,11 @@ export function ClusterSettings() {
         </ClusterSection>
       ) : null}
       {others.length ? (
-        <ClusterSection id="assistant" title="Assistant" description="What the assistant on another server may do on this one.">
+        <ClusterSection
+          id="assistant"
+          title="Assistant"
+          description="Everything lets the other assistant read everything the assistant here can read. Repairs and root commands still need your approval each time."
+        >
           <ClusterAssistantSettings others={others} />
         </ClusterSection>
       ) : null}

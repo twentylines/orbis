@@ -31,6 +31,7 @@ export type Suggestion = {
     id: string;
     pairing: string;
     binding?: string;
+    digest?: string;
     access: import('@runtipi/common/schemas/cluster').AssistantFrom;
   };
   review?: Plan['effects'];

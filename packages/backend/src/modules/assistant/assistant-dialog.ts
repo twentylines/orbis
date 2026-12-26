@@ -43,7 +43,7 @@ export const dialogs: Record<string, InsideTool> = {
         type: 'string',
         pattern: '\\S',
         maxLength: 64,
-        description: 'For storage and the source server, use the paired server name or id, or "local" for this server.',
+        description: 'For any source, use the paired server name or id, or "local" for this server.',
       },
       folder: { type: 'string', pattern: '^/', maxLength: 512, description: 'For source storage, e.g. /srv.' },
       storage: { type: 'string', maxLength: 4096, description: 'Disk mount. Without source, reuse a disk_use reading.' },

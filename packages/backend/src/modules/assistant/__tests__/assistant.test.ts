@@ -1,3 +1,7 @@
+import * as transport from '../../cluster/cluster-transport';
+import { deliverPacket, joinCluster } from '../../cluster/cluster.fixture';
+import { HttpAdapterHost } from '@nestjs/core';
+import type { PeerPlan } from '../assistant-peer';
 import { agentTools } from '../../agent-access/agent-tools';
 import { turn } from '../assistant-text';
 import { ThemePublishingService } from '../../themes/theme-publishing.service';
@@ -2866,4 +2870,268 @@ it('keeps privileged access and exact mounts on the reviewed install', async () 
     network: ['All interfaces:53 → 53/udp', 'host', '8300'],
     folders: ['/var/run/docker.sock → /socket (read only)', '/srv/data:/data'],
   });
+});
+
+async function pairedAssistant(access: 'ask' | 'all' = 'all') {
+  await enable();
+  const local = app.get(ClusterStateService);
+  const from = (await local.read()).id;
+  const config = mock<ConfigurationService>();
+  config.get.mockImplementation((key) =>
+    fromAny(key === 'directories' ? { dataDir: path.join(folder, 'blue') } : { internalIp: '192.168.1.22', port: 80, localDomain: 'Blue' }),
+  );
+  const target = new ClusterStateService(config);
+  const to = (await target.read()).id;
+  const secret = randomUUID().replaceAll('-', '').repeat(2);
+  await joinCluster(target, { id: from, name: 'Amber', secret });
+  await target.transaction((state) => {
+    state.access = [{ id: from, assistantFrom: access }];
+  });
+  await local.transaction((state) => {
+    state.role = 'admin';
+    state.address = { url: 'http://192.168.1.21' };
+    state.serverName = 'Amber';
+    state.peers = [{ id: to, name: 'Blue', url: 'http://192.168.1.22', secret, insecureLan: false }];
+  });
+  const logger = mock<LoggerService>();
+  const blue = new AssistantService(
+    config,
+    app.get(McpService),
+    logger,
+    app.get(TasksService),
+    app.get(MarketplaceService),
+    app.get(UserRepository),
+    app.get(HttpAdapterHost),
+    app.get(DOCKERODE),
+    app.get(EncryptionService),
+    target,
+    mock(),
+  );
+  await blue.enable(true);
+  blue.onApplicationBootstrap();
+  const calls: Record<string, unknown>[] = [];
+  const answers: unknown[] = [];
+  const wire = { lost: false, old: false };
+  vi.spyOn(transport, 'clusterRequest').mockImplementation(async (url, path, raw, channel) => {
+    const state = url === 'http://192.168.1.22' ? target : local;
+    const answer = await deliverPacket(
+      state,
+      channel,
+      async (identity, body) => {
+        await state.authorize(identity, body);
+        calls.push(body);
+        if (wire.old && body.op === 'planCommand') return { error: 'Invalid assistant request.' };
+        return state.assistant?.(identity.from, identity.pairing, body);
+      },
+      path,
+    );
+    answers.push(answer);
+    if (wire.lost && 'op' in raw && raw.op === 'execute') throw new Error('Lost response');
+    return answer;
+  });
+  return { blue, local, target, from, to, logger, calls, answers, wire };
+}
+
+const readCommand = { command: 'date', access: 'read', reason: 'Check the clock' };
+const rootCommand = { command: 'chmod 600 /etc/example', access: 'root', reason: 'Protect the file', changes: 'Limit access to the owner' };
+
+async function requestCommand(input: object, mode = 'unattended') {
+  if (mode === 'full' || mode === 'unattended') await send('POST', `/${mode}`, { allow: true });
+  let reply = '';
+  program = async ({ key }, say) => {
+    reply = (await use(key, 'run_on_server', { ...input, server: 'Blue' })).text;
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Check Blue', program: 'claude:anna', mode })).json()) as AssistantConversation;
+  const latest = async () => actions((await read(id)).messages[1] as AssistantMessage)[0];
+  await vi.waitFor(async () => {
+    if (!reply && !(await latest())) throw Error('waiting');
+  });
+  return { id, latest, reply };
+}
+
+it.each(['root', 'repair'] as const)('requires a personal %s decision on Amber, audits on Blue and masks the result there', async (access) => {
+  const { blue, calls, logger, answers, local, to } = await pairedAssistant();
+  await blue.root(3, true);
+  const input =
+    access === 'root'
+      ? rootCommand
+      : { ...rootCommand, access, command: 'systemctl --show-transaction restart example.service', changes: 'Restart example' };
+  const { id, latest } = await requestCommand(input);
+  const card = await latest();
+  expect(card).toMatchObject({ state: 'waiting', title: expect.stringMatching(/^On Blue/), code: input.command, server: { name: 'Blue' } });
+  expect(card?.details).toEqual(
+    expect.arrayContaining([
+      { label: 'Why', value: input.reason },
+      { label: 'Changes', value: input.changes },
+    ]),
+  );
+  expect(received).not.toHaveBeenCalled();
+  if (!card) throw Error();
+  expect((await decide(id, card.id, true)).ok).toBe(true);
+  await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: 'done' }), { timeout: 4000 });
+  expect(received).toHaveBeenCalledExactlyOnceWith(input);
+  expect(JSON.stringify(answers)).not.toContain('private-marker');
+  expect(JSON.stringify(logger.info.mock.calls)).toContain('Assistant from Amber');
+  const execution = calls.find((body) => body.op === 'execute');
+  expect(execution).toMatchObject({ confirmed: true, digest: expect.any(String) });
+  if (!execution) throw Error();
+  expect(await local.send(to, execution)).toMatchObject({ error: expect.stringContaining('already used') });
+  expect(received).toHaveBeenCalledTimes(1);
+  expect((await decide(id, card.id, true)).status).toBe(409);
+});
+
+it.each([
+  ['ask', 'all', false],
+  ['auto', 'all', true],
+  ['full', 'all', true],
+  ['unattended', 'all', true],
+  ['unattended', 'ask', false],
+] as const)('applies %s and %s to reads and never repeats a lost command', async (mode, access, automatic) => {
+  const { wire, calls } = await pairedAssistant(access);
+  wire.lost = true;
+  const { latest, id } = await requestCommand(readCommand, mode);
+  const card = await latest();
+  if (!card) throw Error();
+  if (automatic) expect(card.isAutomatic).toBe(true);
+  else {
+    expect(card.state).toBe('waiting');
+    expect(received).not.toHaveBeenCalled();
+    await decide(id, card.id, true);
+  }
+  await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: 'unsure', result: expect.stringContaining('not known if it ran') }));
+  await vi.waitFor(() => expect(received).toHaveBeenCalledExactlyOnceWith(readCommand));
+  expect(calls.filter((body) => body.op === 'execute')).toHaveLength(1);
+});
+
+it.each(['old', 'disabled'] as const)('explains an %s peer before showing a command card', async (scenario) => {
+  const { wire } = await pairedAssistant();
+  wire.old = scenario === 'old';
+  const { latest, reply } = await requestCommand(rootCommand, 'full');
+  expect(await latest()).toBeUndefined();
+  expect(reply).toContain(wire.old ? 'Update Orbis on Blue first' : 'Commands as root is off on Blue');
+  if (!wire.old) expect(reply).toContain('Settings > Integrations > Assistant');
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('refuses changed, misdirected, unapproved, expired and replayed command requests at the destination', async () => {
+  const { local, to, calls } = await pairedAssistant();
+  const plan = async () => {
+    const result = await local.send<PeerPlan>(to, {
+      action: 'assistant',
+      op: 'planCommand',
+      tool: 'run_on_server',
+      conversation: randomUUID(),
+      actor: 3,
+      id: randomUUID(),
+      input: readCommand,
+    });
+    if (!('card' in result)) throw Error(JSON.stringify(result));
+    return {
+      action: 'assistant',
+      op: 'execute',
+      id: result.card.id,
+      confirmed: true,
+      revision: result.card.approval?.revision,
+      digest: result.digest,
+    };
+  };
+  const request = await plan();
+  for (const edit of [{ digest: 'wrong' }, { input: { ...readCommand, command: 'uptime' } }, { revision: 'wrong' }, { server: randomUUID() }])
+    expect(await local.send(to, { ...request, ...edit })).toHaveProperty('error');
+  expect(await local.send(to, request)).toMatchObject({ error: expect.stringContaining('could not verify') });
+  expect(await local.send(to, request)).toMatchObject({ error: expect.stringContaining('already used') });
+  const expired = await plan();
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + 3600001);
+  expect(await local.send(to, expired)).toMatchObject({ error: expect.stringContaining('expired') });
+  vi.useRealTimers();
+  expect(calls.filter((body) => body.op === 'decision')).toHaveLength(1);
+  expect(received).not.toHaveBeenCalled();
+});
+
+it.each(['ask', 'nobody', 'unpair', 'root'] as const)('closes the running Host request when Blue revokes %s', async (change) => {
+  const { blue, target, from } = await pairedAssistant();
+  await blue.root(3, true);
+  const run = vi.spyOn(AppTools.prototype, 'run');
+  const { latest, id } = await requestCommand({ ...rootCommand, command: 'sleep 20' });
+  const card = await latest();
+  if (!card) throw Error();
+  await decide(id, card.id, true);
+  await vi.waitFor(() => expect(received).toHaveBeenCalledTimes(1));
+  const signal = run.mock.calls[0]?.[4];
+  expect(signal?.aborted).toBe(false);
+  if (change === 'root') await blue.root(3, false);
+  else if (change === 'unpair') await target.leave();
+  else
+    await target.transaction((state) => {
+      state.access = [{ id: from, assistantFrom: change }];
+    });
+  expect(signal?.aborted).toBe(true);
+  await expect(run.mock.results[0]?.value).rejects.toThrow();
+});
+
+it('reads settings, logs, disks and views on Blue without exposing private fields', async () => {
+  const { answers, calls } = await pairedAssistant('ask');
+  docker.getLogsSnapshot.mockResolvedValue({ text: 'started\npassword=private-log-marker', truncated: false });
+  const reads: string[] = [];
+  program = async ({ key }, say) => {
+    for (const tool of ['get_server_settings', 'get_app_logs', 'disk_overview']) reads.push((await use(key, tool, { server: 'Blue' })).text);
+    reads.push((await use(key, 'show_view', { source: 'backups', server: 'Blue' })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Report on Blue');
+  await ended(id);
+  expect(reads[0]).toContain('home.test');
+  expect(reads[1]).toContain('started');
+  expect(reads[2]).toContain('/dev/vdb');
+  expect(reads[3]).toContain('Kept');
+  expect(JSON.stringify(answers)).not.toContain('private-log-marker');
+  expect(calls.map(({ tool }) => tool)).toEqual(['get_server_settings', 'get_app_logs', 'disk_overview', 'read_view']);
+});
+
+it('refuses a command changed after planning and rechecks the target root switch before dispatch', async () => {
+  const { blue, target, calls } = await pairedAssistant();
+  await blue.root(3, true);
+  const receive = target.assistant;
+  target.assistant = async (from, pairing, body) => {
+    const result = (await receive?.(from, pairing, body)) as PeerPlan;
+    if (body.op === 'planCommand' && 'card' in result) result.card.code = 'Changed text';
+    return result;
+  };
+  const changed = await requestCommand(rootCommand);
+  expect(changed.reply).toContain('changed');
+  expect(await changed.latest()).toBeUndefined();
+  await ended(changed.id);
+  target.assistant = receive;
+  const { latest, id } = await requestCommand(rootCommand);
+  const card = await latest();
+  if (!card) throw Error();
+  await blue.root(3, false);
+  await decide(id, card.id, true);
+  await vi.waitFor(async () =>
+    expect(await latest()).toMatchObject({ state: 'failed', result: expect.stringContaining('Commands as root is off on Blue') }),
+  );
+  expect(calls.some((body) => body.op === 'decision')).toBe(false);
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('binds private standard input to the reviewed command and withholds it until approval', async () => {
+  const { calls, answers } = await pairedAssistant();
+  program = async ({ key }, say) => {
+    const { text } = await use(key, 'generate_secret', { name: 'example', app: 'photos:store' });
+    await use(key, 'run_on_server', { ...readCommand, server: 'Blue', stdin: text });
+    say({ done: true });
+  };
+  const { id } = await ask('Check Blue');
+  const [card] = actions(await ended(id));
+  if (!card) throw Error('Missing approval');
+  const { value } = (await (await send('POST', `/conversations/${id}/secrets/example/reveal`)).json()) as { value: string };
+  expect(value).toHaveLength(32);
+  expect(card.code).toContain('{{secret:example}}');
+  expect(JSON.stringify(calls)).not.toContain(value);
+  await decide(id, card.id, true);
+  await vi.waitFor(() => expect(received).toHaveBeenCalledExactlyOnceWith({ ...readCommand, stdin: value }));
+  expect(JSON.stringify(calls.filter(({ op }) => op !== 'execute'))).not.toContain(value);
+  expect(JSON.stringify(answers)).not.toContain(value);
 });

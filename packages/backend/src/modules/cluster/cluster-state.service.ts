@@ -117,6 +117,7 @@ const membersOf = ({ role, group, admin, peers }: ClusterState) =>
 @Injectable()
 export class ClusterStateService {
   private readonly stop = new AbortController();
+  private readonly commandAccess = new Map<string, { from: string; access: AssistantFrom; stop: AbortController }>();
   private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cached: ClusterState | null = null;
@@ -158,6 +159,19 @@ export class ClusterStateService {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await writePrivateFile(file, `${JSON.stringify(state)}\n`);
       this.cached = structuredClone(state);
+      for (const [pairing, grant] of this.commandAccess) {
+        const source = state.admin?.id === grant.from ? state.admin : state.peers.find((p) => p.id === grant.from);
+        const access = assistantFrom(state, grant.from);
+        if (
+          !source ||
+          pairingId(grant.from, state.id, source.secret) !== pairing ||
+          access === 'nobody' ||
+          (grant.access === 'all' && access !== 'all')
+        ) {
+          this.commandAccess.delete(pairing);
+          grant.stop.abort(new Error('Pairing or assistant permissions changed.'));
+        } else grant.access = access;
+      }
       if (membersOf(state) !== membersOf(JSON.parse(before))) this.members.next();
       return result;
     });
@@ -167,6 +181,19 @@ export class ClusterStateService {
 
   read() {
     return this.transaction((state) => structuredClone(state));
+  }
+
+  commandSignal(from: string, pairing: string, access: AssistantFrom) {
+    return this.transaction((state) => {
+      sourcePeer(state, from, pairing);
+      if (assistantFrom(state, from) !== access || access === 'nobody') throw new ForbiddenException('Assistant permissions changed.');
+      let grant = this.commandAccess.get(pairing);
+      if (!grant) {
+        grant = { from, access, stop: new AbortController() };
+        this.commandAccess.set(pairing, grant);
+      }
+      return AbortSignal.any([this.stop.signal, grant.stop.signal]);
+    });
   }
 
   assistant?: (from: string, pairing: string, body: Record<string, unknown>) => Promise<unknown>;
