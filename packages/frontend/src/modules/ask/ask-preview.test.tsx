@@ -1,7 +1,7 @@
-import type { AssistantAction } from '@runtipi/common/schemas/assistant';
+import type { AssistantAction, AssistantApproval } from '@runtipi/common/schemas/assistant';
 import { builtInPalettes, palettesFrom } from '@runtipi/common/schemas/colour-palette';
 import type { LookChange, WallpaperView } from '@runtipi/common/schemas/look-change';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
 
@@ -18,7 +18,7 @@ const wallpaper = (picture: string): WallpaperView => ({ picture, fit: 'cover', 
 const show = (
   look: LookChange | undefined,
   over: Partial<AssistantAction> = {},
-  changes = [{ label: 'Colours', before: null, after: 'Purple', drawn: true }],
+  changes: AssistantApproval['changes'] = [{ label: 'Colours', before: null, after: 'Purple', drawn: true }],
 ) => {
   const action = {
     type: 'action',
@@ -109,4 +109,17 @@ it('keeps words and its own answers when nothing can be drawn', () => {
   const card = show(undefined, {}, [{ label: 'Colours', before: null, after: 'Purple', drawn: true }]);
   expect(card.textContent).toContain('Purple');
   expect(screen.getByRole('button', { name: 'Decline: Change the look' })).toBeTruthy();
+});
+
+it('folds the names of what a clean-up removes under its sentence', () => {
+  const after = 'Removes 2 leftover parts of an earlier install. Your data stays.';
+  const names = ['music_store-player-1', 'music_store-config-1'];
+  const card = show(undefined, {}, [{ label: 'Clean-up', before: null, after, names }]);
+  expect(card.textContent).not.toContain('music_store');
+  const line = screen.getByRole('button', { name: after, expanded: false });
+  fireEvent.click(line);
+  expect(line.getAttribute('aria-expanded')).toBe('true');
+  for (const name of names) expect(card.textContent).toContain(name);
+  fireEvent.click(line);
+  expect(card.textContent).not.toContain('music_store');
 });

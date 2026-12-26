@@ -5,7 +5,12 @@ import { dangerousRequest, requiresConfirmation } from './assistant-policy';
 import type { Secrets } from './assistant-secrets';
 import type { Suggestion } from './assistant-store';
 
-export const firstSetup = { label: 'First setup', before: null, after: 'Included for this answer' };
+export const firstSetup = (name: string) => ({
+  label: 'Setup',
+  before: null,
+  after: `Sets up ${name} once it is installed, without asking for each step.`,
+  setup: true as const,
+});
 
 export function setupTarget({ tool, input, plan, personal, transfer }: Suggestion) {
   const [target] = plan.targets;
@@ -57,7 +62,7 @@ export class FirstSetup {
       suggestion.tool !== 'install_app' ||
       card.approval?.tool !== 'install_app' ||
       card.approval.target.id !== target.app ||
-      !card.approval.changes.some((row) => row.label === firstSetup.label && row.after === firstSetup.after)
+      !card.approval.changes.some((row) => row.setup)
     )
       return;
     const grants = this.installs.get(message) ?? [];
