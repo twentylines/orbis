@@ -23,6 +23,79 @@ const allowed: Record<string, number> = {
   'modules/themes/shell/shell.css': 5,
 };
 
+const split = (text: string, cut: (char: string) => boolean) => {
+  const parts = [''];
+  let depth = 0;
+  for (const char of text) {
+    if ('(['.includes(char)) depth++;
+    if (')]'.includes(char)) depth--;
+    if (!depth && cut(char)) parts.push('');
+    else parts[parts.length - 1] += char;
+  }
+  return parts.map((part) => part.trim()).filter(Boolean);
+};
+const compounds = (selector: string) => split(selector, (char) => ' >+~'.includes(char));
+const without = (compound: string, name: string) => {
+  let out = compound;
+  for (let at = out.indexOf(`:${name}(`); at >= 0; at = out.indexOf(`:${name}(`)) {
+    let end = at + name.length + 2;
+    for (let depth = 1; depth; end++) depth += out[end] === '(' ? 1 : out[end] === ')' ? -1 : 0;
+    out = out.slice(0, at) + (name === 'not' || name === 'has' ? '' : `\u0000${out.slice(at + name.length + 2, end - 1)}\u0000`) + out.slice(end);
+  }
+  return out;
+};
+const named = (compound: string): boolean => {
+  const bare = without(without(compound, 'not'), 'has');
+  const inner = without(without(bare, 'where'), 'is').split('\u0000');
+  if (/[.#[]|^[a-z]/i.test(inner.filter((_, at) => at % 2 === 0).join(''))) return true;
+  const lists = inner.filter((_, at) => at % 2 === 1);
+  return lists.length > 0 && lists.some((list) => split(list, (char) => char === ',').every((one) => named(compounds(one).at(-1) ?? '')));
+};
+const wide = (selector: string): boolean => {
+  const all = compounds(selector);
+  if (all.slice(0, -1).some((compound) => compound.includes(':has(')) && !named(all.at(-1) ?? '')) return true;
+  return all.some((compound) =>
+    without(without(compound, 'where'), 'is')
+      .split('\u0000')
+      .filter((_, at) => at % 2 === 1)
+      .some((list) => split(list, (char) => char === ',').some(wide)),
+  );
+};
+
+it('knows which :has() rules restyle a whole page', () => {
+  expect(['.alert:has(> .alert-icon) > :not(.alert-icon)', ':where(a:has(> b) ~ c) :where(d > *)', '.a:has(.b) *'].filter(wide)).toHaveLength(3);
+  expect(
+    [
+      ':is(.alert > *):not(.alert-icon):is(.alert-icon ~ *, :has(~ .alert-icon))',
+      ':where(a:has(> b)) :where(d > :is(svg, img))',
+      '.a:has(.b) > p',
+    ].filter(wide),
+  ).toEqual([]);
+});
+
+const wideNow = new Set([
+  'desktop/command-search.css: .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) > :not(.desktop-system-actions, .desktop-system-material)',
+  'desktop/command-search.css: .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-system-actions > :not(.desktop-toolbar-action)',
+  'desktop/command-search.css: .desktop-system-bar:has(.desktop-search-trigger[data-search-open="true"]) .desktop-toolbar-content > *',
+  'components/recovery-progress/wake-button.css: .recovery-scene[data-departing="true"] [data-wake]:not(:has(.wake-space[data-ready])) > :not(.wake-space, .wake-button)',
+  'components/welcome/welcome.css: .desktop-auth-setup:has(> .theme-wallpaper) .orbis-setup-progress-label > :last-child',
+  'modules/themes/shell/shell.css: .theme-shell:has(.desktop-widgets) [part~="desktop.icons"] > :not(.shell-dragged)',
+]);
+
+it('styles something named after every :has(), so one new element does not restyle the whole page', () => {
+  const rules = styles.flatMap(({ file, text }) =>
+    [...text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+      .map(([, selector = '']) => selector.trim())
+      .filter((selector) => selector.includes(':has(') && !selector.startsWith('@'))
+      .flatMap((selector) =>
+        split(selector, (char) => char === ',')
+          .filter(wide)
+          .map((one) => `${file}: ${one}`),
+      ),
+  );
+  expect(rules.filter((rule) => !wideNow.has(rule))).toEqual([]);
+});
+
 it('adds no html:has() or body:has(), which Chrome checks again whenever anything is added to the page', () => {
   const found = Object.fromEntries(
     styles
