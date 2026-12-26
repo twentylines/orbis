@@ -18,6 +18,10 @@ export type ToolInput = Record<string, Property>;
 
 export class ToolError extends Error {}
 
+/** The first line is for people, the rest lets an AI correct itself. */
+export const notUnderstood = (lines: string[], hint?: string) =>
+  ['Orbis did not understand all of this change, so nothing was saved.', ...lines.slice(0, 20), ...(hint ? [hint] : [])].join('\n');
+
 export const objectSchema = (properties: ToolInput, required: readonly string[] = []) => ({
   type: 'object' as const,
   properties,
