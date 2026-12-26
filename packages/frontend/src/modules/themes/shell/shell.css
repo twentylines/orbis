@@ -300,11 +300,11 @@ body:has(.theme-shell) .desktop-search-query {
 :root[data-notices="corner"] .orbis-notification-message > .orbis-notification-actions,
 :root[data-notices="corner"] .orbis-notification-choices {
   margin-block: 7px 0;
+  gap: 6px;
 }
 :root[data-notices="corner"] .orbis-notification-choices {
   grid-column: 2 / -1;
   flex-wrap: wrap;
-  gap: 6px;
 }
 :root[data-notices="corner"] .orbis-notification-choices button {
   width: auto;

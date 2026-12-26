@@ -317,12 +317,20 @@ function Answer({
   // Only words that arrive while somebody looks appear one by one.
   const live = useRef(running);
   const blocks = blocksOf(parts);
-  const step = running ? currentStep(message, nameOf) : undefined;
   const isElsewhere =
     parts.at(-1)?.type === 'text' ||
     stepOf(message) !== undefined ||
     waitingIn(message).length > 0 ||
     parts.some((part) => (part.type === 'compaction' || part.type === 'action') && part.state === 'running');
+  const step = currentStep(message, nameOf);
+  // An installation can go on after the answer that started it.
+  const steps = running
+    ? step || !isElsewhere
+      ? [step]
+      : []
+    : parts
+        .filter((part) => part.type === 'action' && part.isAutomatic && part.state === 'running')
+        .map((part) => currentStep({ ...message, parts: [part] }, nameOf));
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
     <article part="chat.answer" aria-label="Answer" aria-busy={running}>
@@ -355,7 +363,7 @@ function Answer({
           />
         ) : block.type === 'steps' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <Plan key={index} {...block} />
+          <Plan key={index} {...block} isOver={!running} />
         ) : block.type === 'compaction' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Compaction key={index} {...block} />
@@ -377,7 +385,10 @@ function Answer({
       {secrets.map((name) => (
         <Secret key={name} name={name} reveal={reveal} />
       ))}
-      {running && (step || !isElsewhere) ? <Now step={step} /> : null}
+      {steps.map((step, index) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: The line stays the same element when the answer ends.
+        <Now key={index} step={step} />
+      ))}
       {state === 'stopped' && !problem ? (
         <p part="chat.note" className="ask-note">
           Stopped

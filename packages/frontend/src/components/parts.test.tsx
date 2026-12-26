@@ -146,7 +146,7 @@ it('notification.title only when a reason follows', () => {
   const card = (reason?: string) =>
     within(
       <AppNotification
-        message="Not installed"
+        message={() => 'Not installed'}
         reason={reason}
         event="install_error"
         urn="a:b"

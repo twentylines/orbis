@@ -6,6 +6,7 @@ import { useDockBack } from './dock-back';
 import { IconActivity, IconAlertTriangle, IconArrowLeft, IconCheck, IconFilter, IconSearch, IconX } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/DisclosureIndicator';
+import { AskError } from '@/components/error-details/ask-error';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { formatBackupBytes } from '@/modules/system-backups/format-backup';
@@ -194,15 +195,36 @@ export function TaskDetails({
       <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
-      <ErrorDetails
-        error={explanation}
-        context={
-          record.message && record.bucket === 'review'
-            ? { action: record.title, app: record.task?.appUrn, taskId: record.task?.id, page: '/tasks' }
-            : undefined
-        }
-        onAsk={close}
-      />
+      <ErrorDetails error={explanation} />
+      <div className="task-centre-detail-actions">
+        {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
+        {record.task?.action === 'update' && record.task.status === 'interrupted' && !record.task.server ? (
+          <UnfinishedUpdateActions key={record.task.id} appUrn={record.task.appUrn} name={record.source} requestId={record.task.id} />
+        ) : null}
+        {record.task && record.task.cancellable !== undefined && ['backup', 'update', 'install'].includes(record.task.action) ? (
+          <AppJobCancel
+            key={`${owner}:${record.task.id}`}
+            owner={owner}
+            appUrn={record.task.appUrn}
+            requestId={record.task.id}
+            download={record.task.action === 'install'}
+            cancellable={record.task.cancellable}
+            status={record.task.status}
+          />
+        ) : null}
+        {record.actions.map((action) => (
+          <Link part="link" key={action.path} to={action.path} onClick={close}>
+            {action.label}
+          </Link>
+        ))}
+        {record.message && record.bucket === 'review' ? (
+          <AskError
+            error={record.message}
+            context={{ action: record.title, app: record.task?.appUrn, taskId: record.task?.id, page: '/tasks' }}
+            onAsk={close}
+          />
+        ) : null}
+      </div>
       {record.log ? (
         <section className="task-centre-log" aria-label="App log">
           <h4>App log</h4>
@@ -267,28 +289,6 @@ export function TaskDetails({
           <dd part="facts.value">{record.key}</dd>
         </div>
       </dl>
-      <div className="task-centre-detail-actions">
-        {record.retry && record.task ? <TaskTryAgain key={record.task.id} task={record.task} onAccepted={back} /> : null}
-        {record.task?.action === 'update' && record.task.status === 'interrupted' && !record.task.server ? (
-          <UnfinishedUpdateActions key={record.task.id} appUrn={record.task.appUrn} name={record.source} requestId={record.task.id} />
-        ) : null}
-        {record.task && record.task.cancellable !== undefined && ['backup', 'update', 'install'].includes(record.task.action) ? (
-          <AppJobCancel
-            key={`${owner}:${record.task.id}`}
-            owner={owner}
-            appUrn={record.task.appUrn}
-            requestId={record.task.id}
-            download={record.task.action === 'install'}
-            cancellable={record.task.cancellable}
-            status={record.task.status}
-          />
-        ) : null}
-        {record.actions.map((action) => (
-          <Link part="link" key={action.path} to={action.path} onClick={close}>
-            {action.label}
-          </Link>
-        ))}
-      </div>
       {record.attempts.length > 1 ? (
         <section part="section" className="task-centre-attempts" aria-label="Attempt history">
           <h4 part="section.title">{record.attempts.length} attempts</h4>
