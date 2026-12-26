@@ -4,7 +4,7 @@ import type { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { SystemBackupsService } from './system-backups.service';
 import { BackupImportsService } from './backup-imports.service';
-import { optionalBackupCredentials, backupOperator } from './backup-access';
+import { backupCredentials, optionalBackupCredentials, backupOperator } from './backup-access';
 
 @Controller('system-backups')
 @UseGuards(AuthGuard)
@@ -18,6 +18,13 @@ export class SystemBackupsController {
     response.setHeader('Cache-Control', 'no-store');
     backupOperator(request);
     return this.backups.list();
+  }
+  @Post()
+  @HttpCode(202)
+  @Throttle({ default: { limit: 3, ttl: 60_000 } })
+  create(@Req() request: Request, @Body() body: unknown) {
+    const credentials = backupCredentials(body, true);
+    return this.backups.create(backupOperator(request), request, credentials, credentials.passphrase);
   }
   @Post(':id/import')
   @HttpCode(202)

@@ -1,3 +1,4 @@
+import { actionFor } from '../agent-access/orbis-actions';
 import { backupRequired } from './assistant-policy';
 import { isAppTool, commandCode } from './assistant-apps';
 import { isPower, powerActions } from './assistant-power';
@@ -224,16 +225,26 @@ export async function approval(
   if (tool === 'uninstall_app') changes.push({ label: 'Installed', before: 'Yes', after: 'No' });
   if (tool === 'install_app') changes.push({ label: 'Installed', before: 'No', after: 'Yes' });
   if (power) changes.push({ label: 'Power', before: 'Running', after: power.title });
+  const named = tool === 'run_orbis_action' ? actionFor(input) : undefined;
   const restart =
+    (named &&
+      ['reset_server', 'restore_system_backup', 'memory_lane_restore_server', 'app_data_move', 'app_data_settle'].includes(String(input.action))) ||
     tool === 'restart_orbis' ||
     input.action === 'restart' ||
     ['restart_server', 'install_orbis_update', 'update_app', 'update_all_apps', 'restore_app_backup', 'reset_app'].includes(tool);
-  const disconnect = Boolean(power) || ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
-  const dataLoss = ['uninstall_app', 'reset_app', 'restore_app_backup', 'delete_app_backup', 'remove_docker_app', 'save_widget_draft'].includes(tool);
+  const disconnect =
+    (named && (restart || ['change_password', 'change_username'].includes(String(input.action)))) ||
+    Boolean(power) ||
+    (tool === 'set_server_settings' &&
+      ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'dnsIp', 'trustedProxyIps'].some((key) => key in input)) ||
+    ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
+  const dataLoss =
+    !!named?.loss ||
+    ['uninstall_app', 'reset_app', 'restore_app_backup', 'delete_app_backup', 'remove_docker_app', 'save_widget_draft'].includes(tool);
   const irreversible =
     (tool === 'install_theme' && rows.some((r) => r.label === 'Installed version' && !r.value.startsWith('None → '))) ||
-    dataLoss ||
-    (!power && agentTools[tool]?.destructive === true);
+    (dataLoss && input.action !== 'restore_settings_backup') ||
+    (!named && !power && agentTools[tool]?.destructive === true);
   const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');

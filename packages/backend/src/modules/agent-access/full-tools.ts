@@ -1,6 +1,6 @@
 import { revisionOf } from '@/common/revision';
 import { HIDDEN } from './agent-secrets';
-import { orbisActions } from './orbis-actions';
+
 import { isRecord } from '@/common/values';
 import { placeSizes, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { type AgentApi, apiPath } from './agent-api';
@@ -70,8 +70,8 @@ async function desktop(api: AgentApi) {
 }
 
 const tools: Record<string, ExternalTool> = {
-  ...orbisActions,
   get_server_settings: {
+    prepares: true,
     title: 'Read Orbis settings',
     description: 'General settings, addresses and network options that can be changed using set_server_settings.',
     run: async (_input, { api }) => {
@@ -92,6 +92,7 @@ const tools: Record<string, ExternalTool> = {
     },
   },
   get_desktop_preferences: {
+    prepares: true,
     title: 'Read desktop preferences',
     description: 'Read the account desktop, workspace, toolbar, wallpaper, launch and window preferences before editing them.',
     run: async (_input, { api }) => {
@@ -235,6 +236,7 @@ const tools: Record<string, ExternalTool> = {
   remove_widget: remove('Remove an installed custom widget', '/widgets/own/:id'),
   discard_widget_draft: remove('Discard a widget draft', '/widgets/drafts/:id'),
   get_widget_layout: {
+    prepares: true,
     title: 'Read widget layouts',
     description: 'Show widgets, order and revisions for each placement, and allowed sizes.',
     run: async (_input, { api }) => {
@@ -257,6 +259,14 @@ const tools: Record<string, ExternalTool> = {
   },
 };
 
-export const fullTools: Record<string, Tool & { outside: true }> = Object.fromEntries(
-  Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const, outside: true as const }]),
+export const localSettings = new Set([
+  'get_server_settings',
+  'set_server_settings',
+  'get_desktop_preferences',
+  'save_desktop_preferences',
+  'get_widget_layout',
+  'set_widget_layout',
+]);
+export const fullTools: Record<string, Tool> = Object.fromEntries(
+  Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const, outside: !localSettings.has(name) }]),
 );

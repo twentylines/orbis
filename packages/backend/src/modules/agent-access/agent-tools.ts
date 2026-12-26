@@ -13,6 +13,7 @@ import { createCustomAppSchema } from '../custom-apps/dto/custom-apps.dto';
 import { type ToolInput, ToolError } from './agent-input';
 import { HIDDEN, hidePaths, hideSecretLines, hideSecretSettings, onlyPlace, restoreSecretLines } from './agent-secrets';
 import type { AgentRight } from './agent-tickets';
+import { orbisActions } from './orbis-actions';
 import { fullTools } from './full-tools';
 import { themeTools } from './theme-tools';
 
@@ -28,6 +29,8 @@ type Context = {
   targets?: Target[];
   /** The version of the settings or containers that the person saw. A later one is refused. */
   seen?: string;
+  operate?: (name: string, input: Input) => Promise<unknown>;
+  resolveProof?: () => Record<string, string>;
   inside?: boolean;
   privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
@@ -599,6 +602,7 @@ export const agentTools: Record<string, Tool> = {
   },
   ...themeTools,
   ...fullTools,
+  ...Object.fromEntries(Object.entries(orbisActions).map(([name, tool]) => [name, { ...tool, access: 'full' as const }])),
   install_app: {
     access: 'manage',
     title: 'Install an app',

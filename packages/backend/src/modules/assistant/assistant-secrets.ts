@@ -35,6 +35,7 @@ function mapJson(text: string, visit: (value: unknown) => unknown) {
 
 const reference = /\{\{secret:([\w-]+)\}\}/g;
 const destinations: Record<string, string[]> = {
+  run_orbis_action: ['proof'],
   install_app: ['settings'],
   change_app_settings: ['settings'],
   app_request: ['headers', 'json', 'form', 'body'],
@@ -42,7 +43,7 @@ const destinations: Record<string, string[]> = {
   run_in_app: ['stdin'],
   run_on_server: ['stdin'],
 };
-type Secret = { value: string; app?: string; reveal?: boolean; captured?: boolean };
+type Secret = { action?: string; field?: string; value: string; app?: string; reveal?: boolean; captured?: boolean };
 export class Secrets {
   private readonly entries = new Map<string, Secret>();
   private readonly jars = new Map<string, Map<string, string>>();
@@ -67,7 +68,7 @@ export class Secrets {
   serialize() {
     return JSON.stringify({ entries: [...this.entries], jars: [...this.jars].map(([key, jar]) => [key, [...jar]]) });
   }
-  put(name: string, value: string, app?: string, reveal = false, captured = false) {
+  put(name: string, value: string, app?: string, reveal = false, captured = false, action?: string) {
     if (!value || Buffer.byteLength(value) > 16384) throw new ToolError('Private value too large.');
     const full = this.entries.size >= 256;
     if (full) {
@@ -81,7 +82,7 @@ export class Secrets {
     const base = name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'key';
     let key = full ? `${base}_${randomBytes(8).toString('hex')}` : base;
     for (let n = 2; this.entries.has(key); n++) key = `${base}_${n}`;
-    this.entries.set(key, { value, app, reveal, captured });
+    this.entries.set(key, { value, app, reveal, captured, ...(action && { action, field: name }) });
     this.dirty = true;
     return `{{secret:${key}}}`;
   }
@@ -98,7 +99,7 @@ export class Secrets {
   setting(key: string, value: string, app?: string) {
     if (value.includes('{{secret:')) return this.mask(value);
     if (!value || value === '[hidden]' || /^\*+$/.test(value)) return value;
-    for (const [name, entry] of this.entries) if (entry.value === value && entry.app === app) return `{{secret:${name}}}`;
+    for (const [name, entry] of this.entries) if (entry.value === value && (entry.action || entry.app === app)) return `{{secret:${name}}}`;
     return this.put(key, value, app, false, true);
   }
 
@@ -241,6 +242,14 @@ export class Secrets {
 
   references(tool: string, input: Record<string, unknown>, allowRemote = false) {
     const names = new Set<string>();
+    if (tool === 'run_orbis_action' && isRecord(input.proof)) {
+      for (const [field, ref] of Object.entries(input.proof)) {
+        const name = typeof ref === 'string' && /^\{\{secret:([\w-]+)\}\}$/.exec(ref)?.[1];
+        const entry = name && this.entries.get(name);
+        if (!entry || !entry.action || entry.action !== input.action || entry.field !== field || allowRemote)
+          throw new ToolError('Ask for this private field again using ask_person with forAction.');
+      }
+    }
     for (const [key, value] of Object.entries(input)) {
       const matches =
         JSON.stringify(value, (field, child) => {
@@ -249,6 +258,8 @@ export class Secrets {
         })?.matchAll(reference) ?? [];
       for (const match of matches) {
         const name = String(match[1]);
+        if (this.entries.get(name)?.action && (tool !== 'run_orbis_action' || allowRemote))
+          throw new ToolError('This private value belongs to an Orbis action.');
         if (!allowRemote && !this.entries.has(name)) throw new ToolError('Unknown secret. Ask for it again.');
         if (!destinations[tool]?.includes(key))
           throw new ToolError('Use a private value only in request data, app settings, file contents or command stdin.');

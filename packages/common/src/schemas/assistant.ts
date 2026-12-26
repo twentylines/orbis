@@ -60,8 +60,26 @@ export type AssistantRequest = {
 export type AssistantSteps = { type: 'steps'; steps: { text: string; state: 'open' | 'doing' | 'done' | 'failed' }[] };
 /** Something the assistant made that does nothing until the person approves it where such things are approved. */
 export type AssistantDraft = { type: 'draft'; kind: 'widget' | 'theme'; id: string; name: string; digest: string; at: number };
+export const assistantPages = [
+  'passkeys',
+  'two-factor',
+  'account',
+  'integrations',
+  'backups',
+  'memory-lane',
+  'pairing',
+  'network',
+  'themes',
+] as const;
 /** Something the assistant looked at. `read` is what it got, shortened. */
-export type AssistantLook = { type: 'tool'; title: string; tool?: string; subject?: { name: string; app?: string }; read?: string };
+export type AssistantLook = {
+  pageRequest?: { id: string; page: (typeof assistantPages)[number] };
+  type: 'tool';
+  title: string;
+  tool?: string;
+  subject?: { name: string; app?: string };
+  read?: string;
+};
 /** The earlier part of the conversation was replaced by a summary for the AI. The person still sees everything. */
 export type AssistantCompaction = {
   type: 'compaction';

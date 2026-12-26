@@ -341,3 +341,41 @@ it('leaves private paths out of every log and failure', async () => {
     expect(JSON.stringify(one)).not.toContain('Ab3x');
   }
 });
+
+it('cannot turn an app restore into a server restore or skip the Memory Lane safety copy', async () => {
+  const moment = 'history-id';
+  const post = vi.fn().mockResolvedValue({ moment, app, withoutSafety: true });
+  const api = fromPartial<AgentApi>({ post });
+  const restore = (target?: string) =>
+    planOf('run_orbis_action', { action: 'memory_lane_restore_app', body: { moment, confirmation: 'replace', app: target } }, api);
+  await expect(restore()).rejects.toThrow();
+  await expect(restore('')).rejects.toThrow();
+  expect(post).not.toHaveBeenCalled();
+  await expect(restore(app)).rejects.toThrow('safety copy');
+  expect(post).toHaveBeenCalledExactlyOnceWith('/system-backups/history/check', {}, { moment, app });
+  post.mockResolvedValueOnce({ moment, app, apps: [{ urn: app }], gone: [] });
+  expect(JSON.stringify(await restore(app))).toContain(app);
+});
+
+it('rechecks a move against its source, destination and disk while allowing free space to change', async () => {
+  const folder = '/storage';
+  const review = { from: '/old/app-data', to: '/storage/app-data', disk: 'one', notes: [], free: 1024 };
+  const post = vi.fn().mockResolvedValue(review);
+  const api = fromPartial<AgentApi>({ post });
+  const move = () => planOf('run_orbis_action', { action: 'app_data_move', body: { folder } }, api);
+  const approved = await move();
+  expect(post).toHaveBeenCalledExactlyOnceWith('/host-updates/app-data/check', {}, { folder });
+  post.mockResolvedValueOnce({ ...review, free: 1000 });
+  expect(await move()).toEqual(approved);
+  post.mockResolvedValueOnce({ ...review, disk: 'two' });
+  expect(await move()).not.toEqual(approved);
+});
+
+it('refuses raw credentials and private references outside the matching proof field', async () => {
+  const api = fromPartial<AgentApi>({});
+  const plan = (input: Record<string, unknown>) => planOf('run_orbis_action', input, api);
+  await expect(plan({ action: 'change_password', body: { newPassword: 'raw-password' } })).rejects.toThrow();
+  await expect(plan({ action: 'change_password', proof: { currentPassword: 'raw-password' } })).rejects.toThrow();
+  await expect(plan({ action: 'update_custom_app', params: { urn: app }, body: { config: { password: 'raw-password' } } })).rejects.toThrow();
+  await expect(plan({ action: 'cluster_address', body: { url: '{{secret:password}}' } })).rejects.toThrow();
+});
