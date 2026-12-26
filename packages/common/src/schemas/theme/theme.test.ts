@@ -242,6 +242,12 @@ describe('templates', () => {
       <if data="session.failed"><p>{session.problem}</p><part name="button" action="open-sentinel">Open Sentinel</part></if>`,
     ],
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
+    ['power', '<repeat items="choices"><p><part name="power.choice">{title}</part></p></repeat><part name="button" action="cancel">Cancel</part>'],
+    [
+      'power',
+      `<part name="power.title">Shut down</part><slot name="choice"/><p>{choice.detail}</p>
+      <part name="button" action="confirm-choice">OK</part><part name="button" action="cancel">Cancel</part>`,
+    ],
   ] as const)('accepts a %s template', (name, source) => {
     expect(checkTemplate(source, name).messages).toEqual([]);
   });
@@ -262,6 +268,15 @@ describe('templates', () => {
     ['shutdown', '<if data="session.reason" is="off"><part name="power.wake"/></if>', 'There is nothing to press after "off".'],
     ['shutdown', '<part name="button" action="power">x</part>', '"power" is not known here.'],
     ['shutdown', '<p>Good night</p>', 'Nothing here wakes Orbis after Suspend.'],
+    ['power', '<repeat items="choices"><part name="power.choice">{title}</part></repeat>', 'Nothing here closes this box.'],
+    ['power', '<slot name="choice"/><part name="button" action="cancel">Cancel</part>', 'Nothing here does what the choice shows.'],
+    ['power', '<part name="button" action="confirm-choice">OK</part>', '"confirm-choice" has nothing to confirm.'],
+    [
+      'power',
+      '<part name="power.choice" action="log-out">Log out</part><part name="button" action="cancel">Cancel</part>',
+      'This box does not offer suspend-orbis, restart-server, turn-off-server.',
+    ],
+    ['start', '<part name="start.item" action="cancel">x</part>', '"cancel" is not known here.'],
     ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],
     ['startup', '<part name="progress" value=""/>', 'value="..." of "progress" is empty.'],
     ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],

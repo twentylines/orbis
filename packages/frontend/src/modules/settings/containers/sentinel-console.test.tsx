@@ -485,6 +485,24 @@ test('unlock and power do not wait for a status that never comes', async () => {
   }
 });
 
+test.each([
+  ['#restart', 'Restart host'],
+  ['#shutdown', 'Shut down host'],
+])('a link with %s only opens its question, which waits as always and is not asked again', async (hash, name) => {
+  window.location.hash = hash;
+  const { view, close } = await unlockedWith({ job: null });
+  try {
+    expect(window.location.hash).toBe('');
+    const dialog = within(view.getByRole('dialog', { name }));
+    expect(dialog.getAllByRole('button').filter((button) => (button as HTMLButtonElement).disabled)).toHaveLength(1);
+    expect(sent(hash.slice(1))).toEqual([]);
+    fireEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+    expect(view.queryByRole('dialog')).toBeNull();
+  } finally {
+    close();
+  }
+});
+
 test('only a Sentinel that does not answer either is waited for', async () => {
   const client = new QueryClient();
   vi.mocked(hostRequest).mockRejectedValue(new Error('down'));

@@ -94,6 +94,8 @@ const options = {
 } as const;
 type Action = keyof typeof actions;
 type Selection = keyof typeof options;
+/** What a link into Sentinel may open. Each one still asks before it does anything. */
+const linked: readonly Selection[] = ['versions', 'suspend', 'restart', 'shutdown'];
 
 const resetSteps: Record<string, string | undefined> = {
   checking: 'Checking the database…',
@@ -216,7 +218,7 @@ export function SentinelControls({
   suspendBlocked: boolean;
   recoveryRequired: boolean;
 }) {
-  const [selected, select] = useState<Selection>(() => (window.location.hash === '#versions' ? 'versions' : 'overview'));
+  const [selected, select] = useState<Selection>(() => linked.find((name) => window.location.hash === `#${name}`) ?? 'overview');
   const [sending, setSending] = useState(false);
   const [accepted, setAccepted] = useState<Exclude<Action, 'suspend' | 'stop-orbis' | 'shutdown'>>();
   const [feedback, setFeedback] = useState('');
@@ -225,7 +227,12 @@ export function SentinelControls({
   const opener = useRef<HTMLButtonElement | null>(null);
   const submitted = useRef(false);
   const action = selected in actions ? (selected as Action) : null;
-  const [delay, setDelay] = useState(0);
+  const [delay, setDelay] = useState(action === 'restart' || action === 'shutdown' ? hostPowerDelay : 0);
+  const cameWith = useRef(action);
+  // The page loads again once the server is back, and must not ask the same thing then.
+  useEffect(() => {
+    if (cameWith.current) window.history.replaceState(window.history.state, '', window.location.pathname + window.location.search);
+  }, []);
   useEffect(() => {
     if (action !== 'restart' && action !== 'shutdown') return;
     const until = performance.now() + hostPowerDelay * 1000;

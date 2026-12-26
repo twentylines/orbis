@@ -35,6 +35,7 @@ const names = {
     body: undefined,
     actions: { part: 'question.actions' },
   },
+  power: { whole: { part: 'power' }, title: { part: 'power.title' }, text: { part: 'power.text' }, body: undefined, actions: undefined },
   shutdown: { whole: { part: 'shutdown' }, title: { part: 'shutdown.title' }, text: { part: 'shutdown.text' }, body: undefined, actions: undefined },
 } as const;
 export type DialogKind = keyof typeof names;

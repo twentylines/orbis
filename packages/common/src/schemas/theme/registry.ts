@@ -181,6 +181,7 @@ const otherTemplates = [
   'startup',
   'shutdown',
   'question',
+  'power',
   'menu.app',
   'menu.desktop',
   'menu.taskbar',
@@ -237,6 +238,7 @@ export const pieces = {
   value: 'The value of a named fact.',
   count: 'The number on it.',
   shortcut: 'The keys that do the same.',
+  tick: 'The tick behind the choice of a select. Hide it to draw your own with [checked].',
   picture: 'Its large picture.',
   name: 'The name of a fact or person.',
   body: 'What it holds below its heading.',
@@ -344,6 +346,7 @@ export const states = {
 
 const shell = ['shell'] as const;
 const start = ['start'] as const;
+const ending = ['power'] as const;
 const bars = ['shell', 'start'] as const;
 const frame = ['window'] as const;
 const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as const;
@@ -500,7 +503,7 @@ const named = {
     states: ['highlighted', 'checked', 'disabled', 'danger', 'open', 'default', 'submenu'],
     kinds: ['default'],
     plain: true,
-    pieces: ['icon', 'label', 'shortcut'],
+    pieces: ['icon', 'label', 'shortcut', 'tick'],
     essential: true,
     template: { in: withMenus, control: true, attributes: ['action', 'target', 'off', 'checked'], opens: 'menu' },
   },
@@ -740,8 +743,16 @@ const named = {
 
   login: { about: 'The sign-in page.', pieces: ['picture', 'title', 'text'] },
   'login.form': { about: 'The sign-in form.', states: ['busy'], essential: true },
-  power: { about: 'The question to log out, restart or turn off.', pieces: ['title', 'text'], essential: true },
-  'power.choice': { about: 'One of its answers.', states: ['highlighted', 'disabled'], pieces: item, essential: true },
+  power: { about: 'The box that asks to log out, restart or turn off.', essential: true },
+  'power.title': { about: pieces.title, template: { in: ending } },
+  'power.text': { about: pieces.text, template: { in: ending } },
+  'power.choice': {
+    about: 'One of its answers. In <repeat items="choices"> it does what its entry says.',
+    states: ['highlighted', 'disabled'],
+    pieces: item,
+    essential: true,
+    template: { in: ending, control: true, attributes: ['action'] },
+  },
   startup: { about: 'What covers Orbis from signing in until it is ready.', pieces: ['icon', 'title', 'text'] },
   shutdown: { about: 'What covers Orbis when the session, the server or an update ends it.', pieces: ['icon', 'title', 'text'] },
   'power.wake': {
@@ -845,6 +856,7 @@ export const data = {
   'question.danger': { type: 'flag', in: ask, about: 'Data or access can be lost.' },
   'question.sign': { type: 'text', in: ask, values: ['question', 'warning', 'info'], about: 'Which sign belongs to it.' },
   'question.icon': { type: 'image', in: ask, about: 'The picture of that sign, message.question, message.warning or message.info in "icons".' },
+  'choice.detail': { type: 'text', in: ['power'], about: 'What the choice in <slot name="choice"/> does.' },
   'session.reason': {
     type: 'text',
     in: sequences,
@@ -947,6 +959,12 @@ export const lists = {
     limit: 40,
     fields: { title: 'text', icon: 'image', count: 'number' },
   },
+  choices: {
+    about: 'What this account can choose: log out, suspend Orbis, restart and turn off the server.',
+    in: ['power'],
+    limit: 8,
+    fields: { title: 'text', icon: 'image', detail: 'text' },
+  },
   pages: { about: 'The Orbis pages.', limit: 12, fields: { title: 'text', icon: 'image', detail: 'text' } },
   apps: {
     about: 'Installed apps that can be opened.',
@@ -1043,6 +1061,7 @@ export type ListName = keyof typeof lists;
 
 /** Lists only a theme can show. A widget can stand where there are no windows and no search. */
 export const shellLists: readonly ListName[] = [
+  'choices',
   'windows',
   'pages',
   'results',
@@ -1100,7 +1119,12 @@ export const actions = {
   'stop-answer': { target: null, in: ['page.assistant'], about: 'Stops the answer. [disabled] while none is written.' },
   'log-out': { target: null, about: 'Ends the session.' },
   'switch-mode': { target: null, about: 'Changes between light and dark.' },
-  power: { target: null, about: 'Asks whether to log out, restart or turn off.' },
+  power: { target: null, about: 'Asks whether to log out, restart or turn off, in the box of power.html if there is one.' },
+  'suspend-orbis': { target: null, about: 'Pauses Orbis to free memory, after a question in Sentinel. Apps keep running.' },
+  'restart-server': { target: null, about: 'Restarts the server, after a question in Sentinel.' },
+  'turn-off-server': { target: null, about: 'Turns the server off, after a question in Sentinel.' },
+  'confirm-choice': { target: null, in: ['power'], about: 'Does what <slot name="choice"/> shows.' },
+  cancel: { target: null, in: ['power'], about: 'Closes this box.' },
   'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
   'open-sentinel': { target: null, about: 'Opens Sentinel. Always reachable, also when no template places it.' },
   'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
@@ -1158,6 +1182,9 @@ export const appActions = [
   'uninstall-app',
 ] as const satisfies readonly ActionName[];
 export type AppActionName = (typeof appActions)[number];
+/** What the box of power.html is there for. */
+export const endings = ['log-out', 'suspend-orbis', 'restart-server', 'turn-off-server'] as const satisfies readonly ActionName[];
+export type Ending = (typeof endings)[number];
 /** They only work where there is a window around them. */
 export const windowActions: readonly ActionName[] = ['minimise-window', 'maximise-window', 'restore-window', 'close-window'];
 /** Orbis itself is not there while these templates show, so nothing else would work. */
@@ -1174,6 +1201,7 @@ export const slots = {
     required: false,
     about: 'Where messages appear, when the theme wants a place of its own for them: the element around it, which needs a width and a height.',
   },
+  choice: { in: ['power'], required: false, about: 'A select with everything in the list choices, for a box with OK.' },
   answers: { in: ['question'], required: true, about: 'The answers, and the field for the name where one has to be typed. Orbis draws them.' },
   page: { in: ['window'], required: true, about: 'The page or app of the window.' },
   form: { in: ['login'], required: true, about: 'The sign-in form. Orbis draws it with all its steps.' },
@@ -1337,6 +1365,7 @@ export const iconNames: readonly string[] = [
   'window.forward',
   'window.refresh',
   'log-out',
+  'suspend',
   'restart',
   'power',
   'search',

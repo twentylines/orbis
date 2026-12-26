@@ -8,6 +8,7 @@ import {
   contractVersion,
   currentName,
   data as knownData,
+  endings,
   filesOf,
   limits,
   lists as knownLists,
@@ -183,7 +184,7 @@ const togglable: readonly PartName[] = ['page.side'];
 const amounts: readonly ValueType[] = ['percent', 'number', 'bytes', 'rate', 'duration', 'temperature'];
 const moments: readonly ValueType[] = ['time', 'hour'];
 const ticks: readonly ActionName[] = ['set-view', 'toggle-part', 'toggle-sounds'];
-const openable = ['pages', ...appLists, 'results', 'links'];
+const openable = ['choices', 'pages', ...appLists, 'results', 'links'];
 const replacements: Record<string, string> = {
   script: 'Templates cannot run code. Use {values} and <part name="button" action="...">.',
   style: 'Put the rules into the css file.',
@@ -1271,6 +1272,25 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         'warning',
       );
   }
+  if (name === 'power') {
+    const offered = new Set(actionsIn(top));
+    const chooses = usedSlots.has('choice');
+    if (!offered.has('cancel')) report(end, 'Nothing here closes this box.', 'Add <part name="button" action="cancel">Cancel</part>.');
+    if (chooses !== offered.has('confirm-choice'))
+      report(
+        end,
+        chooses ? 'Nothing here does what the choice shows.' : '"confirm-choice" has nothing to confirm.',
+        'Use <slot name="choice"/> and <part name="button" action="confirm-choice">OK</part> together.',
+      );
+    const missing = endings.filter((action) => !offered.has(action));
+    if (missing.length && !chooses && !listsChoices(top))
+      report(
+        end,
+        `This box does not offer ${missing.join(', ')}.`,
+        'Add <part name="power.choice" action="..."> for each, or <repeat items="choices"> for all of them.',
+        'warning',
+      );
+  }
   if (name === 'shutdown' && !usedParts.has('power.wake'))
     report(
       end,
@@ -1303,6 +1323,17 @@ const worksIn = (action: ActionName, name: TemplateName) => {
 
 const actionsIn = (nodes: readonly TemplateNode[]): string[] =>
   nodes.flatMap((node) => ('children' in node ? [...(node.type === 'part' && node.action ? [node.action] : []), ...actionsIn(node.children)] : []));
+
+const somewhere = (nodes: readonly TemplateNode[], fits: (node: TemplateNode) => boolean): boolean =>
+  nodes.some((node) => fits(node) || ('children' in node && somewhere(node.children, fits)));
+const listsChoices = (nodes: readonly TemplateNode[]) =>
+  somewhere(
+    nodes,
+    (node) =>
+      node.type === 'repeat' &&
+      node.items === 'choices' &&
+      somewhere(node.children, (entry) => entry.type === 'part' && entry.name === 'power.choice'),
+  );
 
 const holdsPart = (nodes: readonly TemplateNode[], name: PartName): boolean =>
   nodes.some(

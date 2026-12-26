@@ -121,6 +121,8 @@ and an update or power action never waits for them. <if data="session.reason" is
 shutdown.html stays while session.over holds. After suspend it needs <part name="power.wake">, which gets [busy] at the click; after off there is nothing to press.
 Both may offer <part name="button" action="open-sentinel">, no other action. <part name="progress"/> without a value is [busy] until Orbis goes on.
 question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
+power.html is the box behind action="power": <repeat items="choices"><part name="power.choice">{title}</part></repeat> with one press for each, or
+<slot name="choice"/> with action="confirm-choice". It needs a button with action="cancel".
 <part name="..."> places a control that Orbis operates:
 ${table(
   Object.keys(parts).flatMap((name) => {

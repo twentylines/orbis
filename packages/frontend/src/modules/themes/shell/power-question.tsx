@@ -4,8 +4,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { useAppContext } from '@/context/app-context';
 import './shell.css';
 
+export type PowerBoxProps = { close: () => void; logOut: () => void };
 /** Turning the server off or restarting it belongs to Sentinel, which still answers while Orbis is away. */
-export function PowerQuestion({ close, logOut }: { close: () => void; logOut: () => void }) {
+export function PowerQuestion({ close, logOut }: PowerBoxProps) {
   const { operator } = useAppContext().user;
   return (
     <Dialog open onOpenChange={(open) => open || close()}>

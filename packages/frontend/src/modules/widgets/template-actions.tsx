@@ -57,7 +57,17 @@ const forOperators: ReadonlySet<string> = new Set([
   'update-all-apps',
   'add-app',
   'open-sentinel',
+  'suspend-orbis',
+  'restart-server',
+  'turn-off-server',
 ]);
+/** Ending the server belongs to Sentinel, which still answers while Orbis is away. It opens with the question already asked. */
+const inSentinel: Partial<Record<string, string>> = {
+  'open-sentinel': '',
+  'suspend-orbis': '#suspend',
+  'restart-server': '#restart',
+  'turn-off-server': '#shutdown',
+};
 /** What nothing but the shell or the window around it can do. */
 const shellOnly = (action: string) => action.startsWith('go-') || action.endsWith('-window') || action.includes('-windows');
 const settled = (status: string) => status === 'running' || status === 'stopped';
@@ -238,7 +248,10 @@ export function useTemplateActions(given?: ShellActions): {
         case 'orbis-look':
           return () => void import('@/modules/themes/loader/theme-loader').then(({ returnToOrbis }) => returnToOrbis());
         case 'open-sentinel':
-          return user.operator ? () => window.location.assign('/recovery/') : undefined;
+        case 'suspend-orbis':
+        case 'restart-server':
+        case 'turn-off-server':
+          return user.operator ? () => window.location.assign(`/recovery/${inSentinel[action]}`) : undefined;
         default:
           return shell[action as ActionName];
       }

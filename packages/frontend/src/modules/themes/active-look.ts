@@ -9,6 +9,7 @@ import type { PageArrangement } from '@/desktop/page-modules';
 import type { ComponentType } from 'react';
 import type { Cover, SessionTemplate } from './session/session-cover';
 import type { LoginScreenProps } from './session/login-screen';
+import type { PowerBoxProps } from './shell/power-question';
 import type { ShellProps } from './shell/theme-shell';
 import type { FrameProps } from './workspace/window-parts';
 
@@ -36,6 +37,8 @@ export type ThemeOfLook = {
   motion?: Motion;
   /** How Orbis asks. Without it questions open from the button that asked. */
   questions?: QuestionForm;
+  /** The box that logs out, restarts or turns off. Without it Orbis draws its own. */
+  power?: ComponentType<PowerBoxProps>;
   /** What stands around the sign-in form. */
   login?: ComponentType<LoginScreenProps>;
   /** What covers the screen while a session, the server or an update begins or ends. */

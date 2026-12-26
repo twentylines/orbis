@@ -1,4 +1,16 @@
-import { lazy, Suspense, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import {
+  lazy,
+  Suspense,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
@@ -31,7 +43,7 @@ import type { Look } from '../active-look';
 import { appTitle, pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
-import { PowerQuestion } from '../shell/power-question';
+import { PowerQuestion, type PowerBoxProps } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { useWindowMotion } from './window-motion';
 import { useWorkspaceActions } from './workspace-actions';
@@ -246,7 +258,7 @@ export function Around({
           </>
         )}
         {children}
-        {asked ? <PowerQuestion close={() => ask(false)} logOut={() => void logOut()} /> : null}
+        {asked ? <EndSession Box={look.theme?.power} close={() => ask(false)} logOut={() => void logOut()} /> : null}
         {question ? (
           <Suspense fallback={null}>
             <AppQuestions question={question} close={() => askApp(undefined)} />
@@ -254,6 +266,16 @@ export function Around({
         ) : null}
       </ShellActionsContext>
     </AskAppContext>
+  );
+}
+
+function EndSession({ Box, ...props }: { Box: ComponentType<PowerBoxProps> | undefined } & PowerBoxProps) {
+  const plain = <PowerQuestion {...props} />;
+  if (!Box) return plain;
+  return (
+    <ErrorBoundary fallback={plain} onError={(error) => console.error('The box of this theme broke, so Orbis draws its own.', error)}>
+      <Box {...props} />
+    </ErrorBoundary>
   );
 }
 

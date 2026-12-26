@@ -1,0 +1,100 @@
+import { resolveTemplate } from '@runtipi/common/schemas/template-view';
+import type { Ending } from '@runtipi/common/schemas/theme/registry';
+import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
+import type { WidgetRow } from '@runtipi/common/schemas/widgets';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { useState } from 'react';
+import { Dialog, DialogContent } from '@/components/ui/Dialog/Dialog';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { useTemplateActions } from '@/modules/widgets/template-actions';
+import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
+import { useFormat } from '../templates/page-arrangement';
+import { useThemeScope } from '../templates/theme-scope';
+import { createPictures, type Icons } from './pictures';
+import type { PowerBoxProps } from './power-question';
+import './shell.css';
+
+const endings: { action: Ending; title: string; icon: string; detail: string }[] = [
+  { action: 'log-out', title: 'Log out', icon: 'log-out', detail: 'Ends your session. Your apps keep running.' },
+  { action: 'suspend-orbis', title: 'Suspend Orbis', icon: 'suspend', detail: 'Pauses Orbis to free memory. Your apps keep running.' },
+  { action: 'restart-server', title: 'Restart', icon: 'restart', detail: 'Restarts the server and interrupts every app.' },
+  { action: 'turn-off-server', title: 'Turn off', icon: 'power', detail: 'Stops every app and turns the server off.' },
+];
+const actionOf = ({ id }: WidgetRow) => endings.find(({ action }) => id === `choice:${action}`)?.action;
+
+/** Draws power.html. Escape and a click beside it close it whatever the template holds. */
+export function createPowerBox({ nodes, asset, icons = {} }: { nodes: readonly TemplateNode[]; asset: TemplateHost['asset']; icons?: Icons }) {
+  const picture = createPictures(icons, asset);
+
+  return function PowerBox({ close, logOut }: PowerBoxProps) {
+    const { press, able, question } = useTemplateActions({ 'log-out': logOut });
+    const offered = endings.filter(({ action }) => able(action));
+    const [chosen, choose] = useState<Ending>('log-out');
+    const rows = offered.map(({ action, ...said }): WidgetRow => ({ id: `choice:${action}`, ...said }));
+    const scope = useThemeScope(nodes, {
+      values: { 'choice.detail': endings.find(({ action }) => action === chosen)?.detail },
+      lists: { choices: rows },
+    });
+    const format = useFormat();
+    const done = (run: (() => void) | undefined) =>
+      run &&
+      (() => {
+        close();
+        run();
+      });
+    const host: TemplateHost = {
+      asset,
+      picture,
+      press: ({ action, target }) =>
+        action === 'cancel' ? close : done(press(action === 'confirm-choice' ? { action: chosen } : { action, ...(target && { target }) })),
+      slot: ({ name }) =>
+        name === 'choice' ? (
+          <Select value={chosen} onValueChange={(value) => choose(value as Ending)}>
+            <SelectTrigger aria-label="What to do">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {offered.map(({ action, title }) => (
+                <SelectItem key={action} value={action}>
+                  {title}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        ) : null,
+      part: (node, children) => {
+        if (node.name !== 'power.choice') return undefined;
+        const action = node.press ?? (node.row && { action: actionOf(node.row) ?? 'cancel' });
+        const run = action && host.press(action);
+        return run ? (
+          <button type="button" part="power.choice" className="shell-control" data-action={action.action} {...own(node.classes)} onClick={run}>
+            {children}
+          </button>
+        ) : null;
+      },
+    };
+    return (
+      <>
+        <Dialog open onOpenChange={(open) => open || close()}>
+          <DialogContent
+            kind="power"
+            size="sm"
+            hideClose
+            aria-describedby={undefined}
+            onOpenAutoFocus={(event) => {
+              const first =
+                event.target instanceof HTMLElement && event.target.querySelector<HTMLElement>('[part~="power.choice"], [part~="select"], button');
+              if (!first) return;
+              event.preventDefault();
+              first.focus({ preventScroll: true });
+            }}
+          >
+            <DialogPrimitive.Title hidden>End your session</DialogPrimitive.Title>
+            <TemplateView nodes={resolveTemplate(nodes, scope, format)} host={host} />
+          </DialogContent>
+        </Dialog>
+        {question}
+      </>
+    );
+  };
+}

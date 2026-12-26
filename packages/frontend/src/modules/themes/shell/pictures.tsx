@@ -2,7 +2,18 @@ import type { Icon } from '@runtipi/common/schemas/theme/manifest';
 import { createContext, useContext, type ReactNode } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { own } from '@/modules/widgets/template-view';
-import { IconAlertTriangle, IconFolder, IconHelpCircle, IconInfoCircle, IconMessageCircle, IconSearch } from '@tabler/icons-react';
+import {
+  IconAlertTriangle,
+  IconFolder,
+  IconHelpCircle,
+  IconInfoCircle,
+  IconLogout,
+  IconMessageCircle,
+  IconMoon,
+  IconPower,
+  IconRefresh,
+  IconSearch,
+} from '@tabler/icons-react';
 import { pageDetails, pageIds } from '../workspace/page-registry';
 
 export type Icons = Record<string, Icon>;
@@ -29,6 +40,10 @@ const signs = {
   'message.question': IconHelpCircle,
   'message.warning': IconAlertTriangle,
   'message.info': IconInfoCircle,
+  'log-out': IconLogout,
+  suspend: IconMoon,
+  restart: IconRefresh,
+  power: IconPower,
 };
 const isNamed = (name: string) => Object.hasOwn(signs, name) || name.startsWith('page.') || pageIds.some((page) => name.startsWith(`${page}.`));
 /** Icons of pages and their categories: the ones of the theme, or those of Orbis. Apps keep their own logo. */
