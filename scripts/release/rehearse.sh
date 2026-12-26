@@ -29,7 +29,10 @@ if [[ "$case" == update ]]; then
     https://github.com/twentylines/orbis/releases/download/v0.9.15-beta.1/install-orbis.py
   # Test servers of GitHub let everyone write here, which this version refuses.
   chmod go-w /opt
-  bash "$download" python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color
+  # Some of them use port 443 themselves, where this version stops.
+  https=443
+  [[ -z "$(ss -Hltn 'sport = :443')" ]] || https=8443
+  bash "$download" python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color --https-port "$https"
   up
 fi
 if [[ "$case" == update ]]; then sql 'create table rehearsal (word text); insert into rehearsal values ($$kept$$)' > /dev/null; fi
