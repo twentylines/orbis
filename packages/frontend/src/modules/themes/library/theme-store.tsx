@@ -139,7 +139,11 @@ export function ThemeStore({ search = '' }: { search?: string }) {
           <div className="theme-packs-grid">
             {here.map((theme) => {
               const using = shown?.id === theme.id;
-              const reason = theme.withdrawn ? `Switched off: ${theme.withdrawn}` : theme.problem;
+              const reason = theme.withdrawn
+                ? using
+                  ? `Withdrawn. ${theme.withdrawn} Select “Use Default” to switch now.`
+                  : `Switched off: ${theme.withdrawn}`
+                : theme.problem;
               return (
                 <Card key={theme.id} theme={theme} state={using ? 'In use' : usable(theme) ? 'Installed' : 'Off'} version={theme.version}>
                   {theme.update ? <p>{`Version ${theme.update.version} is ready. ${theme.update.notes}`.trim()}</p> : null}

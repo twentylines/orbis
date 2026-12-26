@@ -129,6 +129,14 @@ test('a theme with a problem gives its reason and cannot be used', async () => {
   expect(screen.getAllByRole('button', { name: 'Allow again' })).toHaveLength(1);
 });
 
+test('a withdrawn theme still on screen offers a safe way back', async () => {
+  installed({ ...hills, look: null, withdrawn: 'Too slow.' });
+  setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null } } as Look);
+  show(<ThemeStore />);
+  await screen.findByText('Withdrawn. Too slow. Select “Use Default” to switch now.');
+  expect(screen.getByRole('button', { name: 'Use Default' })).toBeTruthy();
+});
+
 test('removing the theme on the screen waits for unsaved work', async () => {
   installed(hills);
   returnToOrbis.mockResolvedValue(false);
