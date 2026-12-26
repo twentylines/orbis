@@ -30,6 +30,7 @@ use crate::entrance::{hand_over, take_over};
 use crate::files;
 use crate::json::Json;
 
+pub(super) mod command;
 mod control;
 mod install;
 mod login;

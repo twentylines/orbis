@@ -1,3 +1,7 @@
+import { Inject } from '@nestjs/common';
+import type Dockerode from 'dockerode';
+import { DOCKERODE } from '../docker/docker.module';
+import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { automatic, similarity, backupRequired } from './assistant-policy';
 import { answerRequest, requestPart, stepsPart } from './assistant-dialog';
@@ -109,6 +113,7 @@ export class AssistantService implements OnModuleDestroy {
     private readonly marketplace: MarketplaceService,
     private readonly users: UserRepository,
     private readonly http: HttpAdapterHost,
+    @Inject(DOCKERODE) private readonly docker: Dockerode,
     encryption: EncryptionService,
   ) {
     this.store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'), encryption);
@@ -802,15 +807,32 @@ export class AssistantService implements OnModuleDestroy {
     return JSON.stringify({ state: part.state, result: part.type === 'action' ? part.result : part.answer });
   }
 
+  private apps() {
+    return new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'));
+  }
+
   private person(run: Run) {
     const { conversation, message, changed, stop, port } = run;
     let looks = 0;
     const reviews = new Map<string, AssistantAction['details']>();
-    return {
-      interact: async (name: string, input: Record<string, unknown>) => {
+    const person = {
+      interact: async (name: string, input: Record<string, unknown>): Promise<string> => {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
         if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+        if (isAppTool(name)) {
+          const api = this.api(port, conversation.userId);
+          const apps = this.apps();
+          conversation.secrets ??= new Secrets();
+          if (!isRead(name, input)) {
+            const plan = await apps.plan(name, input, api, stop.signal);
+            return person.suggest(name, input, plan, await subjectOf(input, api).catch(() => undefined));
+          }
+          const value = await apps.run(name, input, api, conversation.secrets, stop.signal);
+          person.used(name, input, value);
+          await this.save(conversation);
+          return JSON.stringify(value);
+        }
         if (name === 'show_steps') {
           const steps = stepsPart(input);
           const old = message.parts.findIndex((p) => p.type === 'steps');
@@ -907,6 +929,7 @@ export class AssistantService implements OnModuleDestroy {
         return this.waitForDecision(run, card);
       },
     };
+    return person;
   }
 
   onApplicationBootstrap() {
@@ -1141,10 +1164,17 @@ ${JSON.stringify({ requested, outcomes })}`,
     const { input, tool, plan } = suggestion;
     if (this.deciding.has(action.id) || suggestion.stage !== 'approved') return;
     this.deciding.add(action.id);
+    const stop = new AbortController();
+    this.watching.set(action.id, stop);
+    const signal = AbortSignal.any([stop.signal, this.life.signal, this.runs.get(conversation.id)?.stop.signal ?? stop.signal]);
     try {
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
-      const current = isPower(tool) && tool !== 'restart_server' ? powerPlan() : (look?.plan ?? (await planOf(tool, input, api)));
+      const current = isAppTool(tool)
+        ? await this.apps().plan(tool, input, api, signal)
+        : isPower(tool) && tool !== 'restart_server'
+          ? powerPlan()
+          : (look?.plan ?? (await planOf(tool, input, api)));
       const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined, backup: undefined };
       const card = await approval(randomUUID(), next, this.marketplace, api, look?.subject ?? (await subjectOf(input, api).catch(() => undefined)));
       if (look) card.appearance = look.appearance;
@@ -1184,29 +1214,38 @@ ${JSON.stringify({ requested, outcomes })}`,
       }
       if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
         throw new ToolError('This request was stopped.');
-      const answer = isPower(tool)
-        ? await sendPower(tool, input.plan, this.life.signal)
-        : await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
-      action.state = answer.isError ? 'failed' : 'done';
-      action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
-      const value = parsed(action.result);
-      const draft = answer.isError ? undefined : draftOf(tool, value);
-      if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
-      if (!answer.isError && (hostJob(tool) || action.result.includes(startedAsTask))) {
-        const taskId = isRecord(value) ? (hostJob(tool) ? value.jobId : value.task) : undefined;
-        if (typeof taskId !== 'string') throw new ToolError('Orbis did not return a task number. Check the task centre.');
-        action.state = 'running';
-        action.isTask = true;
-        suggestion.task = taskId;
-        if (isPower(tool)) {
-          action.progress = { id: taskId, status: 'accepted' };
-          action.result = 'The Host accepted the request. Waiting for confirmation.';
+      if (isAppTool(tool)) {
+        conversation.secrets ??= new Secrets();
+        if (tool === 'run_on_server') this.logger.info(`Ask Orbis running as root: ${action.code}`);
+        const value = await this.apps().run(tool, input, api, conversation.secrets, signal, plan);
+        action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
+        action.result = JSON.stringify(value);
+      } else {
+        const answer = isPower(tool)
+          ? await sendPower(tool, input.plan, this.life.signal)
+          : await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
+        action.state = answer.isError ? 'failed' : 'done';
+        action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
+        const value = parsed(action.result);
+        const draft = answer.isError ? undefined : draftOf(tool, value);
+        if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
+        if (!answer.isError && (hostJob(tool) || action.result.includes(startedAsTask))) {
+          const taskId = isRecord(value) ? (hostJob(tool) ? value.jobId : value.task) : undefined;
+          if (typeof taskId !== 'string') throw new ToolError('Orbis did not return a task number. Check the task centre.');
+          action.state = 'running';
+          action.isTask = true;
+          suggestion.task = taskId;
+          if (isPower(tool)) {
+            action.progress = { id: taskId, status: 'accepted' };
+            action.result = 'The Host accepted the request. Waiting for confirmation.';
+          }
+          if (suggestion.stop) throw new ToolError('Stopped following this job. It may still be running.');
+          suggestion.stage = 'task';
+          await this.save(conversation);
+          this.watching.delete(action.id);
+          this.watch(conversation, message, action, suggestion, port);
+          return;
         }
-        if (suggestion.stop) throw new ToolError('Stopped following this job. It may still be running.');
-        suggestion.stage = 'task';
-        await this.save(conversation);
-        this.watch(conversation, message, action, suggestion, port);
-        return;
       }
     } catch (error) {
       action.state = suggestion.stage === 'dispatching' ? 'unsure' : 'failed';
@@ -1215,6 +1254,7 @@ ${JSON.stringify({ requested, outcomes })}`,
           ? hideSecretLines(error.message)
           : 'Orbis could not verify the result. Check the target before trying again.';
     } finally {
+      if (this.watching.get(action.id) === stop) this.watching.delete(action.id);
       this.deciding.delete(action.id);
     }
     if (action.state === 'unsure') delete conversation.suggestions[action.id];

@@ -109,3 +109,7 @@ async function* events<T>(endpoint: string, question: unknown, signal: AbortSign
 export async function powerRequest(body: { action: string; planId?: unknown } | undefined, signal: AbortSignal) {
   return whole(await open('/v1/orbis/power', body, within(15000, signal)), body ? 202 : 200);
 }
+
+export async function serverCommand(body: unknown, signal: AbortSignal) {
+  return whole(await open('/v1/assistant/command', body, within(130000, signal)));
+}

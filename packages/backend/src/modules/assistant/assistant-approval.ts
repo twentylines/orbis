@@ -1,3 +1,4 @@
+import { isAppTool, commandCode } from './assistant-apps';
 import { isPower, powerActions } from './assistant-power';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import type { MarketplaceService } from '../marketplace/marketplace.service';
@@ -241,6 +242,7 @@ export async function approval(
     type: 'action',
     id,
     title,
+    ...(isAppTool(tool) ? { code: commandCode(input) } : {}),
     subject: subject ? { ...subject, name: words(subject.name) } : undefined,
     details,
     destructive: Boolean(power) || irreversible,

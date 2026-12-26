@@ -1,3 +1,4 @@
+import { appTools } from './assistant-apps';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
@@ -9,6 +10,7 @@ const app = { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' } as co
 const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
+  ...appTools,
   show_steps: {
     description: 'Show or replace the short plan for this answer. Send all steps each time.',
     input: {

@@ -1,3 +1,4 @@
+import { appTitles } from './assistant-apps';
 import { stringify } from 'yaml';
 import type { AssistantAction, AssistantDraft, AssistantLook, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { isRecord } from '@/common/values';
@@ -80,7 +81,7 @@ const about = (title: string, name?: string) => {
 
 export function describeAction(tool: string, input: Record<string, unknown>, name?: string) {
   if (tool === 'save_widget_draft') return name ? `Replace your draft of ${name}` : 'Replace your draft';
-  const { title = tool } = agentTools[tool] ?? {};
+  const { title = appTitles[tool] ?? tool } = agentTools[tool] ?? {};
   const action = typeof input.action === 'string' ? input.action : undefined;
   const does = action ? title.replace('Start, stop or restart', action[0]?.toUpperCase() + action.slice(1)) : title;
   return about(does, name);
@@ -116,7 +117,7 @@ export function lookOf(tool: string, input: Record<string, unknown>, value: unkn
   const read = cut ? (log === undefined ? `${text.slice(0, maximumRead)}\n…` : `…\n${text.slice(-maximumRead)}`) : text;
   return {
     type: 'tool',
-    title: agentTools[tool]?.title ?? tool,
+    title: agentTools[tool]?.title ?? appTitles[tool] ?? tool,
     tool,
     ...(app && name ? { subject: { name, app } } : {}),
     ...(read ? { read } : {}),
