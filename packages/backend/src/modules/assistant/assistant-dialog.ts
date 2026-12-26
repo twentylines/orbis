@@ -110,7 +110,7 @@ export function requestPart(input: Record<string, unknown>): AssistantRequest {
     at: Date.now(),
     state: 'waiting',
   };
-  for (const field of part.fields ?? []) if (privateName.test(field.name) || privateName.test(field.label)) field.isSecret = true;
+  for (const field of part.fields ?? []) if (privateName(field.name) || privateName(field.label)) field.isSecret = true;
   const keys = [...(part.fields ?? []).map((f) => f.name), ...(part.options ?? []).map((o) => o.id)];
   if (!keys.length || new Set(keys).size !== keys.length) throw new ToolError('Give options or fields with distinct names.');
   if (typeof app === 'string') part.subject = { app, name: app.split(':')[0] ?? app };

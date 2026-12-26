@@ -1,6 +1,38 @@
 import { isRecord } from '@/common/values';
-export const privateName =
-  /password|passwd|passphrase|secret|token|credential|private.?key|api.?key|access.?key|auth.?key|authorization|cookie|vapid|seed|salt/i;
+import { randomBytes } from 'node:crypto';
+import { ToolError } from '../agent-access/agent-input';
+
+export function privateName(name: string) {
+  const words = name
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/([A-Z])([A-Z][a-z])/g, '$1_$2')
+    .toLowerCase();
+  const compact = words.replace(/[^a-z0-9]/g, '');
+  if (
+    /(?:expires(?:at|in)?|expiry|expiration(?:date|time)?|lifetime|ttl|required|enabled|secure|type|name|count|length|url|time|timeout|duration|minutes|seconds|days)$/.test(
+      compact,
+    )
+  )
+    return false;
+  if (/(?:seedratio|seedcriteria)$/.test(compact)) return false;
+  return (
+    /password|passwd|passphrase|secret|token|credential|privatekey|apikey|accesskey|authkey|authorization|cookie|vapid/.test(compact) ||
+    /(?:^|[^a-z0-9])(?:seed|salt|pin)(?:$|[^a-z0-9])/.test(words)
+  );
+}
+
+function mapJson(text: string, visit: (value: unknown) => unknown) {
+  if (!/^\s*[[{"]/.test(text)) return;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return;
+  }
+  const safe = JSON.stringify(visit(parsed));
+  return safe === JSON.stringify(parsed) ? text : safe;
+}
+
 const reference = /\{\{secret:([\w-]+)\}\}/g;
 const destinations: Record<string, string[]> = {
   install_app: ['settings'],
@@ -10,13 +42,14 @@ const destinations: Record<string, string[]> = {
   run_in_app: ['stdin'],
   run_on_server: ['stdin'],
 };
-import { randomBytes } from 'node:crypto';
-import { ToolError } from '../agent-access/agent-input';
-
-type Secret = { value: string; app?: string; reveal?: boolean };
+type Secret = { value: string; app?: string; reveal?: boolean; captured?: boolean };
 export class Secrets {
   private readonly entries = new Map<string, Secret>();
   private readonly jars = new Map<string, Map<string, string>>();
+  private saved = new Set<string>();
+  retain(text: string) {
+    this.saved = new Set(Array.from(text.matchAll(reference), (match) => String(match[1])));
+  }
   cookies(app: string) {
     const jar = this.jars.get(app) ?? new Map<string, string>();
     this.jars.set(app, jar);
@@ -34,13 +67,21 @@ export class Secrets {
   serialize() {
     return JSON.stringify({ entries: [...this.entries], jars: [...this.jars].map(([key, jar]) => [key, [...jar]]) });
   }
-  put(name: string, value: string, app?: string, reveal = false) {
-    if (!value || Buffer.byteLength(value) > 16384 || this.entries.size >= 256)
-      throw new ToolError('Too many private values or value too large. Start another conversation.');
+  put(name: string, value: string, app?: string, reveal = false, captured = false) {
+    if (!value || Buffer.byteLength(value) > 16384) throw new ToolError('Private value too large.');
+    const full = this.entries.size >= 256;
+    if (full) {
+      const oldest = [...this.entries].find(([key, entry]) => entry.captured && !this.saved.has(key));
+      if (!oldest) {
+        if (captured) return '[hidden]';
+        throw new ToolError('All private values are still in use. Start another conversation.');
+      }
+      this.entries.delete(oldest[0]);
+    }
     const base = name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'key';
-    let key = base;
+    let key = full ? `${base}_${randomBytes(8).toString('hex')}` : base;
     for (let n = 2; this.entries.has(key); n++) key = `${base}_${n}`;
-    this.entries.set(key, { value, app, reveal });
+    this.entries.set(key, { value, app, reveal, captured });
     this.dirty = true;
     return `{{secret:${key}}}`;
   }
@@ -58,11 +99,15 @@ export class Secrets {
     if (value.includes('{{secret:')) return this.mask(value);
     if (!value || value === '[hidden]' || /^\*+$/.test(value)) return value;
     for (const [name, entry] of this.entries) if (entry.value === value && entry.app === app) return `{{secret:${name}}}`;
-    return this.put(key, value, app);
+    return this.put(key, value, app, false, true);
   }
 
   mask(text: string, hidden = false) {
-    if (!this.entries.size && !this.jars.size) return text;
+    return this.scrub(text, hidden) as string;
+  }
+
+  private scrub(value: unknown, hidden = false, captured?: Set<string>) {
+    if (!this.entries.size && !this.jars.size) return value;
     const variants = new Map<string, string>();
     const add = (value: string, ref: string) => {
       if (!value) return;
@@ -78,42 +123,50 @@ export class Secrets {
       ])
         variants.set(v, hidden ? '[hidden]' : ref);
     };
-    for (const [name, entry] of this.entries) add(entry.value, `{{secret:${name}}}`);
+    if (captured) for (const item of captured) add(item, '[hidden]');
+    for (const [name, entry] of this.entries) if (!entry.captured || entry.value.length >= 6) add(entry.value, `{{secret:${name}}}`);
     for (const jar of this.jars.values()) for (const value of jar.values()) add(value, '[hidden]');
     const replacements = [...variants].sort(([a], [b]) => b.length - a.length);
-    return text
-      .split(/(\{\{secret:[\w-]+\}\})/g)
-      .map((part, index) => {
-        if (index % 2) return part;
-        let out = part;
-        for (const [literal, replacement] of replacements) {
-          if (!out.includes(literal)) continue;
-          out = out
-            .split(/(\{\{secret:[\w-]+\}\}|\[hidden\])/g)
-            .map((piece, i) => (i % 2 ? piece : piece.replaceAll(literal, () => replacement)))
-            .join('');
-          if (out.length > 2 * 1024 * 1024) return '[hidden]';
-        }
-        return out;
-      })
-      .join('');
+    const replace = (text: string) =>
+      text
+        .split(/(\{\{secret:[\w-]+\}\})/g)
+        .map((part, index) => {
+          if (index % 2 || !part) return part;
+          let out = part;
+          for (const [literal, replacement] of replacements) {
+            if (!out.includes(literal)) continue;
+            out = out
+              .split(/(\{\{secret:[\w-]+\}\}|\[hidden\])/g)
+              .map((piece, i) =>
+                i % 2
+                  ? piece
+                  : piece.replaceAll(literal, (_, at: number) => {
+                      if (literal.length < 6 && /[\p{L}\p{N}_]/u.test(piece.charAt(at - 1) + piece.charAt(at + literal.length))) return literal;
+                      return replacement;
+                    }),
+              )
+              .join('');
+            if (out.length > 2 * 1024 * 1024) return '[hidden]';
+          }
+          return out;
+        })
+        .join('');
+    const visit = (child: unknown, depth = 0): unknown => {
+      if (depth > 32) return '[hidden]';
+      const next = (item: unknown) => visit(item, depth + 1);
+      if (typeof child === 'string') return variants.get(child) ?? mapJson(child, next) ?? replace(child);
+      if (Array.isArray(child)) return child.map(next);
+      if (isRecord(child)) return Object.fromEntries(Object.entries(child).map(([k, v]) => [replace(k), next(v)]));
+      return child;
+    };
+    return visit(value);
   }
 
   capture(text: string, app?: string): string {
-    const trimmed = text.trim();
-    if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(text);
-      } catch {
-        parsed = undefined;
-      }
-      if (parsed && typeof parsed === 'object') {
-        const safe = this.clean(parsed, app);
-        if (JSON.stringify(safe) !== JSON.stringify(parsed)) return JSON.stringify(safe);
-      }
-    }
-    const save = (name: string, value: string) => (value.includes('{{secret:') ? this.mask(value) : this.setting(name, value, app));
+    return this.clean(text, app) as string;
+  }
+
+  private detect(text: string, save: (name: string, value: string) => string): string {
     const safe = text
       .replace(/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)/g, (value) => save('privateKey', value))
       .replace(
@@ -123,38 +176,40 @@ export class Secrets {
       .replace(/(\b(?:basic|bearer)\s+)([^\s"',]+)/gi, (_, prefix, value) => prefix + save('authorization', value))
       .replace(/(temporary password[^\n:]*:\s*)([^\s]+)/gi, (_, prefix, value) => prefix + save('password', value))
       .replace(
-        /((?:^|[\s?&,;]|(?<!\{)\{(?!\{))["']?([\w.-]*(?:password|passwd|passphrase|secret|token|credential|api[._-]?key|private[._-]?key|access[._-]?key|auth[._-]?key|authorization|cookie|seed|salt)[\w.-]*)["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\n\r&,;]+))/gim,
+        /((?:^|[\s?&,;]|(?<!\{)\{(?!\{))["']?([\w.-]*(?:password|passwd|passphrase|secret|token|credential|api[._-]?key|private[._-]?key|access[._-]?key|auth[._-]?key|authorization|cookie|seed|salt|pin|vapid)[\w.-]*)["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\n\r&,;]+))/gim,
         (_match, prefix, key, double, single, bare) =>
           prefix + (double !== undefined ? `"${save(key, double)}"` : single !== undefined ? `'${save(key, single)}'` : save(key, bare)),
       )
       .replace(/(\w+:\/\/[^\s/@:]+:)([^@\s]+)@/g, (_, prefix, password) => `${prefix}${save('password', password)}@`);
-    return this.mask(safe);
+    return safe;
   }
 
-  clean(value: unknown, app?: string, depth = 0): unknown {
-    if (depth > 32) return '[hidden]';
-    if (typeof value === 'string') return this.capture(value, app);
-    if (Array.isArray(value)) return value.map((v) => this.clean(v, app, depth + 1));
-    if (!isRecord(value)) return value;
-    const named = String(value.env_variable ?? value.name ?? '');
-    const entries = Object.entries(value).map(([key, item]) => {
-      const field = (key === 'value' || key === 'default') && (privateName.test(named) || value.type === 'password' || value.type === 'random');
-      if ((privateName.test(key) || field) && typeof item === 'string') return [key, this.setting(field ? named : key, item, app)];
-      return [key, this.clean(item, app, depth + 1)];
-    });
-    const result = Object.fromEntries(entries);
-    if (depth === 0) {
-      const scrub = (child: unknown): unknown =>
-        typeof child === 'string'
-          ? this.mask(child)
-          : Array.isArray(child)
-            ? child.map(scrub)
-            : isRecord(child)
-              ? Object.fromEntries(Object.entries(child).map(([k, v]) => [this.mask(k), scrub(v)]))
-              : child;
-      return scrub(result);
-    }
-    return result;
+  clean(value: unknown, app?: string): unknown {
+    const captured = new Set<string>();
+    const found = (name: string, text: string) => {
+      if (/^(?:true|false|yes|no|on|off|null|none|empty|)$/i.test(text.trim())) return text;
+      if (/^\d{1,5}$/.test(text.trim()) && !/pin$/i.test(name)) return text;
+      const result = this.setting(name, text, app);
+      if (result !== text && text.length >= 6 && !text.includes('{{secret:')) captured.add(text);
+      return result;
+    };
+    const collect = (child: unknown, depth = 0): unknown => {
+      if (depth > 32) return '[hidden]';
+      const next = (item: unknown) => collect(item, depth + 1);
+      if (typeof child === 'string')
+        return mapJson(child, next) ?? this.detect(child, (name, text) => (privateName(name) ? found(name, text) : text));
+      if (Array.isArray(child)) return child.map(next);
+      if (!isRecord(child)) return child;
+      const named = String(child.env_variable ?? child.name ?? '');
+      return Object.fromEntries(
+        Object.entries(child).map(([key, item]) => {
+          const field = (key === 'value' || key === 'default') && (privateName(named) || child.type === 'password' || child.type === 'random');
+          if ((privateName(key) || field) && typeof item === 'string') return [key, found(field ? named : key, item)];
+          return [key, next(item)];
+        }),
+      );
+    };
+    return this.scrub(collect(value), false, captured);
   }
 
   references(tool: string, input: Record<string, unknown>) {

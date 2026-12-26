@@ -168,6 +168,7 @@ export class AssistantStore {
       if (!withSecrets) return saved;
       const privateFile = await readPrivateFile(`${this.file(id)}.private`, { maximum: 12 * 1024 * 1024 }).catch(absent);
       saved.secrets = new Secrets(privateFile ? this.encryption.decrypt(privateFile.bytes.toString(), `assistant:${userId}:${id}`) : undefined);
+      saved.secrets.retain(file.bytes.toString());
       return saved;
     });
   }
@@ -200,6 +201,8 @@ export class AssistantStore {
     return this.writes.run(conversation.id, async () => {
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
       const { secrets, ...data } = conversation;
+      const text = JSON.stringify(data);
+      secrets?.retain(text);
       if (secrets?.dirty) {
         const encrypted = this.encryption.encrypt(secrets.serialize(), `assistant:${conversation.userId}:${conversation.id}`);
         secrets.dirty = false;
@@ -210,7 +213,7 @@ export class AssistantStore {
           throw error;
         }
       }
-      await writePrivateFile(this.file(conversation.id), JSON.stringify(data));
+      await writePrivateFile(this.file(conversation.id), text);
     });
   }
 
