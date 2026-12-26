@@ -101,6 +101,10 @@
   padding: 26px var(--desktop-window-gutter) var(--desktop-route-content-bottom, 30px);
 }
 .desktop-route-page .desktop-window-content > .card,
+.desktop-route-children > .module-back {
+  align-self: flex-start;
+  margin-block-end: 10px;
+}
 .desktop-route-page .desktop-route-children > .card {
   background: transparent;
   border: 0;

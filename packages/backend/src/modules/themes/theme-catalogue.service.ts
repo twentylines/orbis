@@ -188,7 +188,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       category: category ?? null,
       keywords,
       icon: icon ? pictureAddress(id, icon) : null,
-      screenshots: entry.pictures?.slice(0, 1).map((picture) => pictureAddress(id, picture)) ?? [],
+      screenshots: entry.pictures?.map((picture) => pictureAddress(id, picture)) ?? [],
       installed: installed?.version ?? null,
       newest: newest && this.version(entry, newest),
       problem: 'problem' in offer ? offer.problem : null,

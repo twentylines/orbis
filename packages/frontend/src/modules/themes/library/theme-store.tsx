@@ -1,4 +1,3 @@
-import { formatBytes } from '@/lib/format-bytes';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { starterId, starterTheme } from '@runtipi/common/schemas/theme/starter';
 import { IconDots } from '@tabler/icons-react';
@@ -13,6 +12,7 @@ import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { choosesFolders, focusQuietly, OwnTheme, themeGuide } from './own-theme';
 import { ThemePicture } from './theme-picture';
+import { ThemePreview } from './theme-preview';
 import {
   filesOfFolder,
   followNow,
@@ -26,6 +26,7 @@ import {
   type InstalledTheme,
   type Replacement,
   type SentTheme,
+  type StoreTheme,
 } from './themes-api';
 import './themes.css';
 
@@ -42,13 +43,15 @@ export function ThemeStore({ search = '' }: { search?: string }) {
   const shown = useShownTheme();
   const installed = useInstalledThemes();
   const store = useStoreThemes();
-  const { busy, problem, run, use } = useThemeChanges();
+  const { busy, problem, run, use, clear } = useThemeChanges();
   const [message, setMessage] = useState('');
   const [removal, setRemoval] = useState<Removal | null>(null);
   const [exchange, setExchange] = useState<Exchange | null>(null);
   /** Copies that came from here: the next version of a folder follows without a question. */
   const own = useRef(new Set<string>());
   const [making, setMaking] = useState(false);
+  const [preview, setPreview] = useState<{ id: string; open: boolean } | null>(null);
+  const opener = useRef<HTMLElement | null>(null);
   const mainButton = useRef<HTMLButtonElement>(null);
   const menuButton = useRef<HTMLButtonElement>(null);
   const folder = useRef<HTMLInputElement>(null);
@@ -111,7 +114,16 @@ export function ThemeStore({ search = '' }: { search?: string }) {
   const choicesFor =
     (theme: InstalledTheme, using: boolean) =>
     (menu: RefObject<HTMLButtonElement | null>): Choice[] => [
-      ...(usable(theme) && !using ? [[busy === theme.id ? 'Loading…' : 'Use', () => void use(theme)] as Choice] : []),
+      ...(usable(theme) && !using
+        ? [
+            [
+              busy === theme.id ? 'Loading…' : 'Use',
+              () => {
+                void use(theme).then((done) => done && closePreview());
+              },
+            ] as Choice,
+          ]
+        : []),
       ...(theme.update && manage
         ? [
             [
@@ -145,6 +157,36 @@ export function ThemeStore({ search = '' }: { search?: string }) {
           ]
         : []),
     ];
+  const closePreview = () => setPreview((current) => current && { ...current, open: false });
+  const show = (id: string, from: HTMLElement) => {
+    opener.current = from;
+    setMessage('');
+    clear();
+    setPreview({ id, open: true });
+  };
+  const install = (theme: StoreTheme) =>
+    theme.newest ? (
+      <Button
+        type="button"
+        intent="primary"
+        disabled={busy !== null}
+        onClick={() => void change(`install ${theme.id}`, () => themeRequests.install(theme.id, theme.newest), `${theme.name} was installed.`)}
+      >
+        {busy === `install ${theme.id}` ? 'Installing…' : 'Install'}
+      </Button>
+    ) : null;
+  const previewed = installed.data?.themes.find(({ id }) => id === preview?.id) ?? store.data?.themes.find(({ id }) => id === preview?.id);
+  const said = problem ? (
+    <InlineFeedback>
+      {problem.message}
+      {problem.messages.length > 1 ? (
+        <details className="theme-problems">
+          <summary>All {problem.messages.length} findings</summary>
+          <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
+        </details>
+      ) : null}
+    </InlineFeedback>
+  ) : null;
   const failed =
     installed.data?.problem ??
     (installed.error ? 'The installed themes could not be read. Try again.' : null) ??
@@ -197,17 +239,7 @@ export function ThemeStore({ search = '' }: { search?: string }) {
           />
         </div>
         <div ref={news} className="theme-packs-news">
-          {problem ? (
-            <InlineFeedback>
-              {problem.message}
-              {problem.messages.length > 1 ? (
-                <details className="theme-problems">
-                  <summary>All {problem.messages.length} findings</summary>
-                  <pre>{problem.messages.map(formatMessage).join('\n')}</pre>
-                </details>
-              ) : null}
-            </InlineFeedback>
-          ) : null}
+          {preview?.open ? null : said}
           <output className="theme-packs-message" aria-live="polite">
             {message}
           </output>
@@ -236,40 +268,17 @@ export function ThemeStore({ search = '' }: { search?: string }) {
                   : `Switched off: ${theme.withdrawn}`
                 : theme.problem;
               return (
-                <Card key={theme.id} theme={theme} state={using ? 'In use' : usable(theme) ? 'Installed' : 'Off'} version={theme.version}>
-                  {theme.update ? <p>{`Version ${theme.update.version} is ready. ${theme.update.notes}`.trim()}</p> : null}
+                <Card key={theme.id} theme={theme} state={using ? 'In use' : usable(theme) ? 'Installed' : 'Off'} onOpen={show}>
+                  {theme.update ? <p>{`Version ${theme.update.version} is ready.`}</p> : null}
                   {reason ? <p>{reason}</p> : null}
                   <ThemeActions choices={choicesFor(theme, using)} name={theme.name} disabled={busy !== null} />
                 </Card>
               );
             })}
             {there.map((theme) => (
-              <Card key={theme.id} theme={theme} state="In the store" version={theme.newest?.version}>
-                {theme.newest ? (
-                  <p>
-                    {[
-                      formatBytes(theme.newest.bytes),
-                      `Needs theme engine ${theme.newest.engine}`,
-                      theme.newest.orbis && `Orbis ${theme.newest.orbis}`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                ) : null}
+              <Card key={theme.id} theme={theme} onOpen={show}>
                 {theme.problem ? <p>{theme.problem}</p> : null}
-                {theme.newest ? (
-                  <div className="theme-pack-actions">
-                    <button
-                      type="button"
-                      disabled={busy !== null}
-                      onClick={() =>
-                        void change(`install ${theme.id}`, () => themeRequests.install(theme.id, theme.newest), `${theme.name} was installed.`)
-                      }
-                    >
-                      {busy === `install ${theme.id}` ? 'Installing…' : 'Install'}
-                    </button>
-                  </div>
-                ) : null}
+                {theme.newest ? <div className="theme-pack-actions">{install(theme)}</div> : null}
               </Card>
             ))}
           </div>
@@ -279,6 +288,22 @@ export function ThemeStore({ search = '' }: { search?: string }) {
           </p>
         )}
       </div>
+      {previewed && preview ? (
+        <ThemePreview
+          theme={previewed}
+          open={visible && preview.open}
+          onClose={closePreview}
+          opener={opener}
+          problem={said}
+          action={
+            'newest' in previewed ? (
+              install(previewed)
+            ) : (
+              <MainAction choice={leads(choicesFor(previewed, shown?.id === previewed.id)(menuButton))} disabled={busy !== null} />
+            )
+          }
+        />
+      ) : null}
       <OwnTheme open={visible && making} setOpen={setMaking} anchor={anchor} onCreate={create} />
       <Dialog open={visible && exchange?.open === true} onOpenChange={(open) => (open ? undefined : keep())}>
         {exchange ? (
@@ -347,7 +372,7 @@ function More({
   return choices.length ? (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
-        <Button ref={button} type="button" className="more-button" aria-label={`More for ${name}`} disabled={disabled}>
+        <Button ref={button} type="button" size="icon" className="more-button" aria-label={`More for ${name}`} disabled={disabled}>
           <IconDots size={16} />
         </Button>
       </DropdownMenuTrigger>
@@ -363,6 +388,13 @@ function More({
 }
 
 const leading = ['Use', 'Loading…', 'Update', 'Updating…', 'Allow again'];
+const leads = ([first]: Choice[]) => (first && leading.includes(first[0]) ? first : undefined);
+const MainAction = ({ choice, disabled }: { choice?: Choice; disabled: boolean }) =>
+  choice ? (
+    <Button type="button" intent="primary" disabled={disabled} onClick={choice[1]}>
+      {choice[0]}
+    </Button>
+  ) : null;
 /** What helps most is a button, and the rest waits behind it. */
 function ThemeActions({
   choices,
@@ -375,15 +407,10 @@ function ThemeActions({
 }) {
   const menu = useRef<HTMLButtonElement>(null);
   const all = choices(menu);
-  const [first] = all;
-  const main = first && leading.includes(first[0]) ? first : undefined;
+  const main = leads(all);
   return all.length ? (
     <div className="theme-pack-actions">
-      {main ? (
-        <Button type="button" disabled={disabled} onClick={main[1]}>
-          {main[0]}
-        </Button>
-      ) : null}
+      <MainAction choice={main} disabled={disabled} />
       <More name={name} button={menu} disabled={disabled} choices={main ? all.slice(1) : all} />
     </div>
   ) : null;
@@ -392,12 +419,12 @@ function ThemeActions({
 function Card({
   theme,
   state,
-  version,
+  onOpen,
   children,
 }: {
-  theme: { id: string; name: string; author?: Author; description?: string; screenshots?: string[] };
-  state: string;
-  version?: string;
+  theme: { id: string; name: string; description?: string; screenshots?: string[] };
+  state?: string;
+  onOpen: (id: string, from: HTMLElement) => void;
   children: React.ReactNode;
 }) {
   const id = useId();
@@ -407,13 +434,14 @@ function Card({
       {picture ? <ThemePicture url={picture} /> : null}
       <div className="theme-pack-body">
         <div className="theme-pack-heading">
-          <h3 id={id}>{theme.name}</h3>
-          <span>{state}</span>
+          <h3 id={id}>
+            <button type="button" className="theme-pack-open" aria-haspopup="dialog" onClick={(event) => onOpen(theme.id, event.currentTarget)}>
+              {theme.name}
+            </button>
+          </h3>
+          {state ? <span>{state}</span> : null}
         </div>
         {theme.description ? <p>{theme.description}</p> : null}
-        <p className="theme-pack-version">
-          {[nameOf(theme.author) && `By ${nameOf(theme.author)}`, version && `Version ${version}`].filter(Boolean).join(' · ')}
-        </p>
         {children}
       </div>
     </article>

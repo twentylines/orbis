@@ -66,7 +66,7 @@ export function ShownModules({
   return (
     <>
       {windowed || docked ? null : (
-        <Button variant="ghost" onClick={back.run}>
+        <Button variant="ghost" className="module-back" onClick={back.run}>
           <IconChevronLeft size={18} aria-hidden="true" />
           {back.label}
         </Button>
