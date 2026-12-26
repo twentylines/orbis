@@ -11,7 +11,7 @@ import {
   ServiceUnavailableException,
 } from '@nestjs/common';
 import { type } from 'arktype';
-import { debounceTime, type Subscription } from 'rxjs';
+import { debounceTime, merge, tap, type Subscription } from 'rxjs';
 import { validateAppUrn } from '@/common/helpers/app-helpers';
 import { isMissing, readPrivateFile } from '@/common/read-private-file';
 import { isRecord, sha256Hex } from '@/common/values';
@@ -145,7 +145,9 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
       void this.share().catch((error) => this.logger.warn('The apps of this server could not be sent to its paired servers.', error));
     this.timer = setInterval(share, minute);
     this.timer.unref();
-    this.changes = this.events.getTopicObservable('app').pipe(debounceTime(2000)).subscribe(share);
+    this.changes = merge(this.events.getTopicObservable('app'), this.state.members.pipe(tap(() => this.paused.clear())))
+      .pipe(debounceTime(2000))
+      .subscribe(share);
   }
 
   onModuleDestroy() {

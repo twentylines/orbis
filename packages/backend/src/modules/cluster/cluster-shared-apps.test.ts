@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fromAny } from '@total-typescript/shoehorn';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { NEVER } from 'rxjs';
 import { mock } from 'vitest-mock-extended';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
@@ -46,7 +47,7 @@ function server(dataDir: string) {
       key === 'directories' ? { dataDir } : { internalIp: '192.168.1.10', port: 80, localDomain: 'home.local', sslPort: 443, domain: 'example.com' },
   });
   const state = new ClusterStateService(config);
-  const shared = new ClusterSharedAppsService(state, apps, config, access, mock<SSEService>(), logger);
+  const shared = new ClusterSharedAppsService(state, apps, config, access, fromAny<SSEService, unknown>({ getTopicObservable: () => NEVER }), logger);
   const dependencies: unknown[] = Array.from({ length: 19 });
   dependencies[0] = state;
   dependencies[18] = shared;
@@ -362,4 +363,24 @@ it('gives a member the private addresses of the admin server on the same tailnet
   });
   access.status.mockResolvedValue(status('attic', 'other-tailnet'));
   expect(await paired.paired(undefined, boss)).toEqual({ version: 1, servers: {} });
+});
+
+it('sends its apps as soon as somebody was paired, not a minute later', async () => {
+  const { peers } = await admin.state.read();
+  await admin.state.transaction((state) => {
+    state.peers = [];
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] });
+  try {
+    admin.shared.onModuleInit();
+    await admin.state.transaction((state) => {
+      state.peers = peers;
+    });
+    expect(sent()).toHaveLength(0);
+    await vi.advanceTimersByTimeAsync(2000);
+  } finally {
+    vi.useRealTimers();
+    admin.shared.onModuleDestroy();
+  }
+  await vi.waitFor(() => expect(sent()).toHaveLength(1));
 });

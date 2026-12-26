@@ -7,6 +7,7 @@ import path from 'node:path';
 import { isIP } from 'node:net';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
+import { Subject } from 'rxjs';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { clusterOrigin, clusterRequest, privateAddress } from './cluster-transport';
@@ -71,12 +72,17 @@ export function assistantFrom(state: ClusterState, id: string): AssistantFrom {
   );
 }
 
+const membersOf = ({ role, group, admin, peers }: ClusterState) =>
+  JSON.stringify([role, group?.arrangement, group?.mainId, admin?.id, peers.map(({ id }) => id)]);
+
 @Injectable()
 export class ClusterStateService {
   private readonly stop = new AbortController();
   private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cached: ClusterState | null = null;
+  /** A server came or went, or somebody else is in charge. */
+  readonly members = new Subject<void>();
   constructor(private readonly config: ConfigurationService) {}
 
   private file() {
@@ -113,6 +119,7 @@ export class ClusterStateService {
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await writePrivateFile(file, `${JSON.stringify(state)}\n`);
       this.cached = structuredClone(state);
+      if (membersOf(state) !== membersOf(JSON.parse(before))) this.members.next();
       return result;
     });
     this.queue = pending.catch(() => undefined);
