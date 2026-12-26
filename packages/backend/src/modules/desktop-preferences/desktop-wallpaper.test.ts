@@ -68,6 +68,19 @@ describe('private desktop wallpaper HTTP and storage', () => {
     await fs.rm(root, { recursive: true, force: true });
   });
 
+  it('names the arrangement it sends, and refuses a save that began with an older one', async () => {
+    const page = () => request(app.getHttpServer()).get('/desktop-preferences').set('Authorization', 'owner').expect(200);
+    const seen = (await page()).headers['x-orbis-workspace-revision'] as string;
+    const save = (hidden: string[], change: object = {}) =>
+      request(app.getHttpServer())
+        .put('/desktop-preferences')
+        .set({ Authorization: 'owner', 'X-Orbis-Workspace-Revision': seen, 'X-Orbis-Preference-Fields': 'workspace.hidden', ...change })
+        .send({ ...DEFAULT_DESKTOP_PREFERENCES, workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, hidden } });
+    await save(['activity']).expect(200);
+    await save(['storage']).expect(412);
+    expect((await page()).body.workspace.hidden).toEqual(['activity']);
+  });
+
   it('requires authentication and rejects cross-origin session writes before storing an image', async () => {
     for (const method of ['get', 'post', 'delete'] as const) await request(app.getHttpServer())[method]('/desktop-preferences/wallpaper').expect(401);
     await request(app.getHttpServer()).get('/desktop-preferences/wallpaper/info').expect(401);

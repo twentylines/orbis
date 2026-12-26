@@ -26,6 +26,10 @@ export type ClientWrite = {
   fields?: string;
   /** The revision of the preferences the change was made from. */
   loaded?: string;
+  /** The same for the workspace alone. */
+  workspace?: string;
+  /** Everything is meant to start over, also what the sender does not know. */
+  reset?: boolean;
 };
 export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences & { workspace: NonNullable<DesktopPreferences['workspace']> } = {
   serverName: 'Server',
@@ -273,6 +277,7 @@ export class DesktopPreferencesService {
     const library = record(stored)?.unsplashLibrary;
     const previous = this.clientPreferences(stored);
     requireRevision(client?.loaded, revisionOf(previous));
+    requireRevision(client?.workspace, revisionOf(previous.workspace));
     const preferences = client?.fields === undefined ? sent : withFields(previous, sent, client.fields);
     const expectedSelection = client?.expectedSelection;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
@@ -290,7 +295,7 @@ export class DesktopPreferencesService {
     ) {
       throw new ConflictException('The selected wallpaper changed. Reload the selection and try again.');
     }
-    const value = {
+    const whole = {
       ...DEFAULT_DESKTOP_PREFERENCES,
       ...preferences,
       showLogicalProcessors,
@@ -300,6 +305,9 @@ export class DesktopPreferencesService {
       workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, ...preferences.workspace },
       appearance: normaliseDesktopAppearance(preferences.appearance),
     };
+    // A page of the published build sends everything it knows, and would delete the rest.
+    const older = client && client.fields === undefined && !client.loaded && !client.reset;
+    const value = older ? joinExtras(whole, splitExtras(previous, readExtras(undefined, null)).stored) : whole;
     value.appearance.wallpaperUnsplash = requestedSelection === null ? null : previousSelection;
     await this.save(userId, library === undefined ? value : { ...value, unsplashLibrary: library });
     this.changes.next(userId);

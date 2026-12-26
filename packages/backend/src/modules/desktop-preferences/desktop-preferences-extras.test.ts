@@ -60,6 +60,18 @@ it('brings everything back after the published build was used, unless Home was c
   expect(workspace?.desktopIcons).toEqual(desktopIcons);
 });
 
+it('stays when a page of the published build saves everything it knows, unless Home was changed there', async () => {
+  await service.write(7, arranged);
+  const client = { generation: null };
+  const old: DesktopPreferences = { ...DEFAULT_DESKTOP_PREFERENCES, workspace };
+  await service.write(7, { ...old, density: 'compact' }, client);
+  expect(await service.read(7)).toMatchObject({ density: 'compact', workspace: arranged.workspace });
+  await service.write(7, { ...old, workspace: { ...workspace, hidden: ['storage'] } }, client);
+  expect((await service.read(7)).workspace).toEqual({ ...workspace, hidden: ['storage'], desktopIcons });
+  await service.write(7, old, { ...client, reset: true });
+  expect((await service.read(7)).workspace).toEqual(workspace);
+});
+
 it('starts empty after a reset that did not know the file, and keeps it after a restore of everything', async () => {
   await reset('11111111-1111-4111-8111-111111111111');
   await service.write(7, arranged);
