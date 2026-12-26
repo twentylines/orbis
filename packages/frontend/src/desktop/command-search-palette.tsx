@@ -1,17 +1,16 @@
 import { useState, type CSSProperties } from 'react';
+import { choosePreset } from '@runtipi/common/schemas/colour-presets';
 import { useDesktopPreferences } from './preferences';
+import { useColourPresets } from './use-colour-presets';
 import { presetLabels, presetWallpaperColours, type ThemePreset } from './wallpaper-presets';
 
 export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) {
-  const { preferences, update, commit, syncState } = useDesktopPreferences();
+  const { preferences, commit, syncState } = useDesktopPreferences();
+  const { choose, isShown } = useColourPresets();
   const [attempt, setAttempt] = useState<ThemePreset | null>(null);
-  const patch = (preset: ThemePreset) => ({
-    preset,
-    appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false },
-  });
   const select = (preset: ThemePreset) => {
     setAttempt(preset);
-    update(patch(preset));
+    choose(preset);
   };
   return (
     <section part="section" className="desktop-search-group" aria-label="Colour presets">
@@ -38,7 +37,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
               else results[Math.min(next, results.length - 1)]?.focus();
             }}
             aria-label={`Use ${presetLabels[preset]} colour preset`}
-            aria-pressed={preferences.preset === preset && !preferences.appearance.themeColour && !preferences.appearance.wallpaperColours}
+            aria-pressed={isShown(preset)}
             disabled={syncState === 'loading'}
             onClick={() => select(preset)}
           >
@@ -54,7 +53,7 @@ export function SearchPalette({ presets }: { presets: readonly ThemePreset[] }) 
       {attempt && syncState === 'error' ? (
         <p role="alert">
           This colour could not be saved.{' '}
-          <button part="button" type="button" onClick={() => void commit(patch(attempt)).catch(() => undefined)}>
+          <button part="button" type="button" onClick={() => void commit(choosePreset(preferences, attempt)).catch(() => undefined)}>
             Retry
           </button>
         </p>

@@ -153,6 +153,9 @@ const merged = (palettes: Record<PaletteMode, Palette>, change: PaletteChange) =
   dark: { ...palettes.dark, ...change.dark },
 });
 
+/** What Orbis calls the copy of a built-in preset that somebody changed. */
+export const automaticName = (preset: ColourPreset) => `${colourPresetLabels[preset]} (edited)`;
+
 /** Changes colours of what shows. A built-in preset stays as it is, and the change goes into a copy of it. */
 export function editShown<Appearance extends Chosen>(current: ColourChoice<Appearance>, change: PaletteChange) {
   const own = shownPreset(current);
@@ -162,7 +165,7 @@ export function editShown<Appearance extends Chosen>(current: ColourChoice<Appea
     return choosePreset({ ...current, colours: replaced(current.colours ?? noOwnColours, next) }, next);
   }
   const { preset, colours } = addPreset(current.colours, {
-    name: `${colourPresetLabels[current.preset]} (edited)`,
+    name: automaticName(current.preset),
     base: current.preset,
     light,
     dark,
@@ -234,15 +237,14 @@ export const isChanged = (own: OwnPreset) => {
   return !samePalette(own.light, usual.light) || !samePalette(own.dark, usual.dark);
 };
 
-const fieldNames: Record<PaletteKey, string> = {
-  accent: 'Accent',
+export const paletteLabels: Record<PaletteKey, string> = {
+  accent: 'Main colour',
   background: 'Background',
-  surface: 'Panels',
-  raised: 'Menus',
+  surface: 'Surface',
+  raised: 'Raised',
   text: 'Text',
-  muted: 'Quieter text',
-  border: 'Lines',
+  muted: 'Muted',
+  border: 'Border',
 };
-export const paletteLabels = fieldNames;
-export const describeFixes = (fixes: readonly PaletteFix[]) => fixes.map(({ key, from, to }) => `${fieldNames[key]}: ${from} became ${to}`);
+export const describeFixes = (fixes: readonly PaletteFix[]) => fixes.map(({ key, from, to }) => `${paletteLabels[key]}: ${from} became ${to}`);
 export { paletteKeys };

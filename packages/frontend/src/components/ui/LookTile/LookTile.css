@@ -1,0 +1,44 @@
+.look-tile {
+  display: block;
+  width: 100%;
+  border-radius: 12px;
+  box-shadow: 0 0 0 1px var(--desktop-line);
+}
+.look-tile * {
+  transition:
+    fill 700ms cubic-bezier(0.3, 0, 0.2, 1),
+    stroke 700ms cubic-bezier(0.3, 0, 0.2, 1);
+}
+.look-tile [data-is="background"] {
+  fill: var(--look-background);
+}
+.look-tile [data-is="surface"] {
+  fill: var(--look-surface);
+}
+.look-tile [data-is="raised"] {
+  fill: var(--look-raised);
+}
+.look-tile [data-is="text"] {
+  fill: var(--look-text);
+}
+.look-tile [data-is="muted"] {
+  fill: var(--look-muted);
+}
+.look-tile [data-is="accent"] {
+  fill: var(--look-accent);
+}
+.look-tile [data-is="window"] {
+  fill: var(--look-raised);
+  stroke: var(--look-border);
+}
+.look-tile [data-is="line"] {
+  stroke: var(--look-border);
+}
+@media (prefers-reduced-motion: reduce) {
+  .look-tile * {
+    transition: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .look-tile * {
+  transition: none;
+}

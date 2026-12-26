@@ -10,12 +10,14 @@ export function ColourPicker({
   onChange,
   label = 'Accent colour',
   onReset,
+  resetLabel = 'Use preset colour',
   sourceKey,
 }: {
   value: string;
   onChange: (hex: string) => void;
   label?: string;
   onReset?: () => void;
+  resetLabel?: string;
   sourceKey?: string;
 }) {
   const id = useId();
@@ -204,7 +206,7 @@ export function ColourPicker({
             onReset();
           }}
         >
-          Use preset colour
+          {resetLabel}
         </button>
       </div>
     );
