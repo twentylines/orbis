@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Spring } from '@/desktop/spring';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import type { HistoryCheck } from '../history/history-api';
@@ -72,22 +72,25 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
 
   // Moments can arrive or be forgotten while the lane is open. The one in front stays in front.
   const frontId = current.kind === 'moment' ? current.moment.id : null;
-  const frontRef = useRef(frontId);
-  frontRef.current = frontId;
-  useEffect(() => {
-    const id = frontRef.current;
-    if (id === null) return;
-    const at = stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === id);
-    const to = at < 0 ? clampStop(index, stops.length) : at;
-    if (to !== index) {
-      setIndex(to);
-      travel.snap(to);
+  const seen = useRef({ stops, id: frontId });
+  useLayoutEffect(() => {
+    const was = seen.current;
+    if (was.stops !== stops && was.id !== null) {
+      seen.current = { stops, id: was.id };
+      const at = stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === was.id);
+      const to = at < 0 ? clampStop(index, stops.length) : at;
+      if (to !== index) {
+        setIndex(to);
+        travel.snap(to);
+        return;
+      }
     }
-  }, [stops, index, travel]);
+    seen.current = { stops, id: frontId };
+  }, [stops, index, frontId, travel]);
 
   const rescope = useCallback(
     (app: string | null) => {
-      const id = frontRef.current;
+      const id = seen.current.id;
       const next = laneStops(moments ?? [], app);
       const at = id ? next.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === id) : -1;
       const to = at >= 0 ? at : app && next.length > 1 ? 1 : 0;

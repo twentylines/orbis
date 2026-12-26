@@ -36,9 +36,18 @@ function CheckFacts({ check, whole, name, appName }: { check: HistoryCheck; whol
   return (
     <dl className="ml-check">
       <div>
-        <dt>Versions</dt>
+        <dt>Version</dt>
         <dd>
-          Made with Orbis <span className="ml-num">{check.version}</span> · this server runs <span className="ml-num">{check.installedVersion}</span>
+          {check.version === check.installedVersion ? (
+            <>
+              Same as now · Orbis <span className="ml-num">{check.version}</span>
+            </>
+          ) : (
+            <>
+              Made with Orbis <span className="ml-num">{check.version}</span> · this server runs{' '}
+              <span className="ml-num">{check.installedVersion}</span>
+            </>
+          )}
         </dd>
       </div>
       <div>
