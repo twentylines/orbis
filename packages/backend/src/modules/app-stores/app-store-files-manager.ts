@@ -22,7 +22,11 @@ import type { AppUrn } from '@runtipi/common/types';
 
 type UmbrelMetadata = Pick<Awaited<ReturnType<typeof loadUmbrelPackage>>, 'info' | 'compose'>;
 
+const umbrelMetadataLimit = 1024;
+const maximumMetadataBytes = 32 * 1024;
+
 export class AppStoreFilesManager {
+  private readingHead?: Promise<string | undefined>;
   private readonly umbrelMetadata = new Map<AppUrn, { revision: string; metadata: UmbrelMetadata }>();
   private readonly imageAssetCache = new Map<AppUrn, { directory: string; name: string; maxSize?: number; fromRepo: boolean }>();
 
@@ -86,32 +90,43 @@ export class AppStoreFilesManager {
     return loadUmbrelPackage(directory, appUrn, previous, official);
   }
 
-  private async umbrelRepositoryIdentity(repository: string, directory: string) {
+  private sharedHead(repository: string) {
+    this.readingHead ??= resolveGitHead(repository).finally(() => {
+      this.readingHead = undefined;
+    });
+    return this.readingHead;
+  }
+
+  private async umbrelRepositoryIdentity(repository: string, directory: string, recheck = false) {
     if (!path.resolve(directory).startsWith(repository + path.sep)) return;
-    const head = await resolveGitHead(repository);
+    const head = await (recheck ? resolveGitHead(repository) : this.sharedHead(repository));
     if (!head) return;
     const source = await umbrelMetadataIdentity(directory);
     if (source) return `${head}:${source}`;
   }
 
-  private getUmbrelMetadata(appUrn: AppUrn, directory: string) {
+  private getUmbrelMetadata(appUrn: AppUrn, directory: string, infoOnly = false) {
     const repository = path.resolve(this.getRepoRoot());
     return readAppRepository(repository, async () => {
       const { previous, official } = await this.umbrelTranslationInputs(appUrn);
       const identity = await this.umbrelRepositoryIdentity(repository, directory);
       const revision = JSON.stringify([identity, previous?.catalog_revision, previous?.tipi_version, official]);
       const cached = this.umbrelMetadata.get(appUrn);
-      if (identity && cached?.revision === revision) return structuredClone(cached.metadata);
+      if (identity && cached?.revision === revision)
+        return infoOnly ? { info: structuredClone(cached.metadata.info), compose: null } : structuredClone(cached.metadata);
 
       const { info, compose } = await loadUmbrelPackage(directory, appUrn, previous, official, { retainAssets: false });
       const metadata = { info, compose };
       this.umbrelMetadata.delete(appUrn);
-      if (identity && info.available && identity === (await this.umbrelRepositoryIdentity(repository, directory))) {
+      // Evicting on every miss would discard the entire cache during a larger ordered scan.
+      if (
+        identity &&
+        info.available &&
+        Buffer.byteLength(JSON.stringify(metadata)) <= maximumMetadataBytes &&
+        identity === (await this.umbrelRepositoryIdentity(repository, directory, true)) &&
+        this.umbrelMetadata.size < umbrelMetadataLimit
+      ) {
         this.umbrelMetadata.set(appUrn, { revision, metadata: structuredClone(metadata) });
-        if (this.umbrelMetadata.size > 256) {
-          const oldest = this.umbrelMetadata.keys().next().value;
-          if (oldest) this.umbrelMetadata.delete(oldest);
-        }
       }
       return metadata;
     });
@@ -136,7 +151,7 @@ export class AppStoreFilesManager {
 
   private async getAppInfoFromDirectory(appUrn: AppUrn, appDirectory: string, includeDescription = true) {
     if (await this.isUmbrelPackage(appDirectory)) {
-      const { info } = await this.getUmbrelMetadata(appUrn, appDirectory);
+      const { info } = await this.getUmbrelMetadata(appUrn, appDirectory, true);
       return includeDescription ? info : { ...info, description: '' };
     }
     const info = await readPackageInfo(this, appUrn, appDirectory, includeDescription);
@@ -313,7 +328,12 @@ export class AppStoreFilesManager {
         }),
     );
 
-    return validApps.filter((app): app is string => app !== null).map((app) => `${app}:${this.storeConfig.slug}` as AppUrn);
+    const urns = validApps.filter((app): app is string => app !== null).map((app) => `${app}:${this.storeConfig.slug}` as AppUrn);
+    if (this.umbrelMetadata.size) {
+      const present = new Set(urns);
+      for (const urn of this.umbrelMetadata.keys()) if (!present.has(urn)) this.umbrelMetadata.delete(urn);
+    }
+    return urns;
   }
 
   private renderTemplate(template: string, envMap: Map<string, string>) {
@@ -434,7 +454,7 @@ export class AppStoreFilesManager {
   public async getConfigJson(appUrn: AppUrn) {
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
     if (await this.isUmbrelPackage(appRepoDir)) {
-      return { path: path.join(appRepoDir, 'umbrel-app.yml'), content: (await this.getUmbrelMetadata(appUrn, appRepoDir)).info };
+      return { path: path.join(appRepoDir, 'umbrel-app.yml'), content: (await this.getUmbrelMetadata(appUrn, appRepoDir, true)).info };
     }
 
     const configPath = path.join(appRepoDir, 'config.json');
