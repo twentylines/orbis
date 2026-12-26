@@ -465,7 +465,8 @@ afterEach(async () => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   vi.useRealTimers();
-  await fs.rm(folder, { recursive: true });
+  // The last save of an answer may still be on its way to the disk.
+  await fs.rm(folder, { recursive: true, maxRetries: 5, retryDelay: 50 });
   expect(misunderstood).toEqual([]);
 });
 

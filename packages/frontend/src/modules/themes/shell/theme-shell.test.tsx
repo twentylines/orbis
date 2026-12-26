@@ -1,7 +1,7 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { afterAll, afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import type { DesktopIcons } from '@/desktop/desktop-icons';
 import type { Look } from '../active-look';
@@ -134,6 +134,8 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
+// A drag still listens for its click a moment after it ended.
+afterAll(() => new Promise((done) => setTimeout(done, 80)));
 
 test('pages and apps stand in one row, and a click on the one in front puts it away', () => {
   const app = { urn: 'gitea:store', name: 'Gitea', visible: true, show: vi.fn(), minimise: vi.fn() };
