@@ -793,7 +793,10 @@ const named = {
     essential: true,
     template: { in: ['shutdown'], once: true, control: true },
   },
-  skip: { about: 'Leads from a startup or shutdown screen to the details. Orbis draws it where somebody may need it.', essential: true },
+  skip: {
+    about: 'Leads from a startup or shutdown screen to Sentinel. Orbis draws it when something failed or nothing happens any more.',
+    essential: true,
+  },
 } as const satisfies Record<string, Part>;
 
 type Named = typeof named;

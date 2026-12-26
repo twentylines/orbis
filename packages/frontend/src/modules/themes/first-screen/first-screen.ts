@@ -25,9 +25,9 @@ const allowed = {
   attributes: ['part', 'class', 'data-own', 'alt', 'role', 'draggable', 'src', 'style', firstScreenStep],
 };
 /** What a stored screen may not contain is left out when it is written. */
-export function cleanFirstScreen(markup: ParentNode) {
+export function cleanFirstScreen(markup: ParentNode, more: readonly string[] = []) {
   for (const element of markup.querySelectorAll('*')) {
-    if (!allowed.tags.includes(element.tagName)) {
+    if (!allowed.tags.includes(element.tagName) && !more.includes(element.tagName)) {
       element.remove();
       continue;
     }
@@ -166,9 +166,19 @@ export function tellFirstScreen(step: string) {
   for (const element of shown()?.querySelectorAll(`[${firstScreenStep}]`) ?? []) if (element.textContent !== step) element.textContent = step;
 }
 
+/** What the page of Sentinel keeps of the theme. It goes whenever the first screen goes. */
+export const savedLookKey = 'orbis-saved-look';
+export function forgetSavedLook() {
+  try {
+    localStorage.removeItem(savedLookKey);
+  } catch {
+    // Then there is none.
+  }
+}
 export function forgetFirstScreen() {
   stored = null;
   takeDown();
+  forgetSavedLook();
   try {
     localStorage.removeItem(firstScreenKey);
   } catch {

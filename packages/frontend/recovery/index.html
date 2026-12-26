@@ -10,19 +10,93 @@
         const root = document.documentElement;
         root.dataset.standby = '';
         root.style.backgroundColor = '#000';
-        try {
-          const look = JSON.parse(localStorage.getItem('orbis-saved-look'));
-          const seen = JSON.parse(localStorage.getItem('orbis-theme-expected'));
-          if (look && seen && seen.last === look.who && seen[look.who]) root.style.backgroundColor = look.ground;
-        } catch {
-          // Without storage the page starts black.
-        }
       }
     </script>
     <link rel="stylesheet" href="./recovery.css">
     <script type="module" src="./entry.tsx"></script>
   </head>
   <body>
+    <script>
+      if (document.documentElement.dataset.standby !== undefined) {
+        const root = document.documentElement;
+        const key = 'orbis-saved-look';
+        const sheet = document.createElement('style');
+        const host = document.createElement('div');
+        let bad = false;
+        const attempt = () => {
+          const { last, ...expected } = JSON.parse(localStorage.getItem('orbis-theme-expected')) ?? {};
+          const asked = new URLSearchParams(location.search).get('look');
+          const kept = asked === 'default' ? asked : asked === 'chosen' ? null : sessionStorage.getItem('orbis-look');
+          const plain = kept === 'sign-in' ? last === kept : kept !== null;
+          if (plain || !expected[last] || sessionStorage.getItem('orbis-suspended-plain') !== null) return;
+          const text = localStorage.getItem(key);
+          if (text === null) return;
+          bad = true;
+          if (text.length > 700_000) return;
+          const screen = JSON.parse(text);
+          const { look } = screen;
+          if (screen.v !== 2 || screen.size !== screen.values.length + look.css.length) return;
+          const whole = (value) => value.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path) => look.pictures[path] ?? 'data:image/png,');
+          const css = whole(`${screen.values}\n${look.css}`);
+          if (/@import|url\((?!\s*["']?data:(image|font)\/)/i.test(css)) return;
+          const drawn = (markup) => {
+            const template = document.createElement('template');
+            template.innerHTML = whole(markup);
+            for (const element of template.content.querySelectorAll('*')) {
+              if (!/^(DIV|SPAN|P|H[123]|STRONG|SMALL|UL|LI|IMG|BUTTON)$/.test(element.tagName)) throw new Error(element.tagName);
+              for (const { name, value } of element.attributes) {
+                const fits = name === 'src' ? /^data:image\//.test(value) : name === 'style' ? !/url\(/i.test(value) : true;
+                if (!fits || !/^(part|class|data-own|alt|role|draggable|src|style|data-first-screen-step|aria-[a-z]+)$/.test(name))
+                  throw new Error(name);
+              }
+            }
+            return template.content;
+          };
+          const asleep = screen.asleep && screen.waking && [drawn(screen.asleep), drawn(screen.waking)];
+          sheet.setAttribute(`data-${key}`, '');
+          sheet.textContent = css;
+          document.head.append(sheet);
+          root.style.backgroundColor = screen.ground;
+          for (const [name, value] of Object.entries(screen.palette)) if (/^--[\w-]+$/.test(name) && !/url\(/i.test(value)) root.style.setProperty(name, value);
+          const fixed = look.mode === 'light' || look.mode === 'dark' ? look.mode : screen.shade;
+          Object.assign(root.dataset, { orbisTheme: look.id, orbisThemeHeading: 'plain', desktopMode: fixed });
+          if (look.scheme) root.dataset.themeScheme = look.scheme;
+          document.body.setAttribute('part', 'session');
+          if (asleep && localStorage.getItem('orbis-asleep') !== null) {
+            host.setAttribute('data-orbis-saved-screen', '');
+            host.append(asleep[0]);
+            document.body.append(host);
+            const button = host.querySelector('[part~="power.wake"]');
+            if (button.getBoundingClientRect().width < 24) return;
+            button.focus({ preventScroll: true });
+            host.addEventListener('click', ({ target }) => {
+              if (host.dataset.pressed !== undefined || !target.closest('[part~="power.wake"]')) return;
+              host.dataset.pressed = '';
+              host.replaceChildren(asleep[1]);
+            });
+          }
+          bad = false;
+        };
+        try {
+          attempt();
+        } catch {
+          // The page of Sentinel stands by itself.
+        }
+        if (bad) {
+          sheet.remove();
+          host.remove();
+          root.removeAttribute('style');
+          root.style.backgroundColor = '#000';
+          for (const name of ['orbisTheme', 'orbisThemeHeading', 'desktopMode', 'themeScheme']) delete root.dataset[name];
+          document.body.removeAttribute('part');
+          try {
+            localStorage.removeItem(key);
+          } catch {
+            // It is refused again next time.
+          }
+        }
+      }
+    </script>
     <a class="skip" href="#content">Skip to recovery</a>
     <header class="topbar">
       <div class="brand">

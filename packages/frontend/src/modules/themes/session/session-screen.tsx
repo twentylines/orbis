@@ -1,7 +1,19 @@
 import { createFormat, resolveTemplate, type ViewNode } from '@runtipi/common/schemas/template-view';
 import { limits } from '@runtipi/common/schemas/theme/basics';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { WakeButton } from '@/components/recovery-progress/wake-button';
 import { Button } from '@/components/ui/Button';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
@@ -15,6 +27,7 @@ import './session-screen.css';
 /** Long enough to be read, so that a quick server does not make it flash. */
 const shortest = 600;
 const patience = 15_000;
+const stillness = 60_000;
 type Play = { hurry: boolean; report: (id: string, played: boolean | null) => void };
 const PlayContext = createContext<Play>({ hurry: false, report: () => undefined });
 
@@ -60,6 +73,27 @@ const lasting = (nodes: readonly ViewNode[]): ViewNode[] => {
     .filter((node) => node.type !== 'scene' || node === last)
     .map((node) => ('children' in node ? { ...node, children: lasting(node.children) } : node) as ViewNode);
 };
+/** The button of a theme that wakes Orbis. */
+export const WakePart = ({
+  node,
+  children,
+  waking,
+  ...rest
+}: { node: Extract<ViewNode, { type: 'part' }>; children: ReactNode; waking?: boolean | undefined } & Pick<
+  ComponentProps<typeof Button>,
+  'ref' | 'onClick'
+>) => (
+  <Button
+    type="button"
+    part="button power.wake"
+    aria-label={waking ? 'Waking Orbis' : 'Wake Orbis'}
+    aria-busy={waking || undefined}
+    {...own(node.classes)}
+    {...rest}
+  >
+    {node.children.length ? children : 'Wake Orbis'}
+  </Button>
+);
 const toSentinel = () => window.location.assign('/recovery/');
 
 /** Turns startup.html or shutdown.html into the screen that covers Orbis. It needs no server and no signed-in page. Without a template it is a plain one. */
@@ -79,7 +113,7 @@ export function createSessionScreen(
     const groups = useRef(new Map<string, boolean>());
     const [played, setPlayed] = useState(false);
     const [begun, setBegun] = useState(false);
-    const [late, setLate] = useState(false);
+    const [still, setStill] = useState<string>();
     const [hurry, setHurry] = useState(cover.played);
     const ending = Boolean(ready || cover.over);
     const over = Boolean(cover.over && cover.played);
@@ -98,10 +132,20 @@ export function createSessionScreen(
       const timer = window.setTimeout(() => setBegun(true), shortest);
       return () => window.clearTimeout(timer);
     }, []);
+    // Signing in or out gives way to what is behind it. Everything else gets a way to Sentinel once nothing happens any more.
+    const givesWay = !problem && (template === 'startup' || reason === 'logout');
     useEffect(() => {
-      const timer = window.setTimeout(() => setLate(true), patience);
+      if (!givesWay) return;
+      const timer = window.setTimeout(() => closeCover(id, true), patience);
       return () => window.clearTimeout(timer);
-    }, []);
+    }, [givesWay, id]);
+    const state = JSON.stringify([reason, step, progress, ending, over, waking]);
+    const isOff = over && target === 'server';
+    useEffect(() => {
+      const timer = window.setTimeout(() => setStill(state), stillness);
+      return () => window.clearTimeout(timer);
+    }, [state]);
+    const leads = Boolean(problem || (still === state && !wake && !givesWay && !isOff));
     useEffect(() => {
       if (!ending) return;
       const timer = window.setTimeout(() => setHurry(true), limits.sceneOvertime * 1000);
@@ -146,27 +190,19 @@ export function createSessionScreen(
     };
     const view = resolveTemplate(nodes ?? [], { types: themeTypes, lists: {}, values }, format);
     const stays = lasting(view);
-    const waker = (children: React.ReactNode, node: Extract<ViewNode, { type: 'part' }>) => (
-      <Button
-        ref={wakeButton}
-        type="button"
-        part="button power.wake"
-        aria-label={waking ? 'Waking Orbis' : 'Wake Orbis'}
-        aria-busy={waking || undefined}
-        {...own(node.classes)}
-        onClick={() => {
-          if (!waking) wake?.();
-        }}
-      >
-        {children ?? 'Wake Orbis'}
-      </Button>
-    );
+    const press = () => {
+      if (!waking) wake?.();
+    };
     const host: TemplateHost = {
       asset,
       press: ({ action }) => (action === 'open-sentinel' ? toSentinel : undefined),
       scenes: (scenes) => <Scenes scenes={scenes} host={host} />,
       part: (node, children) =>
-        node.name === 'power.wake' ? (over && wake ? waker(node.children.length ? children : undefined, node) : null) : undefined,
+        node.name !== 'power.wake' ? undefined : over && wake ? (
+          <WakePart ref={wakeButton} node={node} waking={waking} onClick={press}>
+            {children}
+          </WakePart>
+        ) : null,
     };
     const skip = () => closeCover(id, true);
     return (
@@ -195,18 +231,11 @@ export function createSessionScreen(
             {problem}
           </div>
         ) : null}
-        <div className="session-screen-ways">
-          {problem && !hasAction(stays, 'open-sentinel') ? (
-            <button type="button" part="skip" className="session-screen-skip" onClick={toSentinel}>
-              Open Sentinel
-            </button>
-          ) : null}
-          {late || problem || !(template === 'startup' || reason === 'logout') ? (
-            <button type="button" part="skip" className="session-screen-skip" onClick={skip}>
-              Show details
-            </button>
-          ) : null}
-        </div>
+        {leads && !hasAction(stays, 'open-sentinel') ? (
+          <button type="button" part="skip" className="session-screen-skip" onClick={toSentinel}>
+            Open Sentinel
+          </button>
+        ) : null}
       </dialog>
     );
   };

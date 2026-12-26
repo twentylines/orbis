@@ -906,6 +906,10 @@ select.visually-hidden,
   .unlock-stage {
     display: none;
   }
+  /* What the browser kept of the theme stands until the same screen is drawn completely. */
+  body:has(> [data-orbis-saved-screen]) > :not([data-orbis-saved-screen]) dialog.session-screen {
+    opacity: 0;
+  }
 }
 
 /* A theme is written for the base styles of the dashboard, so its screens stand on the same ones here. */
