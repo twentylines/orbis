@@ -6,4 +6,4 @@
     <part name="column"><part name="value" value="{clock.time}" detail="{clock.date}" /></part>
   </part>
 </if>
-<if data="widget.size" is="large"><part name="clock" kind="dial" /></if>
+<if data="widget.size" is="large"><if data="theme" is="flint"><part name="clock" kind="dial" /><part name="widget.foot"><part name="value" value="{clock.time}" detail="{clock.date}" /></part></if><if data="theme" is="flint" not><part name="clock" kind="dial" /></if></if>

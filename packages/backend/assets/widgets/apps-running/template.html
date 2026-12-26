@@ -16,18 +16,18 @@
   <if data="apps.installed" above="0">
     <if data="widget.size" is="small">
       <part name="widget.header" icon="apps">Apps</part>
-      <part name="icons" kind="stack"><repeat items="apps" limit="4"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+      <if data="theme" is="flint"><part name="icons" kind="grid"><repeat items="apps" limit="15"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part></if><if data="theme" is="flint" not><part name="icons" kind="stack"><repeat items="apps" limit="4"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part></if>
       <part name="widget.foot">
         <part name="value" value="{apps.running}" detail="of {apps.installed} running" />
       </part>
     </if>
     <if data="widget.size" is="medium">
       <part name="widget.header" icon="apps" detail="{apps.running} of {apps.installed} running">Apps</part>
-      <part name="icons" kind="grid"><repeat items="apps" limit="10"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+      <if data="theme" is="flint"><part name="icons" kind="grid"><repeat items="apps" limit="10"><div><part name="icon" icon="{icon}" tone="{level}" off="{off}" /><part name="name">{title}</part></div></repeat></part></if><if data="theme" is="flint" not><part name="icons" kind="grid"><repeat items="apps" limit="10"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part></if>
     </if>
     <if data="widget.size" is="large">
       <part name="widget.header" icon="apps">Apps</part>
-      <part name="icons" kind="grid"><repeat items="apps" limit="20"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part>
+      <if data="theme" is="flint"><part name="icons" kind="grid"><repeat items="apps" limit="25"><div><part name="icon" icon="{icon}" tone="{level}" off="{off}" /><part name="name">{title}</part></div></repeat></part></if><if data="theme" is="flint" not><part name="icons" kind="grid"><repeat items="apps" limit="20"><part name="icon" icon="{icon}" label="{title}" tone="{level}" off="{off}" /></repeat></part></if>
       <if data="apps.attention" above="0">
         <part name="widget.foot">
           <ul>
