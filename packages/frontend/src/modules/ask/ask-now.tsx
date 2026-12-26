@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { NowArms } from './now-arms';
 import { NowOrbit } from './now-orbit';
+import { NowWave } from './now-wave';
 import './ask-now.css';
 
 const readable = 700;
@@ -22,13 +23,13 @@ function useSteady(words: string) {
   return shown;
 }
 
-const ideas = { arms: NowArms, orbit: NowOrbit };
+const ideas = { arms: NowArms, orbit: NowOrbit, wave: NowWave };
 
 /** What happens at this moment, as a line of the answer. */
 export function Now({ step }: { step?: string }) {
   const words = useSteady(step ?? 'Thinking');
   const chosen = document.documentElement.dataset.thinking as keyof typeof ideas;
-  const idea = chosen in ideas ? chosen : 'arms';
+  const idea = chosen in ideas ? chosen : 'wave';
   const Idea = ideas[idea];
   return (
     <p part="chat.note" className="ask-now" data-idea={idea}>

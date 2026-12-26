@@ -139,3 +139,20 @@ it('says what is done now in the words of the assistant, long enough to be read'
   act(() => vi.advanceTimersByTime(500));
   expect(screen.getByText('Check the snapshots')).toBeVisible();
 });
+
+it('changes only the letters that differ and is read as one sentence', () => {
+  vi.useFakeTimers();
+  const { container, rerender } = render(<Now step="Reading disks" />);
+  const letters = () => [...container.querySelectorAll('[data-letter]:has(> span)')];
+  const before = letters();
+  rerender(<Now step="Reading Jellyfin log" />);
+  act(() => vi.advanceTimersByTime(700));
+  expect(screen.getByText('Reading Jellyfin log')).toBeVisible();
+  expect(letters().slice(0, 8)).toEqual(before.slice(0, 8));
+  expect(letters().every((letter, index) => index < 8 === (letter === before[index]))).toBe(true);
+  expect(
+    letters()
+      .map((letter) => letter.textContent)
+      .join(''),
+  ).toBe('Reading Jellyfin log');
+});
