@@ -1,4 +1,4 @@
-use crate::{docker::Docker, files, json::Json};
+use crate::{command, docker::Docker, files, json::Json};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{
@@ -10,8 +10,8 @@ use std::{
 };
 
 #[derive(Serialize, Default, Debug)]
-pub(super) struct Listener {
-    pub port: u16,
+struct Listener {
+    port: u16,
     protocol: &'static str,
     address: String,
     program: String,
@@ -81,7 +81,7 @@ fn identify(listener: &mut Listener, process: &Path) {
         .into();
 }
 
-pub(super) fn sockets(dns: bool) -> io::Result<Vec<Listener>> {
+fn sockets() -> io::Result<Vec<Listener>> {
     let mut sockets = Vec::new();
     for protocol in ["tcp", "udp"] {
         for suffix in ["", "6"] {
@@ -89,12 +89,7 @@ pub(super) fn sockets(dns: bool) -> io::Result<Vec<Listener>> {
                 Err(e) if suffix == "6" && e.kind() == io::ErrorKind::NotFound => continue,
                 result => result?,
             };
-            sockets.extend(
-                table
-                    .lines()
-                    .filter_map(|s| row(s, protocol))
-                    .filter(|s| !dns || s.port == 53),
-            );
+            sockets.extend(table.lines().filter_map(|s| row(s, protocol)));
         }
     }
     let mut pending: HashMap<_, _> = sockets.iter_mut().map(|s| (s.inode.clone(), s)).collect();
@@ -123,8 +118,51 @@ fn owner(container: &Value) -> Value {
         "program":container["Names"][0].text().trim_start_matches('/')})
 }
 
+fn addresses(links: &Value) -> Vec<IpAddr> {
+    let mut found = Vec::new();
+    for link in links.each() {
+        let name = link["ifname"].text();
+        if !matches!(link["operstate"].text(), "UP" | "UNKNOWN")
+            || ["lo", "docker", "veth", "virbr", "br-", "podman", "cni", "vnet", "lxc"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+        {
+            continue;
+        }
+        for entry in link["addr_info"].each() {
+            if entry["scope"] != "global"
+                || ["tentative", "deprecated", "dadfailed", "temporary"]
+                    .iter()
+                    .any(|k| entry[*k] == true)
+            {
+                continue;
+            }
+            if let Ok(ip) = entry["local"].text().parse::<IpAddr>()
+                && !ip.is_loopback()
+                && !ip.is_unspecified()
+                && !ip.is_multicast()
+                && !(ip.is_ipv6() && entry["dynamic"] == true)
+            {
+                found.push(ip);
+            }
+        }
+    }
+    found.sort_unstable();
+    found.dedup();
+    found
+}
+
 pub(super) fn read(docker: &Docker) -> io::Result<Value> {
-    let sockets = sockets(false)?;
+    let sockets = sockets()?;
+    let links = command::output(
+        "ip",
+        &["-j", "address", "show", "up"],
+        512 << 10,
+        Duration::from_millis(500),
+    )
+    .and_then(|output| output.good("ip"))
+    .ok()
+    .and_then(|bytes| serde_json::from_slice(&bytes).ok());
     let containers = docker.within(Duration::from_millis(250)).running()?;
     let mut result = Vec::new();
     for container in containers.each() {
@@ -148,12 +186,21 @@ pub(super) fn read(docker: &Docker) -> io::Result<Value> {
         }
         result.push(value);
     }
-    Ok(json!({"listeners":result}))
+    Ok(json!({"listeners":result, "addresses":links.as_ref().map(addresses)}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lan_and_tailnet_only() {
+        let links:Vec<_> = [("lo","127.0.0.1"),("ens3","10.0.0.5"),("br-123","172.17.0.1"),("virbr0","192.168.122.1"),("tailscale0","100.64.1.2"),("eth1","fd00::2")].iter()
+            .map(|(name,ip)| json!({"ifname":name,"operstate":"UNKNOWN","addr_info":[{"scope":"global","local":ip},{"scope":"global","local":"2001:db8::1","temporary":true}]})).collect();
+        assert_eq!(
+            json!(addresses(&json!(links))),
+            json!(["10.0.0.5", "100.64.1.2", "fd00::2"])
+        );
+    }
     #[test]
     fn addresses_and_states() {
         let line = " 2: 3500007F:0035 00000000:0000 07 tx tr retr uid timeout 42";
