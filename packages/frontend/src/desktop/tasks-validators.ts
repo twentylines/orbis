@@ -30,6 +30,13 @@ const isServer = (v: unknown) => {
   return [server?.id, server?.name, server?.pairing].every((value) => typeof value === 'string' && value.length > 0 && value.length <= 64);
 };
 
+function isPortChange(value: unknown) {
+  if (!value || typeof value !== 'object') return false;
+  return (
+    ('dns' in value && value.dns === true) || ('from' in value && typeof value.from === 'number' && 'to' in value && typeof value.to === 'number')
+  );
+}
+
 function isTaskRecord(v: unknown): v is TaskRecord {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const o = v as Record<string, unknown>;
@@ -51,6 +58,7 @@ function isTaskRecord(v: unknown): v is TaskRecord {
     opt(o, 'percent', (value) => typeof value === 'number' && value >= 0 && value <= 100) &&
     opt(o, 'error', (value) => typeof value === 'string' && value.length <= 600) &&
     opt(o, 'log', (value) => typeof value === 'string' && value.length <= 3000) &&
+    opt(o, 'portChanges', (value) => Array.isArray(value) && value.length <= 16 && value.every(isPortChange)) &&
     opt(o, 'server', isServer)
   );
 }
