@@ -332,5 +332,6 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
     asks: !sum && (said.asks || !rows.length),
     pending: pending || searching,
     nameOf: (app: string) => known.get(app)?.name,
+    launchOf: (app: string) => known.get(app)?.request,
   };
 }

@@ -80,7 +80,7 @@ const message = (parts: AssistantMessage['parts'], over: Partial<AssistantMessag
   state: 'done',
   ...over,
 });
-const chat = (messages: AssistantMessage[], onDecide = vi.fn(), problem?: string) =>
+const chat = (messages: AssistantMessage[], onDecide = vi.fn(), problem?: string, onAnswer = vi.fn(), reveal = vi.fn()) =>
   render(
     <AskChat
       messages={messages}
@@ -88,7 +88,10 @@ const chat = (messages: AssistantMessage[], onDecide = vi.fn(), problem?: string
       deciding={new Set()}
       problem={problem}
       nameOf={(app) => (app === 'home-assistant:store' ? 'Home Assistant' : undefined)}
+      openerOf={() => undefined}
       onDecide={onDecide}
+      onAnswer={onAnswer}
+      reveal={reveal}
     />,
     { wrapper },
   );
@@ -145,11 +148,15 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
   const choose = vi.fn();
   const favour = vi.fn();
   const close = vi.fn();
+  const mode = vi.fn();
   if (!choice) throw new Error('No model');
   render(
     <AskModels
       programs={[claude, codex]}
       choice={choice}
+      mode="ask"
+      allowsFull={false}
+      onMode={mode}
       favourites={[{ program: 'codex:1', model: 'astra' }]}
       open
       byKey
@@ -160,7 +167,7 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       onGone={vi.fn()}
     />,
   );
-  return { choose, favour, close };
+  return { choose, favour, close, mode };
 };
 
 it('picks a model with the keyboard and drops an effort that it does not have', async () => {
@@ -184,9 +191,115 @@ it('searches in every provider, lists favourites and changes them', async () => 
 
 it('offers only the efforts of the chosen model', async () => {
   const { choose } = picker();
-  expect(screen.getAllByRole('radio').map((one) => one.textContent)).toEqual(['Low', 'High']);
+  expect(
+    within(screen.getByRole('radiogroup', { name: 'Effort' }))
+      .getAllByRole('radio')
+      .map((one) => one.textContent),
+  ).toEqual(['Low', 'High']);
   await userEvent.click(screen.getByRole('radio', { name: 'Low' }));
   expect(choose).toHaveBeenCalledWith({ program: 'claude:1', model: 'opus', effort: 'low' });
+});
+
+it('gives full access only after a second press that says what it means', async () => {
+  const user = userEvent.setup();
+  const { mode } = picker();
+  await user.click(screen.getByRole('radio', { name: 'Full access' }));
+  expect(mode).not.toHaveBeenCalled();
+  expect(screen.getByText(/any command on this server/)).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Allow full access' }));
+  expect(mode).toHaveBeenCalledWith('full');
+  await user.click(screen.getByRole('radio', { name: 'Auto' }));
+  expect(mode).toHaveBeenLastCalledWith('auto');
+});
+
+it('shows the plan, what ran without a question, and what the next step is', async () => {
+  const user = userEvent.setup();
+  chat([
+    message(
+      [
+        {
+          type: 'steps',
+          steps: [
+            { text: 'Install AdGuard Home', state: 'done' },
+            { text: 'Set up the sign-in', state: 'doing' },
+          ],
+        },
+        action({
+          id: 'a2',
+          title: 'Set up AdGuard Home',
+          state: 'failed',
+          isAutomatic: true,
+          code: 'POST /control/install/configure',
+          result: 'Port 53 is in use.',
+        }),
+      ],
+      { state: 'running' },
+    ),
+  ]);
+  expect(screen.getByRole('list', { name: 'Steps' }).textContent).toContain('Install AdGuard Home');
+  expect(screen.queryByText('Thinking')).toBeNull();
+  await user.click(screen.getByRole('button', { name: /^Set up AdGuard Home/ }));
+  expect(screen.getByRole('region', { name: 'Details' }).textContent).toMatch(/install\/configure[\s\S]*Port 53 is in use/);
+  expect(screen.queryByRole('button', { name: /^Allow/ })).toBeNull();
+});
+
+it('names an installation, shows the exact command and can allow similar ones', async () => {
+  const user = userEvent.setup();
+  const decide = vi.fn();
+  const install = action({ title: 'Install AdGuard Home', code: 'adguard:store 0.107', similar: 'requests to AdGuard Home' });
+  if (install.approval) install.approval.tool = 'install_app';
+  chat([message([install], { state: 'running' })], decide);
+  expect(screen.getByText('adguard:store 0.107')).toBeTruthy();
+  await user.click(screen.getByRole('checkbox', { name: /Always allow requests to AdGuard Home/ }));
+  await user.click(screen.getByRole('button', { name: 'Install: Install AdGuard Home' }));
+  expect(decide).toHaveBeenCalledWith(install, true, true);
+});
+
+it('sends a private value once, empties the box and never writes it anywhere', async () => {
+  const user = userEvent.setup();
+  const answer = vi.fn(async () => undefined);
+  const request = {
+    type: 'request',
+    id: 'r1',
+    title: 'Password for the VPN',
+    fields: [{ name: 'password', label: 'Password', isSecret: true }],
+    state: 'waiting',
+    at: 0,
+  } as const;
+  chat([message([{ ...request, fields: [...request.fields] }], { state: 'running' })], vi.fn(), undefined, answer);
+  const box = screen.getByLabelText('Password') as HTMLInputElement;
+  expect(box.type).toBe('password');
+  await user.type(box, 'hunter2');
+  await user.click(screen.getByRole('button', { name: 'Continue' }));
+  expect(answer).toHaveBeenCalledWith(expect.objectContaining({ id: 'r1' }), { values: { password: 'hunter2' } });
+  await waitFor(() => expect(box.value).toBe(''));
+  expect(JSON.stringify({ ...localStorage })).not.toContain('hunter2');
+});
+
+it('answers a simple question with one press, and says why an answer was refused', async () => {
+  const user = userEvent.setup();
+  const answer = vi.fn(async () => {
+    throw new Error('This question is no longer open.');
+  });
+  chat(
+    [message([{ type: 'request', id: 'r2', title: 'Which folder?', options: [{ id: 'media', label: '/srv/media' }], state: 'waiting', at: 0 }])],
+    vi.fn(),
+    undefined,
+    answer,
+  );
+  await user.click(screen.getByRole('button', { name: '/srv/media' }));
+  expect(answer).toHaveBeenCalledWith(expect.anything(), { options: ['media'] });
+  expect((await screen.findByRole('alert')).textContent).toContain('no longer open');
+});
+
+it('shows a saved password only on a press', async () => {
+  const user = userEvent.setup();
+  const reveal = vi.fn(async () => 'p4ss');
+  chat([message([{ type: 'text', text: 'Sign in with {{secret:adguard-password}}.' }])], vi.fn(), undefined, vi.fn(), reveal);
+  expect(document.body.textContent).not.toContain('{{');
+  await user.click(screen.getByRole('button', { name: 'Show Adguard password' }));
+  expect(reveal).toHaveBeenCalledWith('adguard-password');
+  expect(await screen.findByText('p4ss')).toBeTruthy();
 });
 
 it('keeps the choice of each person and never uses what is not offered any more', () => {

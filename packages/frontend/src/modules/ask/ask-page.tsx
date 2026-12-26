@@ -10,7 +10,7 @@ import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
-import { effortName, modelsOf } from './ask-models';
+import { effortName, modelsOf, modes } from './ask-models';
 import { askSections } from './ask-sections';
 import { onQuestion, takeQuestion } from './ask-window';
 import { Whole } from './ask-whole';
@@ -40,7 +40,7 @@ const stay = () => undefined;
 
 function AskWindow() {
   const [params, setParams] = useSearchParams();
-  const ask = useAsk({ open: useWindowVisible(), scope: 'all', reduced: true, onLeave: stay, home: 'chat', first: params.get('conversation') });
+  const ask = useAsk({ open: useWindowVisible(), scope: 'all', onLeave: stay, home: 'chat', first: params.get('conversation') });
   const arrangement = usePageArrangement('assistant');
   const [listed, setListed] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -67,7 +67,7 @@ function AskWindow() {
     return onQuestion(() => fill.current?.());
   }, []);
 
-  const waits = ask.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'waiting'));
+  const { waits } = ask;
   const call = usePageFrame()?.callFor;
   const before = useRef({ waits, working: ask.working });
   useEffect(() => {
@@ -180,7 +180,7 @@ function Conversation({ ask }: { ask: Ask }) {
       <div ref={content}>
         {empty ? (
           <p part="empty" className="ask-hint">
-            {ask.loading ? 'Loading…' : 'Ask about your apps, storage, updates or logs. Nothing changes until you allow it here.'}
+            {ask.loading ? 'Loading…' : 'Ask about this server, or let it install and set up an app.'}
           </p>
         ) : (
           <AskChat
@@ -190,7 +190,10 @@ function Conversation({ ask }: { ask: Ask }) {
             deciding={ask.deciding}
             problem={ask.problem}
             nameOf={ask.nameOf}
+            openerOf={ask.openerOf}
             onDecide={ask.decide}
+            onAnswer={ask.answer}
+            reveal={ask.reveal}
           />
         )}
       </div>
@@ -240,7 +243,37 @@ function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaEleme
   );
 }
 
-function Model({ ask: { programs, choice, choose, working } }: { ask: Ask }) {
+function Model({ ask }: { ask: Ask }) {
+  return (
+    <>
+      <ModelChoice ask={ask} />
+      <Mode ask={ask} />
+    </>
+  );
+}
+
+/** Full access is only given in the settings or in the top bar, where it is explained. */
+function Mode({ ask: { mode, allowsFull, chooseMode, choice } }: { ask: Ask }) {
+  if (!choice) return null;
+  return (
+    <Select value={mode} onValueChange={(next) => chooseMode(next as typeof mode)}>
+      <SelectTrigger fitContent aria-label="Changes">
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {modes
+          .filter(({ id }) => id !== 'full' || allowsFull || mode === 'full')
+          .map(({ id, name }) => (
+            <SelectItem key={id} value={id}>
+              {name}
+            </SelectItem>
+          ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+function ModelChoice({ ask: { programs, choice, choose, working } }: { ask: Ask }) {
   const id = useId();
   if (!choice) return null;
   const all = programs.flatMap((program) => modelsOf(program).map((model) => ({ program, model, key: `${program.id} ${model.id}` })));

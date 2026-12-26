@@ -5,6 +5,8 @@ import type {
   AssistantConversation,
   AssistantConversationSummary,
   AssistantFavourite,
+  AssistantMode,
+  AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useRef, useState } from 'react';
@@ -21,6 +23,8 @@ import { useAppStoreState } from '@/stores/app-store';
 import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
 import { readyPrograms, saveChoice, savedChoice, usableChoice } from './ask-models';
+import type { RequestAnswer } from './ask-agent';
+import { stepOf, waitsFor } from './ask-chat';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
 import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
@@ -29,8 +33,6 @@ import { useAskRows, type AskScope } from './use-ask-rows';
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
 const earlierWords = /^(?:(?:my )?(?:earlier|previous|past|old|last) (?:questions?|chats?|conversations?|answers?)|conversations?|chats?)$/i;
-/** The letters fly into the mark and the light sets off before the question falls out of the bar. */
-const flight = 850;
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
@@ -39,14 +41,12 @@ export type AskView = 'search' | 'chat' | 'earlier';
 export function useAsk({
   open,
   scope,
-  reduced,
   onLeave,
   home = 'search',
   first = null,
 }: {
   open: boolean;
   scope: AskScope;
-  reduced: boolean;
   onLeave: () => void;
   /** Where it starts and goes back to. */
   home?: AskView;
@@ -68,11 +68,12 @@ export function useAsk({
   const [removing, setRemoving] = useState<KnownApp>();
   const [deleting, setDeleting] = useState<string>();
   const [local, setLocal] = useState<AssistantChoice | undefined>(() => savedChoice(user.id));
-  const [sent, setSent] = useState<{ text: string; from: number; flying: boolean }>();
+  const [sent, setSent] = useState<{ text: string; from: number }>();
+  const [wishedMode, setWishedMode] = useState<AssistantMode>();
   const [deciding, setDeciding] = useState<ReadonlySet<string>>(new Set());
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
-  const { rows: found, asks, pending, nameOf } = useAskRows(text, scope, open && view === 'search');
+  const { rows: found, asks, pending, nameOf, launchOf } = useAskRows(text, scope, open && view === 'search');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
   const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
@@ -110,6 +111,14 @@ export function useAsk({
     : undefined;
 
   const messages = data?.messages ?? [];
+  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? 'ask';
+  const setBusy = (item: string, isBusy: boolean) =>
+    setDeciding((now) => {
+      const next = new Set(now);
+      if (isBusy) next.add(item);
+      else next.delete(item);
+      return next;
+    });
   const ask = useMutation({
     meta: { invalidates: false },
     mutationFn: async (question: string) => {
@@ -120,6 +129,7 @@ export function useAsk({
           program: choice.program.id,
           model: choice.model.id,
           effort: choice.effort,
+          mode,
           text: question,
         },
         timeout: 30_000,
@@ -146,25 +156,58 @@ export function useAsk({
   });
   const decide = useMutation({
     meta: { invalidates: false },
-    mutationFn: ({ action, confirm }: { action: AssistantAction; confirm: boolean }) =>
+    mutationFn: ({ action, confirm, always }: { action: AssistantAction; confirm: boolean; always?: boolean }) =>
       requestJson(`/api/assistant/conversations/${id}/actions/${action.id}${action.reviewing ? '/reviewed' : ''}`, {
-        body: { confirm },
+        body: { confirm, ...(always && !action.reviewing ? { always } : {}) },
         timeout: 150_000,
         refused,
       }) as Promise<AssistantConversation>,
-    onMutate: ({ action }) => setDeciding((now) => new Set(now).add(action.id)),
+    onMutate: ({ action }) => setBusy(action.id, true),
     onSuccess: (next, { confirm }) => {
       show(next);
       if (confirm) void client.invalidateQueries({ predicate: ({ queryKey }) => queryKey[0] !== assistantKey[0] });
     },
     onError: () => void conversation.refetch(),
-    onSettled: (_data, _error, { action }) =>
-      setDeciding((now) => {
-        const next = new Set(now);
-        next.delete(action.id);
-        return next;
-      }),
+    onSettled: (_data, _error, { action }) => setBusy(action.id, false),
   });
+  const changeMode = useMutation({
+    meta: { invalidates: false },
+    mutationFn: async (next: AssistantMode) => {
+      if (next === 'full' && !status.data?.allowsFull) await requestJson('/api/assistant/full', { body: { allow: true }, timeout: 20_000, refused });
+      if (id)
+        show(
+          (await requestJson(`/api/assistant/conversations/${id}/mode`, { method: 'PUT', body: { mode: next }, refused })) as AssistantConversation,
+        );
+    },
+    onMutate: (next) => {
+      const before = wishedMode;
+      setWishedMode(next);
+      return before;
+    },
+    onError: (_error, _next, before) => setWishedMode(before),
+    onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
+  });
+  /** Outside of the query cache, so that a private value is gone as soon as it was sent. */
+  const answer = async (request: AssistantRequest, given: RequestAnswer) => {
+    setBusy(request.id, true);
+    try {
+      show(
+        (await requestJson(`/api/assistant/conversations/${id}/requests/${request.id}`, {
+          body: given,
+          timeout: 30_000,
+          refused,
+        })) as AssistantConversation,
+      );
+    } finally {
+      setBusy(request.id, false);
+    }
+  };
+  const reveal = async (name: string) =>
+    (
+      (await requestJson(`/api/assistant/conversations/${id}/secrets/${encodeURIComponent(name)}/reveal`, { method: 'POST', refused })) as {
+        value: string;
+      }
+    ).value;
   const remove = useMutation({
     meta: { invalidates: false },
     mutationFn: (gone: string) => requestJson(`/api/assistant/conversations/${gone}`, { method: 'DELETE', timeout: 20_000, refused }),
@@ -206,9 +249,11 @@ export function useAsk({
     ask.reset();
     decide.reset();
     stop.reset();
+    changeMode.reset();
   };
   const openConversation = (next: string) => {
     fresh();
+    setWishedMode(undefined);
     setId(next);
     setView('chat');
   };
@@ -220,16 +265,9 @@ export function useAsk({
     decide.reset();
     stop.reset();
     setText('');
-    setSent({ text: question, from: follows ? messages.length : 0, flying: !follows });
+    setSent({ text: question, from: follows ? messages.length : 0 });
+    setView('chat');
     ask.mutate(question);
-    if (follows) return;
-    window.setTimeout(
-      () => {
-        setSent((now) => now && { ...now, flying: false });
-        setView('chat');
-      },
-      reduced ? 0 : flight,
-    );
   };
 
   const typed = text.trim();
@@ -320,10 +358,16 @@ export function useAsk({
   }, [over]);
 
   const { doing } = doer;
-  const flying = sent?.flying === true;
+  const latest = messages.at(-1);
+  const waits = !ask.isPending && waitsFor(latest);
   return {
     ai,
     nameOf,
+    /** Opens an app that is ready to be used. */
+    openerOf: (app: string) => {
+      const request = launchOf(app);
+      return request && (() => launch(request) && onLeave());
+    },
     text,
     write,
     view,
@@ -342,7 +386,7 @@ export function useAsk({
     enter() {
       if (deleting) return remove.mutate(deleting);
       if (doing?.stage === 'asking') return doer.confirm();
-      if (doing?.stage === 'working' || flying) return;
+      if (doing?.stage === 'working') return;
       if (view === 'chat') return typed ? send() : undefined;
       if (doing) doer.clear();
       const row = rows[at];
@@ -371,17 +415,24 @@ export function useAsk({
     askDelete: setDeleting,
     /** What Enter does goes to an AI. */
     usesAi: ai && (view === 'chat' || (rows[at]?.id === 'ask' && (typed !== '' || view === 'search'))) && !doing,
-    working: busy || flying,
-    lit: flying || busy,
-    flying,
+    working: busy,
+    /** The next word is up to the person. */
+    waits,
+    step: busy && !waits ? stepOf(latest) : undefined,
+    lit: busy && !waits,
     sent: sent?.text ?? '',
     from: sent?.from ?? Number.POSITIVE_INFINITY,
     messages,
     deciding,
-    decide: (action: AssistantAction, confirm: boolean) => decide.mutate({ action, confirm }),
+    decide: (action: AssistantAction, confirm: boolean, always?: boolean) => decide.mutate({ action, confirm, always }),
+    answer,
+    reveal,
+    mode,
+    allowsFull: status.data?.allowsFull === true,
+    chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),
     stopping: stop.isPending,
-    problem: (ask.error ?? decide.error ?? stop.error ?? (id ? conversation.error : null))?.message,
+    problem: (ask.error ?? decide.error ?? stop.error ?? changeMode.error ?? (id ? conversation.error : null))?.message,
     loading: view === 'chat' && id !== null && !data && !conversation.isError,
     missing,
     openSettings: () => go('/settings?tab=integrations&setting=assistant'),
