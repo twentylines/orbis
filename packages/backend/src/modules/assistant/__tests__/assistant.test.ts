@@ -2304,8 +2304,10 @@ it.each(['full', 'unattended'])('routes a named app through a paired plan, task 
     if (op === 'execute') throw new Error('lost reply');
     return answer;
   });
+  const finish = Promise.withResolvers<void>();
   program = async ({ key }, say) => {
     await use(key, 'control_app', { app: 'photos:store', action: 'restart', server: 'Blue' });
+    if (mode === 'full') await finish.promise;
     say({ done: true });
   };
   const { id } = (await (
@@ -2321,6 +2323,13 @@ it.each(['full', 'unattended'])('routes a named app through a paired plan, task 
   if (mode === 'full') {
     expect(card.state).toBe('waiting');
     expect(received).not.toHaveBeenCalled();
+    const service = app.get(AssistantService);
+    const run = service['runs'].get(id);
+    if (!run) throw Error('No active answer');
+    vi.spyOn(service['rollout'], 'reserve').mockImplementationOnce(async () => {
+      finish.resolve();
+      await run.over;
+    });
     await decide(id, card.id, true);
   } else expect(card.isAutomatic).toBe(true);
   await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: 'done', progress: { id: 'task-1', status: 'succeeded' } }), {
