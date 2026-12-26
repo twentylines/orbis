@@ -394,6 +394,9 @@
 .colour-preset-editor[inert] {
   opacity: 0.6;
 }
+.appearance .colour-presets-full {
+  max-width: none;
+}
 .appearance-upload-preview {
   overflow: hidden;
   position: relative;

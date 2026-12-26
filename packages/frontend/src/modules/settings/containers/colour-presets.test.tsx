@@ -4,7 +4,7 @@ import { act, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { DesktopPreferences } from '@/desktop/preferences';
 import { useColourPresets } from '@/desktop/use-colour-presets';
-import { ColourPresetActions, ColourPresetEditor, OwnPresetCards } from './colour-presets';
+import { ColourPresetActions, ColourPresetEditor, OwnPresetCards, PresetsFull } from './colour-presets';
 
 let shown: DesktopPreferences;
 const state = vi.hoisted(() => ({ value: null as unknown, set: (_: unknown) => undefined as undefined }));
@@ -51,6 +51,7 @@ function Page() {
         Graphite
       </button>
       <OwnPresetCards presets={presets} />
+      <PresetsFull />
       <ColourPresetEditor />
       <ColourPresetActions />
     </>

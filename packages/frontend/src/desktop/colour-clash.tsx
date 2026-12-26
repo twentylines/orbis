@@ -23,12 +23,10 @@ export function joinedChoice(start: ColoursKept, mine: ColoursKept, theirs: Colo
 
 /** Two browsers changed the same preset. The one that was saved first shows until somebody says otherwise. */
 export function askWhichColours(names: string[], useMine: () => void) {
-  const several = names.length > 1;
   toast(
     <>
       <p>
-        {names.map((name) => `“${name}”`).join(' and ')} {several ? 'were' : 'was'} also changed somewhere else. You now see{' '}
-        {several ? 'those colours' : 'that version'}.
+        {names.map((name) => `“${name}”`).join(' and ')} {names.length > 1 ? 'were' : 'was'} also changed somewhere else.
       </p>
       <NoticeAction
         onClick={() => {

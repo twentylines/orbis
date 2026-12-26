@@ -118,6 +118,16 @@ function Ask({
   );
 }
 
+export function PresetsFull() {
+  const { own, isFull } = useColourPresets();
+  if (!isFull) return null;
+  return (
+    <p className="colour-presets-full">
+      You have {maximumOwnPresets} own presets. Delete one {own ? 'to add another' : 'to change these colours or to add another'}.
+    </p>
+  );
+}
+
 export function ColourPresetActions() {
   const presets = useColourPresets();
   const main = useRef<HTMLButtonElement>(null);
@@ -140,11 +150,6 @@ export function ColourPresetActions() {
         </Button>
         <More name={presets.name} button={menu} disabled={false} choices={choices} />
       </div>
-      {isFull ? (
-        <p>
-          You have {maximumOwnPresets} own presets. Delete one {own ? 'to add another' : 'to change these colours or to add another'}.
-        </p>
-      ) : null}
       <Dialog modal={false} open={question?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
         {question ? (
           <Ask key={question.kind} question={question} anchor={question.kind === 'new' ? main : menu} presets={presets} onClose={close} />

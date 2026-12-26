@@ -665,7 +665,7 @@ const scenarios: Record<string, () => Promise<void>> = {
     expect(accents()).toEqual(['#112233', '#112233']);
     expect(notices).toHaveLength(1);
     const [text, action] = notices[0]?.props.children ?? [];
-    expect(renderToStaticMarkup(text)).toBe('<p>“Violet” was also changed somewhere else. You now see that version.</p>');
+    expect(renderToStaticMarkup(text)).toBe('<p>“Violet” was also changed somewhere else.</p>');
     await act(async () => action?.props.onClick());
     await settled();
     expect(accents()).toEqual(['#445566', '#445566']);
