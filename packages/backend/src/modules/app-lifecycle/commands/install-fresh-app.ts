@@ -61,7 +61,7 @@ export async function installFreshApp(input: {
   requestId: string;
   ownership: InstallRequestOwnership;
   form: AppEventFormInput;
-  report: (phase: TaskPhase) => Promise<void>;
+  report: (phase: TaskPhase, percent?: number) => Promise<void>;
   error: (error: unknown) => Promise<{ success: false; message: string }>;
 }): Promise<typeof appEventResultSchema.infer | undefined> {
   const files = input.moduleRef.get(AppFilesManager, { strict: false });
@@ -156,9 +156,12 @@ export async function installFreshApp(input: {
     plan = await docker.prepareStagedAppUpdate(input.appUrn, stage.id, input.docker, { freshInstall: true, stage, signal: controller.signal });
     await stage.recordFreshPullPlan(plan.inputsSha256, await plan.freshPullConfiguration());
     await input.report('pulling_images');
+    const { pull } = plan;
     const jobs = input.moduleRef.get(AppJobService, { strict: false });
     try {
-      const images = await jobs.pullInstall(input.appUrn, input.requestId, controller, plan.pull);
+      const images = await jobs.pullInstall(input.appUrn, input.requestId, controller, () =>
+        pull((percent) => void input.report('pulling_images', percent)),
+      );
       await stage.recordPulledImages(images);
     } catch (error) {
       if (!controller.signal.aborted) throw error;

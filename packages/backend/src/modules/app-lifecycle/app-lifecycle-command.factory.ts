@@ -45,9 +45,11 @@ export class AppLifecycleCommandFactory {
   createCommand(eventData: typeof appEventSchema.infer, ownership?: InstallRequestOwnership, job?: AppJobContext, delivery?: ReplaceDelivery) {
     const command = this.createUncheckedCommand(eventData, ownership, delivery);
     if (job) command.setJobContext(job);
-    command.setProgressReporter(async (phase) => {
+    command.setProgressReporter(async (phase, percent) => {
       try {
-        await this.moduleRef.get(TasksService, { strict: false }).progress(eventData, phase);
+        const tasks = this.moduleRef.get(TasksService, { strict: false });
+        if (percent === undefined) await tasks.progress(eventData, phase);
+        else tasks.downloaded(eventData.requestId, percent);
       } catch {
         // A reporting failure cannot change the outcome of lifecycle work.
       }

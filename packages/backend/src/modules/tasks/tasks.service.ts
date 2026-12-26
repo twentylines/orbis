@@ -36,6 +36,8 @@ export class TasksService implements OnModuleInit {
   private unreadable = false;
   private inherited: TaskRecord[] = [];
   private readonly attentionWrites = new KeyedQueue<number>();
+  /** How much of its images a task has. Only for whoever looks now, so never on disk. */
+  private readonly downloads = new Map<string, number>();
   private readonly changes = new Subject<void>();
 
   changesForClient() {
@@ -203,8 +205,16 @@ export class TasksService implements OnModuleInit {
     });
   }
 
+  downloaded(id: string, percent: number) {
+    const task = this.tasks.find((entry) => entry.id === id);
+    if (task?.status !== 'running' || task.phase !== 'pulling_images') return;
+    this.downloads.set(id, percent);
+    this.changes.next();
+  }
+
   progress(event: TaskEvent, phase: TaskPhase) {
     if (taskPhaseSchema(phase) instanceof type.errors) return Promise.resolve();
+    this.downloads.delete(event.requestId);
     return this.change(
       event,
       (task) => {
@@ -219,6 +229,7 @@ export class TasksService implements OnModuleInit {
   }
 
   finish(event: TaskEvent, success: boolean, failure?: TaskFailure) {
+    this.downloads.delete(event.requestId);
     return this.change(event, (task) => {
       this.explain(task, success && task.action !== 'update' ? undefined : failure);
       this.transition(task, success ? 'succeeded' : 'failed');
@@ -384,6 +395,10 @@ export class TasksService implements OnModuleInit {
   async read(): Promise<TaskHistory> {
     await this.load();
     await this.writes;
-    return { tasks: this.tasks.map((task) => ({ ...task })), storage: this.storage, sampledAt: new Date().toISOString(), retentionDays, limit };
+    const shown = this.tasks.map((task) => {
+      const percent = task.status === 'running' && task.phase === 'pulling_images' ? this.downloads.get(task.id) : undefined;
+      return { ...task, ...(percent !== undefined && { percent }) };
+    });
+    return { tasks: shown, storage: this.storage, sampledAt: new Date().toISOString(), retentionDays, limit };
   }
 }

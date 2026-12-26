@@ -64,7 +64,7 @@ export class InstallAppCommand extends AppLifecycleCommand {
           requestId: this.requestId,
           ownership: this.ownership,
           form,
-          report: (phase) => this.reportProgress(phase),
+          report: (phase, percent) => this.reportProgress(phase, percent),
           error: (error) => this.handleAppError(error),
         });
         if (fresh !== undefined) return fresh;
