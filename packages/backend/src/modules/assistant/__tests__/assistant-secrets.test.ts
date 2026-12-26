@@ -1,5 +1,6 @@
 import { it, expect } from 'vitest';
 import { Secrets } from '../assistant-secrets';
+import { hideSecretsDeep } from '../../agent-access/agent-secrets';
 import { protectOutput, privateOutput } from '@/common/private-output';
 
 it('keeps XML keys, JSON settings, bearer headers and generated passwords private', () => {
@@ -32,6 +33,24 @@ it('keeps XML keys, JSON settings, bearer headers and generated passwords privat
   expect(copy.resolve('app_request', input)).toEqual({ ...input, headers: { 'x-api-key': value } });
   expect(() => copy.resolve('run_on_server', { command: 'echo {{secret:ApiKey}}' })).toThrow();
   expect(() => copy.resolve('run_in_app', { stdin: '{{secret:missing}}' })).toThrow();
+});
+
+it('shows the colours and sizes of a theme, and still hides real tokens', () => {
+  const theme = JSON.stringify(
+    {
+      tokens: { accent: '#0a246a', radius: 0, font: 'assets/flint.woff2', glass: false },
+      schemes: [{ id: 'night', name: 'Night', tokens: { surface: '#101418' }, dark: { ink: '#fff' } }],
+    },
+    null,
+    2,
+  );
+  const files = { 'theme.json': theme };
+  expect(new Secrets().clean({ files })).toEqual({ files });
+  expect(hideSecretsDeep({ files })).toEqual({ files });
+  expect(hideSecretsDeep({ tokens: { accent: 'sk-real-one', radius: 4, github: 'ghp_real' } })).toEqual({
+    tokens: { accent: '[hidden]', radius: 4, github: '[hidden]' },
+  });
+  expect(hideSecretsDeep({ tokens: { github: 'ghp_real' }, token: 'real' })).toEqual({ tokens: '[hidden]', token: '[hidden]' });
 });
 
 it('never substitutes short secrets inside another replacement', () => {

@@ -1,4 +1,5 @@
 import { isRecord } from '@/common/values';
+import { tokens as designValues } from '@runtipi/common/schemas/theme/registry';
 import { randomBytes } from 'node:crypto';
 import { ToolError } from '../agent-access/agent-input';
 
@@ -25,6 +26,18 @@ export function privateName(name: string) {
     name === 'KEY'
   );
 }
+
+const isDesign = (key: string, value: unknown) =>
+  Object.hasOwn(designValues, key) &&
+  (typeof value === 'number' ||
+    typeof value === 'boolean' ||
+    (typeof value === 'string' && (key === 'font' ? /^(?:[a-z-]{1,20}|assets\/[\w./-]{1,80}\.woff2)$/ : /^#[\da-f]{3,8}$/i).test(value)));
+
+/** The "tokens" of a theme are its colours and sizes. */
+const themeTokens = (key: string, item: unknown) =>
+  key === 'tokens' && isRecord(item) && Object.entries(item).some(([name, value]) => isDesign(name, value))
+    ? Object.fromEntries(Object.entries(item).map(([name, value]) => [name, isDesign(name, value) ? value : '[hidden]']))
+    : undefined;
 
 function mapJson(text: string, visit: (value: unknown) => unknown) {
   if (!/^\s*[[{"]/.test(text)) return;
@@ -261,6 +274,8 @@ export class Secrets {
         Object.entries(child).map(([key, item]) => {
           const field = (key === 'value' || key === 'default') && (privateName(named) || child.type === 'password' || child.type === 'random');
           if (key.toLowerCase() === 'authorization' && item === jellyfinClient) return [key, item];
+          const design = themeTokens(key, item);
+          if (design) return [key, design];
           if (privateName(key) || field) return [key, typeof item === 'string' ? found(field ? named : key, item) : '[hidden]'];
           return [key, next(item)];
         }),
