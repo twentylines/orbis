@@ -11,11 +11,14 @@ import { installedOrbisBuildOptions, orbisReleaseHistoryOptions, orbisReleasesOp
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
 import { SentinelVersions, versionQueryKey } from '@/modules/settings/containers/sentinel-versions';
+import { preloadMarkdown } from '@/components/markdown/late-markdown';
 import { hostPackageInventoryOptions } from '@/desktop/host-package-inventory';
 import { orbisUpdateEligibilityOptions } from '@/desktop/core-update-api';
 import { OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import Updates, { checkUpdateSources } from './updates';
+
+await preloadMarkdown();
 
 function renderVersions(blocked = false, failed = false) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, retryOnMount: false, staleTime: Number.POSITIVE_INFINITY } } });
