@@ -60,10 +60,18 @@ export function scheduleLabel(schedule: HistorySchedule) {
   return schedule.every === 'day' ? `Daily ${at}` : `Weekly · ${weekdays[schedule.day]} ${at}`;
 }
 
-export function serverClock(zone: History['zone']) {
-  if (!zone) return 'server time';
-  const offset = utcLabel(zone.offsetMinutes);
-  return zone.name ? `${zone.name} (${offset})` : offset;
+export const baseName = (path: string) => path.split('/').filter(Boolean).at(-1) ?? path;
+
+/** What a put back is about: one file or folder, one app, or null for the whole server. */
+export function restoreSubject(appName: (urn: string) => string, app: string | null | undefined, path?: string | null) {
+  if (!app) return null;
+  return path ? `${baseName(path)} from ${appName(app)}` : appName(app);
+}
+
+/** The server's zone when its clock differs from this browser's, otherwise null. Schedules are kept in the server's clock. */
+export function serverClock(zone: History['zone'], at = Date.now()) {
+  if (!zone || zone.offsetMinutes === -new Date(at).getTimezoneOffset()) return null;
+  return zone.name && !zone.name.startsWith('Etc/') ? zone.name : utcLabel(zone.offsetMinutes);
 }
 
 export function utcLabel(offset: number) {
@@ -78,4 +86,10 @@ export function nextLabel(next: number, now = Date.now()) {
   if (ahead === 0) return `today ${time(next)}`;
   if (ahead === 1) return new Date(next).getHours() < 6 ? `tonight ${time(next)}` : `tomorrow ${time(next)}`;
   return `${weekdayDate(next)} ${time(next)}`;
+}
+
+/** A recovery key as Orbis writes it, seven groups of four, also when it was typed or copied without the dashes. */
+export function recoveryKeyText(typed: string) {
+  const letters = typed.replace(/[^0-9a-z]/gi, '').toUpperCase();
+  return letters.length === 28 ? (letters.match(/.{4}/g) ?? []).join('-') : typed.trim();
 }

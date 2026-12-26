@@ -1,7 +1,24 @@
 import { Input } from '@/components/ui/Input';
 import { useAppContext } from '@/context/app-context';
+import { BackupApiError } from './backup-api';
 
-export function BackupAccountFields({ id, label, disabled }: { id?: string; label: string; disabled: boolean }) {
+export type AccountProblem = { field: 'password' | 'totp'; message: string };
+
+/** A refusal that names the wrong password or code, for the field it belongs to. */
+export const accountProblem = (error: unknown): AccountProblem | null =>
+  error instanceof BackupApiError && error.reason ? { field: error.reason, message: error.message } : null;
+
+export function BackupAccountFields({
+  id,
+  label,
+  disabled,
+  problem,
+}: {
+  id?: string;
+  label: string;
+  disabled: boolean;
+  problem?: AccountProblem | null;
+}) {
   const { user } = useAppContext();
   return (
     <>
@@ -14,6 +31,7 @@ export function BackupAccountFields({ id, label, disabled }: { id?: string; labe
         maxLength={1024}
         required
         disabled={disabled}
+        error={problem?.field === 'password' ? problem.message : undefined}
       />
       {user?.totpEnabled ? (
         <Input
@@ -27,6 +45,7 @@ export function BackupAccountFields({ id, label, disabled }: { id?: string; labe
           maxLength={6}
           required
           disabled={disabled}
+          error={problem?.field === 'totp' ? problem.message : undefined}
         />
       ) : null}
     </>

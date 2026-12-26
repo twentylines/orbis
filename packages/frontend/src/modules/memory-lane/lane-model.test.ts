@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { HistoryCheck, HistoryMoment } from '../history/history-api';
-import { serverClock, utcLabel } from './lane-words';
+import { recoveryKeyText, serverClock, utcLabel } from './lane-words';
 import {
   CHECK_AGAIN,
   appsAround,
@@ -17,6 +17,10 @@ import {
   targetsOf,
   wheelTravel,
   type PutBack,
+  acceptsSameDisk,
+  backRequest,
+  needsUnsafe,
+  sameDisk,
   safetyOf,
   WITHOUT_SAFETY,
 } from './lane-model';
@@ -29,7 +33,9 @@ const moments: HistoryMoment[] = [
   { id: id(3), at: 3000, why: 'schedule', whole: false, addedBytes: 50, apps: apps('jellyfin:store') },
   { id: id(4), at: 2000, why: 'hand', whole: true, addedBytes: null, apps: [...apps('jellyfin:store'), { urn: 'immich:store', complete: false }] },
 ];
+const review = (n: number) => `bbbbbbbb-bbbb-4bbb-8bbb-${String(n).padStart(12, '0')}`;
 const check = (over: Partial<HistoryCheck> = {}): HistoryCheck => ({
+  reviewId: review(1),
   moment: id(2),
   app: null,
   until: 10_000,
@@ -141,7 +147,8 @@ describe('putting back', () => {
     const ready = run(startPutBack(whole), { type: 'check' }, { type: 'checked', check: check({ until: 100 }), now: 1 });
     expect(run(ready, { type: 'tick', now: 50 }).step).toBe('ready');
     const expired = run(ready, { type: 'tick', now: 100 });
-    expect(expired.step).toBe('expired');
+    expect(expired).toMatchObject({ step: 'expired' });
+    expect('stale' in expired && expired.stale).toBeFalsy();
     expect(canConfirm(expired, true, 100)).toBe(false);
     expect(run(expired, { type: 'confirm', now: 101, addFirst: false, operator: true }).step).toBe('expired');
     expect(run(ready, { type: 'confirm', now: 150, addFirst: false, operator: true }).step).toBe('expired');
@@ -166,7 +173,7 @@ describe('putting back', () => {
       step: 'refused',
       reason: 'This moment is no longer in the history.',
     });
-    expect(run(going, { type: 'refused', reason: CHECK_AGAIN }).step).toBe('expired');
+    expect(run(going, { type: 'refused', reason: CHECK_AGAIN })).toMatchObject({ step: 'expired', stale: true });
     expect(canClose(going)).toBe(false);
     expect(canClose(run(going, { type: 'refused', reason: 'x' }))).toBe(true);
   });
@@ -207,6 +214,84 @@ describe('putting back', () => {
     expect(run(ready, { type: 'confirm', now: 2, addFirst: false, operator: false }).step).toBe('ready');
   });
 
+  test('going back names the review it was checked with, and a new check replaces it', () => {
+    const first = run(startPutBack(one), { type: 'check' }, { type: 'checked', check: check({ app: 'jellyfin:store' }), now: 1 });
+    const going = run(first, { type: 'confirm', now: 2, addFirst: false, operator: true });
+    expect(going.step === 'going' && backRequest(going)).toEqual({ moment: id(2), app: 'jellyfin:store', reviewId: review(1) });
+    const again = run(
+      first,
+      { type: 'check' },
+      { type: 'checked', check: check({ app: 'jellyfin:store', reviewId: review(2) }), now: 3 },
+      { type: 'confirm', now: 4, addFirst: false, operator: true },
+    );
+    expect(again.step === 'going' && backRequest(again).reviewId).toBe(review(2));
+    const wholeGoing = run(
+      startPutBack(whole),
+      { type: 'check' },
+      { type: 'checked', check: check(), now: 1 },
+      { type: 'confirm', now: 2, addFirst: false, operator: true },
+    );
+    expect(wholeGoing.step === 'going' && backRequest(wholeGoing)).toEqual({ moment: id(2), reviewId: review(1) });
+  });
+
+  test('an expired review needs a new check before anything is sent', () => {
+    const ready = run(startPutBack(one), { type: 'check' }, { type: 'checked', check: check({ app: 'jellyfin:store', until: 100 }), now: 1 });
+    expect(run(ready, { type: 'confirm', now: 100, addFirst: false, operator: true }).step).toBe('expired');
+    const going = run(ready, { type: 'confirm', now: 2, addFirst: false, operator: true });
+    const expired = run(going, { type: 'refused', reason: CHECK_AGAIN });
+    expect(expired.step).toBe('expired');
+    expect(run(expired, { type: 'confirm', now: 3, addFirst: false, operator: true }).step).toBe('expired');
+    const renewed = run(
+      expired,
+      { type: 'check' },
+      { type: 'checked', check: check({ app: 'jellyfin:store', reviewId: review(3), until: 500 }), now: 200 },
+      { type: 'confirm', now: 201, addFirst: false, operator: true },
+    );
+    expect(renewed.step === 'going' && backRequest(renewed).reviewId).toBe(review(3));
+  });
+
+  test('without a safety copy the person has to agree first, and only then is the agreement sent', () => {
+    const unsafe = check({ withoutSafety: true, notes: ['There is not enough space for a safety moment.'] });
+    const ready = run(startPutBack(whole), { type: 'check' }, { type: 'checked', check: unsafe, now: 1 });
+    expect(needsUnsafe(ready)).toBe(true);
+    expect(canConfirm(ready, true, 2)).toBe(false);
+    expect(run(ready, { type: 'confirm', now: 2, addFirst: false, operator: true }).step).toBe('ready');
+    const agreed = run(ready, { type: 'accept-unsafe', on: true });
+    expect(canConfirm(agreed, true, 2)).toBe(true);
+    const going = run(agreed, { type: 'confirm', now: 2, addFirst: false, operator: true });
+    expect(going.step === 'going' && backRequest(going)).toEqual({ moment: id(2), reviewId: review(1), acceptWithoutSafety: true });
+    const noRoom = run(agreed, { type: 'confirm', now: 2, addFirst: true, operator: true });
+    expect(noRoom.step).toBe('going');
+    expect(noRoom.step === 'going' && backRequest(noRoom).acceptWithoutSafety).toBe(true);
+    const withdrawn = run(agreed, { type: 'accept-unsafe', on: false });
+    expect(run(withdrawn, { type: 'confirm', now: 2, addFirst: false, operator: true }).step).toBe('ready');
+    const fresh = run(agreed, { type: 'check' }, { type: 'checked', check: { ...unsafe, reviewId: review(4) }, now: 3 });
+    expect(needsUnsafe(fresh)).toBe(true);
+    const safe = run(startPutBack(whole), { type: 'check' }, { type: 'checked', check: check(), now: 1 });
+    expect(run(safe, { type: 'accept-unsafe', on: true })).toBe(safe);
+    const safeGoing = run(safe, { type: 'confirm', now: 2, addFirst: false, operator: true });
+    expect(safeGoing.step === 'going' && 'acceptWithoutSafety' in backRequest(safeGoing)).toBe(false);
+  });
+
+  test('one file keeps its exact path through check, failure, expiry, confirmation and refusal', () => {
+    const target = { moment: id(2), app: 'jellyfin:store', path: 'data/shows/a b/ep 1.mkv' };
+    const checking = run(startPutBack(target), { type: 'check' });
+    expect(run(checking, { type: 'check-failed', reason: 'This path crosses a mount.' })).toEqual({
+      step: 'check-failed',
+      target,
+      reason: 'This path crosses a mount.',
+    });
+    const item = check({ app: target.app, path: target.path, until: 100 });
+    const ready = run(checking, { type: 'checked', check: item, now: 1 });
+    expect(ready).toMatchObject({ step: 'ready', target });
+    expect(run(ready, { type: 'tick', now: 100 })).toMatchObject({ step: 'expired', target });
+    expect(run(checking, { type: 'checked', check: item, now: 150 })).toMatchObject({ step: 'expired', target });
+    const going = run(ready, { type: 'confirm', now: 2, addFirst: true, operator: true });
+    expect(going.step === 'going' && backRequest(going)).toEqual({ moment: id(2), app: target.app, path: target.path, reviewId: review(1) });
+    expect(run(going, { type: 'refused', reason: 'Wrong password.' })).toMatchObject({ step: 'refused', target });
+    expect(run(going, { type: 'started' })).toMatchObject({ step: 'started', target });
+  });
+
   test('a check of the whole app or a different path cannot confirm a file', () => {
     const target = { moment: id(2), app: 'jellyfin:store', path: 'data/show' };
     const checking = putBack(startPutBack(target), { type: 'check' });
@@ -233,13 +318,43 @@ describe('putting back', () => {
   });
 });
 
+describe('place', () => {
+  test('a folder on the same drive is only sent with the agreement the person gave after the refusal', () => {
+    const none = { offered: false, accepted: false };
+    expect(acceptsSameDisk(sameDisk(none, { type: 'accept', on: true }))).toBe(false);
+    const offered = sameDisk(none, { type: 'refused', reason: 'This folder is on the same drive as Orbis. Choose another disk, or accept it.' });
+    expect(offered).toEqual({ offered: true, accepted: false });
+    const accepted = sameDisk(offered, { type: 'accept', on: true });
+    expect(acceptsSameDisk(accepted)).toBe(true);
+    expect(sameDisk(accepted, { type: 'changed' })).toEqual(none);
+    expect(sameDisk(accepted, { type: 'refused', reason: 'The disk in /mnt/usb is set up but not connected.' })).toEqual(none);
+    expect(sameDisk(offered, { type: 'refused', reason: 'The account password is incorrect.' })).toEqual(none);
+  });
+});
+
 describe('schedule clock', () => {
-  test('uses the server zone even before the first schedule and beyond UTC+12', () => {
-    expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: 840 })).toBe('Pacific/Kiritimati (UTC+14)');
-    expect(serverClock({ name: null, offsetMinutes: 345 })).toBe('UTC+5:45');
-    expect(serverClock(undefined)).toBe('server time');
+  test('names the server zone only when its clock differs from the browser', () => {
+    const at = Date.UTC(2026, 11, 26, 12);
+    const browser = -new Date(at).getTimezoneOffset();
+    expect(serverClock({ name: 'Here/Same', offsetMinutes: browser }, at)).toBeNull();
+    const other = browser === 840 ? 0 : 840;
+    expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: other }, at)).toBe('Pacific/Kiritimati');
+    expect(serverClock({ name: null, offsetMinutes: browser === 345 ? 330 : 345 }, at)).toBe(browser === 345 ? 'UTC+5:30' : 'UTC+5:45');
+    expect(serverClock({ name: 'Etc/UTC', offsetMinutes: 0 }, at)).toBe(browser === 0 ? null : 'UTC');
+    expect(serverClock({ name: 'Etc/GMT+5', offsetMinutes: -300 }, at)).toBe(browser === -300 ? null : 'UTC−5');
+    expect(serverClock(undefined, at)).toBeNull();
+    expect(serverClock(null, at)).toBeNull();
     expect(utcLabel(0)).toBe('UTC');
     expect(utcLabel(330)).toBe('UTC+5:30');
     expect(utcLabel(-300)).toBe('UTC−5');
+  });
+});
+
+describe('recovery key', () => {
+  test('gets its dashes back when it was typed or copied without them', () => {
+    expect(recoveryKeyText(' fwajuc45gehgk96ake3sp6hnqgdf ')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText('FWAJ UC45 GEHG K96A KE3S P6HN QGDF')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText(' something else ')).toBe('something else');
   });
 });

@@ -33,7 +33,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   position: fixed;
   inset: 0;
   z-index: 2147483000;
-  overflow: hidden;
+  overflow: clip;
   color: var(--ml-ink);
   font-size: 14px;
   line-height: 20px;
@@ -1288,6 +1288,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 }
 .ml-files-app span {
   flex: 1;
+  margin-block: -4px;
+  padding-block: 4px;
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
@@ -1409,6 +1411,19 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
+.ml-found {
+  height: 52px;
+}
+.ml-found img {
+  border-radius: 5px;
+}
+.ml-file-where {
+  display: block;
+  overflow: hidden;
+  color: var(--ml-muted);
+  font-size: 12px;
+  text-overflow: ellipsis;
+}
 .ml-file-size,
 .ml-file-date {
   color: var(--ml-muted);
@@ -1495,6 +1510,9 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   width: 64px;
   font-size: 15px;
   font-weight: 600;
+}
+.ml-step h3:last-child {
+  width: auto;
 }
 .ml-step-sum {
   display: inline-flex;
