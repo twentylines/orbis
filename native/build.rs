@@ -9,8 +9,6 @@ use sha2::{Digest, Sha256};
 #[path = "src/base64.rs"]
 mod base64;
 
-const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 /// The keys this program trusts. A lab build can name its own instead.
 fn publishers() -> String {
     println!("cargo:rerun-if-env-changed=ORBIS_PUBLISHERS");
@@ -50,7 +48,7 @@ fn main() {
         let end = open + rest[open..].find("</script>").expect("a closed script");
         hashes += &format!(
             " 'sha256-{}'",
-            base64::encode(&Sha256::digest(&rest[open..end]), LETTERS, "=")
+            base64::encode(&Sha256::digest(&rest[open..end]), base64::LETTERS, "=")
         );
         rest = &rest[end..];
     }

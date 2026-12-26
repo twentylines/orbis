@@ -2,6 +2,7 @@
 //! fixed set of actions. systemd starts it on demand and it leaves when nobody needs it.
 
 mod held;
+mod history;
 mod maintenance;
 
 use std::io;
@@ -13,6 +14,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use crate::auth::{Gate, LIFETIME, Refusal};
+use crate::backup::Backups;
 use crate::docker::Docker;
 use crate::entrance;
 use crate::hold;
@@ -41,6 +43,7 @@ pub struct Setup {
     pub certificates: PathBuf,
     pub place: Place,
     pub releases: Releases,
+    pub backups: Backups,
 }
 
 pub struct Guard {
@@ -267,6 +270,9 @@ impl Guard {
             }
             _ => {
                 let from = request.header(FROM).unwrap_or_default();
+                if let Some(answer) = self.history(from, &body) {
+                    return done(answer);
+                }
                 self.maintain(from, &body).unwrap_or_else(|| self.control(&body))
             }
         }
@@ -696,6 +702,13 @@ mod tests {
             certificates: root.join("certificates"),
             place: Place::under(&root),
             releases: Releases::new(None),
+            backups: Backups::new(
+                &root,
+                place.state.clone(),
+                Docker::at("/nonexistent"),
+                Box::new(units.clone()),
+                "/x".into(),
+            ),
         });
         let id = identifier();
         let ask = |action: &str, id: Value| {

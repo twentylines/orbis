@@ -1,0 +1,245 @@
+import type { AppUrn } from '@runtipi/common/types';
+import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import type { Request } from 'express';
+import { UUID_V4 } from '@/common/values';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { AccountSecurityService } from '../auth/account-security.service';
+import { AuthService } from '../auth/auth.service';
+import { HostUpdatesService } from '../host-updates/host-updates.service';
+import { authorizeBackupActionSession, authorizeBackupRestoreSession } from './backup-session-authorization';
+import { HostBackups, type HostBackup, type HostRestore } from './host-backups';
+
+type Credentials = { password: string; totpCode?: string };
+
+export type HistorySchedule = { every: 'never' | 'day' | 'week'; day: number; hour: number; minute: number };
+/** A place in a moment. Without an app it belongs to Orbis itself. */
+export type HistorySpot = { moment: string; app?: AppUrn; path: string };
+
+export type HostHistory = {
+  run: HostBackup | null;
+  schedule: HistorySchedule;
+  next: number | null;
+  moments: {
+    id: string;
+    at: number;
+    why: string;
+    whole: boolean;
+    /** How much this moment needed. Unknown for one from an older Orbis. */
+    added?: number | null;
+    parts: { app: string | null; at: number; complete: boolean; empty: boolean }[];
+  }[];
+  problem: string | null;
+  /** There is a history, and this server has lost its recovery key. */
+  locked: boolean;
+  /** `folder` is one on another disk that was chosen, or none for the usual place next to Orbis. */
+  place: { folder: string | null; state: 'ready' | 'away' | 'wrong' | 'full' | null; sameDisk: boolean; free: number | null };
+  /** Whether somebody wrote the recovery key down, or null while there is none. */
+  keySaved: boolean | null;
+  restore: HostRestore | null;
+};
+
+/** What going back would replace. It has to be seen before anybody goes back, and counts until `until`. */
+type HostLook = {
+  until: number;
+  orbis: string;
+  installed: string;
+  bytes: number;
+  apps: { app: string; at: number; bytes: number; complete: boolean; empty: boolean; replaces: boolean }[];
+  gone: string[];
+  notes: string[];
+};
+
+const statuses = { waiting: 'running', working: 'running', ready: 'succeeded', failed: 'failed', cancelled: 'cancelled' } as const;
+const runSteps: Record<string, string> = {
+  prepare: 'Getting ready.',
+  copy: 'Reading what changed. Your apps keep running.',
+  database: 'Copying the database.',
+  apps: 'Adding your apps. Each one stops for a moment.',
+};
+const restoreSteps: Record<string, string> = {
+  prepare: 'Getting ready.',
+  open: 'Reading the data from that time. The app keeps running.',
+  stop: 'Stopping the app.',
+  replace: 'Putting the data in place.',
+};
+
+function percent(done: number, total: number | null) {
+  return total ? Math.min(100, Math.floor((done / total) * 100)) : null;
+}
+
+function running(run: HostBackup) {
+  const status = statuses[run.state];
+  const message = { running: runSteps[run.step] ?? 'Working.', succeeded: '', failed: 'This did not work.', cancelled: 'This was cancelled.' };
+  return {
+    id: run.id,
+    status,
+    message: (status === 'running' ? message.running : (run.reason ?? message[status])).slice(0, 1024),
+    percent: status === 'running' ? percent(run.done, run.total) : null,
+    createdAt: run.created,
+    updatedAt: run.changed,
+    notes: run.notes,
+  };
+}
+
+/** The history of this server: earlier states of Orbis and of every app. */
+@Injectable()
+export class HistoryService {
+  private readonly security: AccountSecurityService;
+
+  constructor(
+    private readonly host: HostUpdatesService,
+    private readonly backups: HostBackups,
+    private readonly auth: AuthService,
+    config: ConfigurationService,
+    @Optional() security?: AccountSecurityService,
+  ) {
+    this.security = security ?? new AccountSecurityService(config);
+  }
+
+  private describe(history: HostHistory) {
+    const { run, schedule, next, moments, problem, locked, place, keySaved, restore } = history;
+    // A restore of a backup file has a page of its own.
+    const back = restore && (restore.app || moments.some(({ id }) => id === restore.backup)) ? restore : null;
+    return {
+      available: true as const,
+      problem,
+      locked,
+      keySaved,
+      place: { folder: place.folder, state: place.state, sameDisk: place.sameDisk, freeBytes: place.free },
+      schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
+      next,
+      run: run && { ...running(run), addedBytes: run.size },
+      moments: moments.map(({ id, at, why, whole, added, parts }) => ({
+        id,
+        at,
+        why,
+        whole,
+        addedBytes: added ?? null,
+        apps: parts.flatMap(({ app, complete, empty }) => (app && !empty ? [{ urn: app, complete }] : [])),
+      })),
+      restore: back && {
+        id: back.id,
+        moment: back.backup,
+        app: back.app ?? null,
+        status: ({ changing: 'running', undoing: 'running', complete: 'succeeded', undone: 'rolled-back' } as const)[back.state],
+        message: this.restoreMessage(back),
+        percent: back.state === 'changing' ? back.percent : null,
+        canCancel: back.state === 'changing' && back.early,
+        updatedAt: back.changed,
+      },
+    };
+  }
+
+  private restoreMessage({ state, step, reason }: HostRestore) {
+    if (state === 'complete') return 'The data from that time is back.';
+    if (state === 'undone') return `${reason ?? 'This did not work.'} Everything is as it was before.`.slice(0, 1024);
+    return state === 'undoing' ? 'Going back to what you had.' : (restoreSteps[step] ?? 'Putting the data in place.');
+  }
+
+  async read() {
+    const { capabilities } = await this.host.status();
+    // An Orbis on the server that is older than this dashboard.
+    if (!capabilities?.includes('history.v1')) return { available: false as const };
+    return this.describe(await this.host.history<HostHistory>(''));
+  }
+
+  async start(owner: number) {
+    await this.host.history('', { owner });
+    return this.read();
+  }
+
+  async cancel(id: string) {
+    await this.backups.ask('cancel', { id });
+    return this.read();
+  }
+
+  async choose(schedule: HistorySchedule) {
+    return this.describe(await this.host.history<HostHistory>('/schedule', schedule));
+  }
+
+  async check(moment: string, app?: AppUrn) {
+    const { until, orbis, installed, bytes, apps, gone, notes } = await this.host.history<HostLook>('/check', { id: moment, app });
+    return {
+      moment,
+      app: app ?? null,
+      until,
+      version: orbis,
+      installedVersion: installed,
+      bytes,
+      apps: apps.map(({ app: urn, ...part }) => ({ urn, ...part })),
+      gone,
+      notes,
+    };
+  }
+
+  async goBack(owner: number, request: Request, moment: string, app: AppUrn | undefined, credentials?: Credentials) {
+    await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
+    await this.host.history('/back', { id: moment, app });
+    return this.read();
+  }
+
+  async forget(owner: number, request: Request, moment: string, credentials?: Credentials) {
+    await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
+    return this.describe(await this.host.history<HostHistory>('/forget', { id: moment }));
+  }
+
+  /** Whoever has this key can read everything, so it always takes the password. */
+  async key(owner: number, { password, totpCode }: Credentials) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.host.history<{ key: string }>('/key', {});
+  }
+
+  async keySaved(end: string) {
+    return this.describe(await this.host.history<HostHistory>('/key/saved', { end }));
+  }
+
+  async unlock(owner: number, { password, totpCode }: Credentials, key: string) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/unlock', { key }));
+  }
+
+  /** Nothing is moved. The history from before stays where it is, and comes back when its place is chosen again. */
+  async move(owner: number, { password, totpCode }: Credentials, folder: string | null) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/place', { folder }));
+  }
+
+  /** The old one is put aside. It takes its key and a restic program to read it. */
+  async beginNew(owner: number, { password, totpCode }: Credentials) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.describe(await this.host.history<HostHistory>('/new', {}));
+  }
+
+  browse(spot: HistorySpot) {
+    return this.host.history<{
+      items: { name: string; kind: 'folder' | 'file' | 'link'; size: number; changed: number }[];
+      more: boolean;
+    }>('/browse', spot);
+  }
+
+  async take(owner: number, request: Request, spot: HistorySpot, credentials?: Credentials) {
+    await authorizeBackupActionSession(this.auth, this.security, request, owner, credentials);
+    return this.describeTaken(await this.host.history<HostBackup>('/take', { ...spot, owner }));
+  }
+
+  private describeTaken(taken: HostBackup) {
+    return { ...running(taken), name: taken.label ?? '', bytes: taken.size };
+  }
+
+  private async own(owner: number, id: string) {
+    const taken = UUID_V4.test(id) ? await this.host.history<HostBackup>('/taken', { id }).catch(() => undefined) : undefined;
+    if (taken?.owner !== owner) throw new NotFoundException('This file is no longer here. Choose it again.');
+    return taken;
+  }
+
+  async taken(owner: number, id: string) {
+    return this.describeTaken(await this.own(owner, id));
+  }
+
+  /** Whoever asked for a file showed then that they may have it. */
+  async open(owner: number, id: string) {
+    const taken = await this.own(owner, id);
+    if (taken.state !== 'ready') throw new ConflictException('This file is not ready yet.');
+    return { ...(await this.backups.stream(id)), name: taken.label ?? 'file' };
+  }
+}

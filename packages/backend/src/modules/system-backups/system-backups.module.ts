@@ -5,14 +5,16 @@ import { BackupImportsController } from './backup-imports.controller';
 import { BackupImportsService } from './backup-imports.service';
 import { BackupRestoresController } from './backup-restores.controller';
 import { BackupRestoresService } from './backup-restores.service';
+import { HistoryController } from './history.controller';
+import { HistoryService } from './history.service';
 import { HostBackups } from './host-backups';
 import { SystemBackupsController } from './system-backups.controller';
 import { SystemBackupsService } from './system-backups.service';
 
 @Module({
   imports: [AuthModule, HostUpdatesModule],
-  controllers: [SystemBackupsController, BackupImportsController, BackupRestoresController],
-  providers: [HostBackups, SystemBackupsService, BackupImportsService, BackupRestoresService],
+  controllers: [SystemBackupsController, BackupImportsController, BackupRestoresController, HistoryController],
+  providers: [HostBackups, SystemBackupsService, BackupImportsService, BackupRestoresService, HistoryService],
   exports: [SystemBackupsService, BackupImportsService],
 })
 export class SystemBackupsModule {}

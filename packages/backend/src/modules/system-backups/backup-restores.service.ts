@@ -34,7 +34,8 @@ export class BackupRestoresService {
   }
 
   private job({ restore, backups }: Pick<HostBackupList, 'restore' | 'backups'>) {
-    if (!restore) return { job: null };
+    // The dashboard keeps running while a single app goes back.
+    if (!restore || restore.app) return { job: null };
     const status = statuses[restore.state];
     const message =
       status === 'succeeded'

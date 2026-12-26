@@ -6,22 +6,28 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use crate::archive::{self, Entry, Kind};
-use crate::backup::{self, Backup, Contents, DUMP, Database, FILE, FIRST_LIST, MEDIA, PARTS, SUMMARY, Store, Summary};
+use crate::backup::{
+    self, Backup, Contents, DUMP, Database, FILE, FIRST_LIST, MEDIA, PARTS, SUMMARY, Store, Summary, TRIAL_FILE,
+    Volume, Worker,
+};
 use crate::change::{self, Change, Record, State, Undo, gone, now};
 use crate::docker::{self, Docker};
 use crate::files::{self, setting};
 use crate::guard::identifier;
+use crate::history::keeper::{Moment, keep_app, read_app};
+use crate::history::tree::Before;
 use crate::http::refuse;
 use crate::install::{dashboard_answers, own, ports, set};
 use crate::json::Json;
 use crate::launch::{self, last};
 use crate::package::require_spaces;
-use crate::pause;
+use crate::pause::{self, Pause};
 use crate::place::Place;
-use crate::power::{CORE, DATABASE, Orbis, PROXY, called};
+use crate::power::{CORE, DATABASE, Orbis, PROXY, add_waiting_apps, called};
 use crate::seal::Key;
 use crate::systemd::Units;
 
@@ -88,8 +94,16 @@ pub fn finish(docker: &Docker, record: &mut Record) -> io::Result<()> {
     for id in &record.change.retired {
         retire(docker, id)?;
     }
-    // The containers of the old apps are gone, so the new ones can take their names.
     let extra = &record.change.extra;
+    if extra.contains_key("app") {
+        // One that does not start now is tried again and again.
+        let left = backup::start_all(docker, &Vec::<String>::deserialize(&extra["start"]).unwrap_or_default());
+        if !left.is_empty() {
+            add_waiting_apps(record.directory(), &Vec::from_iter(left.into_keys()))?;
+        }
+        return record.settle();
+    }
+    // The containers of the old apps are gone, so the new ones can take their names.
     let root = extra.get("root").and_then(Value::as_str);
     release(Path::new(root.ok_or(io::ErrorKind::InvalidData)?), extra.get("apps"))?;
     record.settle()
@@ -138,6 +152,7 @@ pub fn status(state: &Path) -> Value {
     json!({
         "id": change.id,
         "backup": change.extra.get("backup"),
+        "app": change.extra.get("app"),
         "state": change.state,
         "step": change.step,
         "percent": change.percent,
@@ -159,11 +174,16 @@ pub fn begin(
     docker: &Docker,
     units: &dyn Units,
     root: &Path,
-    backup: &Backup,
+    backup: &str,
+    app: Option<&str>,
     send: impl FnOnce(&str) -> io::Result<()>,
 ) -> io::Result<Value> {
     let version = crate::cli::installed(Path::new("/"));
-    let extra = json!({ "kind": "restore", "backup": backup.id, "root": root });
+    let mut extra = json!({ "kind": "restore", "backup": backup, "root": root });
+    if let Some(app) = app {
+        extra["app"] = app.into();
+        extra["start"] = json!([]);
+    }
     let change = Change::new(&identifier(), Some(version.clone()), &version, extra);
     launch::start(place, docker, units, change, send)?;
     Ok(status(&place.state))
@@ -175,6 +195,13 @@ pub struct Restorer<'a> {
     pub units: &'a dyn Units,
     pub root: PathBuf,
     pub patience: Duration,
+}
+
+/// Where the restored data comes from.
+pub enum Source<'a> {
+    File(&'a Backup, &'a Key),
+    /// A moment in the history.
+    Moment(&'a str),
 }
 
 /// What was unpacked, and where.
@@ -288,6 +315,14 @@ fn keep_own(from: &Path, to: &Path) -> io::Result<()> {
     change::copy(from, to)
 }
 
+/// A moment that was made while a disk was missing would delete the only data there is.
+fn has_app(moment: &Moment, data: &Path, urn: &str) -> io::Result<()> {
+    match backup::has_data(data, urn)? && !moment.holds(urn)? {
+        true => Err(missing(urn)),
+        false => Ok(()),
+    }
+}
+
 /// The settings from the backup, except for what describes this server.
 fn settings(mine: &Path, theirs: &Path) -> io::Result<()> {
     let read = |path: &Path| -> io::Result<Option<Map<String, Value>>> {
@@ -311,14 +346,29 @@ fn settings(mine: &Path, theirs: &Path) -> io::Result<()> {
 }
 
 impl Restorer<'_> {
-    pub fn run(&self, backup: &Backup, key: &Key) -> io::Result<()> {
+    fn claim(&self, source: &str) -> io::Result<Record> {
         let state = &self.place.state;
         let id = change::read(state)?
-            .filter(|change| is_restore(change) && change.extra["backup"] == backup.id.as_str())
+            .filter(|change| is_restore(change) && change.extra["backup"] == source)
             .map(|change| change.id)
             .ok_or_else(|| refuse("This restore is no longer wanted."))?;
-        let mut record = Record::claim(state, &id)?;
-        let open = |record: &mut Record| self.open(record, backup, key);
+        Record::claim(state, &id)
+    }
+
+    pub fn run(&self, source: &Source) -> io::Result<()> {
+        let state = &self.place.state;
+        let mut record = self.claim(match source {
+            Source::File(backup, _) => &backup.id,
+            Source::Moment(id) => id,
+        })?;
+        let id = record.change.id.clone();
+        if let (Source::Moment(moment), Some(app)) = (source, record.change.extra.get("app")) {
+            let app = app.text().to_owned();
+            let result = self.put_back(&mut record, moment, &app);
+            let _ = fs::remove_file(stop_file(state, &id));
+            return result;
+        }
+        let open = |record: &mut Record| self.open(record, source);
         let result = record.carry_out(self.docker, self.units, open, |record, found| {
             self.go_ahead(record)?;
             backup::give_way(&self.root, self.docker, self.units);
@@ -347,36 +397,266 @@ impl Restorer<'_> {
         Ok(())
     }
 
+    fn show(&self, record: &mut Record, done: u64, total: u64) -> io::Result<()> {
+        self.wanted(record)?;
+        let percent = (done * 100 / total.max(1)).min(100) as u8;
+        if record.change.percent != Some(percent) {
+            record.write(|change| {
+                change.percent = Some(percent);
+                change.until = now() + 3600;
+            })?;
+        }
+        Ok(())
+    }
+
     /// Unpacks everything while the server keeps working.
-    fn open(&self, record: &mut Record, backup: &Backup, key: &Key) -> io::Result<Found> {
+    fn open(&self, record: &mut Record, source: &Source) -> io::Result<Found> {
         let data = backup::app_data(self.docker, &self.root)?;
         let [near, apps] = [&self.root, &data].map(|place| place.join(format!(".orbis-restore-{}", record.change.id)));
         record.step("open", Duration::from_secs(3600))?;
-        let review = backup.review.clone().unwrap_or_default();
-        let total = review["bytes"].as_u64().unwrap_or(backup.size).max(1);
-        let app_bytes = review["appBytes"].as_u64().unwrap_or(0).min(total);
-        require_spaces(&[(&self.root, total - app_bytes), (&data, app_bytes)])?;
-        record.write(|change| change.copies.extend([near.clone(), apps.clone()]))?;
-        for path in [&near, &apps] {
+        let summary = match source {
+            Source::File(backup, key) => self.open_file(record, backup, key, &near, &apps, &data)?,
+            Source::Moment(id) => self.open_moment(record, id, &near, &apps, &data)?,
+        };
+        self.prepare(record, near, apps, data, summary)
+    }
+
+    fn make_room(&self, record: &mut Record, places: &[&Path]) -> io::Result<()> {
+        record.write(|change| change.copies.extend(places.iter().map(|path| path.to_path_buf())))?;
+        for path in places {
             change::remove(path)?;
             files::directory(path, 0o700)?;
         }
+        Ok(())
+    }
+
+    /// Whether the whole server can go back to this moment, and how much that unpacks.
+    fn fits(&self, moment: &Moment, data: &Path) -> io::Result<(Summary, u64)> {
+        let summary = moment.summary()?;
+        let newer = crate::releases::compare(&summary.orbis, &crate::cli::installed(&self.root));
+        if newer == Some(std::cmp::Ordering::Greater) {
+            return Err(refuse(format!(
+                "This moment was kept by Orbis {}. Update Orbis first.",
+                summary.orbis
+            )));
+        }
+        for app in &summary.apps {
+            has_app(moment, data, &app.urn)?;
+        }
+        let (orbis, apps) = moment.sizes(None)?;
+        require_spaces(&[(&self.root, orbis), (data, apps)])?;
+        Ok((summary, orbis + apps))
+    }
+
+    /// The same for the data of one app.
+    fn fits_app(&self, worker: &Worker, moment: &Moment, data: &Path, app: &str) -> io::Result<u64> {
+        let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
+        has_app(moment, data, app)?;
+        let home = data.join(folder);
+        if [Some(&*home), home.parent()]
+            .into_iter()
+            .flatten()
+            .any(|path| path.is_symlink() && !path.exists())
+        {
+            return Err(backup::lost(&[app], data));
+        }
+        let (_, total) = moment.sizes(Some(app))?;
+        require_spaces(&[(data, total)])?;
+        self.owns_volumes(worker, app, data, &moment.volumes(app)?)?;
+        Ok(total)
+    }
+
+    /// Tells what going back would replace, or why it cannot be done. Nothing is changed.
+    pub fn look(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        let data = backup::app_data(self.docker, &self.root)?;
+        let worker = self.worker();
+        let moment = Moment::open(&self.root, &self.place.state, moment)?;
+        let (version, bytes) = match app {
+            Some(app) => (moment.version(app)?, self.fits_app(&worker, &moment, &data, app)?),
+            None => {
+                let (summary, bytes) = self.fits(&moment, &data)?;
+                (summary.orbis, bytes)
+            }
+        };
+        let mut now = worker.present(&data)?;
+        let mut apps = moment.apps(app)?;
+        for (urn, about) in &mut apps {
+            about["replaces"] = now.remove(*urn).into();
+        }
+        now.retain(|_| app.is_none());
+        Ok(json!({
+            "orbis": version,
+            "installed": crate::cli::installed(&self.root),
+            "bytes": bytes,
+            "apps": Vec::from_iter(apps.into_iter().map(|(_, about)| about)),
+            // They were added later, so they and their data would be gone.
+            "gone": now,
+            "notes": moment.notes(app)?,
+        }))
+    }
+
+    fn worker(&self) -> Worker<'_> {
+        Worker {
+            root: self.root.clone(),
+            state: self.place.state.clone(),
+            docker: self.docker,
+        }
+    }
+
+    fn open_moment(&self, record: &mut Record, id: &str, near: &Path, apps: &Path, data: &Path) -> io::Result<Summary> {
+        let moment = Moment::open(&self.root, &self.place.state, id)?;
+        let (summary, total) = self.fits(&moment, data)?;
+        self.make_room(record, &[near, apps])?;
+        moment.unpack(near, apps, &mut |done| self.show(record, done, total))?;
+        let (dump, database) = (near.join(DUMP), Database::of(self.docker, &self.root)?);
+        record.write(|change| change.copies.push(database.outside.join(TRIAL_FILE)))?;
+        database.trial(fs::metadata(&dump)?.len(), |to| fs::copy(&dump, to).map(drop))?;
+        Ok(summary)
+    }
+
+    /// Exchanges what one app stored. The app itself stays the version it is, and it is only away for the last part.
+    fn put_back(&self, record: &mut Record, moment: &str, app: &str) -> io::Result<()> {
+        let data = backup::app_data(self.docker, &self.root)?;
+        let folder = backup::folder(app).ok_or_else(|| refuse("Unknown app."))?;
+        let id = record.change.id.clone();
+        let near = data.join(format!(".orbis-restore-{id}"));
+        let worker = self.worker();
+        let open = |record: &mut Record| {
+            record.step("open", Duration::from_secs(3600))?;
+            let moment = Moment::open(&self.root, &self.place.state, moment)?;
+            let total = self.fits_app(&worker, &moment, &data, app)?;
+            self.make_room(record, &[&near])?;
+            let volumes = moment.unpack_app(app, &near, &mut |done| self.show(record, done, total))?;
+            Ok((volumes, read_app(&worker, app, &id)?))
+        };
+        let work = |record: &mut Record, (volumes, known): &(Vec<Volume>, Before)| {
+            self.go_ahead(record)?;
+            backup::give_way(&self.root, self.docker, self.units);
+            // After a cut this file must not hold the app back.
+            record.write(|change| change.copies.push(self.root.join(pause::HOLD)))?;
+            let pause = Pause::everything(self.docker, &self.root, &id)?;
+            pause.only(Some(app), &[])?;
+            let containers = backup::apps(self.docker)?.remove(app).unwrap_or_default();
+            let running = containers.iter().filter(|container| !container.stopped());
+            let running = Vec::from_iter(running.map(|container| container.id.clone()));
+            record.write(|change| {
+                change.writers = containers.into_iter().map(|container| container.id).collect();
+                change.extra.insert("start".to_owned(), json!(running));
+            })?;
+            record.can_undo(Undo::StartContainers { names: running.clone() })?;
+            backup::stop_all(self.docker, &running)?;
+            // What is replaced can be brought back as well.
+            keep_app(&worker, app, &id, *known)?;
+            self.owns_volumes(&worker, app, &data, volumes)?;
+            pause.check()?;
+            record.step("replace", Duration::from_secs(1800))?;
+            let mut fixed = files::mounts()?;
+            fixed.extend(backup::linked(&data)?);
+            let new = near.join("data");
+            if new.is_dir() {
+                self.exchange(record, &new, &backup::place(&data, &folder), &fixed)?;
+            }
+            self.fill_volumes(record, volumes, |name| near.join(format!("volume.{name}")), &fixed)?;
+            let written = record.change.written.clone();
+            record.complete(&Vec::from_iter(written.iter().map(PathBuf::as_path)))
+        };
+        let _held = record.carry_out(self.docker, self.units, open, work)?.1;
+        finish(self.docker, record)
+    }
+
+    /// The name of a volume says nothing about whose it is now, and a running program must not lose its data.
+    fn owns_volumes(&self, worker: &Worker, app: &str, data: &Path, volumes: &[Volume]) -> io::Result<()> {
+        let wanted = |name: &str| volumes.iter().any(|volume| volume.name == name);
+        let taken = |name: &str, by: &str| {
+            Err(refuse(format!(
+                "{name} is also used by {by}, so it cannot be replaced for this app alone."
+            )))
+        };
+        if volumes.is_empty() {
+            return Ok(());
+        }
+        for (urn, own) in &worker.plan(&Backup::default(), data, None)?.volumes {
+            if let Some((name, _)) = own.iter().find(|(name, _)| urn != app && wanted(name)) {
+                return taken(name, urn);
+            }
+        }
+        const PROJECT: &str = "com.docker.compose.project";
+        for volume in volumes {
+            let Some(now) = docker::found(self.docker.volume(&volume.name))? else {
+                continue;
+            };
+            let project = now["Labels"][PROJECT].as_str();
+            if let Some(project) = project.filter(|project| volume.labels[PROJECT] != *project) {
+                return taken(&volume.name, project);
+            }
+        }
+        for container in self.docker.list()? {
+            if container.label("runtipi.appurn") == Some(app) {
+                continue;
+            }
+            // One that disappears right now uses nothing.
+            let details = docker::found(self.docker.inspect(&container.id))?.unwrap_or_default();
+            let mounts = details["Mounts"].each().filter(|mount| mount["Type"] == "volume");
+            if let Some(name) = mounts.map(|mount| mount["Name"].text()).find(|name| wanted(name)) {
+                return taken(name, details["Name"].text().trim_start_matches('/'));
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_volumes(
+        &self,
+        record: &mut Record,
+        volumes: &[Volume],
+        from: impl Fn(&str) -> PathBuf,
+        fixed: &[PathBuf],
+    ) -> io::Result<()> {
+        for volume in volumes {
+            let new = from(&volume.name);
+            let details = match docker::found(self.docker.volume(&volume.name))? {
+                Some(details) => details,
+                None => self.docker.create_volume(&volume.name, &volume.labels)?,
+            };
+            if let Some(path) = details["Mountpoint"]
+                .as_str()
+                .filter(|_| new.is_dir() && details["Options"]["device"].is_null())
+            {
+                self.exchange(record, &new, Path::new(path), fixed)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn open_file(
+        &self,
+        record: &mut Record,
+        backup: &Backup,
+        key: &Key,
+        near: &Path,
+        apps: &Path,
+        data: &Path,
+    ) -> io::Result<Summary> {
+        let review = backup.review.clone().unwrap_or_default();
+        let total = review["bytes"].as_u64().unwrap_or(backup.size).max(1);
+        let app_bytes = review["appBytes"].as_u64().unwrap_or(0).min(total);
+        require_spaces(&[(&self.root, total - app_bytes), (data, app_bytes)])?;
+        self.make_room(record, &[near, apps])?;
         let file = File::open(Store::new(&self.root).of(&backup.id).join(FILE))?;
         let mut contents = Contents::open(file, key)?;
         let mut folders: Vec<(Entry, PathBuf)> = Vec::new();
         let mut done = 0;
         while let Some(mut entry) = contents.advance()? {
             done += entry.size;
-            self.wanted(record)?;
+            self.show(record, done, total)?;
             if [SUMMARY, FIRST_LIST].iter().any(|name| entry.path == Path::new(name)) {
                 continue;
             }
             let below = match entry.path.strip_prefix("app-data") {
                 Ok(rest) => {
                     entry.path = rest.to_owned();
-                    &apps
+                    apps
                 }
-                Err(_) => &near,
+                Err(_) => near,
             };
             if entry.path.as_os_str().is_empty() {
                 continue;
@@ -388,23 +668,27 @@ impl Restorer<'_> {
             } else if entry.path != Path::new(DUMP) {
                 archive::finish(&entry, &path)?;
             }
-            let percent = (done * 100 / total).min(100) as u8;
-            if record.change.percent != Some(percent) {
-                record.write(|change| {
-                    change.percent = Some(percent);
-                    change.until = now() + 3600;
-                })?;
-            }
         }
         for (entry, path) in folders.iter().rev() {
             archive::finish(entry, path)?;
         }
         if let Some(list) = contents.first {
-            finish_first(&list, &near, &apps)?;
+            finish_first(&list, near, apps)?;
         }
         let summary = contents
             .summary
             .ok_or_else(|| refuse("This file is not a complete Orbis backup."))?;
+        Ok(summary)
+    }
+
+    fn prepare(
+        &self,
+        record: &mut Record,
+        near: PathBuf,
+        apps: PathBuf,
+        data: PathBuf,
+        summary: Summary,
+    ) -> io::Result<Found> {
         for needed in [DUMP, "data/.env", "data/state"] {
             if !near.join(needed).exists() {
                 return Err(refuse("This file is not a complete Orbis backup."));
@@ -587,19 +871,8 @@ impl Restorer<'_> {
         }
         // The directory itself stays, because it can be a disk of its own.
         self.refill(record, &found.apps, &found.data, &fixed)?;
-        for volume in &found.summary.volumes {
-            let new = found.near.join("volumes").join(&volume.name);
-            let details = match docker::found(self.docker.volume(&volume.name))? {
-                Some(details) => details,
-                None => self.docker.create_volume(&volume.name, &volume.labels)?,
-            };
-            if let Some(path) = details["Mountpoint"]
-                .as_str()
-                .filter(|_| new.is_dir() && details["Options"]["device"].is_null())
-            {
-                self.exchange(record, &new, Path::new(path), &fixed)?;
-            }
-        }
+        let volumes = found.near.join("volumes");
+        self.fill_volumes(record, &found.summary.volumes, |name| volumes.join(name), &fixed)?;
         let database = Database::of(self.docker, &self.root)?;
         self.exchange(record, &found.near.join("data/postgres"), &database.outside, &fixed)?;
         // The dashboard must not find anything of this without the rest, whatever happens to the server.

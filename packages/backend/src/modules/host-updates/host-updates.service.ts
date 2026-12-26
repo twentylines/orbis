@@ -38,12 +38,14 @@ const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/drives/test' || endpoint === '/v1/network') return 35_000;
   if (/^\/v1\/(?:backups|app-data)\//.test(endpoint)) return 120_000;
   if (endpoint === '/v1/backups' || endpoint === '/v1/app-data') return 30_000;
+  if (endpoint.startsWith('/v1/history')) return 120_000;
   if (endpoint.startsWith('/v1/packages/changelog')) return 25_000;
   return 10_000;
 };
 
 const responseLimit = (endpoint: string) => {
-  if (endpoint.startsWith('/v1/backups') || endpoint === '/v1/packages' || endpoint === '/v1/packages/plan') return 8 * 1024 * 1024;
+  if (endpoint.startsWith('/v1/backups') || endpoint.startsWith('/v1/history') || endpoint === '/v1/packages' || endpoint === '/v1/packages/plan')
+    return 8 * 1024 * 1024;
   // A job answers with the end of up to two logs.
   return endpoint === '/v1/packages/job' ? 1024 * 1024 : MAX_RESPONSE_BYTES;
 };
@@ -253,6 +255,7 @@ export class HostUpdatesService {
       | `/v1/network?id=${string}`
       | `/v1/backups${string}`
       | `/v1/app-data${string}`
+      | `/v1/history${string}`
       | '/v1/drives/tools/plan'
       | '/v1/drives/tools/apply'
       | `/v1/packages/changelog?name=${string}`,
@@ -355,6 +358,10 @@ export class HostUpdatesService {
 
   backups<T>(action: string, body?: object): Promise<T> {
     return this.call<T>(`/v1/backups${action}`, body);
+  }
+
+  history<T>(action: string, body?: object): Promise<T> {
+    return this.call<T>(`/v1/history${action}`, body);
   }
 
   /** As they are on the server, which may have been told something else than the dashboard. */

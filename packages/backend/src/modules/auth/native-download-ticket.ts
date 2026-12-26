@@ -13,6 +13,7 @@ const archiveRoutes = {
   backup: '/api/system-backups',
   capture: '/api/system-backups/capsules',
   settings: '/api/system-backups/settings-bundles',
+  history: '/api/system-backups/history/taken',
 } as const;
 
 export function nativeDownloadPath(body: unknown) {
@@ -23,7 +24,7 @@ export function nativeDownloadPath(body: unknown) {
     return `${appBackupPrefix}${body.urn}/${body.id}/download`;
   }
   if (Object.keys(body).length !== 2 || !UUID_V4.test(body.id)) return;
-  if (body.kind !== 'backup' && body.kind !== 'capture' && body.kind !== 'settings') return;
+  if (body.kind !== 'backup' && body.kind !== 'capture' && body.kind !== 'settings' && body.kind !== 'history') return;
   return `${archiveRoutes[body.kind]}/${body.id}/download`;
 }
 

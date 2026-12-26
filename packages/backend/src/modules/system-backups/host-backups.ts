@@ -7,7 +7,7 @@ import { HostUpdatesService } from '../host-updates/host-updates.service';
 
 export type HostBackup = {
   id: string;
-  origin: 'made' | 'brought';
+  origin: 'made' | 'brought' | 'history' | 'taken';
   owner: number;
   state: 'waiting' | 'working' | 'ready' | 'failed' | 'cancelled';
   step: string;
@@ -43,7 +43,10 @@ export type HostBackup = {
 
 export type HostRestore = {
   id: string;
+  /** A backup file, or a moment in the history. */
   backup: string;
+  /** Only this app is put back, and Orbis keeps running. */
+  app?: string | null;
   state: 'changing' | 'undoing' | 'complete' | 'undone';
   step: string;
   percent: number | null;
@@ -88,8 +91,12 @@ export class HostBackups {
   async open(id: string) {
     const backup = await this.find(id, 'made');
     if (backup.state !== 'ready') throw new ConflictException('This backup is not ready yet.');
+    return this.stream(id);
+  }
+
+  async stream(id: string) {
     const handle = await fs.open(this.file(id), 'r').catch(() => {
-      throw new NotFoundException('The file of this backup is gone.');
+      throw new NotFoundException('This file is gone.');
     });
     const { size } = await handle.stat();
     return { stream: handle.createReadStream(), bytes: size };

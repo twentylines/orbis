@@ -157,6 +157,13 @@ impl Lab {
                 ..orbis::place::Place::under(&self.root)
             },
             releases: orbis::releases::Releases::new(None),
+            backups: orbis::backup::Backups::new(
+                &self.root,
+                self.root.clone(),
+                Docker::at(&self.socket),
+                Box::new(units.clone()),
+                "/x".into(),
+            ),
         });
         std::thread::spawn(move || guard.run(listener, false));
         socket
