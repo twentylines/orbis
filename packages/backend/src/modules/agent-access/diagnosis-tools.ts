@@ -27,37 +27,11 @@ type TaskRecord = {
   phase?: string;
   createdAt?: string;
   updatedAt?: string;
-  startedAt?: string | null;
   finishedAt?: string | null;
   error?: string;
-  log?: string;
 };
-type SystemLoad = {
-  diskUsed?: number;
-  diskSize?: number;
-  percentUsed?: number;
-  diskStatus?: string;
-  memoryTotal?: number;
-  percentUsedMemory?: number;
-};
-
-type DiagnosisDeps = { docker: Dockerode | undefined; signal: AbortSignal };
-
-type CauseCode =
-  | 'port_in_use'
-  | 'disk_full'
-  | 'permission_denied'
-  | 'missing_variable'
-  | 'database_unreachable'
-  | 'wrong_architecture'
-  | 'image_not_found'
-  | 'out_of_memory'
-  | 'healthcheck_wrong'
-  | 'command_not_found'
-  | 'container_crash';
-
 type Cause = {
-  code: CauseCode;
+  code: string;
   summary: string;
   evidence: string[];
   next: string;
@@ -65,70 +39,15 @@ type Cause = {
 
 type LogEntry = { line: string; count: number };
 
-type ContainerHealth = {
-  status: string;
-  failingStreak?: number;
-  lastCheckExitCode?: number;
-  lastCheckAt?: string;
-  lastOutput?: string;
-  lastCheckIssue?: string;
-  healthcheckPort?: number;
-  configuredPort?: number;
-};
-
-type ContainerDiagnosis = {
-  id: string;
-  name: string;
-  service: string | null;
-  state: string;
-  since: string;
-  exitCode: number | null;
-  exitMeaning: string | null;
-  restartCount: number | 'unknown';
-  oomKilled: boolean | null;
-  health: ContainerHealth;
-  memory: {
-    usedBytes: number | null;
-    limitBytes: number | null;
-  };
-  finishedHelper?: true;
-  unreadable?: true;
-  errorLines?: LogEntry[];
-  logsUnavailable?: true;
-};
-
-type RawContainerEvidence = {
-  container: ContainerDiagnosis;
-  failing: boolean;
-  rawLog: string;
-  stateError: string;
-  tty: boolean;
-  mask: (text: string) => string;
-};
-
-type FailedTaskInfo = {
-  summary: {
-    id: string;
-    action: string;
-    status: string;
-    phase?: string;
-    at: string;
-    reason: string;
-  };
-  current: boolean;
-  rawError: string;
-  rawLog: string;
-};
-
 const MAX_CONTAINERS = 24;
 const MAX_FAILING_LOGS = 6;
 const MAX_OVERVIEW_APPS = 25;
-const MAX_OVERVIEW_INSPECT = 12;
+
 const LOG_TAIL_LINES = 150;
 const MAX_ERROR_LINES = 8;
 const MAX_LINE_CHARS = 240;
 const MAX_HEALTH_OUTPUT_CHARS = 400;
-const MAX_TASK_ERROR_CHARS = 400;
+
 const CONTAINER_TIMEOUT_MS = 3000;
 const OVERALL_TIMEOUT_MS = 12_000;
 const CONCURRENCY = 6;
@@ -139,45 +58,13 @@ const appInput = {
   description: 'App id as name:store, from list_apps. Omit for a short list of all unhealthy or stopped apps.',
 } as const;
 
-const CAUSE_PRIORITY: Record<CauseCode, number> = {
-  out_of_memory: 1,
-  port_in_use: 2,
-  disk_full: 3,
-  wrong_architecture: 4,
-  image_not_found: 5,
-  missing_variable: 6,
-  permission_denied: 7,
-  database_unreachable: 8,
-  healthcheck_wrong: 9,
-  command_not_found: 10,
-  container_crash: 11,
-};
-
-const ARCH_MAP: Record<string, string> = {
-  x64: 'amd64',
-  arm64: 'arm64',
-  arm: 'arm',
-};
-
-const DB_CONTAINER_NAME = /(?:^|[-_])(?:db|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|valkey)(?:$|[-_\d])/i;
+const DB_CONTAINER_NAME = /(?:^|[-_\s])(?:db|postgres|postgresql|mysql|mariadb|mongo|mongodb|redis|valkey)(?:$|[-_\d\s:])/i;
 const LIFECYCLE_ACTIONS = new Set(['start', 'stop', 'restart', 'install', 'update', 'restore', 'reset']);
-
-function hasDocker(docker: Dockerode | undefined): docker is Dockerode {
-  return Boolean(docker && typeof docker.listContainers === 'function' && typeof docker.getContainer === 'function');
-}
 
 function validTimestamp(value: unknown): string | null {
   if (typeof value !== 'string' || !value || value.startsWith('0001-')) return null;
   const parsed = Date.parse(value);
   return Number.isFinite(parsed) && parsed > 0 ? new Date(parsed).toISOString() : null;
-}
-
-function safeInt(value: unknown): number | null {
-  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null;
-}
-
-function safeNonNegative(value: unknown): number | null {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null;
 }
 
 function truncate(text: string, limit: number): string {
@@ -231,8 +118,8 @@ function isFramedDockerStream(raw: Buffer): boolean {
   return length > 0 && length <= raw.length - 8;
 }
 
-async function readContainerLog(docker: Dockerode, id: string, tty: boolean, signal: AbortSignal): Promise<string> {
-  const raw = await bounded(signal, (abort) => readBoundedLog(docker, id, 0, abort, LOG_TAIL_LINES));
+async function readContainerLog(docker: Dockerode, id: string, since: number, tty: boolean, signal: AbortSignal): Promise<string> {
+  const raw = await bounded(signal, (abort) => readBoundedLog(docker, id, since, abort, LOG_TAIL_LINES));
   return (!tty && isFramedDockerStream(raw) ? joinLogFrames(raw, true) : raw).toString('utf8');
 }
 
@@ -275,41 +162,6 @@ export function extractErrorLines(rawLog: string, privateText?: (text: string) =
     .map(({ line, count }) => ({ line, count }));
 }
 
-function splitComposeLogs(text: string, containers: { name: string; service: string | null }[]): Map<string, string> {
-  const byName = new Map<string, string[]>();
-  const serviceToNames = new Map<string, string[]>();
-  for (const item of containers) {
-    byName.set(item.name, []);
-    if (item.service) {
-      const list = serviceToNames.get(item.service) ?? [];
-      list.push(item.name);
-      serviceToNames.set(item.service, list);
-    }
-  }
-  for (const line of text.split(/\r?\n/)) {
-    const match = /^([\w.-]+)\s+\|\s?(.*)$/.exec(line);
-    if (!match) continue;
-    const prefix = match[1] ?? '';
-    const content = match[2] ?? '';
-    if (byName.has(prefix)) {
-      byName.get(prefix)?.push(content);
-      continue;
-    }
-    const stripped = prefix.replace(/-\d+$/, '');
-    const exact = serviceToNames.get(prefix) ?? serviceToNames.get(stripped);
-    if (exact?.length) {
-      for (const name of exact) byName.get(name)?.push(content);
-      continue;
-    }
-    for (const item of containers) {
-      if (item.name === prefix || (item.service && prefix.endsWith(`-${item.service}-1`))) {
-        byName.get(item.name)?.push(content);
-      }
-    }
-  }
-  return new Map([...byName.entries()].map(([name, lines]) => [name, lines.join('\n')]));
-}
-
 async function runPool<T, R>(items: T[], limit: number, fn: (item: T, index: number) => Promise<R>): Promise<R[]> {
   const results: R[] = new Array(items.length);
   let next = 0;
@@ -323,23 +175,6 @@ async function runPool<T, R>(items: T[], limit: number, fn: (item: T, index: num
     }),
   );
   return results;
-}
-
-function isContainerFailing(c: ContainerDiagnosis): boolean {
-  if (c.finishedHelper) return false;
-  if (c.state !== 'running') return true;
-  if (c.oomKilled === true) return true;
-  if (c.health.status === 'unhealthy' || c.health.status === 'starting') return true;
-  if (typeof c.restartCount === 'number' && c.restartCount >= 3 && c.exitCode !== null && c.exitCode !== 0) return true;
-  return false;
-}
-
-function isTelemetryUnhealthy(c: ContainerReading): boolean {
-  if (c.finished) return false;
-  if (c.state !== 'running') return true;
-  if (c.readiness?.oomKilled === true) return true;
-  if (c.health === 'unhealthy' || c.health === 'starting') return true;
-  return false;
 }
 
 function maskSettings(config: unknown, protect?: (text: string) => string) {
@@ -360,756 +195,293 @@ function appTasks(tasks: TaskRecord[], urn: string, app: Input | null) {
   return tasks.filter((task) => !task.server && task.appUrn === urn && (!created || taskTimestampMs(task) >= created * (created < 1e12 ? 1000 : 1)));
 }
 
-function stoppedOnPurpose(tasks: TaskRecord[], urn: string, app: Input | null) {
-  if (app?.status !== 'stopped') return false;
-  const latest = appTasks(tasks, urn, app)
-    .filter((task) => LIFECYCLE_ACTIONS.has(task.action ?? ''))
+function latestTask(tasks: TaskRecord[], found: InstalledApp) {
+  return appTasks(tasks, String(found.info.urn), found.app)
+    .filter((t) => LIFECYCLE_ACTIONS.has(t.action ?? ''))
     .sort((a, b) => taskTimestampMs(b) - taskTimestampMs(a))[0];
-  return latest?.action === 'stop' && latest.status === 'succeeded';
 }
 
-function lastFailedTaskFor(tasks: TaskRecord[], urn: string, privateText?: (text: string) => string): FailedTaskInfo | undefined {
-  const appTasks = tasks.filter((task) => task.appUrn === urn);
-  const failed = appTasks
-    .filter((task) => task.status === 'failed' || task.status === 'interrupted')
-    .sort((a, b) => taskTimestampMs(b) - taskTimestampMs(a));
-  const latest = failed[0];
-  if (!latest) return undefined;
-  const latestTime = taskTimestampMs(latest);
-  const superseded = appTasks.some(
-    (task) => task.status === 'succeeded' && LIFECYCLE_ACTIONS.has(task.action ?? '') && taskTimestampMs(task) > latestTime,
+const unchecked = (reading: ContainerReading) => !reading.finished && (reading.health === 'unknown' || reading.state === 'unknown');
+const failing = (state: string, health: string, oom: boolean | null | undefined) =>
+  (state !== 'running' && state !== 'unknown') || health === 'unhealthy' || health === 'starting' || oom === true;
+
+async function inspect(
+  urn: string,
+  docker: Dockerode | undefined,
+  readings: ContainerReading[],
+  signal: AbortSignal,
+  privateText?: (text: string) => string,
+) {
+  const listed = docker ? await bounded(signal, (abort) => appContainers(docker, urn as AppUrn, abort)).catch(() => null) : null;
+  const items =
+    listed?.own.map(({ Id, Names, State, Labels }) => ({
+      id: Id,
+      name: Names[0]?.replace(/^\//, '') ?? Id.slice(0, 12),
+      state: State,
+      service: Labels?.['com.docker.compose.service'] ?? null,
+    })) ?? readings;
+  const selected = items.slice(0, MAX_CONTAINERS);
+  const checks = await runPool(selected, CONCURRENCY, async ({ id }) =>
+    docker && listed ? bounded(signal, (abortSignal) => docker.getContainer(id).inspect({ abortSignal })).catch(() => null) : null,
   );
-  const error = latest.error ? truncate(redactDiagnosticText(latest.error, privateText), MAX_TASK_ERROR_CHARS) : undefined;
-  const rawLog = latest.log ? redactDiagnosticText(latest.log, privateText) : '';
-  return {
-    summary: {
-      id: latest.id,
-      action: latest.action ?? 'unknown',
-      status: latest.status ?? 'failed',
-      ...(latest.phase ? { phase: latest.phase } : {}),
-      at: validTimestamp(latest.finishedAt ?? latest.updatedAt ?? latest.createdAt) ?? 'unknown',
-      reason: error ?? 'unknown',
-    },
-    current: !superseded,
-    rawError: error ?? '',
-    rawLog,
-  };
-}
-
-function findMatchingLines(sources: { label: string; text: string }[], pattern: RegExp, limit = 2): string[] {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  for (const source of sources) {
-    for (const raw of source.text.split(/\r?\n/)) {
-      const line = raw.trim();
-      if (!line || !pattern.test(line)) continue;
-      const cleaned = truncate(line.replace(TIMESTAMP_PREFIX, '').trim() || line, MAX_LINE_CHARS);
-      const entry = `${source.label}: ${cleaned}`;
-      if (seen.has(entry)) continue;
-      seen.add(entry);
-      found.push(entry);
-      if (found.length >= limit) return found;
-    }
-  }
-  return found;
-}
-
-function detectCauses(params: {
-  urn: string;
-  app: Input | null;
-  info: InstalledApp['info'];
-  containers: RawContainerEvidence[];
-  failedTask?: FailedTaskInfo;
-  load: SystemLoad | null;
-  privateText?: (text: string) => string;
-}): Cause[] {
-  const { urn, app, info, containers, failedTask, load, privateText } = params;
-  const isCustom = urn.endsWith(':_user');
-  const isUmbrel = info.catalog_format === 'umbrel';
-  const causes = new Map<CauseCode, Cause>();
-  const addCause = (code: CauseCode, summary: string, evidence: string[], next: string) => {
-    if (!evidence.length) return;
-    const existing = causes.get(code);
-    if (existing) {
-      for (const item of evidence) {
-        if (!existing.evidence.includes(item) && existing.evidence.length < 4) existing.evidence.push(item);
-      }
-      return;
-    }
-    causes.set(code, { code, summary, evidence: evidence.slice(0, 4), next });
-  };
-
-  const failingContainers = containers.filter((item) => item.failing);
-  const useFailedTask = Boolean(failedTask?.current && (failingContainers.length > 0 || app?.status !== 'running'));
-
-  const textSources: { label: string; text: string }[] = [];
-  if (useFailedTask && failedTask?.rawError) textSources.push({ label: `task (${failedTask.summary.action})`, text: failedTask.rawError });
-  if (useFailedTask && failedTask?.rawLog) textSources.push({ label: `task log (${failedTask.summary.action})`, text: failedTask.rawLog });
-  for (const item of containers) {
-    const label = item.container.service ?? item.container.name;
-    if (item.stateError) textSources.push({ label, text: redactDiagnosticText(item.stateError, privateText) });
-    if (item.container.health.lastOutput) textSources.push({ label: `${label} healthcheck`, text: item.container.health.lastOutput });
-    if (item.rawLog) textSources.push({ label, text: redactDiagnosticText(item.rawLog, privateText) });
-  }
-
-  const oomEvidence: string[] = [];
-  for (const { container } of containers) {
-    if (container.oomKilled === true) {
-      const limitText = container.memory.limitBytes !== null ? `, limit ${Math.round(container.memory.limitBytes / (1024 * 1024))} MiB` : '';
-      oomEvidence.push(`${container.service ?? container.name}: killed by OOM (exit code ${container.exitCode ?? 'unknown'}${limitText})`);
-    }
-  }
-  const oomLogEvidence = findMatchingLines(
-    textSources,
-    /\b(?:out of memory|oom[- ]?kill(?:ed|er)?|cannot allocate memory|javascript heap out of memory|OutOfMemoryError|MemoryError|std::bad_alloc|fatal error: runtime: out of memory)\b/i,
-  );
-  if (oomEvidence.length || oomLogEvidence.length) {
-    addCause(
-      'out_of_memory',
-      oomEvidence.length ? 'A container was killed for running out of memory.' : 'The app reported a memory allocation failure.',
-      [...oomEvidence, ...oomLogEvidence],
-      'set_app_overrides',
-    );
-  }
-
-  const portEvidence = findMatchingLines(
-    textSources,
-    /(?:address already in use|port is already allocated|Port \d+ is already in use|EADDRINUSE|Bind for [^:\s]+:\d+ failed)/i,
-  );
-  if (portEvidence.length) {
-    addCause(
-      'port_in_use',
-      'The port this app needs is already in use by another app or service.',
-      portEvidence,
-      isCustom ? 'set_app_overrides' : 'change_app_settings',
-    );
-  }
-
-  const diskLogEvidence = findMatchingLines(
-    textSources,
-    /(?:no space left on device|ENOSPC|disk full|disk quota exceeded|EDQUOT|database or disk is full)/i,
-  );
-  const diskLoadEvidence: string[] = [];
-  if (
-    load &&
-    typeof load.percentUsed === 'number' &&
-    load.percentUsed >= 99 &&
-    (failingContainers.length > 0 || app?.status !== 'running' || useFailedTask)
-  ) {
-    const sizeText =
-      typeof load.diskUsed === 'number' && typeof load.diskSize === 'number' && load.diskSize > 0 ? ` (${load.diskUsed}/${load.diskSize} GB)` : '';
-    diskLoadEvidence.push(`server disk is ${load.percentUsed}% full${sizeText}`);
-  }
-  if (diskLogEvidence.length || diskLoadEvidence.length) {
-    addCause(
-      'disk_full',
-      'The disk is full or close to capacity. Check the affected filesystem and quotas.',
-      [...diskLogEvidence, ...diskLoadEvidence],
-      'disk_use',
-    );
-  }
-
-  const archEvidence = findMatchingLines(
-    textSources,
-    /(?:exec format error|no matching manifest for linux\/(?:arm64|amd64|arm)|requested image's platform \([^)]+\) does not match|does not match the specified platform|cannot execute binary file: Exec format error)/i,
-  );
-  for (const { container, rawLog } of containers) {
-    if (container.exitCode === 132 && /illegal instruction|sigill/i.test(rawLog)) {
-      archEvidence.push(`${container.service ?? container.name}: exited with code 132 (SIGILL, illegal instruction)`);
-    }
-  }
-  const hostArch = ARCH_MAP[process.arch];
-  const supportedArch = Array.isArray(info.supported_architectures)
-    ? info.supported_architectures.filter((item): item is string => typeof item === 'string')
-    : [];
-  if (
-    hostArch &&
-    supportedArch.length > 0 &&
-    !supportedArch.includes(hostArch) &&
-    (failingContainers.length > 0 || app?.status !== 'running' || useFailedTask)
-  ) {
-    archEvidence.push(`app supports ${supportedArch.join(', ')}, server architecture is ${hostArch}`);
-  }
-  if (archEvidence.length) {
-    addCause('wrong_architecture', 'The container image does not match this server CPU architecture.', archEvidence, 'get_app');
-  }
-
-  const imageEvidence = findMatchingLines(
-    textSources,
-    /(?:manifest for .+ not found|manifest unknown|pull access denied for|repository does not exist|no such image|failed to resolve reference|image .+ not found)/i,
-  );
-  if (imageEvidence.length) {
-    addCause(
-      'image_not_found',
-      'A container image could not be found or pulled from its registry.',
-      imageEvidence,
-      app ? (isCustom ? 'set_app_overrides' : 'update_app') : 'get_app',
-    );
-  }
-
-  const missingVarEvidence = findMatchingLines(
-    textSources,
-    /(?:(?:missing|unset|empty|undefined)\s+(?:required\s+)?(?:env(?:ironment)?\s+)?var(?:iable)?|(?:env(?:ironment)?\s+variable|variable|setting|option)\s+['"`]?[A-Z][A-Z0-9_]{1,}['"`]?\s+(?:is\s+)?(?:required|not set|missing|must be set|cannot be empty|is empty)|['"`]?[A-Z][A-Z0-9_]{2,}['"`]?\s+(?:environment\s+variable\s+)?(?:is\s+not\s+set|must\s+be\s+set|is\s+required|is\s+missing|cannot\s+be\s+empty|is\s+empty|not\s+defined)|required\s+env(?:ironment)?\s+var(?:iable)?|KeyError:\s*['"][A-Z][A-Z0-9_]{2,}['"]|you must specify\s+[A-Z][A-Z0-9_]{2,})/i,
-  );
-  if (!isUmbrel && app && isRecord(app.config) && (failingContainers.length > 0 || app.status !== 'running')) {
-    const missingFields = (info.form_fields ?? [])
-      .filter((field) => field.required === true && field.type !== 'random' && field.default === undefined)
-      .filter((field) => {
-        const value = (app.config as Input)[field.env_variable];
-        return value === undefined || value === null || value === '';
-      })
-      .map((field) => field.env_variable);
-    if (missingFields.length) {
-      missingVarEvidence.push(`required app setting(s) not set: ${missingFields.join(', ')}`);
-    }
-  }
-  if (missingVarEvidence.length) {
-    addCause(
-      'missing_variable',
-      'A required environment variable or app setting is missing.',
-      missingVarEvidence,
-      isCustom ? 'set_app_overrides' : 'change_app_settings',
-    );
-  }
-
-  const permEvidence = findMatchingLines(
-    textSources,
-    /(?:permission denied|EACCES|EPERM|operation not permitted|read-only file system|EROFS|is not writable|AccessDeniedException)/i,
-  );
-  for (const { container } of containers) {
-    if (container.health.lastCheckIssue === 'permission') {
-      permEvidence.push(`${container.service ?? container.name}: healthcheck failed with permission denied`);
-    }
-  }
-  if (permEvidence.length) {
-    addCause('permission_denied', 'A container lacks permission to read or write a required folder or file.', permEvidence, 'set_app_overrides');
-  }
-
-  const dbEvidence = findMatchingLines(
-    textSources,
-    /(?:(?:postgres(?:ql)?|mysql|mariadb|mongo(?:db)?|redis|valkey|database|\bdb\b).{0,80}(?:connection refused|ECONNREFUSED|could not connect|unable to connect|cannot connect|can't connect|timed? out|ETIMEDOUT|host not found|ENOTFOUND|EAI_AGAIN|no such host|unreachable|not ready|failed to connect)|(?:connection refused|ECONNREFUSED|could not connect|unable to connect|cannot connect|can't connect|failed to connect|ENOTFOUND|EAI_AGAIN|no such host).{0,80}(?:postgres(?:ql)?|mysql|mariadb|mongo(?:db)?|redis|valkey|database|\bdb\b|:(?:5432|3306|27017|6379)\b)|SQLSTATE\[HY000\]\s*\[2002\]|OperationalError:.*(?:could not connect|Connection refused|Can't connect to MySQL))/i,
-  );
-  const failingDbContainers = failingContainers.filter(({ container }) => DB_CONTAINER_NAME.test(container.service ?? container.name));
-  if (failingDbContainers.length) {
-    const appConnRefused = findMatchingLines(
-      containers
-        .filter((item) => !failingDbContainers.includes(item))
-        .map((item) => ({ label: item.container.service ?? item.container.name, text: redactDiagnosticText(item.rawLog, privateText) })),
-      /(?:connection refused|ECONNREFUSED|could not connect|unable to connect|timed? out|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|no such host)/i,
-    );
-    if (appConnRefused.length) {
-      for (const db of failingDbContainers) {
-        dbEvidence.push(
-          `${db.container.service ?? db.container.name}: database container is ${db.container.state}${db.container.health.status === 'unhealthy' ? ' (unhealthy)' : ''}`,
-        );
-      }
-      dbEvidence.push(...appConnRefused);
-    }
-  }
-  if (dbEvidence.length) {
-    addCause('database_unreachable', 'The app cannot reach its database.', dbEvidence, 'control_app');
-  }
-
-  const healthEvidence: string[] = [];
-  for (const { container, rawLog } of containers) {
-    if (container.finishedHelper || container.state !== 'running') continue;
-    const unhealthy =
-      container.health.status === 'unhealthy' || (container.health.status === 'starting' && (container.health.failingStreak ?? 0) >= 3);
-    if (!unhealthy) continue;
-    const label = container.service ?? container.name;
-    if (
-      container.health.healthcheckPort !== undefined &&
-      container.health.configuredPort !== undefined &&
-      container.health.healthcheckPort !== container.health.configuredPort
-    ) {
-      healthEvidence.push(
-        `${label}: container is running, but healthcheck probes port ${container.health.healthcheckPort} while PORT is ${container.health.configuredPort}`,
-      );
-      continue;
-    }
-    if (container.health.lastCheckIssue === 'command-missing') {
-      healthEvidence.push(
-        `${label}: container is running, but healthcheck command is missing (${container.health.lastOutput ?? 'command not found'})`,
-      );
-      continue;
-    }
-    if (container.health.lastCheckIssue === 'http-auth') {
-      healthEvidence.push(`${label}: container is running and answering HTTP, but healthcheck received unauthorized/forbidden`);
-      continue;
-    }
-    if (container.health.lastCheckIssue === 'http-error' && (container.restartCount === 0 || container.restartCount === 'unknown')) {
-      healthEvidence.push(
-        `${label}: container is running and answering HTTP, but healthcheck received an HTTP error (${container.health.lastOutput ?? `exit ${container.health.lastCheckExitCode ?? 'unknown'}`})`,
-      );
-      continue;
-    }
-    if (
-      (container.restartCount === 0 || container.restartCount === 'unknown') &&
-      /(?:listening on|server (?:started|running|listening)|ready to accept|started on port|uvicorn running on|serving http)/i.test(rawLog)
-    ) {
-      healthEvidence.push(
-        `${label}: container is running and logs show it is listening, but healthcheck fails (${container.health.lastOutput ?? container.health.lastCheckIssue ?? `exit ${container.health.lastCheckExitCode ?? 'unknown'}`})`,
-      );
-    }
-  }
-  if (healthEvidence.length) {
-    addCause(
-      'healthcheck_wrong',
-      'The container is running but its health check failed. Check the probe and the application response.',
-      healthEvidence,
-      'set_app_overrides',
-    );
-  }
-
-  if (!causes.size) {
-    for (const { container } of failingContainers) {
-      const label = container.service ?? container.name;
-      if (container.exitCode === 126 || container.exitCode === 127) {
-        addCause(
-          'command_not_found',
-          'A container startup command could not be found or executed.',
-          [`${label}: exited with code ${container.exitCode} (${container.exitMeaning ?? 'command not found'})`],
-          'set_app_overrides',
-        );
-      } else if (container.exitCode === 1) {
-        addCause('container_crash', 'The container exited with an application error.', [`${label}: exit code 1`], 'get_app_logs');
-      } else if (container.exitCode === 139 || container.exitCode === 134) {
-        addCause(
-          'container_crash',
-          'A container process crashed unexpectedly.',
-          [`${label}: exited with code ${container.exitCode} (${container.exitMeaning ?? 'crash'})`],
-          'control_app',
-        );
-      }
-    }
-  }
-
-  return [...causes.values()].sort((a, b) => CAUSE_PRIORITY[a.code] - CAUSE_PRIORITY[b.code]);
-}
-
-async function inspectAppContainers(params: {
-  urn: string;
-  docker: Dockerode | undefined;
-  telemetry: ContainerReading[];
-  signal: AbortSignal;
-  privateText?: (text: string) => string;
-}): Promise<{ containers: RawContainerEvidence[]; omitted: number; unavailable: boolean }> {
-  const { urn, docker, telemetry, signal, privateText } = params;
-  const telemetryById = new Map(telemetry.map((item) => [item.id, item]));
-  const ids = new Map<string, { id: string; name: string; service: string | null; state: string }>();
-
-  let unavailable = false;
-  if (hasDocker(docker)) {
-    const listed = await bounded(signal, (abort) => appContainers(docker, urn as AppUrn, abort)).catch(() => null);
-    unavailable = !listed;
-    for (const info of listed?.own ?? []) {
-      if (!ids.has(info.Id)) {
-        ids.set(info.Id, {
-          id: info.Id,
-          name: info.Names[0]?.replace(/^\//, '') ?? info.Id.slice(0, 12),
-          service: info.Labels?.['com.docker.compose.service'] ?? null,
-          state: info.State ?? 'unknown',
-        });
-      }
-    }
-  } else {
-    for (const item of telemetry) ids.set(item.id, { id: item.id, name: item.name, service: item.service, state: item.state });
-  }
-
-  const all = [...ids.values()].sort((a, b) => a.name.localeCompare(b.name));
-  const selected = all.slice(0, MAX_CONTAINERS);
-  const omitted = all.length - selected.length;
-
-  const inspections = new Map<string, Dockerode.ContainerInspectInfo | null>();
-  if (hasDocker(docker) && selected.length) {
-    await runPool(selected, CONCURRENCY, async (item) => {
-      const inspected = await bounded(signal, (abortSignal) => docker.getContainer(item.id).inspect({ abortSignal })).catch(() => null);
-      inspections.set(item.id, inspected);
-    });
-  }
-
-  const validInspections = [...inspections.values()].filter((item): item is Dockerode.ContainerInspectInfo => item !== null);
-  const awaited = awaitedHelpers(validInspections.map((item) => item.Config?.Labels));
+  const awaited = awaitedHelpers(checks.map((item) => item?.Config?.Labels));
   const secrets: Record<string, string> = {};
-  let secretIndex = 0;
-  for (const item of validInspections) {
-    for (const entry of item.Config?.Env ?? []) {
+  let count = 0;
+  for (const check of checks)
+    for (const entry of check?.Config?.Env ?? []) {
       const end = entry.indexOf('=');
-      if (end > 0 && privateName(entry.slice(0, end))) secrets[`secret${secretIndex++}`] = entry.slice(end + 1);
+      if (end > 0 && privateName(entry.slice(0, end))) secrets[`secret${count++}`] = entry.slice(end + 1);
     }
-  }
-  const mask = (text: string) => hideSecrets(text, secrets);
-
-  const results: RawContainerEvidence[] = selected.map((item) => {
-    const reading = telemetryById.get(item.id);
-    const inspect = inspections.get(item.id) ?? null;
-    const unreadable = hasDocker(docker) && inspect === null;
-
-    const state = inspect?.State?.Status ?? reading?.state ?? item.state ?? 'unknown';
-    const since =
-      state === 'exited' || state === 'dead'
-        ? (validTimestamp(inspect?.State?.FinishedAt) ?? validTimestamp(inspect?.State?.StartedAt) ?? 'unknown')
-        : (validTimestamp(inspect?.State?.StartedAt) ?? 'unknown');
-
-    const oomKilled =
-      typeof inspect?.State?.OOMKilled === 'boolean'
-        ? inspect.State.OOMKilled
-        : typeof reading?.readiness?.oomKilled === 'boolean'
-          ? reading.readiness.oomKilled
-          : null;
-
-    const rawExitCode = safeInt(inspect?.State?.ExitCode);
-    const showExitCode = rawExitCode !== null && (state !== 'running' || rawExitCode !== 0 || oomKilled === true);
-    const exitCode = showExitCode ? rawExitCode : null;
-    const exitMeaning = exitCodeMeaning(exitCode, oomKilled);
-
-    const restartCount = safeInt(inspect?.RestartCount) ?? safeInt(reading?.readiness?.restartCount) ?? ('unknown' as const);
-
-    const dockerHealth = inspect?.State?.Health;
-    const lastCheck = Array.isArray(dockerHealth?.Log) ? dockerHealth.Log.at(-1) : undefined;
-    const healthStatus =
-      dockerHealth?.Status === 'healthy' || dockerHealth?.Status === 'unhealthy' || dockerHealth?.Status === 'starting'
-        ? dockerHealth.Status
-        : inspect
-          ? 'not-configured'
-          : (reading?.health ?? 'unknown');
-
-    const lastOutputRaw = typeof lastCheck?.Output === 'string' && lastCheck.Output.trim() ? lastCheck.Output : undefined;
-    const lastOutput = lastOutputRaw ? truncate(redactDiagnosticText(mask(lastOutputRaw), privateText), MAX_HEALTH_OUTPUT_CHARS) : undefined;
-    const lastCheckExitCode = safeInt(lastCheck?.ExitCode) ?? safeInt(reading?.readiness?.lastCheckExitCode);
-    const lastCheckAt = validTimestamp(lastCheck?.End) ?? validTimestamp(reading?.readiness?.lastCheckAt);
-    const failingStreak = safeInt(dockerHealth?.FailingStreak) ?? safeInt(reading?.readiness?.failingStreak);
-    const readiness = inspect?.State ? containerReadiness(inspect) : reading?.readiness;
-    const lastCheckIssue = readiness?.lastCheckIssue;
-    const healthcheckPort = readiness?.healthcheckPort ?? null;
-    const configuredPort = readiness?.configuredPort ?? null;
-
-    const health: ContainerHealth = {
-      status: healthStatus,
-      ...(failingStreak !== null && failingStreak > 0 ? { failingStreak } : {}),
-      ...(lastCheckExitCode !== null && (healthStatus === 'starting' || healthStatus === 'unhealthy') ? { lastCheckExitCode } : {}),
-      ...(lastCheckAt ? { lastCheckAt } : {}),
-      ...(lastOutput ? { lastOutput } : {}),
-      ...(lastCheckIssue ? { lastCheckIssue } : {}),
-      ...(healthcheckPort !== null ? { healthcheckPort } : {}),
-      ...(configuredPort !== null ? { configuredPort } : {}),
-    };
-
-    const inspectMemoryLimit = safeNonNegative(inspect?.HostConfig?.Memory);
-    const limitBytes = safeNonNegative(reading?.memoryLimitBytes) ?? (inspectMemoryLimit && inspectMemoryLimit > 0 ? inspectMemoryLimit : null);
-    const usedBytes = safeNonNegative(reading?.memoryBytes);
-
-    const finishedHelper = reading?.finished === true || (inspect !== null && hasFinished(inspect, awaited)) ? (true as const) : undefined;
-
-    const container: ContainerDiagnosis = {
+  const clean = (text: string) => truncate(redactDiagnosticText(hideSecrets(text, secrets), privateText), MAX_HEALTH_OUTPUT_CHARS);
+  let logs = 0;
+  const containers = await runPool(selected, CONCURRENCY, async (item, index) => {
+    const check = checks[index];
+    const reading = readings.find((row) => row.id === item.id);
+    const current = check?.State;
+    const ready = check && current ? containerReadiness(check) : reading?.readiness;
+    const state = current?.Status ?? reading?.state ?? item.state ?? 'unknown';
+    const status = current ? (current.Health?.Status ?? 'not-configured') : (reading?.health ?? 'unknown');
+    const started = validTimestamp(current?.StartedAt);
+    const finished = validTimestamp(current?.FinishedAt);
+    const last = current?.Health?.Log?.at(-1);
+    const oomKilled = ready?.oomKilled ?? null;
+    const exitCode = state === 'running' && !oomKilled && !current?.ExitCode ? null : (current?.ExitCode ?? null);
+    const finishedHelper = reading?.finished === true || Boolean(check && current && hasFinished(check, awaited));
+    const problem = !finishedHelper && failing(state, status, oomKilled);
+    let errorLines: LogEntry[] | undefined;
+    if (problem && docker && check && started && logs++ < MAX_FAILING_LOGS) {
+      const raw = await readContainerLog(docker, item.id, Math.ceil(Date.parse(started) / 1000), check.Config?.Tty === true, signal).catch(
+        () => null,
+      );
+      if (raw !== null) errorLines = extractErrorLines(hideSecrets(raw, secrets), privateText);
+    }
+    return {
       id: item.id,
       name: item.name,
-      service: inspect?.Config?.Labels?.['com.docker.compose.service'] ?? item.service,
+      service: check?.Config?.Labels?.['com.docker.compose.service'] ?? item.service,
       state,
-      since,
+      started,
+      since: (state === 'exited' || state === 'dead' ? finished : null) ?? started ?? 'unknown',
       exitCode,
-      exitMeaning,
-      restartCount,
+      exitMeaning: exitCodeMeaning(exitCode, oomKilled),
+      restartCount: ready?.restartCount ?? 'unknown',
       oomKilled,
-      health,
-      memory: { usedBytes, limitBytes },
-      ...(finishedHelper ? { finishedHelper } : {}),
-      ...(unreadable ? { unreadable: true as const } : {}),
-    };
-
-    return {
-      container,
-      failing: isContainerFailing(container),
-      rawLog: '',
-      mask,
-      stateError: typeof inspect?.State?.Error === 'string' ? mask(inspect.State.Error) : '',
-      tty: inspect?.Config?.Tty === true,
+      health: {
+        status,
+        failingStreak: ready?.failingStreak,
+        lastCheckExitCode: ready?.lastCheckExitCode,
+        lastCheckAt: ready?.lastCheckAt,
+        lastCheckIssue: ready?.lastCheckIssue,
+        healthcheckPort: ready?.healthcheckPort,
+        configuredPort: ready?.configuredPort,
+        ...(last?.Output && started && Date.parse(last.End) >= Date.parse(started) && { lastOutput: clean(last.Output) }),
+      },
+      memory: { usedBytes: reading?.memoryBytes ?? null, limitBytes: reading?.memoryLimitBytes ?? (check?.HostConfig?.Memory || null) },
+      ...(finishedHelper && { finishedHelper }),
+      ...(!current && { unreadable: true }),
+      ...(current?.Error && { error: clean(current.Error) }),
+      ...(errorLines?.length && { errorLines }),
+      ...(problem && !errorLines && { logsUnavailable: true }),
     };
   });
-
-  return { containers: results, omitted, unavailable };
-}
-
-async function diagnoseOne(
-  urn: string,
-  api: AgentApi,
-  logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>,
-  deps: DiagnosisDeps,
-  protect?: (text: string) => string,
-) {
-  const signal = deps.signal;
-  const [found, telemetry, tasksResponse, load, network] = await Promise.all([
-    api.get('/apps/:urn', { urn }) as Promise<InstalledApp>,
-    (api.get('/system/containers') as Promise<ContainerTelemetry>).catch(() => null),
-    (api.get('/tasks') as Promise<{ tasks?: TaskRecord[] }>).catch(() => null),
-    (api.get('/system/load') as Promise<SystemLoad>).catch(() => null),
-    appNetwork(api),
-  ]);
-
-  const tasks = Array.isArray(tasksResponse?.tasks) ? tasksResponse.tasks : [];
-  const privateText = maskSettings(found.app?.config, protect);
-  const failedTask = lastFailedTaskFor(appTasks(tasks, urn, found.app), urn, privateText);
-  const { addresses } = destinations(found, { ...network, tasks: new Map() });
-  if (stoppedOnPurpose(tasks, urn, found.app))
-    return {
-      app: urn,
-      name: found.info.name,
-      status: 'stopped',
-      intentional: true,
-      healthy: null,
-      summary: 'The last stop request succeeded.',
-      addresses,
-      containers: [],
-      causes: [],
-    };
-  if (!found.app || found.app.status === 'missing') {
-    const causes = detectCauses({ urn, app: null, info: found.info, containers: [], failedTask, load, privateText });
-    return {
-      app: urn,
-      name: String(found.info.name ?? urn),
-      installed: false,
-      status: 'not_installed',
-      healthy: false,
-      summary: failedTask ? `This app is not installed. The last ${failedTask.summary.action} task failed.` : 'This app is not installed.',
-      containers: [],
-      ...(failedTask ? { lastFailedTask: failedTask.summary } : {}),
-      causes,
-      ...(causes[0]?.next ? { next: causes[0].next } : {}),
-    };
-  }
-
-  const appTelemetry = telemetry?.available ? telemetry.containers.filter((item) => item.appUrn === urn) : [];
-  const { containers, omitted, unavailable } = await inspectAppContainers({
-    urn,
-    docker: deps.docker,
-    telemetry: appTelemetry,
-    signal,
-    privateText,
-  });
-
-  const failing = containers.filter((item) => item.failing).slice(0, MAX_FAILING_LOGS);
-  if (failing.length) {
-    if (hasDocker(deps.docker)) {
-      await runPool(failing, CONCURRENCY, async (item) => {
-        try {
-          const text = item.mask(await readContainerLog(deps.docker as Dockerode, item.container.id, item.tty, signal));
-          item.rawLog = text;
-          const lines = extractErrorLines(text, privateText);
-          if (lines.length) item.container.errorLines = lines;
-        } catch {
-          item.container.logsUnavailable = true;
-        }
-      });
-    } else {
-      const snapshot = await logs(LOG_TAIL_LINES, urn as AppUrn).catch(() => null);
-      if (snapshot?.text) {
-        const split = splitComposeLogs(
-          snapshot.text,
-          containers.map(({ container }) => ({ name: container.name, service: container.service })),
-        );
-        for (const item of failing) {
-          const text = split.get(item.container.name) || (failing.length === 1 ? snapshot.text : '');
-          item.rawLog = text;
-          const lines = extractErrorLines(text, privateText);
-          if (lines.length) item.container.errorLines = lines;
-        }
-      } else {
-        for (const item of failing) item.container.logsUnavailable = true;
-      }
-    }
-  }
-
-  const appStatus = String(found.app.status ?? 'unknown');
-  const pendingRestart = found.app.pendingRestart === true;
-  const activeContainers = containers.filter(({ container }) => !container.finishedHelper);
-  const missingContainers =
-    appStatus === 'running' &&
-    activeContainers.length === 0 &&
-    (hasDocker(deps.docker) ? !unavailable : telemetry?.available === true && telemetry.omitted === 0);
-  const hasFailingContainer = failing.length > 0;
-  const causes =
-    appStatus === 'running' && !pendingRestart && !hasFailingContainer && !missingContainers
-      ? []
-      : detectCauses({ urn, app: found.app, info: found.info, containers, failedTask, load, privateText });
   const partial =
-    unavailable ||
-    omitted > 0 ||
-    containers.some((item) => item.container.unreadable) ||
-    (!hasDocker(deps.docker) && (!telemetry?.available || !!telemetry.omitted));
-  const healthy = appStatus === 'running' && !pendingRestart && !hasFailingContainer && !missingContainers && causes.length === 0 && !partial;
-
-  const notes: string[] = [];
-  if (partial) notes.push('Some containers could not be checked.');
-  if (omitted > 0) notes.push(`${omitted} additional container(s) omitted.`);
-  if (missingContainers) notes.push('App status is running, but no running containers were found.');
-
-  let summary: string;
-  if (healthy) {
-    const anyChecked = activeContainers.some(({ container }) => container.health.status === 'healthy');
-    summary = anyChecked
-      ? 'The containers are running and configured health checks pass.'
-      : 'The containers are running. No health checks are configured.';
-  } else if (causes[0]) {
-    summary = causes[0].summary;
-  } else if (partial && !hasFailingContainer) {
-    summary = 'Orbis could not verify the container state. Try again when Docker responds.';
-  } else if (appStatus === 'stopped') {
-    summary = 'The app is stopped.';
-  } else if (pendingRestart) {
-    summary = 'The app is running but needs a restart to apply saved settings.';
-  } else if (missingContainers) {
-    summary = 'The app is marked running, but no containers are present.';
-  } else if (hasFailingContainer) {
-    summary = `${failing.length} container(s) are not healthy, but logs and state do not prove a specific cause.`;
-  } else {
-    summary = `The app is in state "${appStatus}".`;
-  }
-
-  const next = healthy
-    ? undefined
-    : (causes[0]?.next ?? (appStatus === 'stopped' || pendingRestart || missingContainers ? 'control_app' : 'get_app_logs'));
-
-  return {
-    app: urn,
-    name: String(found.info.name ?? urn),
-    status: appStatus,
-    ...(pendingRestart ? { pendingRestart: true } : {}),
-    healthy: partial && !hasFailingContainer ? null : healthy,
-    summary,
-    addresses,
-    ...(partial && { partial }),
-    containers: containers.map(({ container }) => container),
-    ...(failedTask ? { lastFailedTask: failedTask.summary } : {}),
-    causes,
-    ...(next ? { next } : {}),
-    ...(notes.length ? { notes } : {}),
-  };
+    !listed ||
+    items.length > selected.length ||
+    containers.some((c) => !c.finishedHelper && (c.unreadable || c.state === 'unknown' || c.health.status === 'unknown'));
+  return { containers, partial, clean };
 }
 
-async function diagnoseOverview(api: AgentApi, deps: DiagnosisDeps, protect?: (text: string) => string) {
-  const signal = deps.signal;
-  const [installedRes, telemetry, tasksResponse, load, network] = await Promise.all([
-    api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>,
+type Container = Awaited<ReturnType<typeof inspect>>['containers'][number];
+function causesOf(found: InstalledApp, failed: Container[], reason: string | undefined, percent?: number) {
+  const causes: Cause[] = [];
+  const custom = String(found.info.urn).endsWith(':_user');
+  const settings = custom ? 'set_app_overrides' : 'change_app_settings';
+  const lines = [reason, ...failed.flatMap((c) => [c.error, c.health.lastOutput, ...(c.errorLines ?? []).map((e) => e.line)])].filter(
+    (line): line is string => !!line,
+  );
+  const match = (pattern: RegExp) => [...new Set(lines.filter((line) => pattern.test(line)))].slice(0, 2);
+  const add = (code: string, summary: string, next: string, evidence: string[]) => {
+    if (evidence.length) causes.push({ code, summary, next, evidence: evidence.slice(0, 4) });
+  };
+  add(
+    'out_of_memory',
+    'Docker reports that a container ran out of memory.',
+    'set_app_overrides',
+    failed.filter((c) => c.oomKilled).map((c) => `${c.name} was killed for using too much memory.`),
+  );
+  add(
+    'port_in_use',
+    'Another process is using a required port.',
+    settings,
+    match(/\b(?:EADDRINUSE|address already in use|port(?: \d+)? (?:is )?already (?:allocated|in use))\b/i),
+  );
+  const disk = match(/\b(?:ENOSPC|no space left on device|disk full)\b/i);
+  if (disk.length && typeof percent === 'number') disk.push(`The server disk is ${percent}% full.`);
+  add('disk_full', 'A write failed for lack of space.', 'disk_use', disk);
+  add(
+    'wrong_architecture',
+    'The image or executable may not support this server architecture.',
+    'get_app',
+    match(/exec format error|no matching manifest for|unsupported architecture/i),
+  );
+  add(
+    'image_not_found',
+    'The registry could not supply the requested image.',
+    found.app ? (custom ? 'set_app_overrides' : 'update_app') : 'get_app',
+    match(/manifest (?:unknown|for .+ not found)|pull access denied|repository does not exist/i),
+  );
+  add(
+    'permission_denied',
+    'A container operation was denied. Check file and folder permissions.',
+    'set_app_overrides',
+    match(/\b(?:EACCES|EPERM|permission denied|operation not permitted|read-only file system)\b/i).filter((line) => !/\bbind\b/i.test(line)),
+  );
+  const missing = match(
+    /(?:missing|unset|required) (?:required )?env(?:ironment)? var(?:iable)?\b|env(?:ironment)? variable \S+ (?:is )?(?:required|missing|not set)/i,
+  );
+  const config = found.app?.config;
+  if (isRecord(config) && found.info.catalog_format !== 'umbrel')
+    for (const field of found.info.form_fields ?? []) {
+      if (
+        field.required &&
+        field.type !== 'random' &&
+        field.default === undefined &&
+        (config[field.env_variable] == null || config[field.env_variable] === '')
+      )
+        missing.push(`Missing required setting ${field.env_variable}`);
+    }
+  add('missing_variable', 'A required environment variable or app setting is missing.', settings, missing);
+
+  add(
+    'database_unreachable',
+    'The app could not connect to its database.',
+    'control_app',
+    match(/ECONNREFUSED|connection refused|could not connect|connection timed out/i).filter(
+      (line) => DB_CONTAINER_NAME.test(line) || /\b(database|postgres|mysql|redis|mongodb)\b/i.test(line),
+    ),
+  );
+  for (const { health: h, name, state } of failed) {
+    if (state === 'running' && h.status === 'unhealthy' && h.healthcheckPort && h.configuredPort && h.healthcheckPort !== h.configuredPort)
+      add('healthcheck_wrong', 'The failing health check uses a different port from the configured port.', 'set_app_overrides', [
+        `${name} checks ${h.healthcheckPort} but is configured for ${h.configuredPort}`,
+      ]);
+  }
+  if (!causes.length)
+    for (const c of failed) {
+      const evidence = [`${c.name} exited with code ${c.exitCode}`];
+      if (c.exitCode === 126 || c.exitCode === 127)
+        add('command_not_found', 'The startup command was missing or could not run.', 'set_app_overrides', evidence);
+      if (c.exitCode === 1 || c.exitCode === 139 || c.exitCode === 134)
+        add('container_crash', 'A container process exited with an error.', c.exitCode === 1 ? 'get_app_logs' : 'control_app', evidence);
+    }
+  return causes;
+}
+
+async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: AbortSignal, urn?: string, protect?: (text: string) => string) {
+  const [installed, telemetry, history, load, network] = await Promise.all([
+    urn
+      ? (api.get('/apps/:urn', { urn }) as Promise<InstalledApp>).then((app) => [app])
+      : (api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>).then((r) => r.installed),
     (api.get('/system/containers') as Promise<ContainerTelemetry>).catch(() => null),
-    (api.get('/tasks') as Promise<{ tasks?: TaskRecord[] }>).catch(() => null),
-    (api.get('/system/load') as Promise<SystemLoad>).catch(() => null),
+    (api.get('/tasks') as Promise<{ tasks: TaskRecord[] }>).catch(() => null),
+    (api.get('/system/load') as Promise<{ percentUsed: number }>).catch(() => null),
     appNetwork(api),
   ]);
-
-  const installed = Array.isArray(installedRes?.installed) ? installedRes.installed : [];
-  const tasks = Array.isArray(tasksResponse?.tasks) ? tasksResponse.tasks : [];
-  const containersByApp = new Map<string, ContainerReading[]>();
-  if (telemetry?.available) {
-    for (const item of telemetry.containers) {
-      if (!item.appUrn) continue;
-      const list = containersByApp.get(item.appUrn) ?? [];
-      list.push(item);
-      containersByApp.set(item.appUrn, list);
-    }
-  }
-
-  const stops = installed.filter(({ app, info }) => stoppedOnPurpose(tasks, String(info.urn), app));
-  const stopped = stops.slice(0, MAX_OVERVIEW_APPS).map((found) => ({
-    app: found.info.urn,
-    name: found.info.name,
-    intentional: true,
-    addresses: destinations(found, { ...network, tasks: new Map() }).addresses,
-  }));
-  const result = { stopped, stoppedCount: stops.length };
-  const unhealthyApps = installed.filter(({ app, info }) => {
-    if (!app || stoppedOnPurpose(tasks, String(info.urn), app)) return false;
-    const urn = String(info.urn ?? '');
-    if (app.status !== 'running' || app.pendingRestart === true) return true;
-    const list = containersByApp.get(urn) ?? [];
-    if (list.some(isTelemetryUnhealthy)) return true;
-    if (telemetry?.available && telemetry.omitted === 0 && list.length === 0) return true;
-    return false;
+  const rows = installed.map((found) => {
+    const app = String(found.info.urn);
+    const latest = latestTask(history?.tasks ?? [], found);
+    const readings = telemetry?.available ? telemetry.containers.filter((c) => c.appUrn === app) : [];
+    const status = found.app?.status;
+    const intentional = status === 'stopped' && latest?.action === 'stop' && latest.status === 'succeeded';
+    const data = { app, name: found.info.name ?? app, status, ...destinations(found, { ...network, tasks: new Map() }) };
+    return { found, readings, latest, intentional, data };
   });
-
-  if (!unhealthyApps.length) {
-    return {
-      ...result,
-      healthy: !telemetry?.available || telemetry.omitted ? null : true,
-      summary: installed.length
-        ? !telemetry?.available || telemetry.omitted
-          ? 'Some containers could not be checked.'
-          : stopped.length
-            ? 'No faults detected. Some apps were stopped by request.'
-            : 'All installed apps are healthy.'
-        : 'No apps are installed.',
-      installedCount: installed.length,
-      unhealthyCount: 0,
-      unhealthy: [],
-      ...(telemetry && !telemetry.available ? { notes: ['Container telemetry is unavailable.'] } : {}),
-    };
-  }
-
-  const selected = unhealthyApps.slice(0, MAX_OVERVIEW_APPS);
-  const omitted = unhealthyApps.length - selected.length;
-
-  const entries = await runPool(selected, CONCURRENCY, async ({ app, info, metadata }, index) => {
-    const urn = String(info.urn ?? '');
-    const appStatus = String(app?.status ?? 'unknown');
-    const pendingRestart = app?.pendingRestart === true;
-    const appTelemetry = containersByApp.get(urn) ?? [];
-    const privateText = maskSettings(app?.config, protect);
-    const failedTask = lastFailedTaskFor(appTasks(tasks, urn, app), urn, privateText);
-
-    const { containers } = await inspectAppContainers({
-      urn,
-      docker: hasDocker(deps.docker) && index < MAX_OVERVIEW_INSPECT ? deps.docker : undefined,
-      telemetry: appTelemetry,
+  async function check({ found, readings, latest, intentional, data }: (typeof rows)[number]) {
+    if (intentional) return { ...data, intentional, healthy: null, summary: 'The last stop request succeeded.', containers: [], causes: [] };
+    const present = found.app && data.status !== 'missing';
+    const { containers, partial, clean } = await inspect(
+      data.app,
+      present ? docker : undefined,
+      readings,
       signal,
-      privateText,
-    });
-
-    const causes = detectCauses({ urn, app, info, containers, failedTask, load, privateText });
-    const problemContainers = containers
-      .filter(({ failing }) => failing)
-      .map(({ container }) => ({
-        name: container.name,
-        service: container.service,
-        state: container.state,
-        ...(container.exitCode !== null ? { exitCode: container.exitCode, exitMeaning: container.exitMeaning } : {}),
-        ...(container.oomKilled === true ? { oomKilled: true } : {}),
-        ...(typeof container.restartCount === 'number' && container.restartCount > 0 ? { restartCount: container.restartCount } : {}),
-        health: container.health.status,
-      }));
-
-    const summary =
-      causes[0]?.summary ??
-      (appStatus === 'stopped'
-        ? 'App is stopped.'
-        : pendingRestart
-          ? 'Restart needed to apply saved settings.'
-          : problemContainers.length
-            ? `${problemContainers.length} container(s) unhealthy or not running.`
-            : `App is in state "${appStatus}".`);
-
-    const next = causes[0]?.next ?? (appStatus === 'stopped' || pendingRestart ? 'control_app' : 'diagnose_app');
-
+      maskSettings(found.app?.config, protect),
+    );
+    const active = containers.filter((c) => !c.finishedHelper);
+    const failed = active.filter((c) => failing(c.state, c.health.status, c.oomKilled));
+    const since = Math.max(0, ...active.map((c) => (c.started ? Date.parse(c.started) : 0)));
+    const failure = latest && ['failed', 'interrupted'].includes(latest.status ?? '') && taskTimestampMs(latest) > 0;
+    const lastFailedTask = failure
+      ? {
+          id: latest.id,
+          action: latest.action,
+          status: latest.status,
+          phase: latest.phase,
+          at: latest.finishedAt ?? latest.updatedAt,
+          reason: latest.error ? clean(latest.error) : 'unknown',
+          historical: taskTimestampMs(latest) < since || (data.status === 'running' && !failed.length),
+        }
+      : undefined;
+    const issue = data.status !== 'running' || failed.length > 0;
+    const causes = issue ? causesOf(found, failed, lastFailedTask?.historical ? undefined : lastFailedTask?.reason, load?.percentUsed) : [];
+    const healthy = issue || found.app?.pendingRestart ? false : partial ? null : active.length > 0;
+    function explain() {
+      if (causes[0]) return causes[0].summary;
+      if (!present) return 'This app is not installed.';
+      if (healthy === null) return 'Orbis could not verify the container state. Try again when Docker responds.';
+      if (healthy)
+        return active.some((c) => c.health.status === 'healthy')
+          ? 'The containers are running and configured health checks pass.'
+          : 'The containers are running. No health checks are configured.';
+      if (data.status !== 'running') return `The app is ${data.status}.`;
+      if (failed.length) return 'Some containers are not healthy. The cause is unknown.';
+      return found.app?.pendingRestart ? 'Restart the app to apply its saved settings.' : 'The app is marked running but no containers are present.';
+    }
+    const next = causes[0]?.next ?? (present ? (data.status === 'stopped' || found.app?.pendingRestart ? 'control_app' : 'get_app_logs') : 'get_app');
     return {
-      app: urn,
-      name: String(info.name ?? urn),
-      status: appStatus,
-      addresses: destinations({ app, info, metadata }, { ...network, tasks: new Map() }).addresses,
-      ...(pendingRestart ? { pendingRestart: true } : {}),
-      summary,
-      ...(problemContainers.length ? { containers: problemContainers } : {}),
-      ...(failedTask ? { lastFailedTask: failedTask.summary } : {}),
-      ...(causes.length ? { causes: causes.slice(0, 2) } : {}),
-      next,
+      ...data,
+      ...(!present && { installed: false, status: 'not_installed' }),
+      healthy,
+      summary: explain(),
+      ...(partial && present && { partial: true }),
+      containers: urn
+        ? containers
+        : failed.slice(0, 3).map(({ name, state, exitCode, exitMeaning, oomKilled }) => ({ name, state, exitCode, exitMeaning, oomKilled })),
+      ...(lastFailedTask && { lastFailedTask }),
+      causes: urn ? causes : causes.slice(0, 2),
+      ...(!healthy && { next }),
     };
-  });
-
+  }
+  if (urn && rows[0]) return check(rows[0]);
+  const stops = rows.filter((row) => row.intentional);
+  const stopped = stops.slice(0, MAX_OVERVIEW_APPS).map(({ data }) => ({ ...data, intentional: true }));
+  const concerns = rows.filter(
+    ({ data, readings, intentional }) =>
+      !intentional &&
+      (data.status !== 'running' ||
+        data.pendingRestart ||
+        !readings.length ||
+        readings.some((c) => unchecked(c) || (!c.finished && failing(c.state, c.health, c.readiness?.oomKilled)))),
+  );
+  const checked = await runPool(concerns.slice(0, MAX_OVERVIEW_APPS), 3, check);
+  const unhealthy = checked.filter((row) => row.healthy !== true);
+  const omitted = concerns.length - checked.length + stops.length - stopped.length;
+  const partial =
+    !telemetry?.available ||
+    !!telemetry.omitted ||
+    !!omitted ||
+    concerns.some((row) => row.readings.some(unchecked)) ||
+    unhealthy.some((row) => row.healthy === null);
+  const healthy = unhealthy.some((row) => row.healthy === false) ? false : partial || stops.length ? null : true;
   return {
-    healthy: false,
+    healthy,
     installedCount: installed.length,
-    ...result,
-    unhealthyCount: unhealthyApps.length,
-    unhealthy: entries,
-    ...(omitted > 0 ? { omitted } : {}),
-    ...(telemetry && !telemetry.available ? { notes: ['Container telemetry is unavailable.'] } : {}),
+    stopped,
+    stoppedCount: stops.length,
+    unhealthy,
+    unhealthyCount: unhealthy.length + concerns.length - checked.length,
+    ...(healthy && { summary: 'All installed apps are healthy.' }),
+    ...(partial && { partial: true }),
+    ...(omitted && { omitted }),
   };
 }
 
@@ -1120,13 +492,11 @@ export const diagnosisTools: Record<string, Tool> = {
     description:
       'Diagnose why an app or its containers fail, restart or stay stopped: addresses, container states, exit codes, health checks, memory, last failed task, redacted error log lines, ranked causes with evidence and the next tool to fix it. Omit app for a short list of all unhealthy or stopped apps.',
     input: { app: appInput },
-    run: async (input, { api, logs, docker, privateText }) => {
-      const signal = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
-      const deps = { docker, signal };
+    run: async (input, { api, docker, privateText, signal: parent }) => {
+      const timeout = AbortSignal.timeout(OVERALL_TIMEOUT_MS);
+      const signal = parent ? AbortSignal.any([timeout, parent]) : timeout;
       try {
-        return await interruptible<unknown>(signal, () =>
-          typeof input.app === 'string' ? diagnoseOne(input.app, api, logs, deps, privateText) : diagnoseOverview(api, deps, privateText),
-        );
+        return await interruptible<unknown>(signal, () => diagnose(api, docker, signal, input.app as string | undefined, privateText));
       } catch (error) {
         if (signal.aborted) throw new ToolError('Orbis could not finish checking the containers in time. Try a single app or read list_apps.');
         throw error;

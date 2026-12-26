@@ -25,6 +25,7 @@ type Fixture = {
   inspections?: Record<string, Partial<Dockerode.ContainerInspectInfo> | Error>;
   containerLogs?: Record<string, string | Buffer | Error>;
   composeLog?: string;
+  since?: number;
 };
 
 function frameDockerLog(lines: string, streamType: 1 | 2 = 2): Buffer {
@@ -63,7 +64,8 @@ function makeDocker(fixture: Fixture): Dockerode {
       }),
     })),
     modem: {
-      dial: vi.fn((opts: { path: string }, cb: (err: Error | null, res?: Readable) => void) => {
+      dial: vi.fn((opts: { path: string; options: { since: number } }, cb: (err: Error | null, res?: Readable) => void) => {
+        fixture.since = opts.options.since;
         const id = /\/containers\/([^/]+)\/logs/.exec(opts.path)?.[1] ?? '';
         const value = logs[id];
         if (value instanceof Error) {
@@ -974,7 +976,7 @@ describe('diagnose_app', () => {
     });
   });
 
-  it('falls back to compose logs and container telemetry when Dockerode is not available', async () => {
+  it('uses telemetry without showing uninspected Compose logs', async () => {
     const result = await runDiagnosis(
       { app: 'fallback:runtipi' },
       {
@@ -993,10 +995,11 @@ describe('diagnose_app', () => {
         state: 'restarting',
         since: 'unknown',
         exitCode: null,
-        errorLines: [{ line: 'Error: EACCES: permission denied, open "/data/db.sqlite"', count: 2 }],
+        unreadable: true,
       },
     ]);
-    expect(result.causes).toMatchObject([{ code: 'permission_denied', next: 'set_app_overrides' }]);
+    expect(result.causes).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain('db.sqlite');
   });
 
   it('explains exit codes accurately without inventing unknown meanings', () => {
@@ -1053,4 +1056,48 @@ describe('diagnose_app', () => {
     )) as { result: { isError?: boolean } };
     expect(badInput.result.isError).toBe(true);
   });
+});
+
+it.each(['Bind for 127.0.0.1:1234 failed: permission denied', 'database is missing', 'file is required'])(
+  'does not guess a port conflict or missing variable from %s',
+  async (error) => {
+    const result = await runDiagnosis(
+      { app: 'demo:runtipi' },
+      {
+        app: { status: 'stopped' },
+        tasks: [{ appUrn: 'demo:runtipi', id: 'bad', action: 'start', status: 'failed', finishedAt: '2026-12-26T12:00:00Z', error }],
+      },
+    );
+    expect(result.lastFailedTask).toMatchObject({ reason: error });
+    expect(JSON.stringify(result.causes)).not.toMatch(/port_in_use|missing_variable/);
+  },
+);
+it('restricts evidence to this container run and the latest lifecycle failure', async () => {
+  const fixture: Fixture = {
+    containers: [makeReading({ state: 'restarting' })],
+    inspections: { 'c-web': makeInspect({ State: makeState({ Status: 'restarting', Health: undefined }) }) },
+    tasks: ['backup', 'start'].map((action, index) => ({
+      appUrn: 'demo:runtipi',
+      id: action,
+      action,
+      status: 'failed',
+      finishedAt: index ? '2026-12-25T10:00:00Z' : '2026-12-26T12:00:00Z',
+      error: 'Port 443 is already in use',
+    })),
+  };
+  const result = await runDiagnosis({ app: 'demo:runtipi' }, fixture);
+  expect(result.causes).toEqual([]);
+  expect(fixture.since).toBe(Date.parse('2026-12-26T10:00:00Z') / 1000);
+});
+it('does not call undetermined container health healthy or read uninspected logs', async () => {
+  const fixture: Fixture = {
+    installed: [{ app: { status: 'running' }, info: { urn: 'demo:runtipi' }, metadata: {} }],
+    containers: [makeReading({ health: 'unknown' })],
+    containerLogs: { 'c-web': 'ERROR private-override-value' },
+  };
+  expect(await runDiagnosis({}, fixture)).toMatchObject({ partial: true, healthy: null });
+  fixture.containers = [makeReading({ state: 'restarting' })];
+  const result = await runDiagnosis({ app: 'demo:runtipi' }, fixture);
+  expect(JSON.stringify(result)).not.toContain('private-override-value');
+  expect(fixture.since).toBeUndefined();
 });
