@@ -7,8 +7,8 @@ import { AssistantOverview } from '../assistant-overview';
 
 it('projects a bounded, account-specific summary from existing dashboard reads', () => {
   const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
-  const record = (path: string, value: unknown, method = 'GET') => {
-    const request = { method, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
+  const record = (path: string, value: unknown, method = 'GET', agent?: object) => {
+    const request = { method, agent, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
     overview
       .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => of(value) })
       .subscribe();
@@ -32,6 +32,7 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   });
   record('system/load', { diskStatus: 'current', diskSize: 40, percentUsed: 18, memoryTotal: 8, percentUsedMemory: 34, private: 'raw' });
   record('system/platform-access', { state: 'connected', dashboard: 'ready', dashboardUrl: 'https://me:raw@node.test/?key=raw' });
+  record('apps/installed', { installed: [] }, 'GET', { name: 'Assistant' });
   const snapshot = overview.snapshot(1) ?? '';
   expect(Buffer.byteLength(snapshot)).toBeLessThanOrEqual(1800);
   expect(snapshot).not.toMatch(/raw|demo12|observedAt/);

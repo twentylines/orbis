@@ -37,13 +37,12 @@ const descriptions: Record<string, string> = {
   control_app: 'Start, stop or restart by name. Returns the task outcome.',
   open_app: 'Open a running app by name in Orbis.',
   list_orbis_actions:
-    'Find settings, backup, restore, transfer, pairing, updates, themes, widgets, network, accounts or other tools. Use short keywords or exact name for schemas.',
+    'Find settings, backup, restore, transfer, pairing, updates, themes, widgets, network, accounts or other tools. Use short keywords or exact name (without tool.) for schemas.',
   run_orbis_action:
     'Call known actions directly, e.g. task_alerts or sentinel_status. Search unknown names with list_orbis_actions. For tool.* send arguments in body. Use named text params and query, private references in proof.',
   current_work: 'Resume with mode, steps and recent dashboard data. Missing data is unknown.',
   ask_person:
-    'Supply options or fields for missing information. Never offer approval options. Call the action itself or send tool and arguments here.',
-
+    'Supply options or fields for missing information. Never offer approval options. Call the action directly or send tool and arguments here.',
   get_server: 'IP, HTTPS, Tailscale and diagnostics. For status, hardware or reachability use show_view source server directly.',
 };
 

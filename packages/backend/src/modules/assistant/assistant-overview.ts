@@ -137,7 +137,7 @@ export class AssistantOverview implements NestInterceptor {
         return next.handle();
       return next.handle().pipe(tap({ next: () => this.clear(), error: () => this.clear() }));
     }
-    if (!paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
+    if (request.agent || !paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
     const id = request.user.id;
     return next.handle().pipe(
       tap((value) => {
@@ -214,7 +214,7 @@ export class AssistantOverview implements NestInterceptor {
               status: app?.status,
               version: info.version,
               urls: addresses.filter((item) => item.reachable !== false).map((item) => item.url),
-              ...(app?.pendingRestart && { restartPending: true }),
+              ...(app?.pendingRestart === true && { restartPending: true }),
             };
           return [
             info.urn,
