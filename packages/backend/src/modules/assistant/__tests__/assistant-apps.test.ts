@@ -1,3 +1,4 @@
+import timers from 'node:timers/promises';
 import { PassThrough } from 'node:stream';
 import { acquireBackupMaintenance } from '@/common/backup-maintenance';
 import fs from 'node:fs/promises';
@@ -60,7 +61,10 @@ it('only addresses labelled services on the installed project and shared network
       'com.docker.compose.service': 'web',
     },
     State: 'running',
-    Ports: [{ Type: 'tcp', PublicPort: 8080, PrivatePort: 80 }],
+    Ports: [
+      { Type: 'tcp', PublicPort: 8080, PrivatePort: 80 },
+      { Type: 'tcp', PublicPort: 53, PrivatePort: 53 },
+    ],
     HostConfig: { NetworkMode: name },
     NetworkSettings: { Networks: { [name]: { IPAddress: '172.18.0.3' } } },
   };
@@ -75,6 +79,8 @@ it('only addresses labelled services on the installed project and shared network
   });
   const places = await endpoints(docker, 'photos:store', 8080, AbortSignal.timeout(500));
   expect(places).toHaveLength(1);
+  row.Ports.reverse();
+  expect(await endpoints(docker, 'photos:store', 8080, AbortSignal.timeout(500))).toEqual(places);
   expect(select(places, 'web')).toMatchObject({ ip: '172.18.0.3', main: 80 });
   expect(() => select(places, 'other')).toThrow();
   row.HostConfig.NetworkMode = 'host';
@@ -191,3 +197,46 @@ it.each(['list', 'inspect', 'create', 'start', 'stream', 'result', 'timeout'])(
     expect(files.existsSync(path.join(DATA_DIR, 'state/app-changes', app))).toBe(false);
   },
 );
+
+it('waits for startup inside one call and never replays an ambiguous write or a permanent refusal', async () => {
+  const { whenReady } = await import('../assistant-network');
+  const signal = AbortSignal.timeout(5000);
+  const send = vi
+    .fn()
+    .mockRejectedValueOnce(Object.assign(new Error(), { code: 'ECONNREFUSED' }))
+    .mockResolvedValueOnce({ status: 503 })
+    .mockResolvedValue({ status: 200 });
+  expect(await whenReady(send, signal, true)).toMatchObject({ status: 200 });
+  expect(send).toHaveBeenCalledTimes(3);
+  for (const status of [400, 401, 403, 404, 500, 503]) {
+    const write = vi.fn().mockResolvedValue({ status });
+    await whenReady(write, signal, false);
+    expect(write).toHaveBeenCalledOnce();
+  }
+  const post = vi
+    .fn()
+    .mockRejectedValueOnce(Object.assign(new Error(), { code: 'ECONNREFUSED' }))
+    .mockResolvedValue({ status: 201 });
+  expect(await whenReady(post, signal, false)).toMatchObject({ status: 201 });
+  expect(post).toHaveBeenCalledTimes(2);
+  const lost = vi.fn().mockRejectedValue(Object.assign(new Error(), { code: 'ECONNRESET' }));
+  await expect(whenReady(lost, signal, false)).rejects.toMatchObject({ code: 'ECONNRESET' });
+  expect(lost).toHaveBeenCalledOnce();
+});
+it('bounds and cancels waits even if the app never becomes ready', async () => {
+  const { whenReady } = await import('../assistant-network');
+  const wait = vi.fn().mockResolvedValue({ status: 503 });
+  const stop = new AbortController();
+  const task = whenReady(wait, stop.signal, true);
+  stop.abort();
+  await expect(task).rejects.toThrow();
+  const sleep = vi.spyOn(timers, 'setTimeout').mockResolvedValue(undefined);
+  try {
+    const reply = whenReady(wait, new AbortController().signal, true);
+
+    expect(await reply).toEqual({ status: 503 });
+    expect(wait.mock.calls.length).toBeLessThanOrEqual(13);
+  } finally {
+    sleep.mockRestore();
+  }
+});

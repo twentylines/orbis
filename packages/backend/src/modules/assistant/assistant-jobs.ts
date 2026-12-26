@@ -60,6 +60,7 @@ export async function taskResult(
   id: string,
   task: TaskRecord | NonNullable<Awaited<ReturnType<typeof jobStatus>>>,
   secrets?: Secrets,
+  ready?: (app: string) => Promise<boolean | undefined>,
 ) {
   let text = task.error;
   if (task.status === 'succeeded' && 'appUrn' in task && (tool === 'install_app' || task.portChanges?.length)) {
@@ -69,6 +70,8 @@ export async function taskResult(
       text = task.portChanges?.map((change) => portNotice(change, task.displayName ?? task.appUrn, task.action)).join(' ') || text;
     }
   }
-  const result = text || `Task ${id} ${task.status}.`;
+  let result = text || `Task ${id} ${task.status}.`;
+  if (task.status === 'succeeded' && tool === 'install_app' && 'appUrn' in task && ready && (await ready(task.appUrn).catch(() => false)) === false)
+    result += ' The app was installed but its web service is not ready yet. Check app_places before setup.';
   return hideSecretLines(secrets?.mask(result, true) ?? result).slice(0, 4000);
 }

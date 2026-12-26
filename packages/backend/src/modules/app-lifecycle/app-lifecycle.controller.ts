@@ -104,11 +104,13 @@ export class AppLifecycleController {
     @Body() body: AppFormBody,
     @Query('requireNew') requireNew?: string,
     @Query('repository') repository?: string,
+    @Query('previous') previous?: string,
   ) {
     const res = await this.appLifecycleService.installApp({
       appUrn: castAppUrn(urn),
       form: body,
       requireNew: requireNew === 'true',
+      ...(requireNew === 'true' && { previous: previous && /^[a-f0-9]{32}$/.test(previous) ? previous : 'none' }),
       ...(repository && { repository }),
       userId: request.user?.id,
     });

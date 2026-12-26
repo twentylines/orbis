@@ -12,7 +12,7 @@ import { isRecord } from '@/common/values';
 import type { TaskRecord as AppTask } from '@runtipi/common/schemas/task-history';
 import { isIP } from 'node:net';
 import { listeners, overlaps, own, portNotice, reason } from '../docker/published-ports';
-import { appContainers } from '../docker/app-containers';
+import { appContainers, removableInstallContainer } from '../docker/app-containers';
 import { joinLogFrames, readBoundedLog } from '../docker/container-logs';
 import { awaitedHelpers, hasFinished } from '../docker/finished-containers';
 import { hideSecrets } from '../tasks/task-failure';
@@ -24,7 +24,7 @@ type Input = Record<string, unknown>;
 type TaskRecord = {
   id: string;
   appUrn?: string;
-  server?: string;
+  server?: string | AppTask['server'];
   action?: string;
   status?: string;
   phase?: string;
@@ -379,6 +379,51 @@ function causesOf(found: InstalledApp, failed: Container[], reason: string | und
   return causes;
 }
 
+export async function installationConflict(docker: Dockerode | undefined, task: TaskRecord, stop?: AbortSignal) {
+  if (task.action !== 'install' || task.status !== 'failed' || task.server || !task.appUrn) return;
+  const name = /container name ["']?\/?([a-z0-9_.-]+)["']? is already in use/i.exec(task.error ?? '')?.[1];
+  if (!name) return;
+  const unknown = { name, occupied: null, summary: 'Docker could not confirm whether the container name is still in use.' };
+  if (!docker) return unknown;
+  const signal = AbortSignal.any([AbortSignal.timeout(2000), ...(stop ? [stop] : [])]);
+  try {
+    const rows = await interruptible(signal, () => docker.listContainers({ all: true, size: true, filters: { name: [name] }, abortSignal: signal }));
+    const current = rows.find((row) => row.Names.includes('/' + name));
+    if (!current)
+      return {
+        name,
+        occupied: false,
+        next: 'install_app',
+        summary: 'The conflicting container is gone. Read get_app and retry install_app. No cleanup is needed.',
+      };
+    const labels = current.Labels;
+    const project = labels?.['com.docker.compose.project'];
+    const managed = labels?.['runtipi.managed'] === 'true' && labels['runtipi.appurn'];
+    const owner =
+      managed && /^[\w-]+:[\w-]+$/.test(managed)
+        ? 'Orbis app ' + managed
+        : project && /^[\w.-]{1,128}$/.test(project)
+          ? 'Compose project ' + project
+          : 'Unknown creator';
+    const removable = removableInstallContainer(current, task.appUrn as AppUrn);
+    return {
+      name,
+      occupied: true,
+      state: current.State,
+      owner,
+      removable,
+      ...(removable
+        ? {
+            next: 'install_app',
+            summary: 'Install again to remove this empty, stopped Orbis container and retry in one approval. Volumes and app data stay.',
+          }
+        : { summary: 'The container is in use, contains data or does not belong to this install. Leave it alone.' }),
+    };
+  } catch {
+    return unknown;
+  }
+}
+
 async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: AbortSignal, urn?: string, protect?: (text: string) => string) {
   const [{ installed, omitted: missing = 0 }, telemetry, history, load, network] = await Promise.all([
     urn
@@ -440,6 +485,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
           historical: taskTimestampMs(latest) < since || (data.status === 'running' && !failed.length),
         }
       : undefined;
+    const blocker = !present && latest ? await installationConflict(docker, latest, signal) : undefined;
     const issue = data.status !== 'running' || failed.length > 0;
     const causes = issue ? causesOf(found, failed, lastFailedTask?.historical ? undefined : lastFailedTask?.reason, load?.percentUsed) : [];
     const conflict = causes.find((c) => c.code === 'port_in_use');
@@ -449,6 +495,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
     }
     const healthy = issue || found.app?.pendingRestart ? false : partial ? null : active.length > 0;
     function explain() {
+      if (blocker) return blocker.summary;
       if (causes[0]) return causes[0].summary;
       if (!present) return 'This app is not installed.';
       if (healthy === null) return 'Orbis could not verify the container state. Try again when Docker responds.';
@@ -460,7 +507,11 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
       if (failed.length) return 'Some containers are not healthy. The cause is unknown.';
       return found.app?.pendingRestart ? 'Restart the app to apply its saved settings.' : 'The app is marked running but no containers are present.';
     }
-    const next = causes[0]?.next ?? (present ? (data.status === 'stopped' || found.app?.pendingRestart ? 'control_app' : 'get_app_logs') : 'get_app');
+    const next = blocker
+      ? 'next' in blocker
+        ? blocker.next
+        : 'get_task'
+      : (causes[0]?.next ?? (present ? (data.status === 'stopped' || found.app?.pendingRestart ? 'control_app' : 'get_app_logs') : 'get_app'));
     return {
       ...data,
       ...(!present && { installed: false, status: 'not_installed' }),
@@ -471,6 +522,7 @@ async function diagnose(api: AgentApi, docker: Dockerode | undefined, signal: Ab
         ? containers
         : failed.slice(0, 3).map(({ name, state, exitCode, exitMeaning, oomKilled }) => ({ name, state, exitCode, exitMeaning, oomKilled })),
       ...(lastFailedTask && { lastFailedTask }),
+      ...(blocker && { conflict: blocker }),
       ...(latest?.portChanges?.length && { portChanges: latest.portChanges.map((notice) => portNotice(notice, String(data.name), latest.action)) }),
       causes: urn ? causes : causes.slice(0, 2),
       ...(!healthy && { next }),
@@ -513,7 +565,7 @@ export const diagnosisTools: Record<string, Tool> = {
     access: 'view',
     title: 'Diagnose an app',
     description:
-      'Diagnose why an app or its containers fail, restart or stay stopped: addresses, container states, exit codes, health checks, memory, last failed task, redacted error log lines, ranked causes with evidence and the next tool to fix it. Omit app for a short list of all unhealthy or stopped apps.',
+      'Diagnose why an app or its containers fail, restart or stay stopped: addresses, container states, exit codes, health checks, memory, last failed task, redacted error log lines, ranked causes with evidence and the next tool to fix it. Pass the app id even after a failed install to check who currently owns a conflicting container name. Omit app for unhealthy or stopped installs.',
     input: { app: appInput },
     run: async (input, { api, docker, privateText, signal: parent }) => {
       const timeout = AbortSignal.timeout(OVERALL_TIMEOUT_MS);

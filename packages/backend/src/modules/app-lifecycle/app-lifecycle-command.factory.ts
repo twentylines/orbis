@@ -153,7 +153,7 @@ export class AppLifecycleCommandFactory {
 
     switch (command) {
       case 'install':
-        return new InstallAppCommand(this.moduleRef, this.docker, eventData.requestId, ownership);
+        return new InstallAppCommand(this.moduleRef, this.docker, eventData.requestId, ownership, eventData.previous);
       case 'start':
         return new StartAppCommand(this.moduleRef, this.docker, eventData.requestId);
       case 'stop':

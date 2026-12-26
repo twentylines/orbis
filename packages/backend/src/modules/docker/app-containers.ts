@@ -1,3 +1,4 @@
+import { revisionOf } from '@/common/revision';
 import { UUID_V4 } from '@/common/values';
 import { setTimeout as delay } from 'node:timers/promises';
 import type Dockerode from 'dockerode';
@@ -53,20 +54,38 @@ export async function removeAppContainers(docker: Dockerode, appUrn: AppUrn) {
   if ((await appContainers(docker, appUrn)).own.length) throw new Error('Docker did not remove all containers of this app. Try again.');
 }
 
-export async function cleanPreviousInstall(docker: Dockerode, urn: AppUrn, verify: () => Promise<void>) {
-  const containers = await appContainers(docker, urn, AbortSignal.timeout(650)).catch(() => undefined);
-  for (const { Id, Labels } of containers?.own ?? []) {
-    if (
-      Labels['com.docker.compose.project'] !== urn.replace(':', '_') ||
-      Labels['runtipi.appurn'] !== urn ||
-      Labels['runtipi.managed'] !== 'true' ||
-      !UUID_V4.test(Labels['io.orbis.app-update.stage'] ?? '')
-    )
-      continue;
+export function removableInstallContainer(one: Dockerode.ContainerInfo, urn: AppUrn) {
+  const labels = one.Labels;
+  return (
+    /^[a-f0-9]{64}$/.test(one.Id) &&
+    (one.State === 'created' || one.State === 'exited') &&
+    'SizeRw' in one &&
+    one.SizeRw === 0 &&
+    labels?.['com.docker.compose.project'] === urn.replace(':', '_') &&
+    labels['runtipi.appurn'] === urn &&
+    labels['runtipi.managed'] === 'true' &&
+    UUID_V4.test(labels['io.orbis.app-update.stage'] ?? '')
+  );
+}
+
+export async function reviewPreviousInstall(docker: Dockerode, urn: AppUrn) {
+  const containers = await docker.listContainers({ all: true, size: true, filters: appResourceFilters(urn), abortSignal: AbortSignal.timeout(1500) });
+  const stopped = containers.filter((one) => removableInstallContainer(one, urn)).sort((a, b) => a.Id.localeCompare(b.Id));
+  if (!stopped.length) return;
+  const ids = stopped.map((one) => one.Id);
+  const names = stopped.map((one) => one.Names[0]?.replace(/^\//, '') || one.Id.slice(0, 12));
+  return { ids, names, revision: revisionOf({ ids, names }) };
+}
+
+export async function cleanPreviousInstall(docker: Dockerode, urn: AppUrn, verify: () => Promise<void>, reviewed?: string) {
+  const previous = await reviewPreviousInstall(docker, urn).catch(() => undefined);
+  if (!previous) return;
+  if (reviewed !== undefined && reviewed !== previous.revision) throw new Error('The leftover containers have changed. Review this install again.');
+  for (const id of previous.ids) {
     await verify();
     await docker
-      .getContainer(Id)
-      .remove({ force: true })
+      .getContainer(id)
+      .remove({ force: false, v: false })
       .catch((error: unknown) => {
         if (status(error) !== 404) throw error;
       });

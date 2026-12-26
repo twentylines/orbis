@@ -1174,3 +1174,37 @@ it('reports an automatic port change with the running address', async () => {
     portChanges: ['At installation, port 8079 was in use, so Demo was assigned port 8080.'],
   });
 });
+
+it('checks the current owner of a conflicting name before recommending cleanup or a retry', async () => {
+  const name = 'demo_runtipi-demo-1';
+  const task = {
+    id: 'task',
+    action: 'install',
+    status: 'failed',
+    appUrn: 'demo:runtipi',
+    finishedAt: 'now',
+    error: 'The container name "/' + name + '" is already in use by container "abc".',
+  };
+  const container = { Id: 'a'.repeat(64), Names: ['/' + name], State: 'created', SizeRw: 0, Labels: { 'com.docker.compose.project': 'foreign' } };
+  const listContainers = vi.fn().mockResolvedValue([]);
+  const run = async () =>
+    agentTools.get_task?.run(
+      { task: 'task' },
+      fromPartial({ api: { get: vi.fn().mockResolvedValue({ tasks: [task] }) }, docker: { listContainers } }),
+    );
+  expect(await run()).toMatchObject({ conflict: { name, occupied: false, next: 'install_app' } });
+  listContainers.mockResolvedValue([container]);
+  expect(await run()).toMatchObject({ conflict: { name, owner: 'Compose project foreign', occupied: true, removable: false } });
+  const Labels = {
+    'com.docker.compose.project': 'demo_runtipi',
+    'runtipi.appurn': 'demo:runtipi',
+    'runtipi.managed': 'true',
+    'io.orbis.app-update.stage': '35771799-ca86-4967-b558-eec9aaa7a89d',
+  };
+  listContainers.mockResolvedValue([{ ...container, Labels }]);
+  expect(await run()).toMatchObject({ conflict: { name, removable: true, next: 'install_app' } });
+  listContainers.mockResolvedValue([{ ...container, Labels, State: 'running' }]);
+  expect(await run()).toMatchObject({ conflict: { name, removable: false } });
+  listContainers.mockRejectedValue(Error('offline'));
+  expect(await run()).toMatchObject({ conflict: { name, occupied: null } });
+});

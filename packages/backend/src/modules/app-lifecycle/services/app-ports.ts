@@ -1,3 +1,4 @@
+import { reviewPreviousInstall } from '../../docker/app-containers';
 import { setTimeout as delay } from 'node:timers/promises';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -32,7 +33,15 @@ import type { AppEventFormInput } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 
 const selection = new AsyncMutex();
-type Choice = { unknown?: boolean; notices: PortNotice[]; error?: string; port?: number; field?: string; changes?: Record<string, number> };
+type Choice = {
+  previous?: { names: string[]; revision: string };
+  unknown?: boolean;
+  notices: PortNotice[];
+  error?: string;
+  port?: number;
+  field?: string;
+  changes?: Record<string, number>;
+};
 type Plan = Choice & { bindings?: Listener[]; retry?: boolean };
 
 async function bounded<T>(operation: Promise<T>) {
@@ -66,7 +75,8 @@ export class AppPorts {
         const choice = await this.review(urn, info, form, app ? 'settings' : 'install', false);
         if (choice) {
           const { notices, error, port, field, changes } = choice;
-          return { notices, error, port, field, changes };
+          const previous = app ? undefined : await reviewPreviousInstall(this.docker, urn).catch(() => undefined);
+          return { notices, error, port, field, changes, ...(previous && { previous: { names: previous.names, revision: previous.revision } }) };
         }
       }
     } catch {

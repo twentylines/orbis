@@ -69,6 +69,22 @@ export class AssistantToolsController {
         body.params.name = 'choose_look';
         body.params.arguments = { look: isRecord(sent) && typeof sent.id === 'string' && sent.id !== 'orbis' ? sent.id : 'default' };
       }
+      if (body.params.name === 'run_orbis_action' && isRecord(body.params.arguments)) {
+        const { action, body: input, server, ...other } = body.params.arguments;
+        if (
+          typeof action === 'string' &&
+          action.startsWith('tool.') &&
+          typeof server === 'string' &&
+          !Object.keys(other).length &&
+          (input === undefined || isRecord(input))
+        ) {
+          const target = action.slice(5);
+          if (pairedTool(target)) {
+            body.params.name = target;
+            body.params.arguments = { ...input, server };
+          }
+        }
+      }
       const { name, arguments: args } = body.params;
       const over = typeof name === 'string' ? agent.person.begins?.(name, isRecord(args) ? args : {}) : undefined;
       if (over) response.once('close', over);
@@ -153,10 +169,10 @@ export class AssistantToolsController {
             inputSchema: objectSchema(target, ['id']),
           });
       for (const tool of reply.result.tools)
-        if (pairedTool(tool.name)) {
+        if (pairedTool(tool.name) || tool.name === 'run_orbis_action') {
           tool.inputSchema.properties = {
             ...tool.inputSchema.properties,
-            server: { type: 'string', maxLength: 64, description: 'Paired server name or id. Omit for this server.' },
+            server: { type: 'string', maxLength: 64 },
           };
         }
       reply.result.tools.push({
@@ -164,6 +180,7 @@ export class AssistantToolsController {
         description: 'List paired servers, addresses, roles, online status, versions and incoming assistant permissions.',
         inputSchema: objectSchema({}),
       });
+      reply.result.tools = reply.result.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
     }
     return reply ? response.status(200).json(reply) : response.status(202).end();
   }
