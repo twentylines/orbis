@@ -40,7 +40,7 @@ const surfaces: Record<string, Surface> = {
   'components/layouts/dashboard/layout.tsx': { parts: ['desktop', 'taskbar'], template: 'shell' },
   'components/layouts/dashboard/route-content.tsx': { inside: 'desktop/route-loading.tsx' },
   'components/layouts/dashboard/session.tsx': { inside: 'components/recovery-progress/recovery-scene.tsx' },
-  'components/notifications/orbis-toaster.tsx': { parts: ['notification', 'notification.text', 'notification.actions', 'notification.close'] },
+  'components/notifications/orbis-toaster.tsx': { parts: ['notification', 'notification.actions', 'notification.close'] },
   'components/providers/providers.tsx': { inside: 'components/error/error-page.tsx' },
   'components/recovery-progress/operation-boundary.tsx': { inside: 'components/recovery-progress/recovery-scene.tsx' },
   'components/recovery-progress/recovery-scene.tsx': { parts: ['shutdown.text', 'shutdown.icon'], template: 'question' },
@@ -70,6 +70,7 @@ const surfaces: Record<string, Surface> = {
   'desktop/wallpaper.tsx': { parts: ['wallpaper'] },
   'modules/app/components/dialogs/update-settings-dialog/app-settings-editor.tsx': { inside: 'components/ui/Dialog/Dialog.tsx' },
   'modules/app/pages/app-preview-layout.tsx': { parts: ['notice', 'notice.text', 'page.detail'] },
+  'modules/ask/ask-call.tsx': { parts: ['notification.title', 'notification.actions', 'chat.note'] },
   'modules/ask/ask-picker.tsx': { parts: ['popover'] },
   'modules/ask/ask-ring.tsx': { unseen: 'The light around the field in the bar of Orbis.' },
   'modules/ask/ask-view.tsx': { parts: ['chat.note'] },
@@ -137,6 +138,10 @@ it.each(Object.entries(surfaces))('%s has what the list says', (file, surface) =
     expect(text).toMatch(new RegExp(`part(?:=|: ?)\\{?[^\\n]*["'\` ]${part.replaceAll('.', '\\.')}["'\` ]`));
   }
   if (surface.template) expect(templateNames).toContain(surface.template);
+});
+
+it('gives the words of every notification to the theme', () => {
+  expect(read('components/notifications/notice-text.tsx').match(/part(?:=|: )['"]notification\.text['"]/g)).toHaveLength(2);
 });
 
 it('every address is a page a theme has a template for, or one of the surfaces above', () => {
