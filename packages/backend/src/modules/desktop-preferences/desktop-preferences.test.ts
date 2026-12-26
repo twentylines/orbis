@@ -60,6 +60,28 @@ describe('desktop preferences', () => {
     expect((await app.get(DesktopPreferencesService).read(9876)).mode).toBe('dark');
   });
 
+  it('keeps what Turn off and Restart control for this account, through an older browser and a settings backup', async () => {
+    const file = path.join(directory, 'state', 'desktop', '7.json');
+    const service = app.get(DesktopPreferencesService);
+    const put = (body: object) =>
+      request(app.getHttpServer())
+        .put('/desktop-preferences')
+        .set('Authorization', 'Bearer test')
+        .send({ ...DEFAULT_DESKTOP_PREFERENCES, ...body });
+    try {
+      expect((await put({}).expect(200)).body).not.toHaveProperty('powerControl');
+      expect((await put({ powerControl: 'server' }).expect(200)).body.powerControl).toBe('server');
+      expect((await put({ preset: 'forest' }).expect(200)).body).toMatchObject({ powerControl: 'server', preset: 'forest' });
+      await put({ powerControl: 'everything' }).expect(400);
+      const sections = splitSettingsPreferences(await service.backupSnapshot(7));
+      expect(mergeSettingsPreferences(DEFAULT_DESKTOP_PREFERENCES, sections).powerControl).toBe('server');
+      expect((await put({ powerControl: 'orbis' }).expect(200)).body.powerControl).toBe('orbis');
+      expect(await service.read(8)).not.toHaveProperty('powerControl');
+    } finally {
+      await fs.rm(file, { force: true });
+    }
+  });
+
   it('defaults logical processors on and persists an explicit off choice through authenticated PUT, disk and GET', async () => {
     const file = path.join(directory, 'state', 'desktop', '7.json');
     const authorization = 'Bearer test';

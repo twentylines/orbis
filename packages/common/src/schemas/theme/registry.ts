@@ -859,6 +859,18 @@ export const data = {
   'question.danger': { type: 'flag', in: ask, about: 'Data or access can be lost.' },
   'question.sign': { type: 'text', in: ask, values: ['question', 'warning', 'info'], about: 'Which sign belongs to it.' },
   'question.icon': { type: 'image', in: ask, about: 'The picture of that sign, message.question, message.warning or message.info in "icons".' },
+  'power.target': {
+    type: 'text',
+    in: ending,
+    values: ['orbis', 'server'],
+    about: 'What restart and turn-off act on. An operator chooses it in Settings, Orbis is the default.',
+  },
+  'power.title': {
+    type: 'text',
+    in: ending,
+    about: 'A true title: Turn off Orbis, Turn off this server, or Log out for an account that may do no more.',
+  },
+  'power.text': { type: 'text', in: ending, about: 'Whether the apps keep running, in one sentence.' },
   'choice.detail': { type: 'text', in: ['power'], about: 'What the choice in <slot name="choice"/> does.' },
   'session.reason': {
     type: 'text',
@@ -1128,6 +1140,8 @@ export const actions = {
   'turn-off-server': { target: null, about: 'Turns the server off, after a question in Sentinel.' },
   'restart-orbis': { target: null, about: 'Restarts Orbis alone, after a question in Sentinel. The server and its apps stay on.' },
   'turn-off-orbis': { target: null, about: 'Turns Orbis alone off, after a question in Sentinel. The server and its apps stay on.' },
+  restart: { target: null, in: ending, about: 'Restarts what power.target names. Prefer it here to restart-orbis and restart-server.' },
+  'turn-off': { target: null, in: ending, about: 'Turns off what power.target names. Prefer it here to turn-off-orbis and turn-off-server.' },
   'confirm-choice': { target: null, in: ['power'], about: 'Does what <slot name="choice"/> shows.' },
   cancel: { target: null, in: ['power'], about: 'Closes this box.' },
   'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
@@ -1188,7 +1202,7 @@ export const appActions = [
 ] as const satisfies readonly ActionName[];
 export type AppActionName = (typeof appActions)[number];
 /** What the box of power.html is there for. */
-export const endings = ['log-out', 'suspend-orbis', 'restart-server', 'turn-off-server'] as const satisfies readonly ActionName[];
+export const endings = ['log-out', 'suspend-orbis', 'restart', 'turn-off'] as const satisfies readonly ActionName[];
 export type Ending = (typeof endings)[number];
 /** They only work where there is a window around them. */
 export const windowActions: readonly ActionName[] = ['minimise-window', 'maximise-window', 'restore-window', 'close-window'];

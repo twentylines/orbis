@@ -123,6 +123,7 @@ Both may offer <part name="button" action="open-sentinel">, no other action. <pa
 question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
 power.html is the box behind action="power": <repeat items="choices"><part name="power.choice">{title}</part></repeat> with one press for each, or
 <slot name="choice"/> with action="confirm-choice". It needs a button with action="cancel".
+action="restart" and action="turn-off" follow the choice of the operator between Orbis and the server; {power.title} and {power.text} say which.
 <part name="..."> places a control that Orbis operates:
 ${table(
   Object.keys(parts).flatMap((name) => {

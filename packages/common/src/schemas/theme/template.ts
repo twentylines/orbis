@@ -1282,7 +1282,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         chooses ? 'Nothing here does what the choice shows.' : '"confirm-choice" has nothing to confirm.',
         'Use <slot name="choice"/> and <part name="button" action="confirm-choice">OK</part> together.',
       );
-    const missing = endings.filter((action) => !offered.has(action));
+    const missing = endings.filter((action) => ![action, `${action}-orbis`, `${action}-server`].some((entry) => offered.has(entry)));
     if (missing.length && !chooses && !listsChoices(top))
       report(
         end,

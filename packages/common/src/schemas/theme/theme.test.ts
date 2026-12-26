@@ -248,6 +248,20 @@ describe('templates', () => {
       `<part name="power.title">Shut down</part><slot name="choice"/><p>{choice.detail}</p>
       <part name="button" action="confirm-choice">OK</part><part name="button" action="cancel">Cancel</part>`,
     ],
+    ...['', '-orbis', '-server'].map(
+      (target) =>
+        [
+          'power',
+          `<part name="power.title">{power.title}</part><part name="power.text">{power.text}</part>${[
+            'log-out',
+            'suspend-orbis',
+            `restart${target}`,
+            `turn-off${target}`,
+          ]
+            .map((action) => `<part name="power.choice" action="${action}">x</part>`)
+            .join('')}<part name="button" action="cancel">Cancel</part>`,
+        ] as const,
+    ),
   ] as const)('accepts a %s template', (name, source) => {
     expect(checkTemplate(source, name).messages).toEqual([]);
   });
@@ -274,7 +288,7 @@ describe('templates', () => {
     [
       'power',
       '<part name="power.choice" action="log-out">Log out</part><part name="button" action="cancel">Cancel</part>',
-      'This box does not offer suspend-orbis, restart-server, turn-off-server.',
+      'This box does not offer suspend-orbis, restart, turn-off.',
     ],
     ['start', '<part name="start.item" action="cancel">x</part>', '"cancel" is not known here.'],
     ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],

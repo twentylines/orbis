@@ -584,6 +584,7 @@ export type DesktopPreferencesDto = {
     };
     hiddenStoreRecommendationCategories?: Array<'ai' | 'automation' | 'development' | 'finance' | 'gaming' | 'media' | 'utilities'>;
     mode?: 'dark' | 'light' | 'system';
+    powerControl?: 'orbis' | 'server';
     showLogicalProcessors?: boolean;
     showStoreRecommendations?: boolean;
     toolbarOrder?: Array<'battery' | 'connection' | 'logout' | 'mode' | 'search' | 'tasks'>;

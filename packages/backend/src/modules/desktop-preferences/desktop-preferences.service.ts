@@ -217,6 +217,7 @@ export class DesktopPreferencesService {
     const library = record(stored)?.unsplashLibrary;
     const previous = this.clientPreferences(stored);
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
+    const powerControl = preferences.powerControl ?? previous.powerControl;
     const previousSelection = previous.appearance?.wallpaperUnsplash ?? null;
     const requestedSelection = preferences.appearance?.wallpaperUnsplash;
     if (requestedSelection && requestedSelection !== previousSelection) {
@@ -234,6 +235,7 @@ export class DesktopPreferencesService {
       ...DEFAULT_DESKTOP_PREFERENCES,
       ...preferences,
       showLogicalProcessors,
+      ...(powerControl && { powerControl }),
       wallpaperMode: preferences.wallpaperMode ?? (preferences.wallpaperPreset || preferences.appearance?.wallpaperImage ? 'custom' : 'theme'),
       mode: preferences.mode ?? (preferences.preset === 'graphite' ? 'dark' : 'system'),
       workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, ...preferences.workspace },
