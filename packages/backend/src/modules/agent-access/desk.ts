@@ -24,6 +24,7 @@ export type Preferences = DesktopPreferences & { workspace: Workspace; appLaunch
 export type State = { preferences: Preferences; home: WidgetPlaceContent };
 export type Named = { id: string; name: string };
 export type Desk = State & {
+  themeTool: string;
   generation: unknown;
   revision: string;
   homeRevision: string;
@@ -74,6 +75,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
   ]);
   return {
     preferences: saved.preferences as Preferences,
+    themeTool: api.inside ? 'activate_theme (id "orbis" for the original look)' : 'set_theme (theme "" for the original look)',
     generation: saved.generation,
     revision: saved.revision,
     home: places.places.home ?? { widgets: [] },
@@ -332,7 +334,7 @@ export function checkedState(next: State, desk: Desk): State {
   const preferences = checkedDesktop(next.preferences) as Preferences;
   if (!same(withSaved(preferences, desk.preferences, desk.decided), preferences))
     throw new ToolError(
-      'The current theme decides this itself, so nothing was changed. Choose another theme or the Orbis look with set_theme first.',
+      `The current theme decides this itself, so nothing was changed. Choose another theme or the Orbis look with ${desk.themeTool} first.`,
     );
   return { ...next, preferences };
 }
@@ -521,7 +523,7 @@ export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: St
     next: { preferences, home: restored },
     ...(conflict && { note: 'Some values changed since the original edit. Their newer values were kept.' }),
     ...(ignored.length && {
-      note: `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with set_theme first.`,
+      note: `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with ${desk.themeTool} first.`,
     }),
   };
 }

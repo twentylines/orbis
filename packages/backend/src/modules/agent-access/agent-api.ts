@@ -34,6 +34,7 @@ export class AgentApi {
     private readonly translate: (message: string, values?: Record<string, string>) => string,
     private readonly beforeWrite?: () => Promise<void>,
     private readonly signal?: AbortSignal,
+    readonly inside = true,
   ) {}
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */

@@ -1,3 +1,9 @@
+import { fromPartial } from '@total-typescript/shoehorn';
+import { AssistantToolsController } from '../../assistant/assistant-tools.controller';
+import { conversationKeys } from '../conversation-keys';
+import { McpService, type Agent } from '../mcp.service';
+import { serverChanges } from '../server-settings';
+import { checkInput, type ToolInput } from '../agent-input';
 import path from 'node:path';
 import ts from 'typescript';
 import { expect, it, vi } from 'vitest';
@@ -106,6 +112,7 @@ const direct: Record<string, string[]> = {
 
 const excluded: Record<string, string[]> = {
   'Only the browser controls conversations, credentials and consent': [
+    'GET assistant/running',
     'GET assistant/conversations',
     'GET assistant/conversations/:id',
     'PUT assistant',
@@ -372,4 +379,47 @@ it('requires a named tool or action for every Settings entry', async () => {
     }),
   );
   expect(paths.sort()).toEqual(ids.sort());
+});
+
+it('offers each Settings path to Ask Orbis and validates writes from its advertised fields', async () => {
+  const mcp = new McpService(fromPartial({}), fromPartial({ getTranslation: async () => ({}) }), fromPartial({ info: vi.fn(), error: vi.fn() }));
+  const agent: Agent = { userId: 1, name: 'Assistant', port: 1, access: 'full', rights: [], person: fromPartial({ used: vi.fn() }) };
+  const controller = new AssistantToolsController(
+    mcp,
+    fromPartial({ getUserById: async () => fromPartial({ operator: true }), getFirstOperator: async () => fromPartial({ id: 1 }) }),
+  );
+  const grant = conversationKeys.issue(agent);
+  const json = vi.fn();
+  try {
+    await controller.tools(
+      fromPartial({ headers: { authorization: 'Bearer ' + grant.key }, socket: fromPartial({ localPort: 1 }) }),
+      fromPartial({ status: vi.fn().mockReturnValue({ json }), setHeader: vi.fn() }),
+      { jsonrpc: '2.0', method: 'tools/list', id: 1 },
+    );
+  } finally {
+    grant.revoke();
+  }
+  const tools = new Map<string, ToolInput>(
+    json.mock.calls[0]?.[0].result.tools.map((tool: { name: string; inputSchema: { properties: ToolInput } }) => [
+      tool.name,
+      tool.inputSchema.properties,
+    ]),
+  );
+  for (const tool of [
+    'list_orbis_actions',
+    'run_orbis_action',
+    ...Object.keys({ ...desktopAndMemoryLane, ...themesAndColours, ...serverSettings }),
+  ]) {
+    if (Object.hasOwn(actions, tool)) {
+      const result = await mcp.run('list_orbis_actions', { search: tool }, agent);
+      expect(JSON.parse(result.content[0]?.text ?? ''), tool).toContainEqual(expect.objectContaining({ action: tool }));
+    } else expect(tools.has(tool === 'set_theme' ? 'activate_theme' : tool), tool).toBe(true);
+  }
+  expect(checkInput({ id: 'orbis' }, tools.get('activate_theme') ?? {})).toEqual({ id: 'orbis' });
+  const input = { port: 8080, sslPort: 8443, localDomain: 'home.lan', maxBackups: 15, eventsTimeout: 5, persistTraefikConfig: true };
+  expect(serverChanges(checkInput(input, tools.get('set_server_settings') ?? {}), {})).toEqual(input);
+  const external = await mcp.run('list_orbis_actions', { search: 'set_theme' }, { userId: 1, name: 'MCP', access: 'full', rights: [], port: 1 });
+  expect(JSON.parse(external.content[0]?.text ?? '')).toContainEqual(
+    expect.objectContaining({ action: 'tool.set_theme', bodySchema: expect.objectContaining({ required: ['theme'] }) }),
+  );
 });

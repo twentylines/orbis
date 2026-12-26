@@ -234,7 +234,7 @@ export class McpService {
       const checkPermission = async () => {
         if (!(await agent.fullControl?.('app-operations'))) throw new ToolError(appPermission);
       };
-      const api = new AgentApi(agent.port, agent.userId, ticket, translate, protectedWrite ? checkPermission : undefined, agent.signal);
+      const api = new AgentApi(agent.port, agent.userId, ticket, translate, protectedWrite ? checkPermission : undefined, agent.signal, !outside);
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
       if (agent.person && agent.secrets && isRecord(values.settings) && ['install_app', 'change_app_settings'].includes(name)) {

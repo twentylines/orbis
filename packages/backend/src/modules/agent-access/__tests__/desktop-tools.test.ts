@@ -180,6 +180,8 @@ it('tells the truth about the bars', async () => {
   ]);
   desk.world.decides = ['bars'];
   await expect(desk.use('change_bars', { bottom: 'bar' })).rejects.toThrow('set_theme');
+  Object.assign(desk.api, { inside: true });
+  await expect(desk.use('change_bars', { bottom: 'bar' })).rejects.toThrow('activate_theme (id "orbis"');
 });
 
 it('sets a wallpaper, and refuses one that the theme would hide', async () => {

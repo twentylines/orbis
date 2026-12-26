@@ -145,7 +145,7 @@ function changeWallpaper(desk: Desk, input: Input): Planned {
   if (!Object.keys(input).length) throw new ToolError('Say what to change: picture, fit, x, y, dim or blur.');
   if (desk.decided.includes('wallpaper'))
     throw new ToolError(
-      'The current theme brings its own background. Choose another theme or the Orbis look with set_theme first, then set the wallpaper.',
+      `The current theme brings its own background. Choose another theme or the Orbis look with ${desk.themeTool} first, then set the wallpaper.`,
     );
   const { preferences } = next;
   preferences.appearance ??= {};
@@ -195,7 +195,7 @@ function changeBars(desk: Desk, input: Input): Planned {
       );
   }
   if (desk.decided.includes('bars'))
-    throw new ToolError('The current theme brings its own bars. Choose another theme or the Orbis look with set_theme first.');
+    throw new ToolError(`The current theme brings its own bars. Choose another theme or the Orbis look with ${desk.themeTool} first.`);
   const { preferences } = next;
   if (Array.isArray(top)) {
     if (new Set(top).size !== top.length) throw new ToolError('Name every item of the top bar once.');
@@ -505,7 +505,7 @@ async function changeHome(desk: Desk, input: Input, api: AgentApi): Promise<Plan
 function changeIcons(desk: Desk, input: Input): Planned {
   if (!desk.classic)
     throw new ToolError(
-      'The look in use has no icons on the desktop. Only classic themes with a Recycle Bin do: list_themes shows them and set_theme chooses one. In this look, pin apps to Home with change_home.',
+      `The look in use has no icons on the desktop. Only classic themes with a Recycle Bin do: list_themes shows them and ${desk.themeTool} chooses one. In this look, pin apps to Home with change_home.`,
     );
   const next = edit(desk);
   const { workspace } = next.preferences;
