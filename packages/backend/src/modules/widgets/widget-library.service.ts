@@ -94,7 +94,7 @@ const approvalOf = ({ digest, at }: Pick<Active, 'digest' | 'at'>) => sha256Hex(
 const gone = ({ draft }: Pick<Stored, 'draft'> = {}) =>
   new NotFoundException(
     draft
-      ? 'This widget waits as a draft. An operator can look at it under Add widget and approve it.'
+      ? 'This widget waits as a draft. An operator can look at it on Home, under Edit Home and Add, and approve it.'
       : 'This widget was removed. Take it away here too, or add it again.',
   );
 
@@ -387,7 +387,7 @@ export class WidgetLibraryService {
         note(
           active.digest !== unapproved && this.refusal(active)
             ? 'These widgets do not fit this version of Orbis and are drafts now'
-            : 'These widgets read from an address, so they wait until you approve them again under Add widget',
+            : 'These widgets read from an address, so they wait until you approve them again on Home, under Edit Home and Add',
           id,
         );
     }
@@ -507,7 +507,7 @@ export class WidgetLibraryService {
           const value = this.open(active);
           if (!value)
             throw new PlainFailure(
-              `This widget needs its "${secret.label}" again, because it is not on this server. Choose Add widget, open this widget with Edit and enter it.`,
+              `This widget needs its "${secret.label}" again, because it is not on this server. On Home, choose Edit Home, Add, Manage widgets, open this widget with Edit and enter it.`,
             );
           return { ...secret, value };
         },

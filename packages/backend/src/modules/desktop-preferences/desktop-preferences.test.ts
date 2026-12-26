@@ -148,6 +148,20 @@ describe('desktop preferences', () => {
     await reloaded.write(8, DEFAULT_DESKTOP_PREFERENCES);
   });
 
+  it('keeps the grid of Home across a service reload and refuses one that cannot be drawn', async () => {
+    const grid = { version: 1, wide: { columns: 6, tiles: [{ id: 'activity', x: 4 }] }, small: ['activity'], only: { clock0001: 'Media' } };
+    const send = (value: unknown) =>
+      request(app.getHttpServer())
+        .put('/desktop-preferences')
+        .set('Authorization', 'Bearer other')
+        .send({ ...DEFAULT_DESKTOP_PREFERENCES, workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, grid: value } });
+    await send({ ...grid, later: true }).expect(200);
+    const reloaded = new DesktopPreferencesService(app.get(ConfigurationService));
+    expect((await reloaded.read(8)).workspace?.grid).toEqual(grid as never);
+    await send({ ...grid, wide: { columns: 5, tiles: [] } }).expect(400);
+    await reloaded.write(8, DEFAULT_DESKTOP_PREFERENCES);
+  });
+
   it('defaults old account preferences to 12-hour display and persists each account clock format independently', async () => {
     const { timeFormat: _removed, ...appearance } = DEFAULT_DESKTOP_PREFERENCES.appearance ?? {};
     await fs.mkdir(path.join(directory, 'state', 'desktop'), { recursive: true });

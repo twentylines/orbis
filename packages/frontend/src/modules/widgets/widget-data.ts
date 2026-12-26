@@ -21,15 +21,9 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { requestJson } from '@/lib/dashboard-json';
+import { refusal, requestJson } from '@/lib/dashboard-json';
 import { useLook } from '@/modules/themes/active-look';
 
-/** The server says what is wrong in words for people. Only when it says nothing, this does. */
-export async function refusal(response: Response) {
-  const body = (await response.json().catch(() => null)) as { message?: unknown } | null;
-  const message = typeof body?.message === 'string' && /\s/.test(body.message) ? body.message : 'Orbis did not answer. Try again.';
-  return Object.assign(new Error(message), { status: response.status });
-}
 /** The server refused it or no longer has it. What was read before is not for this person any more. */
 const isWithdrawn = (error: Error | null) => [401, 403, 404, 410].includes((error as { status?: number } | null)?.status ?? 0);
 const read = <Answer>(url: string, signal: AbortSignal, timeout = 20_000) =>
@@ -98,8 +92,8 @@ const changedElsewhere = (message = 'They were changed in another window meanwhi
 /** One widget in its place. A place that folds it away still knows its name, its sizes and whether it needs somebody. */
 export type PlacedWidget = WidgetPlacement & { name: string; sizes: readonly WidgetSize[]; attention: Attention };
 
-/** The widgets this account has put somewhere, and a way to change them. */
-export function useWidgetPlace(place: WidgetPlace) {
+/** The widgets this account has put somewhere, and a way to change them. `drawn` are the ones to describe while they are not saved yet. */
+export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
   const client = useQueryClient();
   const { user } = useAppContext();
   const places = useQuery({
@@ -160,27 +154,38 @@ export function useWidgetPlace(place: WidgetPlace) {
       delete sent.after;
     },
   });
-  const { mutate } = change;
-  const save = useCallback(
+  const { mutateAsync } = change;
+  const send = useCallback(
     (content: WidgetPlaceContent) => {
       const waiting = underway.get(client) ?? {};
       const after = waiting[place];
       const next: PlaceChange = { content, base: client.getQueryData<Loaded>(placesKey)?.revisions[place], ...(after && { after }) };
       underway.set(client, { ...waiting, [place]: next });
-      mutate(next);
+      return mutateAsync(next);
     },
-    [client, mutate, place],
+    [client, mutateAsync, place],
   );
+  const save = useCallback((content: WidgetPlaceContent) => void send(content).catch(() => undefined), [send]);
+  const { refetch } = places;
+  const newest = useCallback(async () => {
+    const { data, error } = await refetch();
+    if (error || !data) throw error ?? new Error('Orbis did not answer. Try again.');
+    return data.places[place] ?? nothing;
+  }, [place, refetch]);
   const content = data?.places[place] ?? nothing;
   /** Changing a list that was never read would drop what is in it. */
   const ready = Boolean(data) && !isPlaceholderData;
   return {
     content,
-    placed: usePlacedWidgets(content.widgets),
+    placed: usePlacedWidgets(drawn ?? content.widgets),
     ready,
     /** Why the list could not be read. */
     problem: ready ? null : places.error,
     save: { mutate: save, isPending: change.isPending, isError: change.isError, error: change.error },
+    /** The same for whoever waits for the end of it. */
+    send,
+    /** What the server holds now. */
+    newest,
   };
 }
 
@@ -305,8 +310,21 @@ export function useThemeName() {
   return look?.theme ? look.id : 'orbis';
 }
 
+/** Lists whose entries have a name people know. A widget that shows one can be told to show a single entry. */
+const choiceLists = ['disks', 'ai-tools'] as const;
+const choiceList = ({ data }: WidgetManifest) => choiceLists.find((name) => data.includes(name));
+const titlesOf = (rows: TemplateScope['lists'][string] = []) => rows.flatMap(({ title }) => (typeof title === 'string' ? [title] : []));
+/** What a widget can be told to show alone. */
+export function useWidgetChoices(id: string | undefined): string[] {
+  const { data } = useQuery({ ...contentOptions(id ?? ''), enabled: id !== undefined });
+  const visible = useWindowVisible();
+  const list = data && choiceList(data.manifest);
+  const { lists } = useQueries({ queries: data && list ? sourceQueries([list], data, visible) : [], combine: combineReadings });
+  return list ? titlesOf(lists[list]) : [];
+}
+
 /** Everything the template of a widget may name, kept current while somebody looks. */
-export function useWidgetScope(content: ApprovedWidget, size: WidgetSize): WidgetState & { scope: TemplateScope } {
+export function useWidgetScope(content: ApprovedWidget, size: WidgetSize, only?: string): WidgetState & { scope: TemplateScope } {
   const { manifest, types } = content;
   const visible = useWindowVisible();
   const readings = useQueries({ queries: sourceQueries([...manifest.data, ...ownNames(manifest)], content, visible), combine: combineReadings });
@@ -314,7 +332,13 @@ export function useWidgetScope(content: ApprovedWidget, size: WidgetSize): Widge
   const theme = useThemeName();
   const timed = Object.values(types.lists).some((fields) => Object.values(fields).some((type) => type === 'time' || type === 'hour'));
   const now = useMinute(timed && visible);
-  const { values, lists, ...state } = readings;
+  const { values, lists: all, ...state } = readings;
+  const lists = useMemo(() => {
+    const list = only === undefined ? undefined : choiceList(manifest);
+    const rows = list && all[list]?.filter(({ title }) => title === only);
+    // A disk that was taken out leaves the widget with all that are there.
+    return list && rows?.length ? { ...all, [list]: rows } : all;
+  }, [all, manifest, only]);
   const picks = manifest.source?.picks;
   const scope = useMemo(
     () => ({ types, lists, now, values: { ...viewer, ...values, ...pickedValues(picks, lists, now), 'widget.size': size, theme } }),

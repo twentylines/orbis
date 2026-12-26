@@ -338,24 +338,22 @@ test('new readings never stand under the words of an older approval', async () =
   watch.disconnect();
 });
 
-test('the library says what its buttons do, and keeps drafts apart from what can be added', async () => {
-  const version = { manifest: { ...manifest, name: 'AI usage', sizes: ['small', 'medium'] }, digest: 'a', ok: true };
-  const active = { id: 'ai-usage', builtin: true, active: version };
-  const library = async (widgets: unknown[], canAdd = true) => {
+test('the library keeps drafts apart from widgets in use, and leaves out those of Orbis', async () => {
+  const version = { manifest: { ...manifest, name: 'Price' }, digest: 'a', ok: true };
+  const library = async (widgets: unknown[]) => {
     answer = () => Response.json({ widgets, manage: true });
-    render(page(true, <WidgetLibrary open place="home" canAdd={canAdd} onAdd={onAdd} onClose={() => undefined} />, new QueryClient()));
+    render(page(true, <WidgetLibrary open onClose={() => undefined} />, new QueryClient()));
     await pass(50);
   };
-  const onAdd = vi.fn();
-  await library([active, { id: 'price', draft: { ...version, from: 'person', at: 1 } }]);
-  expect(screen.getByRole('dialog', { name: 'Add widget', description: 'Choose a size to add it to Home.' })).toBeTruthy();
+  const builtin = { id: 'ai-usage', builtin: true, active: { ...version, manifest: { ...manifest, name: 'AI usage' } } };
+  await library([builtin, { id: 'own', active: version }, { id: 'price', draft: { ...version, from: 'person', at: 1 } }]);
+  expect(screen.getByRole('dialog', { name: 'Widgets' })).toBeTruthy();
   expect(screen.getAllByRole('heading', { level: 3 }).map(({ textContent }) => textContent)).toEqual(['Drafts', 'Widgets']);
-  fireEvent.click(within(screen.getByRole('region', { name: 'Widgets' })).getByRole('button', { name: 'Add AI usage, small' }));
-  expect(onAdd).toHaveBeenCalledWith('ai-usage', 'small');
+  expect(within(screen.getByRole('region', { name: 'Widgets' })).getByRole('button', { name: 'Edit Price' })).toBeTruthy();
+  expect(screen.queryByText('AI usage')).toBeNull();
   cleanup();
-  await library([active], false);
-  expect(screen.queryByRole('heading', { level: 3 })).toBeNull();
-  expect(screen.queryByText('Choose a size to add it to Home.')).toBeNull();
+  await library([builtin]);
+  expect(screen.getByText('There are no widgets of your own yet.')).toBeTruthy();
 });
 
 test('damaged entries in the storage of the browser are left out', () => {

@@ -57,9 +57,6 @@
   .desktop .workspace :is(.workspace-grid, .workspace-main-stack) {
     gap: 10px;
   }
-  .desktop .workspace [data-widgets] > .workspace-widget-placed {
-    --tile-gap: 10px;
-  }
   .desktop .workspace .workspace-section-heading {
     align-items: center;
     flex-wrap: nowrap;
