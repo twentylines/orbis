@@ -1,3 +1,4 @@
+import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconTrash } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
@@ -40,6 +41,7 @@ function ToTopBar() {
 const stay = () => undefined;
 
 function AskWindow() {
+  usePreloadedMarkdown();
   const [params, setParams] = useSearchParams();
   const ask = useAsk({ open: useWindowVisible(), scope: 'all', onLeave: stay, home: 'chat', first: params.get('conversation') });
   const arrangement = usePageArrangement('assistant');

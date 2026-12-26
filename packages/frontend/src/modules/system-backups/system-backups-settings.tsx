@@ -20,6 +20,7 @@ import { Alert, InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { formatBackupBytes } from './format-backup';
 import {
   BackupApiError,
   backupRequest,
@@ -34,7 +35,6 @@ import {
   backupPollingInterval,
   canRestore,
   savedBackupEligible,
-  formatBackupBytes,
   restoreJobSchema,
   restoreStatusSchema,
   importJobSchema,

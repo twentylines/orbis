@@ -7,7 +7,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { HostProcesses } from '@runtipi/common/schemas';
 import { memo, useEffect, useRef, useState } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { ResourceSort, type ResourceMetric } from '@/components/container-resources/container-resources';
+import { ResourceSort, type ResourceMetric } from '@/components/container-resources/container-readings';
 import './host-processes.css';
 
 const limit = 6;

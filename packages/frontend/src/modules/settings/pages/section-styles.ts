@@ -1,0 +1,20 @@
+/** The sections load later, but some share rules, so their styles stay with the page and keep their order. */
+import '../components/app-stores-table/app-stores.css';
+import '@/components/ui/Switch/Switch.css';
+import './settings-save-status.css';
+import '@/components/refresh-app-stores/refresh-app-stores.css';
+import '@/modules/themes/library/themes.css';
+import '@/desktop/colour-mode-choice.css';
+import '@/components/ui/Range/Range.css';
+import '@/components/ui/ColourPicker/ColourPicker.css';
+import '@/desktop/app-launch-mode-choice.css';
+import '../containers/appearance.css';
+import '@/modules/interface-theme/sound-settings.css';
+import '@/components/ui/Grow/Grow.css';
+import '@/desktop/server-state.css';
+import '../containers/cluster-sync-settings.css';
+import '@/components/nearby-servers/nearby-servers.css';
+import '@/modules/host-transfer/transfer-digits.css';
+import '../containers/cluster-settings.css';
+import '@/components/nearby-servers/nearby-visibility.css';
+import '@/components/secure-connection-indicator.css';

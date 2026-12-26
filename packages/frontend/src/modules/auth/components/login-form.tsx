@@ -1,22 +1,15 @@
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
-import { arktypeResolver } from '@hookform/resolvers/arktype';
-import { type } from 'arktype';
 import React from 'react';
 import { useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Link, useLocation } from 'react-router';
 import { AuthError } from './auth-stages';
-import { signInAccountIdentifier, signInIdentifierMessage, signInPassword, signInPasswordMessage } from '../account-identifier';
+import { isSignInIdentifier, isSignInPassword, signInIdentifierMessage, signInPasswordMessage } from '../sign-in-fields';
 import { PasskeySignIn } from './passkey-sign-in';
 import { SecureConnectionIndicator } from '@/components/secure-connection-indicator';
 
 type FormValues = { username: string; password: string };
-
-const schema = type({
-  username: signInAccountIdentifier,
-  password: signInPassword,
-});
 
 interface IProps {
   onSubmit: (values: FormValues) => void;
@@ -50,9 +43,7 @@ export const LoginForm: React.FC<IProps> = ({
     getValues,
     setFocus,
     watch,
-  } = useForm<FormValues>({
-    resolver: arktypeResolver(schema),
-  });
+  } = useForm<FormValues>();
 
   const watchUsername = watch('username');
   const watchPassword = watch('password');
@@ -72,7 +63,7 @@ export const LoginForm: React.FC<IProps> = ({
       </h2>
       <form part="login.form" data-status={loading ? 'busy' : undefined} onSubmit={handleSubmit(onSubmit)} onChange={onEdit}>
         <Input
-          {...register('username')}
+          {...register('username', { validate: isSignInIdentifier })}
           animateCharacters
           name="username"
           label="Username or email"
@@ -87,7 +78,7 @@ export const LoginForm: React.FC<IProps> = ({
           autoComplete="username"
         />
         <Input
-          {...register('password')}
+          {...register('password', { validate: isSignInPassword })}
           animateCharacters
           name="password"
           label={t('AUTH_FORM_PASSWORD')}

@@ -1,11 +1,13 @@
 import { getAppOptions, getAppSourcesOptions } from '@/api-client/@tanstack/react-query.gen';
 import { usePrefetchQuery, useSuspenseQuery } from '@tanstack/react-query';
+import { preloadMarkdown } from '@/components/markdown/late-markdown';
 import { redirect, useParams } from 'react-router';
 import { AppWorkspace } from '../containers/app-workspace/app-workspace';
 import type { Route } from './+types/app-details-page';
 
 export async function clientLoader({ params, request }: Route.ClientLoaderArgs) {
   const { storeId } = params;
+  void preloadMarkdown();
 
   if (storeId === '_user') {
     return redirect(`/apps/${encodeURIComponent(params.appId ?? '')}${new URL(request.url).search}`);

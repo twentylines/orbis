@@ -23,7 +23,7 @@ import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { Link } from 'react-router';
 import './dashboard.css';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterHome } from '@/desktop/cluster-views';
+import { ClusterHome } from '@/desktop/cluster-view';
 import { HomeAppTile } from '@/desktop/home-app-tile';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 

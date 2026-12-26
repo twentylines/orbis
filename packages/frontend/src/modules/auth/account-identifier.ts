@@ -1,5 +1,6 @@
 import { isNewBareUsername } from '@runtipi/common/schemas/account-identifier';
 import { type } from 'arktype';
+import { isSignInIdentifier, isSignInPassword, signInIdentifierMessage, signInPasswordMessage } from './sign-in-fields';
 
 const email = type('string.email');
 export const accountIdentifierHint =
@@ -8,15 +9,11 @@ export const newAccountIdentifier = type('string')
   .narrow((value) => email.allows(value.trim()) || isNewBareUsername(value))
   .configure({ message: accountIdentifierHint });
 
-export const signInIdentifierMessage = 'Enter your username or email.';
-export const signInPasswordMessage = 'Enter your password.';
-
-// Sign-in must continue to accept existing identifiers, including reserved or
-// legacy values that are no longer accepted for new accounts.
+export { signInIdentifierMessage, signInPasswordMessage };
 export const signInAccountIdentifier = type('string')
-  .narrow((value) => value.trim().length > 0)
+  .narrow((value) => isSignInIdentifier(value))
   .configure({ message: signInIdentifierMessage });
 
 export const signInPassword = type('string')
-  .narrow((value) => value.length > 0)
+  .narrow((value) => isSignInPassword(value))
   .configure({ message: signInPasswordMessage });

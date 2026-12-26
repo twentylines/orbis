@@ -5,7 +5,7 @@ import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { backupApp, restartApp, startApp, stopApp, updateApp } from '@/api-client/sdk.gen';
 import { readJson } from '@/lib/dashboard-json';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
-import { InstallDialog } from '@/modules/app/components/dialogs/install-dialog/install-dialog';
+import { LateInstallDialog } from '@/modules/app/components/dialogs/install-dialog/late-install-dialog';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import type { AppInfo } from '@/types/app.types';
 import { appMutationInvalidation } from './app-event-cache';
@@ -54,7 +54,7 @@ export function TaskTryAgain({ task, onAccepted }: { task: TaskRecord; onAccepte
         Try again
       </button>
       {action === 'install' ? (
-        <InstallDialog
+        <LateInstallDialog
           requireNew
           info={dialog?.info ?? app.data.info}
           repository={dialog?.repository}

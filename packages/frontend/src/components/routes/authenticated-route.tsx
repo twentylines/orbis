@@ -3,6 +3,7 @@ import { AppContextProvider } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Suspense, useMemo } from 'react';
+import shell from '@/styles/shell.css?url';
 import { createLazy } from '@/lib/lazy-component';
 
 const guestDashboard = createLazy(
@@ -19,6 +20,8 @@ import { RouteWrapper } from './route-wrapper';
 import { openPages } from '@/desktop/open-pages';
 import { safeReturnTo } from '@/desktop/secure-access';
 import { authenticatedSessionId } from '@/components/startup/auth-session-navigation';
+
+export const links = () => [{ rel: 'stylesheet', href: shell }];
 
 export default () => {
   const { isLoggedIn, isGuestDashboardEnabled } = useUserContext();

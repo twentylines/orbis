@@ -3,7 +3,7 @@ import { pickedValues } from './template-view.js';
 import { widgetNames } from './theme/check.js';
 import type { WidgetManifest } from './theme/manifest.js';
 import type { ValueType, WidgetSize } from './theme/registry.js';
-import { ownPrefix } from './theme/widget-source.js';
+import { ownPrefix } from './theme/basics.js';
 import type { WidgetRow, WidgetValue } from './widgets.js';
 
 /** The type of every value and list the template may name. */
