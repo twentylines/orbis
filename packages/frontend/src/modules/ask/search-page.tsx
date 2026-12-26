@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
+import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { commandSearchEvent, openCommandSearch } from '@/desktop/command-search-event';
 import { usePageFrame } from '@/desktop/page-frame';
 import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
@@ -11,6 +12,7 @@ import { placeName, usePlaceRows, useWindowNames } from '@/modules/themes/worksp
 import { pageAt, pageCategories } from '@/modules/themes/workspace/page-registry';
 import { pageAddress } from '@/modules/widgets/template-actions';
 import { openAssistant } from '../assistant/assistant-access';
+import { rememberFirst } from '@/modules/themes/first-address';
 import type { AskRow } from './ask-row';
 import { searchSections } from './ask-sections';
 import { Whole } from './ask-whole';
@@ -29,6 +31,7 @@ function ToTopBar() {
     // The bar listens once the whole page is there.
     const timer = window.setTimeout(() => {
       openCommandSearch();
+      rememberFirst();
       void navigate('/dashboard', { replace: true });
     });
     return () => window.clearTimeout(timer);
@@ -87,8 +90,16 @@ function SearchWindow() {
 
   const draw = (name: string) => arrangement?.picture?.(name, '', []);
   const picture = (place: string) => draw(place.includes('.') ? place : `page.${place}`);
+  const toOrbis = (detail?: string): Found => ({
+    key: 'ask',
+    label: typed ? `Ask Orbis: ${typed}` : 'Ask Orbis',
+    detail,
+    picture: picture('assistant') ?? <OrbisLogo size={21} plain />,
+    run: () => openAssistant(typed, { now: Boolean(typed) }),
+  });
   const rows = ask.rows.map((row, at): Found & { place?: string | undefined } => {
     const { act, control } = row;
+    if (act.kind === 'ask') return toOrbis();
     const place = placeOfRow(row);
     return {
       key: row.id,
@@ -99,7 +110,7 @@ function SearchWindow() {
         .join('. '),
       picture: (place && picture(place)) ?? row.icon,
       on: control?.on,
-      run: act.kind === 'ask' ? () => openAssistant(typed) : act.kind === 'earlier' ? () => openAssistant() : () => ask.run(at),
+      run: act.kind === 'earlier' ? () => openAssistant() : () => ask.run(at),
     };
   });
   const wanted = typed.toLocaleLowerCase();
@@ -119,7 +130,11 @@ function SearchWindow() {
         ];
       })
     : [];
-  const found: Found[] = [...named, ...rows];
+  const asksFirst = typed && ask.rows[0]?.act.kind === 'ask';
+  const found: Found[] = [
+    ...(asksFirst ? [...rows.slice(0, 1), ...named, ...rows.slice(1)] : [...named, ...rows]),
+    ...(typed && ask.couldAsk ? [toOrbis('Set up an AI tool first')] : []),
+  ];
   const at = Math.min(marked, Math.max(0, found.length - 1));
 
   const { doing } = ask;
@@ -132,8 +147,10 @@ function SearchWindow() {
     if (isComposingInput(event.nativeEvent)) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;
     if (step && found.length) mark((at + step + found.length) % found.length);
-    else if (event.key === 'Enter') found[at]?.run();
-    else if (event.key === 'Escape' && text) {
+    else if (event.key === 'Enter') {
+      // The words are not handed to an AI while something of this server may still fit them.
+      if (!(ask.pending && found[at]?.key === 'ask' && !marked)) found[at]?.run();
+    } else if (event.key === 'Escape' && text) {
       event.stopPropagation();
       write('');
     } else return;

@@ -51,7 +51,7 @@ const pages: Record<Extract<AssistantPage, string>, string> = {
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
-type Question = { question: string; conversation?: string; context?: AssistantReport };
+type Question = { question: string; conversation?: string; alone?: boolean; context?: AssistantReport };
 
 /** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
 export function useAsk({
@@ -156,10 +156,10 @@ export function useAsk({
       }) as Promise<AssistantConversation>;
       return answered;
     },
-    onSuccess: (next, { context }) => {
+    onSuccess: (next, { alone }) => {
       show(next);
       setId(next.id);
-      if (context && reported.current) reported.current.id = next.id;
+      if (alone && reported.current) reported.current.id = next.id;
       keepConversation('unseen', user.id, next.id);
       setSent((now) => now && { ...now, text: '' });
       void client.invalidateQueries({ queryKey: listKey });
@@ -313,17 +313,17 @@ export function useAsk({
 
   const reported = useRef<{ key: string; id?: string }>(undefined);
   const [due, setDue] = useState<Question>();
-  /** Sends an error in a conversation of its own. Pressed again while the answer is written, it only goes back there. */
-  const report = (question: string, context: AssistantReport) => {
+  /** Sends an error or a question in a conversation of its own. Pressed again while the answer is written, it only goes back there. */
+  const report = (question: string, context?: AssistantReport) => {
     const { current: before } = reported;
-    const key = JSON.stringify([question, context.app, context.taskId, context.page]);
+    const key = JSON.stringify([question, context?.app, context?.taskId, context?.page]);
     const known = before?.id && client.getQueryData<AssistantConversation>([...assistantKey, 'conversation', before.id]);
     if (before?.key === key && (!before.id || (known && known.messages.at(-1)?.state === 'running'))) {
       if (before.id && before.id !== id) openConversation(before.id);
       return;
     }
     reported.current = { key };
-    setDue({ question, context });
+    setDue({ question, alone: true, ...(context && { context }) });
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: It goes out once, as soon as there is somebody to ask.
   useEffect(() => {
@@ -460,6 +460,10 @@ export function useAsk({
   }, [isRead, id, user.id]);
   return {
     ai,
+    /** Nobody can be asked yet, and this person may change that. */
+    couldAsk: !ai && user.operator === true && scope === 'all',
+    /** The rows for these words are not complete yet. */
+    pending,
     nameOf,
     /** Opens an app that is ready to be used. */
     openerOf: (app: string) => {

@@ -951,7 +951,7 @@ export const data = {
   'assistant.ready': {
     type: 'flag',
     in: themeOnly,
-    about: 'The assistant can be used: an AI tool is connected and allowed. Without it open-assistant and everything around it is left out.',
+    about: 'The assistant can be used: an AI tool is connected and allowed. Without it open-assistant leads to where one is connected.',
   },
   'assistant.title': { type: 'text', in: ['page.assistant'], about: 'The first question of this conversation. Absent before it.' },
   'assistant.working': { type: 'flag', in: ['page.assistant'], about: 'An answer is being written, or Orbis is doing something for it.' },
@@ -1050,7 +1050,11 @@ export const lists = {
     limit: 60,
     fields: { ...appFields, level: 'level', off: 'flag' },
   },
-  results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
+  results: {
+    about: 'What search.field finds. The last one asks Orbis what was typed.',
+    limit: 40,
+    fields: { title: 'text', icon: 'image', detail: 'text' },
+  },
   pinned: {
     about:
       'Apps the account has pinned. As icons of the desktop they come with every app installed since this look was first used, and without the ones in the Recycle Bin.',
@@ -1219,7 +1223,10 @@ export const actions = {
   'add-link': { target: null, about: 'Adds an external link.' },
   'open-link': { target: 'link', about: 'Opens an external link in a new tab. Only inside <repeat items="links">.' },
   search: { target: null, about: 'Opens the search: the window of page.search.html, or without that file a panel over everything.' },
-  'open-assistant': { target: null, about: 'Opens the assistant. The control is not there while no AI tool is connected.' },
+  'open-assistant': {
+    target: null,
+    about: 'Opens the assistant, which says how to connect an AI tool while there is none. The control is not there for an account that may not ask.',
+  },
   'new-conversation': { target: null, in: ['page.assistant'], about: 'Starts again with an empty conversation. [disabled] while it is empty.' },
   'stop-answer': { target: null, in: ['page.assistant'], about: 'Stops the answer. [disabled] while none is written.' },
   'log-out': { target: null, about: 'Ends the session.' },
