@@ -187,3 +187,48 @@ it("tell me what's taking up space", async () => {
   expect(denied.isError).toBe(true);
   expect(host).toHaveBeenCalledTimes(2);
 });
+
+it('uses the independent Orbis schedule without moving the daily app update time', async () => {
+  const { ask } = conversation();
+  const automatic = {
+    revision: 9,
+    settings: { orbis: { mode: 'idle', enabled: true }, schedule: { time: '03:00', timezone: 'UTC' } },
+    orbisSchedule: { time: '04:00' },
+  };
+  const sent = vi.fn();
+  vi.mocked(AgentApi.prototype.call).mockImplementation(async (method, path, body) => {
+    expect(path).toBe('/api/host-updates/automatic');
+    if (method === 'PUT') {
+      sent(body);
+      Object.assign(automatic, body);
+    }
+    return structuredClone(automatic);
+  });
+  const result = JSON.parse(await ask('set_automatic_updates', { orbis_time: '17:22', orbis_mode: 'scheduled' }));
+  expect(sent).toHaveBeenCalledWith({
+    expectedRevision: 9,
+    orbis: { mode: 'scheduled', enabled: true },
+    orbisSchedule: { time: '17:22' },
+    schedule: { time: '03:00', timezone: 'UTC' },
+  });
+  expect(result).toMatchObject({ verified: true, current: { orbis_time: '17:22', orbis_mode: 'scheduled' } });
+});
+
+it('refuses a missing private proof, invalid daily rule and unconfirmed preview channel before review', async () => {
+  const { mcp, writes } = conversation();
+  const suggest = vi.fn();
+  for (const input of [
+    { action: 'change_username', body: { newUsername: 'alice' } },
+    { action: 'save_app_schedule', params: { urn: 'immich:store' }, body: { mode: 'custom', time: '29:11' } },
+    { action: 'change_channel', body: { channel: 'nightly', revision: 'initial' } },
+  ]) {
+    const answer = await mcp.run('run_orbis_action', input, {
+      ...agent,
+      dashboard: { sessionId: 'test', privateLan: true },
+      person: { used: vi.fn(), suggest },
+    });
+    expect(answer.isError).toBe(true);
+  }
+  expect(suggest).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+});

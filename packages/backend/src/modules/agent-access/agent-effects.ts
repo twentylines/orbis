@@ -1,3 +1,4 @@
+import { schedules } from './update-schedules';
 import { CreateAppStoreBodyDto, UpdateAppStoreBodyDto } from '../marketplace/dto/marketplace.dto';
 import { validate } from './tool-fields';
 import { serverChanges } from './server-settings';
@@ -308,16 +309,15 @@ export const agentEffects: Record<string, Effects> = {
     return [row('Title', title), row('Address', onlyPlace(url))];
   },
   set_automatic_updates: async (input, api) => {
-    const [{ settings }, system] = (await Promise.all([api.get('/host-updates/automatic'), api.get('/host-updates/automatic/system')])) as [
-      Automatic,
-      { settings: { enabled: boolean; schedule?: { time: string } } },
-    ];
+    const { state } = await schedules(input, api);
     const rows = [
-      ['Orbis updates by itself', settings.orbis.enabled, input.orbis],
-      ['Apps update by themselves', settings.apps?.enabled === true, input.apps],
-      ['Daily time for Orbis and apps', settings.schedule.time, input.time],
-      ['System packages update by themselves', system.settings.enabled, input.system],
-      ['Daily time for system packages', system.settings.schedule?.time, input.system_time],
+      ['Orbis updates by itself', state.orbis, input.orbis],
+      ['Orbis update mode', state.orbis_mode, input.orbis_mode],
+      ['Daily time for Orbis', state.orbis_time, input.orbis_time],
+      ['Apps update by themselves', state.apps, input.apps],
+      ['Daily time for apps', state.time, input.time],
+      ['System packages update by themselves', state.system, input.system],
+      ['Daily time for system packages', state.system_time, input.system_time],
     ] as const;
     const changed = rows.filter(([, now, next]) => next !== undefined && next !== now);
     if (!changed.length) throw new ToolError('Nothing changed because this schedule is already saved.');

@@ -1,3 +1,4 @@
+import { schedules } from './update-schedules';
 import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
@@ -949,35 +950,14 @@ export const agentTools: Record<string, Tool> = {
       'Switch automatic updates on or off for Orbis, apps or system packages, or change their daily time. What is left out stays as it is.',
     input: {
       orbis: { type: 'boolean' },
+      orbis_mode: { type: 'string', enum: ['idle', 'scheduled'] },
+      orbis_time: time,
       apps: { type: 'boolean' },
-      time,
+      time: { ...time, description: 'Daily app update time in HH:MM. Use orbis_time for Orbis and system_time for system packages.' },
       system: { type: 'boolean' },
       system_time: time,
     },
-    run: async (input, { api }) => {
-      const result: Input = {};
-      if (input.orbis !== undefined || input.apps !== undefined || input.time !== undefined) {
-        const { settings: saved, revision } = (await api.get('/host-updates/automatic')) as {
-          settings: { orbis: { enabled: boolean; mode: string }; apps?: { enabled: boolean }; schedule: { time: string; timezone: string } };
-          revision: number;
-        };
-        result.automatic = await api.put('/host-updates/automatic', undefined, {
-          orbis: { ...saved.orbis, ...(input.orbis === undefined ? {} : { enabled: input.orbis }) },
-          ...(input.apps === undefined ? {} : { apps: { enabled: input.apps } }),
-          schedule: { ...saved.schedule, ...(input.time === undefined ? {} : { time: input.time }) },
-          expectedRevision: revision,
-        });
-      }
-      if (input.system !== undefined || input.system_time !== undefined) {
-        const { settings: saved } = (await api.get('/host-updates/automatic/system')) as { settings: { enabled: boolean } };
-        result.automaticSystem = await api.put('/host-updates/automatic/system', undefined, {
-          enabled: input.system ?? saved.enabled,
-          ...(input.system_time === undefined ? {} : { schedule: { time: input.system_time } }),
-        });
-      }
-      if (!Object.keys(result).length) throw new ToolError('Name at least one thing to change.');
-      return result;
-    },
+    run: async (input, { api }) => (await schedules(input, api)).save(),
   },
   check_system_updates: {
     access: 'manage',
