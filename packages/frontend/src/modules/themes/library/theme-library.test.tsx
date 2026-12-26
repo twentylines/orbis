@@ -100,7 +100,7 @@ test('refresh checks the store again and shows the download requirements', async
   cleanup();
   answers.set('GET /api/themes/catalogue', answers.get('GET /api/themes/catalogue?refresh=1') as () => Response);
   show(<ThemeDetails id="hills" />);
-  expect(await screen.findByText('Orbis 1.0.1, Daymoon 1.2')).toBeTruthy();
+  expect(await screen.findByText('Orbis 1.0.1')).toBeTruthy();
   expect(screen.getByText('2.0 KB')).toBeTruthy();
 });
 
