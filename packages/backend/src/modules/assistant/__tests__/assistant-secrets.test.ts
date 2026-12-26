@@ -27,6 +27,7 @@ it('keeps XML keys, JSON settings, bearer headers and generated passwords privat
   expect(copy.reveal('ApiKey')).toBeUndefined();
   const input = { app: 'prowlarr:store', headers: { 'x-api-key': '{{secret:ApiKey}}' } };
   expect(copy.references('app_request', input).transfer).toBe(true);
+  expect(() => copy.forPeer('app_request', { headers: { '{{secret:ApiKey}}': 'unused' } })).toThrow('field names');
   expect(copy.references('app_request', { ...input, app: 'sonarr:store' }).transfer).toBe(false);
   expect(copy.resolve('app_request', input)).toEqual({ ...input, headers: { 'x-api-key': value } });
   expect(() => copy.resolve('run_on_server', { command: 'echo {{secret:ApiKey}}' })).toThrow();

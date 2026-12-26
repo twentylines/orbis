@@ -1,7 +1,7 @@
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { isRecord } from '@/common/values';
 import { ToolError } from '../agent-access/agent-input';
-import { powerRequest } from './assistant-host';
+import { HostProblem, powerRequest } from './assistant-host';
 
 export const powerActions = {
   suspend_orbis: {
@@ -49,7 +49,8 @@ export const powerPlan = () => ({ effects: [], targets: [] });
 export async function sendPower(tool: keyof typeof powerActions, plan: unknown, signal: AbortSignal) {
   const { action } = powerActions[tool];
   const release = enterBackupMutation('Assistant power request');
-  if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
+  const refused = (text: string) => ({ isError: true, content: [{ text }] });
+  if (!release) return refused('Orbis is finishing another operation. Try again shortly.');
   try {
     const receipt = await powerRequest(action === 'reboot' ? { action, planId: plan } : { action }, signal);
     if (
@@ -60,6 +61,9 @@ export async function sendPower(tool: keyof typeof powerActions, plan: unknown, 
     )
       throw new ToolError('The Host did not confirm the request. Check the server before trying again.');
     return { isError: false, content: [{ text: JSON.stringify(receipt) }] };
+  } catch (error) {
+    if (error instanceof HostProblem && error.refused) return refused(error.message);
+    throw error;
   } finally {
     release();
   }

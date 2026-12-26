@@ -2,6 +2,7 @@ import { Writable } from 'node:stream';
 import { finished } from 'node:stream/promises';
 import { isIP } from 'node:net';
 import type Dockerode from 'dockerode';
+import { AppHeldException, enterAppChange } from '@/common/app-changes';
 import { enterBackupMutation } from '@/common/backup-maintenance';
 import { revisionOf } from '@/common/revision';
 import type { AgentApi } from '../agent-access/agent-api';
@@ -177,10 +178,12 @@ export class AppTools {
     const release = enterBackupMutation('assistant app tool');
     if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
     const signal = AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
+    let leave: (() => Promise<void>) | undefined;
     try {
       signal.throwIfAborted();
       if (tool === 'run_on_server') return await serverCommand(input, signal);
       const app = String(input.app);
+      if (!isRead(tool, input)) leave = await enterAppChange(app, 'update');
       const found = await readApp(api, app);
       const target = confirmed?.targets[0];
       if (
@@ -242,9 +245,11 @@ export class AppTools {
         throw new ToolError(
           stop.aborted ? 'Stopped. Check the target before trying again.' : 'The operation timed out. Check the target before trying again.',
         );
+      if (error instanceof AppHeldException) throw new ToolError(error.message);
       if (error instanceof ToolError) throw error;
       throw new ToolError('The operation did not finish. Check the service, path and port.');
     } finally {
+      await leave?.();
       release();
     }
   }

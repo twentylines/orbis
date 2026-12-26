@@ -34,7 +34,7 @@ const stateSchema = type({
   'address?': { url: 'string', 'certificate?': { pem: 'string', sha256: 'string' } },
   'access?': type({ id: 'string', assistantFrom: accessSchema }).array().atMostLength(12),
   'replica?': replicaSchema,
-  'rollout?': { id: 'string', tool: 'string', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
+  'rollout?': { id: 'string', tool: 'string', 'at?': 'number', 'task?': 'string', 'peer?': 'string', 'pairing?': 'string' },
   'receipts?': type({ pairing: 'string', id: 'string', task: 'string', tool: 'string', 'app?': 'string' }).array().atMostLength(256),
   'admin?': { id: 'string', name: 'string', secret: 'string' },
   'pairingKey?': 'string',

@@ -24,11 +24,18 @@ export type HostEvent = {
 };
 export type HostQuestion = AssistantChoice & { sha256: string; key: string; rules: string; question: string };
 
-export class HostProblem extends Error {}
+export class HostProblem extends Error {
+  constructor(
+    message: string,
+    readonly refused = false,
+  ) {
+    super(message);
+  }
+}
 
 function open(endpoint: string, body: unknown, signal: AbortSignal) {
   const socketPath = process.env.ORBIS_HOST_SOCKET;
-  if (!socketPath || !path.isAbsolute(socketPath)) throw new HostProblem('The Orbis host service is not connected.');
+  if (!socketPath || !path.isAbsolute(socketPath)) throw new HostProblem('The Orbis host service is not connected.', true);
   const payload = body === undefined ? undefined : JSON.stringify(body);
   return new Promise<http.IncomingMessage>((resolve, reject) => {
     const request = http.request(
@@ -42,7 +49,7 @@ function open(endpoint: string, body: unknown, signal: AbortSignal) {
       resolve,
     );
     request.on('error', (error: NodeJS.ErrnoException) =>
-      reject(['ENOENT', 'ECONNREFUSED'].includes(error.code ?? '') ? new HostProblem('The Orbis host service is not running.') : error),
+      reject(['ENOENT', 'ECONNREFUSED'].includes(error.code ?? '') ? new HostProblem('The Orbis host service is not running.', true) : error),
     );
     request.end(payload);
   });
@@ -56,8 +63,11 @@ async function whole(response: http.IncomingMessage, expected = 200) {
   }
   const answer: unknown = JSON.parse(text);
   if (response.statusCode === expected) return answer;
-  if (response.statusCode === 404) throw new HostProblem('Update the Orbis host service to use the assistant.');
-  throw new HostProblem(isRecord(answer) && typeof answer.error === 'string' ? answer.error : 'The Orbis host service refused this.');
+  if (response.statusCode === 404) throw new HostProblem('Update the Orbis host service to use the assistant.', true);
+  throw new HostProblem(
+    isRecord(answer) && typeof answer.error === 'string' ? answer.error : 'The Orbis host service refused this.',
+    response.statusCode === 409,
+  );
 }
 
 const within = (milliseconds: number, signal: AbortSignal) => AbortSignal.any([signal, AbortSignal.timeout(milliseconds)]);

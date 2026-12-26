@@ -1,5 +1,6 @@
 import { healthy, interrupts } from './assistant-rollout';
 import { randomUUID } from 'node:crypto';
+import { revisionOf } from '@/common/revision';
 import { protectOutput } from '@/common/private-output';
 import { isRecord, sameJson, UUID_V4 } from '@/common/values';
 import type { LoggerService } from '@/core/logger/logger.service';
@@ -37,9 +38,13 @@ type Work = {
   actor: string;
   pairing: string;
   from: string;
+  missing: string[];
+  ready?: string;
 };
-export type PeerPlan = { card: AssistantAction; personal?: boolean; access: AssistantFrom } | { read: string } | { error: string };
-export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'>;
+export const privatePlan = (pairing: string, card: AssistantAction, tool: string, input: Input, names: string[]) =>
+  revisionOf({ pairing, id: card.id, approval: card.approval, code: card.code, tool, input, names });
+export type PeerPlan = { card: AssistantAction; binding?: string; personal?: boolean; access: AssistantFrom } | { read: string } | { error: string };
+export type PeerResult = Pick<AssistantAction, 'progress' | 'result' | 'state'> & { settled?: boolean };
 const unsure: PeerResult = { state: 'unsure', result: 'The paired server cannot verify the result. Check there before retrying.' };
 
 export function pairedTool(name: string): { input?: import('../agent-access/agent-input').ToolInput; required?: readonly string[] } | undefined {
@@ -89,16 +94,22 @@ export class AssistantPeer {
     return { access, owner: owner.id, name: peer.name };
   }
 
-  async receive(from: string, pairing: string, body: Input): Promise<PeerPlan | PeerResult> {
+  async receive(from: string, pairing: string, body: Input): Promise<PeerPlan | PeerResult | { ready: string }> {
     const { op, id } = body;
-    if (!['plan', 'execute', 'status', 'peek', 'stop'].includes(String(op)) || typeof id !== 'string' || !UUID_V4.test(id) || 'server' in body)
+    if (
+      !['plan', 'planPrivate', 'check', 'execute', 'status', 'peek', 'stop'].includes(String(op)) ||
+      typeof id !== 'string' ||
+      !UUID_V4.test(id) ||
+      'server' in body
+    )
       return { error: 'Invalid assistant request.' };
     const key = pairing + id;
     const item = this.work.get(key);
     let audit = 'Assistant from a paired server';
     try {
       const { owner, access, name } = await this.access(from, pairing);
-      if (op === 'plan') {
+      if (op !== 'execute' && body.values !== undefined && !sameJson(body.values, [])) throw new ToolError('Update Orbis on the requesting server.');
+      if (op === 'plan' || op === 'planPrivate') {
         const { tool, actor, conversation } = body;
         if (typeof tool !== 'string' || !Number.isSafeInteger(actor) || typeof conversation !== 'string' || !UUID_V4.test(conversation))
           throw new ToolError('Invalid assistant request.');
@@ -113,17 +124,21 @@ export class AssistantPeer {
         const session = this.sessions.get(scope) ?? { secrets: new Secrets(), reviews: new Map(), drafts: new Set<string>(), at: 0 };
         this.sessions.set(scope, session);
         session.at = Date.now();
-        session.secrets.importValues(body.values ?? []);
         const release = protectOutput((text) => session.secrets.mask(text, true));
         try {
-          const result = await this.plan(tool, input, session, owner, access, audit, pairing, from);
+          const result = await this.plan(tool, input, session, owner, access, audit, pairing, from, op === 'planPrivate');
           this.logger.info(`${audit} — ${'card' in result ? 'planned' : 'read'}.`);
           return result;
         } finally {
           release();
         }
       }
-      if (!item || item.owner !== owner) return this.recover(pairing, id, owner, op === 'stop');
+      if (!item || item.owner !== owner) {
+        const result = await this.recover(pairing, id, owner, op === 'stop');
+        if (op === 'peek' && body.tool === 'restart_orbis' && result.state === 'unsure')
+          return { ...result, settled: await healthy(this.port, 'restart_orbis') };
+        return result;
+      }
       const { card, suggestion } = item;
       audit = item.actor;
       if (op === 'stop') {
@@ -136,16 +151,45 @@ export class AssistantPeer {
             .catch(() => undefined);
         if (card.state === 'waiting') card.state = 'declined';
         this.logger.info(`${audit} — stop requested.`);
-      } else if (op === 'execute' && card.state === 'waiting') {
-        if (Date.now() - card.at > 3600000 || body.revision !== card.approval?.revision || (body.confirmed !== true && access !== 'all'))
+      } else if ((op === 'check' || op === 'execute') && card.state === 'waiting') {
+        if (
+          Date.now() - card.at >= 3600000 ||
+          !card.approval ||
+          body.revision !== card.approval.revision ||
+          (body.confirmed !== true && access !== 'all')
+        )
           throw new ToolError('Confirmation is missing or expired.');
+        let secrets = item.session.secrets;
+        if (item.missing.length) {
+          const binding = privatePlan(pairing, card, suggestion.tool, suggestion.input, item.missing);
+          if (body.binding !== binding) throw new ToolError('Review the private values again.');
+          if (op === 'check') {
+            await this.verify(item);
+            const current = await this.access(from, pairing);
+            if (
+              card.state !== 'waiting' ||
+              current.owner !== owner ||
+              (body.confirmed !== true && current.access !== 'all') ||
+              Date.now() - card.at >= 3600000
+            )
+              throw new ToolError('Confirmation is missing or expired.');
+            item.ready = binding;
+            return { ready: binding };
+          }
+          const names = Array.isArray(body.values) && body.values.map((v) => v?.name);
+          if (item.ready !== binding || !sameJson(names, item.missing)) throw new ToolError('Review the private values again.');
+          secrets = new Secrets(secrets.serialize());
+          secrets.importValues(body.values);
+        } else if (op === 'check' || body.values !== undefined || body.binding !== undefined) throw new ToolError('Unexpected private values.');
         card.state = 'running';
-        void this.execute(item, body.confirmed === true);
-      } else if (op === 'status' && card.state === 'waiting') {
+        void this.execute(item, body.confirmed === true, secrets);
+      } else if (card.state === 'waiting' && (op === 'status' || (op === 'peek' && Date.now() - card.at >= 3600000))) {
         card.state = 'failed';
         card.result = 'The change was not received. Nothing ran.';
       }
       if (card.state === 'running' && suggestion.task) await this.progress(item);
+      if (op === 'peek' && suggestion.tool === 'restart_orbis' && card.state === 'unsure')
+        return { ...unsure, settled: await healthy(this.port, 'restart_orbis') };
       return { state: card.state, result: card.result, progress: card.progress };
     } catch (error) {
       this.logger.info(`${audit} — refused.`);
@@ -162,6 +206,7 @@ export class AssistantPeer {
     actor: string,
     pairing: string,
     from: string,
+    privateValues: boolean,
   ): Promise<PeerPlan> {
     const { secrets } = session;
     const api = this.runner.api(this.port, owner);
@@ -181,7 +226,8 @@ export class AssistantPeer {
       for (const k of ['json', 'form', 'body', 'headers']) if (input[k] !== undefined) input[k] = secrets.clean(input[k], app);
     if (typeof input.command === 'string' && secrets.capture(input.command) !== input.command) throw new ToolError('Use secret references in stdin.');
     if (secrets.mask(JSON.stringify(input)) !== JSON.stringify(input)) throw new ToolError('Use secret references only.');
-    const { transfer } = secrets.references(tool, input);
+    const { transfer, missing } = secrets.references(tool, input, privateValues);
+    if (privateValues && !missing.length) throw new ToolError('Use distinct names for private values.');
     if (!transfer && isAppTool(tool) && isRead(tool, input)) {
       const result = await this.apps().run(tool, secrets.resolve(tool, input), api, secrets, stop.signal);
       return { read: JSON.stringify(secrets.clean(result, app)) };
@@ -218,9 +264,10 @@ export class AssistantPeer {
     if (!review) throw new ToolError('Review this on the same server first.');
     const suggestion: Suggestion = { tool, input, era: pairing, plan: powerPlan(), review };
     const card = await this.card(suggestion, owner, stop.signal);
-    const work = { card, suggestion, session, owner, actor, pairing, from, stop };
+    const work: Work = { card, suggestion, session, owner, actor, pairing, from, stop, missing };
     this.work.set(pairing + card.id, work);
-    return { card: structuredClone(card), personal: suggestion.personal, access };
+    const binding = privateValues ? privatePlan(pairing, card, tool, input, missing) : undefined;
+    return { card: structuredClone(card), personal: suggestion.personal, access, binding };
   }
 
   private async card(suggestion: Suggestion, owner: number, signal: AbortSignal) {
@@ -243,12 +290,18 @@ export class AssistantPeer {
     return card;
   }
 
-  private async execute(item: Work, confirmed: boolean) {
+  private async verify({ suggestion, owner, stop, card }: Work) {
+    const next = { ...suggestion };
+    const current = await this.card(next, owner, stop.signal);
+    if (!sameJson(next.plan, suggestion.plan) || current.approval?.revision !== card.approval?.revision)
+      throw new ToolError('The plan changed meanwhile. Review it again.');
+  }
+
+  private async execute(item: Work, confirmed: boolean, secrets: Secrets) {
     const {
       owner,
       suggestion,
       card,
-      session: { secrets },
       stop: { signal },
       actor,
       pairing,
@@ -262,10 +315,7 @@ export class AssistantPeer {
     let dispatched = false;
     try {
       const verify = async () => {
-        const next = { ...suggestion };
-        const current = await this.card(next, owner, signal);
-        if (!sameJson(next.plan, suggestion.plan) || current.approval?.revision !== card.approval?.revision)
-          throw new ToolError('The plan changed meanwhile. Review it again.');
+        await this.verify(item);
         if (!(await allowed())) throw new ToolError('Stopped or permissions changed.');
       };
       await verify();
