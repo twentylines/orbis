@@ -263,6 +263,7 @@ function readTags(
   open: (tag: Tag) => void,
   close: (name: string, place: Place) => void,
 ) {
+  const whitespace = /\s*/y;
   let at = 0;
   let line = 1;
   let lineStart = 0;
@@ -300,7 +301,8 @@ function readTags(
     const tag: Tag = { ...start, name: opening[1].toLowerCase(), attributes: [], closed: false };
     advance(at + opening[0].length);
     for (;;) {
-      advance(at + (/^\s*/.exec(source.slice(at))?.[0].length ?? 0));
+      whitespace.lastIndex = at;
+      advance(at + (whitespace.exec(source)?.[0].length ?? 0));
       if (at >= source.length) {
         report(start, `<${tag.name}> is never finished.`, 'Add > at its end.');
         return;
