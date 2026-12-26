@@ -2,6 +2,7 @@ import { toolbarOrderSchema, workspaceLayoutSchema } from '@runtipi/common/schem
 import { type } from 'arktype';
 import { createArkDto } from 'nestjs-arktype';
 import { appLaunchSchema, desktopAppearanceSchema, desktopWindowsSchema } from '@runtipi/common/schemas';
+import { ownColoursSchema } from './own-colours.schema';
 import { desktopColourPresetSchema, desktopWallpaperPresetSchema } from '@runtipi/common/schemas/desktop-appearance';
 
 const widgetId = type.enumerated('applications', 'activity', 'storage', 'attention');
@@ -40,6 +41,7 @@ export const desktopPreferencesSchema = type({
     .atMostLength(7)
     .narrow((categories) => new Set(categories).size === categories.length),
   'appearance?': desktopAppearanceSchema,
+  'colours?': ownColoursSchema,
 }).onUndeclaredKey('delete');
 
 export class DesktopPreferencesDto extends createArkDto(desktopPreferencesSchema, { name: 'DesktopPreferencesDto', input: true }) {}

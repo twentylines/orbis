@@ -1,7 +1,8 @@
 import type { DesktopAppearance, DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { resolveColourMode } from './colour-mode';
-import { resolveWallpaperKey, themePresets, type ThemePreset } from './wallpaper-presets';
+import { ownColourNames, ownColoursKey, paintRememberedColours } from './own-colours';
+import { resolveWallpaperKey, themePresets, type ThemePreset, type WallpaperChoice } from './wallpaper-presets';
 
 // Legacy material overrides were shared and carry no mode provenance. Keep them
 // in Dark, even if the last selected mode was Light. The shared device/solid
@@ -43,6 +44,8 @@ export type CachedAppearance = {
   wallpaper: (typeof appearanceOptions.wallpapers)[number];
   wallpaperMode: 'theme' | 'custom';
   wallpaperPreset: ThemePreset | null;
+  /** Only the own preset that shows, and only what its picture needs. */
+  colours?: WallpaperChoice['colours'];
   appearance?: {
     wallpaperImage?: string | null;
     wallpaperFit?: 'cover' | 'contain';
@@ -82,8 +85,12 @@ export function appearanceFromStored(value: unknown, options = appearanceOptions
     const number = appearance?.[name];
     if (typeof number === 'number' && Number.isInteger(number) && number >= 0 && number <= max) safeAppearance[name] = number;
   }
+  const colours = stored.colours as { chosen?: unknown; presets?: unknown } | undefined;
+  const own = Array.isArray(colours?.presets) ? colours.presets.find((one) => typeof one?.id === 'string' && one.id === colours.chosen) : null;
+  const isOwn = own && own.base === preset && options.presets.includes(own.wallpaper);
   return {
     preset,
+    ...(isOwn ? { colours: { chosen: own.id, presets: [{ id: own.id, base: own.base, wallpaper: own.wallpaper }] } } : {}),
     mode: options.modes.includes(stored.mode as CachedAppearance['mode'])
       ? (stored.mode as CachedAppearance['mode'])
       : preset === 'graphite' || stored.preset !== preset
@@ -143,6 +150,9 @@ export const appearanceBootstrap = `(()=>{
     }
     if(typeof getComputedStyle!=='function')return;
     const personal=stored.appearance&&typeof stored.appearance==='object'?stored.appearance:{};
+    let remembered=null;
+    try { remembered=localStorage.getItem(${JSON.stringify(ownColoursKey)}); } catch {}
+    if(!personal.wallpaperColours)(${paintRememberedColours.toString()})(remembered,cached.colours?.chosen,mode,${JSON.stringify(ownColourNames)});
     const appearance={...personal,...(${desktopMaterialForMode.toString()})(personal,mode)};
     (${applyAppearanceRuntime.toString()})(appearance,mode);
     if(root.dataset.orbisEffects&&typeof document.removeEventListener==='function')document.removeEventListener('load',apply,true);

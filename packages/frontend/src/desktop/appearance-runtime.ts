@@ -282,9 +282,11 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   const chromeBackgrounds = controlBackgrounds(tintedChrome, brightness, highlight);
   // Popups need their own glass: navigation's brightness guard erases
   // backdrop detail, and Bar and Dock controls should not disable menu blur.
-  const menuTint = dark && !themed ? mix(tintedSurface, black, 0.55) : tintedSurface;
+  const ownMenu = source.getPropertyValue('--desktop-base-raised').trim();
+  const raised = ownMenu && !themed && !themeColour && !oled ? colour(ownMenu) : null;
+  const menuTint = raised ?? (dark && !themed ? mix(tintedSurface, black, 0.55) : tintedSurface);
   const menuSurface = [...menuTint.slice(0, 3), solid ? 1 : Math.max(0.74, Math.min(0.78, tintedSurface[3]))] as Rgba;
-  if (themed) {
+  if (themed || raised) {
     while (menuSurface[3] < 1 && !paneBackgrounds(menuSurface).every((background) => contrast(paneInk, background) >= 4.5))
       menuSurface[3] = Math.min(1, Math.round((menuSurface[3] + 0.01) * 100) / 100);
   }
