@@ -165,8 +165,10 @@ export class AssistantStore {
       const saved: Preferences = { rootAt, windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
       if (!edit) return saved;
       const next = edit(saved);
+      const text = JSON.stringify(next);
+      if (text === file?.bytes.toString()) return next;
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
-      await writePrivateFile(this.file(id), JSON.stringify(next));
+      await writePrivateFile(this.file(id), text);
       return next;
     });
   }

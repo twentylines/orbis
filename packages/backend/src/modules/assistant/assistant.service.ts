@@ -65,7 +65,9 @@ import type {
 import {
   type Observable,
   Subject,
-  auditTime,
+  throttleTime,
+  ignoreElements,
+  endWith,
   concat,
   defer,
   from,
@@ -849,7 +851,12 @@ export class AssistantService implements OnModuleDestroy {
         };
       };
       return concat(
-        run.changed.pipe(auditTime(80), startWith(undefined), map(now)),
+        run.changed.pipe(
+          throttleTime(24, undefined, { leading: true, trailing: true }),
+          takeUntil(run.changed.pipe(ignoreElements(), endWith(undefined))),
+          startWith(undefined),
+          map(now),
+        ),
         defer(() => from([now()])),
       );
     });
@@ -1098,6 +1105,7 @@ export class AssistantService implements OnModuleDestroy {
       signal: stop.signal,
     });
     stop.signal.addEventListener('abort', grant.revoke);
+    let checkpoint: Promise<void> | undefined;
     let saved = Date.now();
     let size = 0;
     let finished = false;
@@ -1191,9 +1199,13 @@ export class AssistantService implements OnModuleDestroy {
           else message.parts.push({ type: 'text', text: safe });
         }
         run.changed.next();
-        if (Date.now() - saved > saveEvery) {
+        if (!checkpoint && Date.now() - saved > saveEvery) {
           saved = Date.now();
-          await this.save(conversation);
+          checkpoint = this.save(conversation)
+            .catch((error) => this.logger.error('Could not save the answer in progress', error))
+            .finally(() => {
+              checkpoint = undefined;
+            });
         }
       }
       if (!finished) message.problem ??= programProblem('crashed', name);
@@ -1221,6 +1233,7 @@ export class AssistantService implements OnModuleDestroy {
       delete message.now;
       conversation.context = nextContext(conversation);
       conversation.updatedAt = Date.now();
+      await checkpoint;
       await this.save(conversation).catch((error) => {
         message.problem = 'This answer could not be saved. Check the free space of this server.';
         this.logger.error('A conversation with the assistant could not be saved', error);

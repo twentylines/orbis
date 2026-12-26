@@ -711,6 +711,36 @@ it('streams the answer, remembers it and sends the conversation along', async ()
   await expect(fs.stat(file)).rejects.toThrow();
 });
 
+it('delivers a first word immediately and flushes the last one on completion', async () => {
+  await enable();
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  program = async (_, say) => {
+    ready.resolve();
+    await finish.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('Stream');
+  await ready.promise;
+  const service = app.get(AssistantService);
+  const run = service['runs'].get(id);
+  if (!run) throw Error('No active answer');
+  const updates: string[] = [];
+  const events = service.live(id, user.id).subscribe(({ data }) => {
+    const part = data.message?.parts.at(-1);
+    if (part?.type === 'text') updates.push(part.text);
+  });
+  run.message.parts.push({ type: 'text', text: 'First' });
+  run.changed.next();
+  expect(updates).toEqual(['First']);
+  run.message.parts.push({ type: 'text', text: 'Last' });
+  run.changed.next();
+  finish.resolve();
+  await run.over;
+  expect(events.closed).toBe(true);
+  expect(updates.at(-1)).toBe('Last');
+});
+
 it('goes on without a page, says what it works on, and gives a page that comes back everything so far', async () => {
   await enable();
   let go: () => void = () => undefined;
