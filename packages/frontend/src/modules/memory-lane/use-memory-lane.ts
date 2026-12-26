@@ -120,15 +120,20 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       (error: unknown) => setContents((was) => (was?.moment === moment.id ? { moment: moment.id, reason: message(error) } : was)),
     );
   }, [current, contents, scope, source]);
+  /** Files go back to where they were opened from: the contents of the moment, or the lane. */
+  const filesFrom = useRef<LaneView>('lane');
   const openFiles = useCallback(
     (app?: string | null) => {
       if (current.kind !== 'moment') return;
       setFilesApp(app ?? scope ?? current.shape.apps[0] ?? null);
-      setView('files');
+      setView((was) => {
+        if (was !== 'files') filesFrom.current = was;
+        return 'files';
+      });
     },
     [current, scope],
   );
-  const back = useCallback(() => setView((was) => (was === 'files' ? 'inside' : 'lane')), []);
+  const back = useCallback(() => setView((was) => (was === 'files' ? filesFrom.current : 'lane')), []);
 
   // ---------- put back ----------
   const openPutBack = useCallback(

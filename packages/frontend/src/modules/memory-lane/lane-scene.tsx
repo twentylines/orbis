@@ -264,7 +264,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (element.style.visibility !== 'hidden') element.style.visibility = 'hidden';
       return;
     }
-    element.style.visibility = '';
+    if (element.style.visibility !== 'visible') element.style.visibility = 'visible';
     const geo = geometryRef.current;
     const ease = smooth(0, 1, Math.min(1, d));
     const end = 1.04;
