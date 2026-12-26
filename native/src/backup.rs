@@ -888,35 +888,37 @@ impl Backups {
 
     fn look(&self, apps: bool) {
         files::locked(&self.recovery).retain(|_, session| session.valid());
-        let last = self.store.last_run().map(|backup| backup.id);
-        let expired = |backup: &Backup| {
-            let old = match backup.origin {
-                // Brought files are only a step on the way to a restore.
-                Origin::Brought => Some(backup.changed + 24 * HOUR),
-                Origin::Taken => Some(backup.changed + HOUR),
-                Origin::Made if backup.failed() => Some(backup.changed + 24 * 7 * HOUR),
-                Origin::Made => backup.expires,
-                Origin::History => (Some(&backup.id) != last.as_ref()).then_some(0),
-            };
-            backup.state != State::Working && old.is_some_and(|old| old < now())
+        let all = self.store.list();
+        fn expired(all: &[Backup]) -> impl Iterator<Item = &Backup> {
+            let last = all.iter().find(|one| one.origin == Origin::History);
+            let newest = all
+                .iter()
+                .find(|one| one.origin == Origin::Made && one.state == State::Ready);
+            all.iter().filter(move |backup| {
+                let old = match backup.origin {
+                    Origin::Brought => Some(backup.changed + 24 * HOUR),
+                    Origin::Taken => Some(backup.changed + HOUR),
+                    Origin::Made if backup.failed() => Some(backup.changed + 24 * 7 * HOUR),
+                    Origin::Made => backup.expires,
+                    Origin::History => last.is_some_and(|last| last.id != backup.id).then_some(0),
+                };
+                backup.state != State::Working
+                    && old.is_some_and(|old| old < now())
+                    && newest.is_none_or(|newest| newest.id != backup.id)
+            })
+        }
+        let active = if all.iter().any(|backup| backup.state == State::Working) {
+            let Ok(active) = self.units.active(UNITS) else { return };
+            active
+        } else {
+            Vec::new()
         };
-        // However old it is, the newest one stays until there is a newer one.
-        let expired_now = || {
-            let all = self.store.list();
-            let good = |backup: &&Backup| backup.origin == Origin::Made && backup.state == State::Ready;
-            let newest = all.iter().find(good).map(|backup| backup.id.clone());
-            Vec::from_iter(
-                all.into_iter()
-                    .filter(|one| expired(one) && Some(&one.id) != newest.as_ref()),
-            )
-        };
-        let Ok(active) = self.units.active(UNITS) else { return };
         let open = |backup: &Backup| match backup.state {
             State::Working => !active.contains(&unit(&backup.id)),
             _ => !backup.resume.is_empty(),
         };
         let apps = apps && self.state.join(crate::power::WAITING_APPS).exists();
-        if !apps && !self.store.old().exists() && !self.store.list().iter().any(open) && expired_now().is_empty() {
+        if !apps && !self.store.old().exists() && !all.iter().any(open) && expired(&all).next().is_none() {
             return;
         }
         // Whoever has the lock does this, or it is done the next time.
@@ -926,8 +928,8 @@ impl Backups {
         let Ok(active) = self.units.active(UNITS) else { return };
         self.store.adopt();
         settle(&self.store, &self.docker, &active);
-        for backup in expired_now() {
-            let _ = self.discard(&backup);
+        for backup in expired(&self.store.list()) {
+            let _ = self.discard(backup);
         }
         if apps {
             crate::power::start_waiting_apps(&self.docker, &*self.units, &self.state);
