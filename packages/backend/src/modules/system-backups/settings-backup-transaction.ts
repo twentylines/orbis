@@ -374,13 +374,13 @@ export class SettingsBackupTransaction {
   async runtimeBefore(): Promise<Buffer | null> {
     return this.current.runtimeBefore ? this.captured('runtime-before', this.current.runtimeBefore) : null;
   }
-  async rollback(signal: AbortSignal, beforeFinish?: () => Promise<void>) {
+  async rollback(signal: AbortSignal, beforeFinish?: () => Promise<void>, notes: string[] = []) {
     if (this.current.phase === 'complete' || this.current.phase === 'rolled-back') throw fail();
     await this.save({ phase: 'rolling-back' });
     try {
       for (let index = this.current.files.length - 1; index >= 0; index--) await this.restoreFile(index, 'before', signal);
       await beforeFinish?.();
-      await this.save({ phase: 'rolled-back' });
+      await this.save({ phase: 'rolled-back', notes });
     } catch (error) {
       await this.save({ phase: 'recovery' }).catch(() => undefined);
       throw error;

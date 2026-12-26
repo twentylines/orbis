@@ -6,6 +6,7 @@ import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import type { Request } from 'express';
 import httpRequest from 'supertest';
+import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
 import { defaultSettingsBackupSelection } from '@runtipi/common/schemas/settings-backup';
 import { ConfigurationService, runtimeUserSettingsSchema } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -318,6 +319,30 @@ it('restores selected real settings, pins, wallpaper and colours without modifyi
   expect(await fs.readFile(path.join(root, 'exports/saved.orbis-settings'))).toEqual(preserved);
   expect(await fs.readFile(path.join(root, 'app-data/media'), 'utf8')).toBe('unchanged media');
   expect((await imports.list(7)).jobs.find((value) => value.id === checked.importId)?.status).toBe('consumed');
+});
+
+it('restores nothing when the own presets of both do not fit, and says which ones', async () => {
+  const presets = (count: number, name: string) =>
+    Array.from({ length: count }, (_, index) => ({
+      id: `${name}-${index}`,
+      name: `${name} ${index}`,
+      base: 'frost' as const,
+      wallpaper: 'frost' as const,
+      ...builtInPalettes('frost'),
+    }));
+  await desktop.write(7, { ...DEFAULT_DESKTOP_PREFERENCES, colours: { chosen: null, presets: presets(12, 'saved') } });
+  await backup();
+  const now = { ...DEFAULT_DESKTOP_PREFERENCES, serverName: 'Later', colours: { chosen: null, presets: presets(14, 'later') } };
+  await desktop.write(7, now);
+  stabilizeExistingDarwinFixtures(root);
+  const checked = await review();
+  const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
+  accepted.start();
+  expect(await terminal(accepted.job.id)).toMatchObject({
+    status: 'rolled-back',
+    notes: ['There is no room for later 12, later 13. You can keep up to 24 own presets. Delete 2 first. Nothing was changed.'],
+  });
+  expect(await desktop.read(7)).toMatchObject({ serverName: 'Later', colours: now.colours });
 });
 
 it('restores a backup from a release with theme packs and skips only the old packs', async () => {
