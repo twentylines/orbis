@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { AppNotification } from './app-notification';
 
@@ -42,7 +42,13 @@ it('puts everything that can be done in one row, the main button first', () => {
     ['View tasks', 'orbis-notification-action'],
     ['Ask Orbis', 'orbis-notification-action'],
   ]);
-  expect(row?.contains(screen.getByRole('button', { name: 'Details' }))).toBe(false);
+});
+
+it('shows the whole reason at a press on it, and nothing else that could be pressed', () => {
+  render(card('It stopped.\nexit status 1'));
+  expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual(['It stopped. …', 'View tasks']);
+  fireEvent.click(screen.getByRole('button', { name: /It stopped/ }));
+  expect(screen.getByRole('button', { name: /exit status 1/ }).getAttribute('aria-expanded')).toBe('true');
 });
 
 it('names the app as it calls itself once it was read', async () => {
