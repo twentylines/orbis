@@ -1,3 +1,4 @@
+import { actionFor } from '../agent-access/orbis-actions';
 import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMode } from '@runtipi/common/schemas/assistant';
 import type { Suggestion } from './assistant-store';
@@ -20,6 +21,13 @@ export function dangerousRequest(input: Record<string, unknown>) {
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
   if (tool === 'publish_theme') return false;
+  if (tool === 'run_orbis_action' && actionFor(input).human) {
+    const reduction =
+      isRecord(input.body) &&
+      ((input.action === 'change_ai_right' && Object.keys(input.body).length === 1 && Object.values(input.body)[0] === false) ||
+        (input.action === 'cluster_assistant_access' && input.body.assistantFrom === 'nobody'));
+    if (!reduction) return false;
+  }
   if (personal && mode !== 'unattended') return false;
   if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
   if (mode === 'full' || mode === 'unattended') return true;

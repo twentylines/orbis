@@ -1,3 +1,4 @@
+import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
@@ -98,6 +99,7 @@ type Asked = { mode?: AssistantMode; model?: string; effort?: string; conversati
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
+  private readonly sessions = new WeakMap<SavedConversation, DashboardSession>();
   private readonly store: AssistantStore;
   private readonly runner: AssistantRunner;
   private readonly rollout: AssistantRollout;
@@ -526,7 +528,7 @@ export class AssistantService implements OnModuleDestroy {
     });
   }
 
-  async respond(userId: number, port: number, id: string, key: string, body: unknown) {
+  async respond(userId: number, port: number, id: string, key: string, body: unknown, dashboard?: DashboardSession) {
     await this.requireEnabled();
     if (
       !isRecord(body) ||
@@ -543,7 +545,12 @@ export class AssistantService implements OnModuleDestroy {
         throw new ConflictException('This question is no longer open.');
       const secrets = current.secrets ?? new Secrets();
       current.secrets = secrets;
-      request.answer = secrets.mask(answerRequest(request, body, (name, value) => secrets.put(name, value, request.subject?.app)));
+      if (dashboard) this.sessions.set(current, dashboard);
+      request.answer = secrets.mask(
+        answerRequest(request, body, (name, value) =>
+          secrets.put(name, value, request.subject?.app, false, false, pending.input.forAction as string | undefined),
+        ),
+      );
       request.state = body.decline ? 'declined' : 'answered';
       pending.stage = 'resume';
       current.updatedAt = Date.now();
@@ -734,7 +741,7 @@ export class AssistantService implements OnModuleDestroy {
     userId: number,
     { conversation: id, program, text, mode, model = 'default', effort = 'default' }: Asked,
     port = 3000,
-    options: { manual?: boolean; queued?: string; automatic?: boolean } = {},
+    options: { dashboard?: DashboardSession; manual?: boolean; queued?: string; automatic?: boolean } = {},
   ): Promise<AssistantConversation> {
     const era = this.era;
     await this.requireEnabled();
@@ -800,6 +807,7 @@ export class AssistantService implements OnModuleDestroy {
           conversation.context = nextContext(conversation, windowSize(size));
           conversation.messages.push(message);
           conversation.updatedAt = now;
+          if (options.dashboard) this.sessions.set(conversation, options.dashboard);
           const run: Run = {
             port,
             program,
@@ -843,6 +851,7 @@ export class AssistantService implements OnModuleDestroy {
       access: 'full',
       rights: [],
       secrets: conversation.secrets,
+      dashboard: this.sessions.get(conversation),
       person: this.person(run),
     });
     stop.signal.addEventListener('abort', grant.revoke);
@@ -1104,6 +1113,12 @@ export class AssistantService implements OnModuleDestroy {
           await this.save(conversation);
           return JSON.stringify(value);
         }
+        if (name === 'open_page') {
+          const page = input.page as typeof import('@runtipi/common/schemas/assistant').assistantPages[number];
+          message.parts.push({ type: 'tool', tool: name, title: `Open ${page.replaceAll('-', ' ')}`, pageRequest: { id: randomUUID(), page } });
+          await this.save(conversation);
+          return 'Requested the page. The person must finish this step in Orbis.';
+        }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
           const result = showView(message, input, conversation.secrets);
@@ -1137,7 +1152,12 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (message.parts.some((p) => p.type === 'request' && p.state === 'waiting')) throw new ToolError('Wait for the previous answer.');
         const part = requestPart(input);
-        conversation.suggestions[part.id] = { tool: name, input: {}, era, plan: { targets: [], effects: [] } };
+        conversation.suggestions[part.id] = {
+          tool: name,
+          input: input.forAction ? { forAction: input.forAction } : {},
+          era,
+          plan: { targets: [], effects: [] },
+        };
         if ((await this.currentMode(conversation)) === 'unattended' && !part.fields?.some((field) => field.isSecret)) {
           delete conversation.suggestions[part.id];
           return 'Choose a safe option yourself. Ask only for a missing private value.';
@@ -1626,6 +1646,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           conversation.secrets,
           signal,
           async () => !suggestion.stop && !signal.aborted && ['full', 'unattended'].includes(await this.currentMode(conversation)),
+          this.sessions.get(conversation),
         );
         if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
       }
@@ -1692,6 +1713,7 @@ ${JSON.stringify({ requested, outcomes })}`;
     confirm: boolean,
     reviewed = false,
     always = false,
+    dashboard?: DashboardSession,
   ): Promise<AssistantConversation> {
     await this.requireEnabled();
     return this.hold(id, userId, async (conversation) => {
@@ -1722,6 +1744,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         throw error;
       }
       if (!confirm && suggestion.remote) void this.remote(suggestion, action.id, 'stop').catch(() => undefined);
+      if (confirm && dashboard) this.sessions.set(conversation, dashboard);
       if (confirm) await this.execute(conversation, message, action, suggestion, port);
       else await this.resume(conversation, message, port);
       this.runs.get(id)?.changed.next();

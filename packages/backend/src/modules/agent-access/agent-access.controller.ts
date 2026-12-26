@@ -16,9 +16,14 @@ const connectSchema = type({
   'totpCode?': 'string <= 16',
 }).onUndeclaredKey('reject');
 
-const rightsSchema = type({ publishThemes: 'false' })
-  .onUndeclaredKey('reject')
-  .or(type({ publishThemes: 'true', password: 'string <= 1024', 'totpCode?': 'string <= 16' }).onUndeclaredKey('reject'));
+const rightNames = { publishThemes: 'publish-themes', appOperations: 'app-operations', serverCommands: 'server-commands' } as const;
+const rightsSchema = type({
+  'publishThemes?': 'boolean',
+  'appOperations?': 'boolean',
+  'serverCommands?': 'boolean',
+  'password?': '1 <= string <= 1024',
+  'totpCode?': 'string <= 16',
+}).onUndeclaredKey('reject');
 
 class ConnectAgentDto extends createArkDto(connectSchema, { name: 'ConnectAgentDto', input: true }) {}
 
@@ -59,9 +64,17 @@ export class AgentAccessController {
     const userId = requirePerson(request);
     const given = rightsSchema(body);
     if (given instanceof type.errors) throw new BadRequestException('Enter your password to allow this.');
-    if (given.publishThemes) await this.auth.verifySensitiveAction(userId, given.password, given.totpCode);
-    await this.keys.allow(userId, id, 'publish-themes', given.publishThemes);
-    return { publishThemes: given.publishThemes };
+    const chosen = (Object.keys(rightNames) as (keyof typeof rightNames)[]).filter((key) => given[key] !== undefined);
+    const field = chosen[0];
+    if (!field || chosen.length !== 1) throw new BadRequestException('Choose one permission.');
+    const allow = given[field] === true;
+    if (allow) {
+      if (!given.password) throw new BadRequestException('Enter your password to allow this.');
+      await this.auth.verifySensitiveAction(userId, given.password, given.totpCode);
+    } else if (given.password !== undefined || given.totpCode !== undefined)
+      throw new BadRequestException('No password is needed to remove a permission.');
+    await this.keys.allow(userId, id, rightNames[field], allow);
+    return { [field]: allow };
   }
 
   @Delete(':id')

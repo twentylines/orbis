@@ -65,7 +65,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     ClusterSyncController,
     ClusterPlatformAccessController,
   ],
-  exports: [ClusterStateService, ClusterSyncStore],
+  exports: [ClusterStateService, ClusterSyncStore, ClusterIngress],
   providers: [
     ClusterIngress,
     ClusterGroupService,

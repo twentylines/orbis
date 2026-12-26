@@ -1,3 +1,5 @@
+import { ClusterIngress } from '../cluster/cluster-peer.controller';
+import { Optional } from '@nestjs/common';
 import { AuthService } from '../auth/auth.service';
 import { UUID_V4 } from '@/common/values';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
@@ -61,7 +63,20 @@ export class AssistantController {
     private readonly cache: CacheService,
     private readonly events: SSEService,
     private readonly auth: AuthService,
+    @Optional() private readonly ingress?: ClusterIngress,
   ) {}
+
+  private async dashboard(request: Request) {
+    person(request);
+    const sessionId = request.dashboardSessionId;
+    if (!sessionId) throw new ForbiddenException();
+    const privateLan =
+      (await this.ingress?.address(request, true).then(
+        () => true,
+        () => false,
+      )) ?? false;
+    return { sessionId, privateLan };
+  }
 
   @Get()
   @Header('Cache-Control', 'private, no-store')
@@ -155,8 +170,8 @@ export class AssistantController {
   }
 
   @Post('conversations/:id/requests/:request')
-  answer(@Req() request: Request, @Param('id') id: string, @Param('request') key: string, @Body() body: unknown) {
-    return this.assistant.respond(person(request), request.socket.localPort ?? 3000, id, key, body);
+  async answer(@Req() request: Request, @Param('id') id: string, @Param('request') key: string, @Body() body: unknown) {
+    return this.assistant.respond(person(request), request.socket.localPort ?? 3000, id, key, body, await this.dashboard(request));
   }
 
   @Post('conversations/:id/secrets/:name/reveal')
@@ -182,8 +197,10 @@ export class AssistantController {
 
   @Post('messages')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
-  askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
-    return this.assistant.ask(person(request), body as typeof askSchema.infer, request.socket.localPort ?? 3000);
+  async askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
+    return this.assistant.ask(person(request), body as typeof askSchema.infer, request.socket.localPort ?? 3000, {
+      dashboard: await this.dashboard(request),
+    });
   }
 
   @Post('conversations/:id/stop')
@@ -193,8 +210,22 @@ export class AssistantController {
   }
 
   @Post('conversations/:id/actions/:action')
-  decideAssistantAction(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
-    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, false, body.always);
+  async decideAssistantAction(
+    @Req() request: Request,
+    @Param('id') id: string,
+    @Param('action') action: string,
+    @Body() body: DecideAssistantActionDto,
+  ) {
+    return this.assistant.decide(
+      person(request),
+      request.socket.localPort ?? 3000,
+      id,
+      action,
+      body.confirm,
+      false,
+      body.always,
+      await this.dashboard(request),
+    );
   }
 
   @Post('conversations/:id/actions/:action/reviewed')

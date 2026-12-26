@@ -94,6 +94,17 @@ export class SystemBackupsService {
     return this.host.open(id);
   }
 
+  async create(owner: number, request: Request, credentials: Credentials, passphrase: string) {
+    const actor = await this.auth.operatorActionContext(request);
+    if (actor.userId !== owner) throw new ConflictException('Sign in again before creating a backup.');
+    return exportJob(await this.make(owner, credentials, passphrase));
+  }
+
+  private async make(owner: number, { password, totpCode }: Credentials, passphrase: string) {
+    await this.auth.verifySensitiveAction(owner, password, totpCode);
+    return this.host.ask('', { owner, password: passphrase });
+  }
+
   async startTransferExport(
     owner: number,
     { password, totpCode }: Credentials,
@@ -102,8 +113,7 @@ export class SystemBackupsService {
     expiresAt: number,
   ): Promise<TransferArchiveGrant> {
     if (expiresAt <= Date.now()) throw new BadRequestException('The approved restore request expired.');
-    await this.auth.verifySensitiveAction(owner, password, totpCode);
-    let backup = await this.host.ask('', { owner, password: passphrase });
+    let backup = await this.make(owner, { password, totpCode }, passphrase);
     const { id } = backup;
     let revoked = false;
     let output: Readable | undefined;

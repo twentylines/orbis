@@ -117,10 +117,15 @@ export class AgentKeysService implements OnModuleDestroy {
     return { id: key.id, key: secret, expiresAt: key.expiresAt };
   }
 
-  allow(userId: number, id: string, right: AgentRight, allowed: boolean) {
+  async allow(userId: number, id: string, right: AgentRight, allowed: boolean) {
+    const user = allowed ? await this.users.getUserById(userId) : undefined;
     return this.change((keys) => {
       const known = keys.find((key) => key.id === id && key.userId === userId);
       if (!known) throw new NotFoundException('This AI app is no longer connected.');
+      if (allowed && (!user?.operator || known.expiresAt <= Date.now() || known.account !== accountBinding(user)))
+        throw new ConflictException('Connect this AI app again before allowing more access.');
+      if (allowed && right !== 'publish-themes' && known.access !== 'full')
+        throw new ConflictException('Connect with Full Control before allowing these operations.');
       const rights = [...(known.rights ?? []).filter((entry) => entry !== right), ...(allowed ? [right] : [])];
       return keys.map((key) => (key === known ? { ...key, rights } : key));
     });
@@ -149,8 +154,14 @@ export class AgentKeysService implements OnModuleDestroy {
       void this.change((keys) => keys.map((item) => (item.id === key.id ? { ...item, lastUsedAt: now } : item))).catch((error) =>
         this.logger.warn(`The last use of an AI app could not be noted: ${String(error)}`),
       );
-    const fullControl = key.access === 'full' ? async () => (await this.activeKey(digest))?.access === 'full' : undefined;
-    return { userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [], fullControl };
+    const fullControl =
+      key.access === 'full'
+        ? async (right?: AgentRight) => {
+            const current = await this.activeKey(digest);
+            return current?.access === 'full' && (!right || current.rights?.includes(right) === true);
+          }
+        : undefined;
+    return { connectionId: key.id, userId: key.userId, name: key.name, access: key.access, rights: key.rights ?? [], fullControl };
   }
 
   private async activeKey(digest: string) {

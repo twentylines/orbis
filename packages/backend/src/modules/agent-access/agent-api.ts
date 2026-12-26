@@ -29,6 +29,7 @@ export class AgentApi {
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
   async call(method: Method, path: string, body?: unknown, extra: Headers = {}): Promise<unknown> {
     const origin = `http://127.0.0.1:${this.port}`;
+    const multipart = body instanceof FormData;
     const response = await fetch(origin + path, {
       method,
       redirect: 'error',
@@ -36,9 +37,9 @@ export class AgentApi {
         authorization: agentTickets.issue(this.userId, method, path, this.agent),
         origin,
         ...extra,
-        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+        ...(body === undefined || multipart ? {} : { 'content-type': 'application/json' }),
       },
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: multipart ? body : JSON.stringify(body),
       signal: AbortSignal.timeout(5 * 60_000),
     });
     const text = await response.text();

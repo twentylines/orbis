@@ -93,10 +93,13 @@ export class AuthMiddleware implements NestMiddleware {
     if (bearerToken?.startsWith('OrbisAgent ')) {
       const ticket = isTraefikAuthRequest ? undefined : agentTickets.consume(bearerToken, req.method, req.originalUrl);
       const user = ticket && (await this.userRepository.getUserDtoById(ticket.userId));
-      if (user?.operator) {
+      if (user?.operator && ticket) {
+        const { dashboard, ...agent } = ticket.agent;
+        if (dashboard && this.cache.get(`session:${dashboard.sessionId}`) !== String(user.id)) return next();
         req.user = user;
         req.authMethod = 'session';
-        req.agent = ticket?.agent;
+        if (dashboard) req.dashboardSessionId = dashboard.sessionId;
+        req.agent = { ...agent, privateLan: dashboard?.privateLan };
       }
       return next();
     }

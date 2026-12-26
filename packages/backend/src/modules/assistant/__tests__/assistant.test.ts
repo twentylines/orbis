@@ -70,6 +70,28 @@ class Health {
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Post('system-backups/history/schedule')
+  saveSchedule(@Body() body: unknown) {
+    received('schedule', body);
+    return { saved: true };
+  }
+
+  @Post('system-backups/setup/check')
+  reviewRestore(@Body() source: unknown) {
+    return { source, accounts: 'from-backup', apps: ['fixture:store'], gone: [], until: Date.now() + 60000 };
+  }
+
+  @Post('system-backups/restores')
+  restoreServer(@Req() request: Request, @Body() body: unknown) {
+    received(request.dashboardSessionId, body);
+    return { id: 'restore-job' };
+  }
+
+  @Get('cluster/pairing/requests')
+  pairing(@Req() request: Request) {
+    return { id: 'pair-id', digits: '727374', session: !!request.dashboardSessionId };
+  }
+
   @Post('themes/drafts')
   saveTheme() {
     return { saved: true, id: 'night', name: 'Night', digest: themeDigest };
@@ -1022,12 +1044,13 @@ async function proposal() {
 
 it.each(['approved', 'dispatching'] as const)('recovers a durable %s decision without replay', async (stage) => {
   const { id, action } = await proposal();
+  const service = app.get(AssistantService);
+  await vi.waitFor(() => expect(service['held'].has(id)).toBe(false));
   const file = path.join(folder, 'state/assistant', `${id}.json`);
   const saved = JSON.parse(await fs.readFile(file, 'utf8')) as SavedConversation;
   Object.assign(saved.suggestions[action.id] ?? {}, { stage });
   Object.assign(actions(saved.messages[1] as AssistantMessage)[0] ?? {}, { state: 'running' });
   await fs.writeFile(file, JSON.stringify(saved));
-  const service = app.get(AssistantService);
   await service.recover(Number(new URL(base).port));
   await ended(id);
   await service.recover(Number(new URL(base).port));
@@ -1771,4 +1794,74 @@ it('prevents another restart while a previous server has not recovered', async (
   const next = randomUUID();
   await rollout.reserve(next, plan, api, port);
   expect((await cluster.read()).rollout?.id).toBe(next);
+});
+
+it.each(['full', 'unattended'])('runs ordinary named changes but requires a person for whole-server restore in %s', async (mode) => {
+  await enable();
+  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  const schedule = { every: 'week', day: 2, hour: 14, minute: 15 };
+  const restore = { importId: randomUUID(), manifestSha256: 'c'.repeat(64), confirmation: 'replace-server' };
+  const replies: string[] = [];
+  program = async ({ key }, say) => {
+    if (!replies.length) {
+      replies.push((await use(key, 'run_orbis_action', { action: 'pairing_requests' })).text);
+      await use(key, 'open_page', { page: 'passkeys' });
+      await use(key, 'run_orbis_action', { action: 'memory_lane_schedule', body: schedule });
+      await use(key, 'run_orbis_action', { action: 'restore_system_backup', body: restore, confirmation: 'restore_system_backup' });
+    }
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Check the backup', program: 'claude:anna', mode })
+  ).json()) as AssistantConversation;
+  const message = await ended(id);
+  expect(replies[0]).toContain('pair-id');
+  expect(replies[0]).not.toContain('727374');
+  expect(message.parts).toContainEqual(expect.objectContaining({ tool: 'open_page', pageRequest: { id: expect.any(String), page: 'passkeys' } }));
+  expect(received).toHaveBeenCalledExactlyOnceWith('schedule', schedule);
+  const [first, second] = actions(message);
+  expect(first).toMatchObject({ state: 'done', isAutomatic: true });
+  expect(second).toMatchObject({ state: 'waiting', approval: { effects: { dataLoss: true, disconnect: true } } });
+  expect(JSON.stringify(second?.approval)).toContain('from-backup');
+  await decide(id, String(second?.id), true);
+  expect(received).toHaveBeenLastCalledWith('browser', restore);
+});
+
+it('accepts only the inline private answer for the selected action and never puts the credential in the conversation', async () => {
+  await enable();
+  liveDecisions();
+  const replies: string[] = [];
+  const restore = { importId: randomUUID(), manifestSha256: 'd'.repeat(64), confirmation: 'replace-server' };
+  program = async ({ key }, say) => {
+    replies.push(
+      (
+        await use(key, 'ask_person', {
+          title: 'Sign in',
+          forAction: 'restore_system_backup',
+          fields: [{ name: 'password', label: 'Password', isSecret: false }],
+        })
+      ).text,
+    );
+    replies.push(
+      (await use(key, 'run_orbis_action', { action: 'restore_system_backup', body: restore, proof: { password: '{{secret:password}}' } })).text,
+    );
+    say({ done: true });
+  };
+  const { id } = await ask('Restore a backup');
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  const part = await vi.waitFor(async () => {
+    const part = (await latest()).parts.find((p) => p.type === 'request');
+    if (!part) throw Error('pending');
+    return part;
+  });
+  expect(part.fields?.[0]?.isSecret).toBe(true);
+  const password = 'fixture-account-value';
+  await send('POST', `/conversations/${id}/requests/${part.id}`, { values: { password } });
+  await vi.waitFor(async () => expect(actions(await latest())).toHaveLength(1));
+  expect(replies[0]).toContain('{{secret:password}}');
+  expect(received).not.toHaveBeenCalled();
+  await decide(id, String(actions(await latest())[0]?.id), true);
+  await ended(id);
+  expect(received).toHaveBeenCalledExactlyOnceWith('browser', { ...restore, password });
+  expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
 });

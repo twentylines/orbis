@@ -1,3 +1,7 @@
+import { randomUUID } from 'node:crypto';
+import { McpOperations } from '../mcp-operations';
+import { DOCKERODE } from '../../docker/docker.module';
+import { ClusterStateService } from '../../cluster/cluster-state.service';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
 import { OrbisPowerController } from '@/modules/host-updates/orbis-power.controller';
@@ -19,7 +23,8 @@ import { AuthService } from '@/modules/auth/auth.service';
 import { DockerService } from '@/modules/docker/docker.service';
 import { I18nService } from '@/modules/i18n/i18n.service';
 import { UserRepository } from '@/modules/user/user.repository';
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test } from '@nestjs/testing';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -49,6 +54,13 @@ const info = {
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
+  @Post('custom-apps/:urn/image')
+  @UseInterceptors(FileInterceptor('image'))
+  picture(@Param('urn') urn: string, @UploadedFile() file: { mimetype: string; buffer: Buffer }) {
+    received(urn, file.mimetype, file.buffer);
+    return { saved: true };
+  }
+
   @Post('themes/drafts/:id/approve')
   @UseGuards(ThemeLocalGuard)
   approveTheme(@Param('id') id: string, @Body() body: unknown) {
@@ -94,7 +106,16 @@ class DashboardRoutes {
   @Get('apps/:urn')
   app() {
     return {
-      app: { status: 'running', version: 1, port: 8080, openPort: false, domain: null, config: { USERNAME: 'me', LOGIN: 'hunter2', domain: null } },
+      app: {
+        id: 11,
+        createdAt: 12,
+        status: 'running',
+        version: 1,
+        port: 8080,
+        openPort: false,
+        domain: null,
+        config: { USERNAME: 'me', LOGIN: 'hunter2', domain: null },
+      },
       info,
       metadata: { latestVersion: 2 },
     };
@@ -138,12 +159,13 @@ const users = mock<UserRepository>();
 const auth = mock<AuthService>();
 const docker = mock<DockerService>();
 const config = mock<ConfigurationService>();
+const cluster = mock<ClusterStateService>();
 
 beforeEach(async () => {
   received.mockReset();
   folder = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-mcp-'));
   await fs.mkdir(path.join(folder, 'state'));
-  config.get.mockImplementation((key) => fromAny(key === 'directories' ? { dataDir: folder } : undefined));
+  config.get.mockImplementation((key) => fromAny(key === 'directories' ? { dataDir: folder, appDataDir: path.join(folder, 'apps') } : undefined));
   users.getUserById.mockImplementation(async (id) => (id === user.id ? fromPartial(user) : undefined));
   users.getUserDtoById.mockImplementation(async (id) => (id === user.id ? fromPartial(user) : undefined));
   auth.verifySensitiveAction.mockImplementation(async (_id, password) => {
@@ -158,6 +180,9 @@ beforeEach(async () => {
       { provide: HostUpdatesService, useValue: new HostUpdatesService(fromAny({}), fromAny({})) },
       AgentKeysService,
       McpService,
+      McpOperations,
+      { provide: DOCKERODE, useValue: {} },
+      { provide: ClusterStateService, useValue: cluster },
       I18nService,
       { provide: UserRepository, useValue: users },
       { provide: AuthService, useValue: auth },
@@ -385,13 +410,19 @@ it('limits each external action to Full Control and never treats that as publish
     const key = await connect(access);
     const { result } = (await (await send(key, request('tools/list'))).json()) as { result: { tools: { name: string; description: string }[] } };
     const names = result.tools.map((tool) => tool.name);
-    for (const name of Object.keys(fullTools)) expect(names.includes(name), name).toBe(access === 'full');
+    expect(names.length).toBeLessThanOrEqual(11);
+    const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text) as { action: string; description?: string }[];
+    for (const name of Object.keys(fullTools))
+      expect(
+        catalogue.some((item) => item.action === `tool.${name}`),
+        name,
+      ).toBe(access === 'full');
     expect(names).not.toContain('publish_theme');
     if (access !== 'full') {
       for (const name of ['suspend_orbis', 'install_theme', 'install_widget', 'set_widget_layout'])
         expect((await call(key, name)).text).toContain('may not use');
     } else {
-      expect(result.tools.find((t) => t.name === 'suspend_orbis')?.description).toContain('MCP will disconnect');
+      expect(catalogue.find((t) => t.action === 'tool.suspend_orbis')?.description).toContain('MCP will disconnect');
     }
   }
   expect(received).not.toHaveBeenCalled();
@@ -504,4 +535,141 @@ it('rechecks the connection when a store download ends', async () => {
   await keys.remove(user.id, id);
   expect(await verified?.fullControl?.()).toBe(false);
   expect((await keys.verify(`Bearer ${await connect('manage')}`))?.fullControl).toBeUndefined();
+});
+
+const permission = (id: string, body: object) =>
+  fetch(`${base}/agent-access/${id}/rights`, {
+    method: 'PUT',
+    headers: { origin: base.slice(0, -4), 'content-type': 'application/json', 'x-test-session': '1' },
+    body: JSON.stringify(body),
+  });
+
+it('keeps Full Control operations separate per connection, off until verified and revocable', async () => {
+  const { id, key } = await keys.create(user, 'Editor', 'full', 30);
+  const other = await connect('full');
+  const manage = await keys.create(user, 'Manager', 'manage', 30);
+  const discover = async () => JSON.parse((await call(key, 'list_orbis_actions', { search: 'app_file' })).text);
+  const args = { app: 'demo:store', path: 'settings.txt' };
+  const read = () => call(key, 'run_orbis_action', { action: 'tool.read_app_file', body: args });
+  expect(await discover()).toEqual([]);
+  expect((await read()).error).toBe(true);
+  expect((await permission(id, { appOperations: true })).ok).toBe(false);
+  expect((await permission(id, { appOperations: true, serverCommands: true, password: 'right' })).ok).toBe(false);
+  expect((await permission(manage.id, { appOperations: true, password: 'right' })).ok).toBe(false);
+  expect((await permission(id, { appOperations: true, password: 'right' })).ok).toBe(true);
+  expect(await discover()).toContainEqual(
+    expect.objectContaining({ action: 'tool.read_app_file', bodySchema: expect.objectContaining({ required: ['app', 'path'] }) }),
+  );
+  expect((await call(other, 'read_app_file', args)).error).toBe(true);
+  expect((await call(key, 'run_on_server', { command: 'date' })).error).toBe(true);
+  const dir = path.join(folder, 'apps', 'store', 'demo');
+  await fs.mkdir(dir, { recursive: true });
+  await fs.writeFile(path.join(dir, args.path), 'user=demo\npassword=private-marker');
+  const result = await read();
+  expect(result.error).toBe(false);
+  expect(result.text).toContain('user=demo');
+  expect(result.text).not.toContain('private-marker');
+  expect((await call(key, 'read_app_file', { ...args, path: '../secrets' })).error).toBe(true);
+  expect((await call(key, 'read_app_file', { ...args, path: 'app.env' })).error).toBe(true);
+  const write = await call(key, 'write_app_file', { ...args, text: 'user=changed' });
+  expect(write.error).toBe(false);
+  expect(await fs.readFile(path.join(dir, JSON.parse(write.text).backup), 'utf8')).toContain('user=demo');
+  const held = await keys.verify(`Bearer ${key}`);
+  expect(await held?.fullControl?.('app-operations')).toBe(true);
+  expect((await permission(id, { appOperations: false })).ok).toBe(true);
+  expect(await held?.fullControl?.('app-operations')).toBe(false);
+  expect((await read()).error).toBe(true);
+});
+
+it('uses only the Host command endpoint after the independent server opt-in', async () => {
+  const { key, id } = await keys.create(user, 'Console', 'full', 30);
+  const host = createServer(async (req, res) => {
+    let text = '';
+    for await (const chunk of req) text += chunk;
+    received(req.method, req.url, JSON.parse(text));
+    res.end(JSON.stringify({ exit: 0, output: 'ready\nAPI_KEY=private-marker' }));
+  });
+  host.listen(path.join(folder, 'host.sock'));
+  await once(host, 'listening');
+  try {
+    expect((await permission(id, { serverCommands: true, password: 'right' })).ok).toBe(true);
+    expect((await call(key, 'run_in_app', { command: 'date', app: 'demo:store' })).error).toBe(true);
+    expect((await call(key, 'run_on_server', { command: 'systemctl restart orbis' })).error).toBe(true);
+    expect((await call(key, 'run_on_server', { command: 'date', server: 'other' })).error).toBe(true);
+    const result = await call(key, 'run_on_server', { command: 'date' });
+    expect(result.error).toBe(false);
+    expect(result.text).toContain('ready');
+    expect(result.text).not.toContain('private-marker');
+    expect((await permission(id, { appOperations: true, password: 'right' })).ok).toBe(true);
+    const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text);
+    expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.read_app_file', confirmationRequired: false }));
+    expect(catalogue).toContainEqual(expect.objectContaining({ action: 'tool.run_on_server', confirmationRequired: true }));
+    expect(received).toHaveBeenCalledExactlyOnceWith('POST', '/v1/assistant/command', { command: 'date' });
+  } finally {
+    host.close();
+  }
+});
+
+it('never turns an external confirmation into a paired human decision', async () => {
+  const { key, id } = await keys.create(user, 'Paired', 'full', 30);
+  await keys.allow(3, id, 'app-operations', true);
+  const peer = fromPartial<Awaited<ReturnType<ClusterStateService['read']>>['peers'][number]>({ id: 'peer' });
+  cluster.read.mockResolvedValue(fromPartial({ peers: [peer] }));
+  const card = { id: randomUUID(), state: 'waiting', approval: { tool: 'control_app', revision: 'seen' } };
+  const args = { server: 'peer', tool: 'control_app', arguments: { app: 'demo:store', action: 'restart' } };
+  const exchange = cluster.exchange.mockReset();
+  exchange.mockResolvedValueOnce({ card, access: 'ask' }).mockResolvedValueOnce({});
+  expect((await call(key, 'paired_app', args)).error).toBe(true);
+  expect(exchange).toHaveBeenLastCalledWith(peer, expect.objectContaining({ op: 'stop' }));
+  exchange.mockResolvedValueOnce({ card, access: 'all' }).mockResolvedValueOnce({ state: 'running' });
+  expect((await call(key, 'paired_app', args)).error).toBe(false);
+  expect(exchange).toHaveBeenLastCalledWith(peer, { action: 'assistant', op: 'execute', revision: 'seen', id: card.id, confirmed: false });
+  expect((await call(key, 'paired_app', { ...args, tool: 'run_on_server' })).error).toBe(true);
+  expect((await call(key, 'paired_result', { server: 'peer', id: randomUUID() })).error).toBe(true);
+  expect(exchange).toHaveBeenCalledTimes(4);
+});
+
+it('does not accept a named dashboard proof or an arbitrary HTTP operation from an external key', async () => {
+  const key = await connect('full');
+  for (const action of [
+    'restore_system_backup',
+    'memory_lane_restore_server',
+    'change_ai_right',
+    'change_password',
+    'cluster_assistant_access',
+    'pairing_requests',
+    'reset_server',
+    'tool.run_orbis_action',
+    'tool.change_settings',
+    '/api/auth',
+  ]) {
+    expect((await call(key, 'run_orbis_action', { action, confirmation: action, body: {} })).error, action).toBe(true);
+  }
+  const response = await call(key, 'list_orbis_actions', { search: 'memory lane' });
+  expect(response.text).toContain('memory_lane_schedule');
+  expect(response.text).not.toContain('memory_lane_restore_server');
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('sends a JPEG as a multipart file to the custom app route', async () => {
+  const key = await connect('full');
+  const upload = (base64: string) =>
+    call(key, 'run_orbis_action', {
+      action: 'custom_app_image',
+      confirmation: 'custom_app_image',
+      params: { urn: 'demo:store' },
+      body: { name: 'icon.jpg', base64 },
+    });
+  expect((await upload('aGVsbG8=')).error).toBe(true);
+  const bytes = Buffer.from([255, 216, 255, 224, 0, 0, 255, 217]);
+  expect((await upload(bytes.toString('base64'))).error).toBe(false);
+  expect(received).toHaveBeenCalledExactlyOnceWith('demo:store', 'image/jpeg', bytes);
+});
+
+it('rejects a grant for a changed account and an expired dashboard session', async () => {
+  const { id } = await keys.create(user, 'Old account', 'full', 30);
+  user.password = 'hash-2';
+  expect((await permission(id, { serverCommands: true, password: 'right' })).ok).toBe(false);
+  const authorization = agentTickets.issue(user.id, 'GET', '/api/agent-access', { ...agent, dashboard: { sessionId: 'expired', privateLan: true } });
+  expect((await fetch(`${base}/agent-access`, { headers: { authorization } })).ok).toBe(false);
 });

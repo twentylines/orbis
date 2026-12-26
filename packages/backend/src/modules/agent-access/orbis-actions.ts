@@ -1,22 +1,22 @@
+import { Secrets } from '../assistant/assistant-secrets';
 import { isRecord } from '@/common/values';
 import { apiPath } from './agent-api';
-import { ToolError } from './agent-input';
+import { checkInput, objectSchema, ToolError } from './agent-input';
 import { HIDDEN, hideSecretLines } from './agent-secrets';
 import type { Tool } from './agent-tools';
 
-type Action = {
-  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
-  route: string;
-  query?: string[];
-  body?: string;
-};
+import { dashboardActions, type Action } from './dashboard-actions';
+import type { AgentApi } from './agent-api';
+import { revisionOf } from '@/common/revision';
+
 const read = (route: string, ...query: string[]): Action => ({ method: 'GET', route, query });
 const post = (route: string, body?: string): Action => ({ method: 'POST', route, body });
 const put = (route: string, body: string): Action => ({ method: 'PUT', route, body });
 const patch = (route: string, body?: string): Action => ({ method: 'PATCH', route, body });
 const remove = (route: string): Action => ({ method: 'DELETE', route });
 
-const actions: Record<string, Action> = {
+export const actions: Record<string, Action> = {
+  ...dashboardActions,
   server_telemetry: read('/system/host-telemetry'),
   dashboard_telemetry: read('/system/telemetry'),
   resource_history: read('/system/history', 'range'),
@@ -119,59 +119,169 @@ function fields(value: unknown, allowed: string[]) {
   return result;
 }
 
+type Input = Record<string, unknown>;
+export function actionFor(input: Input) {
+  const name = input.action;
+  const action = typeof name === 'string' && Object.hasOwn(actions, name) ? actions[name] : undefined;
+  if (!action) throw new ToolError('Unknown Orbis action.');
+  return action;
+}
+
+const safeRead = (action: Action) => action.method === 'GET' || action.review === true;
+const externalOnly = new Set(['start_all_apps', 'stop_all_apps', 'restart_all_apps', 'create_custom_app']);
+const reference = {
+  type: 'string',
+  pattern: '^\\{\\{secret:[\\w-]+\\}\\}$',
+  description: 'Reference from ask_person for this action and field.',
+} as const;
+
+function prepare(input: Input, inside: boolean) {
+  const name = String(input.action);
+  const action = actionFor(input);
+  if ((action.dashboard && !inside) || (inside && externalOnly.has(name))) throw new ToolError('This action is unavailable here.');
+  if (!inside && !safeRead(action) && input.confirmation !== name) throw new ToolError(`Confirm ${name} before making this change.`);
+  const params = fields(input.params, parameters(action.route));
+  if (Object.values(params).some((value) => /[\\/%?#]/.test(value))) throw new ToolError('Choose an identifier, not a path.');
+  const path = apiPath(action.route, params, fields(input.query, action.query ?? []));
+  const proof = checkInput(input.proof, Object.fromEntries((action.privateFields ?? []).map((key) => [key, reference])));
+  if (action.body && !isRecord(input.body)) throw new ToolError(`Send body as ${action.body}.`);
+  if (!action.fields && !action.body && input.body !== undefined) throw new ToolError('This action takes no body.');
+  const data = action.fields ? checkInput(input.body, action.fields, action.required) : isRecord(input.body) ? input.body : {};
+  if (!action.upload && JSON.stringify(new Secrets().clean(data)) !== JSON.stringify(data))
+    throw new ToolError('Keep credentials out of action bodies. Use private fields in Ask Orbis.');
+  if (JSON.stringify(data).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
+  if (JSON.stringify([data, params, input.query]).includes('{{secret:')) throw new ToolError('Use private references only in proof.');
+  if (name === 'change_ai_right' && Object.keys(data).length !== 1) throw new ToolError('Change one right at a time.');
+  if (name === 'memory_lane_restore_app' && !/^[^/:\s.][^/:\s]*:[^/:\s.][^/:\s]*$/.test(String(data.app)))
+    throw new ToolError('Choose one app by name:store.');
+  return { name, action, path, data, params, proof };
+}
+
+export async function actionEffects(input: Input, api: AgentApi) {
+  const { name, action, params, data } = prepare(input, true);
+  const rows = [{ label: 'Action', value: name.replaceAll('_', ' ') }];
+  for (const [label, value] of Object.entries({ ...params, ...data })) {
+    rows.push({ label, value: label === 'base64' ? `File digest ${revisionOf(value)}` : typeof value === 'string' ? value : JSON.stringify(value) });
+  }
+  if (name === 'app_data_move') {
+    const check = await api.post('/host-updates/app-data/check', {}, { folder: data.folder });
+    if (!isRecord(check) || typeof check.from !== 'string' || typeof check.to !== 'string')
+      throw new ToolError('Check the app data destination again.');
+    const { from, to, disk, notes } = check;
+    rows.push({ label: 'Move', value: JSON.stringify({ from, to, disk, notes }) });
+  }
+  if (name === 'restore_system_backup') {
+    const check = await api.post('/system-backups/setup/check', {}, { importId: data.importId, manifestSha256: data.manifestSha256 });
+    if (!isRecord(check) || !isRecord(check.source) || check.source.importId !== data.importId || check.source.manifestSha256 !== data.manifestSha256)
+      throw new ToolError('Review this backup again.');
+    const { version, apps, gone, notes, bytes, media, accounts } = check;
+    rows.push({ label: 'Restore', value: JSON.stringify({ version, apps, gone, notes, bytes, media, accounts }) });
+  }
+  if (name === 'change_ai_right' && data.serverCommands)
+    rows.push({ label: 'Permission', value: 'This connection can run commands as root on the server without further prompts.' });
+  if (name === 'change_ai_right' && data.appOperations)
+    rows.push({
+      label: 'Permission',
+      value: 'This connection can read and write app files, make app requests and run commands in apps, including on allowed paired servers.',
+    });
+  if (name === 'restore_settings_backup') rows.push({ label: 'Undo', value: 'Use undo_settings_restore with the completed restore id.' });
+  if (action.loss) rows.push({ label: 'Data', value: 'Data may be deleted or replaced.' });
+  if (name === 'memory_lane_restore_app' || name === 'memory_lane_restore_server') {
+    const check = await api.post('/system-backups/history/check', {}, { moment: data.moment, app: data.app });
+    if (!isRecord(check) || check.moment !== data.moment || check.app !== (data.app ?? null)) throw new ToolError('Check the selected moment again.');
+    if (check.withoutSafety) throw new ToolError('Orbis cannot make a safety copy. Review the restore in Memory Lane.');
+    rows.push({ label: 'Restore', value: JSON.stringify({ apps: check.apps, gone: check.gone, notes: check.notes, bytes: check.bytes }) });
+  }
+  return rows;
+}
+
+function upload(field: string, data: Input) {
+  const encoded = String(data.base64);
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length || bytes.toString('base64') !== encoded) throw new ToolError('Provide a base64 file.');
+  const form = new FormData();
+  const jpeg = bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (field === 'jpeg' && !jpeg) throw new ToolError('Choose a JPEG image for this app.');
+  form.append(field === 'jpeg' ? 'image' : field, new Blob([bytes], { type: jpeg ? 'image/jpeg' : 'application/octet-stream' }), String(data.name));
+  return form;
+}
+
+function publicAnswer(result: unknown): unknown {
+  if (Array.isArray(result)) return result.map(publicAnswer);
+  if (!isRecord(result)) return result;
+  return Object.fromEntries(
+    Object.entries(result)
+      .filter(([key]) => !['digits', 'recoveryKey', 'key', 'passphrase', 'password', 'totpCode'].includes(key))
+      .map(([key, value]) => [key, publicAnswer(value)]),
+  );
+}
+
 export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
   list_orbis_actions: {
     title: 'List additional Orbis actions',
     description:
-      'Find settings sync, app lifecycle, custom apps, Docker adoption, drives, network discovery, updates, backups, cluster and monitoring actions. Returns the expected parameters, query and body for each.',
+      'Search Memory Lane, backups, restores, transfers, app data, pairing, updates, settings, themes, network, accounts and monitoring. Also find app files, requests, commands and tools by name. Returns schemas and required permissions.',
     input: { search: { type: 'string', maxLength: 80 } },
-    run: async ({ search }) =>
+    prepares: true,
+    run: async ({ search }, { inside }) =>
       Object.entries(actions)
-        .filter(([name]) =>
-          name.includes(
-            String(search ?? '')
-              .toLowerCase()
-              .replaceAll(' ', '_'),
-          ),
+        .filter(
+          ([name, action]) =>
+            (inside ? !externalOnly.has(name) : !action.dashboard) &&
+            [name, action.route].some((value) =>
+              value.replaceAll(/[-/]/g, '_').includes(
+                String(search ?? '')
+                  .toLowerCase()
+                  .replaceAll(' ', '_'),
+              ),
+            ),
         )
-        .map(([action, { method, route, body, query }]) => ({
+        .map(([action, definition]) => ({
           action,
-          params: parameters(route),
-          query,
-          body,
-          confirmationRequired: method !== 'GET',
+          params: parameters(definition.route),
+          query: definition.query,
+          body: definition.body,
+          bodySchema: definition.fields && Object.keys(definition.fields).length ? objectSchema(definition.fields, definition.required) : undefined,
+          privateFields: definition.privateFields,
+          humanRequired: definition.human,
+          confirmationRequired: !safeRead(definition),
         })),
   },
   run_orbis_action: {
     title: 'Run a named Orbis action',
     description:
-      'Use list_orbis_actions first. Supply params as named text values (urn is name:store), query as text fields and body as described. Explain changes and wait for user confirmation before writing. Follow returned job ids. Never supply passwords or tokens.',
+      'Use list_orbis_actions first. For tool.* pass tool arguments in body. Otherwise supply params and query as named text values and body as described. Outside Orbis confirm writes by repeating the action in confirmation after user approval. In Ask Orbis use ask_person with forAction, then put its private references in proof under matching field names. Follow returned job ids.',
     input: {
-      action: { type: 'string', enum: Object.keys(actions) },
+      action: { type: 'string', maxLength: 80 },
       params: { type: 'object' },
       query: { type: 'object' },
       body: { type: 'object' },
-      confirmation: { type: 'string', description: 'For a change, repeat the action name after user confirmation.' },
+      proof: { type: 'object' },
+      confirmation: { type: 'string' },
     },
     required: ['action'],
+    prepares: (input) => safeRead(actionFor(input)),
     destructive: true,
-    run: async (input, { api }) => {
-      const name = String(input.action);
-      const action = Object.hasOwn(actions, name) ? actions[name] : undefined;
-      if (!action) throw new ToolError('Unknown Orbis action.');
-      const { method, route, query, body } = action;
-      if (method !== 'GET' && input.confirmation !== name) throw new ToolError(`Confirm ${name} before making this change.`);
-      if (body && !isRecord(input.body)) throw new ToolError(`Send body as ${body}.`);
-      if (!body && input.body !== undefined) throw new ToolError('This action takes no body.');
-      if (body && JSON.stringify(input.body).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
-      const params = fields(input.params, parameters(route));
-      if (Object.values(params).some((value) => /[\\/%?#]/.test(value))) throw new ToolError('Choose an identifier, not a path.');
-      const path = apiPath(route, params, fields(input.query, query ?? []));
-      const result = await api.call(method, path, body ? input.body : method === 'GET' || method === 'DELETE' ? undefined : {});
+    run: async (input, { api, inside, resolveProof }) => {
+      const { name, action, path, data, proof } = prepare(input, !!inside);
+      const values = { ...data };
+      if (Object.keys(proof).length) {
+        if (!resolveProof) throw new ToolError('Ask for private values in Orbis.');
+        const { key, ...credentials } = resolveProof();
+        if (key !== undefined) values.key = key;
+        if (action.nested) values.credentials = credentials;
+        else Object.assign(values, credentials);
+      }
+      if (name === 'memory_lane_place') values.folder ??= null;
+      if (name === 'withdraw_theme') values.reason ??= null;
+      const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;
+      const result = await api.call(action.method, path, body);
       if (name === 'template_changes' && isRecord(result)) {
         for (const field of ['template', 'current']) if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
       }
-      return result;
+      if (name.startsWith('tailscale_') && isRecord(result))
+        return { phase: result.phase, ...(!!result.url && { next: 'Finish sign-in on the Orbis network page.' }) };
+      return name.startsWith('pairing_') || name.includes('transfer') || name.startsWith('memory_lane_') ? publicAnswer(result) : result;
     },
   },
 };

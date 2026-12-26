@@ -158,3 +158,16 @@ it('retains typed, generated and saved references as new captures displace the o
   expect(() => resolve(old)).toThrow('Unknown secret');
   expect(resolve(JSON.parse(result).at(-1).token)).toBe('token-value-299');
 });
+
+it('binds account secrets to one named action and field, including after reload', () => {
+  const store = new Secrets();
+  const ref = store.put('currentPassword', 'fixture-password', undefined, false, false, 'change_password');
+  const saved = new Secrets(store.serialize());
+  const input = { action: 'change_password', proof: { currentPassword: ref } };
+  expect(saved.resolve('run_orbis_action', input).proof).toEqual({ currentPassword: 'fixture-password' });
+  expect(() => saved.resolve('run_orbis_action', { ...input, action: 'change_username' })).toThrow();
+  expect(() => saved.resolve('run_orbis_action', { ...input, proof: { newPassword: ref } })).toThrow();
+  expect(() => saved.resolve('run_on_server', { stdin: ref })).toThrow();
+  expect(() => saved.forPeer('app_request', { app: 'music:store', body: ref })).toThrow();
+  expect(() => saved.resolve('run_orbis_action', { ...input, proof: { currentPassword: saved.put('other', 'unbound') } })).toThrow();
+});

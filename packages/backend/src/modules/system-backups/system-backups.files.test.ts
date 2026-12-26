@@ -236,3 +236,13 @@ it('gives an approved transfer one download and takes it back when it is revoked
   await expect(grant.open()).rejects.toThrow('expired');
   await expect(made.startTransferExport(1, credentials, 'a long passphrase', 'request-2', Date.now() - 1)).rejects.toMatchObject({ status: 400 });
 });
+
+it('uses the operator session and account proof to create an encrypted full backup', async () => {
+  await expect(made.create(2, request, credentials, 'archive password')).rejects.toThrow();
+  expect(asked).toEqual([]);
+  const job = await made.create(1, request, credentials, 'archive password');
+  expect(auth.verifySensitiveAction).toHaveBeenCalledWith(1, credentials.password, undefined);
+  expect(asked).toEqual([['', { owner: 1, password: 'archive password' }]]);
+  expect(job).toMatchObject({ status: 'running' });
+  expect(JSON.stringify(job)).not.toContain('password');
+});

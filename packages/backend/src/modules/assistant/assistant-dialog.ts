@@ -1,7 +1,8 @@
 import { answerViewLimits } from '@runtipi/common/schemas/theme/answer-view';
+import { actionFor } from '../agent-access/orbis-actions';
 import { privateName } from './assistant-secrets';
 import { appTools } from './assistant-apps';
-import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
+import { assistantPages, type AssistantRequest, type AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { BadRequestException } from '@nestjs/common';
 import { randomUUID } from 'node:crypto';
 import { checkInput, objectSchema, ToolError, type ToolInput } from '../agent-access/agent-input';
@@ -13,6 +14,12 @@ const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
   ...appTools,
+  open_page: {
+    description:
+      'Request an Orbis page for work that needs the person’s device, including passkeys, authenticator setup and file transfers. Never supply a URL.',
+    input: { page: { type: 'string', enum: assistantPages } },
+    required: ['page'],
+  },
   show_view: {
     description:
       'Draw a comparison, trend, choice or overview. Read get_widget_guide topic "answer". Supply the returned id to replace it in this answer.',
@@ -57,6 +64,10 @@ export const dialogs: Record<string, InsideTool> = {
     input: {
       title: label,
       reason: label,
+      forAction: {
+        type: 'string',
+        description: 'For privateFields returned by list_orbis_actions, supply the action name and fields with exactly those names.',
+      },
       app,
       isMultiple: flag,
       fields: {
@@ -102,7 +113,7 @@ export function dialog(name: string, args: unknown) {
   return checkInput(args, tool.input, tool.required);
 }
 export function requestPart(input: Record<string, unknown>): AssistantRequest {
-  const { app, ...form } = input;
+  const { app, forAction, ...form } = input;
   const part: AssistantRequest = {
     ...(form as Pick<AssistantRequest, 'title' | 'fields' | 'options'>),
     type: 'request',
@@ -111,6 +122,23 @@ export function requestPart(input: Record<string, unknown>): AssistantRequest {
     state: 'waiting',
   };
   for (const field of part.fields ?? []) if (privateName(field.name) || privateName(field.label)) field.isSecret = true;
+  if (forAction !== undefined) {
+    const allowed = actionFor({ action: forAction }).privateFields;
+    if (!allowed || app || part.options || !part.fields?.length || part.fields.some((field) => !allowed.includes(field.name)))
+      throw new ToolError('Choose private fields for a single named action.');
+    part.title = String(forAction).replaceAll('_', ' ');
+    part.reason =
+      forAction === 'reset_server'
+        ? 'Enter RESET ORBIS to keep accounts, REMOVE ACCOUNTS to remove them, or ERASE DATA to erase app data.'
+        : allowed.includes('digits')
+          ? 'Compare the digits on both servers. Enter them only if they match.'
+          : 'These private values can only be used for this Orbis action.';
+    for (const field of part.fields) {
+      field.isSecret = true;
+      field.label = field.name.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
+      delete field.placeholder;
+    }
+  }
   const keys = [...(part.fields ?? []).map((f) => f.name), ...(part.options ?? []).map((o) => o.id)];
   if (!keys.length || new Set(keys).size !== keys.length) throw new ToolError('Give options or fields with distinct names.');
   if (typeof app === 'string') part.subject = { app, name: app.split(':')[0] ?? app };

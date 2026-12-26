@@ -54,7 +54,7 @@ export class ClusterPairingController {
   ) {}
 
   private async actor(request: Request) {
-    await this.ingress.address(request, true);
+    if (!request.agent?.privateLan) await this.ingress.address(request, true);
     return this.pairing.owner(request.user?.id ?? 0);
   }
 

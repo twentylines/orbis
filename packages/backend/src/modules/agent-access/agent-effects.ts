@@ -1,3 +1,4 @@
+import { actionEffects } from './orbis-actions';
 import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
 import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
@@ -120,6 +121,20 @@ const settingLabels: Record<string, string> = {
 
 /** All that a change would really do, read from this server and never from the words of an AI. Without it there is no suggestion. */
 export const agentEffects: Record<string, Effects> = {
+  run_orbis_action: actionEffects,
+  set_server_settings: async (input, api) => {
+    const current = await readSettings(api);
+    return Object.entries(input).map(([key, value]) => change(settingLabels[key] ?? key, current[key], value));
+  },
+  save_desktop_preferences: async (input, api) => {
+    const saved = await api.get('/desktop-preferences');
+    if (!isRecord(saved) || !isRecord(input.preferences)) throw new ToolError('Read desktop preferences again.');
+    const next = input.preferences;
+    return Array.from(new Set([...Object.keys(saved), ...Object.keys(next)]))
+      .filter((key) => revisionOf({ value: saved[key] }) !== revisionOf({ value: next[key] }))
+      .map((key) => change(key, saved[key], next[key]));
+  },
+  set_widget_layout: (input) => [row('Placement', input.place), row('New layout', input.layout)],
   install_app: async (input, api) => {
     const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');

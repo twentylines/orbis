@@ -76,6 +76,7 @@ export class AssistantRunner {
     secrets: Secrets,
     signal: AbortSignal,
     fullControl: () => Promise<boolean>,
+    dashboard?: import('../agent-access/agent-tickets').DashboardSession,
   ) {
     if (signal.aborted || currentUpdate()) throw new ToolError('The server is changing or the request stopped.');
     const { tool, input, plan } = suggestion;
@@ -108,6 +109,7 @@ export class AssistantRunner {
             rights: [],
             port,
             confirmed: plan,
+            dashboard,
             secrets,
           });
       action.state = answer.isError ? 'failed' : 'done';
