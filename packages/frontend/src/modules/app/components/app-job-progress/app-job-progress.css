@@ -21,6 +21,7 @@
   flex: 1 0 100%;
 }
 .app-job-copy > span,
+.app-job-copy > .error-details,
 .app-job-copy > small {
   color: var(--tblr-secondary-color);
 }

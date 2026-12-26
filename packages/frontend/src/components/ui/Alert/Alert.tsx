@@ -1,6 +1,8 @@
 import { type VariantProps, cva } from 'class-variance-authority';
 import clsx from 'clsx';
 import { IconAlertCircle } from '@tabler/icons-react';
+import { ErrorDetails } from '@/components/error-details/error-details';
+import { plainLine } from '@/components/error-details/plain-line';
 
 const alertVariants = cva('alert', {
   variants: {
@@ -55,7 +57,7 @@ const InlineFeedback = ({ children, variant = 'danger', ...props }: AlertProps) 
     <AlertIcon>
       <IconAlertCircle size={20} aria-hidden="true" />
     </AlertIcon>
-    <AlertDescription>{children}</AlertDescription>
+    <AlertDescription>{typeof children === 'string' && plainLine(children).more ? <ErrorDetails error={children} /> : children}</AlertDescription>
   </Alert>
 );
 
