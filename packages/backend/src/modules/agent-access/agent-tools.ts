@@ -1,6 +1,7 @@
 import { schedules, skipVersion, updateRule } from './update-schedules';
 import type Dockerode from 'dockerode';
 import { diagnosisTools, installationConflict } from './diagnosis-tools';
+import { hardware, homeUsage } from './server-hardware';
 import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
@@ -423,14 +424,16 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Server status',
     description:
-      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), whether Tailscale is installed and connected, HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, I/O), processes, sensors, drive health, containers or software. For disk contents or how full a disk is use disk_use.',
-    input: { show: { type: 'array', maxItems: 6, items: { type: 'string', enum: Object.keys(system) } } },
+      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), whether Tailscale is installed and connected, HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, I/O), usage (Home), hardware, processes, sensors, drive health, containers or software. For disk contents or how full a disk is use disk_use.',
+    input: { show: { type: 'array', maxItems: 8, items: { type: 'string', enum: [...Object.keys(system), 'hardware', 'usage'] } } },
     run: async ({ show }, { api }) => {
-      const parts = (show ?? ['load']) as (keyof typeof system)[];
+      const parts = (show ?? ['load']) as (keyof typeof system | 'hardware' | 'usage')[];
       const [orbis, network, ...values] = await Promise.all([
         api.get('/system/build'),
         serverNetwork(api).catch(() => ({ networkUnavailable: true })),
-        ...parts.map((part) => api.get(system[part]).catch(() => ({ unavailable: true }))),
+        ...parts.map((part) =>
+          part === 'hardware' ? hardware() : part === 'usage' ? homeUsage(api) : api.get(system[part]).catch(() => ({ unavailable: true })),
+        ),
       ]);
       return { orbis, ...network, ...Object.fromEntries(parts.map((part, index) => [part, values[index]])) };
     },

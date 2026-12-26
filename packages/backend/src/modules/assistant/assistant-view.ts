@@ -1,11 +1,14 @@
 import { randomUUID } from 'node:crypto';
 import type { AssistantMessage, AssistantView } from '@runtipi/common/schemas/assistant';
+import type { AnswerKind } from '@runtipi/common/schemas/theme/answer-kinds';
 import { readAnswerView, type AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
-import { createFormat, resolveTemplate, viewText } from '@runtipi/common/schemas/template-view';
+import { figuresIn, sizesIn } from '@runtipi/common/schemas/theme/answer-format';
+import { createFormat, resolveTemplate, viewText, type FormatValue } from '@runtipi/common/schemas/template-view';
 import { isRecord } from '@/common/values';
 import { ToolError } from '../agent-access/agent-input';
 import { privateName, type Secrets } from './assistant-secrets';
 import { storageView } from './assistant-storage';
+import { writtenView } from './assistant-view-sources';
 
 const privateWords =
   /passwor|kennwort|contraseñ|mot de passe|\bsenha|wachtwoord|hasło|пароль|密码|パスワード|\bkeys?$|schlüssel|one[- ]time|einmal.?code|\b(?:otp|2fa|totp)\b|(?:recovery|verification|security|backup) code/i;
@@ -18,7 +21,16 @@ function refusePrivate(title: string, inputs: unknown) {
   }
 }
 
-export function showView(message: AssistantMessage, input: Record<string, unknown>, secrets: Secrets, measured?: unknown) {
+/** Takes the room of a view at once, while Orbis reads its numbers. */
+export function pendingView(message: AssistantMessage, { title, kind }: { title: string; kind: AnswerKind }) {
+  if (message.parts.filter((part) => part.type === 'view').length >= 8) return undefined;
+  const view = { kind, nodes: [], data: [], types: { values: {}, lists: {} }, values: {}, lists: {} };
+  const part: AssistantView = { type: 'view', id: randomUUID(), title, at: Date.now(), isPending: true, view };
+  message.parts.push(part);
+  return part;
+}
+
+export function showView(message: AssistantMessage, input: Record<string, unknown>, secrets: Secrets, measured?: unknown, filled?: AnswerViewSource) {
   const views = message.parts.filter((p) => p.type === 'view');
   const previous = views.find((p) => p.id === input.id);
   if (input.id !== undefined && !previous) throw new ToolError('Use the id of a view in this answer.');
@@ -28,9 +40,18 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
   const hide = (text: string) => secrets.mask(text, true).replace(/\{\{secret:[\w-]+\}\}/g, '[hidden]');
   const safe = (value: unknown) =>
     value === undefined ? undefined : JSON.parse(JSON.stringify(secrets.clean(value)).replace(/\{\{secret:[\w-]+\}\}/g, '[hidden]'));
-  if (input.template === undefined && input.storage === undefined) throw new ToolError('Write a template, or name a measured disk as storage.');
-  const own: Record<string, unknown> = input.storage === undefined ? input : storageView(measured, String(input.storage));
+  const known =
+    filled ??
+    (input.storage !== undefined
+      ? { ...storageView(measured, String(input.storage)), kind: 'storage' as const }
+      : input.kind === undefined
+        ? undefined
+        : writtenView(input.kind, input.rows, input.unit));
+  if (!known && input.template === undefined)
+    throw new ToolError('Name a source or a measured disk as storage, send a kind with rows, or write a template.');
+  const own: Record<string, unknown> = known ?? input;
   const source: AnswerViewSource = {
+    ...(known?.kind && { kind: known.kind }),
     template: hide(secrets.capture(String(own.template))),
     icon: (input.icon ?? own.icon) as string | undefined,
     types: own.types as Record<string, string> | undefined,
@@ -47,8 +68,36 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
     throw new ToolError('Keep the views in one answer under 256 KiB. Send fewer rows or replace a view.');
   if (previous) message.parts[message.parts.indexOf(previous)] = part;
   else message.parts.push(part);
-  const note = 'The person sees this view. Never repeat its figures or rows in text or a table, add only what it does not say.';
-  if (input.storage === undefined) return JSON.stringify({ id: part.id, note });
-  const shown = viewText(resolveTemplate(view.nodes, view, createFormat({ hour12: false, locale: 'en' })));
-  return JSON.stringify({ id: part.id, shown, note: `${note} A figure you need in a sentence is written exactly as shown.` });
+  if (!known) return JSON.stringify({ id: part.id, note: 'Shown. Do not repeat.' });
+  const format = createFormat({ hour12: false, locale: 'en' });
+  const rows = view.lists['own.rows'] ?? [];
+  const disks = view.lists['own.disks'] ?? [];
+  const type = view.types.lists['own.rows']?.value;
+  const figure =
+    view.kind === 'storage'
+      ? sizesIn([
+          Number(view.values['own.total']),
+          Number(view.values['own.free']),
+          ...rows.map((row) => Number(row.used)),
+          ...disks.map((disk) => Number(disk.used)),
+        ])
+      : view.kind === 'bars'
+        ? figuresIn(
+            type,
+            rows.map((row) => Number(row.value)),
+          )
+        : undefined;
+  const plain = !!filled || view.kind === 'storage';
+  const write: FormatValue = (value, unit, as) => {
+    if (plain && figure && typeof value === 'number' && unit === (view.kind === 'storage' ? 'bytes' : type)) {
+      const amount = figure(value);
+      return amount.unit === '%' ? `${amount.number}%` : [amount.number, amount.unit].filter(Boolean).join(' ');
+    }
+    return format(value, unit, as);
+  };
+  const summary = viewText(resolveTemplate(view.nodes, view, write), plain);
+  const full = view.values['own.full'];
+  const shown =
+    view.kind === 'storage' && typeof full === 'number' && full > 0 ? `${figuresIn('percent', [])(full).number}% used\n${summary}` : summary;
+  return JSON.stringify({ id: part.id, shown });
 }

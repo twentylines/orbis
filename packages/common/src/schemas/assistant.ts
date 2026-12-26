@@ -9,7 +9,7 @@ export type AssistantApproval = {
   target: { kind: 'app' | 'theme' | 'widget' | 'file' | 'server' | 'link' | 'store' | 'drive'; id: string; name: string };
   /** `drawn` changes are in the picture that `look` gives, `names` stay folded and only Orbis itself sets `setup`. */
   changes: { label: string; before: string | null; after: string; drawn?: true; names?: string[]; setup?: true }[];
-  access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean };
+  access: { network: string[]; folders: string[]; addresses: string[]; complete: boolean; privileged?: true };
   effects: { restart: boolean; downtime: boolean; dataLoss: boolean; irreversible: boolean; disconnect: boolean; warnings: string[] };
   revision: string;
   /** Before and after of a change that can be seen on the desktop. */
@@ -105,7 +105,15 @@ export type AssistantCompaction = {
   at: number;
 };
 /** Something the assistant drew for this answer, in the blocks of widgets. The active theme paints it, and it runs no code. */
-export type AssistantView = { type: 'view'; id: string; title: string; view: AnswerView; at: number };
+export type AssistantView = {
+  type: 'view';
+  id: string;
+  title: string;
+  view: AnswerView;
+  at: number;
+  /** Its kind is known and its numbers are still being read. It takes its room already. */
+  isPending?: true;
+};
 export type AssistantPart =
   | { type: 'text'; text: string }
   | AssistantLook

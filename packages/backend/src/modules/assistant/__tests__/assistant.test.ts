@@ -299,6 +299,7 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v1/hardware') return void response.end(JSON.stringify({ model: 'Desktop', serial: 'private-marker' }));
     if (route === '/v2/assistant/disks') return void response.end(JSON.stringify({ devices: [{ device: '/dev/vdb', filesystem: 'xfs' }] }));
     if (route === '/v2/assistant/command') {
       if (JSON.parse(body).command === 'systemctl restart example')
@@ -2082,6 +2083,29 @@ it('draws and replaces a view in place, returns corrections and keeps only a sho
   expect(questions.at(-1)?.question).not.toContain(template);
 });
 
+it('holds the place of a view while its numbers are read, and leaves nothing behind when they cannot be', async () => {
+  await enable();
+  const replies: Awaited<ReturnType<typeof use>>[] = [];
+  program = async ({ key }, say) => {
+    replies.push(await use(key, 'show_view', { source: 'changes' }));
+    replies.push(await use(key, 'show_view', { source: 'server', server: 'nobody' }));
+    replies.push(await use(key, 'show_view', { source: 'server' }));
+    replies.push(await use(key, 'show_view', { title: 'Longest', kind: 'bars', rows: [{ title: 'One', value: 3 }] }));
+    say({ done: true });
+  };
+  const { id } = await ask('How is this server?');
+  const { parts } = await ended(id);
+  expect(replies.map((r) => r.error)).toEqual([true, true, false, false]);
+  expect(replies[0]?.text).toContain('Nothing was changed');
+  expect(replies[1]?.text).toContain('list_servers');
+  const views = parts.filter((part) => part.type === 'view');
+  expect(views).toMatchObject([
+    { title: 'Server', view: { kind: 'server' } },
+    { title: 'Longest', view: { kind: 'bars' } },
+  ]);
+  expect(views.some((part) => part.isPending)).toBe(false);
+});
+
 it('says what is being read while it is read, and how long it took', async () => {
   await enable();
   const log = Promise.withResolvers<{ text: string; truncated: boolean }>();
@@ -2720,4 +2744,134 @@ it('returns masked failures and verified installation details from paired tasks'
   expect(unverified).not.toContain('http');
   expect(unverified).toContain('not ready yet');
   expect(apps.ready).toHaveBeenCalledTimes(2);
+});
+
+it.each([true, false])('reads a paired server in one view, including older peers (%s)', async (older) => {
+  await enable();
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Hades', url: 'https://hades.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const exchange = vi.spyOn(cluster, 'exchange').mockResolvedValueOnce({ id: peer.id });
+  if (older) exchange.mockResolvedValueOnce({ error: 'Unknown show option' });
+  exchange.mockResolvedValue({ read: JSON.stringify(older ? { load: { cpuLoad: 5 } } : { usage: { cpuLoad: 5 }, hardware: { model: 'Desktop' } }) });
+  let result = '';
+  program = async ({ key }, say) => {
+    result = (await use(key, 'show_view', { source: 'server', server: 'Hades', rows: [{ title: 'Model', value: 'Guess' }] })).text;
+    say({ done: true });
+  };
+  const { id } = await ask('Can you reach Hades?');
+  const message = await ended(id);
+  expect(message.parts.filter((part) => part.type === 'tool')).toEqual([]);
+  expect(result).toContain('Online');
+  expect(result).toContain('5%');
+  expect(result).not.toContain('Guess');
+  expect(result.includes('Desktop')).toBe(!older);
+  expect(exchange.mock.calls[1]?.[1]).toMatchObject({ tool: 'get_server', input: { show: ['usage', 'software', 'hardware'] } });
+  if (older) expect(exchange.mock.calls[2]?.[1]).toMatchObject({ input: { show: ['load', 'software'] } });
+  expect(asked).not.toContain('/v2/assistant/command');
+});
+
+it('reserves a storage view immediately, then fills the same view with one read', async () => {
+  await enable();
+  const disk = agentTools.disk_use;
+  if (!disk) throw Error();
+  const scan = Promise.withResolvers<unknown>();
+  const measure = vi.spyOn(disk, 'run').mockReturnValueOnce(scan.promise);
+  let result = '';
+  program = async ({ key }, say) => {
+    result = (await use(key, 'show_view', { source: 'storage', data: { used: 999 } })).text;
+    say({ done: true });
+  };
+  const { id } = await ask("What's on my disk?");
+  const pending = await vi.waitFor(async () => {
+    const part = (await read(id)).messages.at(-1)?.parts[0];
+    expect(part).toMatchObject({ type: 'view', isPending: true, view: { kind: 'storage' } });
+    return part;
+  });
+  scan.resolve({
+    disks: [
+      { mount: '/media', usedBytes: 40, sizeBytes: 100 },
+      {
+        mount: '/',
+        usedBytes: 20,
+        sizeBytes: 100,
+        folders: [
+          { folder: '/var', bytes: 12 },
+          { folder: '/var/lib/docker', bytes: 12 },
+        ],
+        categories: [
+          { name: 'Docker images', bytes: 12 },
+          { name: 'App data', bytes: 8 },
+        ],
+      },
+    ],
+  });
+  const { parts } = await ended(id);
+  expect(measure).toHaveBeenCalledExactlyOnceWith({ depth: 4 }, expect.anything());
+  expect(parts).toMatchObject([
+    { id: pending?.type === 'view' ? pending.id : '', view: { values: { 'own.used': 20 }, lists: { 'own.disks': [{ title: '/media' }] } } },
+  ]);
+  expect(result).toContain('/media');
+  expect(parts[0]).toMatchObject({
+    view: {
+      lists: {
+        'own.rows': [
+          { title: 'Docker images', used: 12 },
+          { title: 'App data', used: 8 },
+        ],
+      },
+    },
+  });
+  expect(result).toContain('Docker images');
+  expect(result).toContain('App data');
+  expect(JSON.parse(result).shown).not.toMatch(/999|\/var/);
+});
+
+it('reads a folder on a paired server without measuring this server', async () => {
+  await enable();
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Vault', url: 'https://vault.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const exchange = vi.spyOn(cluster, 'exchange').mockResolvedValue({
+    read: JSON.stringify({
+      folder: '/srv',
+      disks: [{ mount: '/', usedBytes: 50, sizeBytes: 100, accountedBytes: 35, folders: [{ folder: '/srv/apps', bytes: 35 }] }],
+    }),
+  });
+  let reply = '';
+  program = async ({ key }, say) => {
+    reply = (await use(key, 'show_view', { source: 'storage', folder: '/srv', server: 'Vault' })).text;
+    say({ done: true });
+  };
+  const { id } = await ask('What is in /srv on Vault?');
+  await ended(id);
+  expect(reply).toContain('/srv/apps');
+  expect(exchange.mock.calls[0]?.[1]).toMatchObject({ tool: 'disk_use', input: { folder: '/srv', depth: 1 } });
+  expect(asked).not.toContain('/v1/disk-use');
+});
+
+it('keeps privileged access and exact mounts on the reviewed install', async () => {
+  await enable();
+  const service = {
+    privileged: true,
+    networkMode: 'host',
+    addPorts: [{ hostPort: 53, containerPort: 53, udp: true }],
+    volumes: [{ hostPath: '/var/run/docker.sock', containerPath: '/socket', readOnly: true }, '/srv/data:/data'],
+  };
+  vi.spyOn(app.get(MarketplaceService), 'getSourceDockerComposeYaml').mockResolvedValue(fromAny({ content: { services: [service] } }));
+  program = async ({ key }, say) => {
+    await use(key, 'install_app', { app: 'music:store', repository, settings: {} });
+    say({ done: true });
+  };
+  const { id } = await ask('Install Music');
+  expect(actions(await ended(id))[0]?.approval?.access).toMatchObject({
+    privileged: true,
+    complete: false,
+    network: ['All interfaces:53 → 53/udp', 'host', '8300'],
+    folders: ['/var/run/docker.sock → /socket (read only)', '/srv/data:/data'],
+  });
 });

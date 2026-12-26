@@ -8,6 +8,7 @@ type Endpoint =
   | '/v1/telemetry'
   | '/v1/processes'
   | '/v1/sensors'
+  | '/v1/hardware'
   | '/v1/drives'
   | '/v1/disk-use'
   | '/v1/tailscale/status'
@@ -18,6 +19,7 @@ type Endpoint =
 
 const patience: Partial<Record<Endpoint, number>> = {
   '/v1/listeners': 1200,
+  '/v1/hardware': 800,
   '/sentinel/api/v1/system-readings': 550,
   '/v1/tailscale/status': 6000,
   '/v1/tailscale/apps': 20_000,

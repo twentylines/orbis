@@ -1,4 +1,5 @@
 import type { TemplateTypes } from '../template-view.js';
+import type { AnswerKind } from './answer-kinds.js';
 import { widgetSources, type WidgetRow, type WidgetValue } from '../widgets.js';
 import type { Message } from './messages.js';
 import { data as knownData, lists as knownLists, type DataName, type ListName, type ValueType, type WidgetIcon, widgetIcons } from './registry.js';
@@ -9,6 +10,8 @@ import { sourceTypes } from './widget-source.js';
 
 /** Checked blocks with the numbers of the assistant in them. `data` are the live values of this server they show besides. */
 export type AnswerView = {
+  /** A kind Orbis draws itself. A theme paints `nodes`, which say the same. */
+  kind?: AnswerKind;
   icon?: WidgetIcon;
   nodes: TemplateNode[];
   types: TemplateTypes;
@@ -19,6 +22,7 @@ export type AnswerView = {
   formulas?: ViewFormula[];
 };
 export type AnswerViewSource = {
+  kind?: AnswerKind;
   icon?: string;
   template: string;
   data?: unknown;
@@ -72,6 +76,13 @@ function readOwn(data: unknown, types: Record<string, string>) {
   if (data === undefined) return own;
   if (!isRecord(data)) throw new Refused('"data" is not an object.', 'Write { "name": value }.');
   const entries = Object.entries(data);
+  // A named type also declares a field that no entry has this time.
+  const declared = (list: string): Record<string, ValueType> =>
+    Object.fromEntries(
+      Object.entries(types).flatMap(([path, type]) =>
+        path.startsWith(`${list}.`) && (sourceTypes as readonly string[]).includes(type) ? [[path.slice(list.length + 1), type as ValueType]] : [],
+      ),
+    );
   if (entries.length > answerViewLimits.names) throw new Refused(`"data" has more than ${answerViewLimits.names} names.`, 'Put them into a list.');
   for (const [name, value] of entries) {
     if (!isName(name)) throw new Refused(`"${name}" cannot be a name.`, 'Use letters, digits, - and _, for example "price".');
@@ -79,17 +90,17 @@ function readOwn(data: unknown, types: Record<string, string>) {
     if (!Array.isArray(value) || !value.length || !value.every(isRecord)) {
       const found = Array.isArray(value) && !value.length ? null : read(value, name, types[name]);
       if (Array.isArray(value) && !value.length) {
-        own.types.lists[key] = {};
+        own.types.lists[key] = declared(name);
         own.lists[key] = [];
       } else {
-        own.types.values[key] = found?.type ?? 'text';
+        own.types.values[key] = found?.type ?? sourceTypes.find((type) => type === types[name]) ?? 'text';
         if (found) own.values[key] = found.value;
       }
       continue;
     }
     if (value.length > answerViewLimits.rows)
       throw new Refused(`"${name}" has more than ${answerViewLimits.rows} entries.`, 'Send the most important ones.');
-    const fields: Record<string, ValueType> = {};
+    const fields = declared(name);
     own.lists[key] = value.map((row) => {
       const read_: WidgetRow = {};
       for (const [field, content] of Object.entries(row)) {
@@ -111,7 +122,7 @@ function readOwn(data: unknown, types: Record<string, string>) {
 const served = Object.values(widgetSources).flatMap(({ names }): (DataName | ListName)[] => [...names]);
 
 /** Turns what an AI wrote into something that can be drawn, or says what to correct. */
-export function readAnswerView({ icon, template, data, types = {}, inputs: asked, computed }: AnswerViewSource): {
+export function readAnswerView({ kind, icon, template, data, types = {}, inputs: asked, computed }: AnswerViewSource): {
   view: AnswerView | null;
   messages: Message[];
 } {
@@ -161,6 +172,7 @@ export function readAnswerView({ icon, template, data, types = {}, inputs: asked
   return {
     messages,
     view: {
+      ...(kind && { kind }),
       ...(icon === undefined ? {} : { icon: icon as WidgetIcon }),
       nodes,
       data: uses,

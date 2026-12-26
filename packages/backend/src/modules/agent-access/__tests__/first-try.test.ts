@@ -310,3 +310,19 @@ it.each(['what is on my disk', 'what takes up space', 'how full is it'])(
     });
   },
 );
+
+it('limits the hardware reply to labels and sizes, and tolerates an older Host', async () => {
+  const socket = await import('../../system/host-socket');
+  const read = vi
+    .spyOn(socket, 'readHostSocket')
+    .mockImplementation(
+      async (_path, _endpoint, parse) =>
+        parse({ model: 'PC', uuid: 'private-marker', drives: [{ kind: 'SSD', name: 'Disk', sizeBytes: 800, serial: 'private-marker' }] }) as never,
+    );
+  const { ask } = conversation();
+  const result = await ask('get_server', { show: ['hardware'] });
+  expect(JSON.stringify(result)).toContain('SSD');
+  expect(JSON.stringify(result)).not.toContain('private-marker');
+  read.mockImplementation(async (_path, _endpoint, _parse, unavailable) => unavailable('older') as never);
+  expect(JSON.stringify(await ask('get_server', { show: ['hardware'] }))).not.toContain('SSD');
+});

@@ -137,3 +137,37 @@ it('folds the names of what a clean-up removes under its sentence', () => {
   fireEvent.click(line);
   expect(card.textContent).not.toContain('music_store');
 });
+
+it('keeps sensitive access in sight and folds only the ordinary mappings', () => {
+  const own = '${APP_DATA_DIR}/config:/config';
+  const outside = '/srv/private:/data:ro';
+  const escapedPath = '${APP_DATA_DIR}/../other:/escapedPath';
+  const socket = '/var/run/docker.sock:/var/run/docker.sock';
+  const access = {
+    network: ['53:53', '53:53/udp', 'host', '127.0.0.1:8080:80'],
+    folders: [own, outside, escapedPath, socket],
+    addresses: [],
+    complete: false,
+    privileged: true,
+  };
+  const card = show(undefined, {
+    approval: {
+      changes: [],
+      access,
+      effects: { warnings: ['Orbis could not verify all network and folder access.'] },
+    } as unknown as AssistantApproval,
+  });
+  const warnings = card.querySelector('.ask-access')?.querySelectorAll('strong') ?? [];
+  const visible = Array.from(warnings)
+    .map((element) => element.textContent)
+    .join(' ');
+  for (const risk of ['Host network', 'Privileged container', 'Docker socket', outside, escapedPath, socket]) expect(visible).toContain(risk);
+  expect(card.textContent).toContain('Orbis could not verify');
+  expect(card.textContent).toContain('Port 8080 on 127.0.0.1');
+  expect(card.textContent).not.toContain(own);
+  expect(card.textContent).not.toContain('53:53');
+  fireEvent.click(screen.getByRole('button', { name: 'Port 53, for DNS', expanded: false }));
+  expect(card.textContent).toContain('53:53/udp');
+  fireEvent.click(screen.getByRole('button', { name: 'Its own app folder', expanded: false }));
+  expect(card.textContent).toContain(own);
+});

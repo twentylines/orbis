@@ -417,6 +417,16 @@ const outside: Agent = {
   port: 1,
 };
 
+it('routes disk questions and peer checks straight to a single answer view', async () => {
+  const { tools } = await askOrbis();
+  const tool = (name: string) => tools.find((one) => one.name === name);
+  expect(tool('disk_use')?.description).toContain('show_view source storage');
+  expect(tool('get_server')?.description).toContain('show_view source server');
+  const input = tool('show_view')?.inputSchema.properties;
+  expect(input?.source?.enum).toContain('storage');
+  expect(input?.folder?.pattern).toBe('^/');
+});
+
 it('names only tools that the caller has', async () => {
   const { mcp, agent, tools } = await askOrbis();
   const reply = async (method: string) => (await mcp.handle({ jsonrpc: '2.0', id: 1, method }, outside)) as { result: Record<string, unknown> };
