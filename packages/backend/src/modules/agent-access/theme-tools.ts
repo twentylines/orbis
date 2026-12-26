@@ -48,10 +48,13 @@ export const themeTools: Record<string, Tool> = {
     prepares: true,
     title: 'Make a separate theme draft',
     description:
-      'Only when colours and wallpaper cannot do it. Copy every file of an installed theme to a new draft. Read the rules of a part with get_theme version draft and find. Then check_theme and save_theme_draft with addCss for the new rules, onto {id,version:"draft"} and replaces from the copy, then install_theme for review before choose_look.',
+      'Only when colours and wallpaper cannot do it. Copy every file of an installed theme to a new draft. Read the rules of a part with get_theme version draft and find. Then check_theme and save_theme_draft with addCss for the new rules, onto {id,version:"draft"} and replaces from the copy, then install_theme and choose_look. Only after that change_colours for its colours.',
     input: { from: id, ...naming },
     required: ['from'],
-    run: async ({ from, name }, { api }) => api.post('/themes/drafts/clone', {}, { from, name }),
+    run: async ({ from, name }, { api }) => ({
+      ...((await api.post('/themes/drafts/clone', {}, { from, name })) as Item),
+      next: 'This draft is not in use yet. Add rules with save_theme_draft, then install_theme and choose_look. Change its colours with change_colours after that, without name.',
+    }),
   },
   list_themes: {
     access: 'view',

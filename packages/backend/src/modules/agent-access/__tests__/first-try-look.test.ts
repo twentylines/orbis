@@ -103,6 +103,49 @@ it('make my theme purple, while a theme from a package shows', async () => {
   expect(await look()).toMatchObject({ showing: 'Orbis XP', theme: { id: 'orbis-xp' } });
 });
 
+it('a darker copy with rounder buttons, in whichever order it is tried', async () => {
+  const dark = { surface: '#1b2230', text: '#e8ecf4' };
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'Orbis XP' });
+  const clone = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Night' });
+  expect(clone.next).toContain('install_theme');
+  const early = { name: 'Night', preset: 'Graphite', dark };
+  await expect(desk.use('change_colours', early)).rejects.toThrow('Night is a theme draft that is not in use yet');
+  expect(await look()).toMatchObject({ showing: 'Orbis XP', theme: { id: 'orbis-xp' } });
+
+  const onto = { id: String(clone.id), version: 'draft' as const };
+  const addCss = '[part="button"] { border-radius: 10px; }';
+  const { files } = await desk.drafts.completed(new Map(), onto, true, { addCss });
+  const saved = await desk.drafts.save(files, 'ai', String(clone.digest), true);
+  if (!saved.saved) throw new Error(JSON.stringify(saved.messages));
+  await desk.drafts.approve(onto.id, saved.digest);
+  worked(await desk.use('choose_look', { look: 'Night' }));
+  worked(await desk.use('change_colours', early));
+  expect(await look()).toMatchObject({ theme: { id: onto.id, name: 'Night' }, colours: { dark } });
+  const { 'theme.css': css } = (await desk.drafts.texts(onto.id, 'installed')).files;
+  expect(css).toContain('border-radius: 10px');
+  expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp', onto.id]);
+});
+
+it('a name that a theme and a preset share means the theme', async () => {
+  await save({ preset: 'graphite' });
+  worked(await desk.use('change_colours', { colour: '#7c3aed', name: 'Orbis XP' }));
+  await desk.installTheme();
+  worked(await desk.use('choose_look', { look: 'orbis xp' }));
+  expect(await look()).toMatchObject({ theme: { id: 'orbis-xp' } });
+  await desk.use('choose_look', { look: 'default' });
+  await expect(desk.use('change_colours', { colour: '#0a7a3c', name: 'Orbis XP' })).rejects.toThrow('theme already has this name');
+});
+
+it('starts from a preset without leaving the theme', async () => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'Orbis XP' });
+  worked(await desk.use('change_colours', { preset: 'Forest', dark: { accent: '#6fbf8f' }, name: 'Woods' }));
+  const { theme, colours } = await look();
+  expect(theme).toMatchObject({ name: 'Woods' });
+  expect(colours.light?.surface).not.toBe('#ece9d8');
+});
+
 it('revert my theme to Graphite', async () => {
   const saved = await desk.preferences.read(1);
   await save({ preset: 'graphite', appearance: { ...saved.appearance, themeColour: '#8b5cf6', accent: '#ff0000' } });

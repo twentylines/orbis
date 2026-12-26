@@ -60,14 +60,25 @@ export const naming = {
   },
 } as const;
 
-function makeCopy(desk: Desk, next: State, theme: DeskTheme, name: unknown) {
+const readDrafts = async (api: AgentApi) =>
+  ((await api.get('/themes/drafts').catch(() => ({ drafts: [] }))) as { drafts: { id: string; name: string }[] }).drafts;
+const sameName = (left: string, right: string) => left.trim().toLowerCase() === right.trim().toLowerCase();
+const unfinished = (name: string) =>
+  new ToolError(
+    `${name} is a theme draft that is not in use yet. Finish it first: save_theme_draft, install_theme and choose_look, then change_colours without name. Or choose another name.`,
+  );
+
+async function makeCopy(desk: Desk, next: State, theme: DeskTheme, name: unknown, api: AgentApi) {
+  const drafts = await readDrafts(api);
   const copy = nameOfCopy(
     theme,
-    desk.themes.map((one) => one.id),
+    [...desk.themes, ...drafts].map((one) => one.id),
   );
   if (typeof name === 'string') {
     copy.name = name.trim();
-    if (desk.themes.some((one) => one.name.toLowerCase() === copy.name.toLowerCase()))
+    const draft = drafts.find((one) => sameName(one.name, copy.name));
+    if (draft) throw unfinished(draft.name);
+    if (desk.themes.some((one) => sameName(one.name, copy.name)))
       throw new ToolError('A theme already has this name. Choose another name for the copy.');
   }
   next.copy = { ...copy, from: theme.id, scheme: desk.theme.scheme };
@@ -85,7 +96,7 @@ export async function applyWallpaper(desk: Desk, next: State, picture: unknown, 
       throw new ToolError('The current theme brings its own background. Choose an id from search_wallpapers to put a picture in a copy.');
     const theme = desk.themes.find((one) => one.id === desk.theme.theme);
     if (!theme) throw new ToolError('The current theme is no longer installed.');
-    if (!next.copy) makeCopy(desk, next, theme, name);
+    if (!next.copy) await makeCopy(desk, next, theme, name, api);
     next.photo = await preparePicture(api.userId, picture);
     if (next.copy) next.copy.image = next.photo.image;
     return;
@@ -127,9 +138,12 @@ async function chooseLook(desk: Desk, { look, scheme, mode }: Input): Promise<Pl
   const wanted = String(look ?? '').trim();
   const { colours, preset } = desk.preferences;
   if (look !== undefined) {
-    const isNamed = colours?.presets.some(({ name }) => name.toLowerCase() === wanted.toLowerCase());
-    const choice = !isNamed && (!wanted || plainLook.test(wanted)) ? preset : findPreset(colours, wanted);
-    if (choice) {
+    const isNamed = colours?.presets.some(({ name }) => sameName(name, wanted));
+    const isPlain = !isNamed && (!wanted || plainLook.test(wanted));
+    const called = isPlain ? undefined : desk.themes.find(({ name }) => sameName(name, wanted));
+    const choice = isPlain ? preset : findPreset(colours, wanted);
+    if (called) wearTheme(next, desk, called, scheme);
+    else if (choice) {
       if (scheme !== undefined) throw new ToolError(`${presetName(choice)} is a colour preset. Only a theme has schemes, so leave out scheme.`);
       wearPreset(next, choice);
     } else {
@@ -180,10 +194,13 @@ const named = (desk: Desk, wanted: unknown) => {
   return found;
 };
 
+const palettesOf = (preset: ReturnType<typeof named>): Record<PaletteMode, Palette> =>
+  typeof preset === 'string' ? shownPalettes({ preset }) : { light: preset.light, dark: preset.dark };
+
 async function recolourTheme(
   desk: Desk,
   change: PaletteChange,
-  { colour, name, wallpaper, suggestion }: Input,
+  { colour, name, preset, wallpaper, suggestion }: Input,
   api: AgentApi,
 ): Promise<Planned | null> {
   const id = desk.theme.theme;
@@ -198,7 +215,17 @@ async function recolourTheme(
   // A theme that looks the same by day and by night takes the colours of either mode.
   const wanted = shown.modes.length === 1 ? inBoth(change, shown.modes[0]) : change;
   const before = shown.hasColours ? shown.palettes : shownPalettes(desk.preferences);
-  const start = typeof colour === 'string' ? themePalettesFrom(before, colour) : before;
+  let base = before;
+  if (preset !== undefined) {
+    base = palettesOf(named(desk, preset));
+    const [only] = shown.modes;
+    // What was asked for says which side of the preset such a theme takes.
+    if (only && shown.modes.length === 1) {
+      const side = change.dark && !change.light ? 'dark' : change.light && !change.dark ? 'light' : only;
+      base = { light: base[side], dark: base[side] };
+    }
+  }
+  const start = typeof colour === 'string' ? themePalettesFrom(base, colour) : base;
   const { palettes: painted, fixes } = readableChange(before, over(start, wanted), true);
   const seen = fixes.filter(({ mode }) => shown.modes.includes(mode));
   if (
@@ -210,7 +237,7 @@ async function recolourTheme(
     next.recolour = { ...next.recolour, [id]: painted };
     return { next, note: joined(mended(seen), 'The wallpaper follows when the theme has one that fits. Icons keep their colours.') };
   }
-  const copy = makeCopy(desk, next, theme, name);
+  const copy = await makeCopy(desk, next, theme, name, api);
   next.recolour = { ...next.recolour, [copy.id]: painted };
   return {
     next,
@@ -234,22 +261,25 @@ async function changeColours(desk: Desk, input: Input, api: AgentApi): Promise<P
   const change = { ...(light !== undefined && { light }), ...(dark !== undefined && { dark }) } as PaletteChange;
   if (colour === undefined && !Object.keys(change).length)
     throw new ToolError('Give colour for a whole new palette, or light and dark with the colours that change. get_look shows the ones in use.');
-  if (preset === undefined) {
-    const themed = await recolourTheme(desk, change, input, api);
-    if (themed) {
-      if (wallpaper !== undefined && wallpaper !== 'match-colours') await applyWallpaper(desk, themed.next, wallpaper, name, api);
-      return themed;
-    }
+  const themed = await recolourTheme(desk, change, input, api);
+  if (themed) {
+    if (wallpaper !== undefined && wallpaper !== 'match-colours') await applyWallpaper(desk, themed.next, wallpaper, name, api);
+    return themed;
   }
   const next = stateOf(desk);
   const { preferences } = next;
-  if (preset !== undefined) wearPreset(next, named(desk, preset));
+  if (preset !== undefined) Object.assign(preferences, choosePreset(preferences, named(desk, preset)));
   const own = shownPreset(preferences);
   const before = shownPalettes(preferences);
   const start = typeof colour === 'string' ? palettesFrom(colour) : before;
   const { palettes, fixes } = readableChange(before, over(start, change));
   const called = typeof name === 'string' ? name.trim() : undefined;
   const inPlace = own && (called === undefined ? input.suggestion === undefined : called.toLowerCase() === own.name.toLowerCase());
+  if (called && !inPlace) {
+    const draft = (await readDrafts(api)).find((one) => sameName(one.name, called));
+    if (draft) throw unfinished(draft.name);
+    if (desk.themes.some((one) => sameName(one.name, called))) throw new ToolError('A theme already has this name. Choose another one.');
+  }
   const colours = preferences.colours ?? noOwnColours;
   const made = problems(() =>
     inPlace
@@ -334,7 +364,7 @@ export const lookChanging: Record<string, Look> = {
       ...naming,
       light: { ...palette, description: 'Single colours of the light palette as hex. raised is behind fields and bars, muted is quiet text.' },
       dark: { ...palette, description: 'Single colours of the dark palette as hex' },
-      preset: { ...text, description: 'Start from this preset instead of what is showing' },
+      preset: { ...text, description: 'Start from the colours of this preset instead of what is showing. A theme in use stays in use.' },
       wallpaper: pictureChoice,
       matchWallpaper: {
         type: 'boolean',

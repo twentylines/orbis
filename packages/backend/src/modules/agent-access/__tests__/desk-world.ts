@@ -153,6 +153,8 @@ export async function deskWorld() {
       }
       case '/themes/:id/colours':
         return copies.colours(String(values.id), (query.scheme as string) ?? null);
+      case '/themes/drafts':
+        return { drafts: await drafts.list() };
       case '/widgets/places':
         return places.read(1);
       case '/widgets':
