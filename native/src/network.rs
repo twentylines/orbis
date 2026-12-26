@@ -677,7 +677,13 @@ mod tests {
             "{refused}"
         );
         drop(listener);
-        assert_eq!(said(&Ports::on(port, 443, IpAddr::from([127, 0, 0, 1]))), None);
+        // A program that another test starts at this moment holds the port until it runs.
+        assert!(files::wait_for(Duration::from_secs(5), 10, || said(&Ports::on(
+            port,
+            443,
+            IpAddr::from([127, 0, 0, 1])
+        ))
+        .is_none()));
         assert_eq!(said(&Ports::on(443, 80, IpAddr::from([127, 0, 0, 1]))), None);
         let refused = said(&Ports::on(80, 443, IpAddr::from([203, 0, 113, 7]))).unwrap();
         assert!(refused.contains("no address 203.0.113.7"), "{refused}");

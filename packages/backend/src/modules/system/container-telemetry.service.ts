@@ -199,7 +199,7 @@ export class ContainerTelemetryService {
 
   private async readInventory(signal: AbortSignal): Promise<ContainerInventory> {
     const listOptions = { all: true, abortSignal: signal };
-    const [all, apps] = await Promise.all([this.docker.listContainers(listOptions), this.apps.getApps()]);
+    const [all, apps] = await Promise.all([this.docker.listContainers(listOptions), this.apps.getApps('names')]);
     const projects = new Map(apps.map((app) => [`${app.appName}_${app.appStoreSlug}`, `${app.appName}:${app.appStoreSlug}`]));
     const selected = all.slice(0, 200).map((info) => ({
       id: info.Id,

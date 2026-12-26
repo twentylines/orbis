@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::change::{self, Change, State, Turn};
 use crate::disk::{self, Disk};
-use crate::fake::{Fault, below, faulty};
+use crate::fake::{Fault, below, cuts, faulty};
 use crate::files;
 use crate::json::Json;
 use crate::partial::{MARKER, marker};
@@ -216,22 +216,14 @@ fn everywhere(case: &Case) {
     };
     let places = once(None, After::Same);
     assert!(places > 40, "{places}");
-    let mut runs = Vec::new();
-    for at in 0..places {
-        runs.push((at, Fault::Fail(1), After::Same));
-        for after in [After::Same, After::Boot, After::Without] {
-            runs.push((at, Fault::Cut, after));
-        }
-    }
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                while let Some((at, fault, after)) = runs.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    once(Some((*at, *fault)), *after);
-                }
-            });
-        }
+    let runs = [
+        (Fault::Fail(1), After::Same),
+        (Fault::Cut, After::Same),
+        (Fault::Cut, After::Boot),
+        (Fault::Cut, After::Without),
+    ];
+    cuts(case.name, places, &runs, |at, &(fault, after)| {
+        once(Some((at, fault)), after);
     });
 }
 
@@ -936,7 +928,7 @@ fn recovery_can_be_cut_before_or_after_each_container_operation() {
         assert!(server.fake.took().is_empty());
         passed
     };
-    for at in 0..once(None) {
-        once(Some((at, Fault::Cut)));
-    }
+    cuts("return", once(None), &[Fault::Cut], |at, &fault| {
+        once(Some((at, fault)));
+    });
 }

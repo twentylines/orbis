@@ -37,6 +37,13 @@ describe('a widget in every theme', () => {
     expect(only.outlines.map(({ themes }) => themes)).toEqual([['Orbis XP'], ['Orbis']]);
   });
 
+  it('sends two values in one long line back as facts', () => {
+    const joined = '<part name="line">{cpu.percent} left this week, full again in {uptime.seconds}</part>';
+    const said = (rest: string) => widget(hero + rest, { data: ['cpu.percent', 'uptime.seconds'] }, undefined).messages;
+    expect(said(joined)).toMatchObject([{ message: expect.stringMatching(/breaks ".* left this week, full again in .*" into two lines\.$/) }]);
+    expect(said('<part name="line">{cpu.percent} left this week</part><part name="fact" label="New week in">{uptime.seconds}</part>')).toEqual([]);
+  });
+
   it('refuses what is hard to read on one of the surfaces', () => {
     const css = (rule: string) => widget(`<p class="own">Load</p>${hero}`, load, `.own { ${rule} }`).messages.map(({ message }) => message);
     expect(css('color: #1a1a1a')).toEqual(['In Orbis: #1a1a1a is hard to read in dark mode.']);

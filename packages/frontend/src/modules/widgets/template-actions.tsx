@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
 import { appActions, type ActionName, type AppActionName } from '@runtipi/common/schemas/theme/registry';
 import { useQueryClient } from '@tanstack/react-query';
@@ -93,6 +94,7 @@ export function useTemplateActions(given?: ShellActions): {
   const { user, userSettings, assistantReady } = useAppContext();
   const asks = assistantReady === true && user.operator;
   const { preferences, update, resolvedMode } = useDesktopPreferences();
+  const decided = useDecided();
   const around = useContext(ShellActionsContext);
   const shell = given ?? around;
   const outer = useContext(AskAppContext);
@@ -248,7 +250,7 @@ export function useTemplateActions(given?: ShellActions): {
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
-          return () => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' });
+          return decided.has('mode') ? undefined : () => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' });
         case 'orbis-look':
           return () => void import('@/modules/themes/loader/theme-loader').then(({ returnToOrbis }) => returnToOrbis());
         case 'open-sentinel':
@@ -272,6 +274,7 @@ export function useTemplateActions(given?: ShellActions): {
     opened,
     outer,
     resolvedMode,
+    decided,
     shell,
     update,
     user.operator,

@@ -86,3 +86,26 @@ it('resumes the remaining stack if a hovered notification disappears without a p
   advance(5000);
   expect(state.toasts.some((item) => item.visible)).toBe(false);
 });
+
+it('keeps errors until somebody closes them, and lets everything else go by itself', () => {
+  act(() => {
+    toast.error('The disk is full.', { id: 'full' });
+    toast.success('Saved.', { id: 'saved' });
+  });
+  advance(60_000);
+  expect(state.toasts.filter((item) => item.visible).map(({ id }) => id)).toEqual(['full']);
+});
+
+it('shows the latest three, one of each, and the older ones once there is room', () => {
+  act(() => {
+    toast.remove();
+    for (const text of ['one', 'two', 'three', 'four', 'four']) {
+      vi.advanceTimersByTime(1);
+      toast.error(text);
+    }
+  });
+  const shown = () => [...document.querySelectorAll('.orbis-notification-message')].map(({ textContent }) => textContent);
+  expect(shown()).toEqual(['four', 'three', 'two']);
+  fireEvent.click(element('.orbis-notification-dismiss'));
+  expect(shown()).toEqual(['three', 'two', 'one']);
+});

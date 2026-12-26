@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { dropOutline } from './link-drop';
-import { otherSite, quietLinks } from './quiet-links';
+import { otherSite, quietLinks, saysSite } from './quiet-links';
 
 let stop: () => void;
 const pointer = (type: string, node: Element, init: PointerEventInit = {}) =>
@@ -55,6 +55,16 @@ test('only links to another site name it', () => {
   expect(otherSite(link('other'))).toBeUndefined();
   link('other').href = 'mailto:someone@example.com';
   expect(otherSite(link('other'))).toBeUndefined();
+});
+
+test('a label that names the site is enough, and themes show no drop at all', () => {
+  expect(saysSite(link('other'), 'example.com')).toBe(true);
+  link('other').textContent = 'View release on GitHub';
+  expect(saysSite(link('other'), 'github.com')).toBe(false);
+  expect(saysSite(link('other'), 'example.com')).toBe(true);
+  document.documentElement.dataset.orbisTheme = 'orbis-2000';
+  expect(saysSite(link('other'), 'example.com')).toBe(false);
+  delete document.documentElement.dataset.orbisTheme;
 });
 
 test('the drop never draws an impossible outline', () => {

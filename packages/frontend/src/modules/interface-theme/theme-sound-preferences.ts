@@ -1,7 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 
-// Negative values are disabled, with the volume preserved for the next opt-in.
-const defaults = -26;
+// Negative values are disabled, with the volume preserved for the next opt-in. Only a press saves a value, so sounds stay off for nobody else.
+const defaults = 25;
 const listeners = new Set<() => void>();
 const unpersisted = new Map<string, number>();
 

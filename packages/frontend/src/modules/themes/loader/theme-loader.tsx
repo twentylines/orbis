@@ -1,25 +1,33 @@
 import toast from 'react-hot-toast';
-import { Button } from '@/components/ui/Button';
+import { NoticeAction } from '@/components/notifications/notice-action';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
 import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, type Who } from '../active-look';
-import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
+import { noteChoosing, orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
+import { dropOtherFirstScreen, firstScreenIs, forgetFirstScreen, keepFirstScreen } from '../first-screen/first-screen';
 import { loadTheme, type LoadedTheme } from './load-theme';
+import { hasTrouble, watchEscape, watchTrouble } from './look-trouble';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
-import { askToKeep, hideWayBack, showWayBack } from './way-back';
+import { saveLook } from './saved-look';
+import { hideWayBack, showPreview, showWayBack } from './way-back';
 
 const notice = 'orbis-theme';
-const trialSeconds = 20;
+/** A look that breaks this soon after it was chosen gives way to the one before. */
+const probationTime = 4000;
 const reasonOf = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Its files could not be read.');
 
 /** The theme on the screen. Undefined is the look of Orbis. */
 let shown: LoadedTheme | undefined;
 let whose: Who = 'mine';
 let finish: (() => void) | undefined;
-let trial: AbortController | undefined;
+/** The choice that is just being put on. */
+let wearing: AbortController | undefined;
+let probation: { theme: LoadedTheme; goBack: () => void } | undefined;
+let previewing: { theme: LoadedTheme; before: LoadedTheme | undefined; goBack: () => void } | undefined;
 type Named = ThemeChoice & { look: LookAddress };
 
 const failedPage = (page: string, error: unknown) => {
   console.error(`The page ${page} of this theme broke, so Orbis arranges it.`, error);
+  if (probation && probation.theme === shown) return probation.goBack();
   const look = currentLook();
   if (!look?.theme) return;
   const { [page]: _broken, ...pages } = look.theme.pages;
@@ -32,15 +40,27 @@ const load = (choice: Named, signal: AbortSignal, complete = false) =>
 let waiting = new AbortController();
 const whileWanted = (...others: AbortSignal[]) => AbortSignal.any([waiting.signal, lookSession(), ...others]);
 
+let unguard: () => void = () => undefined;
+/** The way back is out of sight until a look has trouble or somebody presses Esc three times. */
 function guard() {
-  if (shown)
-    showWayBack({
-      name: shown.look.theme?.name ?? '',
-      sentinel: maySentinel(),
-      mark: shown.placesWayBack && whose === 'mine',
-      toOrbis: () => void returnToOrbis(),
-    });
-  else hideWayBack();
+  unguard();
+  hideWayBack();
+  unguard = () => undefined;
+  if (!shown) return;
+  const name = shown.look.theme?.name ?? '';
+  if (previewing) return showPreview(name, previewing.goBack);
+  const offer = (focus: boolean) => showWayBack({ name, sentinel: maySentinel(), toOrbis: () => void returnToOrbis() }, focus);
+  const stops = [
+    watchTrouble((trouble) => {
+      if (!trouble) hideWayBack();
+      else if (probation && probation.theme === shown) probation.goBack();
+      else offer(false);
+    }),
+    watchEscape(() => offer(true)),
+  ];
+  unguard = () => {
+    for (const stop of stops) stop();
+  };
 }
 /** Puts one look in place of another in a single step: styles first, so that nothing is drawn without them. */
 function put(next: LoadedTheme | undefined) {
@@ -48,6 +68,12 @@ function put(next: LoadedTheme | undefined) {
   waiting = new AbortController();
   const before = shown;
   shown = next;
+  const looked = previewing;
+  if (looked && looked.theme !== next) {
+    previewing = undefined;
+    forget(looked.before);
+  }
+  if (next) dropOtherFirstScreen(next.address.url, next.choice.scheme);
   next?.show();
   if (before !== next) before?.hide();
   setLook(next?.look ?? null);
@@ -59,8 +85,39 @@ const forget = (theme: LoadedTheme | undefined) => {
   if (theme && theme !== shown) window.setTimeout(() => theme.dispose(), 1000);
 };
 
+/** For the page Sentinel shows while Orbis is suspended. */
+function keepForSuspension() {
+  if (!shown || previewing) return;
+  const { address, choice, keep } = shown;
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--theme-background').trim();
+  void saveLook(whose, JSON.stringify([address.url, choice.scheme, choice.mode]), background, keep);
+}
+
+let renewal: number | undefined;
+/** The next page of this browser starts with what is on the screen now, before it has loaded anything. */
+export function renewFirstScreen(delay = 300) {
+  window.clearTimeout(renewal);
+  renewal = window.setTimeout(() => void writeFirstScreen(), delay);
+}
+async function writeFirstScreen() {
+  const theme = shown;
+  if (!theme || previewing) return;
+  const { address, choice, first } = theme;
+  const key = JSON.stringify([address.url, choice.scheme, choice.mode, document.documentElement.dataset.desktopMode]);
+  if (firstScreenIs(key)) return;
+  try {
+    const { makeFirstScreen } = await import('../first-screen/make-first-screen');
+    const screen = await makeFirstScreen(key, { ...first, mode: theme.look.theme?.only ?? choice.mode });
+    if (shown === theme) keepFirstScreen(screen);
+  } catch (error) {
+    // A page that is being left breaks off here as well. The next one makes it then.
+    window.setTimeout(() => shown === theme && !firstScreenIs(key) && keepFirstScreen(null), 1000);
+    console.error('The first screen of this theme could not be kept.', error);
+  }
+}
+
 export function hideTheme() {
-  trial?.abort();
+  wearing?.abort();
   finish = undefined;
   forget(put(undefined));
 }
@@ -68,17 +125,16 @@ export function hideTheme() {
 export const tell = (message: string, action?: { label: string; press: () => void }) =>
   toast.error(
     <>
-      <p>{message}</p>
+      <p part="notification.text">{message}</p>
       {action ? (
-        <Button
-          variant="outline"
+        <NoticeAction
           onClick={() => {
             toast.dismiss(notice);
             action.press();
           }}
         >
           {action.label}
-        </Button>
+        </NoticeAction>
       ) : null}
     </>,
     { id: notice, duration: action ? Number.POSITIVE_INFINITY : 10_000 },
@@ -106,6 +162,7 @@ const offerLook = (choice: Named, message: string, label: string, retry = false)
         finish = recordStart(choice.look.url);
       }
       forget(put(next));
+      renewFirstScreen();
     } catch (error) {
       if (!wanted.aborted) tell(`${choice.look.name} could not be shown. ${reasonOf(error)}`);
     }
@@ -124,6 +181,7 @@ export async function startTheme(choice: ThemeChoice, { who, signal, late }: { w
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme) return guard();
   if (keepsFailing(look.url)) {
     forget(put(undefined));
+    forgetFirstScreen();
     return offerLook(named, `Orbis did not finish starting with ${look.name}, so you see the Orbis look.`, 'Try again', true);
   }
   const finished = recordStart(look.url);
@@ -149,6 +207,8 @@ export function finishStart() {
   const done = finish;
   finish = undefined;
   if (done) window.setTimeout(() => requestAnimationFrame(done), 2000);
+  renewFirstScreen(1500);
+  window.setTimeout(keepForSuspension, 1000);
 }
 
 export function reportFailedStart(error: unknown) {
@@ -159,23 +219,28 @@ export function reportFailedStart(error: unknown) {
 /** The workspace of a theme broke. The page goes on in the look of Orbis. */
 export function failTheme(error: unknown) {
   const name = shown?.look.theme?.name;
+  if (probation && probation.theme === shown) {
+    console.error('The look that was just chosen broke.', error);
+    return probation.goBack();
+  }
   console.error('The look broke, so Orbis shows its own.', error);
   hideTheme();
+  forgetFirstScreen();
   if (name) tell(`${name} stopped working, so you see the Orbis look.`, { label: 'Reload Orbis', press: () => void reload() });
 }
 async function reload() {
   if (await mayLeaveDocument()) window.location.reload();
 }
 
-/** Another tab, an update or a removal changed the choice. The look on the screen is complete in this tab, so nothing has to hurry. */
+/** Another tab, the assistant, an update or a removal changed the choice. The person's own choice comes at once, unless something here is not saved. */
 export async function followChoice(choice: ThemeChoice, { signal }: { who: Who; signal: AbortSignal }) {
-  if (trial) return;
+  if (wearing || previewing) return;
   const { look } = choice;
   if (!look) {
     if (!shown) return;
     const gone = choice.problem;
     const message = gone ? `${gone.name} cannot be used any more. ${gone.reason}` : 'Your look was changed or removed.';
-    if (shown.shape === plainShape) return void forget(put(undefined));
+    if (shown.shape === plainShape || (!gone && !unsavedInDocument())) return void forget(put(undefined));
     return offer(message, 'Use the Orbis look', async (wanted) => {
       if ((await mayLeaveDocument()) && !wanted.aborted) forget(put(undefined));
     });
@@ -183,7 +248,11 @@ export async function followChoice(choice: ThemeChoice, { signal }: { who: Who; 
   if (shown?.address.url === look.url && shown.choice.scheme === choice.scheme && shown.choice.mode === choice.mode) return;
   if (keepsFailing(look.url)) return;
   const next = await load({ ...choice, look }, whileWanted(signal), true);
-  if (next.shape === (shown?.shape ?? plainShape)) return void forget(put(next));
+  const chosen = choice.theme !== shown?.choice.theme && !unsavedInDocument();
+  if (next.shape === (shown?.shape ?? plainShape) || chosen) {
+    forget(put(next));
+    return renewFirstScreen();
+  }
   next.dispose();
   offerLook({ ...choice, look }, `${look.name} ${look.version} is ready.`, 'Show it');
 }
@@ -192,10 +261,7 @@ const plainShape = JSON.stringify([false, null, '[]', null]);
 
 /** Goes back to the look of Orbis for good. When that cannot be saved it still holds for this tab. False when somebody stays because of unsaved work. */
 export async function returnToOrbis() {
-  if (trial) {
-    trial.abort();
-    return false;
-  }
+  wearing?.abort();
   if (whose === 'sign-in') {
     stayPlain('sign-in');
     forget(put(undefined));
@@ -214,65 +280,115 @@ export async function returnToOrbis() {
   return true;
 }
 
+const pause = (time: number) => new Promise((done) => window.setTimeout(done, time));
+/** The page was drawn with the look that was just put on. */
+const drawn = () => Promise.race([new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))), pause(300)]);
+
+let saving: Promise<unknown> = Promise.resolve();
+/** One after the other, so that the last choice is the one that stays. */
+function save(choice: SentChoice) {
+  const next = saving.then(() => sendChoice(choice));
+  saving = next.catch(() => undefined);
+  return next;
+}
+
 /**
- * Tries a look and keeps it only when somebody says so. It is loaded completely first; if saving fails, restoration waits for edits and
- * the reason is thrown. Answers whether it was kept.
+ * Puts a look on and saves it. It is loaded completely first, and one that cannot be used gives way to the look before, with
+ * the reason thrown or told. Of several choices the last one counts. Answers whether this one did.
  */
-export async function tryLook(choice: Named | (SentChoice & { look: null }), preview = false): Promise<boolean> {
-  if (trial) return false;
+export async function wearLook(choice: Named | (SentChoice & { look: null })): Promise<boolean> {
+  wearing?.abort();
   const running = new AbortController();
-  trial = running;
-  const before = shown;
-  const plainBefore = currentLook();
+  wearing = running;
   const session = lookSession();
+  const wanted = AbortSignal.any([running.signal, session]);
   try {
-    const next = choice.look
-      ? await load({ ...choice, look: choice.look }, AbortSignal.any([running.signal, session, AbortSignal.timeout(30_000)]), true)
-      : undefined;
-    if (!(await mayLeaveDocument()) || session.aborted || running.signal.aborted) {
+    const { look } = choice;
+    // Other colours are no reason to forget whether somebody wants the theme light or dark.
+    const mode = look && shown?.address.url === look.url ? shown.choice.mode : choice.mode;
+    const next = look ? await load({ ...choice, look, mode }, AbortSignal.any([wanted, AbortSignal.timeout(30_000)]), true) : undefined;
+    const anew = (next?.shape ?? plainShape) !== (shown?.shape ?? plainShape);
+    if (wanted.aborted || (anew && !(await mayLeaveDocument())) || wanted.aborted) {
       next?.dispose();
       return false;
     }
-    const restore = async () => {
-      const active = () => !session.aborted && shown === next;
-      if (!active() || !(await mayLeaveDocument()) || !active()) {
-        forget(before);
-        if (active()) guard();
-        return;
-      }
+    const before = shown;
+    const plainBefore = currentLook();
+    const restore = () => {
+      if (session.aborted || shown !== next) return false;
       put(before);
       if (!before) setLook(plainBefore);
       forget(next);
+      renewFirstScreen(0);
+      return true;
     };
-    put(next);
+    let saved = false;
+    let refused: Error | undefined;
     if (next) {
-      const kept = await askToKeep({
-        preview,
-        name: next.look.theme?.name ?? '',
-        seconds: trialSeconds,
-        waits: unsavedInDocument,
-        signal: AbortSignal.any([running.signal, session]),
-      });
-      if (preview || !kept) {
-        await restore();
-        return false;
-      }
+      const goBack = () => {
+        probation = undefined;
+        noteChoosing(null);
+        if (!restore()) return;
+        const reason = `${next.look.theme?.name} does not work here, so your look before is back.`;
+        if (saved) {
+          void save(before?.choice ?? orbisLook).catch(() => undefined);
+          tell(reason);
+        } else refused = new Error(reason);
+      };
+      probation = { theme: next, goBack };
     }
-    if (preview) return false;
+    put(next);
+    noteChoosing(next?.choice ?? choice);
+    session.addEventListener('abort', () => noteChoosing(null), { once: true, signal: running.signal });
+    if (next) {
+      await drawn();
+      if (shown === next && hasTrouble()) {
+        await pause(500);
+        if (shown === next && hasTrouble()) probation?.goBack();
+      }
+      if (refused) throw refused;
+    }
+    if (shown !== next || session.aborted) return false;
+    saved = true;
+    renewFirstScreen(0);
     try {
-      await sendChoice(choice);
+      await save(next?.choice ?? choice);
     } catch (error) {
-      await restore();
+      probation = undefined;
+      restore();
       throw error;
     }
-    forget(before);
-    if (session.aborted) return false;
+    window.setTimeout(() => {
+      if (probation?.theme === next) probation = undefined;
+      forget(before);
+    }, probationTime);
+    if (session.aborted || shown !== next) return false;
     stayPlain(false);
-    if (shown === next) guard();
     return true;
+  } catch (error) {
+    if (wanted.aborted) return false;
+    throw error;
   } finally {
-    trial = undefined;
+    if (wearing === running) wearing = undefined;
+    if (shown && !session.aborted) window.setTimeout(keepForSuspension, 1000);
   }
+}
+
+/** Shows a draft until somebody goes back. Nothing is saved. */
+export async function previewLook(choice: Named) {
+  const session = lookSession();
+  const theme = await load(choice, AbortSignal.any([session, AbortSignal.timeout(30_000)]), true);
+  if (!(await mayLeaveDocument()) || session.aborted) return theme.dispose();
+  const before = shown;
+  const plainBefore = currentLook();
+  const goBack = async () => {
+    if (shown !== theme || !(await mayLeaveDocument()) || shown !== theme) return;
+    put(before);
+    if (!before) setLook(plainBefore);
+    forget(theme);
+  };
+  previewing = { theme, before, goBack: () => void goBack() };
+  put(theme);
 }
 
 /** Somebody switched between light and dark. From then on their own setting counts again. */
@@ -282,5 +398,6 @@ export function followMode() {
   const look = currentLook();
   if (look?.theme) shown.look = { ...look, theme: { ...look.theme, mode: null } } satisfies Look;
   setLook(shown.look);
+  renewFirstScreen();
   void sendChoice(shown.choice).catch(() => undefined);
 }

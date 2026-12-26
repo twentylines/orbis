@@ -7,6 +7,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import deepmerge from 'deepmerge';
 import type Dockerode from 'dockerode';
 import * as yaml from 'yaml';
+import { keptFromContainers } from '../container-labels';
 import { TraefikLabelsBuilder } from './traefik-labels.builder';
 
 /**
@@ -141,12 +142,55 @@ type UmbrelRuntime = { requires_auth?: boolean; requires_https?: boolean; public
 
 const appNetwork = () => process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
 
+/** Everything in these folders carries the label that containers may use. */
+const ownFolder = /^\$(?:\{APP_DATA_DIR\}|APP_DATA_DIR\b)(?!.*\/\.\.(?:\/|$))/;
+
+/** Files or devices of the server beyond the data of the app. What people move into the media folder keeps its label. */
+function usesServerFiles(service: unknown, dataToo: boolean) {
+  if (!isRecord(service)) return false;
+  if (Array.isArray(service.devices) && service.devices.length) return true;
+  if (!Array.isArray(service.volumes)) return false;
+  return service.volumes.some((volume: unknown) => {
+    const source = isRecord(volume) ? volume.type === 'bind' && volume.source : typeof volume === 'string' && volume.includes(':') && volume;
+    return typeof source === 'string' && /^[/$~.]/.test(source) && (dataToo || !ownFolder.test(source));
+  });
+}
+
+const chosenLabel = (options: unknown) => Array.isArray(options) && options.some((option) => /^label[=:]/.test(String(option)));
+
+async function dockerUsesSELinux(docker: Dockerode) {
+  try {
+    const { SecurityOptions } = await docker.info();
+    return Array.isArray(SecurityOptions) && SecurityOptions.some((option) => String(option).split(',').includes('name=selinux'));
+  } catch {
+    return false;
+  }
+}
+
+function readServices(compose: string | null | undefined): Record<string, unknown> {
+  try {
+    const content: unknown = compose ? yaml.parse(compose) : undefined;
+    return isRecord(content) && isRecord(content.services) ? content.services : {};
+  } catch {
+    return {};
+  }
+}
+
 export class DockerComposeBuilder {
+  /** With SELinux, Docker keeps containers from files and devices of the server that carry other labels, even if the app names them. */
+  private selinux?: { overrides: Record<string, unknown>; dataToo: boolean };
+
   constructor(private readonly lanAddress?: string) {}
 
   // A loopback-default bridge otherwise turns "Open port" into a host-only
   // listener. Limit the extra binding to this Orbis installation's LAN IP.
-  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string) {
+  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, dataDir: string, userCompose?: string | null) {
+    const builder = await DockerComposeBuilder.forAddress(docker, form, address);
+    if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose), dataToo: await keptFromContainers(dataDir) };
+    return builder;
+  }
+
+  private static async forAddress(docker: Dockerode, form: AppEventFormInput, address: string) {
     if (form.openPort && !form.enableAuth && isIP(address) === 4 && /^(?:10\.|172\.(?:1[6-9]|2\d|3[01])\.|192\.168\.)/.test(address)) {
       const name = appNetwork();
       const network = await docker
@@ -311,6 +355,15 @@ export class DockerComposeBuilder {
       if (built.labels) {
         built.labels = interpolateLabels(built.labels, appId);
       }
+
+      const own = this.selinux?.overrides[serviceName];
+      if (
+        this.selinux &&
+        [built, own].some((service) => usesServerFiles(service, this.selinux?.dataToo === true)) &&
+        !chosenLabel(built.security_opt) &&
+        !(isRecord(own) && chosenLabel(own.security_opt))
+      )
+        built.security_opt = [...(Array.isArray(built.security_opt) ? built.security_opt : []), 'label=disable'];
 
       inputCopy.services[serviceName] = built;
       delete inputCopy.services[serviceName]?.['x-runtipi'];

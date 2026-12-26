@@ -103,6 +103,14 @@ test('the next look waits for the goodbye, but not longer than its scenes may ta
   expect(document.querySelector('dialog')).toBeNull();
 });
 
+test('a look that arrives after the screen went dark draws it as well', () => {
+  setLook(null);
+  act(() => void openCover(logout));
+  expect(document.querySelector('dialog')).toBeNull();
+  act(() => setLook(look('late')));
+  expect(document.querySelector('dialog')).not.toBeNull();
+});
+
 test('Skip and Escape end it at once and tell whoever covers the screen', () => {
   const skipped = vi.fn();
   act(() => void openCover(logout, skipped));
@@ -112,6 +120,17 @@ test('Skip and Escape end it at once and tell whoever covers the screen', () => 
   fireEvent(document.querySelector('dialog') as Element, new Event('cancel', { cancelable: true }));
   expect(document.querySelector('dialog')).toBeNull();
   expect(skipped).toHaveBeenCalledTimes(2);
+});
+
+test('a lost connection stays below the restart that explains it', () => {
+  let restart!: ReturnType<typeof openCover>;
+  act(() => {
+    restart = openCover({ template: 'shutdown', reason: 'restart', step: 'Restarting Orbis' });
+    openCover({ template: 'shutdown', reason: 'restart', step: 'Reconnecting to Orbis' }, undefined, true);
+  });
+  expect(words()).toBe('Saving');
+  act(() => restart.end());
+  expect(words()).toBe('Reconnecting to Orbis');
 });
 
 test('only a suspended Orbis can be woken, and the button answers the click itself', async () => {
@@ -182,4 +201,55 @@ test('the look stays as long as something is covered', () => {
   expect(drop).not.toHaveBeenCalled();
   act(() => cover.end());
   expect(drop).toHaveBeenCalledOnce();
+});
+
+test('a theme without templates still covers every session, in its own parts', async () => {
+  const screens: ThemeOfLook['screens'] = {
+    startup: createSessionScreen('startup', null, () => undefined),
+    shutdown: createSessionScreen('shutdown', null, () => undefined),
+  };
+  act(() => setLook({ id: 'plain', windows: false, categories: 'cards', theme: { name: 'plain', screens } as unknown as ThemeOfLook }));
+  act(() => coverSession(logon));
+  expect(document.querySelector('[part="startup.title"]')?.textContent).toBe('Loading your workspace');
+  expect(screen.getByRole('progressbar').getAttribute('aria-busy')).toBe('true');
+  act(() => sessionReady());
+  await pass(700);
+  expect(document.querySelector('dialog')).toBeNull();
+  const wake = vi.fn();
+  const cover = openCover({ template: 'shutdown', reason: 'suspend', step: 'Orbis is suspended', over: true, wake }, undefined, true);
+  await pass(0);
+  const button = screen.getByRole('button', { name: 'Wake Orbis' });
+  fireEvent.click(button);
+  expect(wake).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('progressbar')).toBeNull();
+  act(() => cover.update({ waking: true, step: 'Waking Orbis' }));
+  expect(screen.getByRole('button', { name: 'Waking Orbis' })).toBe(button);
+  act(() => cover.update({ waking: false, problem: 'The disk is full.', failed: true }));
+  expect(screen.getByRole('button', { name: 'Open Sentinel' })).toBeTruthy();
+  expect(document.querySelector('[part="shutdown.text"]')?.textContent).toBe('The disk is full.');
+  act(() => cover.end());
+  act(() => void openCover({ template: 'shutdown', reason: 'update', step: 'Downloading', progress: 41.6 }));
+  expect(document.querySelector('[part="shutdown.title"]')?.textContent).toBe('Updating Orbis');
+  expect(screen.getByRole('progressbar').getAttribute('aria-valuenow')).toBe('42');
+});
+
+test('a template that leaves out the reason still shows it, once', async () => {
+  act(() => setLook(look('quiet', { shutdown: '<if data="session.over"><part name="power.wake"/><p>Asleep</p></if>' })));
+  const state: CoverState = {
+    template: 'shutdown',
+    reason: 'suspend',
+    step: 'Orbis is suspended',
+    over: true,
+    wake: vi.fn(),
+    problem: 'The disk is full.',
+  };
+  const quiet = openCover(state, undefined, true);
+  await pass(0);
+  expect(document.querySelector('.session-screen-problem')?.textContent).toBe('The disk is full.');
+  act(() => quiet.end());
+  act(() => setLook(look()));
+  openCover(state, undefined, true);
+  await pass(0);
+  expect(words()).toContain('The disk is full.');
+  expect(document.querySelector('.session-screen-problem')).toBeNull();
 });

@@ -36,7 +36,6 @@ describe('installed themes', () => {
     expect(await store.current(7)).toEqual({ theme: null, mode: null, scheme: null, look: null });
     await store.install(folder(), 'file');
     await store.choose(7, { theme: 'hills', mode: 'dark' });
-    await store.choose('sign-in', { theme: 'hills' });
 
     const after = start();
     const current = await after.current(7);
@@ -53,8 +52,7 @@ describe('installed themes', () => {
     expect(await after.file(digest, 'assets/hills.png', true)).toEqual({ bytes: folder().get('assets/hills.png'), type: 'image/png' });
     for (const name of ['theme.json', 'theme.css', 'files.json', '../installed.json', 'assets/../theme.json', 'assets/none.png'])
       expect(await after.file(digest, name, true)).toBeNull();
-    for (const file of ['installed.json', 'sign-in.json', 'accounts/7.json', `packs/${digest}.orbis`])
-      expect((await fs.stat(themes(file))).mode & 0o777).toBe(0o600);
+    for (const file of ['installed.json', 'accounts/7.json', `packs/${digest}.orbis`]) expect((await fs.stat(themes(file))).mode & 0o777).toBe(0o600);
   });
 
   it('does not let the store replace a copy that was installed from a file', async () => {
@@ -81,9 +79,9 @@ describe('installed themes', () => {
     await store.install(folder('lake'), 'file');
     await store.choose(7, { theme: 'hills', mode: 'dark' });
     await store.choose(8, { theme: 'lake' });
-    await store.choose('sign-in', { theme: 'hills' });
+    await store.choose(9, { theme: 'hills' });
     await store.remove('hills');
-    for (const who of [7, 'sign-in'] as const) expect(await store.current(who)).toEqual({ theme: null, mode: null, scheme: null, look: null });
+    for (const who of [7, 9]) expect(await store.current(who)).toEqual({ theme: null, mode: null, scheme: null, look: null });
     expect((await store.current(8)).look?.id).toBe('lake');
     await store.install(folder('hills'), 'file');
     expect((await store.current(7)).look).toBeNull();

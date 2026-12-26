@@ -1,29 +1,12 @@
-import { IconBrandOpenai, IconChevronDown, IconSearch, IconSparkles, IconStar, IconStarFilled } from '@tabler/icons-react';
+import { IconChevronDown, IconSearch, IconStar, IconStarFilled } from '@tabler/icons-react';
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { Spring } from '@/desktop/spring';
 import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
-import { claudeMark } from '@/modules/widgets/provider-marks';
-import { effortName, modelsOf, modes, modesFor, providerOf, type UsableChoice } from './ask-models';
-
-export function ProviderMark({ program, size }: { program: string; size: number }) {
-  const kind = providerOf(program);
-  return (
-    <span className="ask-provider" data-provider={kind}>
-      {kind === 'claude' ? (
-        <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-          <path d={claudeMark} />
-        </svg>
-      ) : kind === 'codex' ? (
-        <IconBrandOpenai size={size} aria-hidden="true" />
-      ) : (
-        <IconSparkles size={size} aria-hidden="true" />
-      )}
-    </span>
-  );
-}
+import { ProviderMark } from '@/modules/widgets/provider-mark';
+import { effortName, modelsOf, modes, modesFor, type UsableChoice } from './ask-models';
 
 const nameOf = ({ program, model }: Pick<UsableChoice, 'program' | 'model'>) => (model.id === 'default' ? program.name : model.name);
 

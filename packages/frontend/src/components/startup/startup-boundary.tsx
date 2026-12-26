@@ -10,7 +10,12 @@ import { showSetupSpace } from './sign-in-onboarding';
 import { completeResetStartup, readResetStartupPhase } from './reset-startup';
 import { rememberLogout } from '@/desktop/session-motion';
 import { coverSession, sessionReady, takeRestarted, updateSessionCover } from '@/modules/themes/session/session-cover';
+import { holdFirstScreen } from '@/modules/themes/first-screen/first-screen';
+import { currentLook } from '@/modules/themes/active-look';
 import { beginSessionMorph, expandSessionMorph, type SessionMorph } from './session-morph';
+
+/** Nothing of Orbis moves while a theme is on: its own screen covers the start. */
+const isStill = () => prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low' || Boolean(currentLook()?.theme);
 
 const StartupCompleteContext = createContext(false);
 export const useStartupComplete = () => useContext(StartupCompleteContext);
@@ -86,7 +91,7 @@ export function StartupBoundary({
     expansionController.current = null;
     restoreAuth.current?.();
     restoreAuth.current = null;
-    const nextMorph = transition === 'signing-in' || transition === 'logging-out' ? beginSessionMorph(transition) : null;
+    const nextMorph = !currentLook()?.theme && (transition === 'signing-in' || transition === 'logging-out') ? beginSessionMorph(transition) : null;
     morphRef.current = nextMorph;
     setMorph(nextMorph);
     setAuthExpansion(false);
@@ -137,6 +142,9 @@ export function StartupBoundary({
     return () => window.clearTimeout(timer);
   }, [creatingAccount, sessionPending, ready]);
 
+  const starts = phase !== 'complete' && !workspaceSlow;
+  useLayoutEffect(() => (starts ? holdFirstScreen() : undefined), [starts]);
+
   useLayoutEffect(() => {
     if (!ready && phase === 'complete') {
       readinessResuming.current = true;
@@ -162,7 +170,7 @@ export function StartupBoundary({
     const desktopTarget = document.querySelector<HTMLElement>('.desktop');
     const guestTarget = desktopTarget?.classList.contains('desktop-guest');
     const homeTarget = Boolean(guestTarget || desktopTarget?.querySelector('.desktop-view-home'));
-    const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
+    const reduced = isStill();
     const ordinaryHome =
       homeTarget && !firstSetup && !operationBoot.operation && sessionTransition !== 'logging-out' && sessionTransition !== 'preparing-orbis';
     const ordinaryLogin =
@@ -194,12 +202,7 @@ export function StartupBoundary({
         const run = ++expansionRun.current;
         const controller = new AbortController();
         expansionController.current = controller;
-        void expandSessionMorph(
-          shell,
-          authTarget,
-          prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low',
-          controller.signal,
-        ).then((restore) => {
+        void expandSessionMorph(shell, authTarget, isStill(), controller.signal).then((restore) => {
           if (run === expansionRun.current) {
             restoreAuth.current = restore ?? null;
             setPhase('complete');
@@ -266,7 +269,7 @@ export function StartupBoundary({
     if (phase !== 'circle' && phase !== 'finishing' && phase !== 'revealing') return;
     if (!ready) return;
     if (authExpansion) return;
-    const reduced = prefersReducedMotion() || document.documentElement.dataset.orbisEffects === 'low';
+    const reduced = isStill();
     const advance = () => setPhase(phase === 'circle' ? 'finishing' : phase === 'finishing' ? 'revealing' : 'complete');
     if (phase === 'finishing' && workspaceEntrance && !reduced) return waitForSignInDot(surface.current, advance);
     const timer = window.setTimeout(
@@ -280,8 +283,7 @@ export function StartupBoundary({
 
   useLayoutEffect(() => {
     const root = document.documentElement;
-    if (phase === 'revealing' && homeLanding && !prefersReducedMotion() && root.dataset.orbisEffects !== 'low')
-      root.dataset.orbisStartupLanding = 'true';
+    if (phase === 'revealing' && homeLanding && !isStill()) root.dataset.orbisStartupLanding = 'true';
     else delete root.dataset.orbisStartupLanding;
   }, [phase, homeLanding]);
   useLayoutEffect(() => {

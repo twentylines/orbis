@@ -13,7 +13,7 @@ import {
 } from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
-import { useQueries } from '@tanstack/react-query';
+import { useQueries, useQueryClient } from '@tanstack/react-query';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RestartUpdateCover, useLogout } from '@/components/layouts/dashboard/session';
@@ -43,6 +43,9 @@ import type { Look } from '../active-look';
 import { appTitle, pageDetails, pageIds, windowTarget, type PageId } from './page-registry';
 import { pageRoutes, startWith } from './page-routes';
 import { PageWindow } from './page-window';
+import { ProgressWindows, taskAppName } from '../progress/progress-windows';
+import { progressTitle } from '../progress/progress-view';
+import { progressStack, toggleProgress, useProgressWindows } from '../progress/progress-store';
 import { PowerQuestion, type PowerBoxProps } from '../shell/power-question';
 import { createPageWorkspace, pageOfStack, type BrowserRouter, type PageWindow as PageWindowState, type PageWorkspace } from './page-workspace';
 import { useWindowMotion } from './window-motion';
@@ -261,6 +264,7 @@ export function Around({
           </>
         )}
         {children}
+        <ProgressWindows look={look} />
         {asked ? <EndSession Box={look.theme?.power} close={() => ask(false)} logOut={() => void logOut()} /> : null}
         {question ? (
           <Suspense fallback={null}>
@@ -284,7 +288,10 @@ function EndSession({ Box, ...props }: { Box: ComponentType<PowerBoxProps> | und
 
 function Taskbar({ workspace, disabled, onLogout }: { workspace: PageWorkspace; disabled: boolean; onLogout: () => void }) {
   const windows = useSyncExternalStore(workspace.subscribe, workspace.read, workspace.read);
-  const top = pageOfStack(useTopWindow());
+  const front = useTopWindow();
+  const top = pageOfStack(front);
+  const client = useQueryClient();
+  const operations = useProgressWindows();
   return (
     <nav part="taskbar" className="page-taskbar" aria-label="Main navigation">
       <OrbisLogo size={22} />
@@ -312,6 +319,21 @@ function Taskbar({ workspace, disabled, onLogout }: { workspace: PageWorkspace; 
               onClick={() => workspace.toggle(window.key)}
             >
               {window.title}
+            </button>
+          </li>
+        ))}
+        {operations.map(({ id, task, minimised }) => (
+          <li key={id}>
+            <button
+              type="button"
+              part="taskbar.task"
+              data-task={progressStack(id)}
+              data-active={front === progressStack(id)}
+              data-minimised={minimised || undefined}
+              aria-pressed={front === progressStack(id)}
+              onClick={() => toggleProgress(id)}
+            >
+              {progressTitle(task, taskAppName(client, task))}
             </button>
           </li>
         ))}

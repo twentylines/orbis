@@ -1,29 +1,173 @@
-.host-integrations .orbis-integration > .assistant-settings {
-  gap: 1rem;
-  margin-top: 0.5rem;
-}
-.assistant-settings > div:first-child {
+.assistant-body {
   display: grid;
-  gap: 0.3rem;
+  gap: 12px;
+  padding-block-start: 16px;
 }
-.assistant-settings :is(h3, p, ul) {
-  margin: 0;
+.integration.assistant-settings {
+  gap: 0;
 }
-.assistant-settings li:first-child {
-  padding-top: 0;
+:root:not([data-orbis-theme]) .integration.assistant-settings {
+  border-color: color-mix(in srgb, var(--desktop-action) 34%, var(--desktop-line));
+  background: color-mix(in srgb, var(--desktop-action) 13%, var(--desktop-content-fill));
 }
-.assistant-settings li:last-child {
-  padding-bottom: 0;
+:root:not([data-orbis-theme]) .assistant-tools li > .integration-icon {
+  background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
 }
-.assistant-settings .docker-tailscale-list li {
+:root:not([data-orbis-theme]) .assistant-settings > .integration-head > .integration-icon {
+  --orbis-logo-accent: var(--desktop-action-ink);
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+.assistant-switch {
+  display: flex;
   align-items: center;
+  gap: 12px;
 }
-.assistant-settings .docker-tailscale-list li > div {
-  flex-basis: 8rem;
+.assistant-checking {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  animation: assistant-checking 200ms 700ms backwards;
+}
+.assistant-tools .integration-list > li {
+  position: relative;
+  flex-wrap: wrap;
+  row-gap: 12px;
+  border: 0;
+}
+.assistant-tools .integration-list > li::before {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline: var(--integration-text) 0;
+  border-block-start: 1px solid var(--desktop-line);
+}
+.assistant-tools .ask-provider {
+  display: grid;
+}
+.assistant-tools .ask-provider[data-provider="claude"] {
+  color: #d97757;
+}
+.assistant-tools li > .assistant-program {
+  display: grid;
+  flex: 1 1 0;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.assistant-program > small > span + span::before {
+  content: " · ";
+}
+.assistant-body > .alert {
+  margin: 0;
+  margin-inline-start: var(--integration-text);
+}
+.assistant-tools li > .alert {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  max-inline-size: calc(100% - var(--integration-text));
+  margin: 0;
+  margin-inline-start: var(--integration-text);
+}
+.assistant-tools .alert-description > .assistant-problem {
+  display: grid;
+  flex: 1 1 13rem;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.assistant-problem > strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.assistant-problem > small {
+  overflow-wrap: anywhere;
+}
+.integration.assistant-settings > .alert {
+  margin-block-start: 16px;
 }
 .assistant-actions {
+  display: contents;
+}
+.assistant-actions > * {
+  flex: none;
+}
+.assistant-actions > * + .more-button {
+  margin-inline-start: -4px;
+}
+.integration .more-button.btn {
+  inline-size: 40px;
+  padding: 0;
+}
+.assistant-ready {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 0.5rem;
+  gap: 4px;
+  color: var(--desktop-positive);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.assistant-privacy,
+.assistant-permission {
+  margin-block: 0;
+  margin-inline-start: var(--integration-text);
+}
+.assistant-permission {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.assistant-permission > div {
+  display: grid;
+  min-inline-size: 0;
+}
+.assistant-permission strong {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+.assistant-privacy {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.assistant-sign-in {
+  display: grid;
+  justify-items: start;
+  gap: 16px;
+}
+.assistant-sign-in > :not(.btn) {
+  inline-size: 100%;
+  margin: 0;
+}
+.assistant-sign-in-waiting {
+  display: grid;
+  align-content: center;
+  min-block-size: 13rem;
+}
+.assistant-sign-in > .transfer-digits {
+  user-select: all;
+}
+@container settings (max-width: 38rem) {
+  .assistant-program > small > span {
+    display: block;
+  }
+  .assistant-program > small > span + span::before {
+    content: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"], [data-orbis-effects="low"]) .assistant-body[data-arriving] li {
+    animation: assistant-tool-arrive 520ms var(--orbis-bounce) calc(60ms + var(--row) * 70ms) backwards;
+  }
+}
+@keyframes assistant-checking {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes assistant-tool-arrive {
+  from {
+    opacity: 0;
+    translate: 0 12px;
+    scale: 0.97;
+  }
 }

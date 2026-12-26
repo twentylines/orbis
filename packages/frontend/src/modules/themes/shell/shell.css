@@ -246,7 +246,7 @@ body:has(.theme-shell) .desktop-search-query {
   display: none;
 }
 :root[data-notices] .orbis-notifications {
-  --notice-room: var(--notices-height);
+  --notice-room: calc(var(--notices-height) - 24px);
   inset: var(--notices-inset);
   box-sizing: border-box;
   grid-template-columns: minmax(0, 1fr);
@@ -258,8 +258,26 @@ body:has(.theme-shell) .desktop-search-query {
   padding: 12px;
 }
 :root[data-notices="corner"] .orbis-notifications {
+  --notice-room: max(180px, calc(var(--notices-height) * 0.62));
   width: min(344px, var(--notices-width));
-  place-content: end stretch;
+  max-height: calc(var(--notice-room) + 48px);
+  padding-top: 0;
+  place-content: safe end stretch;
+}
+:root[data-notices] .orbis-notification-dismiss svg,
+:root[data-notices] .orbis-notification:not([data-notification-type="prompt"]) .orbis-notification-action span {
+  padding: 0;
+  background: none;
+}
+:root[data-notices="corner"] .orbis-notification-icon {
+  --app-logo-size: 100%;
+}
+:root[data-notices="corner"] .orbis-notification-icon > * {
+  max-width: 100%;
+  max-height: 100%;
+}
+:root[data-notices="corner"] .orbis-notification-check {
+  display: none;
 }
 .clock-calendar {
   box-sizing: border-box;

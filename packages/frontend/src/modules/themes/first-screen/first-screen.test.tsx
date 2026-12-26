@@ -1,0 +1,147 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import {
+  dropOtherFirstScreen,
+  firstScreenBootstrap,
+  firstScreenIsUp,
+  firstScreenKey,
+  firstScreenLimit,
+  keepFirstScreen,
+  type FirstScreen,
+} from './first-screen';
+import { usedCss } from '../loader/used-css';
+import { markupOf } from './make-first-screen';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: false });
+
+const screen = (change: Partial<FirstScreen> = {}): FirstScreen => ({
+  v: 1,
+  key: 'a',
+  mode: 'dark',
+  scheme: 'sage',
+  ground: '#123',
+  css: '.x{background:url("data:image/png,1")}',
+  html: '<div part="startup" class="session-screen"><img src="data:image/png,1" alt=""><p><span data-first-screen-step="">Loading</span></p></div>',
+  ...change,
+});
+const start = (stored: unknown, address = '/dashboard') => {
+  window.history.replaceState(null, '', address);
+  localStorage.setItem(firstScreenKey, typeof stored === 'string' ? stored : JSON.stringify(stored));
+  new Function(firstScreenBootstrap)();
+  return document.documentElement.querySelector(':scope > [data-orbis-first-screen]');
+};
+const root = document.documentElement;
+beforeEach(() => vi.useFakeTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  document.querySelector('[data-orbis-first-screen]')?.remove();
+  localStorage.clear();
+  sessionStorage.clear();
+  delete root.dataset.themeScheme;
+  delete root.dataset.desktopMode;
+});
+
+test('the first screen of a theme stands before anything was loaded, in its colours', () => {
+  const host = start(screen());
+  expect(host?.querySelector('[part="startup"] img')).not.toBeNull();
+  expect(root.dataset).toMatchObject({ themeScheme: 'sage', desktopMode: 'dark' });
+  vi.advanceTimersByTime(60_000);
+  expect(document.querySelector('[data-orbis-first-screen]')).toBeNull();
+});
+
+test('it goes when another look or other colours arrive, so that their styles never mix', () => {
+  const key = JSON.stringify(['/themes/a/', 'sage', null, 'dark']);
+  start(screen({ key }));
+  dropOtherFirstScreen('/themes/a/', 'sage');
+  expect(firstScreenIsUp()).toBe(true);
+  dropOtherFirstScreen('/themes/a/', null);
+  expect(firstScreenIsUp()).toBe(false);
+  start(screen({ key }));
+  dropOtherFirstScreen('/themes/b/', 'sage');
+  expect(firstScreenIsUp()).toBe(false);
+});
+
+test('after Orbis was started anew the screen for that is shown', () => {
+  localStorage.setItem('orbis-restarted', '1');
+  expect(start(screen({ booting: '<div>Starting</div>' }))?.textContent).toContain('Starting');
+});
+
+test.each([
+  ['nothing readable', '{'],
+  ['another version', { ...screen(), v: 2 }],
+  ['a script', screen({ html: '<div><script>1</script></div>' })],
+  ['a handler', screen({ html: '<div onclick="1"></div>' })],
+  ['a frame', screen({ html: '<iframe src="data:image/png,1"></iframe>' })],
+  ['a picture from an address', screen({ html: '<img src="https://example.invalid/a.png">' })],
+  ['a picture from an address in a style', screen({ html: '<div style="background:url(//example.invalid)"></div>' })],
+  ['styles from an address', screen({ css: '.x{background:url(https://example.invalid/a.png)}' })],
+  ['imported styles', screen({ css: '@import "a.css";' })],
+  ['more than fits', screen({ html: `<p>${'a'.repeat(firstScreenLimit)}</p>` })],
+])('a stored screen with %s is not used', (_name, stored) => expect(start(stored)).toBeNull());
+
+test('nobody who asked for the look of Orbis gets it, and the pages of Sentinel do not have it', () => {
+  expect(start(screen(), '/dashboard?look=default')).toBeNull();
+  expect(start(screen(), '/recovery/')).toBeNull();
+  sessionStorage.setItem('orbis-look', 'default');
+  expect(start(screen())).toBeNull();
+  sessionStorage.setItem('orbis-look', 'sign-in');
+  expect(start(screen(), '/login')).toBeNull();
+  localStorage.setItem('orbis.dashboard.authorization.v1', 'x');
+  expect(start(screen())).not.toBeNull();
+});
+
+test('it stays while something behind it still starts', async () => {
+  vi.resetModules();
+  const fresh = await import('./first-screen');
+  start(screen());
+  const first = fresh.holdFirstScreen();
+  fresh.settleFirstScreen();
+  expect(fresh.firstScreenIsUp()).toBe(true);
+  fresh.tellFirstScreen('Installing Orbis');
+  expect(document.querySelector('[data-orbis-first-screen]')?.textContent).toContain('Installing Orbis');
+  const second = fresh.holdFirstScreen();
+  first();
+  await Promise.resolve();
+  expect(fresh.firstScreenIsUp()).toBe(true);
+  second();
+  await Promise.resolve();
+  expect(fresh.firstScreenIsUp()).toBe(false);
+});
+
+test('the start screen of a theme is written out with its first scene, a place for the step and no name of the account', () => {
+  const nodes = [
+    {
+      type: 'scene',
+      children: [
+        { type: 'element', tag: 'h2', classes: ['title'], children: [{ type: 'text', text: [{ value: 'user.name' }] }] },
+        { type: 'element', tag: 'p', children: [{ type: 'text', text: [{ value: 'session.step' }] }] },
+      ],
+    },
+  ] as never;
+  const markup = markupOf(nodes, false);
+  expect(markup.querySelector('[part="startup"] .session-scene [data-own="title"]')).not.toBeNull();
+  expect(markup.querySelector('[data-first-screen-step]')?.textContent).toBe('Loading your workspace');
+});
+
+test('values nobody uses are left out, also where a style rule counts as a group of rules, as in Firefox', () => {
+  const css = ':root{--t-used:red;--t-idle:url("data:image/png,1")}[part~="startup"]{color:var(--t-used)}[part~="window"]{color:red}';
+  const Group = globalThis.CSSGroupingRule;
+  const Wide = Object.defineProperty(() => undefined, Symbol.hasInstance, {
+    value: (rule: object) => rule instanceof CSSStyleRule || (Group !== undefined && rule instanceof Group),
+  });
+  vi.stubGlobal('CSSGroupingRule', Wide);
+  try {
+    const used = usedCss(css, new Set(['startup']), new Set());
+    expect(used).toContain('--t-used');
+    expect(used).not.toMatch(/--t-idle|window/);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+test('a theme with large fonts keeps its first screen without them', () => {
+  const font = `@font-face { font-family: "own"; src: url("data:font/woff2;base64,${'A'.repeat(firstScreenLimit)}"); }`;
+  keepFirstScreen(screen({ css: `${font}\n.x{color:red}` }));
+  expect(JSON.parse(localStorage.getItem(firstScreenKey) ?? 'null')).toMatchObject({ css: '\n.x{color:red}' });
+  keepFirstScreen(screen({ html: 'A'.repeat(firstScreenLimit) }));
+  expect(localStorage.getItem(firstScreenKey)).toBeNull();
+});

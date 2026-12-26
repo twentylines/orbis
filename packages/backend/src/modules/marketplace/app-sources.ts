@@ -30,7 +30,8 @@ const otherIds = new Map(OTHER_APP_IDS.flatMap(([first, ...others]) => [first, .
 const codeHosts = /^(?:github\.com|gitlab\.com|codeberg\.org|bitbucket\.org|hub\.docker\.com|ghcr\.io)$/;
 function address(value: string | undefined) {
   try {
-    const url = new URL(value ?? '');
+    const url = value && URL.parse(value);
+    if (!url) return;
     const host = url.hostname.toLowerCase().replace(/^www\./, '');
     const [first = '', second = ''] = url.pathname.toLowerCase().split('/').filter(Boolean);
     const project = `${host}/${first}/${second.replace(/\.git$/, '')}`;

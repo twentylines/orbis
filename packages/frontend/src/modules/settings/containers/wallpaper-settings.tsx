@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import { isSha256 } from '@/lib/identifiers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -16,7 +17,9 @@ export function WallpaperSettings() {
   const { preferences, updateAppearance, commitWallpaperChoice, wallpaperRevision, refreshWallpaper } = useDesktopPreferences();
   const { sessionAbortSignal } = useUserContext();
   const value = preferences.appearance;
-  const matchesPreset = preferences.wallpaperMode === 'theme';
+  const hasPresets = !useDecided().has('palette');
+  const matched = preferences.wallpaperMode === 'theme';
+  const matchesPreset = matched && hasPresets;
   const [uploaded, setUploaded] = useState<string | null>(value.wallpaperImage);
   const [infoAttempt, setInfoAttempt] = useState(0);
   const [operation, setOperation] = useState<'checking' | 'uploading' | 'removing' | 'applying' | null>(null);
@@ -208,27 +211,29 @@ export function WallpaperSettings() {
         )}
       </div>
       <div className="appearance-wallpaper-settings">
-        <div className="appearance-wallpaper-match">
-          <Switch
-            label="Match wallpaper to colour preset"
-            checked={matchesPreset}
-            disabled={busy}
-            onCheckedChange={(enabled) =>
-              void chooseWallpaper({
-                wallpaperMode: enabled ? 'theme' : 'custom',
-                wallpaperPreset: preferences.wallpaperPreset ?? (!enabled && !value.wallpaperImage ? preferences.preset : null),
-              })
-            }
-          />
-          {matchesPreset ? (
-            <div
-              role="img"
-              aria-label="Current wallpaper preview"
-              className="appearance-matched-wallpaper"
-              style={{ backgroundImage: `url("${presetWallpaperPreviews[preferences.preset]}")` }}
+        {hasPresets ? (
+          <div className="appearance-wallpaper-match">
+            <Switch
+              label="Match wallpaper to colour preset"
+              checked={matchesPreset}
+              disabled={busy}
+              onCheckedChange={(enabled) =>
+                void chooseWallpaper({
+                  wallpaperMode: enabled ? 'theme' : 'custom',
+                  wallpaperPreset: preferences.wallpaperPreset ?? (!enabled && !value.wallpaperImage ? preferences.preset : null),
+                })
+              }
             />
-          ) : null}
-        </div>
+            {matchesPreset ? (
+              <div
+                role="img"
+                aria-label="Current wallpaper preview"
+                className="appearance-matched-wallpaper"
+                style={{ backgroundImage: `url("${presetWallpaperPreviews[preferences.preset]}")` }}
+              />
+            ) : null}
+          </div>
+        ) : null}
         {matchesPreset ? null : (
           <div className="appearance-wallpaper-options">
             <div className="appearance-wallpapers">
@@ -240,10 +245,11 @@ export function WallpaperSettings() {
                   className="appearance-wallpaper"
                   disabled={busy}
                   aria-pressed={
-                    preferences.wallpaperMode === 'custom' &&
-                    !value.wallpaperImage &&
-                    (preferences.wallpaperPreset ?? ({ sandstone: 'stone', tidal: 'ocean', canopy: 'forest' } as const)[preferences.wallpaper]) ===
-                      preset
+                    matched
+                      ? preferences.preset === preset
+                      : !value.wallpaperImage &&
+                        (preferences.wallpaperPreset ??
+                          ({ sandstone: 'stone', tidal: 'ocean', canopy: 'forest' } as const)[preferences.wallpaper]) === preset
                   }
                   onClick={() => void chooseWallpaper({ wallpaperMode: 'custom', wallpaperPreset: preset, appearance: { wallpaperImage: null } })}
                 >

@@ -232,6 +232,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
         case 'part': {
           if (node.block || blockParts.has(node.name)) return drawBlock(node, key, read(row), scope, format, inside, row, choice === 'waits');
           const amount = node.value === undefined ? undefined : find(node.value);
+          const runs = amount === undefined && node.value?.endsWith('percent') && find(node.value.replace(/percent$/, 'busy')) === true;
           const press = pressOf(node, write, row, choice === 'waits');
           return [
             {
@@ -245,7 +246,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
               ...(node.by && { by: node.by }),
               ...(node.folds && { folds: node.folds }),
               ...(press && { press }),
-              ...(node.value !== undefined && { percent: typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null }),
+              ...(node.value !== undefined && !runs && { percent: typeof amount === 'number' ? Math.min(100, Math.max(0, amount)) : null }),
               ...(row && { row: row.values }),
             },
           ];
@@ -602,20 +603,22 @@ export function attentionOf(rules: readonly AttentionRule[], scope: TemplateScop
   return { level: 'none' };
 }
 
+/** A line never ends between a number and its unit. */
+const tied = (text: string) => text.replaceAll(' ', '\u00a0');
 const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB'];
 /** The number never gets a fourth digit: 1000 GB is 1 TB for whoever reads it. */
 const size = (value: number) => {
   let step = 0;
   while (step < units.length - 1 && Math.round(value / 1024 ** step) >= 1000) step += 1;
   const amount = value / 1024 ** step;
-  return `${amount.toFixed(step > 0 && amount < 10 ? 1 : 0).replace(/\.0$/, '')} ${units[step]}`;
+  return tied(`${amount.toFixed(step > 0 && amount < 10 ? 1 : 0).replace(/\.0$/, '')} ${units[step]}`);
 };
 const duration = (seconds: number) => {
   const total = Math.max(0, Math.floor(seconds));
   const [days, hours, minutes] = [Math.floor(total / 86_400), Math.floor((total % 86_400) / 3600), Math.floor((total % 3600) / 60)];
-  if (days) return hours ? `${days} d ${hours} h` : `${days} d`;
-  if (hours) return minutes ? `${hours} h ${minutes} min` : `${hours} h`;
-  return minutes ? `${minutes} min` : `${total} s`;
+  if (days) return tied(hours ? `${days} d ${hours} h` : `${days} d`);
+  if (hours) return tied(minutes ? `${hours} h ${minutes} min` : `${hours} h`);
+  return tied(minutes ? `${minutes} min` : `${total} s`);
 };
 
 const levelNames: Record<string, string> = { success: 'Good', warning: 'Warning', error: 'Problem' };
@@ -673,7 +676,7 @@ export function createFormat({ hour12, locale, timeZone }: { hour12: boolean; lo
       case 'duration':
         return duration(value);
       case 'temperature':
-        return `${Math.round(value)} °C`;
+        return tied(`${Math.round(value)} °C`);
       case 'date':
         return date.format(value);
       case 'time':

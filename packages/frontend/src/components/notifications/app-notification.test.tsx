@@ -12,7 +12,7 @@ it('says why something failed', () => {
     <QueryClientProvider client={new QueryClient()}>
       <MemoryRouter>
         <AppNotification
-          message="Failed to install app demo"
+          message="demo could not be installed"
           reason={reason}
           event="install_error"
           urn="demo:store"

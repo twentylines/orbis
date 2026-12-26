@@ -1,5 +1,6 @@
 use std::io::{self, Read};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsRawFd, OwnedFd, RawFd};
+use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -74,6 +75,28 @@ pub fn output(program: &str, arguments: &[&str], most: usize, limit: Duration) -
     collect(program, arguments, most, limit, false)
 }
 
+/// Starts systemd-run with sockets for what goes in and out. Where SELinux is on, the message bus may not pass on a pipe.
+pub fn by_systemd(command: &mut Command, input: bool) -> io::Result<Child> {
+    let (out, their_out) = UnixStream::pair()?;
+    let (said, their_said) = UnixStream::pair()?;
+    let given = if input { Some(UnixStream::pair()?) } else { None };
+    command
+        .stdout(OwnedFd::from(their_out))
+        .stderr(OwnedFd::from(their_said));
+    let given = given.map(|(ours, theirs)| {
+        command.stdin(OwnedFd::from(theirs));
+        ours
+    });
+    let child = command.spawn();
+    // The command keeps their ends, and nobody would notice when the program is gone.
+    command.stdout(Stdio::null()).stderr(Stdio::null()).stdin(Stdio::null());
+    let mut child = child?;
+    child.stdin = given.map(|ours| OwnedFd::from(ours).into());
+    child.stdout = Some(OwnedFd::from(out).into());
+    child.stderr = Some(OwnedFd::from(said).into());
+    Ok(child)
+}
+
 pub fn probe(arguments: &[&str], limit: Duration) -> io::Result<Vec<u8>> {
     collect("/proc/self/exe", arguments, 1 << 20, limit, true)?.good("Orbis")
 }
@@ -94,17 +117,21 @@ fn collect(
             Ok(())
         });
     }
+    command
+        .args(arguments)
+        .env_clear()
+        .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
+        .env("LC_ALL", "C")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    let child = if program == "systemd-run" {
+        by_systemd(&mut command, false)
+    } else {
+        command.spawn()
+    };
     let child = Running(
-        command
-            .args(arguments)
-            .env_clear()
-            .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
-            .env("LC_ALL", "C")
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|error| io::Error::new(error.kind(), format!("{program} could not be started: {error}")))?,
+        child.map_err(|error| io::Error::new(error.kind(), format!("{program} could not be started: {error}")))?,
         background_reap,
     );
     wait(child, most, deadline, program)
@@ -182,6 +209,21 @@ fn wait(mut child: Running, most: usize, deadline: Instant, program: &str) -> io
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn systemd_gets_sockets_that_close() {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "for one in 0 1 2; do test -S /proc/self/fd/$one || exit 3; done; cat; echo said >&2",
+        ]);
+        let mut child = by_systemd(&mut command, true).unwrap();
+        io::Write::write_all(&mut child.stdin.take().unwrap(), b"hello").unwrap();
+        let limit = Instant::now() + Duration::from_secs(5);
+        let done = wait(Running(child, false), 1000, limit, "sh").unwrap();
+        assert_eq!((done.text.as_slice(), done.status), (b"hello".as_slice(), Some(0)));
+        assert_eq!(last_words(&done.said), "said");
+    }
 
     #[test]
     fn limits_time_and_output() {

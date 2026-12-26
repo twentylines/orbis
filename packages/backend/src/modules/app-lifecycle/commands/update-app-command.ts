@@ -109,7 +109,13 @@ export class UpdateAppCommand extends AppLifecycleCommand {
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);
       const architecture = config.get('architecture');
-      const builder = await DockerComposeBuilder.forApp(this.docker, targetForm, config.get('internalIp'));
+      const builder = await DockerComposeBuilder.forApp(
+        this.docker,
+        targetForm,
+        config.get('internalIp'),
+        appFilesManager.getAppPaths(appUrn).appDataDir,
+        (await appFilesManager.getUserComposeFile(appUrn))?.content,
+      );
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);
       await update.stageTarget(builder.getDockerCompose(target, targetForm, appUrn, subnet, architecture, targetInfo), environment);
       await update.recordUpdateSettings(settings);
@@ -133,7 +139,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         ? await dockerService.prepareStagedAppUpdate(appUrn, update.id, this.docker, { signal: this.job.signal })
         : await dockerService.prepareStagedAppUpdate(appUrn, update.id, this.docker);
       await this.reportProgress('pulling_images');
-      const pulled = await plan.pull();
+      const pulled = await plan.pull((percent) => void this.reportProgress('pulling_images', percent));
       await update.recordPulledImages(pulled);
       this.job?.check();
       if (!(await plan.isCurrent())) throw new Error('App overrides or storage changed while pulling the target images.');

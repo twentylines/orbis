@@ -26,6 +26,7 @@ const stateSchema = type({
     .atMostLength(maximumThemes)
     .narrow((themes) => new Set(themes.map(({ id }) => id)).size === themes.length),
   account: choiceSchema,
+  /** Older versions of Orbis had a theme of its own for the sign-in screen, and still ask for it. */
   signIn: choiceSchema,
   /** The key for themes that were published from this server. */
   'publisher?': 'string <= 1000',
@@ -38,7 +39,7 @@ const isNothing = ({ theme, mode, scheme }: Choice) => theme === null && mode ==
 
 type Export = { state: ThemesState; assets: Asset[] };
 /**
- * The installed themes, and what this account and the sign-in screen use. Nothing about other accounts. While nobody can tell
+ * The installed themes, and what this account uses. Nothing about other accounts. While nobody can tell
  * what is installed, `left` is true: such a backup must not say that there were no themes.
  */
 export async function exportThemes(store: ThemeStoreService, ownerId: number): Promise<{ left: boolean; saved: Export | null; notes: string[] }> {
@@ -58,9 +59,9 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
     packages.push(bytes);
   }
   const usable = (choice: Choice) => (choice.theme === null || themes.some(({ id }) => id === choice.theme) ? choice : noChoice);
-  const [account, signIn] = [usable(await store.choice(ownerId)), usable(await store.choice('sign-in'))];
+  const account = usable(await store.choice(ownerId));
   const publisher = await store.publisher();
-  if (!themes.length && isNothing(account) && isNothing(signIn) && !publisher) return { left: false, saved: null, notes };
+  if (!themes.length && isNothing(account) && !publisher) return { left: false, saved: null, notes };
   const all = Buffer.concat(packages);
   const pieces: string[] = [];
   const assets = new Map<string, Buffer>();
@@ -70,7 +71,7 @@ export async function exportThemes(store: ThemeStoreService, ownerId: number): P
     pieces.push(id);
     assets.set(id, data);
   }
-  const state = { formatVersion: 2 as const, pieces, themes, account, signIn, ...(publisher ? { publisher } : {}) };
+  const state = { formatVersion: 2 as const, pieces, themes, account, signIn: noChoice, ...(publisher ? { publisher } : {}) };
   return { left: false, saved: { state, assets: [...assets].map(([id, data]) => ({ id, data })) }, notes };
 }
 
@@ -104,12 +105,10 @@ function mergeRecord(record: ThemeRecord, themes: ListedTheme[]): ThemeRecord {
  * missing one means that Sentinel reset the look meanwhile.
  */
 export async function importThemes(store: ThemeStoreService, ownerId: number, saved?: Export): Promise<{ files: Target[]; notes: string[] }> {
-  const choice = async (who: number | 'sign-in', next: Choice): Promise<Target[]> => {
-    if (isNothing(next) && isNothing(await store.choice(who))) return [];
-    return [{ relative: who === 'sign-in' ? 'themes/sign-in.json' : `themes/accounts/${who}.json`, data: encode(next) }];
-  };
+  const choice = async (next: Choice): Promise<Target[]> =>
+    isNothing(next) && isNothing(await store.choice(ownerId)) ? [] : [{ relative: `themes/accounts/${ownerId}.json`, data: encode(next) }];
   // A backup without themes comes from somebody who used the Orbis look.
-  if (!saved) return { files: await choice(ownerId, noChoice), notes: [] };
+  if (!saved) return { files: await choice(noChoice), notes: [] };
   const known = await store.installed();
   if (known.state === 'unknown') return { files: [], notes: [`Themes were not restored. ${known.reason}`] };
   // Otherwise a theme that comes back would be chosen for people who only had it before it was removed.
@@ -134,9 +133,8 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
 
   const themes = new Map(known.themes.map((theme) => [theme.id, theme]));
   const files: Target[] = [];
-  const used = [state.account.theme, state.signIn.theme];
   // Whatever does not fit beside the themes of this server is left out, and what somebody uses comes first.
-  for (const theme of [...state.themes].sort((a, b) => Number(used.includes(b.id)) - Number(used.includes(a.id)))) {
+  for (const theme of [...state.themes].sort((a, b) => Number(b.id === state.account.theme) - Number(a.id === state.account.theme))) {
     const data = packages.get(theme.digest);
     if (!data) continue;
     const here = themes.get(theme.id);
@@ -171,17 +169,15 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
       'This server has its own key for publishing themes, so the one in the backup was not used. Themes published with that one cannot be updated from here.',
     );
   const list = [...themes.values()].sort((a, b) => (a.id < b.id ? -1 : 1)).map(({ withdrawn: _withdrawn, ...theme }) => theme);
-  const restoreChoice = (who: number | 'sign-in', value: ThemesState['account']) => {
+  const restoreChoice = (value: ThemesState['account']) => {
     if (value.theme !== null) {
       const saved = state.themes.find(({ id }) => id === value.theme);
       if (!saved || themes.get(value.theme)?.digest !== saved.digest) {
-        notes.push(
-          `The theme for ${who === 'sign-in' ? 'sign-in' : 'your account'} stayed the same because the copy in the backup was not installed.`,
-        );
+        notes.push('The theme for your account stayed the same because the copy in the backup was not installed.');
         return [];
       }
     }
-    return choice(who, { ...noChoice, ...value });
+    return choice({ ...noChoice, ...value });
   };
   return {
     files: [
@@ -199,8 +195,7 @@ export async function importThemes(store: ThemeStoreService, ownerId: number, sa
         ),
       },
       { relative: 'themes/installed.json', data: encode({ version: 1, themes: list }) },
-      ...(await restoreChoice(ownerId, state.account)),
-      ...(await restoreChoice('sign-in', state.signIn)),
+      ...(await restoreChoice(state.account)),
     ],
     notes,
   };

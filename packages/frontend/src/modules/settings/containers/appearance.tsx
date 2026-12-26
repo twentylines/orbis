@@ -24,8 +24,7 @@ import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-sa
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { usePreferenceNameDraft } from '@/desktop/preference-name-draft';
-import { useLook } from '@/modules/themes/active-look';
-import { useShownTheme } from '@/modules/themes/library/themes-api';
+import { useDecided, useLook } from '@/modules/themes/active-look';
 import { SoundList } from '@/modules/interface-theme/sound-settings';
 import type { ThemeSounds } from '@/modules/interface-theme/theme-sound-engine';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
@@ -116,7 +115,7 @@ function ThemeSoundSettings({ accountId, theme }: { accountId: number; theme: { 
 
 export const Appearance = () => {
   const { preferences, update, commit, reset, syncState, updateAppearance } = useDesktopPreferences();
-  const themed = useShownTheme() !== null;
+  const decided = useDecided();
   const theme = useLook()?.theme;
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
@@ -129,7 +128,7 @@ export const Appearance = () => {
   const inputRef = useRef<HTMLInputElement>(null);
   const changePreset = (preset: DesktopPreferences['preset']) => {
     setMessage('');
-    update(themed ? { preset } : { preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } });
+    update({ preset, appearance: { ...preferences.appearance, themeColour: null, accent: null, wallpaperColours: false } });
   };
 
   const finishName = () => {
@@ -230,60 +229,60 @@ export const Appearance = () => {
         <ThemeSetting />
       </div>
       {theme ? <ThemeSoundSettings accountId={user.id} theme={{ name: theme.name, sounds: theme.sounds ?? {} }} /> : null}
-      <section className="appearance-section" aria-labelledby="appearance-preset">
-        <div>
-          <h2 id="appearance-preset">{themed ? 'Fallback colour preset' : 'Colour presets'}</h2>
-          <p>
-            {themed
-              ? 'The current theme supplies the palette. This preset returns when you stop using the theme. Your custom colours stay in place.'
-              : 'Applies to buttons, the logo, panels, menus and notifications. Each preset has light and dark colours.'}
-          </p>
-        </div>
-        <div className="appearance-preset-controls">
-          <div className="appearance-presets">
-            {visibleThemePresets.map((value) => (
-              <button
-                key={value}
-                type="button"
-                part="list.item"
-                className={`appearance-preset appearance-preset-${value}`}
-                aria-pressed={
-                  preferences.preset === value &&
-                  (themed || (preferences.appearance.themeColour === null && !preferences.appearance.wallpaperColours))
-                }
-                onClick={() => changePreset(value)}
-              >
-                {preferences.wallpaperMode === 'theme' && !themed && (
-                  <img hidden alt="" fetchPriority="low" decoding="async" src={presetWallpaperPreviews[value]} />
-                )}
-                <span className="appearance-swatch" aria-hidden="true">
-                  <span className="appearance-swatch-light" />
-                  <span className="appearance-swatch-dark" />
-                </span>
-                <strong part="list.item.label">{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
-                <small part="list.item.detail">{presetDescriptions[value]}</small>
-              </button>
-            ))}
+      {decided.has('palette') ? null : (
+        <section className="appearance-section" aria-labelledby="appearance-preset">
+          <div>
+            <h2 id="appearance-preset">Colour presets</h2>
+            <p>Applies to buttons, the logo, panels, menus and notifications. Each preset has light and dark colours.</p>
           </div>
-          <ColourSettings />
-        </div>
-      </section>
-      <WallpaperSettings key={`wallpaper-${wallpaperSettingsRevision}`} />
-      <section className="appearance-section" aria-labelledby="appearance-mode">
-        <div>
-          <h2 id="appearance-mode">Colour mode</h2>
-          <p>
-            {preferences.mode === 'system' && preferences.appearance.oledDark
-              ? 'System uses OLED in dark mode.'
-              : 'Follow this device’s setting, or choose a mode.'}
-          </p>
-        </div>
-        <ColourModeChoice
-          mode={preferences.mode}
-          oledDark={preferences.appearance.oledDark}
-          onChange={({ mode, oledDark }) => update({ ...preferences, mode, appearance: { ...preferences.appearance, oledDark } })}
-        />
-      </section>
+          <div className="appearance-preset-controls">
+            <div className="appearance-presets">
+              {visibleThemePresets.map((value) => (
+                <button
+                  key={value}
+                  type="button"
+                  part="list.item"
+                  className={`appearance-preset appearance-preset-${value}`}
+                  aria-pressed={
+                    preferences.preset === value && preferences.appearance.themeColour === null && !preferences.appearance.wallpaperColours
+                  }
+                  onClick={() => changePreset(value)}
+                >
+                  {preferences.wallpaperMode === 'theme' && (
+                    <img hidden alt="" fetchPriority="low" decoding="async" src={presetWallpaperPreviews[value]} />
+                  )}
+                  <span className="appearance-swatch" aria-hidden="true">
+                    <span className="appearance-swatch-light" />
+                    <span className="appearance-swatch-dark" />
+                  </span>
+                  <strong part="list.item.label">{value === 'stone' ? 'Warm stone' : presetLabels[value]}</strong>
+                  <small part="list.item.detail">{presetDescriptions[value]}</small>
+                </button>
+              ))}
+            </div>
+            <ColourSettings />
+          </div>
+        </section>
+      )}
+      {decided.has('wallpaper') ? null : <WallpaperSettings key={`wallpaper-${wallpaperSettingsRevision}`} />}
+      {decided.has('mode') ? null : (
+        <section className="appearance-section" aria-labelledby="appearance-mode">
+          <div>
+            <h2 id="appearance-mode">Colour mode</h2>
+            <p>
+              {!decided.has('palette') && preferences.mode === 'system' && preferences.appearance.oledDark
+                ? 'System uses OLED in dark mode.'
+                : 'Follow this device’s setting, or choose a mode.'}
+            </p>
+          </div>
+          <ColourModeChoice
+            mode={preferences.mode}
+            oledDark={preferences.appearance.oledDark}
+            hasOled={!decided.has('palette')}
+            onChange={({ mode, oledDark }) => update({ ...preferences, mode, appearance: { ...preferences.appearance, oledDark } })}
+          />
+        </section>
+      )}
       <section className="appearance-section" aria-labelledby="appearance-text">
         <div>
           <h2 id="appearance-text">Text size</h2>
@@ -306,20 +305,27 @@ export const Appearance = () => {
       </section>
       <MaterialSettings key={`material-${wallpaperSettingsRevision}`} />
       <AppOpeningSettings />
-      <section className="appearance-section" aria-labelledby="appearance-density">
-        <div>
-          <h2 id="appearance-density">Density</h2>
-          <p>Compact fits more cards and rows by reducing spacing across Home, Apps, Store, Monitor and Settings. Text size stays the same.</p>
-        </div>
-        <SelectionGroup className="appearance-choice">
-          <button part="button" type="button" aria-pressed={preferences.density === 'comfortable'} onClick={() => update({ density: 'comfortable' })}>
-            <span className="orbis-control-label">Comfortable</span>
-          </button>
-          <button part="button" type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
-            <span className="orbis-control-label">Compact</span>
-          </button>
-        </SelectionGroup>
-      </section>
+      {decided.has('spacing') ? null : (
+        <section className="appearance-section" aria-labelledby="appearance-density">
+          <div>
+            <h2 id="appearance-density">Density</h2>
+            <p>Compact fits more cards and rows by reducing spacing across Home, Apps, Store, Monitor and Settings. Text size stays the same.</p>
+          </div>
+          <SelectionGroup className="appearance-choice">
+            <button
+              part="button"
+              type="button"
+              aria-pressed={preferences.density === 'comfortable'}
+              onClick={() => update({ density: 'comfortable' })}
+            >
+              <span className="orbis-control-label">Comfortable</span>
+            </button>
+            <button part="button" type="button" aria-pressed={preferences.density === 'compact'} onClick={() => update({ density: 'compact' })}>
+              <span className="orbis-control-label">Compact</span>
+            </button>
+          </SelectionGroup>
+        </section>
+      )}
       <section className="appearance-section" aria-labelledby="appearance-transfer">
         <div>
           <h2 id="appearance-transfer">Import and export</h2>

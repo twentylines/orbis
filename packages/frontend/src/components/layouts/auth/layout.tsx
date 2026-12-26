@@ -10,7 +10,7 @@ import { useLayoutEffect, useRef, useSyncExternalStore, type CSSProperties, type
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { hasActiveSessionMorph, noSessionMorph, subscribeSessionMorph } from '@/components/startup/session-morph';
 import { ErrorBoundary } from 'react-error-boundary';
-import { useLook } from '@/modules/themes/active-look';
+import { lookBroke, useLook } from '@/modules/themes/active-look';
 import './layout.css';
 
 export function authLayoutScene(setup: boolean, scene?: ReactNode) {
@@ -143,7 +143,10 @@ export const AuthLayout = ({
         <ErrorBoundary
           key={look?.theme?.identity}
           fallback={card}
-          onError={(error) => console.error('The sign-in page of this theme broke, so Orbis draws its own.', error)}
+          onError={(error) => {
+            console.error('The sign-in page of this theme broke, so Orbis draws its own.', error);
+            window.dispatchEvent(new Event(lookBroke));
+          }}
         >
           <div ref={container} className="desktop-auth-theme">
             <Login server={preferences.serverName}>{children}</Login>

@@ -121,7 +121,7 @@ export class DockerAppsService {
       const [info, all, registered] = await Promise.all([
         readInfo({ abortSignal: signal }),
         this.docker.listContainers({ all: true, abortSignal: signal }),
-        this.apps.getApps(),
+        this.apps.getApps('names'),
       ]);
       if (!info.ID || all.length > 4096 || all.some((item) => !SHA256.test(item.Id)) || new Set(all.map((item) => item.Id)).size !== all.length) {
         throw new Error('Invalid Docker inventory');

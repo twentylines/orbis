@@ -13,6 +13,7 @@ import { Button } from '@/components/ui/Button';
 import { useStartupReady } from '@/components/startup/startup-boundary';
 import { useLocation } from 'react-router';
 import toast from 'react-hot-toast';
+import { NoticeAction } from '@/components/notifications/notice-action';
 import type { DesktopWindows, DesktopWindowId, DesktopWindowState } from '@runtipi/common/schemas/desktop-windows';
 import type { AppLaunchPreferences } from '@runtipi/common/schemas/app-launch';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
@@ -324,7 +325,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const displayedWallpaper = resolveWallpaperKey(displayed);
   const [wallpaperRevision, setWallpaperRevision] = useState(0);
   const theme = useLook()?.theme;
-  const mode = theme?.mode ?? displayed.mode;
+  const mode = theme?.only ?? theme?.mode ?? displayed.mode;
   const resolvedMode = useResolvedColourMode(mode);
   const unpaint = useRef<(() => void) | undefined>(undefined);
   const [cacheAvailable, setCacheAvailable] = useState(cache.available);
@@ -364,10 +365,11 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const presentation =
     presentedWallpaper?.session === sessionEpoch && presentedWallpaper.generation === onboardingGeneration ? presentedWallpaper : null;
   const displayedWallpaperColours = presentation?.colours ?? null;
-  const automaticColours = !theme && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
+  const automaticColours = !theme?.decides.has('palette') && displayed.appearance.wallpaperColours && !preview ? displayedWallpaperColours : null;
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);
+  const paintedTheme = useRef<string | undefined>(undefined);
   const remoteRefresh = useRef<(() => void) | null>(null);
   const revision = useRef(0);
   const fieldEdits = useRef(new Map<keyof DesktopPreferences, number>());
@@ -462,8 +464,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     };
     transitionAppearance(
       apply,
-      // A mode switch blends the whole workspace, including wallpaper-derived colours.
-      appearancePainted.current && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
+      // A mode switch blends the whole workspace, including wallpaper-derived colours. Two looks never blend.
+      appearancePainted.current && paintedTheme.current === theme?.name && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
       JSON.stringify([
         effectiveMode,
         displayed.preset,
@@ -477,6 +479,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       automaticColours?.preset ?? displayed.preset,
     );
     appearancePainted.current = true;
+    paintedTheme.current = theme?.name;
     const queries = ['(prefers-reduced-motion: reduce)', '(prefers-reduced-transparency: reduce)'].flatMap((query) => {
       try {
         return [window.matchMedia(query)];
@@ -646,9 +649,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
               ? 'Restored appearance could not be loaded. Retry before opening Home.'
               : 'Appearance could not be loaded. Using this browser’s settings.'}
           </p>
-          <button
-            type="button"
-            className="btn btn-outline-primary"
+          <NoticeAction
             onClick={() => {
               const target =
                 document.querySelector<HTMLElement>('.desktop-search-trigger, .desktop-auth input') ??
@@ -660,7 +661,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
             }}
           >
             Retry
-          </button>
+          </NoticeAction>
         </>,
         { id: LOAD_NOTICE, duration: Number.POSITIVE_INFINITY },
       );

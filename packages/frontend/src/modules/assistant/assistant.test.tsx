@@ -1,6 +1,6 @@
 import type { AssistantStatus } from '@runtipi/common/schemas/assistant';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -82,13 +82,13 @@ it('says that it is off, and uses an AI tool only after a person chose whose it 
   ];
   status = { enabled: false, program: null, programs: [] };
   show();
-  expect(await screen.findByRole('switch', { name: 'Allow questions' })).not.toBeChecked();
-  expect(screen.queryByText('Claude Code of one')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('switch', { name: 'Allow questions' }));
+  expect(await screen.findByRole('switch', { name: 'Assistant' })).not.toBeChecked();
+  expect(screen.queryByText('Account one')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('switch', { name: 'Assistant' }));
   await waitFor(() => expect(sent('PUT', '/api/assistant').map(([, init]) => init?.body)).toEqual(['{"enabled":true}']));
-  expect(await screen.findByText('Claude Code of one')).toBeInTheDocument();
-  expect(screen.getAllByText('Claude Max 5x subscription')).toHaveLength(1);
-  expect(screen.getByRole('switch', { name: 'Allow questions' })).toBeChecked();
+  expect(await screen.findByText('Account one')).toBeInTheDocument();
+  expect(screen.getAllByText('Claude Max 5x')).toHaveLength(1);
+  expect(screen.getByRole('switch', { name: 'Assistant' })).toBeChecked();
   expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /^Use / })).toHaveLength(2);
 
@@ -128,7 +128,47 @@ it('shows one button for an AI tool and keeps the rest in its menu', async () =>
   await userEvent.click(screen.getByRole('button', { name: 'More for Claude Code' }));
   expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Stop using', 'Sign in again', 'Update', 'Remove']);
   await userEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
-  expect(await screen.findByText('Remove Claude Code and its sign-in?')).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  const question = await screen.findByRole('dialog', { name: 'Remove Claude Code?' });
+  await userEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Remove Claude Code?' })).not.toBeInTheDocument());
+  expect(sent('POST', '/manage')).toHaveLength(0);
   expect(screen.getByRole('button', { name: 'More for Claude Code' })).toBeInTheDocument();
+});
+
+it('says why an AI tool cannot be used and looks again when asked', async () => {
+  const reason = 'Failed to start transient service unit: Connection reset by peer';
+  status = { enabled: true, program: null, programs: [{ ...claude, state: 'blocked', hint: reason, plan: undefined }, codex] };
+  show();
+  expect(await screen.findByText('Claude Code cannot be used right now.')).toBeInTheDocument();
+  expect(screen.getByText(reason)).toBeInTheDocument();
+  status = { ...status, programs: [claude, codex] };
+  await userEvent.click(screen.getByRole('button', { name: 'Try again Claude Code of one' }));
+  await waitFor(() => expect(screen.queryByText(reason)).not.toBeInTheDocument());
+  expect(screen.getAllByText('Ready')).toHaveLength(2);
+});
+
+it('signs in with a code in a small form, and ends the sign-in when it is cancelled', async () => {
+  status = {
+    enabled: true,
+    program: null,
+    programs: [{ ...claude, id: 'claude:~orbis', account: 'Orbis', managed: true, state: 'signed-out', chosen: false, plan: undefined }],
+  };
+  const answers = request.getMockImplementation();
+  request.mockImplementation(async (url, init) => {
+    if (url === '/api/assistant/login') return Response.json({ id: 'one', url: 'https://example.com/sign-in' });
+    if (url === '/api/assistant/finish') return Response.json({});
+    return answers?.(url, init) ?? Response.json({});
+  });
+  show();
+  const finished = () => sent('POST', '/finish').map(([, init]) => JSON.parse(String(init?.body)));
+  await userEvent.click(await screen.findByRole('button', { name: 'Sign in Claude Code' }));
+  expect(await screen.findByRole('link', { name: 'Open the sign-in page' })).toHaveAttribute('href', 'https://example.com/sign-in');
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  await waitFor(() => expect(finished()).toEqual([{ id: 'one', cancel: true }]));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  await userEvent.click(screen.getByRole('button', { name: 'Sign in Claude Code' }));
+  await userEvent.type(await screen.findByLabelText('Code'), 'abc');
+  await userEvent.click(screen.getByRole('button', { name: 'Continue' }));
+  await waitFor(() => expect(finished().at(-1)).toEqual({ id: 'one', code: 'abc' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
 });

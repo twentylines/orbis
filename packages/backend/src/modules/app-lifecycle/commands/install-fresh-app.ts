@@ -18,6 +18,8 @@ import { DockerService } from '../../docker/docker.service';
 import { DockerComposeBuilder } from '../../docker/builders/compose.builder';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { AppUpdateStage } from '../../docker/app-update-stage';
+import { keepsRunning } from '../../docker/restart-loops';
+import { stopAppContainers } from '../../docker/app-containers';
 import { AppStorageWitnessError } from '../../host-updates/app-storage-observation';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { SubnetManagerService } from '../../network/subnet-manager.service';
@@ -61,7 +63,7 @@ export async function installFreshApp(input: {
   requestId: string;
   ownership: InstallRequestOwnership;
   form: AppEventFormInput;
-  report: (phase: TaskPhase) => Promise<void>;
+  report: (phase: TaskPhase, percent?: number) => Promise<void>;
   error: (error: unknown) => Promise<{ success: false; message: string }>;
 }): Promise<typeof appEventResultSchema.infer | undefined> {
   const files = input.moduleRef.get(AppFilesManager, { strict: false });
@@ -149,16 +151,19 @@ export async function installFreshApp(input: {
     const environment = await input.moduleRef.get(AppHelpers, { strict: false }).renderAppEnv(input.appUrn, info, input.form);
     const subnet = await subnets.planUpdateSubnet(input.appUrn, app.subnet);
     await stage.recordFreshSubnet(subnet);
-    const builder = await DockerComposeBuilder.forApp(input.docker, input.form, config.get('internalIp'));
+    const builder = await DockerComposeBuilder.forApp(input.docker, input.form, config.get('internalIp'), files.getAppPaths(input.appUrn).appDataDir);
     await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);
     const controller = new AbortController();
     plan = await docker.prepareStagedAppUpdate(input.appUrn, stage.id, input.docker, { freshInstall: true, stage, signal: controller.signal });
     await stage.recordFreshPullPlan(plan.inputsSha256, await plan.freshPullConfiguration());
     await input.report('pulling_images');
+    const { pull } = plan;
     const jobs = input.moduleRef.get(AppJobService, { strict: false });
     try {
-      const images = await jobs.pullInstall(input.appUrn, input.requestId, controller, plan.pull);
+      const images = await jobs.pullInstall(input.appUrn, input.requestId, controller, () =>
+        pull((percent) => void input.report('pulling_images', percent)),
+      );
       await stage.recordPulledImages(images);
     } catch (error) {
       if (!controller.signal.aborted) throw error;
@@ -214,6 +219,7 @@ export async function installFreshApp(input: {
     await stage.confirmFreshBaseline(repository);
     await storage.verify(stage, false);
     await stage.pinFreshImages(await docker.getAppImagePinSource(input.appUrn, stage.id));
+    const since = Math.floor(Date.now() / 1000);
     if (!input.form.skipRun) {
       await owned();
       if (!(await plan.isCurrent())) throw fail();
@@ -224,7 +230,16 @@ export async function installFreshApp(input: {
       await plan.activate().catch(refuse);
     }
     await input.report('verifying');
-    await storage.verify(stage, !input.form.skipRun);
+    if (!input.form.skipRun && !(await keepsRunning(input.docker, input.appUrn))) {
+      refused = (await docker.gaveUp(input.appUrn, since)) ?? refused;
+      // Between two restarts it would look as if it ran.
+      await stopAppContainers(input.docker, input.appUrn);
+      throw fail();
+    }
+    await storage.verify(stage, !input.form.skipRun).catch(async (error: unknown) => {
+      if (!input.form.skipRun) refused ??= await docker.gaveUp(input.appUrn, since);
+      throw error;
+    });
     refused = undefined;
     await owned();
     if (!(await plan.isCurrent())) throw fail();

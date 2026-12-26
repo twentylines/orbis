@@ -23,13 +23,20 @@ export function useMessagePlace(slot: RefObject<HTMLElement | null>, corner: boo
       root.style.setProperty('--notices-inset', inset.join(' '));
       root.style.setProperty('--notices-width', `${width}px`);
       root.style.setProperty('--notices-height', `${height}px`);
+      const sign = document.querySelector('.theme-shell [part~="tray.item"][data-tray="tasks"]')?.getBoundingClientRect();
+      if (sign?.width) root.style.setProperty('--orbis-notice-tail', `${x + width - sign.x - sign.width / 2}px`);
+      else root.style.removeProperty('--orbis-notice-tail');
     };
     put();
     window.addEventListener('resize', put);
+    const tray = document.querySelector('.theme-shell [part~="tray"]');
+    const moved = tray ? new ResizeObserver(put) : undefined;
+    if (tray) moved?.observe(tray);
     return () => {
       window.removeEventListener('resize', put);
+      moved?.disconnect();
       delete root.dataset.notices;
-      for (const name of ['inset', 'width', 'height']) root.style.removeProperty(`--notices-${name}`);
+      for (const name of ['notices-inset', 'notices-width', 'notices-height', 'orbis-notice-tail']) root.style.removeProperty(`--${name}`);
     };
   }, [slot, corner, area]);
 }

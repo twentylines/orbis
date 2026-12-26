@@ -39,6 +39,19 @@ describe('a template with its values', () => {
     expect(say('<if data="cpu.percent" below="50"><p>low</p></if>', {})).toBe('');
   });
 
+  it('lets a bar run while the work goes on and nobody knows how far it is', () => {
+    const { nodes } = checkTemplate('<repeat items="apps"><part name="progress" value="{percent}"/></repeat>', 'page.apps');
+    const row = (values: Record<string, number | boolean>) =>
+      resolveTemplate(
+        nodes,
+        { types: { values: {}, lists: { apps: { busy: 'flag', percent: 'percent' } } }, values: {}, lists: { apps: [values] } },
+        format,
+      )[0];
+    expect(row({ busy: true })).not.toHaveProperty('percent');
+    expect(row({ busy: true, percent: 0 })).toMatchObject({ percent: 0 });
+    expect(row({})).toMatchObject({ percent: null });
+  });
+
   it('does not lend a missing field of one entry to another', () => {
     const lists = { disks: [{ title: 'System', percent: 64, free: 2 * 1024 ** 3 }, { title: 'Media' }] };
     expect(say('<repeat items="disks"><p>{title} {percent} {free}</p></repeat>', {}, lists)).toBe('System 64% 2 GB\nMedia – –');
@@ -107,7 +120,8 @@ describe('the format of a value', () => {
     ['error', 'level', 'Problem'],
     ['toString', 'level', 'toString'],
   ] as const)('writes %p as %s', (value, type, text) => {
-    expect(format(value, type)).toBe(text);
+    const tied = ['bytes', 'rate', 'duration'].includes(type);
+    expect(format(value, type)).toBe(tied ? text.replaceAll(' ', '\u00a0') : text);
   });
 });
 

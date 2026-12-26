@@ -1,13 +1,12 @@
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SentinelConsole } from '@/modules/settings/containers/sentinel-console';
-import { SentinelStandby } from '@/modules/settings/containers/sentinel-standby';
+import { showCachedLook } from '@/desktop/cached-look';
+import { Standby } from '@/modules/settings/containers/standby';
 
 const panel = document.getElementById('recovery-content');
 if (panel) {
-  createRoot(panel).render(
-    <QueryClientProvider client={new QueryClient()}>
-      {/^\/recovery\/?$/.test(window.location.pathname) ? <SentinelConsole /> : <SentinelStandby />}
-    </QueryClientProvider>,
-  );
+  const inSentinel = /^\/recovery\/?$/.test(window.location.pathname);
+  if (!inSentinel) showCachedLook();
+  createRoot(panel).render(<QueryClientProvider client={new QueryClient()}>{inSentinel ? <SentinelConsole /> : <Standby />}</QueryClientProvider>);
 }

@@ -9,11 +9,14 @@ export function ColourModeChoice({
   mode,
   oledDark,
   onChange,
+  hasOled = true,
   compact = false,
 }: {
   mode: ColourMode;
   oledDark: boolean;
   onChange: (value: { mode: ColourMode; oledDark: boolean }) => void;
+  /** The colours of a theme leave no choice for OLED screens. */
+  hasOled?: boolean;
   compact?: boolean;
 }) {
   const choices = [
@@ -38,10 +41,17 @@ export function ColourModeChoice({
           </Button>
         ))}
       </SelectionGroup>
-      <div className="orbis-colour-mode-oled">
-        <Switch data-setting-focus="oled" label="Use OLED blacks" checked={oledDark} onCheckedChange={(next) => onChange({ mode, oledDark: next })} />
-        <small>Applies whenever the active colour mode is dark.</small>
-      </div>
+      {hasOled ? (
+        <div className="orbis-colour-mode-oled">
+          <Switch
+            data-setting-focus="oled"
+            label="Use OLED blacks"
+            checked={oledDark}
+            onCheckedChange={(next) => onChange({ mode, oledDark: next })}
+          />
+          <small>Applies whenever the active colour mode is dark.</small>
+        </div>
+      ) : null}
     </div>
   );
 }
