@@ -14,7 +14,7 @@ export function AskNotice({ id }: { id: string }) {
       deciding={deciding}
       onDecide={(action, confirm, always) => decide.mutate({ action, confirm, always })}
       onAnswer={answer}
-      onOpen={() => openAssistant('', id)}
+      onOpen={() => openAssistant('', { conversation: id })}
     />
   );
 }

@@ -65,8 +65,11 @@ function AskWindow() {
 
   const fill = useRef<() => void>(undefined);
   fill.current = () => {
-    const { question, conversation } = takeWish();
-    if (conversation) {
+    const { question, conversation, report } = takeWish();
+    if (report) {
+      ask.report(question, report);
+      setListed(false);
+    } else if (conversation) {
       if (conversation !== current) ask.openConversation(conversation);
       setListed(false);
     } else if (question) {

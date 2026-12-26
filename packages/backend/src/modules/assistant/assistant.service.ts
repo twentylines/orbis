@@ -1,6 +1,7 @@
 import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
+import { reportNote } from './assistant-report';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
@@ -46,6 +47,7 @@ import type {
   AssistantLive,
   AssistantMessage,
   AssistantProgram,
+  AssistantReport,
   AssistantStatus,
   AssistantSteps,
 } from '@runtipi/common/schemas/assistant';
@@ -102,7 +104,15 @@ type Run = {
   stop: AbortController;
   over: Promise<void>;
 };
-type Asked = { mode?: AssistantMode; model?: string; effort?: string; conversation?: string; program: string; text: string };
+type Asked = {
+  mode?: AssistantMode;
+  model?: string;
+  effort?: string;
+  conversation?: string;
+  program: string;
+  text: string;
+  context?: AssistantReport;
+};
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
@@ -862,7 +872,7 @@ export class AssistantService implements OnModuleDestroy {
 
   async ask(
     userId: number,
-    { conversation: id, program, text, mode, model = 'default', effort = 'default' }: Asked,
+    { conversation: id, program, text, mode, model = 'default', effort = 'default', context }: Asked,
     port = 3000,
     options: { dashboard?: DashboardSession; manual?: boolean; queued?: string; automatic?: boolean } = {},
   ): Promise<AssistantConversation> {
@@ -872,6 +882,7 @@ export class AssistantService implements OnModuleDestroy {
     const known = Object.hasOwn(programs, kind) ? programs[kind] : undefined;
     const { [kind]: chosen } = (await this.store.settings()).chosen;
     if (!known || chosen?.id !== program) throw new BadRequestException('Choose in Settings, Integrations, Orbis which AI tool may answer.');
+    const note = context ? reportNote(context, await this.taskOf(context.taskId)) : '';
     const previous = id ? this.runs.get(id) : undefined;
     if (previous && previous.message.state !== 'running') await previous.over;
     if (id && this.runs.has(id)) {
@@ -944,7 +955,7 @@ export class AssistantService implements OnModuleDestroy {
             over: Promise.resolve(),
           };
           this.runs.set(conversation.id, run);
-          run.over = this.hold(conversation.id, userId, () => this.answer(run, kind, chosen, known.name, text));
+          run.over = this.hold(conversation.id, userId, () => this.answer(run, kind, chosen, known.name, text + note));
           return this.visible(conversation);
         },
         fresh,
@@ -952,6 +963,10 @@ export class AssistantService implements OnModuleDestroy {
     } finally {
       this.starting -= 1;
     }
+  }
+
+  private async taskOf(id: string | undefined) {
+    return id ? (await this.tasks.read()).tasks.find((task) => task.id === id) : undefined;
   }
 
   /** A conversation that was deleted meanwhile stays deleted. */

@@ -213,6 +213,27 @@ it('fills in the question from the search without sending it, then shows the ans
   expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
 });
 
+it('sends an error once, in a conversation of its own, and keeps what was being written', async () => {
+  show('Hello');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  await userEvent.type(await question(), 'Half a tho');
+  const context = { action: 'Install Immich', app: 'immich:store', taskId: 't1' };
+  const press = () => act(() => fillAskWindow('Install Immich failed: port in use', { report: context }));
+  press();
+  press();
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(2));
+  const body = JSON.parse(String(sent('POST', '/messages')[1]?.[1]?.body));
+  expect(body).toMatchObject({ text: 'Install Immich failed: port in use', context });
+  expect(body.conversation).toBeUndefined();
+  expect(sent('POST', '/stop')).toHaveLength(0);
+  expect(await question()).toHaveValue('Half a tho');
+  await waitFor(() => expect(streams).toHaveLength(2));
+  press();
+  expect(sent('POST', '/messages')).toHaveLength(2);
+});
+
 it('takes a question during an answer, and follows it when the server sends it', async () => {
   show('Hello');
   await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());

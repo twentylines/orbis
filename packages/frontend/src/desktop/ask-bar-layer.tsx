@@ -332,7 +332,7 @@ export function AskBarLayer({
     content.current.style.translate = '';
   };
 
-  const { write } = ask;
+  const { write, report } = ask;
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each wish opens the bar once.
   useLayoutEffect(() => {
     if (!open || !trigger.current) return;
@@ -352,7 +352,8 @@ export function AskBarLayer({
     }
     const text = wish.text || early.current;
     early.current = '';
-    if (text) write(text);
+    if (wish.report) report(wish.text, wish.report);
+    else if (text) write(text);
   }, [wish, open]);
 
   useLayoutEffect(() => {

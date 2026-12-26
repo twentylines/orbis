@@ -1,6 +1,7 @@
+import type { AssistantReport } from '@runtipi/common/schemas/assistant';
 import { useSyncExternalStore } from 'react';
 
-type Wish = { question: string; conversation?: string };
+type Wish = { question: string; conversation?: string; report?: AssistantReport };
 let waiting: Wish = { question: '' };
 let looked: string | undefined;
 const listeners = new Set<() => void>();
@@ -12,9 +13,9 @@ const listenTo = (all: Set<() => void>) => (listener: () => void) => {
   };
 };
 
-/** Hands a question to the window of the assistant. It is only filled in, because sending it hands it to the AI company. */
-export function fillAskWindow(question: string, conversation?: string) {
-  waiting = { question, conversation };
+/** Hands a question to the window of the assistant. It is only filled in, because sending it hands it to the AI company. A report is sent. */
+export function fillAskWindow(question: string, more: Omit<Wish, 'question'> = {}) {
+  waiting = { question, ...more };
   for (const listener of listeners) listener();
 }
 export function takeWish() {

@@ -8,6 +8,7 @@ import type {
   AssistantMode,
   AssistantPage,
   AssistantQueued,
+  AssistantReport,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
@@ -50,6 +51,7 @@ const pages: Record<AssistantPage, string> = {
 const moment = (at: number) => new Date(at).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 
 export type AskView = 'search' | 'chat' | 'earlier';
+type Question = { question: string; conversation?: string; context?: AssistantReport };
 
 /** All the bar can do, without a place or a look of its own. A theme can lay it out as it likes. */
 export function useAsk({
@@ -138,15 +140,16 @@ export function useAsk({
   const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? last?.mode ?? 'ask';
   const ask = useMutation({
     meta: { invalidates: false },
-    mutationFn: async (question: string) => {
+    mutationFn: async ({ question, conversation: into, context }: Question) => {
       if (!choice) throw new Error(missing ?? 'The AI tools are still loading. Try again.');
       const answered = requestJson('/api/assistant/messages', {
         body: {
-          ...(view === 'chat' && id ? { conversation: id } : {}),
+          ...(into ? { conversation: into } : {}),
+          ...(context ? { context } : {}),
           program: choice.program.id,
           model: choice.model.id,
           effort: choice.effort,
-          mode,
+          mode: context ? (wishedMode ?? status.data?.mode ?? 'ask') : mode,
           text: question,
         },
         timeout: 30_000,
@@ -154,14 +157,16 @@ export function useAsk({
       }) as Promise<AssistantConversation>;
       return answered;
     },
-    onSuccess: (next) => {
+    onSuccess: (next, { context }) => {
       show(next);
       setId(next.id);
+      if (context && reported.current) reported.current.id = next.id;
       keepConversation('unseen', user.id, next.id);
       setSent((now) => now && { ...now, text: '' });
       void client.invalidateQueries({ queryKey: listKey });
     },
-    onError: (_error, question) => {
+    onError: (_error, { question }) => {
+      reported.current = undefined;
       setSent(undefined);
       setText((now) => now || question);
       void client.invalidateQueries({ queryKey: assistantKey });
@@ -299,11 +304,39 @@ export function useAsk({
     }
     setSent({ text: question, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
     setView('chat');
-    return ask.mutateAsync(question).then(
+    return ask.mutateAsync({ question, conversation: follows && id ? id : undefined }).then(
       () => true,
       () => false,
     );
   };
+
+  const reported = useRef<{ question: string; id?: string }>(undefined);
+  const [due, setDue] = useState<Question>();
+  /** Sends an error in a conversation of its own. Pressed again while the answer is written, it only goes back there. */
+  const report = (question: string, context: AssistantReport) => {
+    const { current: before } = reported;
+    const known = before?.id && client.getQueryData<AssistantConversation>([...assistantKey, 'conversation', before.id]);
+    if (before?.question === question && (!before.id || (known && known.messages.at(-1)?.state === 'running'))) {
+      if (before.id && before.id !== id) openConversation(before.id);
+      return;
+    }
+    reported.current = { question };
+    setDue({ question, context });
+  };
+  // biome-ignore lint/correctness/useExhaustiveDependencies: It goes out once, as soon as there is somebody to ask.
+  useEffect(() => {
+    if (!due || ask.isPending || !(choice || missing)) return;
+    setDue(undefined);
+    fresh();
+    setView('chat');
+    if (choice) {
+      setSent({ text: due.question, from: 0 });
+      ask.mutate(due);
+      return;
+    }
+    reported.current = undefined;
+    setText((now) => now || due.question);
+  }, [due, ask.isPending, choice, missing]);
 
   const typed = text.trim();
   const askRow: AskRow = {
@@ -445,6 +478,7 @@ export function useAsk({
       if (row) act(row);
     },
     send,
+    report,
     askNow: () => (typed || view === 'search') && send(),
     /** One step back. Says whether there was one. */
     back() {
