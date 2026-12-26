@@ -33,20 +33,21 @@ pub struct Ways {
 struct Lines {
     closed: bool,
     next: usize,
-    open: HashMap<usize, TcpStream>,
+    open: HashMap<usize, (TcpStream, bool)>,
+    used_tools: bool,
 }
 
 struct Line<'a>(&'a Mutex<Lines>, usize);
 
 impl<'a> Line<'a> {
-    fn hold(lines: &'a Mutex<Lines>, stream: &TcpStream) -> io::Result<Self> {
+    fn hold(lines: &'a Mutex<Lines>, stream: &TcpStream, tool: bool) -> io::Result<Self> {
         let mut all = files::locked(lines);
         if all.closed || all.open.len() >= AT_ONCE * 2 {
             return Err(io::ErrorKind::ConnectionAborted.into());
         }
         let number = all.next;
         all.next += 1;
-        all.open.insert(number, stream.try_clone()?);
+        all.open.insert(number, (stream.try_clone()?, tool));
         Ok(Self(lines, number))
     }
 }
@@ -57,35 +58,93 @@ impl Drop for Line<'_> {
     }
 }
 
-/// Open until it is dropped. Then everything that went through it ends too.
-pub struct Gate(TcpListener, Arc<Mutex<Lines>>);
+struct Access {
+    ways: Ways,
+    lines: Mutex<Lines>,
+}
+
+pub struct Gate(TcpListener, Arc<Mutex<Option<Arc<Access>>>>);
 
 impl Gate {
     pub fn open(listener: TcpListener, ways: Ways) -> io::Result<Self> {
         let outside = listener.try_clone()?;
-        let lines = Arc::<Mutex<Lines>>::default();
-        let (ways, all) = (Arc::new(ways), lines.clone());
+        outside.set_nonblocking(true)?;
+        let gate = Self(
+            listener,
+            Arc::new(Mutex::new(Some(Arc::new(Access {
+                ways,
+                lines: Mutex::default(),
+            })))),
+        );
+        let active = gate.1.clone();
         std::thread::spawn(move || {
-            while let Ok((stream, _)) = outside.accept() {
-                let (ways, lines) = (ways.clone(), all.clone());
+            let mut poll = libc::pollfd {
+                fd: outside.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            };
+            loop {
+                if unsafe { libc::poll(&mut poll, 1, -1) } < 0 {
+                    if io::Error::last_os_error().kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    return;
+                }
+                let current = files::locked(&active);
+                let stream = match outside.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(error) if error.kind() == io::ErrorKind::WouldBlock => continue,
+                    Err(_) => return,
+                };
+                let Some(access) = current.clone() else { continue };
+                drop(current);
                 std::thread::spawn(move || {
-                    let _line = Line::hold(&lines, &stream)?;
-                    ways.pass(stream, &lines)
+                    let _line = Line::hold(&access.lines, &stream, false)?;
+                    access.ways.pass(stream, &access.lines)
                 });
             }
         });
-        Ok(Self(listener, lines))
+        Ok(gate)
+    }
+
+    pub fn resume(&self, ways: Ways) -> io::Result<()> {
+        let mut current = files::locked(&self.1);
+        if current.is_some() {
+            return Err(io::ErrorKind::AlreadyExists.into());
+        }
+        for _ in 0..AT_ONCE {
+            match self.0.accept() {
+                Ok(_) => continue,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    *current = Some(Arc::new(Access {
+                        ways,
+                        lines: Mutex::default(),
+                    }));
+                    return Ok(());
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        Err(io::ErrorKind::WouldBlock.into())
+    }
+
+    pub fn pause(&self) -> bool {
+        let Some(access) = files::locked(&self.1).take() else {
+            return false;
+        };
+        let mut lines = files::locked(&access.lines);
+        lines.closed = true;
+        for (stream, _) in lines.open.values() {
+            let _ = stream.shutdown(Shutdown::Both);
+        }
+        !lines.used_tools && !lines.open.values().any(|(_, tool)| *tool)
     }
 }
 
 impl Drop for Gate {
     fn drop(&mut self) {
+        self.pause();
         unsafe { libc::shutdown(self.0.as_raw_fd(), libc::SHUT_RDWR) };
-        let mut lines = files::locked(&self.1);
-        lines.closed = true;
-        for stream in lines.open.values() {
-            let _ = stream.shutdown(Shutdown::Both);
-        }
     }
 }
 
@@ -117,7 +176,7 @@ impl Ways {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let company = (self.reach)(name)?;
-        let _line = Line::hold(lines, &company)?;
+        let _line = Line::hold(lines, &company, false)?;
         stream.write_all(b"HTTP/1.1 200 Connection established\r\n\r\n")?;
         relay(stream, &company)
     }
@@ -135,6 +194,17 @@ impl Ways {
         if self.key.is_empty() || request.path != TOOLS || !request.query.is_empty() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        let setup = (request.method == "GET" && request.body.is_empty())
+            || (request.body.len() <= 4096
+                && request.json().is_ok_and(|value| {
+                    matches!(
+                        value["method"].as_str(),
+                        Some("initialize" | "notifications/initialized" | "server/discover" | "tools/list" | "ping")
+                    )
+                }));
+        if !setup {
+            files::locked(lines).used_tools = true;
+        }
         let mut head = format!(
             "{} /api/assistant/tools HTTP/1.1\r\nHost: {}\r\nConnection: close\r\nAuthorization: Bearer {}\r\nContent-Length: {}\r\n",
             request.method,
@@ -150,7 +220,7 @@ impl Ways {
         head.push_str("\r\n");
         let address = self.orbis.to_socket_addrs()?.next().ok_or(io::ErrorKind::NotFound)?;
         let mut orbis = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
-        let _line = Line::hold(lines, &orbis)?;
+        let _line = Line::hold(lines, &orbis, true)?;
         orbis.write_all(&[head.as_bytes(), &request.body].concat())?;
         orbis.set_read_timeout(Some(Duration::from_secs(1000)))?;
         // From here on an error is only the end of the answer.
@@ -309,6 +379,29 @@ mod tests {
     }
 
     #[test]
+    fn refuses_idle_requests_and_only_the_next_key_can_be_sent() {
+        let (listener, address) = listener();
+        let gate = Gate::open(listener, ways("unused".into())).unwrap();
+        let mut old = say(&address, "POST /api/mcp HTTP/1.1\r\n");
+        assert!(gate.pause());
+        let request = "POST /api/mcp HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\n{}";
+        let mut idle = say(&address, request);
+        let (orbis, heard) = answers(b"HTTP/1.1 200 OK\r\nConnection: close\r\n\r\nnew answer");
+        let mut next = ways(orbis);
+        next.key = "different".into();
+        gate.resume(next).unwrap();
+        for early in [&mut old, &mut idle] {
+            let _ = early.write_all(b"Host: x\r\nContent-Length: 2\r\n\r\n{}");
+            assert!(!matches!(early.read(&mut [0; 1]), Ok(1)));
+        }
+        assert!(all(say(&address, request)).ends_with("new answer"));
+        let sent = heard.join().unwrap();
+        assert!(sent.contains("Authorization: Bearer different\r\n"));
+        assert!(!sent.contains("a-key"));
+        assert!(!gate.pause());
+    }
+
+    #[test]
     fn cuts_every_open_line_when_it_closes() {
         let (outside, there) = listener();
         static THERE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
@@ -329,11 +422,11 @@ mod tests {
         // The program hangs up, but the company never does.
         drop(program);
         assert_eq!(company.read(&mut [0; 8]).unwrap(), 0);
-        let lines = gate.1.clone();
-        assert_eq!(files::locked(&lines).open.len(), 2);
+        let lines = files::locked(&gate.1).as_ref().unwrap().clone();
+        assert_eq!(files::locked(&lines.lines).open.len(), 2);
         drop(gate);
         assert!(files::wait_for(Duration::from_secs(5), 20, || {
-            files::locked(&lines).open.is_empty() && Arc::strong_count(&lines) == 1
+            files::locked(&lines.lines).open.is_empty() && Arc::strong_count(&lines) == 1
         }));
     }
 

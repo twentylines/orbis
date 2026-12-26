@@ -335,12 +335,15 @@ struct Running {
     own: bool,
     listener: Option<TcpListener>,
     gate: Option<Gate>,
+    resume: Option<String>,
     sign_in: SignIn,
 }
 
 impl Running {
     fn connect(&mut self, ways: Ways) -> io::Result<()> {
-        if let Some(listener) = self.listener.take() {
+        if let Some(gate) = &self.gate {
+            gate.resume(ways)?;
+        } else if let Some(listener) = self.listener.take() {
             self.gate = Some(Gate::open(listener, ways)?);
         }
         Ok(())
@@ -973,6 +976,7 @@ impl Assistant {
             own: self.own,
             listener: None,
             gate: None,
+            resume: None,
             sign_in,
         };
         line.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -1111,6 +1115,9 @@ impl Assistant {
         let live = !summary && body["live"] == true;
         let claude = program.id == CLAUDE.id;
         let (job, fallback) = self.job(body, program, &account, file, summary, live);
+        let keep = (live && !fallback && body["keep"] == true)
+            .then(|| standby::Spare::reserve(body, stream, program, &account, job.clone(), found.clone()))
+            .flatten();
         let ways = || Ways {
             names: program.names,
             orbis: if summary { String::new() } else { (self.address)() },
@@ -1136,11 +1143,16 @@ impl Assistant {
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
         // An empty line shows early whether the other side is still there.
         say(if fallback { json!({"fallback":true}) } else { json!({}) })?;
+        let question = if running.resume.is_some() {
+            body["next"].text()
+        } else {
+            body["question"].text()
+        };
         let session = if live {
             running
                 .input
                 .take()
-                .map(|input| steering::Session::new(&self.inputs, input, claude, body["question"].text()))
+                .map(|input| steering::Session::new(&self.inputs, input, claude, question))
         } else {
             None
         };
@@ -1148,6 +1160,14 @@ impl Assistant {
             Ok(end) => end,
             Err(error) => Some(("crashed", error.to_string())),
         };
+        if end.is_none()
+            && running.resume.is_some()
+            && let Some(keep) = keep
+        {
+            drop(turn);
+            self.park(keep, running, stream);
+            return Ok(());
+        }
         drop(running);
         if let Some((kind, words)) = &end
             && matches!(*kind, "signed-out" | "blocked" | "unlocked")
@@ -1185,6 +1205,12 @@ impl Assistant {
                 ..Reader::default()
             },
         );
+        if let Some(thread) = running.resume.take() {
+            locked = true;
+            reader.checked = true;
+            session.as_mut().ok_or(io::ErrorKind::BrokenPipe)?.resume(thread)?;
+        }
+        let mut clean = true;
         loop {
             let left = SILENCE
                 .saturating_sub(heard.elapsed())
@@ -1211,7 +1237,8 @@ impl Assistant {
                 eprintln!("A renewed sign-in could not be saved: {error}");
             }
             let (lines, over) = lines(&mut out, &mut rest)?;
-            for line in lines {
+            let mut lines = lines.into_iter();
+            while let Some(line) = lines.next() {
                 if !locked {
                     locked = line.contains(LOCKED);
                     if locked && let Some(session) = &mut session {
@@ -1222,6 +1249,12 @@ impl Assistant {
                 let Ok(line) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
+                if line["status"] == "compacting"
+                    || line["params"]["item"]["type"] == "contextCompaction"
+                    || line["subtype"] == "compact_boundary"
+                {
+                    clean = false;
+                }
                 if let Some(event) = reader.context(&line, program.id == CLAUDE.id) {
                     stream.write_all(format!("{event}\n").as_bytes())?;
                 }
@@ -1251,7 +1284,22 @@ impl Assistant {
                         stream
                             .write_all(format!("{{\"paragraph\":true}}\n{}\n", json!({ "text": text })).as_bytes())?;
                     }
-                    Step::Done => return Ok(None),
+                    Step::Done => {
+                        if running.gate.as_ref().is_some_and(Gate::pause)
+                            && clean
+                            && reader.last.is_none()
+                            && !over
+                            && rest.is_empty()
+                            && lines.all(|line| standby::idle_notice(&line))
+                            && let Some((input, thread)) = session.as_mut().and_then(steering::Session::finish)
+                        {
+                            running.resume = Some(thread);
+                            running.input = Some(input);
+                            running.child.stdout = Some(out);
+                            running.child.stderr = Some(errors);
+                        }
+                        return Ok(None);
+                    }
                     Step::Failed(kind, words) => return Ok(Some((kind, words))),
                 }
             }
@@ -1450,7 +1498,7 @@ pub mod tests {
             answer[all] = 0; close(s); return answer;
         }
         int main(int count, char **list) {
-            char question[64] = "", path[512]; int port = 0;
+            char question[512] = "", path[512]; int port = 0;
             const char *login = strcat(strcpy(path, getenv("HOME")), "/.claude/.credentials.json");
             if (count > 2 && !strcmp(list[1], "auth") && !strcmp(list[2], "login")) {
                 puts("https://claude.ai/oauth/authorize?state=test");
@@ -1461,9 +1509,18 @@ pub mod tests {
                 return fclose(saved);
             }
             if (count > 2 && !strcmp(list[1], "auth")) { puts("{\"loggedIn\":true}"); return !reads(login); }
-            fgets(question, 64, stdin);
+            fgets(question, sizeof question, stdin);
             puts("{\"type\":\"system\",\"subtype\":\"init\",\"tools\":[\"mcp__orbis__list_apps\"],\"mcp_servers\":[{\"name\":\"orbis\"}]}");
             fflush(stdout);
+            if (strstr(question, "stay-")) {
+                int turn = 0;
+                do {
+                    printf("{\"type\":\"stream_event\",\"event\":{\"delta\":{\"type\":\"text_delta\",\"text\":\"%d %s\"}}}\n", ++turn, strstr(question,"stay-next") ? "next" : "full");
+                    puts("{\"type\":\"result\",\"subtype\":\"success\"}");
+                    fflush(stdout);
+                } while (fgets(question,sizeof question,stdin));
+                return 0;
+            }
             if (!strcmp(question, "wait")) sleep(60);
             if (!strcmp(question, "Why?")) {
                 puts("{\"type\":\"stream_event\",\"event\":{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"text\"}}}");

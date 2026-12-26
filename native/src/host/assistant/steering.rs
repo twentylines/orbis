@@ -85,6 +85,23 @@ impl<'a> Session<'a> {
         }
     }
 
+    pub(super) fn resume(&mut self, thread: String) -> io::Result<()> {
+        self.thread = thread;
+        if self.claude { self.start() } else { self.ask() }
+    }
+
+    fn ask(&mut self) -> io::Result<()> {
+        let request = json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":[{"type":"text","text":self.question}]}});
+        self.input.write_all(format!("{request}\n").as_bytes())
+    }
+
+    pub(super) fn finish(&mut self) -> Option<(UnixStream, String)> {
+        if self.remaining != 5 || self.after_result.is_some() || files::locked(self.inputs).remove(&self.id).is_none() {
+            return None;
+        }
+        Some((self.input.try_clone().ok()?, std::mem::take(&mut self.thread)))
+    }
+
     pub(super) fn limit(&self, left: Duration) -> Duration {
         if let Some(at) = self.after_result {
             left.min(Duration::from_secs(5).saturating_sub(at.elapsed()))
@@ -180,8 +197,7 @@ impl<'a> Session<'a> {
             {
                 return Ok(Reader::unlocked("Codex sandbox"));
             }
-            let request = json!({"id":3,"method":"turn/start","params":{"threadId":self.thread,"input":[{"type":"text","text":self.question}]}});
-            self.input.write_all(format!("{request}\n").as_bytes())?;
+            self.ask()?;
         } else if !self.thread.is_empty()
             && (line["id"] == 3 || method == "turn/started" && params["threadId"] == self.thread)
         {

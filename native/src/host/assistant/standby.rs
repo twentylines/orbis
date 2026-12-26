@@ -1,5 +1,6 @@
 use super::*;
 
+const KEPT: Duration = Duration::from_secs(120);
 const IDLE: Duration = Duration::from_secs(8);
 
 fn enough(memory: &str) -> bool {
@@ -56,9 +57,34 @@ pub(super) struct Spare {
 }
 
 impl Spare {
+    pub(super) fn reserve(
+        body: &Value,
+        stream: &UnixStream,
+        program: &Program,
+        account: &Account,
+        job: Job,
+        source: Installed,
+    ) -> Option<Spare> {
+        Some(Spare {
+            id: String::new(),
+            request: stream.try_clone().ok()?,
+            created: Instant::now(),
+            boot: boot_time()?,
+            identity: Identity::read(body, program, account, &job.file).ok()?,
+            source,
+            job,
+            running: None,
+        })
+    }
+
     fn current(&self) -> bool {
         let elapsed = self.created.elapsed();
-        elapsed < IDLE
+        let limit = if self.running.as_ref().is_some_and(|r| r.resume.is_some()) {
+            KEPT
+        } else {
+            IDLE
+        };
+        elapsed < limit
             && boot_time().is_some_and(|now| now.saturating_sub(self.boot) <= elapsed + Duration::from_millis(5))
             && !ready([self.request.as_raw_fd(), -1, -1], Duration::ZERO)[0]
             && room()
@@ -74,6 +100,27 @@ impl Assistant {
         drop(spare);
     }
 
+    pub(super) fn park(&self, mut spare: Spare, running: Running, stream: &mut UnixStream) {
+        let id = crate::guard::identifier();
+        spare.id = id.clone();
+        spare.running = Some(running);
+        let mut slot = files::locked(&self.standby);
+        if slot.is_some() || self.answering.load(Ordering::SeqCst) != 0 || !spare.current() {
+            let _ = writeln!(stream, "{}", json!({"done":true}));
+            return;
+        }
+        let created = Instant::now();
+        spare.created = created;
+        spare.boot = boot_time().unwrap_or_default();
+        *slot = Some(spare);
+        if writeln!(stream, "{}", json!({"done":true,"kept":id})).is_err() {
+            slot.take();
+            return;
+        }
+        drop(slot);
+        self.watch(stream, created, &id, None);
+    }
+
     pub(super) fn prepare(
         &self,
         body: &Value,
@@ -86,36 +133,28 @@ impl Assistant {
         if self.answering.load(Ordering::SeqCst) != 0 || body["live"] != true || !room() {
             return;
         }
-        let created = Instant::now();
-        let (Some(boot), Ok(identity), Ok(request)) = (
-            boot_time(),
-            Identity::read(body, program, account, &file),
-            stream.try_clone(),
-        ) else {
-            return;
-        };
         let (job, fallback) = self.job(body, program, account, file, false, true);
         if fallback {
             return;
         }
+        let Some(mut spare) = Spare::reserve(body, stream, program, account, job.clone(), source) else {
+            return;
+        };
+        let created = spare.created;
         let id = body["standby"].text();
+        spare.id = id.into();
         {
             let mut slot = files::locked(&self.standby);
             if slot.as_ref().is_some_and(|old| old.current()) || self.answering.load(Ordering::SeqCst) != 0 {
                 return;
             }
-            *slot = Some(Spare {
-                id: id.into(),
-                request,
-                created,
-                boot,
-                identity,
-                source,
-                job: job.clone(),
-                running: None,
-            });
+            *slot = Some(spare);
         }
-        let mut launched = self.launch(program, account, &job).ok();
+        let launched = self.launch(program, account, &job).ok();
+        self.watch(stream, created, id, launched);
+    }
+
+    fn watch(&self, stream: &UnixStream, created: Instant, id: &str, mut launched: Option<Running>) {
         loop {
             {
                 let mut slot = files::locked(&self.standby);
@@ -154,15 +193,39 @@ impl Assistant {
             return None;
         }
         let mut running = spare.running.take()?;
+        if running.resume.is_some() && body["next"].text().is_empty() {
+            return None;
+        }
         let sign_in = SignIn::read(program.sign_in, &account.home, account.id, account.group).ok()?;
         (sign_in.given() == running.sign_in.given() && waiting(&mut running)).then_some(running)
     }
 }
 
+pub(super) fn idle_notice(line: &str) -> bool {
+    serde_json::from_str::<Value>(line).is_ok_and(|value| {
+        value["method"] == "thread/status/changed" && value["params"]["status"]["type"] == "idle"
+            || value["type"] == "command_lifecycle" && value["state"] == "completed"
+    })
+}
+
+fn quiet(running: &mut Running) -> bool {
+    let Some(out) = &mut running.child.stdout else {
+        return false;
+    };
+    if !ready([out.as_raw_fd(), -1, -1], Duration::ZERO)[0] {
+        return true;
+    }
+    let mut rest = Vec::new();
+    lines(out, &mut rest)
+        .is_ok_and(|(batch, over)| !over && rest.is_empty() && batch.iter().all(|line| idle_notice(line)))
+}
+
 fn waiting(running: &mut Running) -> bool {
-    running.gate.is_none()
-        && running.listener.is_some()
-        && matches!(running.child.try_wait(), Ok(None))
+    (if running.resume.is_some() {
+        running.gate.is_some() && quiet(running)
+    } else {
+        running.gate.is_none() && running.listener.is_some()
+    }) && matches!(running.child.try_wait(), Ok(None))
         && running
             .input
             .as_ref()
@@ -187,6 +250,64 @@ mod tests {
             assert!(!enough(low));
         }
         assert!(enough("MemFree: 10 kB\nMemAvailable:   3145728 kB\n"));
+    }
+
+    #[test]
+    fn a_kept_program_gets_only_the_new_message_and_expires_with_the_dashboard() {
+        if !can_lock() || !room() {
+            return;
+        }
+        let root = Folder::new("continuation");
+        let (assistant, home) = person(&root);
+        build(&root, &home.join(".local/bin/claude"));
+        let mut request =
+            json!({"program":"claude:anna","live":true,"keep":true,"rules":"ask","key":"one","question":"stay-full"});
+        request["sha256"] = assistant.identify(&request).unwrap()["sha256"].clone();
+        std::thread::scope(|scope| {
+            let a = &assistant;
+            let ask = |body: Value, expected: &str| {
+                let (mut host, core) = UnixStream::pair().unwrap();
+                core.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let parent = scope.spawn(move || a.answer(&body, &mut host).unwrap());
+                let mut client = BufReader::new(core);
+                let mut text = String::new();
+                loop {
+                    let mut line = String::new();
+                    assert!(client.read_line(&mut line).unwrap() > 0);
+                    let Ok(event) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    text.push_str(event["text"].text());
+                    if event["done"] == true {
+                        assert_eq!(text, expected);
+                        assert!(crate::guard::is_identifier(event["kept"].text()));
+                        return (client, event["kept"].clone(), parent);
+                    }
+                }
+            };
+            let (first, id, parent) = ask(request.clone(), "1 full");
+            request["standby"] = id;
+            request["next"] = json!("stay-next");
+            request["key"] = json!("two");
+            let (second, next, _) = ask(request.clone(), "2 next");
+            drop(first);
+            parent.join().unwrap();
+            assert_ne!(next, request["standby"]);
+            request["standby"] = next;
+            request["key"] = json!("three");
+            let (third, id, _) = ask(request.clone(), "3 next");
+            request["standby"] = id;
+            request["key"] = json!("four");
+            request["rules"] = json!("ask with different instructions");
+            let (fourth, _, _) = ask(request, "1 full");
+            drop(fourth);
+            drop(second);
+            drop(third);
+            assert!(files::wait_for(Duration::from_secs(3), 10, || files::locked(
+                &assistant.standby
+            )
+            .is_none()));
+        });
     }
 
     #[test]
