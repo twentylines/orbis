@@ -89,7 +89,7 @@ it('says that it is off, and uses an AI tool only after a person chose whose it 
   expect(await screen.findByText('Claude Code of one')).toBeInTheDocument();
   expect(screen.getAllByText('Claude Max 5x subscription')).toHaveLength(1);
   expect(screen.getByRole('switch', { name: 'Allow questions' })).toBeChecked();
-  expect(screen.queryByRole('button', { name: 'Ask Orbis' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /^Use / })).toHaveLength(2);
 
   refusal = 'This is not the Claude Code that Anthropic publishes.';

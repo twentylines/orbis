@@ -13,6 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { AskChat } from '@/modules/ask/ask-chat';
+import { AskContextBox, AskContextButton } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
 import { AskList } from '@/modules/ask/ask-list';
 import { AskMark } from '@/modules/ask/ask-mark';
@@ -111,6 +112,7 @@ export function AskBarLayer({
   const [shown, setShown] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
   const [picking, setPicking] = useState<'open' | 'closing' | false>(false);
+  const [picks, setPicks] = useState<'model' | 'context'>('model');
   const [byKey, setByKey] = useState(false);
   const layer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -121,6 +123,7 @@ export function AskBarLayer({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
+  const gauge = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const follow = useRef(true);
   /** Everything that was said before is in sight too, not only the last question and its answer. */
@@ -343,7 +346,7 @@ export function AskBarLayer({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each question that is sent flies once.
   useLayoutEffect(() => {
-    const bubble = content.current?.querySelector<HTMLElement>('.ask-question[data-new]');
+    const bubble = [...(content.current?.querySelectorAll<HTMLElement>('.ask-question[data-new]') ?? [])].at(-1);
     const from = input.current;
     if (!ask.sent || !bubble || !from || !layer.current) return;
     land();
@@ -470,7 +473,8 @@ export function AskBarLayer({
   if (!shown || !place) return removal;
 
   const listed = ask.view !== 'chat' && !ask.doing;
-  const models = picking !== false && ask.choice;
+  const models = picking !== false && picks === 'model' && ask.choice;
+  const context = picking !== false && picks === 'context' && ask.context;
   const problem = ask.view === 'chat' ? undefined : (ask.problem ?? (ask.usesAi ? ask.missing : undefined));
   const { mark, field } = place;
   const said = ask.doing
@@ -511,7 +515,8 @@ export function AskBarLayer({
         onClose();
       }}
       onPointerDownCapture={(event) => {
-        if (picking === 'open' && event.target instanceof Element && !event.target.closest('.ask-models, .ask-pick')) setPicking('closing');
+        if (picking === 'open' && event.target instanceof Element && !event.target.closest('.ask-models, .ask-pick, .ask-context'))
+          setPicking('closing');
       }}
     >
       <div
@@ -542,7 +547,7 @@ export function AskBarLayer({
               ref={input}
               value={ask.text}
               role="combobox"
-              aria-label={ask.ai ? 'Search or ask Orbis' : 'Search Orbis'}
+              aria-label={ask.ai ? 'Search or ask' : 'Search Orbis'}
               aria-expanded={listed && ask.rows.length > 0}
               aria-controls={`${id}-rows`}
               aria-autocomplete="list"
@@ -556,7 +561,7 @@ export function AskBarLayer({
                     : wish.scope === 'apps'
                       ? 'Search apps'
                       : ask.ai
-                        ? 'Search or ask Orbis'
+                        ? 'Search or ask'
                         : 'Search'
               }
               maxLength={8000}
@@ -569,20 +574,32 @@ export function AskBarLayer({
               onKeyDown={keys}
             />
           </span>
+          {ask.context ? (
+            <AskContextButton
+              context={ask.context}
+              open={picking === 'open' && picks === 'context'}
+              buttonRef={gauge}
+              onOpen={(next) => {
+                setPicks('context');
+                setPicking(next ? 'open' : 'closing');
+              }}
+            />
+          ) : null}
           {ask.ai && ask.choice ? (
             <AskModelButton
               choice={ask.choice}
               mode={ask.mode}
-              open={picking === 'open'}
+              open={picking === 'open' && picks === 'model'}
               buttonRef={pick}
               onOpen={(next, key) => {
+                setPicks('model');
                 setByKey(key);
                 setPicking(next ? 'open' : 'closing');
               }}
             />
           ) : null}
           {ask.ai ? (
-            ask.working ? (
+            ask.working && !ask.text.trim() ? (
               <button
                 type="button"
                 className="ask-go"
@@ -597,7 +614,7 @@ export function AskBarLayer({
               <button
                 type="button"
                 className="ask-go"
-                aria-label="Ask Orbis"
+                aria-label="Send"
                 data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
                 onMouseDown={(event) => event.preventDefault()}
                 onClick={ask.askNow}
@@ -654,6 +671,8 @@ export function AskBarLayer({
             ) : ask.view === 'chat' ? (
               <AskChat
                 messages={ask.messages}
+                queued={ask.queued}
+                running={ask.working}
                 sent={ask.sent || undefined}
                 from={ask.from}
                 deciding={ask.deciding}
@@ -662,6 +681,8 @@ export function AskBarLayer({
                 openerOf={ask.openerOf}
                 onDecide={ask.decide}
                 onAnswer={ask.answer}
+                onSend={ask.sendNow}
+                onTakeBack={ask.takeBack}
                 reveal={ask.reveal}
               />
             ) : ask.rows.length ? (
@@ -703,6 +724,20 @@ export function AskBarLayer({
           onClose={() => {
             setPicking('closing');
             input.current?.focus({ preventScroll: true });
+          }}
+          onGone={() => setPicking(false)}
+        />
+      ) : null}
+      {context ? (
+        <AskContextBox
+          context={context}
+          open={picking === 'open'}
+          button={gauge}
+          busy={ask.working}
+          onCompact={() => {
+            setPicking('closing');
+            input.current?.focus({ preventScroll: true });
+            ask.compact();
           }}
           onGone={() => setPicking(false)}
         />

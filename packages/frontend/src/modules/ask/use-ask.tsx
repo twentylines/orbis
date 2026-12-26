@@ -6,6 +6,7 @@ import type {
   AssistantConversationSummary,
   AssistantFavourite,
   AssistantMode,
+  AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -111,6 +112,7 @@ export function useAsk({
     : undefined;
 
   const messages = data?.messages ?? [];
+  const queued = data?.queued ?? [];
   const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? 'ask';
   const setBusy = (item: string, isBusy: boolean) =>
     setDeciding((now) => {
@@ -202,6 +204,28 @@ export function useAsk({
       setBusy(request.id, false);
     }
   };
+  const compact = useMutation({
+    meta: { invalidates: false },
+    mutationFn: () =>
+      requestJson(`/api/assistant/conversations/${id}/compact`, { method: 'POST', timeout: 30_000, refused }) as Promise<AssistantConversation>,
+    onSuccess: show,
+  });
+  const release = useMutation({
+    meta: { invalidates: false },
+    mutationFn: ({ message, back }: { message: AssistantQueued; back: boolean }) =>
+      requestJson(`/api/assistant/conversations/${id}/queued/${message.id}${back ? '' : '/send'}`, {
+        method: back ? 'DELETE' : 'POST',
+        timeout: 30_000,
+        refused,
+      }) as Promise<AssistantConversation>,
+    onMutate: ({ message }) => setBusy(message.id, true),
+    onSuccess: (next, { message, back }) => {
+      show(next);
+      if (back) setText((now) => now || message.text);
+    },
+    onError: () => void conversation.refetch(),
+    onSettled: (_data, _error, { message }) => setBusy(message.id, false),
+  });
   const reveal = async (name: string) =>
     (
       (await requestJson(`/api/assistant/conversations/${id}/secrets/${encodeURIComponent(name)}/reveal`, { method: 'POST', refused })) as {
@@ -250,6 +274,8 @@ export function useAsk({
     decide.reset();
     stop.reset();
     changeMode.reset();
+    compact.reset();
+    release.reset();
   };
   const openConversation = (next: string) => {
     fresh();
@@ -259,13 +285,16 @@ export function useAsk({
   };
   const busy = ask.isPending || running;
   const send = (question = text.trim() || suggestion) => {
-    if (!ai || busy || (view === 'chat' && id !== null && !data)) return;
+    if (!ai || ask.isPending || (view === 'chat' && id !== null && !data)) return;
     const follows = view === 'chat';
     if (!follows) setId(null);
     decide.reset();
     stop.reset();
+    compact.reset();
+    release.reset();
     setText('');
-    setSent({ text: question, from: follows ? messages.length : 0 });
+    if (follows && id && question === '/compact') return compact.mutate();
+    setSent({ text: question, from: follows ? (running && sent ? sent.from : messages.length + queued.length) : 0 });
     setView('chat');
     ask.mutate(question);
   };
@@ -273,7 +302,7 @@ export function useAsk({
   const typed = text.trim();
   const askRow: AskRow = {
     id: 'ask',
-    label: typed ? 'Ask Orbis' : 'Ask about this server',
+    label: typed ? 'Ask' : 'Ask about this server',
     detail: `“${typed || suggestion}”`,
     icon: <OrbisLogo size={21} plain />,
     act: { kind: 'ask' },
@@ -423,6 +452,11 @@ export function useAsk({
     sent: sent?.text ?? '',
     from: sent?.from ?? Number.POSITIVE_INFINITY,
     messages,
+    queued,
+    context: view === 'chat' ? data?.context : undefined,
+    compact: () => compact.mutate(),
+    sendNow: (message: AssistantQueued) => release.mutate({ message, back: false }),
+    takeBack: (message: AssistantQueued) => release.mutate({ message, back: true }),
     deciding,
     decide: (action: AssistantAction, confirm: boolean, always?: boolean) => decide.mutate({ action, confirm, always }),
     answer,
@@ -432,7 +466,8 @@ export function useAsk({
     chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),
     stopping: stop.isPending,
-    problem: (ask.error ?? decide.error ?? stop.error ?? changeMode.error ?? (id ? conversation.error : null))?.message,
+    problem: (ask.error ?? decide.error ?? stop.error ?? changeMode.error ?? compact.error ?? release.error ?? (id ? conversation.error : null))
+      ?.message,
     loading: view === 'chat' && id !== null && !data && !conversation.isError,
     missing,
     openSettings: () => go('/settings?tab=integrations&setting=assistant'),

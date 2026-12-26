@@ -2,7 +2,7 @@ import type { AssistantAction, AssistantMessage, AssistantProgram } from '@runti
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import type { ReactNode } from 'react';
+import type { ComponentProps, ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
 import { saveChoice, savedChoice, usableChoice } from './ask-models';
@@ -80,10 +80,22 @@ const message = (parts: AssistantMessage['parts'], over: Partial<AssistantMessag
   state: 'done',
   ...over,
 });
-const chat = (messages: AssistantMessage[], onDecide = vi.fn(), problem?: string, onAnswer = vi.fn(), reveal = vi.fn()) =>
+const chat = (
+  messages: AssistantMessage[],
+  onDecide = vi.fn(),
+  problem?: string,
+  onAnswer = vi.fn(),
+  reveal = vi.fn(),
+  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'queued' | 'running' | 'onSend' | 'onTakeBack'>> = {},
+) =>
   render(
     <AskChat
       messages={messages}
+      queued={[]}
+      running={false}
+      onSend={vi.fn()}
+      onTakeBack={vi.fn()}
+      {...waiting}
       from={99}
       deciding={new Set()}
       problem={problem}
@@ -95,6 +107,42 @@ const chat = (messages: AssistantMessage[], onDecide = vi.fn(), problem?: string
     />,
     { wrapper },
   );
+
+it('shows where the conversation was compacted, and what the AI still knows on a press', async () => {
+  chat([
+    message([
+      { type: 'compaction', state: 'done', isAutomatic: true, before: 118_400, after: 12_100, summary: 'AdGuard Home runs on port 3053.', at: 0 },
+      { type: 'text', text: 'Done.' },
+    ]),
+  ]);
+  const line = screen.getByRole('button', { name: 'Conversation compacted, 118k to 12k' });
+  expect(screen.queryByText('AdGuard Home runs on port 3053.')).toBeNull();
+  await userEvent.click(line);
+  expect(screen.getByRole('region', { name: 'What the AI still knows' })).toHaveTextContent('AdGuard Home runs on port 3053.');
+});
+
+it('says why a conversation could not be compacted, and shows one sign while it is', () => {
+  const { unmount } = chat([message([{ type: 'compaction', state: 'failed', isAutomatic: false, problem: 'Your limit is used up.', at: 0 }])]);
+  expect(screen.getByText('The conversation could not be compacted. Your limit is used up.')).toBeInTheDocument();
+  unmount();
+  chat([message([{ type: 'compaction', state: 'running', isAutomatic: false, at: 0 }], { state: 'running' })]);
+  expect(screen.getByText('Compacting the conversation')).toBeInTheDocument();
+  expect(screen.queryByText('Thinking')).toBeNull();
+});
+
+it('keeps a question that was written during an answer, and sends it only by itself while the answer runs', async () => {
+  const [onSend, onTakeBack] = [vi.fn(), vi.fn()];
+  const queued = [{ id: 'q1', text: 'And Immich?', at: 0 }];
+  const { unmount } = chat([message([], { state: 'running' })], undefined, undefined, undefined, undefined, { queued, running: true });
+  expect(screen.getByText('Sent when this is done')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Send' })).toBeNull();
+  unmount();
+  chat([message([], { state: 'stopped' })], undefined, undefined, undefined, undefined, { queued, onSend, onTakeBack });
+  await userEvent.click(await screen.findByRole('button', { name: 'Send' }, { timeout: 4000 }));
+  await userEvent.click(screen.getByRole('button', { name: 'Take back: And Immich?' }));
+  expect(onSend).toHaveBeenCalledWith(queued[0]);
+  expect(onTakeBack).toHaveBeenCalledWith(queued[0]);
+});
 
 it('shows what was looked at with real names, and what was read on a press', async () => {
   chat([

@@ -80,7 +80,7 @@ it('searches the shared Docker inventory in All and Apps and navigates to the ex
   expect(vi.mocked(dashboardFetch).mock.calls.filter(([url]) => String(url).includes('docker'))).toHaveLength(1);
   fireEvent.click(view.getByRole('button', { name: 'Search Orbis' }));
   fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'why is it slow' } });
-  fireEvent.click(await view.findByRole('button', { name: 'Ask Orbis, “why is it slow”' }));
+  fireEvent.click(await view.findByRole('button', { name: 'Ask, “why is it slow”' }));
   await waitFor(() => expect(asked).toHaveBeenCalledWith('why is it slow'));
   expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => String(url).includes('assistant'))).toBe(false);
   client.clear();
@@ -105,8 +105,8 @@ it('keeps Ask out of search without a connection and does not ask the Host', asy
     </QueryClientProvider>,
   );
   fireEvent.click(view.getByRole('button', { name: 'Search Orbis' }));
-  fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'Ask Orbis' } });
-  expect(view.queryByRole('button', { name: /Ask Orbis/i })).toBeNull();
+  fireEvent.change(await view.findByRole('searchbox'), { target: { value: 'Assistant' } });
+  expect(view.queryByRole('button', { name: /^Ask/i })).toBeNull();
   expect(vi.mocked(dashboardFetch).mock.calls.some(([url]) => String(url).includes('assistant'))).toBe(false);
   client.clear();
 });

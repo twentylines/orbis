@@ -12,7 +12,7 @@
 .ask-layer {
   --ask-fill: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
   --ask-mark-fill: color-mix(in srgb, var(--desktop-ink) 13%, transparent);
-  --ask-models-surface: color-mix(in srgb, var(--desktop-ink) 6%, rgb(from var(--desktop-surface) r g b));
+  --ask-models-surface: color-mix(in srgb, var(--desktop-ink) 6%, rgb(from var(--desktop-surface) r g b / 1));
   --ask-ring-deep: color-mix(in srgb, var(--desktop-accent) 72%, black);
   --ask-ring-mid: color-mix(in srgb, var(--desktop-accent) 78%, white);
   --ask-ring-hot: color-mix(in srgb, var(--desktop-accent) 6%, white);
@@ -193,10 +193,11 @@
 }
 .ask-flight::after {
   z-index: -2;
-  background: rgb(from var(--desktop-surface) r g b);
+  background: rgb(from var(--desktop-surface) r g b / 1);
   opacity: var(--ask-under, 0);
 }
 .ask-pick,
+.ask-context,
 .ask-go {
   flex: none;
   height: 40px;
@@ -236,6 +237,23 @@
 }
 .ask-pick .ask-provider:not([data-provider="claude"]) {
   color: inherit;
+}
+.ask-context {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  padding: 0;
+  background: none;
+}
+.ask-context:is(:hover, [aria-expanded="true"]) {
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
+}
+.ask-context circle {
+  stroke: color-mix(in srgb, var(--desktop-chrome-ink) 24%, transparent);
+}
+.ask-context circle + circle {
+  stroke: currentColor;
+  transition: stroke-dasharray 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 .ask-go {
   display: grid;
@@ -311,6 +329,10 @@
   top: calc(var(--bar-top) + var(--bar-height) + 8px);
   left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 372px);
   max-width: var(--bar-width);
+}
+.ask-layer > .ask-context-box {
+  left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 300px);
+  width: 300px;
 }
 @media (max-width: 640px) {
   .ask-pick :is(em, .ask-pick-name) {

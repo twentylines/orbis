@@ -95,7 +95,7 @@ export function AssistantSettings() {
     <div id="setting-assistant" className="docker-tailscale-inventory assistant-settings">
       <div>
         <h3 id="assistant-heading" tabIndex={-1}>
-          Ask Orbis
+          Assistant
         </h3>
         <p>
           Ask about this server, or let it install and set up apps for you. An AI tool that you choose here does the work, and you decide when it has

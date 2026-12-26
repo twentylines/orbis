@@ -1,4 +1,4 @@
-/** The parts of Ask Orbis in a window, which a theme can place one by one. */
+/** The parts of the assistant in a window, which a theme can place one by one. */
 export const askSections = [
   { id: 'conversation', label: 'Conversation' },
   { id: 'question', label: 'Question' },

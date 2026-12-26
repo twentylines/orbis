@@ -10,6 +10,7 @@ import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
+import { compactWords, contextShare, contextWords } from './ask-context';
 import { effortName, modelsOf, modes } from './ask-models';
 import { askSections } from './ask-sections';
 import { onQuestion, takeQuestion } from './ask-window';
@@ -18,7 +19,7 @@ import { useAsk, type Ask } from './use-ask';
 import './ask.css';
 import './ask-page.css';
 
-/** Ask Orbis as a page of its own, for themes with windows. In every other look the top bar answers. */
+/** The assistant as a page of its own, for themes with windows. In every other look the top bar answers. */
 export default function AskPage() {
   return usePageFrame() ? <AskWindow /> : <ToTopBar />;
 }
@@ -185,6 +186,8 @@ function Conversation({ ask }: { ask: Ask }) {
         ) : (
           <AskChat
             messages={ask.messages}
+            queued={ask.queued}
+            running={ask.working}
             sent={ask.sent || undefined}
             from={Number.POSITIVE_INFINITY}
             deciding={ask.deciding}
@@ -193,6 +196,8 @@ function Conversation({ ask }: { ask: Ask }) {
             openerOf={ask.openerOf}
             onDecide={ask.decide}
             onAnswer={ask.answer}
+            onSend={ask.sendNow}
+            onTakeBack={ask.takeBack}
             reveal={ask.reveal}
           />
         )}
@@ -202,7 +207,7 @@ function Conversation({ ask }: { ask: Ask }) {
 }
 
 function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaElement | null> }) {
-  const canSend = Boolean(ask.text.trim() && ask.choice && !ask.working && !ask.loading);
+  const canSend = Boolean(ask.text.trim() && ask.choice && !ask.loading);
   const send = () => canSend && ask.askNow();
   const keys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key !== 'Enter' || event.shiftKey || isComposingInput(event.nativeEvent)) return;
@@ -223,14 +228,14 @@ function Question({ ask, field }: { ask: Ask; field: RefObject<HTMLTextAreaEleme
         part="field"
         className="form-control"
         aria-label="Your question"
-        placeholder={ask.messages.length ? 'Ask something else' : 'Ask Orbis'}
+        placeholder={ask.messages.length ? 'Ask something else' : 'Ask something'}
         rows={1}
         maxLength={8000}
         value={ask.text}
         onChange={(event) => ask.write(event.target.value)}
         onKeyDown={keys}
       />
-      {ask.working ? (
+      {ask.working && !ask.text.trim() ? (
         <Button type="button" size="icon" aria-label="Stop" disabled={ask.stopping} onClick={ask.stop}>
           <IconPlayerStopFilled size={20} aria-hidden="true" />
         </Button>
@@ -248,6 +253,33 @@ function Model({ ask }: { ask: Ask }) {
     <>
       <ModelChoice ask={ask} />
       <Mode ask={ask} />
+      <Context ask={ask} />
+    </>
+  );
+}
+
+function Context({ ask: { context, working, compact } }: { ask: Ask }) {
+  const [open, setOpen] = useState(false);
+  if (!context) return null;
+  return (
+    <>
+      <Button type="button" disabled={working} onClick={() => setOpen(true)}>
+        Context {contextShare(context)}
+      </Button>
+      <ConfirmDialog
+        title="Compact this conversation?"
+        intent="primary"
+        submitLabel="Compact"
+        size="sm"
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        onConfirm={() => {
+          setOpen(false);
+          compact();
+        }}
+      >
+        {contextWords(context)} are in use. {compactWords}
+      </ConfirmDialog>
     </>
   );
 }

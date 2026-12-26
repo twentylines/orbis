@@ -29,7 +29,7 @@ export const pagePath = (page: PageId) => pagePaths[page];
 const under = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 export const pageAt = (pathname: string) => (pathname === '/time-machine' ? 'settings' : pageIds.find((page) => under(pathname, pagePaths[page])));
 /** Pages that are in no list of pages, because they are not always there. */
-const otherPages: Partial<Record<PageId, string>> = { assistant: 'Ask Orbis', search: 'Search' };
+const otherPages: Partial<Record<PageId, string>> = { assistant: 'Assistant', search: 'Search' };
 export const pageLabel = (page: PageId) => pageDetails(page)?.label ?? otherPages[page] ?? page;
 export const pageDetails = (page: PageId) => desktopNavigation.find(({ path }) => path === pagePaths[page]);
 

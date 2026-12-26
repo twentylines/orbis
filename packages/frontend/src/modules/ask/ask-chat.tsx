@@ -15,12 +15,20 @@ import {
   IconShoppingBag,
   type Icon,
 } from '@tabler/icons-react';
-import type { AssistantAction, AssistantLook, AssistantMessage, AssistantPart, AssistantRequest } from '@runtipi/common/schemas/assistant';
-import { useEffect, useId, useRef, useState } from 'react';
+import type {
+  AssistantAction,
+  AssistantLook,
+  AssistantMessage,
+  AssistantPart,
+  AssistantQueued,
+  AssistantRequest,
+} from '@runtipi/common/schemas/assistant';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { Markdown } from '@/components/markdown/markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
+import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
 
 export type NameOf = (app: string) => string | undefined;
@@ -324,7 +332,7 @@ function Answer({
     parts.at(-1)?.type === 'text' ||
     stepOf(message) !== undefined ||
     waitsFor(message) ||
-    parts.some((part) => part.type === 'action' && part.state === 'running');
+    parts.some((part) => (part.type === 'action' || part.type === 'compaction') && part.state === 'running');
   const secrets = running ? [] : secretsIn(parts.map((part) => (part.type === 'text' ? part.text : '')).join('\n'));
   return (
     <article part="chat.answer" aria-label="Answer" aria-busy={running}>
@@ -349,6 +357,9 @@ function Answer({
         ) : block.type === 'steps' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Plan key={index} {...block} />
+        ) : block.type === 'compaction' ? (
+          // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
+          <Compaction key={index} {...block} />
         ) : block.type === 'draft' ? (
           <AssistantDraft
             key={`${block.kind}:${block.id}`}
@@ -383,17 +394,24 @@ function Answer({
 
 export function AskChat({
   messages,
+  queued,
   sent,
   from,
+  running,
   deciding,
   problem,
   nameOf,
   openerOf,
   onDecide,
   onAnswer,
+  onSend,
+  onTakeBack,
   reveal,
 }: {
   messages: readonly AssistantMessage[];
+  /** Questions that wait for the end of the answer. */
+  queued: readonly AssistantQueued[];
+  running: boolean;
   /** Questions from this place on were just asked, so they come out of the bar. */
   from: number;
   /** A question on its way to the server. */
@@ -404,30 +422,42 @@ export function AskChat({
   openerOf: OpenerOf;
   onDecide: Decide;
   onAnswer: Given;
+  onSend: (message: AssistantQueued) => void;
+  onTakeBack: (message: AssistantQueued) => void;
   reveal: (name: string) => Promise<string>;
 }) {
   return (
     <div part="chat" className="ask-chat" role="log" aria-label="Conversation">
       {/* The place in the conversation is the key, so a question stays the same element when the server answers. */}
-      {[...messages, ...(sent ? [sent] : [])].map((message, index) =>
-        typeof message === 'string' || message.role === 'person' ? (
+      {[...messages, ...queued, ...(sent ? [sent] : [])].map((message, index) => {
+        if (typeof message !== 'string' && 'role' in message && message.role === 'assistant')
+          return (
+            <Answer
+              key={message.id}
+              message={message}
+              deciding={deciding}
+              nameOf={nameOf}
+              openerOf={openerOf}
+              onDecide={onDecide}
+              onAnswer={onAnswer}
+              reveal={reveal}
+            />
+          );
+        const waits = typeof message !== 'string' && 'text' in message ? message : undefined;
+        return (
           // biome-ignore lint/suspicious/noArrayIndexKey: Messages are only ever added at the end.
-          <p part="chat.question" key={`message-${index}`} className="ask-question" data-new={index >= from || undefined}>
-            {typeof message === 'string' ? message : message.parts.map((part) => (part.type === 'text' ? part.text : ''))}
-          </p>
-        ) : (
-          <Answer
-            key={message.id}
-            message={message}
-            deciding={deciding}
-            nameOf={nameOf}
-            openerOf={openerOf}
-            onDecide={onDecide}
-            onAnswer={onAnswer}
-            reveal={reveal}
-          />
-        ),
-      )}
+          <Fragment key={`message-${index}`}>
+            <p part="chat.question" className="ask-question" data-new={index >= from || undefined} data-waits={waits ? '' : undefined}>
+              {typeof message === 'string'
+                ? message
+                : 'role' in message
+                  ? message.parts.map((part) => (part.type === 'text' ? part.text : ''))
+                  : message.text}
+            </p>
+            {waits ? <Waiting message={waits} runs={running} pending={deciding.has(waits.id)} onSend={onSend} onTakeBack={onTakeBack} /> : null}
+          </Fragment>
+        );
+      })}
       {problem ? (
         <p part="chat.note" className="ask-note" role="alert">
           <IconAlertTriangle size={18} aria-hidden="true" />

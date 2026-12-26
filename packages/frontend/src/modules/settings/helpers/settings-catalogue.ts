@@ -437,7 +437,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'assistant',
-    label: 'Ask Orbis',
+    label: 'Assistant',
     section: 'integrations',
     anchor: 'setting-assistant',
     focus: '[role="switch"]',

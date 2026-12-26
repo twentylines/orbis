@@ -1,7 +1,7 @@
 let waiting = '';
 const listeners = new Set<() => void>();
 
-/** Hands a question to the window of Ask Orbis. It is only filled in, because sending it hands it to the AI company. */
+/** Hands a question to the window of the assistant. It is only filled in, because sending it hands it to the AI company. */
 export function fillAskWindow(question: string) {
   waiting = question;
   for (const listener of listeners) listener();

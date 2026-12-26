@@ -12,6 +12,12 @@ export function withMessage(conversation: AssistantConversation, message: Assist
   return { ...conversation, messages: conversation.messages.map((one) => (one.id === message.id ? message : one)) };
 }
 
+export const withLive = (conversation: AssistantConversation, { message, context, queued }: AssistantLive): AssistantConversation => ({
+  ...(message ? withMessage(conversation, message) : conversation),
+  ...(context ? { context } : {}),
+  ...(queued ? { queued } : {}),
+});
+
 /** Follows one conversation while the panel is open. The answer itself is written on the server either way. */
 export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
@@ -47,8 +53,7 @@ export function useConversation(id: string | null, open: boolean) {
       open: () => undefined,
       event: (event) => {
         const live = JSON.parse(event.data) as AssistantLive;
-        const { message } = live;
-        if (message) client.setQueryData<AssistantConversation>(queryKey, (old) => old && withMessage(old, message));
+        client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
         if (!live.running) refresh(250);
       },
       error: () => refresh(2000),

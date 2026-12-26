@@ -726,7 +726,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
                 to,
                 `There is no page called "${to.value}".`,
                 known.startsWith('assistant')
-                  ? 'Ask Orbis opens with action="open-assistant".'
+                  ? 'The assistant opens with action="open-assistant".'
                   : known.startsWith('search')
                     ? 'The search opens with action="search".'
                     : near

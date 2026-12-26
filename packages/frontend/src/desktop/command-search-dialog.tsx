@@ -567,8 +567,8 @@ export function CommandSearchDialog({
         {
           id: 'ask-orbis',
           path: '',
-          question: match('Ask Orbis', 'assistant ai chat') > 0 ? '' : query,
-          label: 'Ask Orbis',
+          question: match('Assistant', 'ask ai chat') > 0 ? '' : query,
+          label: 'Ask',
           detail: query ? `“${query}”` : 'Questions about this server',
           icon: <IconMessageCircle size={22} aria-hidden="true" />,
         },

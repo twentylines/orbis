@@ -58,7 +58,7 @@ export function AskBar() {
         ref={trigger}
         type="button"
         className="desktop-search-trigger"
-        aria-label={news ? `Ask Orbis: ${news.text}` : 'Search Orbis'}
+        aria-label={news ? `Orbis: ${news.text}` : 'Search Orbis'}
         data-news={news ? (news.working ? 'working' : 'waiting') : undefined}
         aria-expanded={open}
         onPointerEnter={layer.preload}

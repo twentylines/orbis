@@ -68,7 +68,7 @@ vi.mock('@/modules/widgets/template-actions', () => ({
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
 
 const page: AskRow = { id: '/settings', label: 'Settings', detail: 'Page', icon: null, act: { kind: 'go', path: '/settings' } };
-const ask: AskRow = { id: 'ask', label: 'Ask Orbis', icon: null, act: { kind: 'ask' } };
+const ask: AskRow = { id: 'ask', label: 'Ask', icon: null, act: { kind: 'ask' } };
 const open = (at = '/search', template?: string) => {
   const router = createMemoryRouter(
     [
@@ -107,13 +107,13 @@ afterEach(() => {
 it('calls pages as the theme does, and finds them by both words', async () => {
   open();
   await userEvent.type(field(), 'settings');
-  expect(names()).toEqual(['Control Panel', 'Ask Orbis']);
+  expect(names()).toEqual(['Control Panel', 'Ask']);
   await userEvent.clear(field());
   await userEvent.type(field(), 'my serv');
   expect(names()[0]).toBe('My Server');
 });
 
-it('does the marked result, and hands a question to Ask Orbis instead of asking here', async () => {
+it('does the marked result, and hands a question to the assistant instead of asking here', async () => {
   open();
   await userEvent.type(field(), 'settings{Enter}{ArrowDown}{Enter}');
   expect(world.ran).toEqual([0]);
