@@ -522,5 +522,6 @@
   "ASK_CALL_ANSWER": "Are o întrebare",
   "ASK_CALL_COUNT": "{{number}} în așteptare",
   "ASK_CALL_LATER": "Mai târziu",
-  "ASK_CALL_OPEN": "Deschide"
+  "ASK_CALL_OPEN": "Deschide",
+  "ASK_CALL_REPLY": "Răspunde"
 }

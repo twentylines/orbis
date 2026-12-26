@@ -522,5 +522,6 @@
   "ASK_CALL_ANSWER": "Έχει μια ερώτηση",
   "ASK_CALL_COUNT": "Σε αναμονή: {{number}}",
   "ASK_CALL_LATER": "Αργότερα",
-  "ASK_CALL_OPEN": "Άνοιγμα"
+  "ASK_CALL_OPEN": "Άνοιγμα",
+  "ASK_CALL_REPLY": "Απάντηση"
 }

@@ -362,6 +362,17 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   border: 0;
   box-shadow: none;
 }
+.desktop-search-trigger > .ask-answer {
+  flex: none;
+  margin-inline-end: -4px;
+  padding: 0 10px;
+  border-radius: 8px;
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+  font-size: 0.8125rem;
+  font-weight: 680;
+  line-height: 28px;
+}
 .desktop-search-trigger[data-news] kbd {
   display: none;
 }
@@ -695,6 +706,18 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
     width: 40px;
     min-width: 40px;
     padding: 0;
+  }
+  .desktop-search-trigger > .ask-answer {
+    position: absolute;
+    top: 5px;
+    right: 5px;
+    width: 10px;
+    height: 10px;
+    margin: 0;
+    padding: 0;
+    overflow: hidden;
+    border-radius: 50%;
+    color: transparent;
   }
   .desktop-connection-label {
     font-size: 0.6875rem;

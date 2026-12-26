@@ -1,18 +1,17 @@
-import { IconChevronRight, IconX } from '@tabler/icons-react';
+import { IconChevronRight } from '@tabler/icons-react';
 import type { AssistantAction, AssistantRequest } from '@runtipi/common/schemas/assistant';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import toast, { useToasterStore } from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { clamp } from '@/desktop/spring';
 import { Decision, type DecisionProps } from './ask-chat';
-import { AskMark } from './ask-mark';
-import { usePour } from './use-pour';
 import './ask.css';
 import './ask-call.css';
 
 type Field = RefObject<HTMLButtonElement | null>;
-const width = 420;
+const width = 460;
 /** What somebody wants to answer later. It stays quiet until the page is loaded again. */
 const later = new Set<string>();
 
@@ -27,7 +26,9 @@ function placeUnder(field: HTMLElement) {
   );
   const wide = Math.min(width, bar.width);
   const top = bar.bottom + 8;
-  return { top, left: clamp(left + own / 2 - wide / 2, bar.left, bar.right - wide), width: wide, maxHeight: Math.max(160, floor - top - 8) };
+  const middle = left + own / 2;
+  const at = clamp(middle - wide / 2, bar.left, bar.right - wide);
+  return { top, left: at, width: wide, maxHeight: Math.max(160, floor - top - 8), '--ask-from': `${middle - at}px` } as CSSProperties;
 }
 
 const isInReach = (field: HTMLElement | null | undefined) => {
@@ -61,40 +62,63 @@ type Shell = { open: boolean; label: string; children: ReactNode; onLater: () =>
 
 function Popup({ field, open, label, children, onLater, onGone }: Shell & { field: Field }) {
   const body = useRef<HTMLElement>(null);
-  const [place, setPlace] = useState(() => field.current && placeUnder(field.current));
-  usePour(open, body, field, onGone);
+  const [place, setPlace] = useState(() => (field.current ? placeUnder(field.current) : undefined));
+  const latest = useRef({ onLater, onGone });
+  latest.current = { onLater, onGone };
   useEffect(() => {
-    const follow = () => setPlace(field.current && placeUnder(field.current));
+    const follow = () => setPlace(field.current ? placeUnder(field.current) : undefined);
     const targets = [window, window.visualViewport];
     for (const target of targets) target?.addEventListener('resize', follow);
     return () => {
       for (const target of targets) target?.removeEventListener('resize', follow);
     };
   }, [field]);
+  useEffect(() => {
+    if (!open) return;
+    const fold = (event: Event) => {
+      const { target } = event;
+      if (event instanceof KeyboardEvent) {
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+      } else if (
+        !(target instanceof Element) ||
+        body.current?.contains(target) ||
+        target.closest('[role="dialog"], .orbis-notifications') ||
+        [...(body.current?.querySelectorAll('input') ?? [])].some(({ type, value }) => type !== 'checkbox' && value)
+      )
+        return;
+      latest.current.onLater();
+    };
+    document.addEventListener('keydown', fold);
+    document.addEventListener('pointerdown', fold);
+    return () => {
+      document.removeEventListener('keydown', fold);
+      document.removeEventListener('pointerdown', fold);
+    };
+  }, [open]);
   useLayoutEffect(() => {
-    if (!open && body.current?.contains(document.activeElement)) field.current?.focus({ preventScroll: true });
+    if (open) return;
+    if (body.current?.contains(document.activeElement)) field.current?.focus({ preventScroll: true });
+    if (prefersReducedMotion()) latest.current.onGone();
   }, [open, field]);
   if (!place) return null;
-  const { maxHeight, ...at } = place;
   return createPortal(
-    <div className="ask-call orbis-theme" style={at} inert={!open}>
+    <>
       <section
         ref={body}
         aria-label={label}
-        style={{ maxHeight }}
-        onKeyDown={(event) => {
-          if (event.key !== 'Escape') return;
-          event.preventDefault();
-          event.stopPropagation();
-          onLater();
-        }}
+        className="ask-call orbis-theme"
+        data-state={open ? 'open' : 'closed'}
+        style={place}
+        inert={!open}
+        onAnimationEnd={({ target, currentTarget }) => target === currentTarget && !open && onGone()}
       >
         {children}
       </section>
       <span className="visually-hidden" role="alert">
         {label}
       </span>
-    </div>,
+    </>,
     document.body,
   );
 }
@@ -134,6 +158,7 @@ export function AskCall({
   onDecide,
   onAnswer,
   onOpen,
+  onShow,
 }: {
   field?: Field;
   waiting: readonly (AssistantAction | AssistantRequest)[];
@@ -142,16 +167,23 @@ export function AskCall({
   onDecide: DecisionProps['onDecide'];
   onAnswer: DecisionProps['onAnswer'];
   onOpen: () => void;
+  /** Whether the card itself is in sight. */
+  onShow?: (shown: boolean) => void;
 }) {
   const { t } = useTranslation();
   const [, setPutAside] = useState(0);
   const asked = waiting.filter(({ id }) => !later.has(id));
   const asks = asked.length > 0;
-  const reach = useReach(field, asks);
+  const inReach = useReach(field, asks);
+  const [wanted, setWanted] = useState<string>();
+  const reach = asks && asked[0]?.id === wanted ? true : inReach;
   const kept = useRef(asked);
   if (asks) kept.current = asked;
-  const [popup, popupGone] = useStay(asks && reach === true);
-  const [notice, noticeGone] = useStay(asks && reach === false);
+  const isOut = asks && reach === true;
+  const isNotice = asks && reach === false;
+  const [popup, popupGone] = useStay(isOut);
+  const [notice, noticeGone] = useStay(isNotice);
+  useEffect(() => onShow?.(isOut), [onShow, isOut]);
   const [first] = kept.current;
   if (!first || !(popup || notice)) return null;
 
@@ -162,21 +194,9 @@ export function AskCall({
   };
   const shell = { label: `${title}: ${first.title}`, onLater: putAside };
   const count = kept.current.length;
-  const content = (isPopup: boolean) => (
+  const more = count > 1 ? <span className="ask-call-count">{t('ASK_CALL_COUNT', { number: count })}</span> : null;
+  const card = (
     <>
-      <div className="ask-call-top">
-        {isPopup ? <AskMark size={20} lit={false} /> : null}
-        <button type="button" className="ask-call-open" aria-label={`${title}. ${t('ASK_CALL_OPEN')}`} onClick={onOpen}>
-          <b part="notification.title">{title}</b>
-          <IconChevronRight size={16} stroke={2.4} aria-hidden="true" />
-        </button>
-        {count > 1 ? <span>{t('ASK_CALL_COUNT', { number: count })}</span> : null}
-        {isPopup ? (
-          <button type="button" className="ask-call-later" aria-label={t('ASK_CALL_LATER')} onClick={putAside}>
-            <IconX size={18} aria-hidden="true" />
-          </button>
-        ) : null}
-      </div>
       <Decision key={first.id} part={first} isBare pending={deciding.has(first.id)} onDecide={onDecide} onAnswer={onAnswer} />
       {problem ? (
         <p part="chat.note" className="ask-note" role="alert">
@@ -188,13 +208,35 @@ export function AskCall({
   return (
     <>
       {popup && field ? (
-        <Popup {...shell} field={field} open={asks && reach === true} onGone={popupGone}>
-          {content(true)}
+        <Popup {...shell} field={field} open={isOut} onGone={popupGone}>
+          {more}
+          {card}
         </Popup>
       ) : null}
       {notice ? (
-        <Notice {...shell} open={asks && reach === false} onGone={noticeGone}>
-          {content(false)}
+        <Notice {...shell} open={isNotice} onGone={noticeGone}>
+          {field ? (
+            <>
+              <strong>{first.title}</strong>
+              <span>{title}</span>
+              <span part="notification.actions" className="orbis-notification-actions">
+                <button type="button" className="orbis-notification-action" onClick={() => setWanted(first.id)}>
+                  {t('ASK_CALL_REPLY')}
+                </button>
+              </span>
+            </>
+          ) : (
+            <>
+              <div className="ask-call-top">
+                <button type="button" aria-label={`${title}. ${t('ASK_CALL_OPEN')}`} onClick={onOpen}>
+                  <b part="notification.title">{title}</b>
+                  <IconChevronRight size={16} stroke={2.4} aria-hidden="true" />
+                </button>
+                {more}
+              </div>
+              {card}
+            </>
+          )}
         </Notice>
       ) : null}
     </>

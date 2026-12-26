@@ -522,5 +522,6 @@
   "ASK_CALL_ANSWER": "質問があります",
   "ASK_CALL_COUNT": "{{number}}件が待機中",
   "ASK_CALL_LATER": "あとで",
-  "ASK_CALL_OPEN": "開く"
+  "ASK_CALL_OPEN": "開く",
+  "ASK_CALL_REPLY": "回答"
 }

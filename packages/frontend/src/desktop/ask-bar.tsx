@@ -1,6 +1,7 @@
 import { IconSearch } from '@tabler/icons-react';
 import type { AssistantReport } from '@runtipi/common/schemas/assistant';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAppContext } from '@/context/app-context';
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
@@ -20,11 +21,12 @@ export type AskWish = { count: number; scope: 'all' | 'apps'; text: string; repo
 
 const unasked: AskWish = { count: 0, scope: 'all', text: '' };
 
-export type AskNews = { text: string; working: boolean };
+export type AskNews = { text: string; working: boolean /** What it asks waits out of sight. */; answer?: boolean };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
 export function AskBar() {
   const { user, assistantReady } = useAppContext();
+  const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
   // A reload of the page leaves the bar as it was.
   const [first] = useState(() => (assistantReady && user.operator ? keptConversation('open', user.id) : undefined));
@@ -76,6 +78,7 @@ export function AskBar() {
       >
         {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
         <span>{news ? news.text : assistantReady && user.operator ? 'Search or ask' : 'Search'}</span>
+        {news?.answer ? <b className="ask-answer">{t('ASK_CALL_REPLY')}</b> : null}
         <kbd>⌘/Ctrl K</kbd>
       </button>
       {wish ? (

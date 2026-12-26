@@ -7,23 +7,52 @@
 .ask-call {
   position: fixed;
   z-index: 100;
-  color: var(--desktop-ink);
-  font-size: 0.9375rem;
-}
-.ask-call > section {
-  display: grid;
   box-sizing: border-box;
-  gap: 14px;
-  padding: 16px;
+  padding: 14px;
   overflow: hidden auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  border-radius: 18px;
-  background: var(--desktop-menu-surface);
-  box-shadow: 0 18px 40px rgb(0 0 0 / 28%);
-  backdrop-filter: var(--desktop-search-menu-filter);
+  border-radius: 20px;
+  background: rgb(from var(--desktop-menu-surface) r g b / 0.6);
+  backdrop-filter: var(--desktop-menu-filter);
+  box-shadow: 0 18px 40px rgb(0 0 0 / 30%);
+  color: var(--desktop-ink);
+  font-size: 0.9375rem;
+  transform-origin: var(--ask-from) -28px;
 }
-.ask-call-note {
+.ask-call[data-state="open"] {
+  animation: ask-call-in 480ms var(--orbis-bounce);
+}
+.ask-call[data-state="closed"] {
+  animation: ask-call-out 220ms cubic-bezier(0.4, 0, 0.6, 1) forwards;
+}
+.ask-call-count {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 32px;
+}
+.ask-call-count + .ask-permission > .ask-permission-top {
+  padding-inline-end: 88px;
+}
+:is(.ask-call, .ask-call-note) > .ask-permission {
+  gap: 14px;
+  padding: 0;
+  border-radius: 0;
+  background: none;
+}
+.ask-call > .ask-permission {
+  animation: none;
+}
+.ask-call .ask-answers {
+  padding-top: 0;
+}
+.ask-call > .ask-note {
+  margin: 14px 0 0;
+}
+.ask-call-note:has(> .ask-permission) {
   display: grid;
   gap: 12px;
   min-width: 0;
@@ -32,8 +61,8 @@
 .ask-call-top {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  min-width: 0;
   color: var(--desktop-muted);
   font-size: 0.875rem;
   line-height: 20px;
@@ -41,6 +70,7 @@
 .ask-call-top > button {
   display: flex;
   align-items: center;
+  gap: 2px;
   min-width: 0;
   min-height: 0;
   padding: 0;
@@ -49,39 +79,36 @@
   color: inherit;
   font: inherit;
 }
-.ask-call-open {
-  gap: 2px;
-}
-.ask-call-open > b {
+.ask-call-top b {
   font-weight: 600;
 }
-.ask-call-top > span:not(.ask-mark) {
-  flex: none;
-  margin-inline-start: auto;
+.ask-call-top > .ask-call-count {
+  position: static;
+  line-height: inherit;
 }
-.ask-call .ask-call-later {
-  flex: none;
-  justify-content: center;
-  width: 32px;
-  height: 32px;
-  margin: -6px -7px -6px auto;
-  border-radius: 10px;
-}
-.ask-call-top > span:not(.ask-mark) + .ask-call-later {
-  margin-inline-start: 0;
-}
-.ask-call-later:hover {
-  background: var(--ask-fill);
-}
-:is(.ask-call, .ask-call-note) .ask-permission {
-  padding: 0;
-  border-radius: 0;
-  background: none;
-}
-@media (hover: none) and (pointer: coarse) {
-  .ask-call .ask-call-later {
-    width: 44px;
-    height: 44px;
-    margin: -12px -13px -12px auto;
+@keyframes ask-call-in {
+  from {
+    opacity: 0;
+    scale: 0.5 0.2;
   }
+  30% {
+    opacity: 1;
+  }
+}
+@keyframes ask-call-out {
+  60% {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    scale: 0.5 0.14;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-call[data-state] {
+    animation: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .ask-call[data-state] {
+  animation: none;
 }

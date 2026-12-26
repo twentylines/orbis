@@ -68,8 +68,6 @@ it('asks for one thing after the other out of the field, and goes once all is an
   rerender(call([request]));
   await userEvent.click(screen.getByRole('button', { name: 'The big one' }));
   expect(said.onAnswer).toHaveBeenCalledWith(request, { options: ['big'] });
-  await userEvent.click(screen.getByRole('button', { name: 'ASK_CALL_ANSWER. ASK_CALL_OPEN' }));
-  expect(said.onOpen).toHaveBeenCalledOnce();
   rerender(call([]));
   expect(popup()).toBeNull();
 });
@@ -77,10 +75,22 @@ it('asks for one thing after the other out of the field, and goes once all is an
 it('stays aside once it was put aside, until something new is asked', async () => {
   const [first, second] = [action('Restart Jellyfin'), action('Update Immich')];
   const { rerender } = render(call([first]));
-  await userEvent.click(screen.getByRole('button', { name: 'ASK_CALL_LATER' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Allow: Restart Jellyfin' }));
+  expect(popup()).not.toBeNull();
+  await userEvent.click(document.body);
   expect(popup()).toBeNull();
   rerender(call([first, second]));
   expect(screen.getByRole('button', { name: 'Allow: Update Immich' })).toBeVisible();
+  await userEvent.keyboard('{Escape}');
+  expect(popup()).toBeNull();
+});
+
+it('is not put aside by a press beside it while something is written into it', async () => {
+  const written = { ...request, id: 'r2', options: [], fields: [{ name: 'user', label: 'User name', isSecret: false }] };
+  render(call([written]));
+  await userEvent.type(screen.getByLabelText('User name'), 'anna');
+  await userEvent.click(document.body);
+  expect(screen.getByLabelText('User name')).toHaveValue('anna');
 });
 
 it('is a notification where there is no field, or while something lies over it, and never both', async () => {
@@ -88,6 +98,8 @@ it('is a notification where there is no field, or while something lies over it, 
   const { rerender, unmount } = render(call([first], false));
   expect(await screen.findByRole('button', { name: 'Allow: Restart Jellyfin' })).toBeVisible();
   expect(popup()).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'ASK_CALL_OK. ASK_CALL_OPEN' }));
+  expect(said.onOpen).toHaveBeenCalledOnce();
   rerender(call([], false));
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Allow: Restart Jellyfin' })).toBeNull(), { timeout: 3000 });
   unmount();
@@ -98,4 +110,6 @@ it('is a notification where there is no field, or while something lies over it, 
   act(() => void vi.advanceTimersByTime(750));
   expect(document.querySelectorAll('.ask-call, .ask-call-note')).toHaveLength(1);
   expect(popup()).toBeNull();
+  act(() => screen.getByRole('button', { name: 'ASK_CALL_REPLY' }).click());
+  expect(popup()).toHaveTextContent('Restart Jellyfin');
 });

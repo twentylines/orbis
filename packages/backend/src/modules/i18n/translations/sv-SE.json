@@ -522,5 +522,6 @@
   "ASK_CALL_ANSWER": "Har en fråga",
   "ASK_CALL_COUNT": "{{number}} väntar",
   "ASK_CALL_LATER": "Senare",
-  "ASK_CALL_OPEN": "Öppna"
+  "ASK_CALL_OPEN": "Öppna",
+  "ASK_CALL_REPLY": "Svara"
 }

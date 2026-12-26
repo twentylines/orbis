@@ -521,5 +521,6 @@
   "ASK_CALL_ANSWER": "Има питање",
   "ASK_CALL_COUNT": "На чекању: {{number}}",
   "ASK_CALL_LATER": "Касније",
-  "ASK_CALL_OPEN": "Отвори"
+  "ASK_CALL_OPEN": "Отвори",
+  "ASK_CALL_REPLY": "Одговори"
 }

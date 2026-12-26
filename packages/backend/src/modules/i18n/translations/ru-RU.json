@@ -522,5 +522,6 @@
   "ASK_CALL_ANSWER": "Есть вопрос",
   "ASK_CALL_COUNT": "Ожидают: {{number}}",
   "ASK_CALL_LATER": "Позже",
-  "ASK_CALL_OPEN": "Открыть"
+  "ASK_CALL_OPEN": "Открыть",
+  "ASK_CALL_REPLY": "Ответить"
 }

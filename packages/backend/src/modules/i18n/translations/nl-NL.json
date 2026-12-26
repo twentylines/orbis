@@ -521,5 +521,6 @@
   "ASK_CALL_ANSWER": "Heeft een vraag",
   "ASK_CALL_COUNT": "{{number}} wachten",
   "ASK_CALL_LATER": "Later",
-  "ASK_CALL_OPEN": "Openen"
+  "ASK_CALL_OPEN": "Openen",
+  "ASK_CALL_REPLY": "Antwoord"
 }

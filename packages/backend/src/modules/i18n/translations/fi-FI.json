@@ -521,5 +521,6 @@
   "ASK_CALL_ANSWER": "Kysyy jotain",
   "ASK_CALL_COUNT": "{{number}} odottaa",
   "ASK_CALL_LATER": "Myöhemmin",
-  "ASK_CALL_OPEN": "Avaa"
+  "ASK_CALL_OPEN": "Avaa",
+  "ASK_CALL_REPLY": "Vastaa"
 }

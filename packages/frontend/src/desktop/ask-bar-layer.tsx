@@ -144,9 +144,12 @@ export function AskBarLayer({
   const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes });
   const { working, waits, step, view } = ask;
   const { t } = useTranslation();
-  const call = t(ask.waiting[0]?.type === 'request' ? 'ASK_CALL_ANSWER' : 'ASK_CALL_OK');
+  const [asking, setAsking] = useState(false);
+  const [asked] = ask.waiting;
+  const call = !asking && asked ? asked.title : t(asked?.type === 'request' ? 'ASK_CALL_ANSWER' : 'ASK_CALL_OK');
+  const answer = waits && !asking;
   const news = open || view !== 'chat' || !ask.isLoaded ? undefined : waits ? call : working ? (step ?? 'Working on it') : 'Answer ready';
-  useEffect(() => onNews(news ? { text: news, working: working && !waits } : undefined), [news, working, waits, onNews]);
+  useEffect(() => onNews(news ? { text: news, working: working && !waits, answer } : undefined), [news, working, waits, answer, onNews]);
   const { user } = useAppContext();
   const looked = open && view === 'chat' ? ask.current : null;
   useEffect(() => {
@@ -522,6 +525,7 @@ export function AskBarLayer({
           onDecide={ask.decide}
           onAnswer={ask.answer}
           onOpen={onOpen}
+          onShow={setAsking}
         />
       </>
     );
