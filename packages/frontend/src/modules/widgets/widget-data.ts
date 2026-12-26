@@ -314,6 +314,17 @@ export function useThemeName() {
   return look?.theme ? look.id : 'orbis';
 }
 
+/** The name and the sizes of a widget, and a way to read its values again when they come from the server. */
+export function useWidgetAbout(id: string | undefined) {
+  const client = useQueryClient();
+  const { data } = useQuery({ ...contentOptions(id ?? ''), enabled: id !== undefined });
+  const keys = data ? sourceQueries([...data.manifest.data, ...ownNames(data.manifest)], data, true).map(({ queryKey }) => queryKey) : [];
+  const refresh = () => {
+    for (const queryKey of keys) void client.refetchQueries({ queryKey });
+  };
+  return { name: data?.manifest.name, sizes: data?.manifest.sizes ?? [], refresh: keys.length ? refresh : undefined };
+}
+
 /** Lists whose entries have a name people know. A widget that shows one can be told to show a single entry. */
 const choiceLists = ['disks', 'ai-tools'] as const;
 const choiceList = ({ data }: WidgetManifest) => choiceLists.find((name) => data.includes(name));

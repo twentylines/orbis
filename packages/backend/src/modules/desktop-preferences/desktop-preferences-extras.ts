@@ -2,7 +2,7 @@ import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import { homeGridSchema } from '@runtipi/common/schemas/workspace-layout';
 import { type } from 'arktype';
-import { desktopIconsSchema } from './desktop-preferences.dto';
+import { desktopIconsSchema, desktopWidgetsSchema } from './desktop-preferences.dto';
 import { usableOwnColours } from './own-colours.schema';
 
 /**
@@ -13,6 +13,7 @@ import { usableOwnColours } from './own-colours.schema';
 const extras = [
   { within: 'workspace', key: 'grid', section: 'dashboard', schema: homeGridSchema, beside: ['order', 'hidden', 'wide'] },
   { within: 'workspace', key: 'desktopIcons', section: 'dashboard', schema: desktopIconsSchema },
+  { within: 'workspace', key: 'desktopWidgets', section: 'dashboard', schema: desktopWidgetsSchema },
   { key: 'colours', section: 'themes', schema: usableOwnColours },
 ] as const satisfies readonly Extra[];
 

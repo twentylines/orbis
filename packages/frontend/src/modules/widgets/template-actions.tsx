@@ -43,6 +43,7 @@ export type InstalledApp = MyAppsDto['installed'][number];
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
   | { kind: 'add-link'; app?: undefined }
+  | { kind: 'add-widget'; app?: undefined }
   | { kind: 'install'; urn: string; app?: undefined }
   | (IconQuestion & { app?: undefined })
   | { kind: 'update-all'; app?: undefined };
@@ -88,10 +89,10 @@ export function useTemplateActions(given?: ShellActions): {
   able: (action: string) => boolean;
   /** Whether a line that switches something is on now. Undefined for everything else. */
   ticked: (action: ViewAction) => boolean | undefined;
-  /** Puts an icon into the bin without asking, as dropping it there does. */
-  discard: (id: string) => void;
-  /** Puts an icon from the bin where it was dropped. */
-  takeBack: (id: string, place: { x: number; y: number }) => void;
+  /** Puts icons into the bin without asking, as dropping them there does. */
+  discard: (ids: string[]) => void;
+  /** Puts icons from the bin where they were dropped. */
+  takeBack: (ids: string[], place: { x: number; y: number }) => void;
   question: ReactNode;
 } {
   const navigate = useNavigate();
@@ -313,8 +314,8 @@ export function useTemplateActions(given?: ShellActions): {
   return {
     press,
     able,
-    discard: (id) => throwAway(id, icons),
-    takeBack: (id, place) => takeOut(id, place, icons),
+    discard: (ids) => throwAway(ids, icons),
+    takeBack: (ids, place) => takeOut(ids, place, icons),
     ticked: ({ action, target }) => (action === 'toggle-sounds' ? sounds.enabled : action === 'sort-icons' ? target === order : undefined),
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (

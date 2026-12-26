@@ -55,6 +55,22 @@ describe('installed themes', () => {
     for (const file of ['installed.json', 'accounts/7.json', `packs/${digest}.orbis`]) expect((await fs.stat(themes(file))).mode & 0o777).toBe(0o600);
   });
 
+  it('know whether their desktop has a bin and widgets', async () => {
+    const store = start();
+    const shell = (inside: string) =>
+      `<part name="desktop.icons">${inside}</part><slot name="windows"/><part name="taskbar"><part name="taskbar.start">Start</part><repeat items="windows"><part name="taskbar.task">{title}</part></repeat><slot name="tray"/></part>`;
+    expect(await store.desktopOf(7)).toEqual({ bin: false, widgets: false });
+    await store.install(folder('hills', '1.0.0', { 'templates/shell.html': `<slot name="widgets"/>${shell('')}` }), 'file');
+    await store.choose(7, { theme: 'hills', mode: null });
+    expect(await store.desktopOf(7)).toEqual({ bin: false, widgets: true });
+    await store.install(
+      folder('dunes', '1.0.0', { 'templates/shell.html': shell('<part name="desktop.icon" action="open-page" target="bin">Bin</part>') }),
+      'file',
+    );
+    await store.choose(7, { theme: 'dunes', mode: null });
+    expect(await store.desktopOf(7)).toEqual({ bin: true, widgets: false });
+  });
+
   it('does not let the store replace a copy that was installed from a file', async () => {
     const store = start();
     await store.install(folder('hills'), 'file');

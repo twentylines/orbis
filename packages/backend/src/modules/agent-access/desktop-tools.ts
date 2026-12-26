@@ -1,3 +1,5 @@
+import { type DesktopWidget, furthestDesktopWidget, maximumDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
+import { deskSizes } from '@runtipi/common/schemas/theme/basics';
 import { drawnPlaces, maximumPlacements, placeSizes, type WidgetPlacement } from '@runtipi/common/schemas/widgets';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import { toolbarActionIds } from '@runtipi/common/schemas/workspace-layout';
@@ -16,6 +18,7 @@ import {
   cards,
   checkedState,
   type Desk,
+  deskWidgets,
   firstIcons,
   fullSize,
   homeIds,
@@ -241,6 +244,12 @@ const cardNames: (Named & { card: CardId })[] = (Object.keys(cards) as CardId[])
 const spans = (size: WidgetSize, columns: number, card?: CardId) =>
   size === 'small' ? 1 : card === 'applications' && size === 'large' ? Math.min(4, columns) : 2;
 
+function meant(text: string) {
+  const key = plainName(text.replace(/\b(widget|card|app|tile)\b/gi, ''));
+  if (Object.hasOwn(otherWords, key)) return otherWords[key] as string;
+  return /\b(widget|card|tile)\b/i.test(text) ? text.replace(/\s*\b(widget|card|tile)\b\s*/gi, '') : text;
+}
+
 type Thing =
   | { kind: 'tile'; id: string; name: string; sizes: readonly WidgetSize[]; widget?: string }
   | { kind: 'widget'; id: string; name: string; sizes: readonly WidgetSize[] }
@@ -249,12 +258,7 @@ type Thing =
 /** What somebody means by a word: something on Home, a widget or an app. "storage" is the space on the disks, never the card with the last tasks. */
 function thing(wanted: unknown, state: State, desk: Desk, instance = false): Thing {
   const text = String(wanted).trim();
-  const key = plainName(text.replace(/\b(widget|card|app|tile)\b/gi, ''));
-  const word = Object.hasOwn(otherWords, key)
-    ? (otherWords[key] as string)
-    : /\b(widget|card|tile)\b/i.test(text)
-      ? text.replace(/\s*\b(widget|card|tile)\b\s*/gi, '')
-      : text;
+  const word = meant(text);
   const here = homeView(state, desk).tiles;
   const byId = here.find(({ id }) => id === text && !isCard(text));
   if (byId?.widget) {
@@ -583,6 +587,72 @@ function changeIcons(desk: Desk, input: Input): Planned {
   return { next, note: 'Places outside of the screen flow in with the other icons.' };
 }
 
+const noDeskWidgets =
+  'The look in use has no widgets on a desktop. Themes with a desktop of icons can have them, such as Orbis XP and Orbis 2000: choose_look chooses one. In this look, use change_home.';
+async function changeDeskWidgets(desk: Desk, input: Input, api: AgentApi): Promise<Planned> {
+  if (!desk.hasWidgets) throw new ToolError(noDeskWidgets);
+  const changes = (input.changes ?? []) as Input[];
+  if (!changes.length && !input.reset) throw new ToolError('Say what to change: changes or reset.');
+  const next = edit(desk);
+  const { workspace } = next.preferences;
+  if (input.reset) delete workspace.desktopWidgets;
+  let widgets = deskWidgets(next);
+  const nameOf = ({ widget }: DesktopWidget) => desk.widgets.find(({ id }) => id === widget)?.name ?? widget;
+  for (const { do: does = 'add', widget: wanted, size, only, side, x, y } of changes) {
+    const text = String(wanted).trim();
+    const byKey = widgets.find(({ key }) => key === text);
+    const known = byKey ? undefined : find(meant(text), desk.widgets);
+    if (!byKey && !known) throw new ToolError(`There is no widget called "${text}". There are ${listed(desk.widgets)}.`);
+    const here = byKey ? [byKey] : widgets.filter(({ widget }) => widget === known?.id);
+    const name = byKey ? nameOf(byKey) : String(known?.name);
+    if (does !== 'add') {
+      if (!here.length)
+        throw new ToolError(`${name} is not on the desktop. There now: ${widgets.map(nameOf).join(', ') || 'nothing'}. do add puts it there.`);
+      if (here.length > 1)
+        throw new ToolError(
+          `${name} is on the desktop ${here.length} times. Name one by its id: ${here.map((one) => `${one.key} (${one.size})`).join(', ')}.`,
+        );
+    }
+    const [current] = does === 'add' ? [] : here;
+    if (does === 'remove') {
+      widgets = widgets.filter((one) => one !== current);
+      continue;
+    }
+    const id = current?.widget ?? byKey?.widget ?? known?.id ?? '';
+    const own = desk.widgets.find((one) => one.id === id)?.sizes ?? [];
+    const sizes = deskSizes.filter((one) => own.includes(one));
+    if (does === 'change' && [size, only, side, x, y].every((value) => value === undefined))
+      throw new ToolError(`Say what changes about ${name}: size, side with x and y, or only.`);
+    if (size !== undefined && !sizes.some((one) => one === size)) throw new ToolError(`${name} has the sizes ${sizes.join(', ')}, not ${size}.`);
+    const kept = (size as DesktopWidget['size'] | undefined) ?? current?.size ?? sizes[0];
+    if (!kept) throw new ToolError(`${name} has no size that fits on the desktop.`);
+    if (!current && widgets.length >= maximumDesktopWidgets)
+      throw new ToolError(`The desktop holds ${maximumDesktopWidgets} widgets. Remove one first.`);
+    const moves = [side, x, y].some((value) => value !== undefined);
+    if (moves && ((x ?? current?.at?.x) === undefined || (y ?? current?.at?.y) === undefined))
+      throw new ToolError('Give x and y together. x counts from the side, y from the top.');
+    let shows = current?.only;
+    if (only !== undefined) {
+      const choices = await choicesOf(api, id, desk);
+      if (!choices.length) throw new ToolError(`${name} cannot show just one thing. Leave out only.`);
+      shows = only === 'all' ? undefined : choices.find((one) => plainName(one) === plainName(String(only)));
+      if (only !== 'all' && !shows) throw new ToolError(`${name} can show only one of ${choices.join(', ')}, or all.`);
+    }
+    const at = moves
+      ? {
+          from: (side as 'left' | 'right' | undefined) ?? current?.at?.from ?? 'right',
+          x: Number(x ?? current?.at?.x),
+          y: Number(y ?? current?.at?.y),
+        }
+      : current?.at;
+    const key = current?.key ?? revisionOf([desk.revision, id, widgets.map((one) => one.key)]).slice(0, 16);
+    const placed: DesktopWidget = { key, widget: id, size: kept, ...(at && { at }), ...(shows !== undefined && { only: shows }) };
+    widgets = current ? widgets.map((one) => (one === current ? placed : one)) : [...widgets, placed];
+  }
+  if (changes.length) workspace.desktopWidgets = widgets;
+  return { next, note: 'Icons and other widgets are never covered, so a widget can stand a little beside the place that was asked for.' };
+}
+
 export type Look = {
   title: string;
   description: string;
@@ -697,6 +767,32 @@ const changing: Record<string, Look> = {
     },
     plan: changeIcons,
   },
+  change_desktop_widgets: {
+    title: 'Change the desktop widgets',
+    description:
+      'The widgets on the desktop of a classic theme, beside its icons. Home is change_home. {changes:[{do:"add", widget:"disks", size:"medium"}, {do:"change", widget:"clock", side:"right", x:12, y:200}, {do:"remove", widget:"system-load"}]}. get_desktop shows them.',
+    input: {
+      changes: {
+        type: 'array',
+        maxItems: 40,
+        items: {
+          type: 'object',
+          required: ['widget'],
+          properties: {
+            do: { type: 'string', enum: ['add', 'change', 'remove'], description: 'add if left out' },
+            widget: { ...item, description: 'By name, or by the id of one that is there' },
+            size: { type: 'string', enum: [...deskSizes] },
+            side: { type: 'string', enum: ['left', 'right'], description: 'Which side x counts from. right if left out' },
+            x: pixels('Pixels from that side', 0, furthestDesktopWidget),
+            y: pixels('Pixels from the top. Without a place it lines up at the right.', 0, furthestDesktopWidget),
+            only: { ...item, description: 'The one disk or service the widget shows, or all' },
+          },
+        },
+      },
+      reset: { type: 'boolean', description: 'The ones a new desktop starts with' },
+    },
+    plan: changeDeskWidgets,
+  },
 };
 
 const summary = {
@@ -726,6 +822,20 @@ const summary = {
       recycle_bin: icons.filter(({ binned }) => binned).map(({ id, name }) => ({ id, name })),
     };
   },
+  widgets: (desk: Desk) =>
+    desk.hasWidgets
+      ? {
+          on_desktop: deskWidgets(desk).map(({ key, widget, size, at, only }) => ({
+            id: key,
+            widget,
+            name: desk.widgets.find(({ id }) => id === widget)?.name ?? widget,
+            size,
+            ...(at ? { side: at.from, x: at.x, y: at.y } : { place: 'in line at the right' }),
+            ...(only !== undefined && { shows_only: only }),
+          })),
+          can_be_added: desk.widgets.map(({ id, name, sizes }) => ({ widget: id, name, sizes: deskSizes.filter((one) => sizes.includes(one)) })),
+        }
+      : 'This look has no widgets on a desktop. They are on Home, see get_home.',
 };
 const parts = Object.keys(summary);
 
@@ -735,7 +845,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
     prepares: true,
     title: 'Look at the desktop',
     description:
-      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars and desktop icons. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and themes in get_look, the rest in get_desktop_preferences.',
+      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars, desktop icons and desktop widgets. Change it with change_windows, set_wallpaper, change_bars, change_desktop_icons and change_desktop_widgets. Home is in get_home, colours and themes in get_look, the rest in get_desktop_preferences.',
     input: { show: { type: 'array', maxItems: parts.length, items: { type: 'string', enum: parts }, description: 'All if left out' } },
     run: async ({ show }, { api }) => {
       const wanted = (show ?? Object.keys(summary)) as string[];

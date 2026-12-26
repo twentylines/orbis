@@ -11,7 +11,8 @@ let service: DesktopPreferencesService;
 const { workspace } = DEFAULT_DESKTOP_PREFERENCES;
 const grid = { version: 1 as const, wide: { columns: 6 as const, tiles: [{ id: 'activity', x: 4 }] } };
 const desktopIcons = { since: 20, places: { 'app:maps:store': [2, 3] as [number, number] } };
-const arranged: DesktopPreferences = { ...DEFAULT_DESKTOP_PREFERENCES, workspace: { ...workspace, grid, desktopIcons } };
+const desktopWidgets = [{ key: 'firstclock', widget: 'clock', size: 'small' as const, at: { from: 'right' as const, x: 12, y: 40 } }];
+const arranged: DesktopPreferences = { ...DEFAULT_DESKTOP_PREFERENCES, workspace: { ...workspace, grid, desktopIcons, desktopWidgets } };
 const main = () => path.join(root, 'state/desktop/7.json');
 const extras = () => path.join(root, 'state/desktop-extras/7.json');
 const json = async (file: string) => JSON.parse(await fs.readFile(file, 'utf8'));
@@ -58,6 +59,7 @@ it('brings everything back after the published build was used, unless Home was c
   const { workspace } = await service.read(7);
   expect(workspace?.grid).toBeUndefined();
   expect(workspace?.desktopIcons).toEqual(desktopIcons);
+  expect(workspace?.desktopWidgets).toEqual(desktopWidgets);
 });
 
 it('stays when a page of the published build saves everything it knows, unless Home was changed there', async () => {
@@ -67,7 +69,7 @@ it('stays when a page of the published build saves everything it knows, unless H
   await service.write(7, { ...old, density: 'compact' }, client);
   expect(await service.read(7)).toMatchObject({ density: 'compact', workspace: arranged.workspace });
   await service.write(7, { ...old, workspace: { ...workspace, hidden: ['storage'] } }, client);
-  expect((await service.read(7)).workspace).toEqual({ ...workspace, hidden: ['storage'], desktopIcons });
+  expect((await service.read(7)).workspace).toEqual({ ...workspace, hidden: ['storage'], desktopIcons, desktopWidgets });
   await service.write(7, old, { ...client, reset: true });
   expect((await service.read(7)).workspace).toEqual(workspace);
 });
@@ -94,7 +96,7 @@ it('only misses an entry that is broken or comes from a later version, and keeps
   stored.values['workspace.grid'].value = { version: 9 };
   stored.values['appearance.later'] = { value: 'glow' };
   await fs.writeFile(extras(), JSON.stringify(stored));
-  expect((await service.read(7)).workspace).toEqual({ ...workspace, desktopIcons });
+  expect((await service.read(7)).workspace).toEqual({ ...workspace, desktopIcons, desktopWidgets });
   await service.write(7, arranged);
   expect((await json(extras())).values['appearance.later']).toEqual({ value: 'glow' });
   await fs.writeFile(extras(), '{"version":1,"gen');

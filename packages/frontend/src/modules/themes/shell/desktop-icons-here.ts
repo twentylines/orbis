@@ -7,7 +7,7 @@ import {
   firstIcons,
   isRemoved,
   keepPlaces,
-  moveIcon,
+  moveIcons,
   shownPlaces,
   type Cell,
   type DesktopIcons,
@@ -19,13 +19,16 @@ import { measureIcons } from './icon-grid';
 
 export type DesktopIconsHere = {
   movable: boolean;
+  /** They scroll with the widgets below them. */
+  scrolls: boolean;
   /** An icon hangs over the bin. */
   hovered: boolean;
   hover: (over: boolean) => void;
   rows: (list: string) => WidgetRow[];
   styleOf: (id: string | undefined) => CSSProperties | undefined;
-  drop: (id: string, place: NonNullable<DropOn>) => void;
-  remove: (id: string) => void;
+  /** The first of them is the one under the pointer. */
+  drop: (ids: string[], place: NonNullable<DropOn>) => void;
+  remove: (ids: string[]) => void;
 };
 
 /** The icons of a desktop with a Recycle Bin: which there are and where they stand. Without a bin all of it stays as the theme lists it. */
@@ -33,6 +36,7 @@ export function useDesktopIcons({
   on,
   lists,
   small,
+  scrolls,
   area,
   sorted,
   discard,
@@ -41,10 +45,11 @@ export function useDesktopIcons({
   on: boolean;
   lists: Partial<Record<string, readonly WidgetRow[]>>;
   small: boolean;
+  scrolls: boolean;
   area: { width: number; height: number };
   sorted: boolean;
-  discard: (id: string) => void;
-  remove: (id: string) => void;
+  discard: (ids: string[]) => void;
+  remove: (ids: string[]) => void;
 }): DesktopIconsHere {
   const { preferences, update, syncState } = useDesktopPreferences();
   const { workspace } = preferences;
@@ -97,6 +102,7 @@ export function useDesktopIcons({
 
   return {
     movable: on,
+    scrolls,
     hovered,
     hover,
     rows,
@@ -107,14 +113,14 @@ export function useDesktopIcons({
       // The icons from before stay where they are, so a new one comes after all of them.
       return icons && !sorted && id?.startsWith('app:') && !pinnedApps.includes(id.slice(4)) ? { order: 1 } : undefined;
     },
-    drop: (id, place) => {
-      if ('bin' in place) return discard(id);
+    drop: (ids, place) => {
+      if ('bin' in place) return discard(ids);
       const now = measureIcons();
       if (!now || small || !installed) return;
       const wanted = now.cellAt(place.x, place.y);
-      const before = now.cells.get(id);
+      const before = now.cells.get(ids[0] ?? '');
       if (before && before.join() === wanted.join()) return;
-      save(moveIcon(icons ?? firstIcons(installed), id, wanted, now.cells, now));
+      save(moveIcons(icons ?? firstIcons(installed), ids, wanted, now.cells, now));
     },
   };
 }

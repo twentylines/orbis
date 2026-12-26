@@ -62,6 +62,7 @@ const direct: Record<string, string[]> = {
   change_bars: ['PUT desktop-preferences'],
   set_wallpaper: ['PUT desktop-preferences'],
   change_desktop_icons: ['PUT desktop-preferences'],
+  change_desktop_widgets: ['PUT desktop-preferences'],
   back_up_to_memory_lane: ['POST system-backups/history'],
   schedule_memory_lane: ['POST system-backups/history/schedule'],
   search_memory_lane: ['POST system-backups/history/search'],

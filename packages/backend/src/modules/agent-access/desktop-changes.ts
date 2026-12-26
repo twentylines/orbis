@@ -120,12 +120,13 @@ export function onlyLook({ preferences, clear }: Values): boolean {
 }
 
 /** What the theme of the account decides. Settings for it change nothing, so nobody is offered them. */
-export async function decidedParts(api: AgentApi): Promise<{ parts: LookPart[]; classic: boolean }> {
+export async function decidedParts(api: AgentApi): Promise<{ parts: LookPart[]; classic: boolean; widgets: boolean }> {
   const chosen = await api.get('/themes/mine').catch(() => null);
   const named = isRecord(chosen) && Array.isArray(chosen.decides) ? chosen.decides : [];
   return {
     parts: named.filter((part): part is LookPart => typeof part === 'string' && Object.hasOwn(lookParts, part)),
     classic: isRecord(chosen) && chosen.bin === true,
+    widgets: isRecord(chosen) && chosen.widgets === true,
   };
 }
 

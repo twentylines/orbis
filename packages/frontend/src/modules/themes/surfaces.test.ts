@@ -107,6 +107,7 @@ const surfaces: Record<string, Surface> = {
   'modules/themes/session/session-screen.tsx': { parts: ['skip', 'notice'], template: 'shutdown' },
   'modules/themes/shell/address-field.tsx': { parts: ['window.address.field', 'menu', 'menu.item'] },
   'modules/themes/shell/clock-calendar.tsx': { parts: ['popover', 'calendar'] },
+  'modules/themes/shell/desktop-widgets.tsx': { parts: ['desktop.widgets', 'desktop.widget'] },
   'modules/themes/shell/menu-lines.tsx': { parts: ['menu', 'menu.item'], template: 'menu.app' },
   'modules/themes/shell/question.tsx': { inside: 'components/ui/Dialog/Dialog.tsx' },
   'modules/themes/shell/right-click.tsx': { inside: 'modules/themes/shell/menu-lines.tsx' },

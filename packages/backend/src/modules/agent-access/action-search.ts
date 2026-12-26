@@ -31,6 +31,7 @@ const aliases: Record<string, string> = {
   change_bars: 'menu bar top bar bottom bar dock taskbar order hide',
   set_wallpaper: 'background picture desktop image dim blur',
   change_desktop_icons: 'desktop icons recycle bin restore',
+  change_desktop_widgets: 'desktop widgets clock add remove move resize place classic theme',
   save_desktop_preferences: 'undo look appearance desktop settings',
   get_memory_lane: 'backups history moments snapshots time machine last next schedule recovery key',
   browse_memory_lane: 'backup contents files folders yesterday',

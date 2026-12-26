@@ -12,12 +12,16 @@ import { CommandSearch } from '@/desktop/command-search';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
 import { TrayFormContext } from '@/desktop/tray-form';
 import { useTopWindow } from '@/desktop/window-stack';
-import { ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
+import { AskAppContext, ShellActionsContext, useTemplateActions } from '@/modules/widgets/template-actions';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
-import { useDesktopIcons, type DesktopIconsHere } from './desktop-icons-here';
+import { DesktopIcon } from './desktop-icon';
+import { useDesktopIcons } from './desktop-icons-here';
 import { CarriedIcon } from './carried-icon';
-import { binIcon, useBinDrag, useIconDrag } from './icon-drag';
+import { useBinDrag } from './icon-drag';
+import { createIconSelection } from './icon-selection';
+import { SelectionBox } from './selection-box';
+import { DesktopWidgets } from './desktop-widgets';
 import { orderIcons, useIconOrder } from './icon-order';
 import { useThemeScope } from '../templates/theme-scope';
 import { useLook } from '../active-look';
@@ -28,7 +32,7 @@ import { windowActionsOf } from '../workspace/workspace-actions';
 import { stackId, windowName, type PageWindow, type PageWorkspace } from '../workspace/page-workspace';
 import { ClockButton } from './clock-calendar';
 import { createPictures, SmallPictures, type Icons } from './pictures';
-import { iconIdOf, pressOf, StartItem, statusOf, usesPart, type Part } from './shell-parts';
+import { pressOf, StartItem, usesPart, usesSlot, type Part } from './shell-parts';
 import { RightClick, type Menus, type MenuWindow } from './right-click';
 import { SearchField, SearchKeys, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
@@ -155,59 +159,6 @@ function TaskGroup({
   );
 }
 
-function DesktopIcon({
-  node,
-  twice,
-  open,
-  icons,
-  children,
-}: {
-  node: Part;
-  twice: boolean;
-  open: () => void;
-  icons: DesktopIconsHere;
-  children: ReactNode;
-}) {
-  const [chosen, setChosen] = useState(false);
-  const touched = useRef(false);
-  const id = iconIdOf(node);
-  const removable = Boolean(id && !id.startsWith('page:'));
-  const { start, dragged } = useIconDrag({ id, movable: icons.movable, removable, over: icons.hover, drop: icons.drop });
-  return (
-    <button
-      type="button"
-      part="desktop.icon"
-      className="shell-control"
-      data-icon={id}
-      data-state={chosen || (icons.hovered && id === binIcon) ? 'active' : undefined}
-      style={icons.styleOf(id)}
-      {...statusOf(node.row)}
-      {...own(node.classes)}
-      onPointerDown={(event) => {
-        touched.current = event.pointerType === 'touch';
-        if (twice && event.button === 2) setChosen(true);
-        start(event);
-      }}
-      onBlur={() => setChosen(false)}
-      onKeyDown={(event) => {
-        if (event.key !== 'Delete' || !id || !icons.movable) return;
-        event.preventDefault();
-        icons.remove(id);
-      }}
-      onClick={({ detail }) => {
-        if (dragged()) setChosen(twice);
-        else if (!twice || touched.current || detail === 0) open();
-        else setChosen(true);
-      }}
-      onDoubleClick={() => {
-        if (twice && !touched.current) open();
-      }}
-    >
-      {children}
-    </button>
-  );
-}
-
 function Switcher({ node, tasks, children }: { node: Part; tasks: readonly Task[]; children: ReactNode }) {
   return (
     <DropdownMenu>
@@ -306,6 +257,8 @@ export function createThemeShell({
   const picture = createPictures(icons, asset);
   const onDesktop = iconLists(shell).filter((name) => name !== 'pages');
   const hasBin = opensBin(shell);
+  const hasWidgets = usesSlot(shell, 'widgets');
+  const hasIcons = usesPart(shell, 'desktop.icons');
   const listsWindows = usesPart(shell, 'taskbar.task');
   const hasStart = usesPart(shell, 'taskbar.start');
   const hasSwitcher = usesPart(shell, 'taskbar.switcher');
@@ -340,10 +293,22 @@ export function createThemeShell({
     };
     const plain = useThemeScope(shell, given);
     const order = useIconOrder();
-    const { press, discard, takeBack, question } = useTemplateActions();
+    const ask = useContext(AskAppContext);
+    const deskActions = useMemo(() => (hasWidgets && ask ? { ...outer, 'add-widget': () => ask({ kind: 'add-widget' }) } : outer), [outer, ask]);
+    const { press, discard, takeBack, question } = useTemplateActions(deskActions);
     const { carried, copy } = useBinDrag(hasBin, takeBack);
-    const remove = (id: string) => press({ action: 'delete-icon', target: id })?.();
-    const desktop = useDesktopIcons({ on: hasBin, lists: plain.lists, small, area, sorted: order !== 'default', discard, remove });
+    const [selection] = useState(createIconSelection);
+    const remove = (ids: string[]) => press({ action: 'delete-icon', target: ids.join(' ') })?.();
+    const desktop = useDesktopIcons({
+      on: hasBin,
+      lists: plain.lists,
+      small,
+      scrolls: small && hasWidgets,
+      area,
+      sorted: order !== 'default',
+      discard,
+      remove,
+    });
     const scope = {
       ...plain,
       lists: { ...plain.lists, ...Object.fromEntries(onDesktop.map((name) => [name, orderIcons(desktop.rows(name), order)])) },
@@ -396,6 +361,7 @@ export function createThemeShell({
       press,
       slot: ({ name }) => {
         if (name === 'windows') return <div className="page-window-area shell-windows" data-window-area id="desktop-content" />;
+        if (name === 'widgets') return small && hasIcons ? null : <DesktopWidgets column={small} />;
         if (name === 'messages') return <div ref={messages} className="shell-messages" />;
         if (name === 'tray')
           return <TrayControls icons={icons} asset={asset} listed={listsWindows} logOut={endsSession ? undefined : outer['log-out']} />;
@@ -407,11 +373,20 @@ export function createThemeShell({
           case 'desktop.icon': {
             const press = pressOf(node, host);
             return press ? (
-              <DesktopIcon node={node} twice={twice} open={press} icons={desktop}>
+              <DesktopIcon node={node} twice={twice} open={press} icons={desktop} selection={selection}>
                 {children}
               </DesktopIcon>
             ) : null;
           }
+          case 'desktop.icons':
+            return small && hasWidgets ? (
+              <div className="shell-desktop">
+                <div part="desktop.icons" {...own(node.classes)}>
+                  {children}
+                </div>
+                <DesktopWidgets column />
+              </div>
+            ) : undefined;
           case 'start.item':
             return (
               <StartItem node={node} open={pressOf(node, host)}>
@@ -501,12 +476,13 @@ export function createThemeShell({
         >
           <TemplateView nodes={resolveTemplate(shell, scope, format)} host={host} />
           {carried ? <CarriedIcon ref={copy} shell={shell} scope={plain} carried={carried} host={host} /> : null}
+          {hasIcons ? <SelectionBox selection={selection} remove={(ids) => (desktop.movable ? desktop.remove(ids) : undefined)} /> : null}
         </div>
         {hasStart && open ? <StartMenu nodes={start} trigger={starter} asset={asset} picture={picture} close={() => setOpen(false)} /> : null}
         <div className="shell-search-place" data-search-place inert>
           {look?.theme?.pages.search ? <SearchKeys open={() => workspace.openPage('search')} /> : <CommandSearch />}
         </div>
-        <RightClick menus={menus} host={host} windowOf={windowOf} />
+        <RightClick menus={menus} host={host} windowOf={windowOf} actions={deskActions} selection={selection} hasBin={hasBin} />
         {question}
       </>
     );

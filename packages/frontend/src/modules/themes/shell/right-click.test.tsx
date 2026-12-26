@@ -3,6 +3,7 @@ import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
+import { createIconSelection } from './icon-selection';
 import { spotOf } from './right-click-spots';
 import { defaultMenus, RightClick, withEveryAction, type Menus } from './right-click';
 
@@ -66,6 +67,12 @@ test('every action for an app stays reachable, whatever the menu of a theme leav
   expect(lines()).not.toContain('Update');
   fireEvent.click(screen.getByRole('menuitem', { name: 'Run' }));
   expect(world.press).toHaveBeenCalledWith('open-app', 'films:store');
+});
+
+test('a widget on the desktop has a menu of its own, also over a button inside it', () => {
+  document.body.innerHTML = `<section data-desk-widget="firstclock" aria-label="Clock"><button data-app="films:store">x</button></section>`;
+  expect(spotOf(document.querySelector('button') as Element)).toEqual({ name: 'menu.widget', widget: 'firstclock', title: 'Clock' });
+  document.body.innerHTML = '';
 });
 
 test('off greys a line, and what cannot be done now is left out', () => {
@@ -151,4 +158,40 @@ test('letting go of the button that opened the menu chooses nothing', () => {
   expect(world.press).not.toHaveBeenCalled();
   fireEvent.pointerUp(first, { button: 2, clientX: 40, clientY: 16 });
   expect(world.press).toHaveBeenCalledTimes(1);
+});
+
+test('the menu of several icons offers only what fits all of them, and another icon is chosen alone', () => {
+  const selection = createIconSelection();
+  const ids = ['app:films:s', 'link:2', 'page:home'];
+  const opened = vi.fn();
+  for (const id of ids) selection.opens(id, () => opened(id));
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { enabled: false } } })}>
+      <div className="theme-shell" part="desktop">
+        <div part="desktop.icons">
+          {ids.map((id) => (
+            <button key={id} type="button" data-icon={id} data-pick={id}>
+              {id}
+            </button>
+          ))}
+        </div>
+      </div>
+      <RightClick menus={{}} host={{ asset: () => undefined }} windowOf={() => undefined} selection={selection} hasBin />
+    </QueryClientProvider>,
+  );
+  const on = (id: string) => fireEvent.contextMenu(document.querySelector(`[data-pick="${id}"]`) as Element, { clientX: 5, clientY: 5 });
+  selection.set(['app:films:s', 'link:2']);
+  on('link:2');
+  expect(screen.getByRole('menu').getAttribute('aria-label')).toBe('2 icons');
+  expect(lines()).toEqual(['Open', 'Delete']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+  expect(world.press).toHaveBeenCalledWith('delete-icon', 'link:2 app:films:s');
+  selection.set(ids);
+  on('app:films:s');
+  expect(lines()).toEqual(['Open']);
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Open' }));
+  expect(opened).toHaveBeenCalledTimes(3);
+  selection.set(['app:films:s', 'link:2']);
+  on('page:home');
+  expect([...selection.read()]).toEqual(['page:home']);
 });

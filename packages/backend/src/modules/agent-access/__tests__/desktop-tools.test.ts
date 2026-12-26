@@ -309,6 +309,79 @@ it('moves, bins and restores the icons of a classic desktop', async () => {
   expect((await icons()).on_desktop.map(({ name }) => name)).toContain('New');
 });
 
+it('adds, moves, resizes and removes the widgets on the desktop of a theme, and never touches Home', async () => {
+  const add = { changes: [{ widget: 'storage', size: 'medium', only: 'films' }] };
+  await expect(desk.use('change_desktop_widgets', add)).rejects.toThrow(/no widgets on a desktop.*change_home/);
+  desk.world.widgets = true;
+  const widgets = async () =>
+    ((await desk.use('get_desktop', { show: ['widgets'] })).widgets as { on_desktop: { id: string; widget: string }[] }).on_desktop;
+  expect(await widgets()).toEqual([
+    { id: 'firstclock', widget: 'clock', name: 'Clock', size: 'small', place: 'in line at the right' },
+    { id: 'firstload', widget: 'system-load', name: 'System load', size: 'small', place: 'in line at the right' },
+  ]);
+  const before = await home();
+  expect((await desk.plan('change_desktop_widgets', add)).effects[0]).toEqual({
+    label: 'Disks on the desktop',
+    value: 'Not on the desktop → Medium, only Films, in line at the right',
+  });
+  const added = await desk.use('change_desktop_widgets', add);
+  expect(added).toMatchObject({ verified: true, changed: true });
+  const moved = await desk.use('change_desktop_widgets', {
+    changes: [
+      { do: 'change', widget: 'clock', side: 'left', x: 300, y: 40 },
+      { do: 'change', widget: 'disks', size: 'large', only: 'all' },
+      { do: 'remove', widget: 'cpu' },
+    ],
+  });
+  expect(await widgets()).toEqual([
+    { id: 'firstclock', widget: 'clock', name: 'Clock', size: 'small', side: 'left', x: 300, y: 40 },
+    { id: expect.stringMatching(/^[a-z0-9]{16}$/), widget: 'disks', name: 'Disks', size: 'large', place: 'in line at the right' },
+  ]);
+  await desk.undo(moved);
+  expect(await widgets()).toMatchObject([{ widget: 'clock' }, { widget: 'system-load' }, { widget: 'disks', size: 'medium', shows_only: 'Films' }]);
+  await desk.undo(added);
+  expect((await desk.preferences.read(1)).workspace?.desktopWidgets).toBeUndefined();
+  expect(await home()).toEqual(before);
+});
+
+it('keeps an emptied desktop empty, and brings the first widgets back on reset', async () => {
+  desk.world.widgets = true;
+  const saved = async () => (await desk.preferences.read(1)).workspace?.desktopWidgets;
+  const emptied = await desk.use('change_desktop_widgets', {
+    changes: [
+      { do: 'remove', widget: 'clock' },
+      { do: 'remove', widget: 'system-load' },
+    ],
+  });
+  expect(emptied).toMatchObject({ verified: true });
+  expect(await saved()).toEqual([]);
+  await desk.use('change_desktop_widgets', { reset: true });
+  expect(await saved()).toBeUndefined();
+  const again = await desk.use('change_desktop_widgets', { changes: [{ do: 'remove', widget: 'clock' }] });
+  await desk.use('change_desktop_widgets', { changes: [{ widget: 'disks' }] });
+  expect((await desk.undo(again)).note).toContain('Some values changed');
+  expect((await saved())?.map(({ widget }) => widget)).toEqual(['system-load', 'disks']);
+});
+
+it('says plainly what is wrong with a change of the desktop widgets', async () => {
+  desk.world.widgets = true;
+  const change = (...changes: object[]) => desk.use('change_desktop_widgets', { changes });
+  await expect(change({ widget: 'weather' })).rejects.toThrow('There is no widget called "weather". There are ai-usage, disks');
+  await expect(change({ do: 'remove', widget: 'disks' })).rejects.toThrow('Disks is not on the desktop. There now: Clock, System load.');
+  await expect(change({ widget: 'clock' }, { do: 'remove', widget: 'clock' })).rejects.toThrow(
+    /Clock is on the desktop 2 times.*firstclock \(small\)/,
+  );
+  await expect(change({ do: 'change', widget: 'clock', x: 5 })).rejects.toThrow('Give x and y together');
+  await expect(change({ do: 'change', widget: 'clock' })).rejects.toThrow('Say what changes about Clock');
+  await expect(change({ widget: 'clock', only: 'Films' })).rejects.toThrow('cannot show just one thing');
+  await expect(change(...Array.from({ length: 23 }, () => ({ widget: 'clock' })))).rejects.toThrow('The desktop holds 24 widgets');
+  desk.answers['/widgets'] = {
+    widgets: [{ id: 'note', active: { ok: true, manifest: { id: 'note', name: 'Note', sizes: ['bar', 'small'], data: [] } } }],
+  };
+  await expect(change({ widget: 'note', size: 'large' })).rejects.toThrow('Note has the sizes small, not large.');
+  expect(desk.writes).toEqual([]);
+});
+
 it('leaves a later wallpaper and widget resize in place on undo', async () => {
   const first = await desk.use('set_wallpaper', { picture: 'ocean' });
   await desk.use('set_wallpaper', { picture: 'frost' });

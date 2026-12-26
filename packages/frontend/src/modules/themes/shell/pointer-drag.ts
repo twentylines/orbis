@@ -89,6 +89,7 @@ export function swallowClick() {
     event.preventDefault();
     event.stopPropagation();
   };
-  window.addEventListener('click', stop, { capture: true, once: true });
-  setTimeout(() => window.removeEventListener('click', stop, { capture: true }), 60);
+  const page = window;
+  page.addEventListener('click', stop, { capture: true, once: true });
+  setTimeout(() => page.removeEventListener('click', stop, { capture: true }), 60);
 }

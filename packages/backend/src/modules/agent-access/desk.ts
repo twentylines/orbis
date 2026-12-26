@@ -9,6 +9,7 @@ import {
   type WallpaperView,
   type WindowView,
 } from '@runtipi/common/schemas/look-change';
+import { type DesktopWidget, firstDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
 import { choosePreset, noOwnColours } from '@runtipi/common/schemas/colour-presets';
 import { type ColourPreset, colourPresets } from '@runtipi/common/schemas/colour-palette';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
@@ -55,6 +56,8 @@ export type Desk = State &
     decided: LookPart[];
     /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
     classic: boolean;
+    /** The theme in use shows widgets beside those icons. */
+    hasWidgets: boolean;
     omitted?: number;
     apps: (Named & { made: number; status: string })[];
     widgets: (Named & { sizes: WidgetSize[]; data: string[] })[];
@@ -110,6 +113,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
     homeRevision: places.revisions.home,
     decided: theme.parts,
     classic: theme.classic,
+    hasWidgets: theme.widgets,
     omitted: installed.omitted,
     apps: installed.installed.map(({ app, info }) => ({
       id: String(info.urn),
@@ -233,6 +237,10 @@ export function iconsView({ preferences: { workspace } }: State, desk: Desk): Ic
   ];
 }
 
+/** The widgets on the desktop of a theme. Until somebody changes them they are the ones it starts with. */
+export const deskWidgets = ({ preferences: { workspace } }: Pick<State, 'preferences'>): DesktopWidget[] =>
+  workspace.desktopWidgets ?? firstDesktopWidgets.map((one) => ({ ...one }));
+
 /** Only what differs. `screen` is the largest one a window was ever placed on, or a common one. */
 export function lookChange(before: State, after: State, desk: Desk): LookChange {
   const places = [before, after].flatMap(({ preferences }) =>
@@ -274,6 +282,10 @@ const pictureWords = (picture: string) =>
   ({ 'match-colours': 'Matches the colours', uploaded: 'Your own picture' })[picture] ?? picture.replace(/^./, (letter) => letter.toUpperCase());
 const iconWords = (icon?: IconView) =>
   icon ? (icon.binned ? 'In the Recycle Bin' : icon.place ? `Column ${icon.place[0]}, row ${icon.place[1]}` : 'On the desktop') : 'Not there';
+const widgetWords = (one?: DesktopWidget) =>
+  one
+    ? `${sizeNames[one.size]}${one.only === undefined ? '' : `, only ${one.only}`}, ${one.at ? `${one.at.x} from the ${one.at.from} and ${one.at.y} from the top` : 'in line at the right'}`
+    : 'Not on the desktop';
 const tileWords = (one?: HomeTileView) => (one ? `${sizeNames[one.size]}${one.only === undefined ? '' : `, only ${one.only}`}` : 'Not on Home');
 
 /** What the browser does not draw anywhere, or what the other rows say already. */
@@ -295,6 +307,7 @@ const said = [
   'workspace.pinnedApps',
   'workspace.showAllApps',
   'workspace.desktopIcons',
+  'workspace.desktopWidgets',
   'appearance.wallpaper',
   'appearance.dockSize',
   'appearance.dockAutoHide',
@@ -360,6 +373,12 @@ export function lookRows(before: State, after: State, desk: Desk): Effect[] {
       ({ id }) => id,
       (_id, was, is) => add(`Icon of ${(is ?? was)?.name}`, iconWords(was), iconWords(is)),
     );
+  each(
+    deskWidgets(before),
+    deskWidgets(after),
+    ({ key }) => key,
+    (_key, was, is) => add(`${nameOf(desk.widgets, (is ?? was)?.widget ?? '')} on the desktop`, widgetWords(was), widgetWords(is)),
+  );
   for (const { path, before: was, after: is } of changedValues(before.preferences, after.preferences)) {
     const name = path.join('.');
     if (!said.some((known) => name === known || name.startsWith(`${known}.`) || (known === 'appearance.wallpaper' && name.startsWith(known))))
@@ -401,7 +420,11 @@ function undoOf(before: Desk, now: State) {
   );
   const look = undoLook(before, now);
   const lists = values.filter(
-    ({ before, after }) => Array.isArray(after) && after.every((item) => typeof item === 'string') && (before === undefined || Array.isArray(before)),
+    ({ path, before, after }) =>
+      path.at(-1) !== 'desktopWidgets' &&
+      Array.isArray(after) &&
+      after.every((item) => typeof item === 'string') &&
+      (before === undefined || Array.isArray(before)),
   );
   const expected = Object.fromEntries(
     values.filter((one) => !lists.includes(one)).map(({ path, after }) => [JSON.stringify(path), revisionOf([after])]),
