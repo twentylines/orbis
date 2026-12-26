@@ -78,7 +78,7 @@ export function AnchoredDialogContent({
       const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
       const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
       if (!expand && bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
-      if (dock?.height) bounds.bottom = Math.min(bounds.bottom, dock.top);
+      if (dock?.height && !opener.closest('.desktop-dock')) bounds.bottom = Math.min(bounds.bottom, dock.top);
 
       const rect = opener.getBoundingClientRect();
       const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * (props.size === 'md' ? 32 : 22);

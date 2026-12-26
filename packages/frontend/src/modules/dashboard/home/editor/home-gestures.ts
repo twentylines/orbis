@@ -74,6 +74,9 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
   let last = { x: 0, y: 0, at: 0 };
   let dragged = false;
   const landing = new Set<Chip>();
+  const listen = new AbortController();
+  const { signal } = listen;
+  const still = (event: Event) => drag?.on && event.cancelable && event.preventDefault();
 
   const widthOf = (tile: Tile) => stage.room.span(tile);
   const middleOf = (x: number, w: number) => {
@@ -103,6 +106,8 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
       boxes: new Map(),
     };
     last = { x: event.clientX, y: event.clientY, at: performance.now() };
+    // The drawer can be gone before the finger is, and then only what was touched still hears of it.
+    if (drag.touch) event.target?.addEventListener('touchmove', still, { signal, passive: false });
     if (now) lift();
     else if (drag.touch) drag.timer = window.setTimeout(() => lift(), 220);
   };
@@ -400,8 +405,6 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
     },
   });
 
-  const listen = new AbortController();
-  const { signal } = listen;
   grid.addEventListener(
     'pointerdown',
     (event) => {
@@ -452,7 +455,7 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
   window.addEventListener('pointercancel', (event) => event.pointerId === drag?.pointer && cancel(), { signal });
   window.addEventListener('blur', () => drag?.on && cancel(), { signal });
   // A browser scrolls the page under a held tile unless the touch itself is stopped.
-  document.addEventListener('touchmove', (event) => drag?.on && event.cancelable && event.preventDefault(), { signal, passive: false });
+  document.addEventListener('touchmove', still, { signal, passive: false });
   stage.scroller.addEventListener('scroll', () => drag?.on && follow(), { signal, passive: true });
 
   return {

@@ -103,7 +103,8 @@ export function HomeDrawer({ ref, frames, gestures, open, place, arrange, groups
   const foundApps = apps.filter(({ name, server }) => fits(name, server, 'app'));
 
   const pull = (event: React.PointerEvent<HTMLElement>) => {
-    if (!place.sheet || event.button || (event.target as Element).closest('.home-search')) return;
+    // A finger beside the field counts as one on it, so that only a mouse can be told apart.
+    if (!place.sheet || event.button || (event.pointerType === 'mouse' && (event.target as Element).closest('.home-search'))) return;
     const from = event.clientY;
     const height = drawer.current?.offsetHeight || 1;
     const listen = new AbortController();

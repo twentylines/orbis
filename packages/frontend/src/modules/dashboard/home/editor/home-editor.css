@@ -325,8 +325,9 @@
   gap: 14px var(--home-gap);
 }
 .home-pieces[data-apps] {
-  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-  gap: 10px 8px;
+  grid-template-columns: repeat(auto-fill, 54px);
+  justify-content: space-between;
+  gap: 10px 24px;
 }
 .home-piece {
   position: relative;
@@ -400,6 +401,10 @@
   line-height: 16px;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.home-pieces[data-apps] .home-piece-name {
+  max-width: none;
+  margin-inline: calc(-1 * min(14px, var(--home-pad)));
 }
 .home-piece > small {
   max-width: 100%;
