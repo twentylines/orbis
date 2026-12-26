@@ -4,7 +4,6 @@ import path from 'node:path';
 type Endpoint =
   | '/v1/status'
   | '/v1/listeners'
-  | '/v1/dns-port'
   | '/v1/app-windows'
   | '/v1/telemetry'
   | '/v1/processes'
@@ -17,8 +16,7 @@ type Endpoint =
   | '/sentinel/api/v1/system-readings';
 
 const patience: Partial<Record<Endpoint, number>> = {
-  '/v1/listeners': 650,
-  '/v1/dns-port': 45000,
+  '/v1/listeners': 1200,
   '/sentinel/api/v1/system-readings': 550,
   '/v1/tailscale/status': 6000,
   '/v1/tailscale/apps': 20_000,
@@ -36,7 +34,6 @@ export async function readHostSocket<T>(
   parse: (value: unknown) => T,
   unavailable: (reason?: 'missing' | 'older') => T,
   body?: unknown,
-  timeout = patience[endpoint] ?? 2000,
 ): Promise<T> {
   if (!socketPath || !path.isAbsolute(socketPath) || socketPath.includes('\0')) return unavailable('missing');
   const maximum = endpoint === '/v1/drives' ? 2 * 1024 * 1024 : 256 * 1024;
@@ -47,7 +44,7 @@ export async function readHostSocket<T>(
         path: endpoint,
         method: body === undefined ? 'GET' : 'POST',
         ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' } }),
-        signal: AbortSignal.timeout(timeout),
+        signal: AbortSignal.timeout(patience[endpoint] ?? 2000),
       },
       (response) => {
         response.on('error', reject);

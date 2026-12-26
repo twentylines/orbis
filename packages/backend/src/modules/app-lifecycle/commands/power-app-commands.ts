@@ -1,3 +1,9 @@
+import type { ModuleRef } from '@nestjs/core';
+import type Dockerode from 'dockerode';
+import { randomUUID } from 'node:crypto';
+import { TasksService } from '../../tasks/tasks.service';
+import { releasePorts } from '../../docker/published-ports';
+import { appContainers } from '../../docker/app-containers';
 import { AppsRepository } from '../../apps/apps.repository';
 import { AppPorts } from '../services/app-ports';
 import type { AppUrn } from '@runtipi/common/types';
@@ -13,7 +19,28 @@ import { AppLifecycleCommand } from './command';
 abstract class PowerAppCommand extends AppLifecycleCommand {
   protected abstract readonly action: 'start' | 'stop' | 'restart';
 
-  async execute(appUrn: AppUrn, form: AppEventFormInput): Promise<{ success: boolean; message: string }> {
+  constructor(
+    moduleRef: ModuleRef,
+    docker: Dockerode,
+    private readonly requestId: string = randomUUID(),
+  ) {
+    super(moduleRef, docker);
+  }
+  async execute(appUrn: AppUrn, values: AppEventFormInput) {
+    try {
+      const result = await this.run(appUrn, { ...values });
+      const changes = releasePorts(this.requestId);
+      if (result.success && changes.length)
+        await this.moduleRef
+          .get(TasksService, { strict: false })
+          .portChanges({ appUrn, requestId: this.requestId, command: this.action }, changes)
+          .catch(() => undefined);
+      return result;
+    } finally {
+      releasePorts(this.requestId);
+    }
+  }
+  private async run(appUrn: AppUrn, form: AppEventFormInput, retry = true): Promise<{ success: boolean; message: string }> {
     const logger = this.moduleRef.get(LoggerService, { strict: false });
     const docker = this.moduleRef.get(DockerService, { strict: false });
     try {
@@ -22,16 +49,10 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
       if (!config && this.action !== 'stop')
         return { success: false, message: `The installed configuration of ${appUrn} is missing or unreadable, so it was not started.` };
 
-      if (config && this.action !== 'stop' && process.env.ORBIS_HOST_SOCKET) {
-        const repository = this.moduleRef.get(AppsRepository, { strict: false });
-        const app = await repository.getAppByUrn(appUrn);
-        const changed = await this.moduleRef.get(AppPorts, { strict: false }).choose(appUrn, config, form, 'start');
-        if (app && changed) {
-          const settings = { ...form };
-          delete settings.skipPull;
-          await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config: { ...app.config, ...settings } });
-        }
-      }
+      const ports = config && this.action !== 'stop' && process.env.ORBIS_HOST_SOCKET ? this.moduleRef.get(AppPorts, { strict: false }) : undefined;
+      const repository = ports && this.moduleRef.get(AppsRepository, { strict: false });
+      const app = await repository?.getAppByUrn(appUrn);
+      const changed = config && (await ports?.choose(appUrn, config, form, 'start', this.requestId));
       const down = () => docker.composeApp(appUrn, 'down --remove-orphans');
       await this.ensureAppDir(appUrn, form);
       const compose = this.action !== 'stop' && config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;
@@ -57,10 +78,25 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
           });
       }
 
+      if (changed && app && repository) {
+        const settings = { ...form };
+        delete settings.skipPull;
+        await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config: { ...app.config, ...settings } });
+      }
       const message = `App ${appUrn} ${{ start: 'started', stop: 'stopped', restart: 'restarted' }[this.action]} successfully`;
       logger.info(message);
       return { success: true, message };
     } catch (error) {
+      if (
+        retry &&
+        this.action !== 'stop' &&
+        process.env.ORBIS_HOST_SOCKET &&
+        error instanceof Error &&
+        /^Port \d+ is (?:already in use|used by)/.test(error.message)
+      ) {
+        const current = await appContainers(this.docker, appUrn).catch(() => undefined);
+        if (current?.own.every((c) => c.State === 'created')) return this.run(appUrn, form, false);
+      }
       return this.handleAppError(error);
     }
   }

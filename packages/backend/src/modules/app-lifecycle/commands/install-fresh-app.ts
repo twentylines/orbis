@@ -1,3 +1,5 @@
+import { PortBusy } from '../../docker/published-ports';
+import { AppPorts } from '../services/app-ports';
 import { allowExisting } from '@/common/write-private-file';
 import { AppJobService } from '../services/app-job.service';
 import { completeFreshInstall } from './resume-fresh-install';
@@ -62,6 +64,7 @@ export async function installFreshApp(input: {
   appUrn: AppUrn;
   requestId: string;
   ownership: InstallRequestOwnership;
+  retried?: boolean;
   form: AppEventFormInput;
   report: (phase: TaskPhase, percent?: number) => Promise<void>;
   error: (error: unknown) => Promise<{ success: false; message: string }>;
@@ -264,6 +267,30 @@ export async function installFreshApp(input: {
       message: `App ${input.appUrn} installed successfully${input.form.skipRun ? ' (skipped run)' : ''}`,
     };
   } catch (error) {
+    if (error instanceof PortBusy && stage && !input.retried && !(await stage.read()).context) {
+      const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
+      const app = await owned();
+      const form = { ...input.form };
+      if (
+        info &&
+        (await input.moduleRef.get(AppPorts, { strict: false }).choose(input.appUrn, info, form, 'install', input.requestId, stage.targetDirectory))
+      ) {
+        await stage.restoreMetadata();
+        await plan?.release();
+        await storage?.close();
+        await stage.close();
+        stage = undefined;
+        storage = undefined;
+        plan = undefined;
+        const config = { ...form };
+        delete config.skipRun;
+        await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config });
+        Object.assign(input.form, form);
+        const retried = await installFreshApp({ ...input, retried: true });
+        if (!retried) throw fail();
+        return retried;
+      }
+    }
     // No rollback/deletion can manufacture a fresh baseline after an uncertain SQL or first-start effect.
     return { ...(await input.error(refused ?? error)), statePreserved: !changed };
   } finally {

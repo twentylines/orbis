@@ -66,6 +66,11 @@ export async function resumeExistingAppBaseline(input: {
     ]);
     if (!info) throw recovery();
     const targetForm = appFormSchema.assert(structuredClone(input.form));
+    const saved = state.updateSettings?.values;
+    if (!saved) throw recovery();
+    if (saved.port !== undefined && saved.port !== (targetForm.port ?? info.port)) targetForm.port = saved.port;
+    for (const { env_variable: key } of info.form_fields)
+      if (/(?:^|_)PORT$/.test(key) && typeof saved.config[key] === 'number') targetForm[key] = saved.config[key];
     await keepSavedPasswords(info, targetForm, async () => ({ content: await fs.readFile(target.env, 'utf8') }));
     await input.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(input.appUrn, info, targetForm, app.id);
     const settings = appUpdateSettings(info, input.form, targetForm);

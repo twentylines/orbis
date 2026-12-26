@@ -56,15 +56,14 @@ export class UpdateConfigHandler {
       throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
     }
 
-    await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings');
+    const requestId = randomUUID();
+    await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings', requestId);
     try {
       await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
     } catch (error) {
-      releasePorts(appUrn);
+      releasePorts(requestId);
       throw error;
     }
-
-    const requestId = randomUUID();
 
     const completion = this.appEventsQueue
       .publish({
@@ -77,7 +76,7 @@ export class UpdateConfigHandler {
       .then(
         (result) => ({ result }),
         (error) => {
-          releasePorts(appUrn);
+          releasePorts(requestId);
           return { error };
         },
       );

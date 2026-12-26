@@ -13,9 +13,9 @@ it('names the DNS change before approval and returns the saved address with the 
   } as unknown as AgentApi;
   const review = await installPorts(api, appUrn, { port: 8104 }, 'AdGuard Home');
   expect(review.settings.port).toBe(8105);
-  expect(review.rows[0]?.value).toContain('DNS service');
+  expect(review.rows[0]?.value).toContain('DNS settings');
   expect(await installedResult(api, { appUrn, portChanges })).toBe(
-    'AdGuard Home is running at http://192.0.2.4:8105/ Orbis freed port 53 so AdGuard Home can answer DNS requests. Port 8104 was in use, so AdGuard Home uses 8105.',
+    'AdGuard Home is running at http://192.0.2.4:8105/ AdGuard Home answers DNS requests on this server’s network addresses. The server’s own DNS settings are unchanged. Port 8104 was in use, so AdGuard Home uses 8105.',
   );
 });
 it('refuses a fixed port conflict before an approval card', async () => {

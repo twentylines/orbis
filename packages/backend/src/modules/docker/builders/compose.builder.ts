@@ -1,3 +1,4 @@
+import { dnsLabel, listeners, own, type Network } from '../published-ports';
 import { sha256Hex, isRecord } from '@/common/values';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { isIP } from 'node:net';
@@ -180,12 +181,14 @@ export class DockerComposeBuilder {
   /** With SELinux, Docker keeps containers from files and devices of the server that carry other labels, even if the app names them. */
   private selinux?: { overrides: Record<string, unknown>; dataToo: boolean };
 
+  private network?: Network;
   constructor(private readonly lanAddress?: string) {}
 
   // A loopback-default bridge otherwise turns "Open port" into a host-only
   // listener. Limit the extra binding to this Orbis installation's LAN IP.
-  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, dataDir: string, userCompose?: string | null) {
+  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, dataDir: string, userCompose?: string | null, network?: Network) {
     const builder = await DockerComposeBuilder.forAddress(docker, form, address);
+    builder.network = network ?? (process.env.ORBIS_HOST_SOCKET ? await listeners() : undefined);
     if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose), dataToo: await keptFromContainers(dataDir) };
     return builder;
   }
@@ -274,6 +277,21 @@ export class DockerComposeBuilder {
     serviceCopy.labels = { ...serviceCopy.labels, 'runtipi.managed': 'true', 'runtipi.appurn': appUrn };
     if (xruntipiParams.is_main && xruntipiParams.internal_port) serviceCopy.labels['orbis.web-port'] = String(xruntipiParams.internal_port);
 
+    const live = this.network;
+    if (
+      serviceCopy.ports?.length &&
+      live?.addresses.length &&
+      live.listeners.some((l) => l.port === 53 && !own(appUrn, l) && !['', '0.0.0.0', '::'].includes(l.address))
+    ) {
+      serviceCopy.ports = serviceCopy.ports.flatMap((entry): unknown[] => {
+        const binding = portBinding(entry);
+        if (!binding || String(binding.published) !== '53' || !['', '0.0.0.0', '::', '[::]'].includes(String(binding.host_ip ?? ''))) return [entry];
+        const ips = live.addresses.filter((ip) => !binding.host_ip || isIP(ip) === (binding.host_ip === '0.0.0.0' ? 4 : 6));
+        if (!ips.length) return [entry];
+        (serviceCopy.labels as NormalizedComposeService['labels'])[dnsLabel] = live.addresses.join(',');
+        return ips.map((ip) => ({ ...binding, published: '53', target: Number(binding.target) || binding.target, host_ip: ip }));
+      });
+    }
     if (privateAliases) serviceCopy.labels['io.orbis.umbrel'] = 'true';
 
     if (!service.restart) {

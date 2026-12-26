@@ -1,4 +1,4 @@
-import { dnsPort, freedDns, listeners, portConflict, publishedPorts, reason as portReason, own, overlaps } from './published-ports';
+import { PortBusy, listeners, portConflict, publishedPorts, reason as portReason, own, overlaps } from './published-ports';
 import { isMissing } from '@/common/read-private-file';
 import { isRecord, IMAGE_ID, sha256Hex, canonicalJson, UUID_V4 } from '@/common/values';
 import { readOrdinaryUpdateResult } from '../app-lifecycle/update-result';
@@ -476,7 +476,7 @@ export class DockerService {
         });
     const redact = isRecord(effective) && effective['x-orbis-umbrel'] ? umbrelRedactor(await readEnvironment(staged.env), original.env) : undefined;
     if (!saved) repairMigratedTls(effective, appUrn);
-    await this.checkPorts(appUrn, effective, false);
+    await this.checkPorts(appUrn, effective);
     const { configuration, servicesToPull, requests } = capturePullConfiguration(effective, project, appUrn, transactionId);
     const invocation = (services: Record<string, unknown>, projectDirectory: string) =>
       this.freezeInvocation({ effective: { ...configuration, services }, project, projectDirectory });
@@ -514,6 +514,7 @@ export class DockerService {
             signal: options?.signal,
             hear: report && readPullProgress(report),
           });
+          await this.checkPorts(appUrn, effective);
           const ids = await inspectPulledImages(docker, requests, options?.signal);
           options?.signal?.throwIfAborted();
           const servicesToActivate = servicesToPull.map(([name, service]) => {
@@ -749,18 +750,14 @@ export class DockerService {
     return this.freezeInvocation({ effective, project: migrated.replace(':', '_'), projectDirectory: base.projectDirectory });
   }
 
-  private async checkPorts(appUrn: AppUrn, effective: unknown, activate: boolean) {
+  private async checkPorts(appUrn: AppUrn, effective: unknown) {
     if (!process.env.ORBIS_HOST_SOCKET) return;
     const ports = publishedPorts(effective);
     if (!ports.length) return;
-    const live = await listeners();
+    const live = (await listeners()) ?? (await listeners());
     if (!live) return;
-    const { dns, holder } = portConflict(appUrn, ports, live);
-    if (holder) throw new Error(await portReason(holder, async (urn) => (await this.appFilesManager.getInstalledAppInfo(urn))?.name));
-    if (activate && ports.some((p) => p.port <= 53 && (p.end ?? p.port) >= 53)) {
-      await dnsPort(dns ? 'free' : 'keep', appUrn);
-      if (dns) freedDns(appUrn);
-    }
+    const { holder } = portConflict(appUrn, ports, live.listeners);
+    if (holder) throw new PortBusy(await portReason(holder, async (urn) => (await this.appFilesManager.getInstalledAppInfo(urn))?.name));
   }
 
   private activatePlan(
@@ -776,7 +773,7 @@ export class DockerService {
     const active = fresh ? effective['x-orbis-fresh-active-services'] : undefined;
     const activation = activationArgs(plan.args, imageIds, helpers, fresh ? { active } : undefined);
     return this.starting(appUrn, async () => {
-      await this.checkPorts(appUrn, effective, true);
+      await this.checkPorts(appUrn, effective);
       if (effective['x-orbis-umbrel']) await this.appFilesManager.prepareSharedFolders(appUrn);
       const failure = await this.runCompose(activation, { fd: plan.fd, privateOperation: 'activate', localSocket, redact }).then(
         () => undefined,
@@ -806,7 +803,7 @@ export class DockerService {
       const conflict = /^Port (\d+) is already in use\.$/.exec(message);
       if (conflict) {
         const binding = error instanceof Error && typeof error.cause === 'string' ? refusedBinding(error.cause) : undefined;
-        const holder = (await listeners())?.find(
+        const holder = (await listeners())?.listeners.find(
           (l) =>
             !own(appUrn, l) && l.port === Number(conflict[1]) && (!binding || overlaps(l, { ...binding, protocol: binding.protocol ?? l.protocol })),
         );
@@ -822,6 +819,13 @@ export class DockerService {
   /** An app can start and give up a moment later. Says which container did, and keeps what it printed. */
   public async gaveUp(appUrn: AppUrn, since: number) {
     const failed = await readFailedContainers(appUrn, since).catch(() => undefined);
+    if (failed?.text && /(?:address already in use|EADDRINUSE)/i.test(failed.text) && /(?:[: ]53\b)/.test(failed.text)) {
+      const holder = (await listeners())?.listeners.find((l) => l.port === 53 && !own(appUrn, l));
+      const why = holder
+        ? await portReason(holder, async (urn) => (await this.appFilesManager.getInstalledAppInfo(urn))?.name)
+        : 'Port 53 is already in use.';
+      return new Error(await this.filteredFailure(appUrn, `${why} Choose a DNS app with port mapping instead of host networking.`, failed.text));
+    }
     if (failed?.reason) return new Error(await this.filteredFailure(appUrn, `${CANNOT_START} ${failed.reason}`, failed.text));
   }
 
@@ -858,8 +862,8 @@ export class DockerService {
       }
     }
     if (process.env.ORBIS_HOST_SOCKET && ['up', 'create', 'start', 'restart'].includes(operation[0] ?? '')) {
-      const effective = await readEffectiveAppCompose(args, AbortSignal.timeout(650)).catch(() => undefined);
-      await this.checkPorts(appUrn, effective, operation[0] !== 'create');
+      const effective = await readEffectiveAppCompose(args, AbortSignal.timeout(1300)).catch(() => undefined);
+      await this.checkPorts(appUrn, effective);
     }
     const migrated = appUrn.endsWith(':migrated') && (operation[0] === 'up' || operation[0] === 'create');
     const frozen = migrated ? await this.prepareMigratedInvocation(base, appUrn, options?.signal) : undefined;

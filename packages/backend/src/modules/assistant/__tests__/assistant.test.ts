@@ -787,7 +787,7 @@ it('keeps a DNS adjustment and the selected web port in a single install approva
   const cards = actions(await ended(id));
   expect(cards).toHaveLength(1);
   expect(cards[0]?.approval?.access.network).toEqual(['8080:80', '8105']);
-  expect(cards[0]?.details).toContainEqual({ label: 'Port 53', value: expect.stringContaining('DNS service') });
+  expect(cards[0]?.details).toContainEqual({ label: 'Port 53', value: expect.stringContaining('DNS settings') });
   expect(received).not.toHaveBeenCalled();
 });
 

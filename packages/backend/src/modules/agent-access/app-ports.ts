@@ -14,7 +14,7 @@ export async function installPorts(api: AgentApi, urn: unknown, form: Record<str
     if ('dns' in change)
       return {
         label: 'Port 53',
-        value: `Orbis moves this server’s DNS service aside so ${name} can answer on port 53. It restores the service when the last DNS app is removed.`,
+        value: `${name} will answer on port 53 at this server’s network addresses. The server’s own DNS settings stay unchanged.`,
       };
     return { label: 'Port change', value: `Port ${change.from} is in use, so ${name} will use ${change.to}.` };
   });

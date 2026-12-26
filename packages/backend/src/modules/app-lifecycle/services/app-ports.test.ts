@@ -13,10 +13,13 @@ const info = { name: 'Demo', port: 8080, form_fields: [{ env_variable: 'API_PORT
 const local = { port: 8080, address: '127.0.0.1', protocol: 'tcp', program: 'nginx' };
 function service(app?: { port: number }) {
   const files = {
-    getSourceDockerComposeYaml: async () => ({ content: { services: { web: { image: 'demo' } }, 'x-runtipi': { schema_version: 2 } } }),
+    getSourceDockerComposeYaml: async () => ({
+      path: '/test/compose.yml',
+      content: { services: { web: { image: 'demo' } }, 'x-runtipi': { schema_version: 2 } },
+    }),
     getUserComposeFile: async () => undefined,
     getUserEnv: async () => undefined,
-    getAppPaths: () => ({ appDataDir: '/demo' }),
+    getAppPaths: () => ({ appInstalledDir: '/installed', appDataDir: '/demo' }),
     getInstalledAppInfo: async () => info,
     getAppInfoFromAppStore: async () => info,
   };
@@ -44,33 +47,36 @@ afterEach(() => {
   ports.claims.clear();
 });
 it('does not reserve a preview and remembers both requested ports across installs', async () => {
-  vi.spyOn(ports, 'listeners').mockResolvedValue([local, { ...local, port: 9000 }]);
+  vi.spyOn(ports, 'listeners').mockResolvedValue({ listeners: [local, { ...local, port: 9000 }], addresses: [] });
   const form = appFormSchema.assert({ port: 8080, API_PORT: 9000 });
   const check = service();
   expect((await check.preview(urn, form)).changes).toEqual({ port: 8081, API_PORT: 9001 });
   expect(ports.claims.size).toBe(0);
-  await check.choose(urn, info, form, 'install');
+  await check.choose(urn, info, form, 'install', 'one');
   expect(form).toMatchObject({ port: 8081, API_PORT: 9001 });
   const other = appFormSchema.assert({ port: 8080 });
-  await check.choose('second:store' as AppUrn, info, other, 'install');
+  await check.choose('second:store' as AppUrn, info, other, 'install', 'two');
   expect(other.port).toBe(8082);
 });
 it('keeps a typed port in the form and explains who uses it', async () => {
-  vi.spyOn(ports, 'listeners').mockResolvedValue([local]);
+  vi.spyOn(ports, 'listeners').mockResolvedValue({ listeners: [local], addresses: [] });
   const result = await service({ port: 8081 }).preview(urn, { port: 8080 });
   expect(result.error).toBe('Port 8080 is used by nginx. Try port 8081.');
 });
 it('continues without a reservation when the host is unavailable', async () => {
   vi.spyOn(ports, 'listeners').mockResolvedValue(undefined);
   const form = appFormSchema.assert({ port: 8080 });
-  await service().choose(urn, info, form, 'install');
+  await service().choose(urn, info, form, 'install', 'one');
   expect(form.port).toBe(8080);
   expect(ports.claims.size).toBe(0);
 });
 it('rechecks a restarting service before changing anything', async () => {
-  const listen = vi.spyOn(ports, 'listeners').mockResolvedValueOnce([local]).mockResolvedValue([]);
+  const listen = vi
+    .spyOn(ports, 'listeners')
+    .mockResolvedValueOnce({ listeners: [local], addresses: [] })
+    .mockResolvedValue({ listeners: [], addresses: [] });
   const form = appFormSchema.assert({ port: 8080 });
-  await service({ port: 8080 }).choose(urn, info, form, 'start');
+  await service({ port: 8080 }).choose(urn, info, form, 'start', 'start');
   expect(listen).toHaveBeenCalledTimes(2);
   expect(form.port).toBe(8080);
 });

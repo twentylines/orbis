@@ -23,8 +23,8 @@ it('distinguishes family, address and protocol, including ranges and host servic
   expect(conflict({ port: 8084, address: '10.0.0.4' })).toBeUndefined();
   expect(conflict({ port: 9000, protocol: 'udp' })).toBeUndefined();
   expect(conflict({ port: 9000, protocol: 'udp', address: '::' })).toBeDefined();
-  expect(portConflict(urn, ports, [stub])).toEqual({ dns: true });
-  expect(portConflict(urn, ports, [stub, { ...tcp, port: 53 }]).dns).toBe(false);
+  expect(portConflict(urn, ports, [stub])).toEqual({ holder: undefined });
+  expect(portConflict(urn, [{ ...tcp, port: 53 }], [{ ...tcp, port: 53 }]).holder).toBeDefined();
 });
 it('excludes only the owning project and chooses a free ordinary port', async () => {
   const owner = { app: urn, project: 'demo_store', program: 'demo' };
@@ -42,7 +42,7 @@ it.each([
 ])('explains a late port refusal %s', (text) => expect(portInUse(text)).toBe('Port 53 is already in use.'));
 
 it('respects host network service declarations and pending ranges', () => {
-  const ports = publishedPorts({ services: { host: { network_mode: 'host', labels: { 'orbis.web-port': '9000' } } } }, [8000]);
+  const ports = publishedPorts({ services: { host: { network_mode: 'host', labels: { 'orbis.web-port': '9000' } } } });
   expect(ports.map((port) => port.port)).toEqual([9000]);
   expect(nextPort(8080, [], [{ ...tcp, port: 8081, end: 8084 }])).toBe(8085);
 });
