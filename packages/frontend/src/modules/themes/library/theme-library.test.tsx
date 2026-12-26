@@ -9,18 +9,18 @@ import { ThemeDetails } from './theme-details';
 import { ThemeStore } from './theme-store';
 import { ThemeUpdateRow, useThemeUpdates } from './theme-update-row';
 
-const { answers, asked, user, update, tryLook, returnToOrbis } = vi.hoisted(() => ({
+const { answers, asked, user, update, wearLook, returnToOrbis } = vi.hoisted(() => ({
   answers: new Map<string, (init?: RequestInit) => Response>(),
   asked: [] as string[],
   user: { id: 7, operator: true },
   update: vi.fn(),
-  tryLook: vi.fn(async (_choice: unknown) => true),
+  wearLook: vi.fn(async (_choice: unknown) => true),
   returnToOrbis: vi.fn(async () => true),
 }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: {}, update }) }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
-vi.mock('../loader/theme-loader', () => ({ tryLook, returnToOrbis, followChoice: async () => undefined }));
+vi.mock('../loader/theme-loader', () => ({ wearLook, returnToOrbis, followChoice: async () => undefined }));
 vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, init?: RequestInit) => {
     const call = `${init?.method ?? 'GET'} ${url}`;
@@ -71,7 +71,6 @@ beforeEach(() => {
   Element.prototype.scrollIntoView = scrolled;
   share({ available: false });
   answers.set('GET /api/themes/catalogue', () => Response.json({ available: false, problem: null, themes: [] }));
-  answers.set('GET /api/themes/sign-in', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
 });
 afterEach(() => {
   cleanup();
@@ -80,7 +79,7 @@ afterEach(() => {
   asked.length = 0;
   scrolled.mockClear();
   user.operator = true;
-  tryLook.mockReset().mockResolvedValue(true);
+  wearLook.mockReset().mockResolvedValue(true);
   returnToOrbis.mockReset().mockResolvedValue(true);
 });
 
@@ -147,17 +146,17 @@ test('an opened theme shows its pictures, and Install also puts it on', async ()
   press('Picture 2');
   expect(screen.getByRole('button', { name: 'Picture 2' }).getAttribute('aria-pressed')).toBe('true');
   press('Install');
-  await waitFor(() => expect(tryLook).toHaveBeenCalledWith(expect.objectContaining({ theme: 'hills', look: hills.look })));
+  await waitFor(() => expect(wearLook).toHaveBeenCalledWith(expect.objectContaining({ theme: 'hills', look: hills.look })));
   await screen.findByText('Not in use');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Install' }).hasAttribute('disabled')).toBe(false));
   press('Install');
-  await waitFor(() => expect(tryLook).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(wearLook).toHaveBeenCalledTimes(2));
   expect(asked.filter((call) => call.startsWith('POST'))).toHaveLength(1);
 });
 
 test('a theme that cannot be shown leaves everything as it is and says why', async () => {
   installed(hills);
-  tryLook.mockRejectedValue(new Error('Its files could not be read.'));
+  wearLook.mockRejectedValue(new Error('Its files could not be read.'));
   show(<ThemeStore />);
   await screen.findByText('Hills');
   press('Install');
@@ -212,6 +211,27 @@ test('without a list Settings still offers Default and says what is wrong', asyn
   show(<ThemeSetting />);
   expect(await screen.findByText('The installed themes could not be read.')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Theme/ }).textContent).toContain('Default');
+});
+
+test('a theme and its colours are chosen without a question, also while the one before is still loading', async () => {
+  const schemes = [
+    { id: 'sage', name: 'Sage' },
+    { id: 'pewter', name: 'Pewter' },
+  ];
+  installed({ ...hills, schemes });
+  setLook({ id: 'hills', windows: false, categories: 'cards', theme: { name: 'Hills', scheme: null } } as Look);
+  wearLook.mockReturnValue(new Promise(() => undefined));
+  show(<ThemeSetting />);
+  for (const [name, scheme] of [
+    ['Sage', 'sage'],
+    ['Pewter', 'pewter'],
+  ]) {
+    fireEvent.keyDown(await screen.findByRole('button', { name: /Colours of Hills/ }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('menuitemradio', { name }));
+    await waitFor(() => expect(wearLook).toHaveBeenLastCalledWith(expect.objectContaining({ theme: 'hills', scheme })));
+  }
+  expect(screen.queryByRole('switch')).toBeNull();
+  expect(screen.queryByText(/sign-in page/)).toBeNull();
 });
 
 test('operators choose what the Turn off box of a theme acts on, and only while a theme draws one', async () => {
@@ -336,7 +356,7 @@ test('the updates page lists newer themes for operators, and says why one could 
   });
   press('Update Hills');
   await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
-  expect(tryLook).not.toHaveBeenCalled();
+  expect(wearLook).not.toHaveBeenCalled();
   cleanup();
   user.operator = false;
   installed(newer);

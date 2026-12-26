@@ -1,6 +1,7 @@
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { setLook, stayPlain, type ThemeOfLook } from './active-look';
+import { choiceMayDiffer } from './theme-choice';
 import { openCover } from './session/session-cover';
 import { ThemeHost } from './theme-host';
 
@@ -63,7 +64,7 @@ test('without a theme Home never waits, and nothing but one question is asked', 
 });
 
 test('a browser that knows a theme waits for it, but not longer than two and a half seconds', async () => {
-  localStorage.setItem('orbis-theme-expected', '{"mine":true}');
+  localStorage.setItem('orbis-theme-expected', '{"mine":true,"sign-in":true}');
   state.answer = () => new Promise(() => undefined);
   show();
   expect(screen.queryByText('Home')).toBeNull();
@@ -75,7 +76,7 @@ test('a browser that knows a theme waits for it, but not longer than two and a h
 });
 
 test('a server that refuses shows Orbis at once with the reason', async () => {
-  localStorage.setItem('orbis-theme-expected', '{"mine":true}');
+  localStorage.setItem('orbis-theme-expected', '{"mine":true,"sign-in":true}');
   state.answer = async () => Response.json({ message: 'Down.' }, { status: 503 });
   show();
   await pass();
@@ -88,7 +89,7 @@ test('remembers a theme for the next start, and the safe address asks nothing at
   show();
   await pass();
   expect(loader.startTheme).toHaveBeenCalledOnce();
-  expect(localStorage.getItem('orbis-theme-expected')).toBe('{"mine":true}');
+  expect(localStorage.getItem('orbis-theme-expected')).toBe('{"mine":true,"sign-in":true}');
   cleanup();
   state.asked = [];
   stayPlain(true);
@@ -96,6 +97,16 @@ test('remembers a theme for the next start, and the safe address asks nothing at
   await pass(60_000);
   expect(screen.getByText('Home')).toBeTruthy();
   expect(state.asked).toEqual([]);
+});
+
+test('an answer of the assistant asks at once whether it chose another theme', async () => {
+  state.answer = async () => Response.json(themed);
+  show();
+  await pass();
+  state.asked = [];
+  act(() => choiceMayDiffer());
+  await pass();
+  expect(state.asked).toEqual(['/api/themes/mine']);
 });
 
 test('a bypassed sign-in clears the personal theme before showing the page', async () => {

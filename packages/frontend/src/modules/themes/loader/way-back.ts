@@ -2,26 +2,20 @@
  * The way out of any look. It lives in its own closed tree in the top layer of the browser, so that no style of a theme
  * reaches, covers or hides it, and it works without React, because a look may have broken the page.
  */
-/** `mark`: the theme has its own button for it, so this one only stays as a small mark. */
-export type WayBack = { name: string; mark?: boolean; toOrbis: () => void; sentinel: boolean };
+export type WayBack = { name: string; toOrbis: () => void; sentinel: boolean };
 
 const style = `
 :host { all: initial; }
 * { box-sizing: border-box; font: 500 14px/1.4 system-ui, sans-serif; }
-.box { position: fixed; right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; }
-.handle { width: 32px; height: 32px; min-height: 0; padding: 0; border-radius: 50%; display: grid; place-items: center; }
-.mark { width: 24px; height: 24px; background: none; border-color: transparent; }
-.mark svg { width: 12px; height: 12px; opacity: 0.6; }
-.mark:is(:hover, :focus-visible) svg { opacity: 1; }
-.panel { width: min(280px, calc(100vw - 16px)); padding: 16px; border-radius: 16px; background: #16211f; color: #f5f8f2; border: 1px solid #4c5c58; display: grid; gap: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .4); }
+.box { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); display: grid; justify-items: end; gap: 8px; }
+.handle { width: 40px; padding: 0; border-radius: 50%; display: grid; place-items: center; }
+.panel { width: min(280px, calc(100vw - 32px)); padding: 16px; border-radius: 16px; background: #16211f; color: #f5f8f2; border: 1px solid #4c5c58; display: grid; gap: 16px; box-shadow: 0 8px 28px rgb(0 0 0 / .4); }
 .panel p { margin: 0; }
 .panel strong { font-weight: 700; }
 .actions { display: grid; gap: 8px; }
-.pair { grid-template-columns: 1fr 1fr; }
 button, a { appearance: none; cursor: pointer; background: #22312e; color: #f5f8f2; border: 1px solid #5d6f6a; border-radius: 10px; min-height: 40px; padding: 0 12px; text-decoration: none; display: grid; place-items: center; }
 .main { background: #f5f8f2; color: #16211f; border-color: #f5f8f2; }
 button:focus-visible, a:focus-visible { outline: 3px solid #7fd6c2; outline-offset: 2px; }
-.panel:focus { outline: none; }
 .panel[hidden] { display: none; }
 `;
 const logo =
@@ -39,26 +33,6 @@ const button = (text: string, press: () => void, className = '') => {
   element.addEventListener('click', press);
   return element;
 };
-
-const step = 44;
-/** How far up the right edge the handle goes, so that it stands on no control of the page. */
-export function freeHeight(root: Pick<Document, 'elementsFromPoint'> = document) {
-  const { innerWidth: width, innerHeight: height } = window;
-  const taken = (up: number) =>
-    [8, 24, 39].some((x) =>
-      [8, 24, 39].some((y) =>
-        root
-          .elementsFromPoint(width - x, height - up - y)
-          .some(
-            (element) =>
-              !element.closest('[data-orbis-way-back]') &&
-              element.closest('a, button, input, select, textarea, [role="button"], [part~="taskbar"], [part~="start.menu"]'),
-          ),
-      ),
-    );
-  for (let up = 0; up < Math.min(step * 5, height / 2); up += step) if (!taken(up)) return up;
-  return 0;
-}
 
 let host: HTMLElement | null = null;
 let stop: (() => void) | null = null;
@@ -86,135 +60,56 @@ function open() {
   element.style.cssText = 'all:initial;position:fixed;z-index:2147483647;inset:auto;border:0;padding:0;overflow:visible;background:none';
   raise();
   host = element;
-  return { box, raise, shadow };
+  const timer = window.setInterval(() => !element.isConnected && raise(), 2000);
+  stop = () => window.clearInterval(timer);
+  return { box, shadow };
 }
-
-/** A theme may place its own control too, but only this one is out of its reach, so it always stays. */
-export function showWayBack({ name, mark, toOrbis, sentinel }: WayBack) {
-  const { box, raise, shadow } = open();
+const panelOf = (...text: (string | Node)[]) => {
   const panel = make('div', 'panel');
-  panel.hidden = true;
   panel.setAttribute('role', 'group');
   panel.setAttribute('aria-label', 'Look');
-  const handle = button('', () => turn(panel.hidden), mark ? 'handle mark' : 'handle');
-  handle.innerHTML = logo;
-  handle.setAttribute('aria-label', 'Change the look');
-  const turn = (shown: boolean) => {
-    panel.hidden = !shown;
-    handle.setAttribute('aria-expanded', String(shown));
-    if (shown) panel.querySelector('button')?.focus();
-    else if (shadow.activeElement) handle.focus();
-  };
-  turn(false);
+  const words = make('p');
+  words.append(...text);
   const actions = make('div', 'actions');
-  actions.append(button('Use the Orbis look', toOrbis, 'main'));
+  panel.append(words, actions);
+  return { panel, actions };
+};
+
+/** Only when Orbis noticed trouble with a look or somebody asked for it. The round button puts the words away. */
+export function showWayBack({ name, toOrbis, sentinel }: WayBack, focus = false) {
+  const { box, shadow } = open();
+  const { panel, actions } = panelOf('This look is ', make('strong', '', name), '.');
+  const main = button('Use the Orbis look', toOrbis, 'main');
+  actions.append(main);
   if (sentinel) {
     const link = make('a', '', 'Open Sentinel');
     link.href = '/recovery/';
     actions.append(link);
   }
-  const text = make('p');
-  text.append('This look is ', make('strong', '', name), '.');
-  panel.append(text, actions);
+  const handle = button('', () => turn(panel.hidden), 'handle');
+  handle.innerHTML = logo;
+  handle.setAttribute('aria-label', 'Change the look');
+  const turn = (shown: boolean) => {
+    panel.hidden = !shown;
+    handle.setAttribute('aria-expanded', String(shown));
+    if (!shown && shadow.activeElement) handle.focus();
+  };
+  turn(true);
   box.append(panel, handle);
-  const keys = (event: KeyboardEvent) => {
+  box.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || panel.hidden) return;
     event.stopPropagation();
     turn(false);
-  };
-  const outside = (event: Event) => {
-    if (!panel.hidden && !event.composedPath().includes(host as EventTarget)) turn(false);
-  };
-  const watch = () => {
-    if (document.visibilityState !== 'visible') return;
-    if (host && !host.isConnected) raise();
-    if (panel.hidden && !handle.matches(':hover, :focus')) place();
-  };
-  let size = '';
-  const place = () => {
-    const bar = document.querySelector<HTMLElement>('[part~="taskbar"]');
-    const now = `${window.innerWidth} ${window.innerHeight} ${bar?.offsetHeight}`;
-    if (now === size) return;
-    size = now;
-    box.style.translate = `0 -${freeHeight()}px`;
-  };
-  box.addEventListener('keydown', keys);
-  document.addEventListener('pointerdown', outside, true);
-  const timer = window.setInterval(watch, 2000);
-  const soon = window.setTimeout(watch, 300);
-  stop = () => {
-    window.clearInterval(timer);
-    window.clearTimeout(soon);
-    document.removeEventListener('pointerdown', outside, true);
-  };
+  });
+  if (focus) main.focus();
 }
 
-/** Asks in the same place. Without an answer the look before comes back. The clock waits while somebody has unsaved work in the new look. */
-export function askToKeep({
-  name,
-  seconds,
-  waits,
-  signal,
-  preview,
-}: {
-  preview?: boolean;
-  name: string;
-  seconds: number;
-  waits: () => boolean;
-  signal: AbortSignal;
-}) {
-  return new Promise<boolean>((resolve) => {
-    const { box, shadow } = open();
-    const panel = make('div', 'panel');
-    panel.setAttribute('role', 'alertdialog');
-    panel.tabIndex = -1;
-    const title = make('strong', '', preview ? name : `Keep ${name}?`);
-    title.id = 'title';
-    panel.setAttribute('aria-labelledby', title.id);
-    const clock = make('p');
-    const actions = make('div', preview ? 'actions' : 'actions pair');
-    let left = seconds;
-    const tell = () => {
-      clock.textContent = waits()
-        ? preview
-          ? 'Finish editing to return to your theme.'
-          : 'The look before comes back unless you keep this one.'
-        : `The look before comes back in ${left} seconds.`;
-    };
-    const done = (keep: boolean) => {
-      signal.removeEventListener('abort', cancelled);
-      hideWayBack();
-      resolve(keep);
-    };
-    const cancelled = () => done(false);
-    actions.append(
-      button('Go back', () => done(false)),
-      ...(preview ? [] : [button('Keep', () => done(true), 'main')]),
-    );
-    panel.append(title, clock, actions);
-    box.append(panel);
-    tell();
-    // The panel itself, so that a key pressed for something else answers nothing. The menu or page that is just closing may take it once more.
-    panel.focus();
-    const holding = new AbortController();
-    const release = () => holding.abort();
-    const hold = { signal: holding.signal, capture: true };
-    document.addEventListener('focusin', () => shadow.activeElement ?? panel.focus(), hold);
-    document.addEventListener('pointerdown', release, hold);
-    document.addEventListener('keydown', release, hold);
-    window.setTimeout(release, 2000);
-    const timer = window.setInterval(() => {
-      if (!waits()) left--;
-      if (left <= 0) done(false);
-      else tell();
-    }, 1000);
-    stop = () => {
-      release();
-      window.clearInterval(timer);
-    };
-    if (signal.aborted) cancelled();
-    else signal.addEventListener('abort', cancelled, { once: true });
-  });
+/** A draft is only looked at. */
+export function showPreview(name: string, back: () => void) {
+  const { box } = open();
+  const { panel, actions } = panelOf('This is a preview of ', make('strong', '', name), '.');
+  actions.append(button('Go back', back, 'main'));
+  box.append(panel);
 }
 
 export function hideWayBack() {

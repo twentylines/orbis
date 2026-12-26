@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import {
   IconArchive,
   IconArrowUpRight,
@@ -106,7 +107,8 @@ export function useAskRows(text: string, scope: AskScope, open: boolean) {
   const toggles = useSettingToggles(chosen, open && chosen.length > 0);
   const healthOf = useHealth(open && said.found.some((one) => one.kind === 'app' && one.state));
   const sum = useSearchCalculation(query, userSettings.timeZone, user.locale, open && scope === 'all');
-  const presets = scope === 'all' && query ? searchPalettePresets(query) : [];
+  const decided = useDecided();
+  const presets = !decided.has('palette') && scope === 'all' && query ? searchPalettePresets(query) : [];
 
   const wish = said.found.find((one) => one.kind === 'store');
   const browse = !sum && query.length > 1 && (wish !== undefined || said.found.every((one) => one.kind === 'app' && !one.state));

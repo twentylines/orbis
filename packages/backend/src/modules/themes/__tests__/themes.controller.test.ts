@@ -11,6 +11,7 @@ import { Test } from '@nestjs/testing';
 import { ThrottlerModule } from '@nestjs/throttler';
 import { themeTopics } from '@runtipi/common/schemas/theme/guide';
 import { starterTheme } from '@runtipi/common/schemas/theme/starter';
+import cookieParser from 'cookie-parser';
 import type { NextFunction, Request, Response } from 'express';
 import supertest from 'supertest';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -52,11 +53,18 @@ beforeEach(async () => {
     .useValue({ getFirstOperator: async () => people.operator.user })
     .overrideModule(AuthModule)
     .useModule({ module: SignedIn, providers: [{ provide: AuthService, useValue: auth }], exports: [AuthService] })
-    .useMocker((token) => (token === ConfigurationService ? { get: () => ({ dataDir }) } : token === LoggerService ? logger : undefined))
+    .useMocker((token) =>
+      token === ConfigurationService
+        ? { get: (key: string) => (key === 'jwtSecret' ? 'secret' : { dataDir }) }
+        : token === LoggerService
+          ? logger
+          : undefined,
+    )
     .compile();
   app = module.createNestApplication<NestExpressApplication>();
   app.useGlobalFilters(new MainExceptionFilter(app.get(LoggerService)));
   app.setGlobalPrefix('/api');
+  app.use(cookieParser());
   app.use((request: Request, _response: Response, next: NextFunction) => {
     Object.assign(request, people[request.headers['x-person'] as Person]);
     next();
@@ -143,7 +151,6 @@ describe('installing', () => {
       await call('post', '/api/themes', person).send({ files: {} }).expect(denied);
       await call('delete', '/api/themes/hills', person).expect(denied);
       await call('put', '/api/themes/hills/withdrawn', person).send({ reason: 'x' }).expect(denied);
-      await call('put', '/api/themes/sign-in', person).send({ theme: null }).expect(denied);
       await call('post', '/api/themes/catalogue/hills', person).expect(denied);
     }
     await call('post', '/api/themes', 'operator').set('Origin', 'https://evil.test').send({ files: {} }).expect(403);
@@ -199,39 +206,70 @@ it('says that the themes cannot be read, and lets an operator repair them', asyn
   expect((await call('get', '/api/themes', 'member')).body.problem).toBeNull();
 });
 
+const cookieOf = ({ headers }: { headers: Record<string, unknown> }) => String([headers['set-cookie']].flat()[0]).split(';')[0] ?? '';
+const nothing = { theme: null, mode: null, scheme: null, look: null };
+const signInLook = (cookie: string) => call('get', '/api/themes/sign-in').set('Cookie', cookie).expect(200);
+
 describe('without signing in', () => {
-  it('shows the theme of the sign-in screen and nothing else', async () => {
+  it('shows the theme of the account that used this browser last and nothing else', async () => {
     await install('hills');
     await install('lake');
-    const mine = await call('put', '/api/themes/mine', 'member').send({ theme: 'lake', mode: 'dark' }).expect(200);
-    expect((await call('get', '/api/themes/sign-in').expect(200)).body).toEqual({ theme: null, mode: null, scheme: null, look: null });
-    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills', mode: 'light' }).expect(200);
+    const chosen = await call('put', '/api/themes/mine', 'member').send({ theme: 'lake', mode: 'dark' }).expect(200);
+    await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills', mode: 'light' }).expect(200);
+    expect((await call('get', '/api/themes/sign-in').expect(200)).body).toEqual(nothing);
+    expect(chosen.headers['set-cookie']).toEqual([
+      expect.stringMatching(/^orbis-look=2\.[\w-]{43}; .*Path=\/api\/themes; .*HttpOnly; SameSite=Strict$/),
+    ]);
 
-    const signIn = await call('get', '/api/themes/sign-in').expect(200);
-    expect(signIn.body).toMatchObject({ theme: 'hills', mode: 'light', look: { id: 'hills' } });
-    expect(signIn.text).not.toMatch(/lake|dark|mallory|olivia/);
-    const look = await call('get', signIn.body.look.url).expect(200);
+    const cookie = cookieOf(await call('get', '/api/themes/mine', 'member').expect(200));
+    const signIn = await signInLook(cookie);
+    expect(signIn.body).toMatchObject({ theme: 'lake', mode: 'dark', look: { id: 'lake' } });
+    expect(signIn.text).not.toMatch(/hills|light|mallory|olivia/);
+    const look = await call('get', signIn.body.look.url).set('Cookie', cookie).expect(200);
     const picture = look.body.assets['assets/hills.png'];
-    await call('get', picture).expect(200);
+    await call('get', picture).set('Cookie', cookie).expect(200);
 
-    const hidden = await call('get', mine.body.look.url).expect(401);
-    const nothing = await call('get', `/api/themes/files/${'0'.repeat(64)}/theme.json`).expect(401);
-    expect(hidden.body).toEqual(nothing.body);
+    const other = await call('get', '/api/themes/mine', 'operator').expect(200);
+    const hidden = await call('get', other.body.look.url).set('Cookie', cookie).expect(401);
+    const absent = await call('get', `/api/themes/files/${'0'.repeat(64)}/theme.json`).expect(401);
+    expect(hidden.body).toEqual(absent.body);
     expect(hidden.headers['cache-control']).toBe('no-store');
-    await call('get', mine.body.look.url, 'proxied').expect(401);
-    await call('get', mine.body.look.url, 'member').expect(200);
-    for (const url of ['/api/themes', '/api/themes/mine', '/api/themes/catalogue']) await call('get', url).expect(401);
-    await call('put', '/api/themes/mine').send({ theme: null }).expect(401);
+    await call('get', signIn.body.look.url).expect(401);
+    await call('get', signIn.body.look.url, 'proxied').expect(401);
+    for (const url of ['/api/themes', '/api/themes/mine', '/api/themes/catalogue']) await call('get', url).set('Cookie', cookie).expect(401);
+    await call('put', '/api/themes/mine').set('Cookie', cookie).send({ theme: null }).expect(401);
 
-    await call('put', '/api/themes/sign-in', 'operator').send({ theme: null }).expect(200);
-    await call('get', picture).expect(401);
+    await call('put', '/api/themes/mine', 'member').send({ theme: null }).expect(200);
+    expect((await signInLook(cookie)).body).toEqual(nothing);
+    await call('get', picture).set('Cookie', cookie).expect(401);
+  });
+
+  it('believes no cookie that this server did not make', async () => {
+    await install('hills');
+    const cookie = cookieOf(await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200));
+    for (const other of [cookie.replace('=1.', '=2.'), cookie.slice(0, -1), 'orbis-look=1', 'orbis-look=', `${cookie}.`, 'orbis-look=j%3A%7B%7D'])
+      expect((await signInLook(other)).body).toEqual(nothing);
+  });
+
+  it('is not remembered for an AI app or a proxy', async () => {
+    for (const person of ['agent', 'full', 'proxied'] as const)
+      expect((await call('get', '/api/themes/mine', person)).headers['set-cookie']).toBeUndefined();
+  });
+
+  it('ignores the look that older versions had for everybody, and keeps it for them', async () => {
+    await install('hills');
+    const file = path.join(dataDir, 'state/themes/sign-in.json');
+    await fs.writeFile(file, '{"theme":"hills","mode":null,"scheme":null}\n', { mode: 0o600 });
+    expect((await call('get', '/api/themes/sign-in')).body).toEqual(nothing);
+    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills' }).expect(404);
+    expect(await fs.readFile(file, 'utf8')).toContain('hills');
   });
 
   it('does not say why a withdrawn theme is gone', async () => {
     await install('hills');
-    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills' }).expect(200);
+    const cookie = cookieOf(await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200));
     await call('put', '/api/themes/hills/withdrawn', 'operator').send({ reason: 'Between us' }).expect(200);
-    expect((await call('get', '/api/themes/sign-in')).body).toEqual({ theme: null, mode: null, scheme: null, look: null });
+    expect((await signInLook(cookie)).body).toEqual(nothing);
     await call('delete', '/api/themes/hills', 'operator').expect(200);
   });
 });
@@ -334,7 +372,7 @@ describe('drafts', () => {
   const save = (person: Person, files: Record<string, string>, replaces?: string) =>
     call('post', '/api/themes/drafts', person).send({ files, ...(replaces ? { replaces } : {}) });
 
-  it('allows Full Control to install exactly the reviewed local draft and choose it for sign-in', async () => {
+  it('allows Full Control to install exactly the reviewed local draft and choose it', async () => {
     const {
       body: { digest },
     } = await save('full', texts('hills', '1.0.0', { 'theme.css': '' })).expect(200);
@@ -342,7 +380,7 @@ describe('drafts', () => {
       .send({ digest: '0'.repeat(64) })
       .expect(409);
     await call('post', '/api/themes/drafts/hills/approve', 'full').send({ digest }).expect(201);
-    await call('put', '/api/themes/sign-in', 'full').send({ theme: 'hills' }).expect(200);
+    await call('put', '/api/themes/mine', 'full').send({ theme: 'hills' }).expect(200);
     await call('post', '/api/themes/repair', 'full').expect(403);
   });
 
@@ -374,7 +412,7 @@ describe('drafts', () => {
 
   it('requires the reviewed installed copy for a replacement by file or draft', async () => {
     await install('hills');
-    await call('put', '/api/themes/sign-in', 'operator').send({ theme: 'hills' }).expect(200);
+    await call('put', '/api/themes/mine', 'operator').send({ theme: 'hills' }).expect(200);
     await send('/api/themes/drafts', 'operator', folder('hills', '1.1.0')).expect(200);
     const review = async () => (await call('get', '/api/themes/drafts/hills', 'operator')).body;
     const { digest, installed } = await review();
@@ -384,7 +422,7 @@ describe('drafts', () => {
     await file().expect(201);
     await file().expect(409);
     await approve(installed.digest).expect(409);
-    expect((await call('get', '/api/themes/sign-in')).body.look.version).toBe('2.0.0');
+    expect((await call('get', '/api/themes/mine', 'operator')).body.look.version).toBe('2.0.0');
     await approve((await review()).installed.digest).expect(201);
   });
 

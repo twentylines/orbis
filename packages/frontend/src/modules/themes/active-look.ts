@@ -1,5 +1,6 @@
 import type { Motion, WindowLook } from '@runtipi/common/schemas/theme/manifest';
 import type { SoundName } from '@runtipi/common/schemas/theme/registry';
+import type { LookPart } from '@runtipi/common/schemas/theme/decides';
 import type { DesktopAppearance } from '@runtipi/common/schemas/desktop-appearance';
 import { createContext, useContext, useSyncExternalStore } from 'react';
 import type { QuestionForm } from '@/components/ui/Dialog/question-form';
@@ -20,6 +21,10 @@ export type ThemeOfLook = {
   identity: string;
   /** Null follows the choice in Settings. */
   mode: ColourMode | null;
+  /** What it brings itself, so that the choices of the account for it have no effect. */
+  decides: ReadonlySet<LookPart>;
+  /** Set when it only has light or only dark colours. */
+  only: 'light' | 'dark' | null;
   /** The colour variant that was chosen of it. */
   scheme: string | null;
   /** Gives the colours of the theme to everything it does not mention. Answers how to take them back. */
@@ -76,6 +81,8 @@ export function setLook(look: Look | null) {
   for (const listener of listeners) listener();
 }
 const read = () => active;
+/** A page of a look threw, and Orbis drew its own in its place. */
+export const lookBroke = 'orbis-look-broke';
 export const currentLook = read;
 const none = () => null;
 /** The look inside a frame of its own, where it is not the one of the page. */
@@ -85,6 +92,9 @@ export const useLook = () => {
   const shown = useSyncExternalStore(subscribe, read, none);
   return framed ? framed.look : shown;
 };
+
+const nothing: ReadonlySet<LookPart> = new Set();
+export const useDecided = () => useLook()?.theme?.decides ?? nothing;
 
 let operates = false;
 /** Whether this account may open Sentinel, which the way out of a theme then offers. */

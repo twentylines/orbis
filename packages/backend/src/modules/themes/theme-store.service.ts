@@ -17,6 +17,7 @@ import {
   UnprocessableEntityException,
 } from '@nestjs/common';
 import type { CheckedFolder } from '@runtipi/common/schemas/theme/check';
+import { decidedBy, type LookPart } from '@runtipi/common/schemas/theme/decides';
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { assetTypes, contractVersion } from '@runtipi/common/schemas/theme/registry';
@@ -42,7 +43,7 @@ import {
 } from './theme-schemas';
 
 type Asset = Place & { type: string };
-export type LoadedTheme = { manifest: ThemeManifest; look: Buffer; lookHash: string; assets: Map<string, Asset> };
+export type LoadedTheme = { manifest: ThemeManifest; css: string; look: Buffer; lookHash: string; assets: Map<string, Asset> };
 export type Problem = { name: string; reason: string };
 export type Current = Choice & { look: ReturnType<typeof lookAddress> | null; problem?: Problem };
 
@@ -120,8 +121,8 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   private packageFile(digest: string) {
     return this.place('packs', `${digest}.orbis`);
   }
-  private choiceFile(who: number | 'sign-in') {
-    return who === 'sign-in' ? this.place('sign-in.json') : this.place('accounts', `${who}.json`);
+  private choiceFile(account: number) {
+    return this.place('accounts', `${account}.json`);
   }
 
   async installed(): Promise<Known> {
@@ -286,14 +287,15 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       throw error;
     });
     const accounts = names.flatMap((name) => /^([1-9]\d*)\.json$/.exec(name)?.[1] ?? []).map(Number);
-    for (const who of ['sign-in' as const, ...accounts]) {
+    for (const who of accounts) {
       const { theme } = await this.choice(who);
       if (theme !== null && isGone(theme)) await fs.rm(this.choiceFile(who), { force: true });
     }
   }
 
   /** A choice that cannot be read is the Orbis look. */
-  async choice(who: number | 'sign-in'): Promise<Choice> {
+  async choice(who: number | null): Promise<Choice> {
+    if (who === null) return noChoice;
     try {
       const found = await readPrivateFile(this.choiceFile(who), { maximum: 4096 }).catch(absent);
       return found ? { ...noChoice, ...choiceSchema.assert(JSON.parse(found.bytes.toString())) } : noChoice;
@@ -303,7 +305,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     }
   }
 
-  async choose(who: number | 'sign-in', value: unknown, expected?: Choice) {
+  async choose(who: number, value: unknown, expected?: Choice) {
     const given = choiceSchema(value);
     if (given instanceof type.errors) throw new BadRequestException('Choose one of the installed themes.');
     const choice: Choice = { ...noChoice, ...given };
@@ -319,7 +321,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
       }
       if (choice.theme === null && choice.mode === null) await fs.rm(this.choiceFile(who), { force: true });
       else {
-        await this.directory(...(who === 'sign-in' ? [] : ['accounts']));
+        await this.directory('accounts');
         await writePrivateFile(this.choiceFile(who), `${JSON.stringify(choice)}\n`);
       }
       return this.resolve(choice, await this.list.settle());
@@ -385,7 +387,7 @@ export class ThemeStoreService implements OnApplicationBootstrap {
         assets: Object.fromEntries([...assets.keys()].map((name) => [name, filesUrl(digest, name)])),
       }),
     );
-    return { manifest, look, lookHash: sha256Hex(look).slice(0, 32), assets };
+    return { manifest, css: checked.css, look, lookHash: sha256Hex(look).slice(0, 32), assets };
   }
 
   /** What is withdrawn is decided by the list, so the package has to be what the list says. */
@@ -432,14 +434,23 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     };
   }
 
-  async current(who: number | 'sign-in') {
+  async current(who: number | null) {
     return this.resolve(await this.choice(who), await this.installed());
   }
 
-  /** One file of a theme. Without a session only the theme of the sign-in screen exists. */
-  async file(digest: string, name: string, signedIn: boolean): Promise<{ bytes: Buffer; type: string } | null> {
+  /** What the theme of this account brings itself, so that its own settings for it have no effect. */
+  async decides(who: number): Promise<LookPart[]> {
+    const { theme: id, scheme } = await this.current(who);
+    const loaded = id === null ? null : await this.find(id, await this.installed());
+    if (!loaded || 'reason' in loaded) return [];
+    const { manifest, css } = loaded;
+    return decidedBy(manifest, { css, scheme, windows: manifest.presentation.pages === 'window' }).parts;
+  }
+
+  /** One file of a theme. Without a session, `reader` is the account that used this browser last, and only its theme exists. */
+  async file(digest: string, name: string, reader: true | number | null): Promise<{ bytes: Buffer; type: string } | null> {
     const theme = (await this.installed()).themes.find((entry) => entry.digest === digest);
-    if (!theme || (!signedIn && (await this.choice('sign-in')).theme !== theme.id)) return null;
+    if (!theme || (reader !== true && (await this.choice(reader)).theme !== theme.id)) return null;
     const loaded = await this.load(theme);
     return 'reason' in loaded ? null : readPart(this.packageFile(digest), loaded, name);
   }

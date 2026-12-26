@@ -4,7 +4,7 @@ import { useStartupComplete } from '@/components/startup/startup-boundary';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
-import { useLook } from '@/modules/themes/active-look';
+import { useDecided, useLook } from '@/modules/themes/active-look';
 import { rememberCoverPerson } from '@/modules/themes/session/session-cover';
 import { PageTitle } from '@/components/page-title/page-title';
 import { useDesktopPreferences } from '@/desktop/preferences';
@@ -98,6 +98,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const { isLoggedIn, sessionEpoch } = useUserContext();
   const { user } = useAppContext();
   const { preferences, resolvedMode, update, requiresOnboarding } = useDesktopPreferences();
+  const decided = useDecided();
   const location = useLocation();
   const matches = useMatches();
   const routeNavigation = useNavigation();
@@ -309,7 +310,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 </span>
                 <SystemToolbar
                   actions={{
-                    mode: (
+                    mode: decided.has('mode') ? null : (
                       <button
                         type="button"
                         className="desktop-mode-toggle"

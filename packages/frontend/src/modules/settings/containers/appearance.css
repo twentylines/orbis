@@ -55,6 +55,9 @@
   font-size: 0.8125rem;
   max-width: 34ch;
 }
+:root[data-orbis-theme] .appearance-section p {
+  max-width: none;
+}
 .settings-store-groups > .appearance-section h2,
 .appearance-reset-dialog .modal-body :is(p, ul) {
   margin: 0;

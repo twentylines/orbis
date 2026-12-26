@@ -5,20 +5,22 @@ import { useUserContext } from '@/context/user-context';
 import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { currentLook, endLookSession, setLook, staysPlain, useLook, type Who } from './active-look';
+import { firstScreenIsUp } from './first-screen/first-screen';
 import {
   afterCover,
   coverSession,
   endSessionCover,
   goodbyePlayed,
+  greet,
   keepAfterCover,
   rememberCoverPerson,
   takeArrival,
   takeRestarted,
 } from './session/session-cover';
-import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choice';
+import { expectsTheme, firstChoice, knowsTheme, onChoiceElsewhere, readChoice } from './theme-choice';
 
 /** A start waits this long for a theme. Then the look of Orbis is there. */
-const patience = 2500;
+const patience = () => (firstScreenIsUp() ? 20_000 : 2500);
 const readAgain = 30_000;
 /** Themes are updated shortly after Orbis itself, when this page is already open again. */
 const followsUpdate = 2 * 60_000;
@@ -74,7 +76,7 @@ export function ThemeHost({ children }: PropsWithChildren) {
         late = true;
         if (expected.value && currentLook()?.theme) void loader().then(({ hideTheme }) => !signal.aborted && hideTheme());
         settle();
-      }, patience);
+      }, patience());
       try {
         const choice = await firstChoice(who, signal);
         if (choice.look || choice.problem || currentLook()?.theme) {
@@ -107,8 +109,8 @@ export function ThemeHost({ children }: PropsWithChildren) {
     let last = Date.now();
     let reading = false;
     const controller = new AbortController();
-    const follow = async () => {
-      if (document.visibilityState !== 'visible' || staysPlain(who) || reading || Date.now() - last < readAgain) return;
+    const read = async (now: boolean) => {
+      if (staysPlain(who) || reading || (!now && (document.visibilityState !== 'visible' || Date.now() - last < readAgain))) return;
       reading = true;
       last = Date.now();
       try {
@@ -121,13 +123,16 @@ export function ThemeHost({ children }: PropsWithChildren) {
         reading = false;
       }
     };
+    const follow = () => void read(false);
+    const stop = onChoiceElsewhere(() => void read(true));
     window.addEventListener('focus', follow);
     document.addEventListener('visibilitychange', follow);
     const once = window.setTimeout(() => {
-      if (currentLook()?.theme) void follow();
+      if (currentLook()?.theme) follow();
     }, followsUpdate);
     return () => {
       controller.abort();
+      stop();
       window.clearTimeout(once);
       window.removeEventListener('focus', follow);
       document.removeEventListener('visibilitychange', follow);
@@ -141,12 +146,16 @@ export function ThemeHost({ children }: PropsWithChildren) {
     if (lastMode.current === mode) return;
     lastMode.current = mode;
     const shown = currentLook();
-    if (who === 'mine' && shown?.theme?.mode) void loader().then(({ followMode }) => followMode());
+    if (who === 'mine' && shown?.theme)
+      void loader().then(({ followMode, renewFirstScreen }) => (shown.theme?.mode ? followMode() : renewFirstScreen()));
   }, [mode, who]);
 
   useEffect(() => {
     if (look?.theme && started) void loader().then(({ finishStart }) => finishStart());
   }, [look, started]);
+  useEffect(() => {
+    if (started && isLoggedIn) greet(Boolean(currentLook()?.theme));
+  }, [started, isLoggedIn]);
   useLayoutEffect(() => {
     const arrival = takeArrival();
     if (!arrival || !isSignedIn.current) return;
