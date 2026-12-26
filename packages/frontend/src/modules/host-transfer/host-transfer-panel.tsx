@@ -1,6 +1,7 @@
 import { useCallback, useId, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { useAppContext } from '@/context/app-context';
 import { ReceiverRequestWizard } from './receiver-request-wizard';
 import { SourceRestoreRequests } from './source-restore-requests';
@@ -50,7 +51,7 @@ export function HostTransferPanel(props: Props = {}) {
           if (!active) setOpen(next);
         }}
       >
-        <DialogContent
+        <PressedDialogContent
           size="md"
           className="host-transfer-window"
           closeDisabled={active}
@@ -66,7 +67,7 @@ export function HostTransferPanel(props: Props = {}) {
           <div className="modal-body host-transfer-window-body">
             <ReceiverRequestWizard embedded onActivityChange={reportActivity} onDismiss={() => setOpen(false)} />
           </div>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </section>
   );

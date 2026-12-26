@@ -5,7 +5,8 @@ import { restartApp, startApp, stopApp } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import type { TranslatableError } from '@/types/error.types';
 import type { AppCommand } from './search-intent';
 import { appMutationInvalidation } from './app-event-cache';
@@ -37,7 +38,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
         if (!open && !mutation.isPending) onClose();
       }}
     >
-      <DialogContent kind="question" busy={mutation.isPending} size="sm">
+      <PressedDialogContent kind="question" busy={mutation.isPending} size="sm">
         <DialogHeader>
           <DialogTitle>
             {labels[request.action]} {request.name}?
@@ -59,7 +60,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
             {labels[request.action]}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

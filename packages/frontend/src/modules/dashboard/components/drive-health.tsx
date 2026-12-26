@@ -16,7 +16,8 @@ import { useOptionalCluster } from '@/desktop/cluster';
 import { driveSelfTestIssue, driveTestProgress, requestDriveSelfTest } from '@/desktop/drive-self-test';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useAppContext } from '@/context/app-context';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { formatBytes } from '@/lib/format-bytes';
 import { SmartToolsInstaller } from './smart-tools-installer';
 import './drive-health.css';
@@ -514,7 +515,7 @@ export function DriveHealthView() {
             if (!open && !test.isPending) setConfirmation(null);
           }}
         >
-          <DialogContent kind="question" closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
+          <PressedDialogContent kind="question" closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
             <DialogHeader>
               <DialogTitle>
                 {confirmation?.kind === 'abort'
@@ -561,7 +562,7 @@ export function DriveHealthView() {
                 {test.isPending ? 'Sending request…' : confirmation?.kind === 'abort' ? 'Stop test' : 'Start self-test'}
               </button>
             </DialogFooter>
-          </DialogContent>
+          </PressedDialogContent>
         </Dialog>
       </section>
     </OrbisMotionConfig>

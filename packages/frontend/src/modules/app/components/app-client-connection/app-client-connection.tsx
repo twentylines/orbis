@@ -1,6 +1,7 @@
 import { Fragment, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogSection, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogSection, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { tailscaleSetupMessage, type PrivateAppAccess, type PrivateTransport, type PrivateTransportEndpoint } from '@/desktop/platform-access';
 import { PrivateAppLaunchNotice } from '@/desktop/tailscale-access';
@@ -55,13 +56,13 @@ export function AppClientConnection({
           Private connection
         </Button>
       </DialogTrigger>
-      <DialogContent size="sm" className="app-client-connection">
+      <PressedDialogContent size="sm" className="app-client-connection">
         <DialogHeader>
           <DialogTitle>{name} private connection</DialogTitle>
           <DialogDescription>Use these addresses in the app’s client while connected to this tailnet.</DialogDescription>
         </DialogHeader>
         <ClientConnectionContents endpoints={endpoints} message={message} />
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

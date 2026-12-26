@@ -1,6 +1,13 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { Message } from '@runtipi/common/schemas/theme/messages';
-import type { ThemeSent, ThemeDelivery, ThemeSubmission } from '@runtipi/common/schemas/theme/publishing';
+import type {
+  ThemeDelivery,
+  ThemeGithubCode,
+  ThemeGithubPoll,
+  ThemeGithubState,
+  ThemeSent,
+  ThemeSubmission,
+} from '@runtipi/common/schemas/theme/publishing';
 import { limits } from '@runtipi/common/schemas/theme/registry';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
@@ -58,6 +65,8 @@ export type ThemeToPublish = {
   problems: string[];
   hints: string[];
   digest: string;
+  /** The GitHub account that sends it. */
+  login?: string | null;
   /** The AI app that asks for it. */
   by?: string;
 };
@@ -78,6 +87,7 @@ export class ThemeRefused extends Error {
     message: string,
     readonly messages: Message[],
     readonly installed?: Replacement,
+    readonly status?: number,
   ) {
     super(message);
   }
@@ -88,7 +98,7 @@ async function reach(path: string, init: RequestInit = {}) {
   if (response.ok) return response;
   const problem = (await response.json().catch(() => null)) as { message?: unknown; messages?: unknown; installed?: Replacement } | null;
   const message = typeof problem?.message === 'string' ? problem.message : 'The server did not answer. Try again.';
-  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : [], problem?.installed);
+  throw new ThemeRefused(message, Array.isArray(problem?.messages) ? (problem.messages as Message[]) : [], problem?.installed, response.status);
 }
 const ask = async <Answer>(path: string, init?: RequestInit) => (await (await reach(path, init)).json()) as Answer;
 
@@ -141,6 +151,18 @@ export function useThemePublishing(manages: boolean) {
     queryFn: ({ signal }) => ask<ThemePublishing>('/publishing', { signal }),
     enabled,
     staleTime: 60_000,
+  });
+}
+/** The GitHub account that sends themes to the store. Only the owner of the server has one. */
+export function useThemeGithub(enabled = true) {
+  const { user } = useAppContext();
+  const visible = useWindowVisible();
+  return useQuery({
+    queryKey: [...all, 'github', user.id],
+    queryFn: ({ signal }) => ask<ThemeGithubState>('/publishing/github', { signal }),
+    enabled: enabled && visible && user.operator,
+    staleTime: 60_000,
+    retry: false,
   });
 }
 export function useSignInTheme(enabled: boolean) {
@@ -205,6 +227,11 @@ export const publishRequests = {
   withdraw: (id: string, reason: string) => ask<ThemeDelivery>(publishing(id, '/withdraw'), send('POST', { reason })),
   file: async ({ digest }: ThemeSubmission) => (await reach(`/publishing/files/${digest}`)).blob(),
   newKey: () => ask<unknown>('/publishing/key/replace', send('POST')),
+};
+export const githubRequests = {
+  connect: () => ask<ThemeGithubCode>('/publishing/github/connect', send('POST')),
+  poll: () => ask<ThemeGithubPoll>('/publishing/github/poll', send('POST')),
+  disconnect: () => ask<{ revoke: string }>('/publishing/github', send('DELETE')),
 };
 
 export const usable = (theme: InstalledTheme) => Boolean(theme.look) && !theme.withdrawn;

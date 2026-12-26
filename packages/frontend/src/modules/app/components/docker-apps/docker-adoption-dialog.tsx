@@ -5,7 +5,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { DockerApp } from '@runtipi/common/schemas';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { type FormValues, InstallForm } from '../install-form/install-form';
 
 type PreparedApp = { urn: string; installId: string };
@@ -138,7 +139,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
 
   return (
     <Dialog open onOpenChange={(open) => !open && !saving && onClose()}>
-      <DialogContent size="md" className="docker-app-removal">
+      <PressedDialogContent size="md" className="docker-app-removal">
         <DialogHeader>
           <DialogTitle>
             Adopt <span className="docker-app-identifier">{app.name}</span>
@@ -270,7 +271,7 @@ export function DockerAdoptionDialog({ app, onClose }: { app: DockerApp; onClose
             </Button>
           ) : null}
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

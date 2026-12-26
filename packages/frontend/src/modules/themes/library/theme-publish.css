@@ -54,6 +54,14 @@ body .theme-publish.orbis-dialog-content :is(.modal-header, .modal-footer) {
 .theme-publish-notes > textarea {
   resize: vertical;
 }
+.theme-github-code {
+  user-select: all;
+}
+.theme-publish-account {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+}
 .theme-publish-warning {
   display: grid;
   gap: 10px;

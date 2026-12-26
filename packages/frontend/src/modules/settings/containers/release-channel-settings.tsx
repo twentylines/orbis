@@ -14,6 +14,7 @@ import {
   DialogSection,
   DialogFeedback,
 } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -279,7 +280,7 @@ export function ReleaseChannelSettings() {
       ) : null}
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
-        <DialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
+        <PressedDialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
           <DialogHeader>
             <DialogTitle>Choose Preview?</DialogTitle>
           </DialogHeader>
@@ -295,7 +296,7 @@ export function ReleaseChannelSettings() {
               Choose Preview
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>

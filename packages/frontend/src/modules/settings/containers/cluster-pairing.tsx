@@ -5,6 +5,7 @@ import { NearbyServers } from '@/components/nearby-servers/nearby-servers';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
+import { Grow } from '@/components/ui/Grow/Grow';
 import { Input } from '@/components/ui/Input';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest } from '@/desktop/cluster';
@@ -79,93 +80,99 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
 
   if (!job)
     return (
-      <form className="cluster-pair" onSubmit={connect}>
-        <NearbyServers
-          onSelect={(url) => {
-            setAddress(url);
-            setError('');
-          }}
-        />
-        <Input
-          id="cluster-server-address"
-          label="Address of the other server"
-          placeholder="192.168.0.30"
-          inputMode="url"
-          autoCapitalize="none"
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={2048}
-          disabled={busy}
-          value={address}
-          onChange={(event) => {
-            setAddress(event.target.value);
-            setError('');
-          }}
-        />
-        <Input
-          id="cluster-server-label"
-          label="Name (optional)"
-          placeholder="Atlas"
-          autoComplete="off"
-          maxLength={60}
-          disabled={busy}
-          value={name}
-          onChange={(event) => setName(event.target.value)}
-        />
-        {error || unavailable ? <InlineFeedback>{error || unavailable}</InlineFeedback> : null}
-        <div part="form.actions" className="cluster-pair-actions">
-          <Button type="button" disabled={busy} onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" intent="primary" loading={busy} disabled={!address.trim()}>
-            Connect
-          </Button>
-        </div>
-      </form>
+      <Grow step="choose">
+        <form className="cluster-pair" onSubmit={connect}>
+          <NearbyServers
+            onSelect={(url) => {
+              setAddress(url);
+              setError('');
+            }}
+          />
+          <Input
+            id="cluster-server-address"
+            label="Address of the other server"
+            placeholder="192.168.0.30"
+            inputMode="url"
+            autoCapitalize="none"
+            autoComplete="off"
+            spellCheck={false}
+            maxLength={2048}
+            disabled={busy}
+            value={address}
+            onChange={(event) => {
+              setAddress(event.target.value);
+              setError('');
+            }}
+          />
+          <Input
+            id="cluster-server-label"
+            label="Name (optional)"
+            placeholder="Atlas"
+            autoComplete="off"
+            maxLength={60}
+            disabled={busy}
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+          />
+          {error || unavailable ? <InlineFeedback>{error || unavailable}</InlineFeedback> : null}
+          <div part="form.actions" className="cluster-pair-actions">
+            <Button type="button" disabled={busy} onClick={onClose}>
+              Cancel
+            </Button>
+            <Button type="submit" intent="primary" loading={busy} disabled={!address.trim()}>
+              Connect
+            </Button>
+          </div>
+        </form>
+      </Grow>
     );
   if (!running(job))
     return (
-      <div className="cluster-pair">
-        {job.status === 'complete' ? null : <InlineFeedback>{job.message}</InlineFeedback>}
-        <div part="form.actions" className="cluster-pair-actions">
-          <Button type="button" onClick={onClose}>
-            Close
-          </Button>
-          <Button type="button" intent="primary" onClick={() => setFollowed(null)}>
-            Try again
-          </Button>
+      <Grow step="end">
+        <div className="cluster-pair">
+          {job.status === 'complete' ? null : <InlineFeedback>{job.message}</InlineFeedback>}
+          <div part="form.actions" className="cluster-pair-actions">
+            <Button type="button" onClick={onClose}>
+              Close
+            </Button>
+            <Button type="button" intent="primary" onClick={() => setFollowed(null)}>
+              Try again
+            </Button>
+          </div>
         </div>
-      </div>
+      </Grow>
     );
   const compared = job.status === 'approved';
   return (
-    <div className="cluster-pair">
-      <p>
-        Open Orbis on {hostOf(job)}, then Settings and Cluster. It must show this number.
-        {compared ? ' Approve it there.' : ''}
-      </p>
-      <TransferDigits value={job.digits} />
-      {compared ? <RecoveryProgress label={job.message} /> : null}
-      {error ? <InlineFeedback>{error}</InlineFeedback> : null}
-      <div part="form.actions" className="cluster-pair-actions">
-        <Button
-          type="button"
-          disabled={busy}
-          onClick={() =>
-            void send(`/outgoing/${job.id}/cancel`, {}).then((stopped) => {
-              if (stopped) onClose();
-            })
-          }
-        >
-          Cancel
-        </Button>
-        {compared ? null : (
-          <Button type="button" intent="primary" loading={busy} onClick={() => void send(`/outgoing/${job.id}/approve`, { digits: job.digits })}>
-            Numbers match
+    <Grow step="compare">
+      <div className="cluster-pair">
+        <p>
+          Open Orbis on {hostOf(job)}, then Settings and Cluster. It must show this number.
+          {compared ? ' Approve it there.' : ''}
+        </p>
+        <TransferDigits value={job.digits} />
+        {compared ? <RecoveryProgress label={job.message} /> : null}
+        {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+        <div part="form.actions" className="cluster-pair-actions">
+          <Button
+            type="button"
+            disabled={busy}
+            onClick={() =>
+              void send(`/outgoing/${job.id}/cancel`, {}).then((stopped) => {
+                if (stopped) onClose();
+              })
+            }
+          >
+            Cancel
           </Button>
-        )}
+          {compared ? null : (
+            <Button type="button" intent="primary" loading={busy} onClick={() => void send(`/outgoing/${job.id}/approve`, { digits: job.digits })}>
+              Numbers match
+            </Button>
+          )}
+        </div>
       </div>
-    </div>
+    </Grow>
   );
 }
 
@@ -183,9 +190,20 @@ export function PairingRequests({ onPaired }: { onPaired: (name: string) => void
   useEffect(() => {
     if (job) setFollowed(job.id);
   }, [job]);
-  if (unavailable) return <InlineFeedback>{unavailable}</InlineFeedback>;
-  if (!job) return <p className="cluster-pair-none">No request yet.</p>;
-  if (!running(job)) return job.status === 'complete' ? null : <InlineFeedback>{job.message}</InlineFeedback>;
+  if (unavailable || !job || !running(job))
+    return (
+      <Grow step="idle">
+        {unavailable ? (
+          <InlineFeedback>{unavailable}</InlineFeedback>
+        ) : job ? (
+          job.status === 'complete' ? null : (
+            <InlineFeedback>{job.message}</InlineFeedback>
+          )
+        ) : (
+          <p className="cluster-pair-none">No request yet.</p>
+        )}
+      </Grow>
+    );
   const approve = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -199,27 +217,29 @@ export function PairingRequests({ onPaired }: { onPaired: (name: string) => void
   };
   const approved = job.status === 'approved';
   return (
-    <form className="cluster-pair" onSubmit={approve} noValidate>
-      <p>
-        <strong>{job.name}</strong> ({hostOf(job)}) wants to manage this server. {approved ? null : 'Approve only if it shows this number.'}
-      </p>
-      <TransferDigits value={job.digits} />
-      {approved ? (
-        <RecoveryProgress label={`Waiting for ${job.name}`} />
-      ) : (
-        <BackupAccountFields id="cluster-pair" label="Your password on this server" disabled={busy} />
-      )}
-      {error ? <InlineFeedback>{error}</InlineFeedback> : null}
-      <div part="form.actions" className="cluster-pair-actions">
-        <Button type="button" disabled={busy} onClick={() => void send(`/incoming/${job.id}/cancel`, {})}>
-          {approved ? 'Cancel' : 'Decline'}
-        </Button>
-        {approved ? null : (
-          <Button type="submit" intent="primary" loading={busy}>
-            Approve
-          </Button>
+    <Grow step="asked">
+      <form className="cluster-pair" onSubmit={approve} noValidate>
+        <p>
+          <strong>{job.name}</strong> ({hostOf(job)}) wants to manage this server. {approved ? null : 'Approve only if it shows this number.'}
+        </p>
+        <TransferDigits value={job.digits} />
+        {approved ? (
+          <RecoveryProgress label={`Waiting for ${job.name}`} />
+        ) : (
+          <BackupAccountFields id="cluster-pair" label="Your password on this server" disabled={busy} />
         )}
-      </div>
-    </form>
+        {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+        <div part="form.actions" className="cluster-pair-actions">
+          <Button type="button" disabled={busy} onClick={() => void send(`/incoming/${job.id}/cancel`, {})}>
+            {approved ? 'Cancel' : 'Decline'}
+          </Button>
+          {approved ? null : (
+            <Button type="submit" intent="primary" loading={busy}>
+              Approve
+            </Button>
+          )}
+        </div>
+      </form>
+    </Grow>
   );
 }

@@ -1,16 +1,18 @@
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import type { ThemeSubmission } from '@runtipi/common/schemas/theme/publishing';
+import type { ThemeDelivery, ThemeSubmission } from '@runtipi/common/schemas/theme/publishing';
 import { useId, useState } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { useAppContext } from '@/context/app-context';
 import { formatBytes } from '@/lib/format-bytes';
 import { saveFile } from '@/lib/save-file';
+import { ConnectGithub } from './connect-github';
 import { Pictures } from './theme-picture';
-import { publishRequests, type ThemePublishing, type ThemeToPublish } from './themes-api';
+import { publishRequests, useThemeGithub, type ThemePublishing, type ThemeToPublish } from './themes-api';
 import './theme-publish.css';
 
 type Props = {
@@ -21,7 +23,7 @@ type Props = {
   publishing: ThemePublishing | undefined;
   onClose: (done?: string) => void;
 };
-type Handover = { submission: ThemeSubmission; version?: string | undefined; next?: string | null };
+type Handover = { submission: ThemeSubmission; version?: string | undefined; next?: string | null; problem?: string | undefined };
 
 const wordsOf = (error: unknown) => (error instanceof Error && error.message ? error.message : 'Nothing was sent. Try again.');
 /** Two looks at a theme are the same when only the words about it differ. */
@@ -39,20 +41,46 @@ export function PublishTheme({ open, onClose, ...rest }: Props) {
 function Steps({ id, name, way, publishing, onClose }: Omit<Props, 'open'>) {
   const [handover, setHandover] = useState<Handover | null>(null);
   if (handover) return <Hand {...handover} id={id} name={name} way={way} onClose={onClose} />;
-  const done = (submission: ThemeSubmission | undefined, version?: string, next?: string | null) =>
-    submission
-      ? setHandover({ submission, version, next: next ?? null })
-      : onClose(`${way === 'publish' ? name : 'The withdrawal'} was sent to the theme store.${next ? ` ${next}` : ''}`);
-  return way === 'publish' ? (
-    <Look id={id} name={name} publishing={publishing} onClose={onClose} onDone={done} />
-  ) : (
-    <Withdraw id={id} name={name} onClose={onClose} onDone={done} />
-  );
+  const step: StepProps = {
+    id,
+    name,
+    onClose,
+    onDone: ({ submission, problem }, version, next) => {
+      if (problem && !submission) throw new Error(problem);
+      if (submission) setHandover({ submission, version, next: next ?? null, problem });
+      else onClose(`${way === 'publish' ? name : 'The withdrawal'} was sent to the theme store.${next ? ` ${next}` : ''}`);
+    },
+  };
+  return way === 'publish' ? <Look {...step} publishing={publishing} /> : <Withdraw {...step} />;
 }
 
 type StepProps = Pick<Props, 'id' | 'name' | 'onClose'> & {
-  onDone: (submission: ThemeSubmission | undefined, version?: string, next?: string | null) => void;
+  onDone: (delivery: ThemeDelivery, version?: string, next?: string | null) => void;
 };
+
+function ConnectButton({ disabled }: { disabled: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Button type="button" intent="primary" disabled={disabled} onClick={() => setOpen(true)}>
+        Connect GitHub
+      </Button>
+      <ConnectGithub open={open} onClose={() => setOpen(false)} />
+    </>
+  );
+}
+
+/** Without an account the person takes the file to the store. */
+function ByFile({ problem, disabled, onChoose }: { problem: string | null; disabled: boolean; onChoose: () => void }) {
+  return (
+    <div className="theme-publish-account">
+      <p>{problem ?? 'The theme store is on GitHub. Connect your account once, and Orbis sends your themes from here.'}</p>
+      <Button type="button" variant="link" disabled={disabled} onClick={onChoose}>
+        Send it as a file instead
+      </Button>
+    </div>
+  );
+}
 
 function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props, 'publishing'>) {
   const field = useId();
@@ -68,6 +96,8 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
     gcTime: 0,
     retry: false,
   });
+  const github = useThemeGithub().data;
+  const isAlone = github?.available === true && !github.login;
   const [written, setWritten] = useState<string | null>(null);
   const [isFine, setFine] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -97,9 +127,9 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
           return setProblem('Something new was found. Look at it again.');
         }
       }
-      const { submission, next } = await publishRequests.publish(look, look.notes, isFine);
+      const { next, ...delivery } = await publishRequests.publish(look, look.notes, isFine);
       void client.invalidateQueries({ queryKey: ['themes', 'publishing'] });
-      onDone(submission, look.version, next);
+      onDone(delivery, look.version, next);
     });
   const newKey = () =>
     act(async () => {
@@ -117,10 +147,15 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
         ['Version', data.version, data.previous && `now ${data.previous}`],
         ['Author', data.publisher?.name],
         ['Licence', data.licence],
+        ['GitHub', data.login],
         ['Files', String(data.files.length), formatBytes(data.size)],
       ].filter(([, value]) => value)
     : [];
   const refused = Boolean(data?.problems.length);
+  const same = notes.trim() === data?.notes;
+  const review = same && !data?.by && (sent?.issue?.status === 'waiting' || sent?.issue?.status === 'ready') ? sent.issue.url : null;
+  const saved = same && !data?.login ? sent?.submission : undefined;
+  const held = busy || !data || isFetching || (data.found.length > 0 && !isFine);
   return (
     <DialogContent className="theme-publish" size={data?.pictures.length ? 'xl' : 'md'}>
       <DialogHeader>
@@ -198,6 +233,9 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
           ) : error ? null : (
             <p>Checking the theme…</p>
           )}
+          {isAlone && data && !refused && !saved && !review ? (
+            <ByFile problem={github.problem} disabled={held} onChoose={() => void publish()} />
+          ) : null}
           {problem || error ? <InlineFeedback>{problem || wordsOf(error)}</InlineFeedback> : null}
         </div>
       </div>
@@ -213,18 +251,18 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
           <Button type="button" intent="primary" disabled={isFetching} onClick={() => void refetch()}>
             Try again
           </Button>
-        ) : refused ? null : sent?.submission && notes.trim() === data?.notes ? (
-          <Button type="button" intent="primary" onClick={() => onDone(sent.submission, data?.version)}>
+        ) : refused ? null : review ? (
+          <Button type="button" intent="primary" onClick={() => window.open(review, '_blank', 'noopener,noreferrer')}>
+            View on GitHub
+          </Button>
+        ) : saved ? (
+          <Button type="button" intent="primary" onClick={() => onDone({ submission: saved }, data?.version)}>
             Continue
           </Button>
+        ) : isAlone ? (
+          <ConnectButton disabled={!data || busy} />
         ) : (
-          <Button
-            type="button"
-            intent="primary"
-            loading={busy}
-            disabled={busy || !data || isFetching || (data.found.length > 0 && !isFine)}
-            onClick={() => void publish()}
-          >
+          <Button type="button" intent="primary" loading={busy} disabled={held} onClick={() => void publish()}>
             Publish
           </Button>
         )}
@@ -250,6 +288,8 @@ function Notes({ words, children }: { words: string[]; children?: React.ReactNod
 function Withdraw({ id, name, onClose, onDone }: StepProps) {
   const field = useId();
   const client = useQueryClient();
+  const github = useThemeGithub().data;
+  const isAlone = github?.available === true && !github.login;
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -257,16 +297,16 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
     setBusy(true);
     setProblem('');
     try {
-      const { submission } = await publishRequests.withdraw(id, reason.trim());
+      const delivery = await publishRequests.withdraw(id, reason.trim());
       void client.invalidateQueries({ queryKey: ['themes', 'publishing'] });
-      onDone(submission);
+      onDone(delivery);
     } catch (error) {
       setProblem(wordsOf(error));
       setBusy(false);
     }
   };
   return (
-    <DialogContent className="theme-publish" size="md">
+    <PressedDialogContent className="theme-publish" size="md">
       <DialogHeader>
         <DialogTitle>Withdraw {name}?</DialogTitle>
       </DialogHeader>
@@ -287,6 +327,7 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
               onChange={(event) => setReason(event.target.value)}
             />
           </div>
+          {isAlone ? <ByFile problem={github.problem} disabled={busy || !reason.trim()} onChoose={() => void withdraw()} /> : null}
           {problem ? <InlineFeedback>{problem}</InlineFeedback> : null}
         </div>
       </div>
@@ -294,16 +335,20 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
         <Button type="button" variant="outline" disabled={busy} onClick={() => onClose()}>
           Not now
         </Button>
-        <Button type="button" intent="primary" loading={busy} disabled={busy || !reason.trim()} onClick={() => void withdraw()}>
-          Withdraw
-        </Button>
+        {isAlone ? (
+          <ConnectButton disabled={busy} />
+        ) : (
+          <Button type="button" intent="primary" loading={busy} disabled={busy || !reason.trim()} onClick={() => void withdraw()}>
+            Withdraw
+          </Button>
+        )}
       </DialogFooter>
-    </DialogContent>
+    </PressedDialogContent>
   );
 }
 
 /** GitHub has no way to receive a file from elsewhere, so the person takes it there in the browser they are signed in with. */
-function Hand({ submission, version, next, id, name, way, onClose }: Handover & Pick<Props, 'id' | 'name' | 'way' | 'onClose'>) {
+function Hand({ submission, version, next, problem, id, name, way, onClose }: Handover & Pick<Props, 'id' | 'name' | 'way' | 'onClose'>) {
   const file = useQuery({
     queryKey: ['themes', 'submission', submission.digest],
     queryFn: () => publishRequests.file(submission),
@@ -321,6 +366,7 @@ function Hand({ submission, version, next, id, name, way, onClose }: Handover & 
       <DialogDescription>The theme store is on GitHub, and you need an account there.</DialogDescription>
       <div part="dialog.body" className="orbis-dialog-section theme-publish-body">
         <div className="theme-publish-words">
+          {problem ? <InlineFeedback>{problem}</InlineFeedback> : null}
           <ol>
             <li>Orbis saves one file and opens the page of the store.</li>
             <li>Drop the file into the box there and send it.</li>

@@ -1,7 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { IconPlus, IconServer, IconTrash } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Grow } from '@/components/ui/Grow/Grow';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { ServerStateLabel, useServerStates, type ServerState } from '@/desktop/server-state';
 import { useDesktopDisplay } from '@/desktop/preferences';
@@ -27,6 +29,7 @@ function ClusterSection({ id, title, description, children }: { id: string; titl
   );
 }
 
+const pairedWith = (name: string) => `Paired with ${name}.`;
 const KnownState = ({ state }: { state: ServerState | undefined }) => (state ? <ServerStateLabel state={state} /> : null);
 
 export function ClusterSettings() {
@@ -105,7 +108,7 @@ export function ClusterSettings() {
   };
   const paired = (name: string) => {
     setPairingOpen(false);
-    setMessage({ text: `Paired with ${name}.`, failed: false });
+    setMessage({ text: pairedWith(name), failed: false });
     void cluster.refetch();
   };
   const serverToRemove = cluster.data?.servers.find((server) => server.id === removal?.id);
@@ -134,11 +137,11 @@ export function ClusterSettings() {
     );
   return (
     <div className="cluster-settings">
-      {message.text ? (
+      <Grow open={message.text !== ''} step={message.text}>
         <p className="cluster-settings-message" role={message.failed ? 'alert' : 'status'} data-failed={message.failed}>
           {message.text}
         </p>
-      ) : null}
+      </Grow>
       {standalone ? null : (
         <ClusterSection
           id="servers"
@@ -154,7 +157,7 @@ export function ClusterSettings() {
           <div className="cluster-settings-paired">
             <ul className="cluster-settings-servers">
               {rows.map((server) => (
-                <li part="card" key={server.id}>
+                <li part="card" key={server.id} data-arrived={message.text === pairedWith(server.name) || undefined}>
                   <IconServer part="card.icon" size={22} aria-hidden="true" />
                   <div>
                     <strong part="card.title">{server.local ? preferences.serverName : server.name}</strong>
@@ -186,6 +189,15 @@ export function ClusterSettings() {
           </div>
         </ClusterSection>
       )}
+      <Grow open={canManage && pairingOpen}>
+        <ClusterSection
+          id="pair"
+          title="Pair a server"
+          description="Pairing lets this server see the other one, manage its apps and update it. Anyone signed in on the other server can see the names and addresses of this server’s apps."
+        >
+          <PairServer onClose={closePairing} onPaired={paired} />
+        </ClusterSection>
+      </Grow>
       {cluster.data && others.length && (canManage || equal) ? (
         <ClusterSection id="arrangement" title="Who is in charge" description="Apps and accounts stay on their own server.">
           <ClusterArrangementSettings cluster={cluster.data} localName={preferences.serverName} />
@@ -194,15 +206,6 @@ export function ClusterSettings() {
       {others.length ? (
         <ClusterSection id="assistant" title="Assistant" description="What the assistant on another server may do on this one.">
           <ClusterAssistantSettings others={others} />
-        </ClusterSection>
-      ) : null}
-      {canManage && pairingOpen ? (
-        <ClusterSection
-          id="pair"
-          title="Pair a server"
-          description="Pairing lets this server see the other one, manage its apps and update it. Anyone signed in on the other server can see the names and addresses of this server’s apps."
-        >
-          <PairServer onClose={closePairing} onPaired={paired} />
         </ClusterSection>
       ) : null}
       {member ? null : (
@@ -256,7 +259,7 @@ export function ClusterSettings() {
           if (!open && !busy) setRemoval(null);
         }}
       >
-        <DialogContent
+        <PressedDialogContent
           kind="question"
           data-destructive
           busy={busy}
@@ -323,10 +326,10 @@ export function ClusterSettings() {
               }
             >
               {leaving ? null : <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />}
-              {leaving ? 'Leave cluster' : 'Remove server'}
+              {leaving ? 'Leave' : 'Remove'}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

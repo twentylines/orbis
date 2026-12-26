@@ -1,6 +1,7 @@
 import { leaveForGood } from '@/lib/departure';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import {
@@ -208,7 +209,7 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
           if (!value) close();
         }}
       >
-        <DialogContent
+        <PressedDialogContent
           size="sm"
           className="passkey-dialog"
           aria-busy={pending || undefined}
@@ -304,7 +305,7 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
               {dialog === 'add' ? 'Add passkey' : dialog === 'policy' ? 'Save' : 'Remove and sign out'}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </section>
   );

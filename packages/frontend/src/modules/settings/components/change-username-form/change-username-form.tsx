@@ -2,7 +2,8 @@ import { leaveForGood } from '@/lib/departure';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { changeUsernameMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
@@ -54,7 +55,7 @@ export const ChangeUsernameForm = ({ username }: Props) => {
         Change username or email
       </Button>
       <Dialog open={changeUsernameDisclosure.isOpen} onOpenChange={changeUsernameDisclosure.toggle}>
-        <DialogContent size="sm">
+        <PressedDialogContent size="sm">
           <DialogHeader>
             <DialogTitle>Change username or email</DialogTitle>
           </DialogHeader>
@@ -88,7 +89,7 @@ export const ChangeUsernameForm = ({ username }: Props) => {
               {t('SAVE')}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

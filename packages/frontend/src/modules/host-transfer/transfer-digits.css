@@ -15,3 +15,21 @@
 .transfer-digits > span {
   margin-right: -0.06em;
 }
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"]) .transfer-digits,
+  :root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"]) .transfer-digits > span {
+    animation: transfer-digits-arrive 520ms var(--orbis-bounce) backwards;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"]) .transfer-digits > span {
+    animation-delay: 90ms;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"]) .transfer-digits > span + span {
+    animation-delay: 170ms;
+  }
+}
+@keyframes transfer-digits-arrive {
+  from {
+    opacity: 0;
+    scale: 0.82;
+  }
+}

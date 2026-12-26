@@ -1,7 +1,8 @@
 import { startAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { useAppContext } from '@/context/app-context';
@@ -230,7 +231,7 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
       {change.error && folder === null && !question ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
 
       <Dialog open={folder !== null} onOpenChange={(next) => !next && !busy && setFolder(null)}>
-        <DialogContent size="sm" closeDisabled={busy} aria-describedby={undefined}>
+        <PressedDialogContent size="sm" closeDisabled={busy} aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>{t('SETTINGS_GENERAL_APP_DATA_MOVE_TITLE')}</DialogTitle>
           </DialogHeader>
@@ -274,11 +275,11 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
               </Button>
             </DialogFooter>
           </form>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
 
       <Dialog open={question !== null} onOpenChange={(next) => !next && !busy && setQuestion(null)}>
-        <DialogContent size="sm" closeDisabled={busy} aria-describedby={undefined}>
+        <PressedDialogContent size="sm" closeDisabled={busy} aria-describedby={undefined}>
           <DialogHeader>
             <DialogTitle>{question?.title}</DialogTitle>
           </DialogHeader>
@@ -298,7 +299,7 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
               {question?.confirm}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

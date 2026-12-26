@@ -1,6 +1,7 @@
 import { deleteAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import type { AppStore } from '@/types/app.types';
@@ -58,7 +59,7 @@ export const DeleteAppStoreDialog = ({ appStore }: Props) => {
           deleteAppStoreDisclosure.toggle(open);
         }}
       >
-        <DialogContent
+        <PressedDialogContent
           kind="question"
           busy={deleteAppStore.isPending}
           type="danger"
@@ -86,7 +87,7 @@ export const DeleteAppStoreDialog = ({ appStore }: Props) => {
               {t('APP_STORE_DELETE_DIALOG_SUBMIT')}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );
