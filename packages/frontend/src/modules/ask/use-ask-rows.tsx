@@ -166,7 +166,14 @@ export function useAskRows(text: string, scope: AskScope, open: boolean, chat = 
           : verb === 'tab' && app.request
             ? { kind: 'launch', request: app.request, tab: true }
             : { kind: 'do', verb, app };
-    return { id: `${verb}:${app.key}`, label: label(app.name), detail: verb === 'update' ? versions : detail, icon: tile(Glyph), act };
+    return {
+      id: `${verb}:${app.key}`,
+      label: label(app.name),
+      detail: verb === 'update' ? versions : detail,
+      place: app.place,
+      icon: tile(Glyph),
+      act,
+    };
   };
   const actionsOf = (app: KnownApp): AskRow[] => {
     const can = world.apps.find(({ key }) => key === app.key)?.verbs ?? [];
