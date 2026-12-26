@@ -423,7 +423,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Server status',
     description:
-      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, I/O), processes, sensors, drive health, containers or software. For disk contents or how full a disk is use disk_use.',
+      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), whether Tailscale is installed and connected, HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, I/O), processes, sensors, drive health, containers or software. For disk contents or how full a disk is use disk_use.',
     input: { show: { type: 'array', maxItems: 6, items: { type: 'string', enum: Object.keys(system) } } },
     run: async ({ show }, { api }) => {
       const parts = (show ?? ['load']) as (keyof typeof system)[];
