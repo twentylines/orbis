@@ -1,3 +1,4 @@
+import { buildStore } from './build-theme-store';
 import { createPrivateKey, generateKeyPairSync, type KeyObject } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -7,6 +8,7 @@ import { publicKeyText } from '../src/modules/themes/theme-publication';
 
 const usage = `The store's side of publishing themes. STORE is its folder.
   bun scripts/theme-store.ts create STORE               a new store with its own key
+  bun scripts/theme-store.ts build STORE YYYY-MM-DD THEME...  add new releases from source folders
   bun scripts/theme-store.ts check STORE                look at the inbox and at everything public, change nothing
   bun scripts/theme-store.ts accept STORE               put what is right in the inbox into the store
   bun scripts/theme-store.ts stop STORE THEME_ID REASON take a theme out for good
@@ -51,6 +53,7 @@ async function look(key: KeyObject | null) {
 
 try {
   if (command === 'create' && folder) await create();
+  else if (command === 'build' && folder && id && reason.length) await buildStore(directory, await readKey(), id, reason);
   else if (command === 'check' && folder) await look(null);
   else if (command === 'accept' && folder) await look(await readKey());
   else if (command === 'stop' && folder && id && reason.length) await stopTheme(directory, await readKey(), id, reason.join(' '));

@@ -1,0 +1,43 @@
+name: Check theme submissions
+on: pull_request
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          path: store
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Accept only new inbox files
+        working-directory: store
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -o pipefail
+          git diff --no-renames --raw -z "$BASE" HEAD | python3 -c '
+          import re, sys
+          fields = sys.stdin.buffer.read().split(b"\0")
+          if fields.pop() or not fields or len(fields) % 2:
+              sys.exit("No complete inbox changes to check.")
+          for info, name in zip(fields[::2], fields[1::2]):
+              if info.split()[1] != b"100644" or not info.endswith(b" A") or not re.fullmatch(rb"inbox/[a-zA-Z0-9.+-]+\.(json|orbis)", name):
+                  sys.exit("Only add signed letters and packages to inbox/.")
+          '
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: twentylines/orbis
+          ref: ${{ vars.ORBIS_COMMIT || 'main' }}
+          path: orbis
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version-file: orbis/package.json
+      - working-directory: orbis
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run --cwd packages/common build
+          cd packages/backend
+          bun scripts/theme-store.ts check "$GITHUB_WORKSPACE/store"
