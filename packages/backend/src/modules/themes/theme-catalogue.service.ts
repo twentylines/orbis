@@ -27,6 +27,8 @@ import { readPublicKey } from './theme-publication';
 import { type InstalledTheme, sameOrigin } from './theme-schemas';
 import { RefusedTheme, ThemeStoreService } from './theme-store.service';
 
+const defaultAddress = 'https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json';
+const defaultKey = 'GVFUg6wShycTDKSML583/oSGNEqhEqgGAgikVFS63S4=';
 const freshFor = 5 * 60_000;
 const lookEvery = 12 * 60 * 60_000;
 /** Whoever already sees the last list does not wait longer than this for a newer one. */
@@ -36,7 +38,7 @@ const maximumKept = 64 * 1024 * 1024;
 
 class StoreProblem extends Error {}
 class Busy extends StoreProblem {}
-const unreachable = 'The theme store cannot be reached. Try again later.';
+const unreachable = 'The theme store cannot be reached.';
 
 @Injectable()
 export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -63,7 +65,6 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
 
   onApplicationBootstrap() {
     if (!this.source) return;
-    void this.refresh();
     this.timer = setInterval(() => void this.refresh(), lookEvery);
     this.timer.unref();
   }
@@ -129,7 +130,8 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
   }
 
   private async read({ url, key, keyText }: Source) {
-    const bytes = await download(url, maximumCatalogue);
+    const bytes = await download(url, maximumCatalogue, patience);
+    if (!this.known && url.href === defaultAddress && emptyList(bytes)) return;
     const catalogue = readCatalogue(bytes, key);
     const heeded = await this.changing('theme catalogue', async () => {
       if (!(await this.store.heed({ key: keyText, issue: catalogue.issue, withdrawn: catalogue.withdrawn }))) return false;
@@ -186,6 +188,7 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
       category: category ?? null,
       keywords,
       icon: icon ? pictureAddress(id, icon) : null,
+      screenshots: entry.pictures?.slice(0, 1).map((picture) => pictureAddress(id, picture)) ?? [],
       installed: installed?.version ?? null,
       newest: newest && this.version(entry, newest),
       problem: 'problem' in offer ? offer.problem : null,
@@ -194,12 +197,21 @@ export class ThemeCatalogueService implements OnApplicationBootstrap, OnModuleDe
 
   private version(entry: Entry, release: Release) {
     const { version, date, notes = '', engine = null, package: pack } = release;
-    return { version, date, notes, engine, sha256: pack.sha256, bytes: pack.bytes, ...this.judge(entry, release) };
+    return {
+      version,
+      date,
+      notes,
+      engine: engine ?? `${release.api}.0`,
+      orbis: release.orbis,
+      sha256: pack.sha256,
+      bytes: pack.bytes,
+      ...this.judge(entry, release),
+    };
   }
 
-  async list({ search = '', category }: { search?: string; category?: string } = {}) {
+  async list({ search = '', category, afresh }: { search?: string; category?: string; afresh?: boolean } = {}) {
     if (!this.source) return { available: false, problem: this.problem, categories: [], themes: [] };
-    await this.latest();
+    await this.latest({ afresh });
     const installed = new Map((await this.store.installed()).themes.map((theme) => [theme.id, theme]));
     const all = (this.known?.themes ?? []).filter(({ kind }) => kind === 'theme');
     const match = createSearchMatcher(search);
@@ -344,15 +356,21 @@ const pictureAddress = (id: string, { sha256 }: StorePicture) => `/api/themes/ca
 const newestFirst = ({ versions }: Entry) => [...versions].sort((left, right) => compareVersions(right.version, left.version));
 
 function readCatalogue(bytes: Buffer, key: KeyObject): Catalogue {
-  const catalogue = openCatalogue(bytes, key);
-  if (!catalogue) throw new StoreProblem('The theme store could not prove that it is genuine, so nothing of it is used.');
+  let catalogue: Catalogue | null;
+  try {
+    catalogue = openCatalogue(bytes, key);
+  } catch {
+    throw new StoreProblem('Orbis cannot read this theme list.');
+  }
+  if (!catalogue) throw new StoreProblem('The theme store could not prove this list is genuine.');
   return catalogue;
 }
 
 type Source = { url: URL; key: KeyObject; keyText: string };
 
 function readSource(address: string | undefined, keyText: string | undefined): Source | null {
-  if (!address && !keyText) return null;
+  if (address === undefined && keyText === undefined) return readSource(defaultAddress, defaultKey);
+  if (!keyText && (address === 'off' || !address)) return null;
   if (!address || !keyText) throw new StoreProblem('ORBIS_THEME_CATALOGUE and ORBIS_THEME_CATALOGUE_KEY are only used together.');
   const url = URL.parse(address);
   if (!url || !isAllowed(url)) throw new StoreProblem('ORBIS_THEME_CATALOGUE has to be an address that starts with https:// or file://.');
@@ -374,15 +392,26 @@ function insideStore(catalogue: URL | undefined, address: string) {
   return url;
 }
 
-async function download(url: URL, maximum: number): Promise<Buffer> {
+function emptyList(bytes: Buffer) {
+  if (!bytes.length) return true;
+  try {
+    const list = JSON.parse(bytes.toString());
+    return Array.isArray(list) ? !list.length : !list.signed && !list.signature && Array.isArray(list.themes) && !list.themes.length;
+  } catch {
+    return false;
+  }
+}
+
+async function download(url: URL, maximum: number, timeout = 60_000): Promise<Buffer> {
   if (url.protocol === 'file:') {
     const file = fileURLToPath(url);
     if ((await fs.stat(file)).size > maximum) throw new Error('The file is larger than announced.');
     return fs.readFile(file);
   }
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000), redirect: 'follow' });
+  const response = await fetch(url, { signal: AbortSignal.timeout(timeout), redirect: 'follow' });
   if (!response.ok || !response.body) {
     await response.body?.cancel();
+    if (url.href === defaultAddress && response.status === 404) return Buffer.alloc(0);
     throw new Error(`The store answered ${response.status}.`);
   }
   const chunks: Uint8Array[] = [];

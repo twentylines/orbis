@@ -83,7 +83,7 @@ async function readUpTo(file: string, maximum: number) {
   return info?.isFile() && info.size <= maximum ? fs.readFile(file) : null;
 }
 
-async function openStore(directory: string): Promise<Store> {
+export async function openStore(directory: string): Promise<Store> {
   const { key: keyText } = storeSchema.assert(JSON.parse(await fs.readFile(path.join(directory, STORE), 'utf8')));
   const key = readPublicKey(keyText);
   const catalogue = key && openCatalogue(await fs.readFile(path.join(directory, LIST)), key);
@@ -145,7 +145,7 @@ export async function stopTheme(directory: string, key: KeyObject, id: string, r
   await saveCatalogue(store, key);
 }
 
-async function saveCatalogue({ directory, keyText, catalogue }: Store, key: KeyObject) {
+export async function saveCatalogue({ directory, keyText, catalogue }: Store, key: KeyObject) {
   if (publicKeyText(key) !== keyText) throw new DeskRefusal('This is the key of another store.');
   catalogue.issue++;
   await writePrivateFile(path.join(directory, LIST), sealCatalogue(catalogue, key));

@@ -1,3 +1,4 @@
+import { buildStore } from '../../../../scripts/build-theme-store';
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -590,7 +591,7 @@ describe('the page of a theme', () => {
     const offline = server('two');
     expect(await offline.catalogue.list({ search: 'hils' })).toMatchObject({
       available: true,
-      problem: 'The theme store cannot be reached. Try again later.',
+      problem: 'The theme store cannot be reached.',
       themes: [{ id: 'hills', newest: { version: '1.0.0' } }],
     });
     expect((await offline.catalogue.list({ search: 'ocean' })).themes).toEqual([]);
@@ -623,4 +624,33 @@ describe('the page of a theme', () => {
     await installOffer(two, 'hills');
     expect(two.catalogue.updateFor((await two.store.installed()).themes[0])).toBeNull();
   });
+});
+
+it('builds reproducible releases and refuses private text and changes to published packages', async () => {
+  const source = path.join(root, 'source');
+  await fs.mkdir(source);
+  const write = (version: string, description = '') =>
+    fs.writeFile(
+      path.join(source, 'theme.json'),
+      JSON.stringify({ api: 1, id: 'hills', name: 'Hills', author: 'Orbis', licence: 'MIT', version, description, tokens: { accent: '#245edb' } }),
+    );
+  const build = (where = shop) => buildStore(where, storeKey, '2026-12-25', [source]);
+  await write('1.0.0', '192.168.1.4');
+  await expect(build()).rejects.toThrow('address at home');
+  await write('1.0.0', 'Green');
+  await build();
+  const first = await fs.readFile(list());
+  const pack = path.join(shop, 'themes/hills/hills-1.0.0.orbis');
+  const before = await fs.stat(pack);
+  await build();
+  expect(await fs.readFile(list())).toEqual(first);
+  const other = path.join(root, 'same');
+  await build(other);
+  expect(await fs.readFile(path.join(other, 'catalogue.json'))).toEqual(first);
+  await write('1.0.0', 'Changed');
+  await expect(build()).rejects.toThrow('higher version');
+  await write('1.1.0', 'Changed');
+  await build();
+  expect((await readList()).themes[0]?.versions.map(({ version }) => version)).toEqual(['1.0.0', '1.1.0']);
+  expect((await fs.stat(pack)).ino).toBe(before.ino);
 });

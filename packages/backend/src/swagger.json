@@ -5659,6 +5659,14 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "refresh",
+            "required": false,
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

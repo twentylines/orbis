@@ -1,3 +1,4 @@
+import { formatBytes } from '@/lib/format-bytes';
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { useId, useRef, useState, type MouseEvent } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
@@ -81,8 +82,9 @@ export function ThemeStore({ search = '' }: { search?: string }) {
               type="button"
               disabled={busy !== null || installed.isFetching || store.isFetching}
               onClick={() => {
-                void installed.refetch();
-                void store.refetch();
+                void store.refresh().then(({ isError }) => {
+                  if (isError) void installed.refetch();
+                });
               }}
             >
               Refresh
@@ -137,7 +139,11 @@ export function ThemeStore({ search = '' }: { search?: string }) {
           <div className="theme-packs-grid">
             {here.map((theme) => {
               const using = shown?.id === theme.id;
-              const reason = theme.withdrawn ? `Switched off: ${theme.withdrawn}` : theme.problem;
+              const reason = theme.withdrawn
+                ? using
+                  ? `Withdrawn. ${theme.withdrawn} Select “Use Default” to switch now.`
+                  : `Switched off: ${theme.withdrawn}`
+                : theme.problem;
               return (
                 <Card key={theme.id} theme={theme} state={using ? 'In use' : usable(theme) ? 'Installed' : 'Off'} version={theme.version}>
                   {theme.update ? <p>{`Version ${theme.update.version} is ready. ${theme.update.notes}`.trim()}</p> : null}
@@ -194,6 +200,17 @@ export function ThemeStore({ search = '' }: { search?: string }) {
             })}
             {there.map((theme) => (
               <Card key={theme.id} theme={theme} state="In the store" version={theme.newest?.version}>
+                {theme.newest ? (
+                  <p>
+                    {[
+                      formatBytes(theme.newest.bytes),
+                      `Needs theme engine ${theme.newest.engine}`,
+                      theme.newest.orbis && `Orbis ${theme.newest.orbis}`,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ')}
+                  </p>
+                ) : null}
                 {theme.problem ? <p>{theme.problem}</p> : null}
                 {theme.newest ? (
                   <div className="theme-pack-actions">
@@ -211,11 +228,13 @@ export function ThemeStore({ search = '' }: { search?: string }) {
               </Card>
             ))}
           </div>
-        ) : installed.isPending || failed ? null : (
-          <p className="theme-packs-empty">{wanted ? 'No themes match your search.' : 'No themes are available. Default is active.'}</p>
+        ) : installed.isPending || (user.operator && store.isPending) || failed ? null : (
+          <p className="theme-packs-empty">
+            {wanted ? 'No themes match your search.' : store.data?.available ? 'No themes in the store yet.' : 'No themes are installed.'}
+          </p>
         )}
         <Button asChild>
-          <a href="https://github.com/twentylines/orbis-themes/blob/main/docs/README.md" target="_blank" rel="noopener noreferrer">
+          <a href="https://github.com/twentylines/orbis-themes#readme" target="_blank" rel="noopener noreferrer">
             Create your own
           </a>
         </Button>
