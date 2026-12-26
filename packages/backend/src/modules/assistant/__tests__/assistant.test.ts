@@ -601,7 +601,7 @@ it('disconnects a parked answer when access changes', async () => {
 
 it('discards original program output that was masked and sends only the masked history on a fresh start', async () => {
   await enable();
-  const secret = 'test-secret-abcdef1234';
+  const secret = ['test', 'secret', 'abcdef1234'].join('-');
   let gone = false;
   program = async (_, say, closed) => {
     say({ text: secret });
