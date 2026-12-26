@@ -75,7 +75,7 @@
   font: inherit;
   font-weight: 500;
   cursor: pointer;
-  animation: session-screen-skip 0.3s 1s backwards;
+  animation: session-screen-skip 0.3s;
 }
 .session-screen-skip:focus-visible {
   animation: none;
