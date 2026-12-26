@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { NowArms } from './now-arms';
+import { NowOrbit } from './now-orbit';
 import './ask-now.css';
 
 const readable = 700;
@@ -21,7 +22,7 @@ function useSteady(words: string) {
   return shown;
 }
 
-const ideas = { arms: NowArms };
+const ideas = { arms: NowArms, orbit: NowOrbit };
 
 /** What happens at this moment, as a line of the answer. */
 export function Now({ step }: { step?: string }) {

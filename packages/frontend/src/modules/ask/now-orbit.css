@@ -1,0 +1,116 @@
+@property --lap {
+  syntax: "<number>";
+  inherits: true;
+  initial-value: 0;
+}
+.now-orbit {
+  position: relative;
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 34px;
+  height: 32px;
+}
+.now-orbit > .ask-now-mark {
+  width: 18px;
+  height: 18px;
+}
+.now-orbit .ask-now-mark path {
+  stroke: color-mix(in srgb, var(--desktop-ink) 78%, transparent);
+}
+.now-orbit > svg {
+  position: absolute;
+  inset: 0;
+  width: 34px;
+  height: 32px;
+  overflow: visible;
+  rotate: -24deg;
+}
+.now-orbit > svg[data-side="back"] {
+  clip-path: inset(-4px -4px 50%);
+}
+.now-orbit > svg[data-side="front"] {
+  clip-path: inset(50% -4px -4px);
+}
+.now-orbit ellipse {
+  fill: none;
+  stroke: var(--now-light);
+  stroke-linecap: round;
+  stroke-dasharray: var(--tail) calc(100 - var(--tail));
+  stroke-dashoffset: calc(var(--tail) - var(--lap));
+  stroke-opacity: 0.34;
+}
+.now-orbit ellipse:last-child {
+  stroke-opacity: 1;
+  stroke-dasharray: 0.1 99.9;
+  stroke-dashoffset: calc(0.1 - var(--lap));
+  stroke-width: 4.4;
+}
+.now-orbit ellipse[data-path] {
+  stroke: var(--desktop-ink);
+  stroke-dasharray: none;
+  stroke-opacity: 0.16;
+  stroke-width: 1;
+}
+:root:not([data-orbis-theme]) [data-idea="orbit"] {
+  & .now-orbit {
+    animation: now-lap 1.9s linear infinite;
+  }
+  & .ask-now-mark > svg {
+    animation: now-pull 1.9s ease-in-out infinite;
+  }
+  & [data-new] {
+    animation: now-risen 620ms 40ms var(--ask-bounce) backwards;
+  }
+  & [data-old] {
+    animation: now-lifted 130ms ease-in;
+  }
+}
+:root[data-orbis-theme] .now-orbit > svg {
+  display: none;
+}
+:root[data-orbis-theme] .now-orbit,
+:root[data-orbis-theme] .now-orbit > .ask-now-mark {
+  width: 18px;
+  height: 18px;
+}
+@keyframes now-lap {
+  to {
+    --lap: 100;
+  }
+}
+@keyframes now-pull {
+  0%,
+  100% {
+    translate: 0.9px -0.4px;
+  }
+  25% {
+    translate: 0 0.7px;
+    scale: 0.94;
+  }
+  50% {
+    translate: -0.9px 0.4px;
+  }
+  75% {
+    translate: 0 -0.7px;
+    scale: 1.05;
+  }
+}
+@keyframes now-risen {
+  from {
+    opacity: 0;
+    translate: 0 15px;
+  }
+  12% {
+    opacity: 1;
+  }
+}
+@keyframes now-lifted {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    translate: 0 -11px;
+  }
+}
