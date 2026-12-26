@@ -23,7 +23,7 @@ import { AppsService } from '../apps/apps.service';
 import { PlatformAccessService } from '../platform-access/platform-access.service';
 import { clusterAppActions } from './cluster-app.schema';
 import { pairingId } from './cluster-certificate';
-import { type ClusterState, ClusterStateService } from './cluster-state.service';
+import { type ClusterState, ClusterStateService, inCharge } from './cluster-state.service';
 import { ClusterNotCarriedOutException, privateAddress } from './cluster-transport';
 
 const minute = 60_000;
@@ -206,7 +206,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   private async sendAll() {
     const state = await this.state.read();
     await this.forgetEnded(state);
-    const peers = state.role === 'admin' ? state.peers : [];
+    const peers = state.role === 'admin' && state.group?.arrangement !== 'equal' ? state.peers : [];
     const pairings = new Map(peers.map((peer) => [pairingId(state.id, peer.id, peer.secret), peer.id]));
     for (const pairing of this.paused.keys()) if (!pairings.has(pairing)) this.paused.delete(pairing);
     const asked = [...pairings].filter(([pairing]) => (this.paused.get(pairing) ?? 0) <= Date.now());
@@ -333,14 +333,14 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   /** The apps of a paired server. While it is away, the last known ones, with the time of the last contact. */
   async read(id: string, viewer?: Viewer): Promise<Inventory> {
     const state = await this.state.read();
-    if (state.role === 'member' && id === state.admin?.id) {
+    if (!inCharge(state) && id === state.admin?.id) {
       if (!maySeeAdminApps(viewer)) throw new ForbiddenException(`Sign in to see the apps of ${state.admin.name}.`);
       const saved = await this.current(state);
       if (!saved) throw new ServiceUnavailableException(`${state.admin.name} has not sent its apps yet. They appear here by themselves.`);
       const { actions: _, ...inventory } = saved.inventory;
       return Math.abs(Date.now() - saved.at) > silence ? { ...inventory, offline: { since: saved.at } } : inventory;
     }
-    if (state.role !== 'admin') throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
+    if (!inCharge(state)) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const pairing = this.pairing(state, id);
     try {
       const { answer } = await this.state.ask(id, { action: 'read', resource: 'apps', params: {} }, pairing);

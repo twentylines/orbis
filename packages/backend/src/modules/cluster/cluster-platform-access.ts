@@ -11,7 +11,7 @@ import {
 } from '../platform-access/platform-access.service';
 import { pairedClusterCertificate } from './cluster-certificate';
 import { ClusterSharedAppsService, maySeeAdminApps, type Viewer } from './cluster-shared-apps.service';
-import { ClusterStateService, type ClusterPeer } from './cluster-state.service';
+import { ClusterStateService, type ClusterPeer, inCharge } from './cluster-state.service';
 import { type AnswerContext, clusterRequest, equalSecret, signAnswer, signedHeaders, verifyAnswer } from './cluster-transport';
 
 const protocol = 'orbis.cluster.platform-access.response.v1';
@@ -91,12 +91,8 @@ export class ClusterPlatformAccessService {
     const status = await this.access.status(undefined);
     const launches = await this.access.launches(tailnetUrl(status.dashboardUrl, true)?.origin);
     const current = await this.state.read();
-    if (
-      current.role !== 'member' ||
-      current.id !== authority.memberId ||
-      current.admin?.id !== authority.adminId ||
-      !equalSecret(current.admin.secret, authority.secret)
-    )
+    const peer = current.group?.arrangement === 'equal' ? current.peers.find((p) => p.id === authority.adminId) : current.admin;
+    if (current.id !== authority.memberId || !peer || peer.id !== authority.adminId || !equalSecret(peer.secret, authority.secret))
       throw new ForbiddenException('The server pairing changed.');
     return signPeerPlatformAccess(authority, body, { ...launches, dashboardUrl: status.dashboardUrl });
   }
@@ -105,9 +101,9 @@ export class ClusterPlatformAccessService {
     const status = await this.access.status(origin);
     if (status.mode !== 'tailscale' || !status.dashboardUrl) return { version: 1 as const, servers: {} };
     const membership = await this.state.read();
-    if (membership.role === 'member' && membership.admin && maySeeAdminApps(viewer))
+    if (!inCharge(membership) && membership.admin && maySeeAdminApps(viewer))
       return projectPairedPlatformAccess(status.dashboardUrl, new Map([[membership.admin.id, await this.sharedApps.privateAccess(membership)]]));
-    if (membership.role !== 'admin' || !membership.peers.length) return { version: 1 as const, servers: {} };
+    if (!inCharge(membership) || !membership.peers.length) return { version: 1 as const, servers: {} };
     const pending =
       this.pending ??
       this.readPaired(membership.id, membership.peers, status.dashboardUrl).finally(() => {
@@ -121,7 +117,7 @@ export class ClusterPlatformAccessService {
     const responses = await Promise.all(peers.map(async (peer) => [peer, await this.readPeer(adminId, peer)] as const));
     const status = await this.access.status(undefined);
     const current = await this.state.read();
-    if (current.role !== 'admin' || current.id !== adminId || status.dashboardUrl !== dashboardUrl) return { version: 1 as const, servers: {} };
+    if (!inCharge(current) || current.id !== adminId || status.dashboardUrl !== dashboardUrl) return { version: 1 as const, servers: {} };
     const authorized = new Map(current.peers.map((peer) => [peer.id, peer]));
     return projectPairedPlatformAccess(
       dashboardUrl,

@@ -148,7 +148,9 @@ export class AppTools {
     if (
       typeof input.command === 'string' &&
       (/\{\{secret:|\0/.test(input.command) ||
-        /(?:\borbis\b|runtipi|sentinel|assistant\.json|docker\.sock|host\.sock|userdel|deluser|system-reset)/i.test(input.command))
+        /(?:\borbis\b|runtipi|sentinel|assistant\.json|docker\.sock|host\.sock|userdel|deluser|useradd|usermod|adduser|groupadd|groupdel|groupmod|passwd|chpasswd|sudoers|system-reset|\b(?:poweroff|shutdown|reboot|halt|systemctl|chmod|chown|setfacl)\b)/i.test(
+          input.command,
+        ))
     )
       throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
     if (tool === 'run_on_server') return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };

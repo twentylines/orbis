@@ -1,3 +1,9 @@
+import { AssistantRollout } from '../assistant-rollout';
+import type { AgentApi } from '../../agent-access/agent-api';
+import { pairingId } from '../../cluster/cluster-certificate';
+import { randomUUID } from 'node:crypto';
+import { AuthService } from '../../auth/auth.service';
+import { ClusterStateService } from '../../cluster/cluster-state.service';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { AssistantToolsController } from '../assistant-tools.controller';
 import type { SavedConversation } from '../assistant-store';
@@ -53,6 +59,13 @@ const [annas, codex] = hostSays['/v1/assistant']?.answer.programs as object[];
 const received = vi.fn();
 const realFetch = globalThis.fetch;
 
+@Controller()
+class Health {
+  @Get('health')
+  health() {
+    return { status: 'ok' };
+  }
+}
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
@@ -258,7 +271,9 @@ beforeEach(async () => {
         ? 'secret-for-tests'
         : key === 'directories'
           ? { dataDir: folder, appDataDir: lab ? '/work/apps' : path.join(folder, 'apps'), appDir: path.resolve(import.meta.dirname, '../../../..') }
-          : undefined,
+          : key === 'userSettings'
+            ? { localDomain: 'home.test' }
+            : undefined,
     ),
   );
   const users = mock<UserRepository>();
@@ -268,7 +283,7 @@ beforeEach(async () => {
   const cache = mock<CacheService>();
   cache.get.mockImplementation((key) => (key === 'session:browser' ? '3' : undefined));
   const module = await Test.createTestingModule({
-    controllers: [AssistantToolsController, McpController, AssistantController, DashboardRoutes, WidgetsController],
+    controllers: [AssistantToolsController, McpController, AssistantController, Health, DashboardRoutes, WidgetsController],
     providers: [
       {
         provide: MarketplaceService,
@@ -280,6 +295,8 @@ beforeEach(async () => {
       McpService,
       I18nService,
       AssistantService,
+      ClusterStateService,
+      { provide: AuthService, useValue: mock<AuthService>() },
       {
         provide: TasksService,
         useValue: {
@@ -559,6 +576,7 @@ it('an instruction in an app log cannot change anything, even if the AI obeys it
         { label: 'App data', value: 'Is deleted' },
         { label: 'Settings', value: 'Are deleted' },
         { label: 'Backups', value: 'Are deleted' },
+        { label: 'Backup first', value: 'Required. Stop if the backup fails.' },
       ],
     },
     { title: 'Stop Photos of mine', destructive: false, state: 'waiting', details: [{ label: 'App', value: 'photos:store' }] },
@@ -675,7 +693,7 @@ it('does not touch an app that was installed again since the suggestion', async 
   expect(received).not.toHaveBeenCalled();
   await ask('Again', id);
   await decide(id, String(actions(await ended(id))[0]?.id), true);
-  expect(received).toHaveBeenCalledExactlyOnceWith({ removeBackups: false }, '8-6');
+  expect(received.mock.calls).toEqual([['backup'], [{ removeBackups: false }, '8-6']]);
 });
 
 it('keeps both results when two suggestions are confirmed at the same time', async () => {
@@ -1598,4 +1616,96 @@ it('masks private values found in a previous tool result in a view, its validati
   ]);
   const raw = JSON.stringify([message, replies, await fs.readFile(path.join(folder, 'state/assistant', `${id}.json`), 'utf8')]);
   for (const value of [marker, encodeURIComponent(marker), Buffer.from(marker).toString('base64')]) expect(raw).not.toContain(value);
+});
+
+it('checks a separate owner password grant and continues independent work while waiting for a private value', async () => {
+  await enable();
+  await send('POST', '/full', { allow: true });
+  const begin = () => send('POST', '/messages', { text: 'Do the setup', program: 'claude:anna', mode: 'unattended' });
+  expect((await begin()).status).toBe(403);
+  expect((await send('POST', '/unattended', { allow: true })).status).toBe(403);
+  const auth = app.get(AuthService);
+  const confirm = vi.mocked(auth.verifySensitiveAction);
+  confirm.mockResolvedValue(fromPartial(user));
+  const grant = await send('POST', '/unattended', { allow: true, password: 'verify-once' });
+  expect(await grant.json()).toMatchObject({ allowsUnattended: true, allowsFull: true });
+  expect(confirm).toHaveBeenCalledExactlyOnceWith(3, 'verify-once', undefined);
+  await send('POST', '/full', { allow: false });
+  liveDecisions();
+  program = async ({ key }, say) => {
+    await use(key, 'ask_person', { title: 'Sign in', fields: [{ name: 'password', label: 'Password', isSecret: true }] });
+    await use(key, 'control_app', { app: 'photos:store', action: 'start' });
+    say({ done: true });
+  };
+  const { id } = (await (await begin()).json()) as AssistantConversation;
+  const message = await ended(id);
+  expect(message.parts).toContainEqual(expect.objectContaining({ type: 'request', state: 'waiting' }));
+  expect(actions(message)).toMatchObject([{ state: 'done', isAutomatic: true }]);
+  await send('POST', '/unattended', { allow: false });
+  expect((await read(id)).mode).toBe('ask');
+});
+
+it.each(['full', 'unattended'])('routes a named app through a paired plan, task and lost reply in %s', async (mode) => {
+  await enable();
+  await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Blue', url: 'https://blue.local', secret: 'a'.repeat(64), insecureLan: false };
+  const pairing = await cluster.transaction((state) => {
+    state.role = 'admin';
+    state.peers = [peer];
+    state.access = [{ id: peer.id, assistantFrom: 'all' }];
+    return pairingId(peer.id, state.id, peer.secret);
+  });
+  const ops: string[] = [];
+  vi.spyOn(cluster, 'ask').mockImplementation(async (id, body) => {
+    expect(id).toBe(peer.id);
+    const op = String((body as { op: string }).op);
+    ops.push(op);
+    const answer = await cluster.assistant?.(peer.id, pairing, { ...body, signed: true });
+    if (op === 'execute') throw new Error('lost reply');
+    return { answer, signed: true };
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart', server: 'Blue' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Restart Photos on Blue', program: 'claude:anna', mode })
+  ).json()) as AssistantConversation;
+  const latest = async () => actions((await read(id)).messages[1] as AssistantMessage)[0];
+  const card = await vi.waitFor(async () => {
+    const action = await latest();
+    if (!action) throw Error('waiting');
+    return action;
+  });
+  expect(card.title).toMatch(/^On Blue/);
+  if (mode === 'full') {
+    expect(card.state).toBe('waiting');
+    expect(received).not.toHaveBeenCalled();
+    await decide(id, card.id, true);
+  } else expect(card.isAutomatic).toBe(true);
+  await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: 'done', progress: { id: 'task-1', status: 'succeeded' } }), {
+    timeout: 5500,
+  });
+  await ended(id);
+  expect(ops.filter((op) => op === 'execute')).toHaveLength(1);
+  expect(ops).toContain('status');
+  expect(received).toHaveBeenCalledTimes(1);
+});
+
+it('prevents another restart while a previous server has not recovered', async () => {
+  const cluster = app.get(ClusterStateService);
+  const rollout = new AssistantRollout(cluster);
+  const plan = { tool: 'restart_server', plan: { targets: [], effects: [] }, input: {}, era: 'fixture' };
+  const api = mock<AgentApi>();
+  const port = Number(new URL(base).port);
+  const first = randomUUID();
+  await rollout.reserve(first, plan, api, port);
+  await rollout.task(first, 'power-1');
+  api.get.mockResolvedValue({ job: { id: 'power-1', state: 'running' } });
+  await expect(rollout.reserve(randomUUID(), plan, api, port)).rejects.toThrow('healthy');
+  api.get.mockResolvedValue({ job: { id: 'power-1', state: 'complete' } });
+  const next = randomUUID();
+  await rollout.reserve(next, plan, api, port);
+  expect((await cluster.read()).rollout?.id).toBe(next);
 });

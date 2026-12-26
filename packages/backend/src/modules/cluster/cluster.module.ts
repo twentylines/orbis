@@ -1,3 +1,6 @@
+import { ThemesModule } from '../themes/themes.module';
+import { ClusterGroupController } from './cluster-group.controller';
+import { ClusterGroupService } from './cluster-group.service';
 import { Module } from '@nestjs/common';
 import { ConfigurationModule } from '@/core/config/configuration.module';
 import { AppsModule } from '../apps/apps.module';
@@ -34,6 +37,7 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
 @Module({
   imports: [
     AuthModule,
+    ThemesModule,
     ConfigurationModule,
     AppsModule,
     AppLifecycleModule,
@@ -51,9 +55,10 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     TasksModule,
     SSEModule,
   ],
-  controllers: [ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
+  controllers: [ClusterGroupController, ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
   exports: [ClusterStateService, ClusterSyncStore],
   providers: [
+    ClusterGroupService,
     ClusterPairingService,
     ClusterService,
     ClusterStateService,

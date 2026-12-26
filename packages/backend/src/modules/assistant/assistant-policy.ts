@@ -19,8 +19,9 @@ export function dangerousRequest(input: Record<string, unknown>) {
 
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
-  if (personal) return false;
-  if (mode === 'full') return true;
+  if (personal && mode !== 'unattended') return false;
+  if (suggestion.remote) return mode === 'unattended' && suggestion.remote.access === 'all';
+  if (mode === 'full' || mode === 'unattended') return true;
   if (transfer) return false;
   const access = action.approval?.access;
   const settings = isRecord(input.settings) ? input.settings : {};
