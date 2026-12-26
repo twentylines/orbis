@@ -50,6 +50,7 @@ function person(request: Request) {
 const isSignedIn = (request: Request) => Boolean(request.user) && request.authMethod !== 'forward-auth';
 const withdrawal = type({ reason: withdrawnSchema.get('reason').or('null') }).onUndeclaredKey('reject');
 
+const removalSchema = type({ 'digest?': SHA256 }).onUndeclaredKey('reject');
 const wanted = type({ version: versionSchema, sha256: SHA256 }).onUndeclaredKey('reject');
 
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : 's'}`;
@@ -265,8 +266,10 @@ export class ThemesController {
 
   @Delete(':id')
   @UseGuards(AuthGuard, ThemeLocalGuard)
-  async remove(@Param('id') id: string) {
-    await this.store.remove(id);
+  async remove(@Param('id') id: string, @Body() body?: unknown) {
+    const given = removalSchema(body ?? {});
+    if (given instanceof type.errors) throw new BadRequestException(given.summary);
+    await this.store.remove(id, given.digest);
     return { removed: true };
   }
 }

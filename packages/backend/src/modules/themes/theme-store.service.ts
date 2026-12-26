@@ -247,9 +247,11 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return { theme: { id, name, version, digest }, messages: checked.messages, ...(withdrawn ? { withdrawn: withdrawn.reason } : {}) };
   }
 
-  async remove(id: string) {
+  async remove(id: string, digest?: string) {
     await this.change(async ({ themes }) => {
-      if (!themes.some((entry) => entry.id === id)) throw new NotFoundException('This theme is not installed.');
+      const theme = themes.find((entry) => entry.id === id);
+      if (!theme) throw new NotFoundException('This theme is not installed.');
+      if (digest && theme.digest !== digest) throw new ConflictException('This theme changed meanwhile. Look at it again.');
       await this.list.writeList(themes.filter((entry) => entry.id !== id));
       await this.forgetChoices((chosen) => chosen === id);
     });
