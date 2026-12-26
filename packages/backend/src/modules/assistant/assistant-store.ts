@@ -23,9 +23,16 @@ export type Suggestion = {
   task?: string;
   stop?: boolean;
   personal?: boolean;
+  interruptsDns?: boolean;
   transfer?: boolean;
   automatic?: boolean;
-  remote?: { id: string; pairing: string; binding?: string; access: import('@runtipi/common/schemas/cluster').AssistantFrom };
+  remote?: {
+    requiresConfirmation?: boolean;
+    id: string;
+    pairing: string;
+    binding?: string;
+    access: import('@runtipi/common/schemas/cluster').AssistantFrom;
+  };
   review?: Plan['effects'];
 };
 export type SavedConversation = AssistantConversation & {

@@ -1,3 +1,5 @@
+import { approval } from '../assistant-approval';
+import { fromPartial } from '@total-typescript/shoehorn';
 import { it, expect, vi } from 'vitest';
 import type { AgentApi } from '../../agent-access/agent-api';
 import { hostJob, jobStatus, jobTool } from '../assistant-jobs';
@@ -189,3 +191,39 @@ it('remembers only an identical read and always asks before repair or root', () 
     }
   }
 });
+
+it.each([
+  ['stop', '53:53/udp', true],
+  ['restart', '${NETWORK_INTERFACE:-0.0.0.0}:53:53/udp', true],
+  ['restart', { published: 53, target: 5353 }, true],
+  ['stop', '127.0.0.1:53:53', false],
+  ['restart', '5353:53/udp', false],
+  ['start', '53:53', false],
+] as const)('checks for interrupted DNS on %s with %j', async (action, port, asks) => {
+  const suggestion: Suggestion = { tool: 'control_app', input: { action, app: 'example:store' }, plan: { effects: [], targets: [] }, era: '' };
+  const current = JSON.stringify({ services: { app: { ports: [port] } } });
+  const api = fromPartial<AgentApi>({
+    get: async (route: string) => (route.endsWith('/compose-diff') ? { current } : { app: {}, info: {}, metadata: {} }),
+  });
+  const card = await approval('id', suggestion, fromPartial({}), api);
+  expect(automatic('auto', card, suggestion, [similarity(suggestion)])).toBe(!asks);
+  expect(card.approval?.effects.warnings.some((text) => /devices.*name lookups/i.test(text))).toBe(asks);
+  for (const mode of ['full', 'unattended'] as const) expect(automatic(mode, card, suggestion, [])).toBe(true);
+});
+
+it.each(['update_app', 'reset_app', 'restore_app_backup', 'change_app_settings'])(
+  'shows access changes and omits unchanged settings on %s',
+  async (tool) => {
+    const review = [
+      { label: 'Internet address', value: 'None → photos.test' },
+      { label: 'Orbis sign-in first', value: 'Yes → No' },
+      { label: 'Folder', value: 'Stay' },
+    ];
+    const card = await approval('id', { tool, review, input: {}, plan: { effects: [], targets: [] }, era: '' }, fromPartial({}), fromPartial({}));
+    expect(card.approval?.changes.map((row) => row.label)).toEqual([
+      'Internet address',
+      'Orbis sign-in first',
+      ...(tool === 'reset_app' || tool === 'restore_app_backup' ? ['Backup first'] : []),
+    ]);
+  },
+);

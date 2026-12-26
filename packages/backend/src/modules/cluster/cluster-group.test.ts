@@ -182,6 +182,7 @@ function settings() {
     if (path === '/api/app-context') return { userSettings: { maxBackups: count } };
     if (method === 'PATCH' && path === '/api/user-settings') {
       run(body);
+      count = (body as { maxBackups: number }).maxBackups;
       return {};
     }
     throw new Error('unexpected request');
@@ -215,7 +216,7 @@ it('requires the receiving owner, enforces all four modes, rejects forwarding an
             input: {},
             era: '',
             plan: { targets: [], effects: [] },
-            remote: { id: b.id, access: result.access, pairing: '' },
+            remote: { id: b.id, access: result.access, pairing: '', requiresConfirmation: result.requiresConfirmation },
           },
           [],
         ),
@@ -313,4 +314,31 @@ it('never lets a managed server make itself the main one', async () => {
   await Promise.all([a.group.tick(), c.group.tick()]);
   for (const server of [a, c]) expect((await server.state.describe()).mainId).toBe(a.id);
   await expect(command(b, c)).rejects.toThrow();
+});
+
+it('requires confirmation on the receiving server for updates that add access', async () => {
+  await b.group.access(1, a.id, 'all');
+  const confirmation = 'a'.repeat(64);
+  const items = ['Path without Orbis sign-in — /photos', 'Extra port without Orbis sign-in — 9000:9000', 'Shared files — albums'];
+  const compose = (extra: string[] = []) => JSON.stringify({ services: { web: { devices: ['/dev/video0'], volumes: ['/same:/same', ...extra] } } });
+  vi.spyOn(AgentApi.prototype, 'call').mockImplementation(async (_method, path) =>
+    path.endsWith('/compose-diff')
+      ? { current: compose(), new: compose(['/pictures:/pictures:ro']), accessReview: { confirmation, items } }
+      : {
+          app: { id: 1, createdAt: 1, version: 1, status: 'running' },
+          info: { urn: 'photos:store', name: 'Photos', version: '1.0', catalog_format: 'umbrel' },
+          metadata: { latestVersion: 2, latestDockerVersion: '2.0' },
+        },
+  );
+  const input = { app: 'photos:store', back_up: false, accessConfirmation: confirmation };
+  const plan = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool: 'update_app', input });
+  if (!('card' in plan)) throw new Error(JSON.stringify(plan));
+  const { card } = plan;
+  const changes = card.approval?.changes;
+  expect.soft(changes).toContainEqual({ label: 'Backup first', before: null, after: 'No' });
+  for (const item of items) expect.soft(JSON.stringify(changes)).toContain(item);
+  expect.soft(changes).toContainEqual({ label: 'Folders', before: 'None', after: '/pictures:/pictures:ro' });
+  expect.soft(JSON.stringify(changes)).not.toContain('/same');
+  expect.soft(plan).toMatchObject({ requiresConfirmation: true });
+  expect(await send({ op: 'execute', id: card.id, revision: card.approval?.revision, confirmed: false })).toHaveProperty('error');
 });

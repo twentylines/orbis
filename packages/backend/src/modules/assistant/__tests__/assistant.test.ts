@@ -1,3 +1,5 @@
+import { agentTools } from '../../agent-access/agent-tools';
+import { turn } from '../assistant-text';
 import { ThemePublishingService } from '../../themes/theme-publishing.service';
 import { AssistantPeer } from '../assistant-peer';
 import { AssistantRunner } from '../assistant-runner';
@@ -1367,7 +1369,10 @@ it('derives update access, revision and downtime from the package', async () => 
     access: { network: ['8080:80'], folders: ['/data:/data:ro'], complete: true },
     revision: expect.any(String),
   });
-  expect(card?.approval?.changes).toEqual([{ label: 'Version', before: '2.1', after: '2.4.0' }]);
+  expect(card?.approval?.changes).toEqual([
+    { label: 'Version', before: '2.1', after: '2.4.0' },
+    { label: 'Backup first', before: null, after: 'Yes' },
+  ]);
 });
 
 it('runs a second step only after a second yes', async () => {
@@ -2521,4 +2526,102 @@ it.each([
   expect(card.approval?.effects.warnings).toContain('Closing this page does not stop an approved command.');
   await decide(id, card.id, true);
   expect(actions(await ended(id))[0]).toMatchObject({ state, result: expect.stringContaining(reason) });
+});
+
+it('keeps reads and disk measurements separate by server and mount', async () => {
+  await enable();
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Vault', url: 'https://vault.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const usage = (n: number, mount = '/') => ({ disks: [{ mount, usedBytes: n * 1024 ** 3, sizeBytes: 100 * 1024 ** 3 }] });
+  vi.spyOn(cluster, 'exchange').mockResolvedValue({ read: JSON.stringify(usage(91)) });
+  const disk = agentTools.disk_use;
+  if (!disk) throw new Error();
+  vi.spyOn(disk, 'run').mockResolvedValueOnce(usage(12)).mockResolvedValueOnce(usage(45, '/data'));
+  const views: string[] = [];
+  program = async ({ key }, say) => {
+    await use(key, 'disk_use', { server: 'Vault' });
+    await use(key, 'disk_use');
+    await use(key, 'disk_use', { folder: '/data' });
+    for (const server of [undefined, 'Vault', peer.id, 'local', 'missing'])
+      views.push((await use(key, 'show_view', { title: 'Space', storage: '/', server })).text);
+    views.push((await use(key, 'show_view', { title: 'Data', storage: '/data' })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Compare disks');
+  const message = await ended(id);
+  expect.soft(turn(message).text).toContain('Vault');
+  expect.soft(message.parts.filter((part) => part.type === 'tool')).toHaveLength(2);
+  expect(views[0]).toMatch(/add .*server/i);
+  expect(views[1]).toMatch(/91.GB/);
+  expect(views[2]).toMatch(/91.GB/);
+  expect(views[3]).toMatch(/12.GB/);
+  expect(views[4]).not.toContain('shown');
+  expect(views[5]).toMatch(/45.GB/);
+});
+
+it.each([true, undefined])('asks in Unattended when a peer requires confirmation or predates the flag (%s)', async (requiresConfirmation) => {
+  await enable();
+  await send('POST', '/unattended', { allow: true, password: 'confirm' });
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Vault', url: 'https://vault.local', secret: 'a'.repeat(64), insecureLan: false };
+  await cluster.transaction((state) => {
+    state.peers = [peer];
+  });
+  const card = {
+    id: randomUUID(),
+    title: 'Update',
+    type: 'action',
+    state: 'waiting',
+    at: Date.now(),
+    details: [],
+    approval: { tool: 'update_app', revision: 'seen' },
+  };
+  vi.spyOn(cluster, 'exchange').mockResolvedValue({ card, access: 'all', requiresConfirmation });
+  const sendPeer = vi.spyOn(cluster, 'send').mockResolvedValue({ state: 'done' });
+  program = async ({ key }, say) => {
+    await use(key, 'update_app', { app: 'photos:store', server: 'Vault', accessConfirmation: hash });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Update on Vault', program: 'claude:anna', mode: 'unattended' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]?.state).toBe('waiting');
+  expect(sendPeer).not.toHaveBeenCalled();
+});
+
+it('returns masked failures and verified installation details from paired tasks', async () => {
+  const tasks = mock<TasksService>();
+  const row = { id: 'task', appUrn: 'photos:store', action: 'install', finishedAt: 'now' };
+  tasks.read
+    .mockResolvedValueOnce(fromAny({ tasks: [{ ...row, status: 'failed', error: 'Disk full. token=private-marker' }] }))
+    .mockResolvedValueOnce(fromAny({ tasks: [{ ...row, status: 'succeeded', portChanges: [{ from: 8080, to: 8081 }] }] }));
+  const runner = mock<AssistantRunner>();
+  runner.api.mockReturnValue(
+    fromPartial<AgentApi>({
+      get: async () => ({ app: { status: 'running', port: 8081 }, info: { name: 'Photos', urn: row.appUrn }, metadata: {} }),
+      call: async () => ({ userSettings: { internalIp: '192.0.2.1' } }),
+    }),
+  );
+  const peer = new AssistantPeer(mock(), mock(), mock(), tasks, mock(), () => mock(), runner, mock(), 3000);
+  const result = async () => (await peer['task'](1, 'install_app', row.id, row.appUrn)).result;
+  const failure = await result();
+  expect(failure).toContain('Disk full');
+  expect(failure).not.toContain('private-marker');
+  const done = await result();
+  expect(done).toContain('http://192.0.2.1:8081/');
+  expect(done).toMatch(/8080.*8081/);
+  runner.api.mockReturnValue(
+    fromPartial({
+      get: async () => {
+        throw new Error('offline');
+      },
+    }),
+  );
+  tasks.read.mockResolvedValueOnce(fromAny({ tasks: [{ ...row, status: 'succeeded', portChanges: [{ from: 8080, to: 8081 }] }] }));
+  const unverified = await result();
+  expect(unverified).toMatch(/8080.*8081/);
+  expect(unverified).not.toContain('http');
 });

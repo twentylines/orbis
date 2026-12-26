@@ -29,7 +29,8 @@ export function publishedPorts(compose: unknown): Binding[] {
       if (main) entries.push(main);
     }
     for (const entry of entries) {
-      const match = !isRecord(entry) && /^(?:(?:(\[[^\]]+\]|[^:]+):)?(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:\/(tcp|udp))?$/.exec(String(entry));
+      const match =
+        !isRecord(entry) && /^(?:(?:(\[[^\]]+\]|\$\{[^{}]+\}|[^:]+):)?(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:\/(tcp|udp))?$/.exec(String(entry));
       const value = isRecord(entry) ? entry : match ? { host_ip: match[1], published: match[2], target: match[3], protocol: match[4] } : undefined;
       if (!value) continue;
       const address = host ? '' : String(value.host_ip ?? '').replace(/^\[|\]$/g, '');
