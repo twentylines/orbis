@@ -488,9 +488,20 @@
   --back: 8.9cqi;
   background: var(--orbis-tint);
 }
-/* The date stands where the hour hand is not. */
-:where(:root:not([data-orbis-theme]) [part="clock"][data-hour] > [part="clock.date"]) {
+/* The date stands where no hand is. */
+:where(:root:not([data-orbis-theme]) [part="clock"][data-date="above"] > [part="clock.date"]) {
   inset-block: auto 63.4%;
+}
+:where(:root:not([data-orbis-theme]) [part="clock"]:is([data-date="left"], [data-date="right"]) > [part="clock.date"]) {
+  inset-block-start: calc(50% - 0.5em);
+}
+:where(:root:not([data-orbis-theme]) [part="clock"][data-date="left"] > [part="clock.date"]) {
+  left: 16%;
+  right: 54%;
+}
+:where(:root:not([data-orbis-theme]) [part="clock"][data-date="right"] > [part="clock.date"]) {
+  left: 54%;
+  right: 16%;
 }
 :where(:root:not([data-orbis-theme]) [part="clock.minute"]) {
   --long: 28.2cqi;

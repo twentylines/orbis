@@ -228,6 +228,10 @@ const Dial = () => (
     ))}
   </svg>
 );
+const dateSpots = { below: 180, above: 0, right: 90, left: 270 };
+/** Two hands always leave one of the four spots free. */
+export const dateSpot = (...hands: number[]) =>
+  Object.entries(dateSpots).find(([, at]) => hands.every((hand) => Math.abs(((hand - at + 540) % 360) - 180) >= 45))?.[0] ?? 'below';
 const secondsOf = (time: number) => new Date(time).getSeconds() * 6;
 function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
   const visible = useWindowVisible();
@@ -252,17 +256,18 @@ function Clock({ kind = 'dial', own }: { kind: string | undefined; own: Own }) {
   const day = `${at.toLocaleDateString(undefined, { weekday: 'short' })} ${at.getDate()}`;
   const [time, date] = [format(now, 'time'), format(now, 'date')];
   const hour = (at.getHours() % 12) * 30 + at.getMinutes() / 2;
+  const minute = at.getMinutes() * 6;
   return (
     <div
       ref={ref}
       part="clock"
       data-kind={kind}
-      data-hour={hour > 90 && hour < 270 ? 'low' : undefined}
+      data-date={kind === 'dial' ? dateSpot(hour, minute) : undefined}
       role="img"
       aria-label={`${time}, ${date}`}
       style={numbers({
         '--orbis-hour': hour,
-        '--orbis-minute': at.getMinutes() * 6,
+        '--orbis-minute': minute,
         '--orbis-second': seconds ? start : undefined,
       })}
       {...own}
