@@ -351,7 +351,7 @@ function Answer({
             pending={deciding.has(block.id)}
             onDecide={onDecide}
             onOpen={
-              !running && block.state === 'done' && block.approval?.tool === 'install_app' && block.subject?.app
+              !running && !block.server && block.state === 'done' && block.approval?.tool === 'install_app' && block.subject?.app
                 ? openerOf(block.subject.app)
                 : undefined
             }

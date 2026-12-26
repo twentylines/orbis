@@ -89,7 +89,7 @@ const chat = (
   problem?: string,
   onAnswer = vi.fn(),
   reveal = vi.fn(),
-  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'queued' | 'running' | 'onSend' | 'onReply' | 'onTakeBack'>> = {},
+  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'openerOf' | 'queued' | 'running' | 'onSend' | 'onReply' | 'onTakeBack'>> = {},
 ) =>
   render(
     <AskChat
@@ -104,7 +104,7 @@ const chat = (
       deciding={new Set()}
       problem={problem}
       nameOf={(app) => (app === 'home-assistant:store' ? 'Home Assistant' : undefined)}
-      openerOf={() => undefined}
+      openerOf={waiting.openerOf ?? (() => undefined)}
       onDecide={onDecide}
       onAnswer={onAnswer}
       reveal={reveal}
@@ -346,6 +346,15 @@ it('names an installation, shows the exact command and can allow similar ones', 
   expect(decide).toHaveBeenCalledWith(install, true, true);
 });
 
+it('says which value of a mixed form the AI can read', () => {
+  const fields = [
+    { name: 'user', label: 'User name', isSecret: false },
+    { name: 'password', label: 'Password', isSecret: true },
+  ];
+  chat([message([{ type: 'request', id: 'r2', title: 'Sign in to the VPN', fields, state: 'waiting', at: 0 }], { state: 'running' })]);
+  expect(screen.getByText('The AI cannot see: Password. It can see the rest.')).toBeTruthy();
+});
+
 it('sends a private value once, empties the box and never writes it anywhere', async () => {
   const user = userEvent.setup();
   const answer = vi.fn(async () => undefined);
@@ -465,4 +474,36 @@ it('leaves an update that wants more access to its review', async () => {
   act(() => result.current.confirm());
   await waitFor(() => expect(review).toHaveBeenCalledWith('/apps/store/jellyfin/update'));
   expect(api.updateApp).not.toHaveBeenCalled();
+});
+
+it('opens an app only where it was installed', () => {
+  const install = (over: Partial<AssistantAction>) => {
+    const done = action({ state: 'done', subject: { name: 'Jellyfin', app: 'jellyfin:store' }, ...over });
+    if (done.approval) done.approval.tool = 'install_app';
+    return message([done]);
+  };
+  const openerOf = () => () => undefined;
+  chat([install({ server: { id: 'two', name: 'Borealis' } })], undefined, undefined, undefined, undefined, { openerOf });
+  expect(screen.queryByRole('button', { name: /^Open/ })).toBeNull();
+  cleanup();
+  chat([install({})], undefined, undefined, undefined, undefined, { openerOf });
+  expect(screen.getByRole('button', { name: /^Open/ })).toBeTruthy();
+});
+
+it('says which apps were left out of an update of all, instead of waiting for ever', async () => {
+  vi.useFakeTimers();
+  try {
+    history.mockResolvedValue({ tasks: [] });
+    api.updateAllApps.mockResolvedValue({ data: { skipped: [] } });
+    const result = doer();
+    act(() => result.current.begin({ verb: 'update', apps: [jellyfin, { ...jellyfin, key: 'immich:store', urn: 'immich:store' }] }));
+    act(() => result.current.confirm());
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    const [done] = task('succeeded').tasks;
+    history.mockResolvedValue({ tasks: [{ ...done, action: 'update' }] });
+    await act(() => vi.advanceTimersByTimeAsync(20_000));
+    expect(result.current.doing).toMatchObject({ stage: 'failed', detail: '1 of 2 apps were busy and not updated. Try again later.' });
+  } finally {
+    vi.useRealTimers();
+  }
 });

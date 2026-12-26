@@ -180,16 +180,20 @@ export function PairingRequests({ onPaired }: { onPaired: (name: string) => void
   const { data, unavailable, busy, error, setError, send } = usePairings();
   const [followed, setFollowed] = useState('');
   const { user } = useAppContext();
-  const job = data?.incoming.find(running) ?? data?.incoming.find(({ id }) => id === followed);
+  const own = data?.incoming.find(({ id }) => id === followed);
+  const job = own && running(own) ? own : (data?.incoming.find(running) ?? own);
   const done = useRef(onPaired);
   done.current = onPaired;
   const paired = job?.status === 'complete' ? job.name : null;
   useEffect(() => {
     if (paired) done.current(paired);
   }, [paired]);
+  const id = job?.id;
   useEffect(() => {
-    if (job) setFollowed(job.id);
-  }, [job]);
+    if (!id) return;
+    setFollowed(id);
+    setError('');
+  }, [id, setError]);
   if (unavailable || !job || !running(job))
     return (
       <Grow step="idle">
@@ -218,7 +222,7 @@ export function PairingRequests({ onPaired }: { onPaired: (name: string) => void
   const approved = job.status === 'approved';
   return (
     <Grow step="asked">
-      <form className="cluster-pair" onSubmit={approve} noValidate>
+      <form key={job.id} className="cluster-pair" onSubmit={approve} noValidate>
         <p>
           <strong>{job.name}</strong> ({hostOf(job)}) wants to manage this server. {approved ? null : 'Approve only if it shows this number.'}
         </p>

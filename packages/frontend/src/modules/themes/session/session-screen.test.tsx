@@ -147,6 +147,16 @@ test('a template that forgot the button still wakes Orbis, and a problem always 
   expect(screen.getByText('Open Sentinel')).toBeTruthy();
 });
 
+test('a button that goes away with its scene is put back once the last scene stands', async () => {
+  act(() => setLook(look('two', { shutdown: '<scene seconds="1"><part name="power.wake"/></scene><scene><p>Good night</p></scene>' })));
+  const wake = vi.fn();
+  act(() => void openCover({ template: 'shutdown', reason: 'suspend', step: 'Orbis is suspended', over: true, wake }));
+  await pass(2500);
+  expect(words()).toBe('Good night');
+  fireEvent.click(screen.getByLabelText('Wake Orbis'));
+  expect(wake).toHaveBeenCalledOnce();
+});
+
 test('a template that breaks leaves the screen of Orbis', () => {
   const broken = look();
   if (broken.theme.screens)

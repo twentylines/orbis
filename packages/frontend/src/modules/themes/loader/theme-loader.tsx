@@ -1,7 +1,7 @@
 import toast from 'react-hot-toast';
 import { Button } from '@/components/ui/Button';
 import { mayLeaveDocument, unsavedInDocument } from '@/desktop/unsaved-document';
-import { currentLook, lookSession, setLook, stayPlain, type Look, type Who } from '../active-look';
+import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, type Who } from '../active-look';
 import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
@@ -13,7 +13,6 @@ const reasonOf = (error: unknown) => (error instanceof Error && error.message ? 
 
 /** The theme on the screen. Undefined is the look of Orbis. */
 let shown: LoadedTheme | undefined;
-let manages = false;
 let whose: Who = 'mine';
 let finish: (() => void) | undefined;
 let trial: AbortController | undefined;
@@ -37,7 +36,7 @@ function guard() {
   if (shown)
     showWayBack({
       name: shown.look.theme?.name ?? '',
-      sentinel: manages,
+      sentinel: maySentinel(),
       mark: shown.placesWayBack && whose === 'mine',
       toOrbis: () => void returnToOrbis(),
     });
@@ -113,11 +112,7 @@ const offerLook = (choice: Named, message: string, label: string, retry = false)
   });
 
 /** Shows the chosen theme of a new session. `late` says that somebody is already working, so nothing changes under their hands. */
-export async function startTheme(
-  choice: ThemeChoice & { manage?: boolean },
-  { who, signal, late }: { who: Who; signal: AbortSignal; late: () => boolean },
-) {
-  manages = choice.manage === true;
+export async function startTheme(choice: ThemeChoice, { who, signal, late }: { who: Who; signal: AbortSignal; late: () => boolean }) {
   whose = who;
   const { look } = choice;
   if (!look) {
@@ -173,7 +168,7 @@ async function reload() {
 }
 
 /** Another tab, an update or a removal changed the choice. The look on the screen is complete in this tab, so nothing has to hurry. */
-export async function followChoice(choice: ThemeChoice & { manage?: boolean }, { signal }: { who: Who; signal: AbortSignal }) {
+export async function followChoice(choice: ThemeChoice, { signal }: { who: Who; signal: AbortSignal }) {
   if (trial) return;
   const { look } = choice;
   if (!look) {

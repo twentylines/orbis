@@ -57,7 +57,9 @@ export function Request({
   const id = useId();
   const [picked, setPicked] = useState<readonly string[]>([]);
   const [problem, setProblem] = useState('');
-  const isPrivate = fields.some(({ isSecret }) => isSecret);
+  const secret = fields.filter(({ isSecret }) => isSecret);
+  const isPrivate = secret.length > 0;
+  const isAllPrivate = secret.length === fields.length && !options.length;
   const send = async (given: RequestAnswer, form?: HTMLFormElement) => {
     setProblem('');
     try {
@@ -147,7 +149,13 @@ export function Request({
               </div>
             );
           })}
-          {isPrivate ? <p className="ask-private">Only Orbis gets this. The AI cannot see it.</p> : null}
+          {isPrivate ? (
+            <p className="ask-private">
+              {isAllPrivate
+                ? 'Only Orbis gets this. The AI cannot see it.'
+                : `The AI cannot see: ${secret.map(({ label }) => label).join(', ')}. It can see the rest.`}
+            </p>
+          ) : null}
           {problem ? (
             <p className="ask-note" role="alert">
               <IconAlertTriangle size={18} aria-hidden="true" />

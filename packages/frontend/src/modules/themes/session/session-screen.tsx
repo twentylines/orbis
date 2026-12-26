@@ -48,6 +48,13 @@ const hasAction = (nodes: readonly ViewNode[], action: string): boolean =>
   nodes.some((node) => (node.type === 'part' && node.press?.action === action) || ('children' in node && hasAction(node.children, action)));
 const hasPart = (nodes: readonly ViewNode[], name: string): boolean =>
   nodes.some((node) => (node.type === 'part' && node.name === name) || ('children' in node && hasPart(node.children, name)));
+/** What is still there once every scene has played. */
+const lasting = (nodes: readonly ViewNode[]): ViewNode[] => {
+  const last = nodes.filter(({ type }) => type === 'scene').at(-1);
+  return nodes
+    .filter((node) => node.type !== 'scene' || node === last)
+    .map((node) => ('children' in node ? { ...node, children: lasting(node.children) } : node) as ViewNode);
+};
 const toSentinel = () => window.location.assign('/recovery/');
 
 /** Turns startup.html or shutdown.html into the screen that covers Orbis. It needs no server and no signed-in page. */
@@ -125,6 +132,7 @@ export function createSessionScreen(
       ...(failed && { 'session.failed': true }),
     };
     const view = resolveTemplate(nodes, { types: themeTypes, lists: {}, values }, format);
+    const stays = lasting(view);
     const waker = (children?: React.ReactNode, node?: Extract<ViewNode, { type: 'part' }>) => (
       <Button
         ref={wakeButton}
@@ -167,8 +175,8 @@ export function createSessionScreen(
           </PlayContext>
         </div>
         <div className="session-screen-ways">
-          {over && wake && !hasPart(view, 'power.wake') ? waker() : null}
-          {problem && !hasAction(view, 'open-sentinel') ? (
+          {over && wake && !hasPart(stays, 'power.wake') ? waker() : null}
+          {problem && !hasAction(stays, 'open-sentinel') ? (
             <Button type="button" part="button" onClick={toSentinel}>
               Open Sentinel
             </Button>

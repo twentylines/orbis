@@ -83,6 +83,13 @@ export const useLook = () => {
   return framed ? framed.look : shown;
 };
 
+let operates = false;
+/** Whether this account may open Sentinel, which the way out of a theme then offers. */
+export const maySentinel = () => operates;
+export function noteOperator(value: boolean) {
+  operates = value;
+}
+
 let ended = new AbortController();
 /** Aborted when the session it was read in is over, so that nothing of one account appears in the next. */
 export const lookSession = () => ended.signal;
