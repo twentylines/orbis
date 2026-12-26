@@ -437,7 +437,7 @@ async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknow
 }
 
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
+export type Plan = { mainPort?: number; downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];

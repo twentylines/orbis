@@ -687,6 +687,9 @@ export class AssistantService implements OnModuleDestroy {
       const release = protectOutput((text) => conversation.secrets?.mask(text, true) ?? text);
       try {
         return await work(conversation);
+      } catch (error) {
+        this.runs.get(id)?.changed.next();
+        throw error;
       } finally {
         release();
       }
@@ -698,6 +701,7 @@ export class AssistantService implements OnModuleDestroy {
 
   /** Whatever says that it is running but is not was cut off by a restart. */
   private settle(conversation: SavedConversation, era: string | null) {
+    let changed = false;
     for (const message of conversation.messages) {
       if (message.state === 'running' && this.runs.get(conversation.id)?.message !== message) {
         message.state = 'stopped';
@@ -711,8 +715,10 @@ export class AssistantService implements OnModuleDestroy {
       }
       for (const part of message.parts) {
         if (part.type !== 'action' && part.type !== 'request') continue;
-        if (part.state === 'waiting' && (part.at + suggestionLife <= Date.now() || conversation.suggestions[part.id]?.era !== era || !era))
+        if (part.state === 'waiting' && (part.at + suggestionLife <= Date.now() || conversation.suggestions[part.id]?.era !== era || !era)) {
           part.state = 'expired';
+          changed = true;
+        }
         const pending = conversation.suggestions[part.id];
         if (part.type === 'request') {
           if (part.state === 'expired' || pending?.era !== era) delete conversation.suggestions[part.id];
@@ -720,15 +726,20 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (pending?.stage && pending.era !== era) {
           part.state = 'unsure';
+          changed = true;
           part.result = 'Ask was switched off. Check the target before continuing.';
           delete part.reviewing;
           delete conversation.suggestions[part.id];
         }
         if (conversation.suggestions[part.id]?.stage) continue;
-        if (part.state === 'running' && !this.deciding.has(part.id)) part.state = 'unsure';
+        if (part.state === 'running' && !this.deciding.has(part.id)) {
+          part.state = 'unsure';
+          changed = true;
+        }
         if (part.state !== 'waiting') delete conversation.suggestions[part.id];
       }
     }
+    if (changed) this.runs.get(conversation.id)?.changed.next();
   }
 
   read(id: string, userId: number): Promise<AssistantConversation> {
@@ -1862,7 +1873,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           this.setup.record(message, card, suggestion, answer.fresh);
           delete card.isTask;
           this.logger.info(
-            `Operator ${conversation.userId} from ${(await this.cluster.read())?.serverName} requested ${suggestion.tool} on ${card.server?.name} — ${answer.state}.`,
+            `Operator ${conversation.userId} from ${(await this.cluster.read().catch(() => null))?.serverName ?? 'this server'} requested ${suggestion.tool} on ${card.server?.name} — ${answer.state}.`,
           );
           if (interrupts(suggestion.tool) && ['done', 'failed'].includes(card.state)) await this.rollout.finish(card.id);
           if (card.state === 'unsure') delete conversation.suggestions[card.id];

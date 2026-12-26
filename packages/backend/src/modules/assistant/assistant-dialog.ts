@@ -1,6 +1,6 @@
 import { answerViewLimits } from '@runtipi/common/schemas/theme/answer-view';
 import { actionFor } from '../agent-access/orbis-actions';
-import { privateName } from './assistant-secrets';
+import { jellyfinClient, privateName } from './assistant-secrets';
 import { appTools } from './assistant-apps';
 import { assistantPages, type AssistantRequest, type AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { BadRequestException } from '@nestjs/common';
@@ -113,7 +113,7 @@ GET /control/status on the main port first. If running, protection_enabled and d
 Only for a redirect to install.html, verify GET /control/install/get_addresses. On the installer port (usually 3000), POST /control/install/configure json {web:{ip:"0.0.0.0",port:3000},dns:{ip:"0.0.0.0",port:53},username:"admin",password:ref}. Keep the mapped internal web port. POST /control/login json {name:"admin",password:ref} then GET /control/status.`,
   pihole:
     'Pi-hole v6. Install with settings {APP_PASSWORD:ref}. Verify with POST /api/auth json {password:ref}. Look for session.valid true. DNS uses port 53. Leave the host resolver alone.',
-  jellyfin: `Jellyfin. GET /System/Info/Public. Only if StartupWizardCompleted is false, GET /Startup/Configuration and POST there with json {UICulture:"en-US",MetadataCountryCode:"US",PreferredMetadataLanguage:"en"} adjusted to the user's locale. GET /Startup/User then POST there with json {Name:"admin",Password:ref}. POST /Startup/RemoteAccess json {EnableRemoteAccess:false,EnableAutomaticPortMapping:false}. POST /Startup/Complete json {}. Expect 204 and verify StartupWizardCompleted true. Use headers {Authorization:'MediaBrowser Client="Orbis", Device="Orbis", DeviceId="Orbis", Version="1.0"'} for Startup requests.`,
+  jellyfin: `Jellyfin. GET /System/Info/Public. Only if StartupWizardCompleted is false, GET /Startup/Configuration and POST there with json {UICulture:"en-US",MetadataCountryCode:"US",PreferredMetadataLanguage:"en"} adjusted to the user's locale. GET /Startup/User then POST there with json {Name:"admin",Password:ref}. POST /Startup/RemoteAccess json {EnableRemoteAccess:false,EnableAutomaticPortMapping:false}. POST /Startup/Complete json {}. Expect 204 and verify StartupWizardCompleted true. Use headers {Authorization:'${jellyfinClient}'} for Startup requests.`,
   immich:
     'Immich. GET /api/server/config. Only when isInitialized is false, POST /api/auth/admin-sign-up json {email:theirEmail,name:theirName,password:ref}. Expect 201. Verify isInitialized true. Ask for a missing email.',
   nextcloud: `Nextcloud. Install with settings {NEXTCLOUD_ADMIN_USER:"admin",NEXTCLOUD_ADMIN_PASSWORD:ref} if the catalogue offers those fields. GET /status.php and verify installed true and maintenance false. Never reinstall over an existing account.`,

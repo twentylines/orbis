@@ -16,7 +16,7 @@ import { InstallAppCommand } from './install-app-command';
 
 const urn = 'demo:store' as AppUrn;
 
-function fixture() {
+function fixture(previous?: string) {
   const repository = mock<AppsRepository>();
   const docker = mock<DockerService>();
   const appFiles = mock<AppFilesManager>();
@@ -43,11 +43,24 @@ function fixture() {
     [EnvUtils, mock<EnvUtils>()],
     [AppsRepository, repository],
   ]);
-  const command = new InstallAppCommand({ get: (token: unknown) => services.get(token) } as ModuleRef, mock<Dockerode>());
+  const engine = mock<Dockerode>();
+  const command = new InstallAppCommand({ get: (token: unknown) => services.get(token) } as ModuleRef, engine, undefined, undefined, previous);
   const ensureAppDir = vi.fn();
   Object.assign(command, { ensureAppDir });
-  return { command, repository, docker, appFiles, marketplace, helpers, ensureAppDir, compose };
+  return { command, repository, engine, docker, appFiles, marketplace, helpers, ensureAppDir, compose };
 }
+
+it('keeps an assistant retry from taking down an occupied project through the legacy install path', async () => {
+  const f = fixture('none');
+  f.engine.listContainers.mockResolvedValue([mock<Dockerode.ContainerInfo>({ State: 'running', Labels: { 'runtipi.appurn': urn } })]);
+  expect(await f.command.execute(urn, {})).toMatchObject({
+    success: false,
+    statePreserved: true,
+    message: expect.stringContaining('Existing containers'),
+  });
+  expect(f.marketplace.copyAppFromRepoToInstalled).not.toHaveBeenCalled();
+  expect(f.docker.composeApp).not.toHaveBeenCalled();
+});
 
 it.each([true, false])('installs without claiming a baseline for a legacy package, with skipRun=%s', async (skipRun) => {
   const f = fixture();
