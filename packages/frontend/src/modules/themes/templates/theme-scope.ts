@@ -21,6 +21,7 @@ import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-acti
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
 import { usePlaceRows } from '../workspace/page-names';
 import { powerWords } from './power-words';
+import { binRows } from '../shell/icon-actions';
 import { namesIn, themeTypes } from './template-names';
 
 /** What Orbis knows here and now, for example the open windows or the title of this one. */
@@ -69,7 +70,8 @@ export function appRow(
     ...(category && { category: categoryName(category, t), categoryId: category }),
   };
 }
-const appLists = ['apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers', 'catalogue'];
+const binNames = ['bin', 'bin.full', 'bin.count'];
+const appLists = [...binNames, 'apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers', 'catalogue'];
 
 /** The values and lists of a signed-in template, kept current while somebody looks. */
 export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {}): TemplateScope {
@@ -97,10 +99,11 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const sounds = useThemeSoundPreferences(user.id).enabled;
   const build = useQuery({ ...installedOrbisBuildOptions(), enabled: visible && names.has('server.version'), staleTime: Number.POSITIVE_INFINITY })
     .data?.version;
+  const wantsBin = binNames.some((name) => names.has(name));
   const wantsApps = appLists.some((name) => names.has(name));
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: wantsApps, staleTime: 15_000 }).data?.installed;
   const now = useMinute(visible && (names.has('clock.time') || names.has('clock.date')));
-  const { pinnedApps } = preferences.workspace;
+  const { pinnedApps, desktopIcons } = preferences.workspace;
   const tasks = useTasks(wantsApps && listsWork(names)).data?.tasks;
   const working = useMemo(() => workingApps(tasks), [tasks]);
   const apps = useMemo(
@@ -110,7 +113,8 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
         .map((found) => appRow(found, { t, opened, pinned: pinnedApps, task: working.get(found.info.urn) })),
     [installed, wantsApps, t, opened, pinnedApps, working],
   );
-  const links = useQuery({ ...getLinksOptions(), enabled: names.has('links'), staleTime: 60_000 }).data?.links;
+  const links = useQuery({ ...getLinksOptions(), enabled: names.has('links') || wantsBin, staleTime: 60_000 }).data?.links;
+  const bin = wantsBin ? binRows(desktopIcons, installed, links) : [];
   const counts = new Map<string, WidgetRow>();
   for (const { category, categoryId } of apps)
     if (typeof categoryId === 'string') {
@@ -133,6 +137,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       'server.address': window.location.host,
       ...(build && { 'server.version': orbisRelease(build).replace('Orbis ', '') }),
       'sounds.on': sounds,
+      ...(wantsBin && { 'bin.full': bin.length > 0, 'bin.count': bin.length }),
       ...powerWords(user.operator ? (preferences.powerControl ?? 'orbis') : null),
       'assistant.ready': assistantReady === true && user.operator === true,
       ...known(given.values),
@@ -153,6 +158,7 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
         ...(description && { detail: description }),
       })),
       pinned: pinnedApps.flatMap((urn) => apps.filter(({ id }) => id === `app:${urn}`)),
+      bin,
       ...given.lists,
     },
   };

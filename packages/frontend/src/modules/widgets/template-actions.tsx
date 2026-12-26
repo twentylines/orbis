@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';
 import { useNavigate } from 'react-router';
-import type { MyAppsDto } from '@/api-client';
+import type { LinksDto, MyAppsDto } from '@/api-client';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
 import { appDestinations } from '@/desktop/app-destinations';
@@ -20,6 +20,8 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { openAssistant } from '@/modules/assistant/assistant-access';
 import { copyText } from '@/lib/clipboard';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
+import { withoutPlaces } from '@/desktop/desktop-icons';
+import { iconAction, isIconAction, throwAway, type IconQuestion } from '@/modules/themes/shell/icon-actions';
 import { setIconOrder, useIconOrder } from '@/modules/themes/shell/icon-order';
 
 const pages: Record<string, string> = { home: '/dashboard', store: '/app-store' };
@@ -42,6 +44,7 @@ export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
   | { kind: 'add-link'; app?: undefined }
   | { kind: 'install'; urn: string; app?: undefined }
+  | (IconQuestion & { app?: undefined })
   | { kind: 'update-all'; app?: undefined };
 /** Set by a workspace that has a place for these questions, so that they outlive the menu they came from. */
 export const AskAppContext = createContext<((question: AppQuestion) => void) | null>(null);
@@ -85,6 +88,8 @@ export function useTemplateActions(given?: ShellActions): {
   able: (action: string) => boolean;
   /** Whether a line that switches something is on now. Undefined for everything else. */
   ticked: (action: ViewAction) => boolean | undefined;
+  /** Puts an icon into the bin without asking, as dropping it there does. */
+  discard: (id: string) => void;
   question: ReactNode;
 } {
   const navigate = useNavigate();
@@ -104,6 +109,15 @@ export function useTemplateActions(given?: ShellActions): {
   const servers = useContext(ClusterContext)?.data?.servers;
   const sounds = useThemeSoundPreferences(user.id);
   const order = useIconOrder();
+  const icons = useMemo(
+    () => ({
+      workspace,
+      save: (desktopIcons: NonNullable<typeof workspace.desktopIcons>) => update({ workspace: { ...workspace, desktopIcons } }),
+      installed: () => client.getQueryData<MyAppsDto>(getInstalledAppsOptions().queryKey)?.installed,
+      links: () => client.getQueryData<LinksDto>(getLinksOptions().queryKey)?.links,
+    }),
+    [client, update, workspace],
+  );
   const press = useMemo(() => {
     // An app may be written with its store or without it.
     const match = (target: string, installed?: InstalledApp[]) =>
@@ -130,7 +144,7 @@ export function useTemplateActions(given?: ShellActions): {
       const details = (tab = '') => navigate(`/apps/${place(info.urn)}${tab && `?tab=${tab}`}`);
       const launchUrl = address(found);
       const request = { ...info, ...(launchUrl && { launchUrl }) };
-      const ask = (kind: Exclude<AppQuestion['kind'], 'add-link' | 'install' | 'update-all'>) => {
+      const ask = (kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings') => {
         if (outer) outer({ kind, app: found });
         else if (kind === 'start' || kind === 'stop' || kind === 'restart') askHere({ kind, app: found });
         else if (kind === 'update') navigate(`/apps/${place(info.urn)}/update`);
@@ -209,6 +223,7 @@ export function useTemplateActions(given?: ShellActions): {
       if (link) window.open(link.url, '_blank', 'noopener,noreferrer');
     };
     return ({ action, target: written = '' }: ViewAction) => {
+      if (isIconAction(action)) return iconAction(action, written, { ...icons, ask: outer });
       const target = written.replace(/^(?:app|link|page|category|server|task):/, '');
       if (isAppAction(action)) {
         // An entry of the store that is not installed has a page and nothing else.
@@ -245,7 +260,10 @@ export function useTemplateActions(given?: ShellActions): {
         case 'toggle-sounds':
           return () => sounds.save(!sounds.enabled, sounds.volume);
         case 'sort-icons':
-          return () => setIconOrder(target);
+          return () => {
+            setIconOrder(target);
+            if (workspace.desktopIcons?.places) icons.save(withoutPlaces(workspace.desktopIcons));
+          };
         case 'open-assistant':
           return asks ? () => openAssistant() : undefined;
         case 'search':
@@ -269,6 +287,7 @@ export function useTemplateActions(given?: ShellActions): {
     access,
     asks,
     client,
+    icons,
     navigate,
     openApp,
     openAs,
@@ -291,6 +310,7 @@ export function useTemplateActions(given?: ShellActions): {
   return {
     press,
     able,
+    discard: (id) => throwAway(id, icons),
     ticked: ({ action, target }) => (action === 'toggle-sounds' ? sounds.enabled : action === 'sort-icons' ? target === order : undefined),
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (

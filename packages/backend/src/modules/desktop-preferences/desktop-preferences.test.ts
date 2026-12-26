@@ -429,6 +429,34 @@ describe('desktop preferences', () => {
     expect(malformed.status).toBe(400);
   });
 
+  it('keeps the icons of the desktop, and refuses a record that makes no sense', async () => {
+    const put = (desktopIcons: unknown) =>
+      request(app.getHttpServer())
+        .put('/desktop-preferences')
+        .set('Authorization', 'Bearer test')
+        .send({ ...DEFAULT_DESKTOP_PREFERENCES, workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, desktopIcons } });
+    const icons = {
+      since: 20,
+      places: { 'app:maps:store': [2, 3], 'page:home': [1, 1] },
+      removed: { 'app:films:store': { at: 40, made: 10 }, 'link:3': { at: 41, gone: true } },
+      added: ['app:notes:store'],
+    };
+    expect((await put(icons)).body.workspace.desktopIcons).toEqual(icons);
+    const fetched = await request(app.getHttpServer()).get('/desktop-preferences').set('Authorization', 'Bearer test');
+    expect(fetched.body.workspace.desktopIcons).toEqual(icons);
+    const unchanged = await request(app.getHttpServer()).put('/desktop-preferences').set('Authorization', 'Bearer test').send(fetched.body);
+    expect(unchanged.status).toBe(200);
+    expect(unchanged.body).toEqual(fetched.body);
+    for (const wrong of [
+      {},
+      { since: 1, places: { 'app:maps:store': [0, 1] } },
+      { since: 1, places: { elsewhere: [1, 1] } },
+      { since: 1, removed: { 'link:3': { at: 'now' } } },
+      { since: 1, added: ['maps'] },
+    ])
+      expect((await put(wrong)).status).toBe(400);
+  });
+
   it('saves and reorders large pin lists without truncating legacy or unavailable identities', async () => {
     const pins = Array.from({ length: 512 }, (_, index) => `app-${index}:store`);
     const workspace = { ...DEFAULT_DESKTOP_PREFERENCES.workspace, pinnedApps: pins };

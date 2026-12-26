@@ -74,6 +74,8 @@ const OpenAppsContext = createContext<{
 });
 export const useOpenApps = () => useContext(OpenAppsContext);
 
+const appPanel = (urn: string) => document.querySelector<HTMLElement>(`[data-app-window="${CSS.escape(urn)}"]`);
+
 /** `workspace` keeps every app in one place, for desktops that do not change when another page is shown. */
 export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChildren<{ workspace?: string }>) {
   const access = usePlatformAccess();
@@ -192,8 +194,12 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
         for (const member of plan.requests) {
           if (member.urn !== request.urn) remember(member);
           captureOpener(member.urn);
-          const origin = trayButton(member.urn)?.getBoundingClientRect();
-          if (origin) origins.current.set(member.urn, { bounds: origin });
+          const flying = latestState.current.windows.some((item) => item.request.urn === member.urn && item.status === 'minimizing');
+          const panel = flying ? appPanel(member.urn) : null;
+          const body = panel?.querySelector('.app-launcher-body');
+          const origin = (panel ?? trayButton(member.urn))?.getBoundingClientRect();
+          // Called back while it still flies, a window turns round where it is.
+          if (origin) origins.current.set(member.urn, { bounds: origin, ...(body && { opacity: Number(getComputedStyle(body).opacity) }) });
           else origins.current.delete(member.urn);
         }
         dispatch({ type: 'open', request: { ...request, launchUrl: plan.url }, restorePair: group?.length === 2 ? plan.restorePair : undefined });
@@ -239,7 +245,7 @@ export function AppLauncherProvider({ children, workspace: fixed }: PropsWithChi
       const leaving = item.status === 'visible' && item.section !== section;
       const returning = item.section === section && item.automatic && ['minimizing', 'minimized'].includes(item.status);
       if (!leaving && !returning) continue;
-      const panel = document.querySelector<HTMLElement>(`[data-app-window="${CSS.escape(item.request.urn)}"]`);
+      const panel = appPanel(item.request.urn);
       const moving = leaving || item.status === 'minimizing';
       const origin = moving && panel ? panel : trayButton(item.request.urn);
       if (origin)

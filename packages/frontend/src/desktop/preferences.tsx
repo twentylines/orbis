@@ -35,6 +35,7 @@ import {
   appearanceCacheEvent,
 } from './appearance-cache';
 import { validHomePins } from './workspace-apps';
+import { validDesktopIcons, type DesktopIcons } from './desktop-icons';
 import {
   toolbarActionIds,
   validToolbarOrder,
@@ -69,6 +70,7 @@ export type WorkspacePreferences = {
   showAllApps: boolean;
   layout?: WorkspaceLayout;
   grid?: HomeGrid;
+  desktopIcons?: DesktopIcons;
 };
 
 export type DesktopPreferences = {
@@ -130,7 +132,8 @@ export const isWorkspacePreferences = (value: unknown): value is StoredWorkspace
     isWidgetList(workspace.wide) &&
     (workspace.showAllApps === undefined || typeof workspace.showAllApps === 'boolean') &&
     (workspace.pinnedApps === undefined || validHomePins(workspace.pinnedApps)) &&
-    (workspace.layout === undefined || validWorkspaceLayout(workspace.layout))
+    (workspace.layout === undefined || validWorkspaceLayout(workspace.layout)) &&
+    (workspace.desktopIcons === undefined || validDesktopIcons(workspace.desktopIcons))
   );
 };
 
@@ -172,6 +175,7 @@ export const normaliseWorkspace = (value: StoredWorkspacePreferences | undefined
     showAllApps: value?.showAllApps ?? false,
     ...(value?.layout && { layout: value.layout }),
     ...(grid && { grid }),
+    ...(value?.desktopIcons && { desktopIcons: value.desktopIcons }),
   };
 };
 

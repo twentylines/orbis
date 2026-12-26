@@ -233,9 +233,20 @@ export function AppWindow({
       (motion.current.settings ? settingsHeading.current : bar.current)?.focus({ preventScroll: true });
     const end = status === 'minimizing' ? motion.current.trayTarget() : undefined;
     if (prefersReducedMotion()) {
-      if (status === 'minimizing') motion.current.onMinimized();
       if (status === 'closing') motion.current.onRemoved();
-      return;
+      if (status === 'closing' || !element.animate) {
+        if (status === 'minimizing') motion.current.onMinimized();
+        return;
+      }
+      const fade = element.animate([{ opacity: status === 'minimizing' ? 1 : 0 }, { opacity: status === 'minimizing' ? 0 : 1 }], {
+        duration: 120,
+        fill: 'forwards',
+      });
+      void fade.finished.then(
+        () => (status === 'minimizing' && motion.current.status === 'minimizing' ? motion.current.onMinimized() : fade.cancel()),
+        () => undefined,
+      );
+      return () => fade.cancel();
     }
     const from = motion.current.origin;
     const start = motion.current.automatic ? from : departure.current?.box;
@@ -367,7 +378,8 @@ export function AppWindow({
     flightAnimation.current?.cancel();
     placementAnimation.current?.cancel();
     if (from.x === next.x && from.y === next.y && from.width === next.width && from.height === next.height) return;
-    placementAnimation.current = panel.current.animate(
+    const element = panel.current;
+    const animation = element.animate(
       [
         {
           transform: `translate(${from.x - next.x}px, ${from.y - next.y}px) scale(${from.width / next.width}, ${from.height / next.height})`,
@@ -376,6 +388,13 @@ export function AppWindow({
       ],
       { duration: 300, easing: 'cubic-bezier(.2,.76,.22,1)' },
     );
+    placementAnimation.current = animation;
+    // The browser keeps the cursor of whatever passes under a resting pointer, so no edge may fly past it.
+    element.dataset.placing = '';
+    const landed = () => {
+      if (placementAnimation.current === animation) delete element.dataset.placing;
+    };
+    animation.finished.then(landed, landed);
   }, [mode, area, hidden, geometry.bounds, geometry.gestureKind, status]);
 
   const discard = (action: () => void) => discardThen([request], action);

@@ -115,7 +115,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     return { folded, wide, total, tall, topStart, trayStart, backStart, left: left + (key === 'value' ? pull.value : 0) };
   };
 
-  const apps = createDockTray(dock, (index) => {
+  const slot = (index: number) => {
     const { left, trayStart, tall } = place('target');
     const bounds = dock.getBoundingClientRect();
     const { tile: size, inset, step } = traySize;
@@ -125,7 +125,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       size,
       size,
     );
-  });
+  };
+  const apps = createDockTray(dock, slot, () => syncTray());
 
   const draw = () => {
     const { folded, wide, total, tall, topStart, trayStart, backStart, left } = place('value');
