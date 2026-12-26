@@ -54,13 +54,10 @@ export async function removeAppContainers(docker: Dockerode, appUrn: AppUrn) {
   if ((await appContainers(docker, appUrn)).own.length) throw new Error('Docker did not remove all containers of this app. Try again.');
 }
 
-export function removableInstallContainer(one: Dockerode.ContainerInfo, urn: AppUrn) {
+function previousInstallContainer(one: Dockerode.ContainerInfo, urn: AppUrn) {
   const labels = one.Labels;
   return (
     /^[a-f0-9]{64}$/.test(one.Id) &&
-    (one.State === 'created' || one.State === 'exited') &&
-    'SizeRw' in one &&
-    one.SizeRw === 0 &&
     labels?.['com.docker.compose.project'] === urn.replace(':', '_') &&
     labels['runtipi.appurn'] === urn &&
     labels['runtipi.managed'] === 'true' &&
@@ -68,9 +65,14 @@ export function removableInstallContainer(one: Dockerode.ContainerInfo, urn: App
   );
 }
 
+export function removableInstallContainer(one: Dockerode.ContainerInfo, urn: AppUrn) {
+  return previousInstallContainer(one, urn) && (one.State === 'created' || one.State === 'exited') && 'SizeRw' in one && one.SizeRw === 0;
+}
+
 export async function reviewPreviousInstall(docker: Dockerode, urn: AppUrn) {
   const containers = await docker.listContainers({ all: true, size: true, filters: appResourceFilters(urn), abortSignal: AbortSignal.timeout(1500) });
   const stopped = containers.filter((one) => removableInstallContainer(one, urn)).sort((a, b) => a.Id.localeCompare(b.Id));
+  if (stopped.length !== containers.length) throw new Error('Existing containers need review. Check this app on the Apps page.');
   if (!stopped.length) return;
   const ids = stopped.map((one) => one.Id);
   const names = stopped.map((one) => one.Names[0]?.replace(/^\//, '') || one.Id.slice(0, 12));
@@ -78,14 +80,22 @@ export async function reviewPreviousInstall(docker: Dockerode, urn: AppUrn) {
 }
 
 export async function cleanPreviousInstall(docker: Dockerode, urn: AppUrn, verify: () => Promise<void>, reviewed?: string) {
-  const previous = await reviewPreviousInstall(docker, urn).catch(() => undefined);
-  if (!previous) return;
-  if (reviewed !== undefined && reviewed !== previous.revision) throw new Error('The leftover containers have changed. Review this install again.');
-  for (const id of previous.ids) {
+  const force = reviewed === undefined;
+  let ids: string[];
+  if (force) {
+    const containers = await appContainers(docker, urn, AbortSignal.timeout(1500)).catch(() => undefined);
+    ids = containers?.own.filter((one) => previousInstallContainer(one, urn)).map((one) => one.Id) ?? [];
+  } else {
+    const previous = await reviewPreviousInstall(docker, urn);
+    if (!previous) return;
+    if (reviewed !== previous.revision) throw new Error('The leftover containers have changed. Review this install again.');
+    ids = previous.ids;
+  }
+  for (const id of ids) {
     await verify();
     await docker
       .getContainer(id)
-      .remove({ force: false, v: false })
+      .remove({ force, v: false })
       .catch((error: unknown) => {
         if (status(error) !== 404) throw error;
       });

@@ -55,6 +55,7 @@ it('removes only a previous Orbis install, never its volumes or a matching forei
     'io.orbis.app-update.stage': randomUUID(),
   };
   const remove = vi.fn().mockResolvedValue(undefined);
+  let mixed = false;
   const docker = {
     listContainers: async () =>
       [
@@ -64,26 +65,39 @@ it('removes only a previous Orbis install, never its volumes or a matching forei
         { 'com.docker.compose.project': 'demo_store' },
         { ...labels, case: 'running' },
         { ...labels, case: 'written' },
-      ].map((Labels, Id) => ({
-        Labels,
-        Id: String(Id).repeat(64),
-        Names: ['/demo_store-app-1'],
-        State: Id === 4 ? 'running' : 'created',
-        SizeRw: Id === 5 ? 9 : 0,
-      })),
+        { ...labels, case: 'restarting' },
+      ]
+        .slice(0, mixed ? undefined : 1)
+        .map((Labels, Id) => ({
+          Labels,
+          Id: String(Id).repeat(64),
+          Names: ['/demo_store-app-1'],
+          State: ['created', 'created', 'created', 'created', 'running', 'exited', 'restarting'][Id],
+          SizeRw: Id === 5 ? 9 : 0,
+        })),
     getContainer: vi.fn(() => ({ remove })),
   };
   const verify = vi.fn().mockRejectedValueOnce(new Error('ownership lost')).mockResolvedValue(undefined);
-  const clear = () => cleanPreviousInstall(docker as unknown as Dockerode, urn, verify);
+  const reviewed = await reviewPreviousInstall(docker as unknown as Dockerode, urn);
+  expect(reviewed?.names).toEqual(['demo_store-app-1']);
+  const clear = () => cleanPreviousInstall(docker as unknown as Dockerode, urn, verify, reviewed?.revision);
   await expect(clear()).rejects.toThrow('ownership lost');
   expect(remove).not.toHaveBeenCalled();
   await clear();
   expect(docker.getContainer.mock.calls).toEqual([['0'.repeat(64)]]);
   expect(remove.mock.calls).toEqual([[{ force: false, v: false }]]);
-  const reviewed = await reviewPreviousInstall(docker as unknown as Dockerode, urn);
-  expect(reviewed?.names).toEqual(['demo_store-app-1']);
   await expect(cleanPreviousInstall(docker as unknown as Dockerode, urn, verify, 'wrong')).rejects.toThrow();
+  await expect(cleanPreviousInstall(docker as unknown as Dockerode, urn, verify, 'none')).rejects.toThrow();
+  mixed = true;
+  await expect(clear()).rejects.toThrow('Existing containers');
   expect(remove).toHaveBeenCalledOnce();
+  docker.getContainer.mockClear();
+  remove.mockClear();
+  verify.mockClear();
+  await cleanPreviousInstall(docker as unknown as Dockerode, urn, verify);
+  expect(verify).toHaveBeenCalledTimes(4);
+  expect(docker.getContainer.mock.calls).toEqual(['0', '4', '5', '6'].map((id) => [id.repeat(64)]));
+  expect(remove.mock.calls).toEqual(Array(4).fill([{ force: true, v: false }]));
 });
 
 it('handles dual stack and canonical addresses without inventing host sidecar ports', () => {

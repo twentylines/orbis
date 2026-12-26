@@ -232,7 +232,7 @@ export class AppTools {
       requestData(place, input, new Map());
       effects.push({ label: 'Request', value: `${input.method ?? 'GET'} ${place.name}:${input.port ?? place.main ?? place.ports[0]}${input.path}` });
     }
-    return { targets, effects, seen: revisionOf(place) };
+    return { targets, effects, seen: revisionOf(place), ...(tool === 'app_request' && place.main && !place.wide && { mainPort: place.main }) };
   }
 
   async run(tool: string, input: Input, api: AgentApi, secrets: Secrets, stop: AbortSignal, confirmed?: Plan) {

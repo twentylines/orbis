@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { appContainers } from '../../docker/app-containers';
 import { installFreshApp } from './install-fresh-app';
 import type Dockerode from 'dockerode';
 import type { ModuleRef } from '@nestjs/core';
@@ -72,6 +73,10 @@ export class InstallAppCommand extends AppLifecycleCommand {
         if (fresh !== undefined) return fresh;
       }
 
+      if (this.previous !== undefined) {
+        const { own, shared } = await appContainers(this.docker, appUrn, AbortSignal.timeout(1500));
+        if (own.length || shared) throw new Error('Existing containers need review. Check this app on the Apps page.');
+      }
       const composeToInstall = await marketplaceService.getSourceDockerComposeYaml(appUrn);
       const compose = dynamicComposeSchemaYaml(composeToInstall.content);
       if (compose instanceof type.errors) {

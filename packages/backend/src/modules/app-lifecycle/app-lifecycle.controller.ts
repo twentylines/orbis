@@ -110,7 +110,7 @@ export class AppLifecycleController {
       appUrn: castAppUrn(urn),
       form: body,
       requireNew: requireNew === 'true',
-      ...(requireNew === 'true' && { previous: previous && /^[a-f0-9]{32}$/.test(previous) ? previous : 'none' }),
+      ...(request.agent && { previous: previous && /^[a-f0-9]{32}$/.test(previous) ? previous : 'none' }),
       ...(repository && { repository }),
       userId: request.user?.id,
     });
