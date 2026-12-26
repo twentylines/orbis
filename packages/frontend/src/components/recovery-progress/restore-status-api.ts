@@ -2,6 +2,9 @@ import { readBoundedText, requestJson } from '@/lib/dashboard-json';
 import { UUID_V4 } from '@/lib/identifiers';
 import type { RestoreJob } from '@/modules/system-backups/contracts';
 
+/** This session may not ask how the restore went, or the restored data does not know it. */
+export class RestoreStatusRefused extends Error {}
+
 const conflictBodyLimit = 16 * 1024;
 const accountMessages: Record<string, string> = {
   AUTH_ERROR_INVALID_PASSWORD: 'The current account password is incorrect. Use the password for this server, not the backup key.',
@@ -36,7 +39,8 @@ export async function restoreStatusRequest(path: string, method = 'GET', body?: 
     refused: async (response) => {
       const text = response.status === 400 || response.status === 409 ? await readBoundedText(response, conflictBodyLimit).catch(() => '') : '';
       const safe = safeBackupErrorMessage(response.status, text);
-      return new Error(
+      const Refusal = response.status === 401 || response.status === 403 ? RestoreStatusRefused : Error;
+      return new Refusal(
         ((response.status === 400 || response.status === 409) && safe) ||
           (guidance[response.status] ?? 'The backup request did not finish. Check the connection and refresh status before retrying.'),
       );
