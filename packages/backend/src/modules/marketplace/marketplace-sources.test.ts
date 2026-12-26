@@ -56,6 +56,12 @@ describe('one result per app', () => {
   const adguard = app('adguard', 'runtipi', 'Adguard');
   const adguardHome = umbrel('adguard-home', 'AdGuard Home');
 
+  it('finds DNS blockers by their purpose and ranks the server ahead of its sync tool', async () => {
+    const service = await store([adguard, app('adguardhome-sync', 'runtipi', 'AdGuard Home Sync'), app('pihole', 'runtipi', 'Pi-hole')]);
+    expect((await urns(service, { search: 'AdGuard Home' }))[0]).toBe('adguard:runtipi');
+    for (const search of ['adblock dns', 'DNS ad blocker']) expect(await urns(service, { search })).toEqual(['adguard:runtipi', 'pihole:runtipi']);
+  });
+
   it('shows an app once while browsing, searching, in its category and in the counts', async () => {
     const service = await store([adguard, adguardHome, app('immich', 'runtipi', 'Immich'), umbrel('immich', 'Immich')]);
     for (const params of [{}, { category: 'utilities' }]) {

@@ -39,6 +39,39 @@ const coreTools = new Set([
   'list_orbis_actions',
   'run_orbis_action',
 ]);
+const assistantTools = new Set([
+  ...coreTools,
+  'get_app_logs',
+  'list_tasks',
+  'get_updates',
+  'get_server_settings',
+  'disk_use',
+  'disk_overview',
+  'search_orbis',
+  'get_look',
+  'get_home',
+  'get_desktop',
+  'get_memory_lane',
+  'get_widget_guide',
+  'get_theme_guide',
+  'change_home',
+  'change_bars',
+  'change_windows',
+  'choose_look',
+  'change_colours',
+  'change_colour_presets',
+  'save_desktop_preferences',
+  'set_wallpaper',
+  'open_app',
+  'back_up_app',
+  'change_app_settings',
+  'update_app',
+  'review_server_restart',
+  'restart_server',
+  'review_orbis_update',
+  'install_orbis_update',
+  'back_up_to_memory_lane',
+]);
 const themeColourTools = new Set(['choose_look', 'change_colours', 'save_desktop_preferences']);
 const appOperations = new Set([
   'set_app_overrides',
@@ -130,7 +163,7 @@ export class McpService {
       case 'ping':
         return result({});
       case 'tools/list':
-        return result({ tools: this.list(agent).filter((tool) => agent.person || coreTools.has(tool.name)) });
+        return result({ tools: this.list(agent).filter((tool) => (agent.person ? assistantTools : coreTools).has(tool.name)) });
       case 'tools/call': {
         const name = String(params.name);
         if (!known(name, agent)) return failure(id, -32602, `Orbis has no tool named ${name.slice(0, 100)}.`);
@@ -153,16 +186,15 @@ export class McpService {
           (!tool.right || rights.includes(tool.right)),
       )
       .map(([name, { title, description, input, required, access: needed, destructive, prepares }]) => {
-        const suggests = person !== undefined && needed !== 'view' && !prepares;
         return {
           name,
           title,
-          description: suggests ? `Orbis checks permission and waits for a decision when needed. ${description}` : description,
+          description,
           inputSchema: objectSchema(input ?? {}, required),
           annotations: {
             title,
             readOnlyHint: needed === 'view' || prepares === true,
-            destructiveHint: destructive === true && !suggests,
+            destructiveHint: destructive === true && !person,
             openWorldHint: false,
           },
         };
@@ -294,9 +326,10 @@ export class McpService {
         },
         wait: (milliseconds) => delay(milliseconds),
       });
-      if ((catalogue || (agent.person && values.search)) && name === 'list_orbis_actions' && Array.isArray(result)) {
+      if ((catalogue || agent.person) && name === 'list_orbis_actions' && Array.isArray(result)) {
         const actions = agent.person || agent.rights.includes('app-operations') ? result : result.filter((entry) => !appOperations.has(entry.action));
-        result = [...actions, ...this.discover(agent, values.search)];
+        const discovered = this.discover(agent, values.search);
+        result = [...actions, ...(agent.person && !values.search ? discovered.map(({ action }) => ({ action })) : discovered)];
       }
       const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);
       agent.person?.used(name, values, value);

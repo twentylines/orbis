@@ -14,6 +14,7 @@ it('names the DNS change before approval and distinguishes the original port fro
   const review = await installPorts(api, appUrn, { port: 8104 }, 'AdGuard Home');
   expect(review.settings.port).toBe(8105);
   expect(review.rows[0]?.value).toContain('DNS settings');
+  expect(await installedResult(api, { appUrn, portChanges, action: 'install' })).toContain('192.0.2.4 on port 53');
   expect(await installedResult(api, { appUrn, portChanges })).toBe(
     'AdGuard Home is running at http://192.0.2.4:8199/ At installation, AdGuard Home was assigned DNS on this server’s network addresses. At installation, port 8104 was in use, so AdGuard Home was assigned port 8105.',
   );
@@ -32,4 +33,13 @@ it('uses only active addresses for installation results, including private route
     call: async () => ({ userSettings: { internalIp: '192.0.2.4' } }),
   } as unknown as AgentApi;
   expect(await installedResult(api, { appUrn })).toBe('AdGuard Home is running at https://lab.ts.net:10245/');
+});
+
+it('binds the one cleanup approval to the stopped containers it actually names', async () => {
+  const previous = { names: ['music_store-player-1'], revision: 'a'.repeat(32) };
+  const api = { post: async () => ({ notices: [], previous }) } as unknown as AgentApi;
+  const review = await installPorts(api, appUrn, {}, 'Music');
+  expect(review.previous).toBe(previous.revision);
+  expect(review.rows[0]?.value).toContain('music_store-player-1');
+  expect(review.rows[0]?.value).toContain('Volumes and app data stay');
 });

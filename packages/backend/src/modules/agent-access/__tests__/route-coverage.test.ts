@@ -449,6 +449,21 @@ it('names only tools that the caller has', async () => {
 it('offers each Settings path to Ask Orbis and validates writes from its advertised fields', async () => {
   const { mcp, agent, tools: advertised } = await askOrbis();
   const tools = new Map(advertised.map((tool) => [tool.name, tool.inputSchema.properties]));
+  expect(advertised.length).toBeLessThan(85);
+  for (const [name, definition] of Object.entries(agentTools)) {
+    if (
+      tools.has(name) ||
+      definition.outside ||
+      definition.right ||
+      ['get_settings', 'change_settings', 'control_all_apps', 'update_all_apps'].includes(name)
+    )
+      continue;
+    const result = await mcp.run('list_orbis_actions', { search: name }, agent);
+    const listed = JSON.parse(result.content[0]?.text ?? '') as { action: string; bodySchema: { properties: Record<string, never> } }[];
+    const found = listed.find((item) => item.action === 'tool.' + name);
+    expect(found?.bodySchema, name).toBeDefined();
+    if (found) tools.set(name, found.bodySchema.properties);
+  }
   for (const tool of [
     'list_orbis_actions',
     'run_orbis_action',

@@ -22,6 +22,7 @@ export class InstallAppCommand extends AppLifecycleCommand {
     docker: Dockerode,
     private readonly requestId?: string,
     private readonly ownership?: InstallRequestOwnership,
+    private readonly previous?: string,
   ) {
     super(moduleRef, docker);
   }
@@ -63,6 +64,7 @@ export class InstallAppCommand extends AppLifecycleCommand {
           appUrn,
           requestId: this.requestId,
           ownership: this.ownership,
+          previous: this.previous,
           form,
           report: (phase, percent) => this.reportProgress(phase, percent),
           error: (error) => this.handleAppError(error),

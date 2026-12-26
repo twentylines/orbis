@@ -166,7 +166,7 @@ class DashboardRoutes {
     if (lab) return lab.read(urn);
     if (urn !== 'photos:store' && urn !== 'music:store') throw new NotFoundException();
     return {
-      app: urn === 'music:store' ? null : installed,
+      app: urn === 'music:store' ? music : installed,
       info: { urn, name: urn === 'photos:store' ? 'Photos\n of   mine' : 'Music', version: '2.1', port: 8300, form_fields: fields },
       metadata: { latestVersion: 2, latestDockerVersion: '2.4.0', ...(urn === 'music:store' && { repository }) },
     };
@@ -244,6 +244,7 @@ let phase = 'succeeded';
 let themeDigest = 'a'.repeat(64);
 let mine: string | null = null;
 let questions: Question[];
+let music: Record<string, unknown> | null;
 let installed: Record<string, unknown> | null;
 let fields: unknown[];
 let hash: string;
@@ -265,6 +266,7 @@ beforeEach(async () => {
     throw new Error('Unexpected steering request');
   };
   questions = [];
+  music = null;
   installed = { id: 7, createdAt: 5, status: 'running', version: 1, config: {} };
   fields = [];
   hash = 'a'.repeat(64);
@@ -921,6 +923,43 @@ it('forgets a suggestion after an hour', async () => {
   vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 });
   expect((await decide(id, String(action?.id), true)).status).toBe(409);
   expect(received).not.toHaveBeenCalled();
+});
+
+it('uses the single install approval for setup in the resumed answer, then asks again on the next turn', async () => {
+  await enable();
+  continuing = true;
+  const urn = 'music:store';
+  const place = path.join(folder, 'apps/store/music');
+  await fs.mkdir(place, { recursive: true });
+  vi.spyOn(app.get(MarketplaceService), 'getSourceDockerComposeYaml').mockResolvedValue(fromPartial({ content: { services: { web: {} } } }));
+  received.mockImplementationOnce(() => {
+    music = installed;
+  });
+  vi.spyOn(AppTools.prototype, 'freshInstall').mockResolvedValue({ app: urn, id: 7, createdAt: 5 });
+  let call = 0;
+  program = async ({ key }, say) => {
+    if (call++) {
+      if (call === 2) liveDecisions();
+      await use(key, 'write_app_file', { app: urn, path: 'settings', text: 'configured' });
+    } else await use(key, 'install_app', { app: urn, repository, settings: {} });
+    say({ done: true });
+  };
+  const { id } = await ask('Set up music');
+  const [install] = actions(await ended(id));
+  expect(install?.approval?.changes).toContainEqual(expect.objectContaining({ label: 'First setup' }));
+  await decide(id, String(install?.id), true);
+  await vi.waitFor(async () => expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done', isAutomatic: true }]), {
+    timeout: 3500,
+  });
+  expect(await fs.readFile(path.join(place, 'settings'), 'utf8')).toBe('configured');
+  await ask('Edit it again', id);
+  const next = await vi.waitFor(async () => {
+    const [action] = actions((await read(id)).messages.at(-1) as AssistantMessage);
+    if (action?.state !== 'waiting') throw Error('Waiting for a new decision');
+    return action;
+  });
+  await decide(id, next.id, false);
+  await ended(id);
 });
 
 it('keeps a DNS adjustment and the selected web port in a single install approval', async () => {
@@ -2637,7 +2676,9 @@ it('returns masked failures and verified installation details from paired tasks'
       call: async () => ({ userSettings: { internalIp: '192.0.2.1' } }),
     }),
   );
-  const peer = new AssistantPeer(mock(), mock(), mock(), tasks, mock(), () => mock(), runner, mock(), 3000);
+  const apps = mock<AppTools>();
+  apps.ready.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error('offline'));
+  const peer = new AssistantPeer(mock(), mock(), mock(), tasks, mock(), () => apps, runner, mock(), 3000);
   const result = async () => (await peer['task'](1, 'install_app', row.id, row.appUrn)).result;
   const failure = await result();
   expect(failure).toContain('Disk full');
@@ -2656,4 +2697,6 @@ it('returns masked failures and verified installation details from paired tasks'
   const unverified = await result();
   expect(unverified).toMatch(/8080.*8081/);
   expect(unverified).not.toContain('http');
+  expect(unverified).toContain('not ready yet');
+  expect(apps.ready).toHaveBeenCalledTimes(2);
 });

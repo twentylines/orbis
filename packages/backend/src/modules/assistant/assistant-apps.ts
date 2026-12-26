@@ -1,3 +1,5 @@
+import { validateAppUrn } from '@/common/helpers/app-helpers';
+import { readFreshInstallResult } from '../app-lifecycle/install-result';
 import { interruptible } from '@/common/interruptible';
 import { isRecord } from '@/common/values';
 import { Writable } from 'node:stream';
@@ -13,7 +15,7 @@ import { readApp } from '../agent-access/agent-tools';
 import { ToolError } from '../agent-access/agent-input';
 import type { InsideTool } from './assistant-dialog';
 import { appFile } from './assistant-files';
-import { appRequest, endpoints, select, type Input } from './assistant-network';
+import { appRequest, endpoints, select, requestData, whenReady, type Input } from './assistant-network';
 import { commandPlan, repairFiles } from './assistant-command';
 import { HostProblem, serverCommand } from './assistant-host';
 import { dangerousRequest } from './assistant-policy';
@@ -169,7 +171,35 @@ export class AppTools {
     private readonly root: string,
     private readonly ip: string,
     private readonly settings?: { localDomain?: string; sslPort?: number },
+    private readonly dataDir?: string,
   ) {}
+  async freshInstall(app: unknown, task: string) {
+    if (!this.dataDir || typeof app !== 'string') return;
+    const receipt = await readFreshInstallResult(this.dataDir, validateAppUrn(app), task);
+    if (receipt) return { app, id: receipt.appId, createdAt: receipt.appCreatedAt };
+  }
+  async ready(api: AgentApi, app: string, stop: AbortSignal) {
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(15000)]);
+    const found = await interruptible(signal, () => readApp(api, app));
+    if (!found.app || found.app.status !== 'running' || found.info.no_gui) return;
+    const port = Number(found.app.port ?? found.info.port);
+    const reply = await whenReady(
+      async () => {
+        const places = await interruptible(signal, () => endpoints(this.docker, app, port, signal));
+        const main = places.find((p) => p.main) ?? (places.length === 1 ? places[0] : undefined);
+        if (!main?.running) return { status: 503 };
+        if (!main.ip || !main.main) return { status: undefined };
+        const info = await interruptible(signal, () => this.docker.getContainer(main.id).inspect({ abortSignal: signal }));
+        if (info.State.Health && info.State.Health.Status !== 'healthy') return { status: 503 };
+        const probe = app.startsWith('jellyfin:') ? { path: '/Startup/Configuration' } : { path: '/', method: 'HEAD' };
+        return appRequest(main, probe, new Map(), signal);
+      },
+      signal,
+      true,
+    );
+    return reply.status === undefined ? undefined : reply.status < 500 && reply.status !== 425;
+  }
+
   async plan(tool: string, input: Input, api: AgentApi, stop: AbortSignal): Promise<Plan> {
     if (tool === 'run_on_server') return commandPlan(input);
     const signal = AbortSignal.any([stop, AbortSignal.timeout(15_000)]);
@@ -197,9 +227,11 @@ export class AppTools {
       const inspection = await interruptible(signal, () => this.docker.getContainer(place.id).inspect({ abortSignal: signal }));
       if (place.wide || inspection.HostConfig.Privileged || inspection.HostConfig.PidMode === 'host' || inspection.HostConfig.CapAdd?.length)
         throw new ToolError('Commands are unavailable for containers with host privileges.');
-      effects.push({ label: 'User', value: String(input.user ?? 'Container default') });
-    } else
+      effects.push({ label: 'User', value: String(input.user ?? (inspection.Config?.User || 'Container default')) });
+    } else {
+      requestData(place, input, new Map());
       effects.push({ label: 'Request', value: `${input.method ?? 'GET'} ${place.name}:${input.port ?? place.main ?? place.ports[0]}${input.path}` });
+    }
     return { targets, effects, seen: revisionOf(place) };
   }
 
@@ -264,7 +296,20 @@ export class AppTools {
       signal.throwIfAborted();
       if (tool === 'run_in_app') return await execute(this.docker, place.id, input, signal);
       if (tool !== 'app_request') throw new ToolError('Unknown app operation.');
-      return await appRequest(place, input, secrets.cookies(`${app}/${found.app.id}/${found.app.createdAt}`), signal);
+      const jar = secrets.cookies(`${app}/${found.app.id}/${found.app.createdAt}`);
+      let first = true;
+      return await whenReady(
+        async () => {
+          if (!first) {
+            const current = select(await interruptible(signal, () => endpoints(this.docker, app, port, signal)), input.service);
+            if (revisionOf(current) !== revisionOf(place)) throw new ToolError('The container changed. Check app_places.');
+          }
+          first = false;
+          return appRequest(place, input, jar, signal);
+        },
+        signal,
+        isRead(tool, input),
+      );
     } catch (error) {
       if (error instanceof HostProblem) throw error;
       if (signal.aborted)

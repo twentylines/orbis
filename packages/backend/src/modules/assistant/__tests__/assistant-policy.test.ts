@@ -230,3 +230,16 @@ it.each(['update_app', 'reset_app', 'restore_app_backup', 'change_app_settings']
     ]);
   },
 );
+
+it('requires a person for a retry that removes a stopped container even in unattended mode', () => {
+  for (const mode of ['ask', 'auto', 'full', 'unattended'] as const) {
+    expect(
+      automatic(
+        mode,
+        {} as AssistantAction,
+        { tool: 'install_app', input: {}, era: 'a', plan: { effects: [], targets: [], seen: 'a'.repeat(32) } },
+        [],
+      ),
+    ).toBe(false);
+  }
+});
