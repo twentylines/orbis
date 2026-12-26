@@ -1,4 +1,7 @@
 import { ThemePublishingService } from '../../themes/theme-publishing.service';
+import { AssistantPeer } from '../assistant-peer';
+import { AssistantRunner } from '../assistant-runner';
+import { AppTools } from '../assistant-apps';
 import { AssistantRollout } from '../assistant-rollout';
 import type { AgentApi } from '../../agent-access/agent-api';
 import { pairingId } from '../../cluster/cluster-certificate';
@@ -182,6 +185,7 @@ let everyone: boolean;
 let repository: string;
 let hangs: boolean;
 let refuses: boolean;
+let powerJob: object | null | undefined;
 let misunderstood: string[];
 let published: string[];
 let asked: string[];
@@ -199,6 +203,7 @@ beforeEach(async () => {
   repository = 'store:main';
   hangs = false;
   refuses = false;
+  powerJob = undefined;
   misunderstood = [];
   published = [hash];
   asked = [];
@@ -225,11 +230,13 @@ beforeEach(async () => {
     asked.push(route);
     if (route === '/v1/orbis/power') {
       if (!body) {
+        if (powerJob !== undefined) return void response.end(JSON.stringify({ job: powerJob }));
         response.end(JSON.stringify({ job: { id: 'power-1', action: 'suspend', state: phase === 'running' ? 'accepted' : 'complete' } }));
         return;
       }
       const input = JSON.parse(body);
       received(input);
+      if (input.action === 'restart') return void response.writeHead(409).end(JSON.stringify({ error: 'Wait for the backup.' }));
       response
         .writeHead(202)
         .end(
@@ -1249,6 +1256,10 @@ it('keeps the tool open through private input, a decision and the app task', asy
   expect(questions).toHaveLength(1);
   expect(answers[1]).toContain('succeeded');
   expect(JSON.stringify([answers, questions, await read(id)])).not.toContain('private-marker');
+  await vi.waitFor(async () => {
+    const saved: SavedConversation = JSON.parse(await fs.readFile(path.join(folder, 'state/assistant', `${id}.json`), 'utf8'));
+    expect(saved.messages.at(-1)?.state).toBe('done');
+  });
   for (const file of await fs.readdir(path.join(folder, 'state/assistant')))
     expect(await fs.readFile(path.join(folder, 'state/assistant', file), 'utf8')).not.toContain('private-marker');
   expect((await send('POST', `/conversations/${id}/secrets/login/reveal`)).status).toBe(404);
@@ -1750,11 +1761,166 @@ it.each(['full', 'unattended'])('routes a named app through a paired plan, task 
   await vi.waitFor(async () => expect(await latest()).toMatchObject({ state: 'done', progress: { id: 'task-1', status: 'succeeded' } }), {
     timeout: 5500,
   });
+  await vi.waitFor(() => expect(questions).toHaveLength(2));
   await ended(id);
   expect(ops.filter((op) => op === 'execute')).toHaveLength(1);
   expect(ops).toContain('status');
   expect(received).toHaveBeenCalledTimes(1);
 });
+
+it('releases the rollout immediately when the Host refuses a restart', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'restart_orbis');
+    say({ done: true });
+  };
+  const { id } = await ask('Restart Orbis');
+  const first = actions(await ended(id))[0] as AssistantAction;
+  await decide(id, first.id, true);
+  expect(received).toHaveBeenCalledExactlyOnceWith({ action: 'restart' });
+  expect((await app.get(ClusterStateService).read()).rollout).toBeUndefined();
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'failed', result: 'Wait for the backup.' });
+});
+
+it('checks the Host after a restart receipt is lost and waits only while the restart is active', async () => {
+  const cluster = app.get(ClusterStateService);
+  const plan = { tool: 'restart_orbis', plan: { targets: [], effects: [] }, input: {}, era: 'fixture' };
+  const port = Number(new URL(base).port);
+  const reserve = () => new AssistantRollout(cluster).reserve(randomUUID(), plan, mock(), port);
+  powerJob = null;
+  await reserve();
+  await expect(reserve()).rejects.toThrow('healthy');
+  vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 31000 });
+  const restarted = new ClusterStateService(app.get(ConfigurationService));
+  await new AssistantRollout(restarted).reserve(randomUUID(), plan, mock(), port);
+  const legacy = async () =>
+    cluster.transaction((state) => {
+      state.rollout = { id: randomUUID(), tool: 'restart_orbis' };
+    });
+  await legacy();
+  powerJob = { id: 'lost', action: 'restart', state: 'accepted', createdAt: Date.now() / 1000 };
+  await expect(reserve()).rejects.toThrow('healthy');
+  powerJob = { id: 'lost', action: 'restart', state: 'running' };
+  await expect(reserve()).rejects.toThrow('healthy');
+  powerJob = { id: 'lost', action: 'restart', state: 'complete' };
+  await reserve();
+  await legacy();
+  powerJob = null;
+  await reserve();
+  await legacy();
+  powerJob = { id: 'lost', action: 'restart', state: 'accepted', createdAt: Date.now() / 1000 - 600 };
+  await reserve();
+});
+
+it('checks the paired Host when the other Core lost the restart receipt', async () => {
+  const cluster = app.get(ClusterStateService);
+  const peer = { id: randomUUID(), name: 'Blue', url: 'https://blue.local', secret: 'a'.repeat(64), insecureLan: false };
+  const pairing = await cluster.transaction((state) => {
+    state.peers = [peer];
+    state.access = [{ id: peer.id, assistantFrom: 'ask' }];
+    const pairing = pairingId(peer.id, state.id, peer.secret);
+    state.rollout = { id: randomUUID(), tool: 'restart_orbis', peer: peer.id, pairing };
+    return pairing;
+  });
+  vi.spyOn(cluster, 'send').mockImplementation(async (_, body) => cluster.assistant?.(peer.id, pairing, { ...body }));
+  const plan = { tool: 'restart_orbis', plan: { targets: [], effects: [] }, input: {}, era: 'fixture' };
+  const reserve = () => new AssistantRollout(cluster).reserve(randomUUID(), plan, mock(), Number(new URL(base).port));
+  powerJob = { id: 'lost', action: 'restart', state: 'accepted', createdAt: Date.now() / 1000 };
+  await expect(reserve()).rejects.toThrow('healthy');
+  powerJob = { id: 'lost', action: 'restart', state: 'failed' };
+  await reserve();
+});
+
+it.each(['decline', 'changed', 'expired', 'swapped', 'old', 'full', 'unattended'])(
+  'keeps private values local until the exact paired operation runs (%s)',
+  async (scenario) => {
+    await enable();
+    const mode = scenario === 'unattended' ? 'unattended' : 'full';
+    await send('POST', `/${mode}`, { allow: true, ...(mode === 'unattended' ? { password: 'confirm' } : {}) });
+    const cluster = app.get(ClusterStateService);
+    const peer = { id: randomUUID(), name: 'Blue', url: 'https://blue.local', secret: 'a'.repeat(64), insecureLan: false };
+    const from = await cluster.transaction((state) => {
+      state.role = 'admin';
+      state.peers = [peer];
+      return state.id;
+    });
+    const pairing = pairingId(from, peer.id, peer.secret);
+    const state = mock<ClusterStateService>();
+    state.read.mockResolvedValue(fromPartial({ id: peer.id, peers: [{ ...peer, id: from }], access: [{ id: from, assistantFrom: 'all' }] }));
+    const apps = () => new AppTools(fromPartial({}), path.join(folder, 'apps'), '');
+    const mcp = app.get(McpService);
+    const logger = app.get(LoggerService);
+    const runner = new AssistantRunner(mcp, logger, mock(), apps);
+    const blue = new AssistantPeer(state, app.get(UserRepository), mock(), mock(), mcp, apps, runner, logger, Number(new URL(base).port));
+    const calls: Record<string, unknown>[] = [];
+    vi.spyOn(cluster, 'send').mockImplementation(async (id, body, generation) => {
+      expect([id, generation]).toEqual([peer.id, pairing]);
+      const packet: Record<string, unknown> = structuredClone({ ...body });
+      calls.push(packet);
+      if ('action' in body && body.action === 'group') return { id, assistantFrom: 'all' };
+      if (scenario === 'old' && 'op' in body && body.op !== 'plan') return { error: 'Invalid assistant request.' };
+      const request = structuredClone(packet);
+      if (scenario === 'swapped' && request.input) Object.assign(request.input, { path: 'other' });
+      if (request.op === 'execute' && Array.isArray(request.values)) {
+        const extra = { ...request, values: [...request.values, { name: 'other', value: 'unrequested' }] };
+        expect(await blue.receive(from, pairing, extra)).toHaveProperty('error');
+      }
+      const answer = await blue.receive(from, pairing, request);
+      if (scenario === 'unattended' && request.op === 'execute') throw new Error('lost reply');
+      return answer;
+    });
+    const dir = path.join(folder, 'apps/store/photos');
+    await fs.mkdir(dir, { recursive: true });
+    let reply = '';
+    program = async ({ key }, say) => {
+      const { text } = await use(key, 'generate_secret', { name: 'login', app: 'photos:store' });
+      await use(key, 'generate_secret', { name: 'other', app: 'photos:store' });
+      reply = (await use(key, 'write_app_file', { server: 'Blue', app: 'photos:store', path: 'config', text })).text;
+      say({ done: true });
+    };
+    const { id } = (await (await send('POST', '/messages', { text: 'Set up Blue', program: 'claude:anna', mode })).json()) as AssistantConversation;
+    if (mode === 'unattended') await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
+    const card = actions(await ended(id))[0];
+    const { value } = (await (await send('POST', `/conversations/${id}/secrets/login/reveal`)).json()) as { value: string };
+    expect(value).toHaveLength(32);
+    expect(JSON.stringify(calls.filter((body) => body.op !== 'execute'))).not.toContain(value);
+    expect(calls.some((body) => JSON.stringify(body.input)?.includes('{{secret:login}}'))).toBe(true);
+    if (scenario === 'old') {
+      expect(reply).toMatch(/update/i);
+      expect(card).toBeUndefined();
+      return;
+    }
+    if (scenario === 'swapped') {
+      expect(reply).toMatch(/changed/);
+      expect(card).toBeUndefined();
+      return;
+    }
+    if (!card) throw new Error(reply);
+    if (mode === 'full') {
+      expect(card.state).toBe('waiting');
+      expect(JSON.stringify(calls)).not.toContain(value);
+      if (scenario === 'changed') installed = { ...installed, id: 22 };
+      if (scenario === 'expired') vi.useFakeTimers({ toFake: ['Date'], now: Date.now() + 61 * 60_000 });
+      await decide(id, card.id, scenario !== 'decline');
+      if (scenario !== 'expired') await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
+      await ended(id);
+    }
+    if (['decline', 'changed', 'expired'].includes(scenario)) {
+      expect(JSON.stringify(calls)).not.toContain(value);
+      expect(await fs.readdir(dir)).toEqual([]);
+      return;
+    }
+    const sent = calls.filter((body) => body.op === 'execute');
+    expect(sent).toMatchObject([{ id: card.id, values: [{ name: 'login', value }] }]);
+    expect(await fs.readFile(path.join(dir, 'config'), 'utf8')).toBe(value);
+    await blue.receive(from, pairing, sent[0] as Record<string, unknown>);
+    expect(await fs.readdir(dir)).toEqual(['config']);
+    expect(await blue.receive(from, pairing, { ...calls[0], op: 'plan', id: randomUUID(), values: sent[0]?.values })).toHaveProperty('error');
+    const reuse = await blue.receive(from, pairing, { ...calls[0], op: 'plan', id: randomUUID(), values: [] });
+    expect(reuse).toHaveProperty('error');
+    expect(JSON.stringify([vi.mocked(logger.info).mock.calls, await read(id)])).not.toContain(value);
+  },
+);
 
 it('prevents another restart while a previous server has not recovered', async () => {
   const cluster = app.get(ClusterStateService);
