@@ -426,9 +426,11 @@ output.ask-compaction::after,
 }
 .ask-view {
   display: grid;
-  max-width: 560px;
   gap: 8px;
   animation: ask-card 520ms var(--ask-bounce) backwards;
+}
+form.ask-view {
+  max-width: 560px;
 }
 .ask-view > .widget-card {
   --orbis-tile: 230px;
@@ -585,7 +587,7 @@ output.ask-compaction::after,
 .ask-looks > div {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px;
+  gap: 6px;
 }
 .ask-looks > div > button {
   display: flex;
@@ -631,7 +633,6 @@ output.ask-compaction::after,
 }
 .ask-looks .ask-step {
   display: flex;
-  max-width: 62ch;
   align-items: flex-start;
   gap: 10px;
   box-sizing: border-box;
@@ -724,6 +725,9 @@ output.ask-compaction::after,
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.ask-step-more > pre[data-result] {
+  color: var(--desktop-muted);
+}
 .ask-text.markdown {
   display: grid;
   gap: 12px;
@@ -738,10 +742,79 @@ output.ask-compaction::after,
 .ask-text > :is(h1, h2, h3, h4, h5, h6) {
   font-size: 1em;
 }
+.ask-text > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) {
+  max-width: 84ch;
+}
 .ask-text :is(ul, ol) {
   display: grid;
   gap: 6px;
   padding-inline-start: 20px;
+}
+.ask-text li::marker {
+  color: var(--desktop-muted);
+  font-variant-numeric: tabular-nums;
+}
+.ask-text strong {
+  font-weight: 650;
+}
+.ask-text :not(pre) > code {
+  padding: 1px 5px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  color: inherit;
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+.ask-text .orbis-markdown-code {
+  margin: 0;
+  border-radius: 12px;
+  background: var(--ask-fill);
+}
+.ask-text .orbis-markdown-code > pre {
+  padding: 10px 12px;
+  background: none;
+  color: var(--desktop-ink);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.ask-text .orbis-markdown-table {
+  margin: 0;
+  scrollbar-width: thin;
+}
+.ask-text table {
+  width: 100%;
+  border-collapse: collapse;
+  color: var(--desktop-ink);
+  font-size: 0.9375rem;
+  font-variant-numeric: tabular-nums;
+}
+:root:not([data-orbis-theme]) .ask-text .orbis-markdown-table {
+  border-radius: 14px;
+  background: var(--ask-fill);
+}
+:root:not([data-orbis-theme]) .ask-text :is(th, td) {
+  padding: 9px 14px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  line-height: 1.4;
+  vertical-align: baseline;
+}
+:root:not([data-orbis-theme]) .ask-text th {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+  white-space: nowrap;
+}
+.ask-text :is(th, td) code,
+.ask-text td[style*="right"] {
+  white-space: nowrap;
+}
+:root:not([data-orbis-theme]) .ask-text tbody > tr > td {
+  border-top: 1px solid var(--desktop-line);
 }
 .ask-text .orbis-markdown-word {
   animation: ask-word 520ms cubic-bezier(0.2, 0.8, 0.3, 1);

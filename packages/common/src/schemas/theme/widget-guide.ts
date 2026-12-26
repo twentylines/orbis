@@ -154,6 +154,9 @@ Types include ${sourceTypes.join(', ')}.
 A series fits <part name="chart" kind="line" value="{own.history}"/>.
 For a list of objects use <ul><repeat items="own.x"><li><part name="group" kind="apart">…</part></li></repeat></ul>.
 Inside repeat use row fields directly, e.g. {title}.
+Rank a list by its largest value and put <part name="gauge" kind="bar" value="{share}" label="{title}"/> below each name, with share as percent.
+What a tool left out or could not explain is a row of its own, never part of a sentence. Numbers come only from tool results.
+After disk_use send only title and storage, the mount of that disk. Orbis draws total, used, folders and what is not accounted for.
 Live values like {cpu.percent} need no declaration. See topic "data" for names.
 <part name="button" action="reply" target="Words the person says with it">Choose</part> sends a reply when pressed.
 To let the person set values, describe them in "inputs" and place each once with <input name="people"/>, e.g.

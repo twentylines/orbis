@@ -1217,6 +1217,7 @@ export class AssistantService implements OnModuleDestroy {
       if (stop.signal.aborted) throw new ToolError('The answer has ended.');
       if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
     };
+    let measured: unknown;
     const began = new Map<string, number>();
     const placeOf = (tool: string, input: Record<string, unknown>) => `${tool} ${input.app ?? ''}`;
     const person = {
@@ -1359,7 +1360,7 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
-          const result = showView(message, input, conversation.secrets);
+          const result = showView(message, input, conversation.secrets, measured);
           run.meter?.add(JSON.stringify(input));
           await this.save(conversation);
           return result;
@@ -1423,6 +1424,7 @@ export class AssistantService implements OnModuleDestroy {
           changed.next();
           return;
         }
+        if (tool === 'disk_use') measured = value;
         const look = lookOf(tool, input, value);
         const start = began.get(placeOf(tool, input));
         if (start !== undefined) look.took = Date.now() - start;
