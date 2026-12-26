@@ -34,6 +34,7 @@ import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
 import { useDecisions } from './use-decisions';
+import { prepareAssistant } from './prepare';
 import { sureInAnyTheme } from '../themes/loader/plain-question';
 
 const listKey = [...assistantKey, 'conversations'];
@@ -260,7 +261,17 @@ export function useAsk({
     onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
   });
 
+  const preparation =
+    ai && choice ? { program: choice.program.id, model: choice.model.id, effort: choice.effort, mode, conversation: id ?? undefined } : undefined;
+  const prepare = useRef(preparation);
+  prepare.current = preparation;
+  const preparing = preparation && JSON.stringify([preparation.program, preparation.model, preparation.effort, preparation.mode]);
+  useEffect(() => {
+    if (open && preparing && prepare.current) prepareAssistant(prepare.current);
+  }, [open, preparing]);
+
   const write = (next: string) => {
+    if (next.trim() && !text.trim() && preparation) prepareAssistant(preparation);
     setText(next);
     setNotice(undefined);
     if (view === 'chat') return;
