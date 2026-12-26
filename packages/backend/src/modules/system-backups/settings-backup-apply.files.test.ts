@@ -16,6 +16,7 @@ import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpape
 import { ThemeSoundsService } from '../themes/theme-sounds.service';
 import { ThemeStoreService } from '../themes/theme-store.service';
 import { ogg, wav } from '../themes/__tests__/sound.fixture';
+import { exportWidgets } from '../widgets/widget-export';
 import { digestOf, WidgetLibraryService } from '../widgets/widget-library.service';
 import { WidgetPlacesService } from '../widgets/widget-places.service';
 import { EncryptionService } from '@/core/encryption/encryption.service';
@@ -703,11 +704,15 @@ it('carries what the published build does not know, where that build passes over
   const dashboard = json.mock.calls.map(([{ kind, value }]) => ({ kind, value })).find(({ kind }) => kind === 'dashboard');
   expect(dashboard?.value).toMatchObject({ desktop: { workspace: DEFAULT_DESKTOP_PREFERENCES.workspace } });
   expect(JSON.stringify(dashboard)).not.toMatch(/"grid"|desktopIcons/);
+  const state = async () => (await exportWidgets({ library: widgets, places }, 7, { 'workspace.grid': grid }))?.state;
+  // The published build knows only version 1, and takes the widgets away when it holds none.
+  expect(await state()).toMatchObject({ formatVersion: 2, items: 0 });
   await desktop.write(7, DEFAULT_DESKTOP_PREFERENCES);
   await put(7, place('clock'));
   expect(await restoreDashboard()).toEqual({ status: 'succeeded', notes: [] });
   expect((await desktop.read(7)).workspace).toEqual(workspace);
   expect((await places.read(7)).places.home).toEqual(place('clock'));
+  expect(await state()).toMatchObject({ formatVersion: 1, items: 1 });
 });
 
 it('clears an arrangement that the backup does not have, and takes that back when a restore cannot finish', async () => {
