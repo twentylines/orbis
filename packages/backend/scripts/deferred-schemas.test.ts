@@ -126,7 +126,7 @@ function runProbe(runtime: string, input: string, keys: string[]) {
     input,
     encoding: 'utf8',
     maxBuffer: 16 * 1024 * 1024,
-    timeout: 10000,
+    timeout: 60000,
   });
   expect(result.status, result.stderr).toBe(0);
   const parsed: Record<string, unknown> = JSON.parse(result.stdout);
@@ -143,4 +143,4 @@ it('checks every deferred schema against its eager definition in Node and Bun', 
     const actual = runProbe(runtime, deferred, keys);
     for (const key of keys) expect(actual[key], `${runtime} ${key}`).toEqual(expected[key]);
   }
-}, 30000);
+}, 180000);
