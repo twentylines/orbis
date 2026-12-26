@@ -1,12 +1,15 @@
 import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
+import { decidedBy } from '@runtipi/common/schemas/theme/decides';
 import { menuTemplates, type TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
 import type { Look, ThemeOfLook } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
+import type { FirstScreenSource } from '../first-screen/make-first-screen';
 import { followLimits } from './own-limits';
 import { paint, valueSheet } from './paint';
+import { asData, cssOfSuspended, withPictures, type SavedLook } from './saved-look';
 
 export type ThemeFiles = {
   manifest: ThemeManifest;
@@ -25,7 +28,7 @@ type Arrangement = {
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
 /** What stands around the windows, and around a question. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power'>;
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power' | 'progress'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -33,8 +36,6 @@ export type LoadedTheme = {
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
-  /** It has a button of its own that goes back to Orbis. */
-  placesWayBack: boolean;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
   /** Puts its styles into a document, after what is there. */
@@ -43,11 +44,14 @@ export type LoadedTheme = {
   limit: (document: Document) => ReturnType<typeof followLimits> | undefined;
   show: () => void;
   hide: () => void;
+  /** What its suspended screen needs, for a page that cannot ask the server. */
+  keep: () => Promise<SavedLook>;
   dispose: () => void;
+  /** What the first screen of the next page is made of. */
+  first: FirstScreenSource;
 };
 
 const sessionTemplates = ['startup', 'shutdown'] as const;
-const missingPicture = 'data:,';
 export const themeStyleMark = 'data-orbis-theme-style';
 
 export const screenClass = (): 'phone' | 'tablet' | 'desktop' => {
@@ -98,6 +102,7 @@ export async function loadTheme(
   const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
   const { manifest, templates } = files;
   const urls = new Map<string, string>();
+  const blobs = new Map<string, Blob>();
   const dispose = () => {
     for (const url of urls.values()) URL.revokeObjectURL(url);
     urls.clear();
@@ -108,7 +113,9 @@ export async function loadTheme(
         try {
           const url = files.assets[path];
           if (!url) throw new Error('Its files are not there any more.');
-          urls.set(path, URL.createObjectURL(await (await get(url, signal)).blob()));
+          const blob = await (await get(url, signal)).blob();
+          blobs.set(path, blob);
+          urls.set(path, URL.createObjectURL(blob));
         } catch (error) {
           signal.throwIfAborted();
           if (complete) throw new Error(`"${path}" could not be read.`, { cause: error });
@@ -147,7 +154,7 @@ export async function loadTheme(
         (error) => onPageFailed(page, error),
       );
   }
-  const { shell, start, window: frame, question, power } = templates;
+  const { shell, start, window: frame, question, power, progress } = templates;
   const menus = Object.fromEntries(menuTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]]] : [])));
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
@@ -160,6 +167,7 @@ export async function loadTheme(
       asks,
       (question || power) && manifest.icons,
       power,
+      windows && progress,
     ]),
     source: { asset },
   };
@@ -168,33 +176,30 @@ export async function loadTheme(
     const { source } = chrome;
     // The icons of categories are many and small, so they only come when they are shown.
     const parts = { asset: (path: string) => source.asset(path) ?? files.assets[path], icons: manifest.icons };
-    const [bars, frames, forms, box] = await Promise.all([
+    const [bars, frames, forms, box, operation] = await Promise.all([
       windows && shell && import('../shell/theme-shell'),
       windows && frame && import('../shell/window-frame'),
       (question || asks) && import('../shell/question'),
       power && import('../shell/power-box'),
+      windows && progress && import('../progress/progress-view'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
     if (power && box) chrome.power = box.createPowerBox({ ...parts, nodes: power });
+    if (progress && operation) chrome.progress = operation.createProgressView({ ...parts, nodes: progress });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
-  const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));
+  const covering = sessionTemplates.map((name) => [name, templates[name] ?? null] as const);
   let session: SessionScreens = { text: JSON.stringify([covering, templates.login]), source: { asset } };
   if (before?.session.text === session.text) session = before.session;
   else {
     const { source } = session;
     if (templates.login) session.login = (await import('../session/login-screen')).createLoginScreen(templates.login, (path) => source.asset(path));
-    if (covering.length) {
-      const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
-      session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
-      if (templates.shutdown) session.suspended = showSuspended;
-    }
+    const [{ createSessionScreen }, { showSuspended }] = await Promise.all([import('../session/session-screen'), import('../session/suspended')]);
+    session.screens = Object.fromEntries(covering.map(([name, nodes]) => [name, createSessionScreen(name, nodes, (path) => source.asset(path))]));
+    session.suspended = showSuspended;
   }
-  const css = [
-    valueSheet(tokens, asset, manifest.limits, Boolean(manifest.motion)),
-    files.css.replace(/orbis-asset:(assets\/[\w./-]+)/g, (_all, path: string) => asset(path) ?? missingPicture),
-  ];
+  const css = [valueSheet(tokens, asset, manifest.limits, Boolean(manifest.motion)), withPictures(files.css, asset)];
   const sounds = Object.fromEntries(
     Object.entries(manifest.sounds).flatMap(([event, path]) => (files.assets[path] ? [[event, files.assets[path]]] : [])),
   );
@@ -213,6 +218,8 @@ export async function loadTheme(
     signal.throwIfAborted();
   }
   const { theme, mode, scheme } = choice;
+  const decided = decidedBy(manifest, { css: files.css, scheme, windows });
+  const decides = new Set(decided.parts);
   const dress = (target: Document) => {
     if (scheme) target.documentElement.dataset.themeScheme = scheme;
     else delete target.documentElement.dataset.themeScheme;
@@ -229,10 +236,10 @@ export async function loadTheme(
     limit,
     address: choice.look,
     choice: { theme, mode, scheme },
+    first: { mode: decided.mode ?? mode, scheme, tokens, css: files.css, startup: templates.startup ?? null, asset },
     arrangement,
     chrome,
     session,
-    placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
     shape: JSON.stringify([windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
@@ -242,14 +249,13 @@ export async function loadTheme(
         name: manifest.name,
         identity: `${choice.look.url} ${scheme ?? ''}`,
         mode,
+        decides,
+        only: decided.mode,
         scheme,
         paint: (root) => paint(root, { id: manifest.id, glass, wallpaper }),
         appearance: (personal) => ({
           ...personal,
-          themeColour: null,
-          accent: null,
-          oledDark: false,
-          materialMode: 'default',
+          ...(decides.has('palette') && { themeColour: null, accent: null, oledDark: false, materialMode: 'default' as const }),
           ...(glass ? {} : { transparency: 'solid' as const }),
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),
@@ -260,6 +266,7 @@ export async function loadTheme(
         ...(manifest.motion && { motion: manifest.motion }),
         ...(chrome.questions && { questions: chrome.questions }),
         ...(chrome.power && { power: chrome.power }),
+        ...(chrome.progress && { progress: chrome.progress }),
         ...(session.screens && { screens: session.screens }),
         ...(session.suspended && { suspended: session.suspended }),
         ...(session.login && { login: session.login }),
@@ -281,9 +288,34 @@ export async function loadTheme(
       if (document.querySelector(`style[${themeStyleMark}]`)) return;
       delete document.documentElement.dataset.themeScheme;
     },
+    async keep() {
+      const shutdown = templates.shutdown ?? null;
+      const plain = { ...manifest, icons: {}, schemes: [], wallpaper: undefined } as ThemeManifest;
+      const own = cssOfSuspended(files.css, shutdown);
+      const wanted = new Set(filesUsed({ manifest: plain, css: own, templates: shutdown ? { shutdown } : {}, assets: {} }, null));
+      if (typeof tokens.light.font === 'string') wanted.add(tokens.light.font);
+      const written = await Promise.all(
+        [...wanted].flatMap((path) => {
+          const blob = blobs.get(path);
+          return blob ? [asData(blob).then((data) => [path, data] as const)] : [];
+        }),
+      );
+      return {
+        id: manifest.id,
+        name: manifest.name,
+        glass,
+        mode: decided.mode ?? mode,
+        scheme,
+        tokens,
+        css: own,
+        shutdown,
+        pictures: Object.fromEntries(written),
+      };
+    },
     dispose() {
       limited?.stop();
       limited = undefined;
+      blobs.clear();
       dispose();
     },
   };

@@ -1,0 +1,10 @@
+/* The styles of the signed-in shell, linked by authenticated-route.tsx. Those of phones only win over those of pages in this order. See core.css. */
+@import "../desktop/system-toolbar.css";
+@import "../desktop/section-motion.css";
+@import "../desktop/route-surface.css";
+@import "../desktop/host-battery.css";
+@import "../desktop/category-styles.css";
+@import "../components/layouts/dashboard/layout.css";
+@import "../desktop/density.css";
+@import "../desktop/phone.css";
+@import "../desktop/task-pill.css";

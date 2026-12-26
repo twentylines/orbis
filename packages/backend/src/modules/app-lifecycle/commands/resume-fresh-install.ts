@@ -16,6 +16,7 @@ import { freshInstallFailure, freshInstallResultBinding, type FreshInstallResult
 import { BackupManager } from '../../backups/backup.manager';
 import { DockerService } from '../../docker/docker.service';
 import { AppUpdateStage } from '../../docker/app-update-stage';
+import { keepsRunning, neverRuns } from '../../docker/restart-loops';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { hasInstallRequestHold, reopenSpentInstallRequest } from '../install-request-receipt';
 import { readFreshInstallResult, retainFreshInstallResult } from '../install-result';
@@ -134,7 +135,7 @@ async function neverStarted(docker: Dockerode, appUrn: AppUrn, attempted: boolea
   return (!attempted || states.length > 0) && states.every(({ Running, StartedAt }) => !Running && StartedAt.startsWith('0001-01-01T00:00:00'));
 }
 
-/** An app that never started has nothing worth keeping, so its failed install leaves nothing behind and can be tried again. */
+/** An app that never started, or stops again after every start, has nothing worth keeping, so its failed install leaves nothing behind and can be tried again. */
 export async function undoFailedInstall(moduleRef: ModuleRef, docker: Dockerode, appUrn: AppUrn, requestId: string) {
   const service = moduleRef.get(DockerService, { strict: false });
   const files = moduleRef.get(AppFilesManager, { strict: false });
@@ -143,7 +144,7 @@ export async function undoFailedInstall(moduleRef: ModuleRef, docker: Dockerode,
     if (guard.version !== 2 || guard.requestId !== requestId) return false;
     const attempted = guard.phase === 'activation-attempted';
     if (!attempted && !['staged', 'target-ready', 'switching', 'prepared'].includes(guard.phase)) return false;
-    if (!(await neverStarted(docker, appUrn, attempted))) return false;
+    if (!(await neverStarted(docker, appUrn, attempted)) && !(attempted && (await neverRuns(docker, appUrn)))) return false;
     const abandoned = await abandonFailedInstall(moduleRef, docker, appUrn, requestId, guard.id, 'installing');
     if (!abandoned) return false;
     if (abandoned.filled) {
@@ -367,6 +368,7 @@ export async function reconcileFreshInstall(input: {
       }
     }
     await report('verifying');
+    if (context.updateStatus === 'running' && !(await keepsRunning(input.docker, input.appUrn))) throw freshInstallFailure();
     await storage.verify(stage, context.updateStatus === 'running');
     await verifyRequest();
     await service.verifyFreshInstallInputs(input.appUrn, stage);

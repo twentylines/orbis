@@ -1,6 +1,7 @@
 .orbis-notifications {
   --notice-top: calc(var(--orbis-bar-bottom, 80px) + 14px);
-  --notice-room: max(92px, calc(100dvh - var(--notice-top) - var(--orbis-dock-height, 78px) - 36px));
+  --notice-room: max(92px, min(62dvh, calc(100dvh - var(--notice-top) - var(--orbis-dock-height, 78px) - 36px)));
+  --notice-lines: 4;
   container: orbis-notices / inline-size;
   position: fixed;
   inset: var(--notice-top) 0 auto;
@@ -77,6 +78,7 @@
 .orbis-notification-message {
   display: grid;
   align-items: center;
+  grid-template-columns: minmax(0, 1fr);
   min-width: 0;
   max-height: calc(var(--notice-room) - 24px);
   overflow-y: auto;
@@ -101,11 +103,41 @@
 .orbis-notification[data-notification-type="prompt"] p {
   margin: 0;
 }
+.orbis-notification:has([part~="notification.title"]) {
+  align-items: start;
+}
+.orbis-notification:has([part~="notification.title"]) .orbis-notification-dismiss {
+  margin-block: -3px;
+}
+.orbis-notifications:has([part~="notification.title"]) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.orbis-notification-message > [part~="notification.title"] {
+  padding-block: calc((38px - 1lh) / 2) 0;
+  font-weight: 680;
+}
+.orbis-notification-message > [part~="notification.title"] + [part~="notification.text"] {
+  max-height: calc(var(--notice-lines) * 1lh);
+  margin-top: 2px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  color: var(--desktop-menu-muted);
+  font-size: 0.875rem;
+  font-weight: 450;
+  white-space: pre-line;
+}
+.orbis-notification-message > .orbis-notification-actions {
+  justify-self: start;
+}
+.orbis-notification-message > [part~="notification.title"] ~ .orbis-notification-actions {
+  margin-block: 6px -2px;
+}
 @container orbis-notices (width > 18em) {
-  .orbis-notification:has(.orbis-notification-actions) {
+  :root:not([data-notices]) .orbis-notification:has(.orbis-notification-actions):not(:has([part~="notification.title"])) {
     column-gap: 4px;
   }
-  .orbis-notification-message:has(> .orbis-notification-actions) {
+  :root:not([data-notices]) .orbis-notification-message:has(> .orbis-notification-actions):not(:has(> [part~="notification.title"])) {
     grid-template-columns: minmax(0, 1fr) auto;
     margin-inline-start: calc(var(--notice-gap) - 4px);
     column-gap: 22px;
@@ -185,8 +217,12 @@
 }
 @container orbis-notices (max-width: 18em) {
   .orbis-notification-message:has(> .orbis-notification-actions) {
-    grid-template-columns: minmax(0, 1fr);
     gap: 4px;
+  }
+}
+@media (width < 760px) {
+  .orbis-notifications {
+    --notice-lines: 3;
   }
 }
 @container orbis-notices (max-width: 14em) {

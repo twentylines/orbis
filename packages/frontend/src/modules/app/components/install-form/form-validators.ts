@@ -1,5 +1,12 @@
 import type { FormField } from '@/types/app.types';
-import validator from 'validator';
+import isEmail from 'validator/lib/isEmail';
+import isFQDN from 'validator/lib/isFQDN';
+import isIP from 'validator/lib/isIP';
+import isLength from 'validator/lib/isLength';
+import isNumeric from 'validator/lib/isNumeric';
+import isPort from 'validator/lib/isPort';
+import isURL from 'validator/lib/isURL';
+import matches from 'validator/lib/matches';
 
 type ValidationError = {
   messageKey: string;
@@ -15,7 +22,7 @@ export const validateField = (field: FormField, value: unknown): ValidationError
     return undefined;
   }
 
-  if (field.regex && !validator.matches(value, field.regex)) {
+  if (field.regex && !matches(value, field.regex)) {
     return { messageKey: field.pattern_error ?? 'APP_INSTALL_FORM_ERROR_REGEX', params: { label: field.label, pattern: field.regex } };
   }
 
@@ -29,7 +36,7 @@ export const validateField = (field: FormField, value: unknown): ValidationError
       }
       break;
     case 'password':
-      if (!validator.isLength(value, { min: field.min || 0, max: field.max || 100 })) {
+      if (!isLength(value, { min: field.min || 0, max: field.max || 100 })) {
         return {
           messageKey: 'APP_INSTALL_FORM_ERROR_BETWEEN_LENGTH',
           params: { label: field.label, min: String(field.min), max: String(field.max) },
@@ -37,32 +44,32 @@ export const validateField = (field: FormField, value: unknown): ValidationError
       }
       break;
     case 'email':
-      if (!validator.isEmail(value)) {
+      if (!isEmail(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_INVALID_EMAIL', params: { label: field.label } };
       }
       break;
     case 'number':
-      if (!validator.isNumeric(value)) {
+      if (!isNumeric(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_NUMBER', params: { label: field.label } };
       }
       break;
     case 'fqdn':
-      if (!validator.isFQDN(value)) {
+      if (!isFQDN(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_FQDN', params: { label: field.label } };
       }
       break;
     case 'ip':
-      if (!validator.isIP(value)) {
+      if (!isIP(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_IP', params: { label: field.label } };
       }
       break;
     case 'fqdnip':
-      if (!validator.isFQDN(value || '') && !validator.isIP(value)) {
+      if (!isFQDN(value || '') && !isIP(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_FQDNIP', params: { label: field.label } };
       }
       break;
     case 'url':
-      if (!validator.isURL(value)) {
+      if (!isURL(value)) {
         return { messageKey: 'APP_INSTALL_FORM_ERROR_URL', params: { label: field.label } };
       }
       break;
@@ -74,7 +81,7 @@ export const validateField = (field: FormField, value: unknown): ValidationError
 };
 
 const validateDomain = (domain?: unknown): ValidationError | undefined => {
-  if (typeof domain !== 'string' || !validator.isFQDN(domain || '')) {
+  if (typeof domain !== 'string' || !isFQDN(domain || '')) {
     return { messageKey: 'APP_INSTALL_FORM_ERROR_FQDN', params: { label: String(domain) } };
   }
 
@@ -88,7 +95,7 @@ const validateLocalSubdomain = (subdomain?: unknown): ValidationError | undefine
     return { messageKey: 'APP_INSTALL_FORM_ERROR_LOCAL_SUBDOMAIN_INVALID' };
   }
 
-  if (!validator.matches(subdomain, /^[a-zA-Z0-9-]{1,63}$/)) {
+  if (!matches(subdomain, /^[a-zA-Z0-9-]{1,63}$/)) {
     return { messageKey: 'APP_INSTALL_FORM_ERROR_LOCAL_SUBDOMAIN_FORMAT' };
   }
 
@@ -126,7 +133,7 @@ export const validateAppConfig = (values: Record<string, unknown>, fields: FormF
     }
   }
 
-  if (openPort && port && !validator.isPort(String(port))) {
+  if (openPort && port && !isPort(String(port))) {
     errors.port = { messageKey: 'APP_INSTALL_FORM_ERROR_PORT', params: { port: String(port) } };
   }
 

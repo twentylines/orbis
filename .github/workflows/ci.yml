@@ -76,13 +76,15 @@ jobs:
       - uses: ./.github/actions/install-dependencies
       - run: bun run test '--filter=!backend'
 
-  host:
+  build-cuts:
     strategy:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
-        part: [host, power-cuts]
     runs-on: ${{ matrix.runner }}
+    env: &rust-env
+      CARGO_INCREMENTAL: 0
+      RUST_TEST_THREADS: 4
     defaults:
       run:
         working-directory: native
@@ -90,16 +92,82 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+      - &restore-rust
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        id: rust
         with:
-          path: |
-            ~/.cargo/registry
-            native/target
-          key: host-${{ matrix.runner }}-${{ hashFiles('native/Cargo.lock', 'native/rust-toolchain.toml') }}
-      - name: Cut the power at every step
-        if: matrix.part == 'power-cuts'
+          path: &rust-paths |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            native/target/debug
+            !native/target/debug/build/orbis
+            !native/target/debug/orbis
+          key: rust-${{ matrix.runner }}-${{ hashFiles('native/rust-toolchain.toml') }}-${{ hashFiles('native/Cargo.lock', 'native/Cargo.toml') }}
+          restore-keys: |
+            rust-${{ matrix.runner }}-${{ hashFiles('native/rust-toolchain.toml') }}-
+      - name: Build the power-cut tests once
+        shell: bash
         run: |
-          TMPDIR=/dev/shm cargo test --locked --lib whole::
+          cargo test --locked --lib --no-run --message-format=json |
+            jq -er 'select(.profile.test and .executable) | .executable' > test-path
+          cp "$(cat test-path)" cuts
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: cuts-${{ matrix.runner }}
+          path: native/cuts
+          compression-level: 1
+          retention-days: 1
+          overwrite: true
+
+  cuts:
+    needs: build-cuts
+    name: host (${{ matrix.runner }}, ${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [power-cuts, history, disks]
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: cuts-${{ matrix.runner }}
+      - name: Cut the power at every step
+        env:
+          PART: ${{ matrix.part }}
+          TMPDIR: /dev/shm
+        run: |
+          chmod +x cuts
+          ./cuts whole:: --list > tests
+          names=()
+          while read -r name kind; do
+            [[ "$kind" == test ]] || continue
+            case "$name" in
+              whole::data_on_other_disks_*) group=disks ;;
+              whole::*history*|whole::a_reviewed_retry_*|whole::setup_*) group=history ;;
+              *) group=power-cuts ;;
+            esac
+            if [[ "$group" == "$PART" ]]; then names+=("${name%:}"); fi
+          done < tests
+          (( ${#names[@]} > 0 ))
+          ./cuts --test-threads=4 --exact --show-output "${names[@]}"
+
+  host:
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [host, lab, update]
+    runs-on: ${{ matrix.runner }}
+    env: *rust-env
+    defaults:
+      run:
+        working-directory: native
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - *restore-rust
       - if: matrix.part == 'host'
         run: cargo fmt --check
       - if: matrix.part == 'host'
@@ -109,8 +177,13 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           cargo test --locked -- --skip whole::
+      - if: matrix.part == 'host' && steps.rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5.1.0
+        with:
+          path: *rust-paths
+          key: ${{ steps.rust.outputs.cache-primary-key }}
       - name: Install, update, break and recover over real containers
-        if: matrix.part == 'host'
+        if: matrix.part != 'host'
         run: |
           command -v podman || { sudo apt-get update && sudo apt-get install --yes podman; }
           proxy="docker.io/library/$(jq --raw-output .proxy ../scripts/release/images.json)"
@@ -119,8 +192,8 @@ jobs:
           sudo podman tag "$proxy" localhost/orbis-lab-traefik:1
           sudo podman system service --time=0 unix:///run/orbis-lab.sock &
           timeout 30 sh -c 'until sudo test -S /run/orbis-lab.sock; do sleep 0.2; done'
-          sudo --preserve-env=PATH,HOME,RUSTUP_HOME,CARGO_HOME env ORBIS_LAB_DOCKER=/run/orbis-lab.sock \
-            cargo test --locked --test lab --test update -- --nocapture
+          sudo --preserve-env=PATH,HOME,RUSTUP_HOME,CARGO_HOME,CARGO_INCREMENTAL,RUST_TEST_THREADS env ORBIS_LAB_DOCKER=/run/orbis-lab.sock \
+            cargo test --locked --test ${{ matrix.part }} -- --nocapture
 
   build:
     runs-on: ubuntu-latest

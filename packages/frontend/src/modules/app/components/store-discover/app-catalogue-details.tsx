@@ -1,4 +1,4 @@
-import { Markdown } from '@/components/markdown/markdown';
+import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { catalogueGallery, type CatalogueCompatibility } from '../../helpers/catalogue-compatibility';
 import './app-catalogue-details.css';
 
@@ -38,7 +38,7 @@ export function AppCatalogueDetails({ info }: { info: CatalogueCompatibility & {
       {info.release_notes ? (
         <details className="app-catalogue-release-notes">
           <summary>What’s new</summary>
-          <Markdown content={info.release_notes} className="markdown" />
+          <LateMarkdown waiting={info.release_notes} content={info.release_notes} className="markdown" />
         </details>
       ) : null}
     </div>

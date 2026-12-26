@@ -15,6 +15,7 @@ import { ClusterContext } from './cluster-context';
 import { seenFromHere } from './cluster-data';
 import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
+import { preloadClusterViews } from './cluster-view';
 import './cluster.css';
 
 const serverSelector = createLazy(
@@ -22,6 +23,10 @@ const serverSelector = createLazy(
   (module) => module.ServerSelector,
 );
 const ServerSelector = serverSelector.Component;
+const preloadSwitch = () => {
+  void serverSelector.preload();
+  void preloadClusterViews();
+};
 
 export type ClusterServer = {
   id: string;
@@ -251,7 +256,7 @@ export function ClusterSwitcher() {
   const [open, setOpen] = useState(false);
   const opened = useOpenedOnce(open);
   const hasMultiple = (cluster.data?.servers.length ?? 0) >= 2;
-  useIdlePreload(serverSelector.preload, hasMultiple);
+  useIdlePreload(preloadSwitch, hasMultiple);
   if (!hasMultiple) return null;
   return (
     <>
@@ -263,8 +268,8 @@ export function ClusterSwitcher() {
         aria-label={`Switch server in ${cluster.data?.name}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        onPointerEnter={serverSelector.preload}
-        onFocus={serverSelector.preload}
+        onPointerEnter={preloadSwitch}
+        onFocus={preloadSwitch}
         onClick={() => setOpen(true)}
       >
         {tray ? (

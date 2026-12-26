@@ -71,8 +71,8 @@ function ThemeDraft({ draft }: { draft: Draft }) {
       look: LookAddress | null;
     };
     if (item.digest !== draft.digest || !item.look) throw new Error('This draft changed or cannot be previewed.');
-    const { tryLook } = await import('../themes/loader/theme-loader');
-    await tryLook({ theme: draft.id, look: item.look, mode: null, scheme: null }, true);
+    const { previewLook } = await import('../themes/loader/theme-loader');
+    await previewLook({ theme: draft.id, look: item.look, mode: null, scheme: null });
   };
   return (
     <section part="chat.permission" className="assistant-action">
@@ -104,15 +104,15 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
       onDone(true);
       return;
     }
-    const { tryLook } = await import('../themes/loader/theme-loader');
+    const { wearLook } = await import('../themes/loader/theme-loader');
     if (id === 'orbis') {
-      onDone(await tryLook({ theme: null, look: null, mode: null, scheme: null }));
+      onDone(await wearLook({ theme: null, look: null, mode: null, scheme: null }));
       return;
     }
     const { themes } = (await requestJson('/api/themes', { refused })) as { themes: { id: string; digest: string; look: LookAddress | null }[] };
     const next = themes.find((t) => t.id === id && t.digest === expected.digest);
     if (!next?.look) throw new Error('The theme changed. Ask to review it again.');
-    onDone(await tryLook({ theme: id, look: next.look, mode: null, scheme: null }));
+    onDone(await wearLook({ theme: id, look: next.look, mode: null, scheme: null }));
   };
   return (
     <>
@@ -131,7 +131,7 @@ export function AppearanceReview({ action, pending, onDone }: { action: Assistan
               .finally(() => setBusy(false));
           }}
         >
-          {tool === 'install_theme' ? 'Install theme' : tool === 'activate_theme' ? 'Try theme' : 'Review widget'}
+          {tool === 'install_theme' ? 'Install theme' : tool === 'activate_theme' ? 'Use theme' : 'Review widget'}
         </Button>
       </div>
       {problem ? <p>{problem}</p> : null}

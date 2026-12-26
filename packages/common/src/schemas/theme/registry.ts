@@ -1,14 +1,16 @@
 /**
- * The public contract of themes and widgets. Everything an author may name is listed here and nowhere else:
- * the checker, the reference, the JSON schema, editor hints and the contract tests are all made from this file.
+ * The public contract of themes and widgets. Everything an author may name is listed here and in basics.ts, and nowhere else: the checker, the reference, the JSON schema, editor hints and the contract tests are all made from this file.
  * A name keeps its meaning for good. To rename one, change it here and add a line to `renamed`.
  */
+// biome-ignore lint/performance/noBarrelFile lint/performance/noReExportAll: the contract stays one entry, also for what stands in basics.ts
+export * from './basics.js';
+
 export const contractVersion = 1;
 /**
  * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
  * A name that is removed or means something else raises `contractVersion`, the main number.
  */
-export const engineVersion = `${contractVersion}.0`;
+export const engineVersion = `${contractVersion}.1`;
 
 export type Engine = { main: number; minor: number };
 export function readEngine(written: string | number): Engine | null {
@@ -63,8 +65,6 @@ type Part = {
 /** `action` and `target` belong to controls, the rest to the blocks of widgets. */
 export type PartAttribute = 'action' | 'target' | 'for' | 'by' | 'folds' | (typeof blockAttributes)[number];
 export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
-export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
-export type WidgetSize = (typeof widgetSizes)[number];
 
 export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant', 'search'] as const;
 export type PageName = (typeof pages)[number];
@@ -182,6 +182,7 @@ const otherTemplates = [
   'shutdown',
   'question',
   'power',
+  'progress',
   'menu.app',
   'menu.desktop',
   'menu.taskbar',
@@ -797,6 +798,7 @@ export const parts = Object.fromEntries(
         about: pieces[piece],
         ...(info.template && !info.block && { template: { in: info.template.in } }),
         ...(piece === 'icon' && ['widget', 'gauge'].includes(name) && { states: ['brand', 'app'] as const }),
+        ...(piece === 'icon' && name === 'notification' && { states: ['app'] as const }),
       },
     ]),
   ]),
@@ -833,6 +835,8 @@ const ask = ['question'] as const;
 const ofApp = ['menu.app', 'page.app'] as const;
 const onApp = ['page.app'] as const;
 const ofWindow = ['menu.window'] as const;
+const ofTask = ['progress'] as const;
+export const taskStateNames = ['running', 'cancelling', 'done', 'cancelled', 'failed'] as const;
 
 type Value = { type: ValueType; about: string; in?: readonly TemplateName[]; values?: readonly string[] };
 /** Values for {braces}, if and progress. A theme gets the ones marked for its template, a widget asks for them in widget.json. */
@@ -856,6 +860,9 @@ export const data = {
   'app.running': { type: 'flag', in: ofApp, about: 'It runs.' },
   'app.stopped': { type: 'flag', in: ofApp, about: 'It is stopped.' },
   'app.update': { type: 'flag', in: ofApp, about: 'It has an update.' },
+  'app.busy': { type: 'flag', in: ofApp, about: 'Orbis is installing, updating, backing up or changing it now.' },
+  'app.step': { type: 'text', in: ofApp, about: 'What Orbis is doing with it now, for example "Downloading images". Absent otherwise.' },
+  'app.percent': { type: 'percent', in: ofApp, about: 'How far that is. Absent while it is not known.' },
   'app.pinned': { type: 'flag', in: ofApp, about: 'The account has pinned it.' },
   'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
   'app.detail': { type: 'text', in: onApp, about: 'What it is, in one line.' },
@@ -884,6 +891,21 @@ export const data = {
   },
   'power.text': { type: 'text', in: themeOnly, about: 'Whether the apps keep running, in one sentence.' },
   'choice.detail': { type: 'text', in: ['power'], about: 'What the choice in <slot name="choice"/> does.' },
+  'task.title': { type: 'text', in: ofTask, about: 'What is being done, for example "Installing Jellyfin". The window has the same name.' },
+  'task.name': { type: 'text', in: ofTask, about: 'The name of the app.' },
+  'task.icon': { type: 'image', in: ofTask, about: 'Its logo.' },
+  'task.action': {
+    type: 'text',
+    in: ofTask,
+    values: ['install', 'update', 'uninstall', 'backup', 'restore'],
+    about: 'Which operation it is.',
+  },
+  'task.state': { type: 'text', in: ofTask, values: taskStateNames, about: 'How it stands. The window stays after the last three.' },
+  'task.busy': { type: 'flag', in: ofTask, about: 'It goes on. Without it, it is over, whichever way.' },
+  'task.step': { type: 'text', in: ofTask, about: 'What is happening now, for example "Downloading images". Absent once it is over.' },
+  'task.percent': { type: 'percent', in: ofTask, about: 'Real progress. Absent while it is not known, and progress is [busy] then.' },
+  'task.text': { type: 'text', in: ofTask, about: 'How it ended: one short sentence, or the reason of a failure, which can be long. Absent before.' },
+  'task.openable': { type: 'flag', in: ofTask, about: 'It worked, and the app can be opened now.' },
   'session.reason': {
     type: 'text',
     in: sequences,
@@ -978,6 +1000,9 @@ const appFields = {
   update: 'flag',
   pinned: 'flag',
   running: 'flag',
+  busy: 'flag',
+  step: 'text',
+  percent: 'percent',
 } as const;
 /** Lists for <repeat>. Inside one, its fields are used by their short name: {title}. */
 export const lists = {
@@ -1051,10 +1076,23 @@ export const lists = {
   },
   sensors: { about: 'Temperatures.', in: inPages, limit: 64, fields: { title: 'text', temperature: 'temperature', detail: 'text' } },
   catalogue: {
-    about: 'Every app of the stores this server uses. {state} is "Installed" for the ones that are here.',
+    about:
+      'Every app of the stores this server uses. {state} is "Installed" for the ones that are here, {busy}, {step} and {percent} say how an installation goes on.',
     in: inPages,
     limit: 2000,
-    fields: { title: 'text', icon: 'image', detail: 'text', category: 'text', source: 'text', state: 'text', installed: 'flag', added: 'date' },
+    fields: {
+      title: 'text',
+      icon: 'image',
+      detail: 'text',
+      category: 'text',
+      source: 'text',
+      state: 'text',
+      installed: 'flag',
+      added: 'date',
+      busy: 'flag',
+      step: 'text',
+      percent: 'percent',
+    },
   },
   servers: {
     about: 'This server and the paired ones.',
@@ -1179,7 +1217,15 @@ export const actions = {
   'toggle-part': { target: 'part', in: inPages, about: 'Shows or hides a part of this page: page.side.' },
   'check-updates': { target: null, in: inUpdates, about: 'Looks for updates of everything now. [disabled] while it looks.' },
   'update-all-apps': { target: null, about: 'Updates every app that has an update, after a question.' },
-  'task-details': { target: 'task', about: 'Shows an operation with everything it wrote. Only inside <repeat items="tasks">.' },
+  'task-details': {
+    target: 'task',
+    about: 'Shows an operation with everything it wrote. Only inside <repeat items="tasks">, and in progress.html for the operation of its window.',
+  },
+  'cancel-task': {
+    target: null,
+    in: ofTask,
+    about: 'Cancels the operation. [disabled] while it cannot stop, and not there when it never can.',
+  },
   'sort-icons': {
     target: 'order',
     in: onDesktop,
@@ -1189,30 +1235,6 @@ export const actions = {
   'open-server': { target: 'server', about: 'Opens a paired server. Only inside <repeat items="servers">.' },
 } as const satisfies Record<string, { target: string | null; in?: readonly TemplateName[]; about: string }>;
 export type ActionName = keyof typeof actions;
-/** The orders of sort-icons. */
-export const iconOrders = ['name', 'type', 'default'] as const;
-export type IconOrder = (typeof iconOrders)[number];
-/** What Orbis offers for an installed app. What a menu.app.html leaves out, Orbis adds at its end, so that no theme loses a function. */
-export const appActions = [
-  'open-app',
-  'open-app-tab',
-  'open-app-beside',
-  'open-app-full',
-  'reload-app',
-  'copy-app-address',
-  'app-details',
-  'app-settings',
-  'app-logs',
-  'app-backups',
-  'start-app',
-  'stop-app',
-  'restart-app',
-  'update-app',
-  'pin-app',
-  'unpin-app',
-  'uninstall-app',
-] as const satisfies readonly ActionName[];
-export type AppActionName = (typeof appActions)[number];
 /** What the box of power.html is there for. */
 export const endings = ['log-out', 'suspend-orbis', 'restart', 'turn-off'] as const satisfies readonly ActionName[];
 export type Ending = (typeof endings)[number];
@@ -1280,36 +1302,12 @@ export const shellValues = {
   step: 'How many readings a live chart has had, one more each second. A grid moves with it: background-position-x: calc(var(--step) * -2px).',
   from: 'Where a chart.bar starts, and where zero lies in a chart, from 0 to 100. 0 unless some numbers are negative.',
   tint: 'The colour of a widget, column, gauge, chart or icon: chosen by the widget, or that of a provider.',
+  'notice-tail':
+    'How far the tasks icon in the tray is from the right edge of the space for windows, for the tail of a balloon. Not there when that icon does not show.',
   hour: 'The angle of the hour hand on clock, from 0 to 360. transform: rotate(calc(var(--hour) * 1deg)).',
   minute: 'The same for the minute hand.',
   second: 'The same for the second hand.',
 } as const;
-
-export const sounds = {
-  'session.login': 'After the Sign in button.',
-  'session.logout': 'When the session ends.',
-  'session.startup': 'Orbis is ready after signing in.',
-  'session.shutdown': 'The server restarts, turns off or is updated.',
-  'session.wake': 'The button that wakes Orbis is pressed.',
-  'window.open': 'A window opens.',
-  'window.close': 'A window closes.',
-  'window.minimise': 'A window is minimised.',
-  'window.maximise': 'A window is maximised.',
-  'window.restore': 'A window goes back to its size or comes back.',
-  'notification.info': 'An ordinary message.',
-  'notification.success': 'Something worked.',
-  'notification.warning': 'Something needs attention.',
-  'notification.error': 'Something failed.',
-  'task.done': 'An installation, update or backup is finished.',
-  'task.failed': 'An operation failed.',
-  'dialog.open': 'A form or window of its own appears.',
-  'dialog.question': 'A question appears.',
-  'dialog.error': 'Something broke, and Orbis says so in its place.',
-  'dialog.close': 'A question goes away.',
-  navigation: 'Another page is shown.',
-  control: 'A button is pressed.',
-} as const;
-export type SoundName = keyof typeof sounds;
 
 /** What <part name="icon"> and icon="..." can show, beside the logo of an app or the mark of a provider. A theme replaces one as "widget.power". */
 export const widgetIcons = [
@@ -1377,8 +1375,6 @@ export const widgetIcons = [
   'next',
 ] as const;
 export type WidgetIcon = (typeof widgetIcons)[number];
-/** Before the name of a provider's mark where the logo of an app could stand too. */
-export const markPrefix = 'mark:';
 export const widgetTints = ['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'grey'] as const;
 export type WidgetTint = (typeof widgetTints)[number];
 
@@ -1442,28 +1438,6 @@ export const windowBars = ['menubar', 'toolbar', 'address', 'status'] as const;
 export type WindowBar = (typeof windowBars)[number];
 /** Smallest and largest size a theme can ask for. The screen and the contents have the last word. */
 export const windowSides = { width: [240, 1600], height: [160, 1200] } as const;
-
-export const limits = {
-  files: 256,
-  folderBytes: 32 * 1024 * 1024,
-  fileBytes: 8 * 1024 * 1024,
-  textBytes: 256 * 1024,
-  imageSide: 8192,
-  templateNodes: 600,
-  repeatNodes: 40,
-  templateDepth: 16,
-  cssRules: 4000,
-  selectorsPerRule: 40,
-  blur: 40,
-  animationSeconds: 10,
-  zIndex: 10,
-  schemes: 12,
-  listEntries: 60,
-  /** All scenes of a startup or shutdown together. */
-  sceneSeconds: 12,
-  /** How long scenes may go on after Orbis is ready. An update or power action never waits for them. */
-  sceneOvertime: 3,
-} as const;
 
 export const assetTypes = {
   png: 'image/png',

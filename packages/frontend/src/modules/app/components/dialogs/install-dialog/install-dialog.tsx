@@ -27,7 +27,7 @@ import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirma
 import { useReviewedStore } from '@/modules/app/helpers/use-reviewed-store';
 import '../../app-form-confirm.css';
 
-type IProps = {
+export type InstallDialogProps = {
   isOpen: boolean;
   checking?: boolean;
   onClose: () => void;
@@ -41,7 +41,7 @@ type IProps = {
   | { info?: AppInfo; anchor: React.RefObject<HTMLButtonElement | null>; preview: AppInfoSimple }
 );
 
-export const InstallDialog: React.FC<IProps> = (props) => {
+export const InstallDialog: React.FC<InstallDialogProps> = (props) => {
   const { info, isOpen, onClose, initialValues } = props;
   const cluster = useOptionalCluster();
   const { user } = useAppContext();
@@ -60,7 +60,17 @@ export const InstallDialog: React.FC<IProps> = (props) => {
   return <LocalInstallDialog {...props} />;
 };
 
-const LocalInstallDialog: React.FC<IProps> = ({ info, preview, anchor, isOpen, onClose, checking, initialValues, requireNew = true, repository }) => {
+const LocalInstallDialog: React.FC<InstallDialogProps> = ({
+  info,
+  preview,
+  anchor,
+  isOpen,
+  onClose,
+  checking,
+  initialValues,
+  requireNew = true,
+  repository,
+}) => {
   const urn = preview ? preview.urn : info.urn;
   useReviewedStore(isOpen ? urn : undefined, repository, onClose);
   const from = storeLabel(preview?.sources?.find((source) => source.urn === urn)?.store);

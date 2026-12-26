@@ -351,7 +351,7 @@ it('restores a backup from a release with theme packs and skips only the old pac
   expect((await fs.readdir(path.join(root, 'state'))).sort()).toEqual(['desktop', 'settings.json']);
 });
 
-it('restores installed themes with the choices of this account and the sign-in screen', async () => {
+it('restores installed themes with the choice of this account', async () => {
   // Together they do not fit into one piece of the backup.
   const picture = Buffer.concat([png, Buffer.alloc(5 * 1024 ** 2, 7)]);
   const large = folder('lake', '1.0.0', { 'assets/large.png': picture, 'theme.css': '[part="wallpaper"] { background: url(assets/large.png) }' });
@@ -360,7 +360,6 @@ it('restores installed themes with the choices of this account and the sign-in s
   await themes.install(folder('sea', '1.0.0'), 'file');
   await themes.choose(7, { theme: 'lake', mode: 'dark' });
   await themes.choose(9, { theme: 'sea' });
-  await themes.choose('sign-in', { theme: 'hills' });
   await backup();
   await themes.remove('hills');
   await themes.remove('lake');
@@ -384,7 +383,6 @@ it('restores installed themes with the choices of this account and the sign-in s
   const digest = mine.look?.url.split('/')[4] ?? '';
   expect((await themes.file(digest, 'assets/large.png', true))?.bytes.equals(picture)).toBe(true);
   expect((await themes.current(9)).theme).toBe('sea');
-  expect((await themes.current('sign-in')).look?.id).toBe('hills');
 });
 
 async function restoreThemes() {
@@ -401,7 +399,7 @@ it('keeps the look that Sentinel reset while a restore without a theme was cut s
   await themes.install(folder('hills'), 'file');
   await backup();
   await themes.choose(7, { theme: 'hills' });
-  await themes.choose('sign-in', { theme: 'hills' });
+  await fs.writeFile(path.join(root, 'state/themes/sign-in.json'), '{"theme":"hills"}', { mode: 0o600 });
   stabilizeExistingDarwinFixtures(root);
   const checked = await review();
   vi.spyOn(SettingsBackupTransaction.prototype, 'complete').mockImplementation(async () => {
@@ -411,7 +409,7 @@ it('keeps the look that Sentinel reset while a restore without a theme was cut s
   const accepted = await apply.accept(checked.importId, 7, request, credentials, checked.selection, passphrase);
   accepted.start();
   expect((await terminal(accepted.job.id))?.status).toBe('rolled-back');
-  for (const who of [7, 'sign-in'] as const) expect(await themes.current(who)).toEqual({ theme: null, mode: null, scheme: null, look: null });
+  expect(await themes.current(7)).toEqual({ theme: null, mode: null, scheme: null, look: null });
 });
 
 it('restores a list that got damaged meanwhile without losing the themes of this server', async () => {
@@ -524,7 +522,7 @@ it('leaves out a theme that this Orbis would not install, and restores the rest'
   await themes.install(folder('hills'), 'file');
   await themes.install(folder('lake'), 'file');
   await themes.choose(7, { theme: 'lake' });
-  await themes.choose('sign-in', { theme: 'hills' });
+  await themes.choose(8, { theme: 'hills' });
   const [hills] = (await themes.installed()).themes;
   const refused = writePackage(folder('hills', '1.0.0', { 'theme.css': '@import "https://example.com/a.css";' })).bytes;
   const digest = sha256Hex(refused);
@@ -534,17 +532,14 @@ it('leaves out a theme that this Orbis would not install, and restores the rest'
     list,
     (await fs.readFile(list, 'utf8')).replace(String(hills?.digest), digest).replace(`"bytes":${hills?.bytes}`, `"bytes":${refused.length}`),
   );
-  expect(await themes.current('sign-in')).toMatchObject({ look: null, problem: { reason: expect.stringContaining('does not pass the check') } });
+  expect(await themes.current(8)).toMatchObject({ look: null, problem: { reason: expect.stringContaining('does not pass the check') } });
   await backup();
   await themes.remove('hills');
   await themes.remove('lake');
-  expect((await restoreThemes())?.notes).toEqual([
-    expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./),
-    expect.stringContaining('sign-in stayed the same'),
-  ]);
+  expect((await restoreThemes())?.notes).toEqual([expect.stringMatching(/^Theme hills 1\.0\.0 was left out\. @import is not allowed\./)]);
   expect((await themes.installed()).themes.map(({ id }) => id)).toEqual(['lake']);
   expect((await themes.current(7)).look?.id).toBe('lake');
-  expect(await themes.current('sign-in')).toMatchObject({ theme: null, look: null });
+  expect(await themes.current(8)).toMatchObject({ theme: null, look: null });
 });
 
 it('takes the themes back together with everything else when a restore cannot finish', async () => {

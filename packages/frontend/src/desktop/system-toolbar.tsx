@@ -23,20 +23,22 @@ export function SystemToolbar({ actions, children }: { actions: Record<ToolbarAc
   return (
     <div part="tray" className="desktop-system-actions" data-toolbar-editing={enabled || undefined}>
       {children}
-      {sortable.order.map((id) => (
-        <div className="desktop-toolbar-action" data-action={id} key={id} {...sortable.itemProps(id)}>
-          {enabled ? (
-            <button
-              className="desktop-toolbar-grip"
-              type="button"
-              {...sortable.gripProps(id, `${id === 'connection' ? 'server address' : id} action`)}
-            />
-          ) : null}
-          <div className="desktop-toolbar-content" inert={enabled || undefined}>
-            {actions[id]}
+      {sortable.order
+        .filter((id) => actions[id] !== null)
+        .map((id) => (
+          <div className="desktop-toolbar-action" data-action={id} key={id} {...sortable.itemProps(id)}>
+            {enabled ? (
+              <button
+                className="desktop-toolbar-grip"
+                type="button"
+                {...sortable.gripProps(id, `${id === 'connection' ? 'server address' : id} action`)}
+              />
+            ) : null}
+            <div className="desktop-toolbar-content" inert={enabled || undefined}>
+              {actions[id]}
+            </div>
           </div>
-        </div>
-      ))}
+        ))}
       {editing ? (
         <output className="visually-hidden" aria-live="polite">
           {sortable.announcement}

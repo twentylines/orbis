@@ -5,6 +5,9 @@ import { DockerComposeBuilder } from '../compose.builder';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { DynamicComposeSchemaYaml } from '@runtipi/common/schemas';
 
+const kept = vi.hoisted(() => vi.fn(async () => false));
+vi.mock('../../container-labels', () => ({ keptFromContainers: kept }));
+
 const urn = createAppUrn('nginx', 'store-id');
 const subnet = '10.128.1.0/24';
 
@@ -333,7 +336,7 @@ services:
       const docker = (network: object) => ({ getNetwork: () => ({ inspect: async () => network }) }) as unknown as Dockerode;
 
       it('keeps local access and publishes only the requested web port to the LAN', async () => {
-        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, address);
+        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, address, '/none');
         const bindings = [`127.0.0.1:${mainPort}`, `${address}:${mainPort}`];
         expect(generatedPorts([])).toEqual(bindings);
         expect(generatedPorts([mainPort, '5432:5432'])).toEqual([...bindings, '5432:5432']);
@@ -350,18 +353,66 @@ services:
 
       it('leaves normal bridges, unmanaged networks and explicit network policies alone', async () => {
         for (const override of [{ Options: {} }, { Labels: {} }, { Internal: true }, { Driver: 'overlay' }, { Name: 'other' }]) {
-          composeBuilder = await DockerComposeBuilder.forApp(docker({ ...bridge, ...override }), { openPort: true }, address);
+          composeBuilder = await DockerComposeBuilder.forApp(docker({ ...bridge, ...override }), { openPort: true }, address, '/none');
           expect(generatedPorts([])).toEqual([mainPort]);
         }
       });
 
       it('never selects a public, loopback or tailnet address or bypasses authentication', async () => {
         for (const ip of ['203.0.113.10', '0.0.0.0', '127.0.0.1', '100.64.0.20', '10.500.1.1']) {
-          composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, ip);
+          composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true }, ip, '/none');
           expect(generatedPorts([])).toEqual([mainPort]);
         }
-        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true, enableAuth: true }, address);
+        composeBuilder = await DockerComposeBuilder.forApp(docker(bridge), { openPort: true, enableAuth: true }, address, '/none');
         expect(generatedPorts([])).toEqual([mainPort]);
+      });
+    });
+
+    describe('Docker with SELinux', () => {
+      beforeEach(() => kept.mockReset().mockResolvedValue(false));
+      const docker = (...SecurityOptions: string[]) => ({ info: async () => ({ SecurityOptions }) }) as unknown as Dockerode;
+      const socket = '/var/run/docker.sock:/var/run/docker.sock';
+      const options = async (
+        volumes: unknown[],
+        user?: string,
+        given?: string[],
+        engine = docker('name=seccomp,profile=builtin', 'name=selinux'),
+      ) => {
+        const input = composeWithPorts([]);
+        const web = { ...input.services.web, volumes, ...(given && { security_opt: given }) };
+        const builder = await DockerComposeBuilder.forApp(engine, {}, '192.168.1.20', '/none', user);
+        const compose = { ...input, services: { web } } as DynamicComposeSchemaYaml;
+        return yaml.parse(builder.getDockerCompose(compose, {}, urn, subnet)).services.web.security_opt;
+      };
+
+      it.each([
+        [socket],
+        ['/etc/localtime:/etc/localtime:ro'],
+        ['${MEDIA_FOLDER}:/media'],
+        ['${ROOT_FOLDER_HOST}/media/data/music:/music:ro'],
+        ['${ROOT_FOLDER_HOST}/../secret:/x'],
+        [{ type: 'bind', source: '/', target: '/server' }],
+      ])('lets an app use the files of the server it names (%j)', async (volume) => {
+        expect(await options([volume])).toEqual(['label=disable']);
+        expect(await options([volume], undefined, undefined, docker('name=seccomp'))).toBeUndefined();
+      });
+
+      it('leaves an app with its own folders closed off', async () => {
+        const own = ['${APP_DATA_DIR}/data:/data', '$APP_DATA_DIR/x:/x', 'cache:/cache', '/anonymous'];
+        expect(await options([...own, { type: 'volume', source: 'cache', target: '/c' }])).toBeUndefined();
+        kept.mockResolvedValue(true);
+        expect(await options(own)).toEqual(['label=disable']);
+        expect(await options(['cache:/cache'])).toBeUndefined();
+      });
+
+      it('looks at the own Compose file too and never overrules a chosen label', async () => {
+        const mine = (extra = '') => `services:\n  web:\n    volumes: ['/mnt/films:/films']\n${extra}`;
+        expect(await options([], mine())).toEqual(['label=disable']);
+        expect(await options([], mine("    security_opt: ['label=type:films_t']\n"))).toBeUndefined();
+        expect(await options([socket], undefined, ['label:type:spc_t'])).toEqual(['label:type:spc_t']);
+        expect(await options([socket], undefined, ['no-new-privileges:true'])).toEqual(['no-new-privileges:true', 'label=disable']);
+        expect(await options([], 'services: [')).toBeUndefined();
+        expect(await options([], "services: { web: { devices: ['/dev/ttyUSB0'] } }")).toEqual(['label=disable']);
       });
     });
 

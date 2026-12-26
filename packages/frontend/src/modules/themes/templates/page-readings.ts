@@ -2,6 +2,7 @@ import type { HostTelemetry } from '@runtipi/common/schemas';
 import type { HostProcesses } from '@runtipi/common/schemas/host-processes';
 import { lists as knownLists } from '@runtipi/common/schemas/theme/registry';
 import { orbisServiceLabel } from '@runtipi/common/schemas/container-telemetry';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { WidgetRow, WidgetValue } from '@runtipi/common/schemas/widgets';
 import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { useMemo } from 'react';
@@ -12,15 +13,17 @@ import { useCluster } from '@/desktop/cluster';
 import { useServerPath } from '@/desktop/cluster-data';
 import { appDockerHealth } from '@/desktop/container-health';
 import { useContainerTelemetry } from '@/desktop/containers';
+import { workingApps, workOf } from '@/desktop/app-task';
+import { useTasks } from '@/desktop/tasks';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { readJson } from '@/lib/dashboard-json';
-import { useHostReadings } from '@/modules/dashboard/components/host-devices';
+import { useHostReadings } from '@/modules/dashboard/components/host-readings';
 import { sensorOptions } from '@/modules/dashboard/components/use-system-health';
 import { statusNetwork, usagePercent } from '@/modules/dashboard/components/system-readings';
 import { storeLabel } from '@/modules/app/components/app-source/app-source';
 import { useConnectionStore } from '@/stores/connection-store';
-import { categoryName } from './theme-scope';
+import { categoryName, listsWork } from './theme-scope';
 
 type Values = Record<string, WidgetValue | undefined>;
 export type Readings = { values: Values; lists: Record<string, WidgetRow[]>; readings: number };
@@ -157,7 +160,12 @@ export function processRows(data: HostProcesses | undefined, cores: number): Wid
   );
 }
 
-export function catalogueRows(found: SearchAppsDto['data'], installed: ReadonlySet<string>, nameOf: (category: string) => string): WidgetRow[] {
+export function catalogueRows(
+  found: SearchAppsDto['data'],
+  installed: ReadonlySet<string>,
+  nameOf: (category: string) => string,
+  working: ReadonlyMap<string, TaskRecord> = new Map(),
+): WidgetRow[] {
   return found.map(({ urn, name, short_desc, categories, store, created_at, ...app }) => {
     const here = app.installed === true || installed.has(`app:${urn}`);
     const [first] = categories;
@@ -172,6 +180,7 @@ export function catalogueRows(found: SearchAppsDto['data'], installed: ReadonlyS
       installed: here,
       state: here ? 'Installed' : 'Not installed',
       added: created_at > 0 ? created_at : undefined,
+      ...workOf(working.get(urn)),
     });
   });
 }
@@ -212,9 +221,10 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
     staleTime: 60_000,
     placeholderData: keepPreviousData,
   }).data?.data;
+  const tasks = useTasks(names.has('catalogue') && listsWork(names)).data?.tasks;
   const catalogue = useMemo(
-    () => catalogueRows(found ?? [], new Set(apps.map(({ id }) => String(id))), (category) => categoryName(category, t)),
-    [found, apps, t],
+    () => catalogueRows(found ?? [], new Set(apps.map(({ id }) => String(id))), (category) => categoryName(category, t), workingApps(tasks)),
+    [found, apps, t, tasks],
   );
   const cores = sample?.cpu.perCorePercent.length ?? 1;
   const here = !selectedServer || selectedServer.local;

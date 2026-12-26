@@ -36,6 +36,7 @@ type Around = {
   after?: ViewNode;
   before?: ViewNode;
   tight?: boolean;
+  broken: Set<string>;
 };
 const isPart = (node: ViewNode | undefined, name: string): node is Part => node?.type === 'part' && node.name === name;
 const isInline = (node: ViewNode) => node.type === 'text' || (node.type === 'element' && ['span', 'strong', 'small'].includes(node.tag));
@@ -103,9 +104,12 @@ function blockSize(node: Part, width: number, around: Around): Box | null {
     case 'name':
       return written(words(children), Math.max(17, around.text * 0.94), 22, width, around.within !== 'entry');
     case 'line':
-      return written(words(children), small, line, width, around.within !== 'entry');
-    case 'fact':
-      return { width, height: written(`${block.label ?? ''}  ${words(children)}`, small, line, width).height };
+    case 'fact': {
+      const said = name === 'fact' ? `${block.label ?? ''}  ${words(children)}` : words(children);
+      const box = written(said, small, line, width, name === 'fact' || around.within !== 'entry');
+      if (box.height > line && /\d/.test(said)) around.broken.add(said);
+      return name === 'fact' ? { width, height: box.height } : box;
+    }
     case 'widget.foot':
       return stack(children, width, { ...around, within: 'else' }, 2);
     case 'group':
@@ -186,11 +190,11 @@ function stack(nodes: readonly ViewNode[], width: number, around: Around, gap: n
 }
 
 /** How many pixels a tile is too tall for its place, with Orbis' own measures. 0 fits. */
-export function tooTall(nodes: readonly ViewNode[], tile: Tile, text = 16): number {
+export function tooTall(nodes: readonly ViewNode[], tile: Tile, text = 16, broken = new Set<string>()): number {
   const { width, height } = tiles[tile];
   const inside = width - pad * 2;
   const head = nodes.find((node) => isPart(node, 'widget.header'));
-  const around: Around = { tile, text, within: 'body' };
+  const around: Around = { tile, text, within: 'body', broken };
   const body = stack(
     nodes.filter((node) => node !== head),
     inside,
@@ -269,7 +273,14 @@ export function widgetLooks(content: WidgetContent, looks: readonly WidgetLook[]
         if (letters > 48) note('template.html', `The size bar has ${letters} letters, which is too long for a bar.`, 'Keep it to about 30.');
         continue;
       }
-      const over = tooTall(nodes, size, look.text);
+      const broken = new Set<string>();
+      const over = tooTall(nodes, size, look.text, broken);
+      for (const said of broken)
+        note(
+          'template.html',
+          `The size ${size} breaks "${said}" into two lines.`,
+          'Say one thing in a line, shorten it, or put each value into <part name="fact" label="...">.',
+        );
       if (over > 4)
         note(
           'template.html',

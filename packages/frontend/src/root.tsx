@@ -7,6 +7,8 @@ import type { Route } from './+types/root';
 import { prepareAuthRedirect, routeSession, type SessionSeed } from './lib/route-session';
 import './api-client-config';
 import stylesheet from './app.css?url';
+import controls from './styles/controls.css?url';
+import core from './styles/core.css?url';
 import { Providers } from './components/providers/providers';
 import { FallbackSurface } from './components/error/error-page';
 import { ConfirmationDialog } from './desktop/confirmation';
@@ -26,6 +28,7 @@ import { SentinelShutdown } from './modules/settings/containers/sentinel-shutdow
 import { OpenInWindow, opensInWindow } from './modules/themes/first-address';
 import { openPages } from './desktop/open-pages';
 import { readChoiceEarly } from './modules/themes/theme-choice';
+import { firstScreenBootstrap, settleFirstScreen } from './modules/themes/first-screen/first-screen';
 import { SessionCoverHost } from './modules/themes/session/session-cover-host';
 import { watchSuspension } from './lib/suspension';
 import { quietLinks } from './lib/quiet-links';
@@ -34,6 +37,7 @@ import { operationPrepaintBootstrap } from './components/recovery-progress/opera
 
 export const links: Route.LinksFunction = () => [
   { rel: 'preload', href: '/fonts/source-sans-3-variable.woff2', as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' },
+  { rel: 'stylesheet', href: core },
   { rel: 'stylesheet', href: stylesheet },
   { rel: 'icon', type: 'image/svg+xml', href: '/icons/orbis.svg?v=c1eb491eafa0' },
   { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png?v=c1eb491eafa0' },
@@ -130,12 +134,13 @@ export function Layout({ children }: { children: React.ReactNode }) {
     if (!shutdown) return watchSuspension();
   }, [shutdown]);
   useEffect(() => quietLinks(), []);
+  useEffect(settleFirstScreen, []);
   const bootAppearance = typeof window === 'undefined' ? null : readCachedAppearance();
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
-        // The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
+      if (shutdown || coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
+        // After a shutdown there is nothing to reload from. The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }
       try {
@@ -152,7 +157,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     return () => {
       window.removeEventListener('vite:preloadError', handlePreloadError);
     };
-  }, []);
+  }, [shutdown]);
 
   return (
     <html
@@ -175,9 +180,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <script data-orbis-appearance suppressHydrationWarning dangerouslySetInnerHTML={{ __html: appearanceBootstrap }} />
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code reads only a timestamp from this tab's session storage. */}
         <script data-orbis-session dangerouslySetInnerHTML={{ __html: sessionExitBootstrap }} />
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code draws only markup without scripts and addresses, which it checks before. */}
+        <script data-orbis-first-paint suppressHydrationWarning dangerouslySetInnerHTML={{ __html: firstScreenBootstrap }} />
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <Meta />
         <Links />
+        <link rel="stylesheet" href={controls} />
       </head>
       <body part="session">
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}

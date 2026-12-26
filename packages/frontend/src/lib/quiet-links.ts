@@ -23,10 +23,16 @@ const hide = (link: HTMLAnchorElement) => {
 export const otherSite = ({ protocol, hostname }: HTMLAnchorElement) =>
   /^https?:$/.test(protocol) && hostname !== window.location.hostname ? hostname.replace(/^www\./, '') : undefined;
 
+/** Whether to say where the link goes. Themes show no hover boxes, and a label that names the site has said it already. */
+export const saysSite = (link: HTMLAnchorElement, site: string) => {
+  const label = `${link.textContent} ${link.getAttribute('aria-label') ?? ''}`.toLowerCase();
+  return !document.documentElement.dataset.orbisTheme && !label.includes(site.split('.').at(-2) ?? site);
+};
+
 /**
  * Browsers show the address of a hovered link in a bubble over the page. Links give theirs up
  * while the mouse rests on them, and have it back before anything uses it. A link to another
- * site says so in a drop of its own.
+ * site says so in a drop of its own, unless its label did.
  */
 export function quietLinks(target: Document = document) {
   const over = (event: PointerEvent) => {
@@ -35,7 +41,7 @@ export function quietLinks(target: Document = document) {
     if (!link) return;
     const site = otherSite(link);
     hide(link);
-    if (site) linkDrop().enter(link, site, event.clientX);
+    if (site && saysSite(link, site)) linkDrop().enter(link, site, event.clientX);
   };
   const move = (event: PointerEvent) => linkDrop().move(event.clientX);
   const leave = () => linkDrop().leave();

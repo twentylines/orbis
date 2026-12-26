@@ -211,8 +211,9 @@
           </if>
           <div>
             <part name="name">{title}</part>
-            <if data="sessionResets"><part name="line">Full again in {sessionResets}</part></if>
-            <if data="weekLeft"><part name="line">{weekLeft} left this week<if data="weekResets">, full in {weekResets}</if></part></if>
+            <if data="sessionResets"><part name="fact" label="Full again in">{sessionResets}</part></if>
+            <if data="sessionLeft"><if data="weekLeft"><part name="fact" label="This week">{weekLeft} left</part></if></if>
+            <if data="weekResets"><part name="fact" label="New week in">{weekResets}</part></if>
             <if data="note"><part name="line">{note}</part></if>
           </div>
           <if data="days"><part name="chart" kind="bars" value="{days}" marked="last" label="Tokens a day" first="7 days ago" last="Today" /></if>

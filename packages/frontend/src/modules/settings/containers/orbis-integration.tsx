@@ -1,6 +1,7 @@
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { IconDeviceLaptop } from '@tabler/icons-react';
+import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
@@ -13,9 +14,9 @@ import { copyText } from '@/lib/clipboard';
 import { readJson, requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
-import { AssistantSettings } from '@/modules/assistant/assistant-settings';
 import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
 import { agentClients, type AgentClientId } from './agent-clients';
+import { IntegrationHead } from './integration-head';
 import './orbis-integration.css';
 
 type Access = 'view' | 'manage' | 'full';
@@ -316,49 +317,45 @@ export function OrbisIntegration() {
   };
   const managed = list.data?.find((app) => app.id === managing);
   return (
-    <section part="section" id="setting-orbis-integration" className="orbis-integration" aria-labelledby="orbis-integration-heading">
-      <h2 id="orbis-integration-heading" tabIndex={-1}>
-        <OrbisLogo size={26} /> <span className="orbis-control-label">Orbis</span>
-      </h2>
-      <p>Let AI apps such as Claude Code, Codex or Cursor look after this server. They reach Orbis through MCP, with your own AI account.</p>
-      <dl className="tailscale-access-facts">
-        <div>
-          <dt>Address</dt>
-          <dd>{address}</dd>
-        </div>
-      </dl>
-      <div className="docker-tailscale-inventory">
-        <h3>Connected AI apps</h3>
-        {list.data?.length ? (
-          <ul className="docker-tailscale-list">
-            {list.data.map((app) => (
-              <li key={app.id}>
-                <div>
-                  <strong>{app.name}</strong>
-                  <small>{`${accessLabels[app.access]}. ${appState(app)}`}</small>
-                </div>
-                {app.active && app.access !== 'view' ? (
-                  <Button type="button" aria-label={`Permissions of ${app.name}`} onClick={() => setManaging(app.id)}>
-                    Permissions
-                  </Button>
-                ) : (
-                  <Button type="button" aria-label={`Remove ${app.name}`} onClick={() => setRemoving(app)}>
-                    Remove
-                  </Button>
-                )}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>{list.isPending ? 'Checking…' : list.isError ? list.error.message : 'No AI app is connected.'}</p>
-        )}
-      </div>
-      <div>
-        <Button ref={connectButton} type="button" intent="primary" onClick={() => setConnecting(true)}>
-          Connect an AI app
+    <section part="section" id="setting-orbis-integration" className="integration orbis-integration" aria-labelledby="orbis-integration-heading">
+      <IntegrationHead
+        id="orbis-integration-heading"
+        icon={<IconDeviceLaptop size={22} aria-hidden="true" />}
+        title="Other AI apps"
+        about="Let Claude Code, Codex or Cursor on your own computer look after this server."
+      >
+        <Button ref={connectButton} type="button" aria-label="Connect an AI app" onClick={() => setConnecting(true)}>
+          Connect
         </Button>
-      </div>
-      <AssistantSettings />
+      </IntegrationHead>
+      {list.data?.length ? (
+        <ul className="integration-list" aria-label="Connected AI apps">
+          {list.data.map((app) => (
+            <li key={app.id}>
+              <div>
+                <strong>{app.name}</strong>
+                <small data-ended={!app.active || undefined}>{app.active ? `${accessLabels[app.access]}. ${appState(app)}` : appState(app)}</small>
+              </div>
+              {app.active && app.access !== 'view' ? (
+                <Button type="button" aria-label={`Permissions of ${app.name}`} onClick={() => setManaging(app.id)}>
+                  Permissions
+                </Button>
+              ) : (
+                <Button type="button" aria-label={`Remove ${app.name}`} onClick={() => setRemoving(app)}>
+                  Remove
+                </Button>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : list.isError ? (
+        <InlineFeedback>{list.error.message}</InlineFeedback>
+      ) : (
+        <p className="integration-note">{list.isPending ? 'Checking…' : 'No AI app is connected.'}</p>
+      )}
+      <p className="integration-note">
+        They connect through MCP at <span className="integration-address">{address}</span>
+      </p>
       <Dialog open={connecting} onOpenChange={(open) => (open ? setConnecting(true) : close())}>
         <PressedDialogContent size="md" restoreFocusTo={connectButton} onInteractOutside={(event) => secret && event.preventDefault()}>
           <DialogHeader>

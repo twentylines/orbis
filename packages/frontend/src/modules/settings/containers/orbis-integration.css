@@ -1,11 +1,3 @@
-.orbis-integration > * {
-  margin: 0;
-}
-
-.host-integrations .orbis-integration .docker-tailscale-list li {
-  align-items: center;
-}
-
 .agent-connect-form,
 .agent-setup {
   display: grid;

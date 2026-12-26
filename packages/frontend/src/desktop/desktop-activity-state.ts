@@ -21,7 +21,7 @@ export type DesktopActivity = {
   items: DesktopActivityItem[];
   percentage?: number;
 };
-const verbs: Record<TaskRecord['action'], string> = {
+export const verbs: Record<TaskRecord['action'], string> = {
   start: 'Starting',
   stop: 'Stopping',
   install: 'Installing',

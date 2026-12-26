@@ -1,12 +1,14 @@
 import { createFormat, resolveTemplate, type ViewNode } from '@runtipi/common/schemas/template-view';
-import { limits } from '@runtipi/common/schemas/theme/registry';
+import { limits } from '@runtipi/common/schemas/theme/basics';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ComponentType } from 'react';
+import { WakeButton } from '@/components/recovery-progress/wake-button';
 import { Button } from '@/components/ui/Button';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { useMinute } from '@/modules/widgets/widget-data';
 import { own, TemplateView, type Scene, type TemplateHost } from '@/modules/widgets/template-view';
 import { namesIn, themeTypes } from '../templates/template-names';
+import { PlainScreen } from './plain-screen';
 import { closeCover, coverPerson, coverPlayed, type Cover, type SessionTemplate } from './session-cover';
 import './session-screen.css';
 
@@ -48,6 +50,8 @@ const hasAction = (nodes: readonly ViewNode[], action: string): boolean =>
   nodes.some((node) => (node.type === 'part' && node.press?.action === action) || ('children' in node && hasAction(node.children, action)));
 const hasPart = (nodes: readonly ViewNode[], name: string): boolean =>
   nodes.some((node) => (node.type === 'part' && node.name === name) || ('children' in node && hasPart(node.children, name)));
+const says = (nodes: readonly ViewNode[], words: string): boolean =>
+  nodes.some((node) => (node.type === 'text' && node.text.includes(words)) || ('children' in node && says(node.children, words)));
 /** What is still there once every scene has played. */
 const lasting = (nodes: readonly ViewNode[]): ViewNode[] => {
   const last = nodes.filter(({ type }) => type === 'scene').at(-1);
@@ -57,13 +61,13 @@ const lasting = (nodes: readonly ViewNode[]): ViewNode[] => {
 };
 const toSentinel = () => window.location.assign('/recovery/');
 
-/** Turns startup.html or shutdown.html into the screen that covers Orbis. It needs no server and no signed-in page. */
+/** Turns startup.html or shutdown.html into the screen that covers Orbis. It needs no server and no signed-in page. Without a template it is a plain one. */
 export function createSessionScreen(
   template: SessionTemplate,
-  nodes: readonly TemplateNode[],
+  nodes: readonly TemplateNode[] | null,
   asset: TemplateHost['asset'],
 ): ComponentType<{ cover: Cover }> {
-  const names = namesIn(nodes);
+  const names = namesIn(nodes ?? []);
   const hasClock = names.has('clock.time') || names.has('clock.date');
 
   return function SessionScreen({ cover }) {
@@ -73,7 +77,7 @@ export function createSessionScreen(
     const groups = useRef(new Map<string, boolean>());
     const [played, setPlayed] = useState(false);
     const [begun, setBegun] = useState(false);
-    const [hurry, setHurry] = useState(false);
+    const [hurry, setHurry] = useState(cover.played);
     const ending = Boolean(ready || cover.over);
     const over = Boolean(cover.over && cover.played);
     const now = useMinute(hasClock);
@@ -131,16 +135,16 @@ export function createSessionScreen(
       ...(problem && { 'session.problem': problem }),
       ...(failed && { 'session.failed': true }),
     };
-    const view = resolveTemplate(nodes, { types: themeTypes, lists: {}, values }, format);
+    const view = resolveTemplate(nodes ?? [], { types: themeTypes, lists: {}, values }, format);
     const stays = lasting(view);
-    const waker = (children?: React.ReactNode, node?: Extract<ViewNode, { type: 'part' }>) => (
+    const waker = (children: React.ReactNode, node: Extract<ViewNode, { type: 'part' }>) => (
       <Button
         ref={wakeButton}
         type="button"
-        part={node ? 'button power.wake' : 'button'}
+        part="button power.wake"
         aria-label={waking ? 'Waking Orbis' : 'Wake Orbis'}
         aria-busy={waking || undefined}
-        {...own(node?.classes)}
+        {...own(node.classes)}
         onClick={() => {
           if (!waking) wake?.();
         }}
@@ -170,16 +174,23 @@ export function createSessionScreen(
       >
         <output className="session-screen-words">{[step, problem].filter(Boolean).join('. ')}</output>
         <div className="session-screen-stage">
-          <PlayContext value={play}>
-            <TemplateView nodes={view} host={host} />
-          </PlayContext>
+          <PlayContext value={play}>{nodes ? <TemplateView nodes={view} host={host} /> : <PlainScreen cover={cover} />}</PlayContext>
         </div>
+        {nodes && over && wake && !hasPart(stays, 'power.wake') ? (
+          <div className="session-screen-wake">
+            <WakeButton state={waking ? 'waking' : 'asleep'} onWake={wake} />
+          </div>
+        ) : null}
+        {problem && nodes && !says(stays, problem) ? (
+          <div part="notice" className="session-screen-problem">
+            {problem}
+          </div>
+        ) : null}
         <div className="session-screen-ways">
-          {over && wake && !hasPart(stays, 'power.wake') ? waker() : null}
           {problem && !hasAction(stays, 'open-sentinel') ? (
-            <Button type="button" part="button" onClick={toSentinel}>
+            <button type="button" part="skip" className="session-screen-skip" onClick={toSentinel}>
               Open Sentinel
-            </Button>
+            </button>
           ) : null}
           <button type="button" part="skip" className="session-screen-skip" onClick={skip}>
             {template === 'startup' || reason === 'logout' ? (problem ? 'Show details' : 'Skip') : 'Show details'}

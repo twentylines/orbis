@@ -1,3 +1,4 @@
+import type { LookPart } from '@runtipi/common/schemas/theme/decides';
 import { createSearchMatcher, normaliseSearch } from '@runtipi/common/search';
 import { MEMORY_LANE } from '@/modules/memory-lane/memory-lane-name';
 export const settingsSections = [
@@ -11,14 +12,16 @@ export const settingsSections = [
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
   { id: 'cluster', label: 'Cluster', detail: 'Paired servers and sync' },
-  { id: 'integrations', label: 'Integrations', detail: 'Tailscale and Docker' },
+  { id: 'integrations', label: 'Integrations', detail: 'AI, GitHub, Tailscale and Docker' },
   { id: 'logs', label: 'Logs', detail: 'Server diagnostics' },
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number]['id'];
-export type SettingsAccess = { operator: boolean; advanced?: boolean; http?: boolean; tailscale?: boolean };
+export type SettingsAccess = { operator: boolean; advanced?: boolean; http?: boolean; tailscale?: boolean; decided?: ReadonlySet<LookPart> };
 export type SettingEntry = {
   id: string;
+  /** What a theme can take over so that this setting changes nothing. It is not offered then. */
+  look: 'every' | LookPart | readonly LookPart[];
   label: string;
   section: SettingsSection;
   anchor: string;
@@ -49,6 +52,7 @@ export function resolveSettingsSection(value: string | null): SettingsSection {
 export const settingsCatalogue: readonly SettingEntry[] = [
   {
     id: 'system-reset',
+    look: 'every',
     label: 'Reset options',
     section: 'about',
     anchor: 'setting-system-reset',
@@ -58,14 +62,23 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'server-name',
+    look: 'every',
     label: 'Server name',
     section: 'customise',
     anchor: 'desktop-server-name',
     aliases: 'servername rename display name hostname workspace',
   },
-  { id: 'colour-mode', label: 'Colour mode', section: 'customise', anchor: 'appearance-mode', aliases: 'color theme system appearance' },
+  {
+    id: 'colour-mode',
+    look: 'mode',
+    label: 'Colour mode',
+    section: 'customise',
+    anchor: 'appearance-mode',
+    aliases: 'color theme system appearance',
+  },
   {
     id: 'dark-mode',
+    look: 'mode',
     label: 'Dark mode',
     section: 'customise',
     anchor: 'appearance-mode',
@@ -74,6 +87,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'oled-dark-mode',
+    look: 'palette',
     label: 'OLED',
     section: 'customise',
     anchor: 'appearance-mode',
@@ -82,6 +96,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'light-mode',
+    look: 'mode',
     label: 'Light mode',
     section: 'customise',
     anchor: 'appearance-mode',
@@ -90,15 +105,31 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'colour-preset',
+    look: 'palette',
     label: 'Colour presets',
     section: 'customise',
     anchor: 'appearance-preset',
     aliases: 'color palette frost forest graphite stone ocean blush',
   },
-  { id: 'theme-packs', label: 'Theme', section: 'customise', anchor: 'setting-theme-packs', aliases: 'themes packs catalogue fonts typography' },
-  { id: 'text-size', label: 'Text size', section: 'customise', anchor: 'appearance-text', aliases: 'font scale larger small accessibility zoom' },
+  {
+    id: 'theme-packs',
+    look: 'every',
+    label: 'Theme',
+    section: 'customise',
+    anchor: 'setting-theme-packs',
+    aliases: 'themes packs catalogue fonts typography',
+  },
+  {
+    id: 'text-size',
+    look: 'every',
+    label: 'Text size',
+    section: 'customise',
+    anchor: 'appearance-text',
+    aliases: 'font scale larger small accessibility zoom',
+  },
   {
     id: 'wallpaper',
+    look: 'wallpaper',
     label: 'Wallpaper',
     section: 'customise',
     anchor: 'appearance-wallpaper',
@@ -106,6 +137,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'wallpaper-dim',
+    look: 'wallpaper',
     label: 'Dim wallpaper',
     section: 'customise',
     anchor: 'appearance-wallpaper',
@@ -115,6 +147,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'wallpaper-blur',
+    look: 'wallpaper',
     label: 'Wallpaper blur',
     section: 'customise',
     anchor: 'appearance-wallpaper',
@@ -124,6 +157,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'auto-colours',
+    look: 'palette',
     label: 'Auto colours',
     section: 'customise',
     anchor: 'appearance-colours',
@@ -132,6 +166,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'theme-colour',
+    look: 'palette',
     label: 'Theme colour',
     section: 'customise',
     anchor: 'appearance-custom-colours',
@@ -140,6 +175,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'accent-colour',
+    look: 'palette',
     label: 'Accent colour',
     section: 'customise',
     anchor: 'appearance-custom-colours',
@@ -148,6 +184,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'transparency',
+    look: 'glass',
     label: 'Transparency & blur',
     section: 'customise',
     anchor: 'appearance-glass',
@@ -155,6 +192,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'panel-opacity',
+    look: ['glass', 'palette'],
     label: 'Panel opacity',
     section: 'customise',
     anchor: 'appearance-glass',
@@ -163,6 +201,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'panel-blur',
+    look: ['glass', 'palette'],
     label: 'Panel blur',
     section: 'customise',
     anchor: 'appearance-glass',
@@ -171,6 +210,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'menu-style',
+    look: 'bars',
     label: 'Menu style',
     section: 'customise',
     anchor: 'appearance-menu-bar',
@@ -178,29 +218,47 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'menu-bar',
+    look: 'bars',
     label: 'Menu bar',
     section: 'customise',
     anchor: 'appearance-menu-bar',
     aliases: 'dock navigation auto-hide compact on scroll always expanded',
   },
-  { id: 'motion', label: 'Motion', section: 'customise', anchor: 'appearance-motion', aliases: 'animation movement reduced motion accessibility' },
+  {
+    id: 'motion',
+    look: 'every',
+    label: 'Motion',
+    section: 'customise',
+    anchor: 'appearance-motion',
+    aliases: 'animation movement reduced motion accessibility',
+  },
   {
     id: 'surfaces',
+    look: 'glass',
     label: 'Solid surfaces',
     section: 'customise',
-    anchor: 'appearance-transparency',
+    anchor: 'appearance-glass',
     aliases: 'transparency opaque solid reduce transparency',
   },
   {
     id: 'energy-saving',
+    look: 'every',
     label: 'Energy saving',
     section: 'customise',
     anchor: 'appearance-effects',
     aliases: 'performance energy low effects cpu gpu battery',
   },
-  { id: 'density', label: 'Spacing', section: 'customise', anchor: 'appearance-density', aliases: 'density compact comfortable spacing rows' },
+  {
+    id: 'density',
+    look: 'spacing',
+    label: 'Spacing',
+    section: 'customise',
+    anchor: 'appearance-density',
+    aliases: 'density compact comfortable spacing rows',
+  },
   {
     id: 'opening-apps',
+    look: 'every',
     label: 'Opening apps',
     section: 'customise',
     anchor: 'app-opening-heading',
@@ -208,6 +266,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'customisation-file',
+    look: 'every',
     label: 'Import and export customisation',
     section: 'customise',
     anchor: 'appearance-transfer',
@@ -215,15 +274,25 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'reset-customisation',
+    look: 'every',
     label: 'Reset customisation',
     section: 'customise',
     anchor: 'appearance-reset',
     aliases: 'restore defaults appearance reset',
     review: { id: 'reset-appearance', label: 'Reset' },
   },
-  { id: 'time-zone', label: 'Time zone', section: 'general', anchor: 'setting-time-zone', aliases: 'timezone clock time region', operator: true },
+  {
+    id: 'time-zone',
+    look: 'every',
+    label: 'Time zone',
+    section: 'general',
+    anchor: 'setting-time-zone',
+    aliases: 'timezone clock time region',
+    operator: true,
+  },
   {
     id: 'local-domain',
+    look: 'every',
     label: 'Local domain',
     section: 'general',
     anchor: 'setting-localDomain',
@@ -232,6 +301,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'guest-dashboard',
+    look: 'every',
     label: 'Guest dashboard',
     section: 'general',
     anchor: 'setting-guestDashboard',
@@ -240,6 +310,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'advanced-settings',
+    look: 'every',
     label: 'Advanced settings',
     section: 'general',
     anchor: 'setting-advancedSettings',
@@ -248,6 +319,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'persist-proxy',
+    look: 'every',
     label: 'Keep proxy configuration',
     section: 'general',
     anchor: 'setting-persistTraefikConfig',
@@ -255,9 +327,19 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     operator: true,
     advanced: true,
   },
-  { id: 'http-port', label: 'HTTP port', section: 'general', anchor: 'setting-port', aliases: 'port network http', operator: true, advanced: true },
+  {
+    id: 'http-port',
+    look: 'every',
+    label: 'HTTP port',
+    section: 'general',
+    anchor: 'setting-port',
+    aliases: 'port network http',
+    operator: true,
+    advanced: true,
+  },
   {
     id: 'https-port',
+    look: 'every',
     label: 'HTTPS port',
     section: 'general',
     anchor: 'setting-sslPort',
@@ -267,6 +349,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'app-data-path',
+    look: 'every',
     label: 'App data path',
     section: 'general',
     anchor: 'setting-appDataPath',
@@ -276,6 +359,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'internal-ip',
+    look: 'every',
     label: 'Internal IP address',
     section: 'general',
     anchor: 'setting-internalIp',
@@ -285,6 +369,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'listen-ip',
+    look: 'every',
     label: 'Listen address',
     section: 'general',
     anchor: 'setting-listenIp',
@@ -294,6 +379,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'external-domain',
+    look: 'every',
     label: 'Domain',
     section: 'general',
     anchor: 'setting-domain',
@@ -303,6 +389,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'backup-limit',
+    look: 'every',
     label: 'App backup limit',
     section: 'general',
     anchor: 'setting-maxBackups',
@@ -312,6 +399,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'event-timeout',
+    look: 'every',
     label: 'Operation timeout',
     section: 'general',
     anchor: 'setting-eventsTimeout',
@@ -321,6 +409,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'forward-auth',
+    look: 'every',
     label: 'Forward authentication URL',
     section: 'general',
     anchor: 'setting-forwardAuthUrl',
@@ -330,6 +419,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'trusted-proxies',
+    look: 'every',
     label: 'Trusted proxies',
     section: 'general',
     anchor: 'setting-trustedProxyIps',
@@ -339,6 +429,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'app-update-backups',
+    look: 'every',
     label: 'Back up apps before updating',
     section: 'updates',
     anchor: 'setting-app-update-backups',
@@ -347,6 +438,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'store-app-updates',
+    look: 'every',
     label: 'Automatic app updates',
     section: 'updates',
     anchor: 'setting-app-updates',
@@ -355,6 +447,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'store-sources',
+    look: 'every',
     label: 'App sources',
     section: 'store',
     anchor: 'setting-store-sources',
@@ -363,6 +456,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'release-channel',
+    look: 'every',
     label: 'Release channel',
     section: 'updates',
     anchor: 'setting-release-channel',
@@ -371,6 +465,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'automatic-updates',
+    look: 'every',
     label: 'Automatic Orbis updates',
     section: 'updates',
     anchor: 'setting-orbis-updates',
@@ -379,6 +474,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'system-updates',
+    look: 'every',
     label: 'System package updates',
     section: 'updates',
     anchor: 'setting-system-updates',
@@ -387,6 +483,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'memory-lane',
+    look: 'every',
     label: MEMORY_LANE,
     section: 'backups',
     anchor: 'setting-memory-lane',
@@ -395,6 +492,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'server-backups',
+    look: 'every',
     exactAliases: ['backup', 'backups'],
     label: 'Server backups',
     section: 'backups',
@@ -405,6 +503,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'restore-backup',
+    look: 'every',
     label: 'Restore a backup',
     section: 'backups',
     anchor: 'setting-server-backups',
@@ -414,6 +513,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'server-transfer',
+    look: 'every',
     label: 'Transfer a server',
     section: 'backups',
     anchor: 'setting-server-transfer',
@@ -422,14 +522,23 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'username',
+    look: 'every',
     label: 'Username or email',
     section: 'security',
     anchor: 'setting-username',
     aliases: 'username account email login sign in name',
   },
-  { id: 'password', label: 'Password', section: 'security', anchor: 'setting-password', aliases: 'password change account credentials' },
+  {
+    id: 'password',
+    look: 'every',
+    label: 'Password',
+    section: 'security',
+    anchor: 'setting-password',
+    aliases: 'password change account credentials',
+  },
   {
     id: 'tailscale',
+    look: 'every',
     label: 'Tailscale access',
     section: 'integrations',
     anchor: 'setting-tailscale',
@@ -437,6 +546,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'docker-integrations',
+    look: 'every',
     label: 'Docker Engine',
     section: 'integrations',
     anchor: 'setting-docker-integrations',
@@ -445,7 +555,8 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'orbis-integration',
-    label: 'AI apps',
+    look: 'every',
+    label: 'Other AI apps',
     section: 'integrations',
     anchor: 'setting-orbis-integration',
     aliases: 'orbis mcp ai agent claude codex cursor chatgpt connect key token access',
@@ -453,24 +564,34 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'assistant',
+    look: 'every',
     label: 'Assistant',
     section: 'integrations',
     anchor: 'setting-assistant',
-    focus: '[role="switch"]',
+    focus: '[role="switch"]:not(:disabled)',
     aliases: 'ai assistant chat question conversation claude codex',
     operator: true,
   },
   {
     id: 'https-setup',
+    look: 'every',
     label: 'HTTPS setup',
     section: 'https',
     anchor: 'setting-https-setup',
     aliases: 'https ssl secure local certificate cert trust setup',
     httpOnly: true,
   },
-  { id: 'passkeys', label: 'Passkeys', section: 'security', anchor: 'setting-passkeys', aliases: 'passkey fingerprint touch face biometric login' },
+  {
+    id: 'passkeys',
+    look: 'every',
+    label: 'Passkeys',
+    section: 'security',
+    anchor: 'setting-passkeys',
+    aliases: 'passkey fingerprint touch face biometric login',
+  },
   {
     id: 'two-factor',
+    look: 'every',
     label: 'Two-factor authentication',
     section: 'security',
     anchor: 'setting-two-factor',
@@ -478,6 +599,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'cluster-pairing',
+    look: 'every',
     label: 'Server pairing',
     section: 'cluster',
     anchor: 'setting-cluster-pairing',
@@ -486,6 +608,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'nearby-visibility',
+    look: 'every',
     label: 'Nearby visibility',
     section: 'cluster',
     anchor: 'cluster-nearby-heading',
@@ -494,6 +617,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'settings-sync',
+    look: 'every',
     label: 'Settings sync',
     section: 'cluster',
     anchor: 'cluster-sync-heading',
@@ -502,6 +626,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'system-logs',
+    look: 'every',
     label: 'System logs',
     section: 'logs',
     anchor: 'setting-system-logs',
@@ -510,6 +635,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'sentinel-recovery',
+    look: 'every',
     label: 'Recovery',
     section: 'about',
     anchor: 'setting-sentinel-recovery',
@@ -518,6 +644,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'installed-software',
+    look: 'every',
     label: 'Installed software',
     section: 'about',
     anchor: 'about-software-title',
@@ -525,6 +652,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'server-hardware',
+    look: 'every',
     label: 'Server hardware',
     section: 'about',
     anchor: 'about-hardware-title',
@@ -551,7 +679,12 @@ export function searchSettings(query: string, access: SettingsAccess, limit = 12
 }
 export const settingsPath = (entry: SettingEntry) => `/settings?tab=${entry.section}&setting=${entry.id}`;
 export const settingsReviewPath = (entry: SettingEntry) => `${settingsPath(entry)}${entry.review ? `&action=${entry.review.id}` : ''}`;
+const none: ReadonlySet<LookPart> = new Set();
+/** False when the theme on the screen decides this itself. */
+export const settingApplies = ({ look }: SettingEntry, decided: ReadonlySet<LookPart> = none) =>
+  look === 'every' || ![look].flat().some((part) => decided.has(part));
 export const settingAvailable = (entry: SettingEntry, access: SettingsAccess) =>
+  settingApplies(entry, access.decided) &&
   (!entry.operator || access.operator) &&
   (!entry.advanced || access.advanced) &&
   (!entry.httpOnly || access.http === true) &&

@@ -5,6 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Orbis Sentinel</title>
     <meta name="referrer" content="no-referrer">
+    <script>
+      if (!/^\/recovery\/?$/.test(location.pathname)) {
+        const root = document.documentElement;
+        root.dataset.standby = '';
+        root.style.backgroundColor = '#000';
+        try {
+          const look = JSON.parse(localStorage.getItem('orbis-saved-look'));
+          const seen = JSON.parse(localStorage.getItem('orbis-theme-expected'));
+          if (look && seen && seen.last === look.who && seen[look.who]) root.style.backgroundColor = look.ground;
+        } catch {
+          // Without storage the page starts black.
+        }
+      }
+    </script>
     <link rel="stylesheet" href="./recovery.css">
     <script type="module" src="./entry.tsx"></script>
   </head>

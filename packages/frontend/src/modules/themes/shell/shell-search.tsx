@@ -1,5 +1,6 @@
 import { createSearchMatcher } from '@runtipi/common/search';
-import { limits, lists } from '@runtipi/common/schemas/theme/registry';
+import { limits } from '@runtipi/common/schemas/theme/basics';
+import { lists } from '@runtipi/common/schemas/theme/registry';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';

@@ -5687,18 +5687,6 @@
         "tags": [
           "Themes"
         ]
-      },
-      "put": {
-        "operationId": "themesChooseSignIn",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "Themes"
-        ]
       }
     },
     "/api/themes/check": {

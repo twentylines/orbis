@@ -6,7 +6,7 @@ import { commitFreshInstall, readFreshInstallCommit, readCurrentFreshInstallComm
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { DATABASE, type Database } from '@/core/database/database.module';
 import { app, appMigration } from '@/core/database/drizzle/schema';
-import type { App, NewApp } from '@/core/database/drizzle/types';
+import type { App, AppStore, NewApp } from '@/core/database/drizzle/types';
 import { Inject, Injectable } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { and, asc, eq, ne, sql } from 'drizzle-orm';
@@ -269,7 +269,10 @@ export class AppsRepository {
   /**
    * Returns all apps installed sorted by id ascending
    */
-  public async getApps() {
+  public getApps(view: 'names'): Promise<Pick<App, 'appName' | 'appStoreSlug'>[]>;
+  public getApps(): Promise<(App & { appStore: AppStore })[]>;
+  public async getApps(view?: 'names') {
+    if (view === 'names') return this.db.select({ appName: app.appName, appStoreSlug: app.appStoreSlug }).from(app).orderBy(asc(app.appName));
     return this.db.query.app.findMany({ orderBy: asc(app.appName), with: { appStore: true } });
   }
 

@@ -4,6 +4,7 @@ import { orbisAnswers } from '@/lib/orbis-answers';
 import { openSuspensionScreen } from '@/lib/suspension';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { sentinelReason, sentinelRequest } from '@/modules/settings/containers/sentinel-access';
+import { showOrbisOnce } from '../loader/saved-look';
 import { openCover, rememberArrival } from './session-cover';
 
 const every = 1500;
@@ -18,11 +19,15 @@ export function showSuspended() {
   let overdue: number | undefined;
   const leave = () => {
     stop.abort();
+    cover.end();
     openSuspensionScreen();
   };
   const cover = openCover(
     { template: 'shutdown', reason: 'suspend', target: 'orbis', step: 'Orbis is suspended', over: true, wake: () => void wake() },
-    leave,
+    () => {
+      showOrbisOnce();
+      leave();
+    },
   );
   signal.addEventListener('abort', () => window.clearTimeout(overdue));
   const waking = () => cover.update({ waking: true, step: 'Waking Orbis', problem: undefined, failed: undefined });

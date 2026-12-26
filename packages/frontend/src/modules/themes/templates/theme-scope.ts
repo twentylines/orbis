@@ -1,5 +1,6 @@
 import type { TemplateScope } from '@runtipi/common/schemas/template-view';
 import { lists as knownLists, type ListName } from '@runtipi/common/schemas/theme/registry';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { sourceInfo, sourcesFor, type WidgetRow, type WidgetSourceName, type WidgetValue } from '@runtipi/common/schemas/widgets';
 import { useQueries, useQuery } from '@tanstack/react-query';
@@ -13,6 +14,8 @@ import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
 import { orbisRelease } from '@/desktop/orbis-version';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
+import { workingApps, workOf } from '@/desktop/app-task';
+import { useTasks } from '@/desktop/tasks';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
@@ -27,6 +30,9 @@ export type Given = {
   /** Names somebody else reads. */
   elsewhere?: ReadonlySet<string>;
 };
+const workFields = ['busy', 'step', 'percent'];
+/** Only a template that shows work reads what is being done. */
+export const listsWork = (names: ReadonlySet<string>): boolean => workFields.some((name) => names.has(name));
 const nothing: ReadonlySet<string> = new Set();
 
 const known = (values: Record<string, WidgetValue | undefined> = {}) =>
@@ -41,7 +47,10 @@ const stateWords = (status: string) => {
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
 };
 /** What a list and a menu know about one app. */
-export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translate; opened: OpenedApps; pinned: readonly string[] }): WidgetRow {
+export function appRow(
+  found: InstalledApp,
+  { t, opened, pinned, task }: { t: Translate; opened: OpenedApps; pinned: readonly string[]; task?: TaskRecord | undefined },
+): WidgetRow {
   const { info, app } = found;
   const [category] = info.categories;
   return {
@@ -54,6 +63,7 @@ export function appRow(found: InstalledApp, { t, opened, pinned }: { t: Translat
     update: hasAppUpdate(found),
     pinned: pinned.includes(info.urn),
     new: !opened[info.urn] && Date.now() - app.createdAt < newFor,
+    ...workOf(task),
     ...(info.short_desc && { detail: info.short_desc }),
     ...(info.version && { version: info.version }),
     ...(category && { category: categoryName(category, t), categoryId: category }),
@@ -91,9 +101,14 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: wantsApps, staleTime: 15_000 }).data?.installed;
   const now = useMinute(visible && (names.has('clock.time') || names.has('clock.date')));
   const { pinnedApps } = preferences.workspace;
+  const tasks = useTasks(wantsApps && listsWork(names)).data?.tasks;
+  const working = useMemo(() => workingApps(tasks), [tasks]);
   const apps = useMemo(
-    () => (wantsApps ? (installed ?? []) : []).filter(({ info }) => info.available).map((found) => appRow(found, { t, opened, pinned: pinnedApps })),
-    [installed, wantsApps, t, opened, pinnedApps],
+    () =>
+      (wantsApps ? (installed ?? []) : [])
+        .filter(({ info }) => info.available)
+        .map((found) => appRow(found, { t, opened, pinned: pinnedApps, task: working.get(found.info.urn) })),
+    [installed, wantsApps, t, opened, pinnedApps, working],
   );
   const links = useQuery({ ...getLinksOptions(), enabled: names.has('links'), staleTime: 60_000 }).data?.links;
   const counts = new Map<string, WidgetRow>();

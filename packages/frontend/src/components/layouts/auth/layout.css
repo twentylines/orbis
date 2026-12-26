@@ -78,7 +78,8 @@
   backdrop-filter: var(--desktop-glass-filter, blur(24px));
 }
 
-.desktop-auth:not(.desktop-auth-setup):has(> .desktop-auth-theme) {
+/* The id lifts it over the limited spacing of a theme, which repeats the general rules of a page. */
+.desktop-auth:not(.desktop-auth-setup, #o):has(> .desktop-auth-theme) {
   display: block;
   padding: 0;
 }

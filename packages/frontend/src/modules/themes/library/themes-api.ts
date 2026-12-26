@@ -8,14 +8,14 @@ import type {
   ThemeSent,
   ThemeSubmission,
 } from '@runtipi/common/schemas/theme/publishing';
-import { limits } from '@runtipi/common/schemas/theme/registry';
+import { limits } from '@runtipi/common/schemas/theme/basics';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { noteOperator, useLook } from '../active-look';
-import { orbisLook, readChoice, type LookAddress, type SentChoice } from '../theme-choice';
+import { orbisLook, readChoice, type LookAddress } from '../theme-choice';
 
 type Offer = { version: string; sha256: string };
 export type InstalledTheme = Pick<ThemeManifest, 'author'> & {
@@ -169,10 +169,6 @@ export function useThemeGithub(enabled = true) {
     retry: false,
   });
 }
-export function useSignInTheme(enabled: boolean) {
-  const { user } = useAppContext();
-  return useQuery({ queryKey: [...all, 'sign-in', user.id], queryFn: ({ signal }) => readChoice('sign-in', signal), enabled, staleTime: 30_000 });
-}
 
 const send = (method: string, body?: unknown): RequestInit => ({
   method,
@@ -218,7 +214,6 @@ export const themeRequests = {
   allow: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}/withdrawn`, send('PUT', { reason: null })),
   repair: () => ask<unknown>('/repair', send('POST')),
   remove: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}`, send('DELETE')),
-  signIn: (choice: SentChoice) => ask<unknown>('/sign-in', send('PUT', choice)),
 };
 
 const publishing = (id: string, action = '') => `/publishing/${encodeURIComponent(id)}${action}`;
@@ -248,9 +243,14 @@ export function useShownTheme() {
 
 async function wear(theme: InstalledTheme, scheme: string | null = null) {
   if (!theme.look || theme.withdrawn) throw new Error(theme.withdrawn ?? theme.problem ?? 'This theme cannot be used.');
-  const { tryLook } = await import('../loader/theme-loader');
-  return tryLook({ theme: theme.id, mode: null, scheme, look: theme.look });
+  const { wearLook } = await import('../loader/theme-loader');
+  return wearLook({ theme: theme.id, mode: null, scheme, look: theme.look });
 }
+
+const refusalOf = (error: unknown) =>
+  error instanceof ThemeRefused
+    ? error
+    : new ThemeRefused(error instanceof Error && error.message ? error.message : 'Nothing was changed. Try again.', []);
 
 /** One change after the other. Whatever fails, nothing changed and `problem` says why. */
 export function useThemeChanges() {
@@ -269,11 +269,7 @@ export function useThemeChanges() {
         await change();
         return true;
       } catch (error) {
-        setProblem(
-          error instanceof ThemeRefused
-            ? error
-            : new ThemeRefused(error instanceof Error && error.message ? error.message : 'Nothing was changed. Try again.', []),
-        );
+        setProblem(refusalOf(error));
         return false;
       } finally {
         running.current = false;
@@ -283,17 +279,17 @@ export function useThemeChanges() {
     },
     [client],
   );
-  /** Shows a theme and asks whether to keep it. Null goes back to the look of Orbis. */
-  const use = useCallback(
-    (theme: InstalledTheme | null, scheme: string | null = null) =>
-      run(theme?.id ?? 'orbis', async () => {
-        if (theme) return wear(theme, scheme);
-        const { tryLook } = await import('../loader/theme-loader');
-        return tryLook({ ...orbisLook, look: null });
-      }),
-    [run],
-  );
-  /** Gets the newest version when there is one to get, then shows the theme and asks whether to keep it. */
+  /** Null is the look of Orbis. Another choice may follow before this one is there. */
+  const use = useCallback(async (theme: InstalledTheme | null, scheme: string | null = null) => {
+    setProblem(null);
+    try {
+      if (theme) await wear(theme, scheme);
+      else await (await import('../loader/theme-loader')).wearLook({ ...orbisLook, look: null });
+    } catch (error) {
+      setProblem(refusalOf(error));
+    }
+  }, []);
+  /** Gets the newest version when there is one to get, then puts the theme on. */
   const install = useCallback(
     (theme: InstalledTheme | StoreTheme, offer: Offer | null) =>
       run(`install ${theme.id}`, async () => {

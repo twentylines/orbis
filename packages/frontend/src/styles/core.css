@@ -1,0 +1,7 @@
+/* The first styles of every page. root.tsx links this file, and vite.config.ts leaves these files out of the scripts that import them. */
+@import "../components/debug-panel/debug-panel.css";
+@import "../components/recovery-progress/update-stages.css";
+@import "../modules/settings/containers/sentinel-shutdown.css";
+@import "../lib/link-drop.css";
+@import "../components/notifications/orbis-toaster.css";
+@import "../components/recovery-progress/recovery-scene.css";

@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import { dockMode, dockModes, dockSettings, dockStyle, dockStyles, dockStyleSettings } from '@/desktop/dock-scroll-state';
 import { desktopMaterialForMode } from '@/desktop/appearance-cache';
 import { Switch } from '@/components/ui/Switch/Switch';
@@ -128,6 +129,8 @@ export function ColourSettings() {
 export function MaterialSettings() {
   const { preferences, resolvedMode, displayedWallpaperColours, updateAppearance } = useDesktopPreferences();
   const appearance = preferences.appearance;
+  const decided = useDecided();
+  const ownOpacity = !decided.has('palette');
   const corner = dockStyle(appearance) === 'corner';
   const materialKey = resolvedMode === 'dark' ? 'darkMaterial' : 'lightMaterial';
   const material = desktopMaterialForMode(appearance, resolvedMode);
@@ -137,7 +140,7 @@ export function MaterialSettings() {
   const systemTransparency =
     matchMedia('(prefers-reduced-transparency: reduce)').matches || matchMedia('(prefers-reduced-transparency: no-preference)').matches;
   const customControls = useId();
-  const showCustom = value.materialMode === 'custom' && value.transparency !== 'solid';
+  const showCustom = ownOpacity && value.materialMode === 'custom' && value.transparency !== 'solid';
   const dark = resolvedMode === 'dark';
   const oled = dark && value.oledDark;
   const opaque = oled || value.lowEffects || value.transparency === 'solid' || (value.transparency === 'system' && systemSolid);
@@ -183,172 +186,180 @@ export function MaterialSettings() {
   };
   return (
     <>
-      <section ref={section} className="appearance-section" aria-labelledby="appearance-glass">
-        <div>
-          <h2 id="appearance-glass">Surfaces</h2>
-          <p>Choose how much of the wallpaper shows through in {dark ? 'Dark' : 'Light'} mode.</p>
-        </div>
-        <div className="appearance-material-controls appearance-surface-options">
-          <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Transparency preference">
-            {systemTransparency ? (
-              <button
-                part="button"
-                type="button"
-                aria-pressed={!showCustom && value.transparency === 'system'}
-                onClick={() => selectMaterial('system', 'default')}
-              >
-                <span className="orbis-control-label">Use device setting</span>
-              </button>
-            ) : null}
-            <button
-              part="button"
-              type="button"
-              aria-pressed={!showCustom && (value.transparency === 'glass' || (!systemTransparency && value.transparency === 'system'))}
-              onClick={() => selectMaterial('glass', 'default')}
-            >
-              <span className="orbis-control-label">Transparent</span>
-            </button>
-            <button part="button" type="button" aria-pressed={value.transparency === 'solid'} onClick={() => selectMaterial('solid', 'default')}>
-              <span className="orbis-control-label">Solid</span>
-            </button>
-            <button
-              part="button"
-              type="button"
-              aria-pressed={showCustom}
-              aria-expanded={showCustom}
-              aria-controls={customControls}
-              onClick={() => selectMaterial('glass', 'custom')}
-            >
-              <span className="orbis-control-label">Custom</span>
-            </button>
-          </SelectionGroup>
-          <div className="appearance-custom-controls" data-expanded={showCustom}>
-            <div className="appearance-custom-clip" inert={!showCustom}>
-              <section key={resolvedMode} id={customControls} className="appearance-custom-content" aria-label="Custom surface controls">
-                <div className="appearance-range-grid">
-                  <AppearanceRange
-                    label="Panel opacity"
-                    max={100}
-                    value={value.surfaceOpacity ?? defaults.panel ?? 90}
-                    disabled={opaque}
-                    onPreview={preview('surfaceOpacity')}
-                    onChange={(surfaceOpacity) => updateMaterial({ surfaceOpacity })}
-                  />
-                  <AppearanceRange
-                    label="Top bar opacity"
-                    max={100}
-                    value={value.chromeOpacity ?? defaults.chrome ?? 47}
-                    disabled={opaque}
-                    onPreview={preview('chromeOpacity')}
-                    onChange={(chromeOpacity) => updateMaterial({ chromeOpacity })}
-                  />
-                  <AppearanceRange
-                    label="Dock opacity"
-                    max={100}
-                    value={value.dockOpacity ?? defaults.dock ?? 100}
-                    disabled={opaque}
-                    onPreview={preview('dockOpacity')}
-                    onChange={(dockOpacity) => updateMaterial({ dockOpacity })}
-                  />
-                  <AppearanceRange
-                    label="Panel blur"
-                    max={40}
-                    unit="px"
-                    value={value.glassBlur ?? 36}
-                    disabled={opaque}
-                    onPreview={preview('glassBlur')}
-                    onChange={(glassBlur) => updateMaterial({ glassBlur })}
-                  />
-                  <AppearanceRange
-                    label="Bar and dock blur"
-                    max={64}
-                    unit="px"
-                    value={value.chromeBlur ?? defaults.chromeBlur ?? (dark ? 24 : 16)}
-                    disabled={opaque}
-                    onPreview={preview('chromeBlur')}
-                    onChange={(chromeBlur) => updateMaterial({ chromeBlur })}
-                  />
-                  <AppearanceRange
-                    label="Panel tint"
-                    max={30}
-                    value={value.glassTint ?? 0}
-                    disabled={opaque}
-                    onPreview={preview('glassTint')}
-                    onChange={(glassTint) => updateMaterial({ glassTint })}
-                  />
-                </div>
-                {opaque ? <p>{oled ? 'OLED uses black panels.' : 'Custom controls apply when transparency is enabled.'}</p> : null}
-                <div className="appearance-actions">
-                  <button
-                    part="button"
-                    type="button"
-                    disabled={[
-                      value.surfaceOpacity,
-                      value.chromeOpacity,
-                      value.dockOpacity,
-                      value.glassBlur,
-                      value.chromeBlur,
-                      value.glassTint,
-                    ].every((item) => item === null)}
-                    onClick={() =>
-                      updateMaterial({
-                        surfaceOpacity: null,
-                        chromeOpacity: null,
-                        dockOpacity: null,
-                        glassBlur: null,
-                        chromeBlur: null,
-                        glassTint: null,
-                      })
-                    }
-                  >
-                    Reset custom controls
-                  </button>
-                </div>
-              </section>
-            </div>
+      {decided.has('glass') ? null : (
+        <section ref={section} className="appearance-section" aria-labelledby="appearance-glass">
+          <div>
+            <h2 id="appearance-glass">Surfaces</h2>
+            <p>Choose how much of the wallpaper shows through in {dark ? 'Dark' : 'Light'} mode.</p>
           </div>
-        </div>
-      </section>
-      <section className="appearance-section" aria-labelledby="appearance-menu-bar">
-        <div>
-          <h2 id="appearance-menu-bar">Menu bar</h2>
-          <p>
-            {corner
-              ? 'One button in the bottom-right corner. Tap it to fan out every page, or slide from it straight to one.'
-              : 'Auto-hide compacts the bar after a few seconds of inactivity. Scroll to reveal the back-to-top button.'}
-          </p>
-        </div>
-        <div className="appearance-material-controls">
-          <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Menu style">
-            {dockStyles.map(({ value: style, label }) => (
-              <button
-                part="button"
-                key={style}
-                type="button"
-                aria-pressed={dockStyle(appearance) === style}
-                onClick={() => updateAppearance(dockStyleSettings(style))}
-              >
-                <span className="orbis-control-label">{label}</span>
-              </button>
-            ))}
-          </SelectionGroup>
-          {corner ? null : (
-            <SelectionGroup as="fieldset" className="appearance-choice appearance-dock-modes" aria-label="Menu bar behaviour">
-              {dockModes.map(({ value: mode, label }) => (
+          <div className="appearance-material-controls appearance-surface-options">
+            <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Transparency preference">
+              {systemTransparency ? (
                 <button
                   part="button"
-                  key={mode}
                   type="button"
-                  aria-pressed={dockMode(appearance) === mode}
-                  onClick={() => updateAppearance(dockSettings(mode))}
+                  aria-pressed={!showCustom && value.transparency === 'system'}
+                  onClick={() => selectMaterial('system', 'default')}
+                >
+                  <span className="orbis-control-label">Use device setting</span>
+                </button>
+              ) : null}
+              <button
+                part="button"
+                type="button"
+                aria-pressed={!showCustom && (value.transparency === 'glass' || (!systemTransparency && value.transparency === 'system'))}
+                onClick={() => selectMaterial('glass', 'default')}
+              >
+                <span className="orbis-control-label">Transparent</span>
+              </button>
+              <button part="button" type="button" aria-pressed={value.transparency === 'solid'} onClick={() => selectMaterial('solid', 'default')}>
+                <span className="orbis-control-label">Solid</span>
+              </button>
+              {ownOpacity ? (
+                <button
+                  part="button"
+                  type="button"
+                  aria-pressed={showCustom}
+                  aria-expanded={showCustom}
+                  aria-controls={customControls}
+                  onClick={() => selectMaterial('glass', 'custom')}
+                >
+                  <span className="orbis-control-label">Custom</span>
+                </button>
+              ) : null}
+            </SelectionGroup>
+            {ownOpacity ? (
+              <div className="appearance-custom-controls" data-expanded={showCustom}>
+                <div className="appearance-custom-clip" inert={!showCustom}>
+                  <section key={resolvedMode} id={customControls} className="appearance-custom-content" aria-label="Custom surface controls">
+                    <div className="appearance-range-grid">
+                      <AppearanceRange
+                        label="Panel opacity"
+                        max={100}
+                        value={value.surfaceOpacity ?? defaults.panel ?? 90}
+                        disabled={opaque}
+                        onPreview={preview('surfaceOpacity')}
+                        onChange={(surfaceOpacity) => updateMaterial({ surfaceOpacity })}
+                      />
+                      <AppearanceRange
+                        label="Top bar opacity"
+                        max={100}
+                        value={value.chromeOpacity ?? defaults.chrome ?? 47}
+                        disabled={opaque}
+                        onPreview={preview('chromeOpacity')}
+                        onChange={(chromeOpacity) => updateMaterial({ chromeOpacity })}
+                      />
+                      <AppearanceRange
+                        label="Dock opacity"
+                        max={100}
+                        value={value.dockOpacity ?? defaults.dock ?? 100}
+                        disabled={opaque}
+                        onPreview={preview('dockOpacity')}
+                        onChange={(dockOpacity) => updateMaterial({ dockOpacity })}
+                      />
+                      <AppearanceRange
+                        label="Panel blur"
+                        max={40}
+                        unit="px"
+                        value={value.glassBlur ?? 36}
+                        disabled={opaque}
+                        onPreview={preview('glassBlur')}
+                        onChange={(glassBlur) => updateMaterial({ glassBlur })}
+                      />
+                      <AppearanceRange
+                        label="Bar and dock blur"
+                        max={64}
+                        unit="px"
+                        value={value.chromeBlur ?? defaults.chromeBlur ?? (dark ? 24 : 16)}
+                        disabled={opaque}
+                        onPreview={preview('chromeBlur')}
+                        onChange={(chromeBlur) => updateMaterial({ chromeBlur })}
+                      />
+                      <AppearanceRange
+                        label="Panel tint"
+                        max={30}
+                        value={value.glassTint ?? 0}
+                        disabled={opaque}
+                        onPreview={preview('glassTint')}
+                        onChange={(glassTint) => updateMaterial({ glassTint })}
+                      />
+                    </div>
+                    {opaque ? <p>{oled ? 'OLED uses black panels.' : 'Custom controls apply when transparency is enabled.'}</p> : null}
+                    <div className="appearance-actions">
+                      <button
+                        part="button"
+                        type="button"
+                        disabled={[
+                          value.surfaceOpacity,
+                          value.chromeOpacity,
+                          value.dockOpacity,
+                          value.glassBlur,
+                          value.chromeBlur,
+                          value.glassTint,
+                        ].every((item) => item === null)}
+                        onClick={() =>
+                          updateMaterial({
+                            surfaceOpacity: null,
+                            chromeOpacity: null,
+                            dockOpacity: null,
+                            glassBlur: null,
+                            chromeBlur: null,
+                            glassTint: null,
+                          })
+                        }
+                      >
+                        Reset custom controls
+                      </button>
+                    </div>
+                  </section>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
+      )}
+      {decided.has('bars') ? null : (
+        <section className="appearance-section" aria-labelledby="appearance-menu-bar">
+          <div>
+            <h2 id="appearance-menu-bar">Menu bar</h2>
+            <p>
+              {corner
+                ? 'One button in the bottom-right corner. Tap it to fan out every page, or slide from it straight to one.'
+                : 'Auto-hide compacts the bar after a few seconds of inactivity. Scroll to reveal the back-to-top button.'}
+            </p>
+          </div>
+          <div className="appearance-material-controls">
+            <SelectionGroup as="fieldset" className="appearance-choice" aria-label="Menu style">
+              {dockStyles.map(({ value: style, label }) => (
+                <button
+                  part="button"
+                  key={style}
+                  type="button"
+                  aria-pressed={dockStyle(appearance) === style}
+                  onClick={() => updateAppearance(dockStyleSettings(style))}
                 >
                   <span className="orbis-control-label">{label}</span>
                 </button>
               ))}
             </SelectionGroup>
-          )}
-        </div>
-      </section>
+            {corner ? null : (
+              <SelectionGroup as="fieldset" className="appearance-choice appearance-dock-modes" aria-label="Menu bar behaviour">
+                {dockModes.map(({ value: mode, label }) => (
+                  <button
+                    part="button"
+                    key={mode}
+                    type="button"
+                    aria-pressed={dockMode(appearance) === mode}
+                    onClick={() => updateAppearance(dockSettings(mode))}
+                  >
+                    <span className="orbis-control-label">{label}</span>
+                  </button>
+                ))}
+              </SelectionGroup>
+            )}
+          </div>
+        </section>
+      )}
       <section className="appearance-section" aria-labelledby="appearance-motion">
         <div>
           <h2 id="appearance-motion">Motion</h2>

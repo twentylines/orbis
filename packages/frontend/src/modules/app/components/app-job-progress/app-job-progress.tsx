@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconPlayerStop } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { appJobResponseSchema } from '@runtipi/common/schemas/app-job';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { cancelAppJob, getAppJob } from '@/api-client/sdk.gen';
 import { Button } from '@/components/ui/Button';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
-import { taskStates } from '@/desktop/tasks';
+import { taskStep, workingApps } from '@/desktop/app-task';
+import { taskStates, useTasks } from '@/desktop/tasks';
 import { TranslatableError } from '@/types/error.types';
 import { createServerClock, jobElapsed } from './app-job-time';
+import '@/modules/widgets/template-view.css';
 import './app-job-progress.css';
 
 export function AppJobCancel({
@@ -61,6 +62,18 @@ export function AppJobCancel({
   );
 }
 
+/** An uninstall and a restore are only in the list of tasks. */
+const jobOf = ({ id, appUrn, action, status, phase, cancellable, startedAt, createdAt, updatedAt }: TaskRecord) => ({
+  requestId: id,
+  appUrn,
+  command: action,
+  status,
+  phase,
+  cancellable: cancellable === true,
+  startedAt: Date.parse(startedAt ?? createdAt),
+  updatedAt: Date.parse(updatedAt),
+});
+
 export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: string }) {
   const { t } = useTranslation();
   const visible = useWindowVisible();
@@ -70,7 +83,10 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
     queryKey: ['app-job', owner, appUrn],
     enabled: visible,
     queryFn: async ({ signal }) => {
-      const result = await getAppJob({ path: { urn: appUrn }, signal, throwOnError: true });
+      const [{ appJobResponseSchema }, result] = await Promise.all([
+        import('@runtipi/common/schemas/app-job'),
+        getAppJob({ path: { urn: appUrn }, signal, throwOnError: true }),
+      ]);
       const parsed = appJobResponseSchema.assert(result.data);
       if (parsed.job && parsed.job.appUrn !== appUrn) throw new Error('Operation identity changed.');
       clock.current.observe(Date.parse(result.response.headers.get('date') ?? ''));
@@ -81,7 +97,13 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
     refetchIntervalInBackground: false,
     retry: false,
   });
-  const job = query.data;
+  const tasks = useTasks().data?.tasks;
+  const known = query.data;
+  const working = workingApps(tasks).get(appUrn);
+  const other =
+    working && working.id !== known?.requestId && !(known && ['queued', 'running', 'cancelling'].includes(known.status)) ? working : undefined;
+  const task = other ?? tasks?.find(({ id }) => id === known?.requestId);
+  const job = other ? jobOf(other) : known;
   const active = !!job && ['queued', 'running', 'cancelling'].includes(job.status);
   useEffect(() => {
     if (!active || !visible) return;
@@ -94,8 +116,11 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
         {t('APP_JOB_UNAVAILABLE', { defaultValue: 'Operation status is unavailable. Check Task Centre before retrying.' })}
       </output>
     ) : null;
-  const phase = taskProgressLabel({ action: job.command, status: job.status, phase: job.phase }) ?? taskStates[job.status];
+  const phase = other
+    ? taskStep(other)
+    : (taskProgressLabel({ action: job.command, status: job.status, phase: job.phase }) ?? taskStates[job.status]);
   const elapsed = jobElapsed(job, clock.current.now());
+  const percent = task?.percent;
   return (
     <section className="app-job-progress" aria-label={t('APP_JOB_PROGRESS', { defaultValue: 'Application operation' })}>
       <div className="app-job-copy">
@@ -110,6 +135,20 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
           <small>{t('APP_JOB_FINISHING', { defaultValue: 'Finishing or recovering the application. Cancellation is unavailable.' })}</small>
         ) : null}
       </div>
+      {active ? (
+        <div
+          part="progress"
+          className="template-progress app-job-bar"
+          role="progressbar"
+          aria-label={phase}
+          aria-busy={percent === undefined || undefined}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent === undefined ? undefined : Math.round(percent)}
+        >
+          <span part="progress.bar" style={percent === undefined ? undefined : { inlineSize: `${percent}%` }} />
+        </div>
+      ) : null}
       <AppJobCancel
         key={`${owner}:${job.requestId}`}
         owner={owner}

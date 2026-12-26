@@ -11,17 +11,17 @@ import { useAppContext } from '@/context/app-context';
 import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { BackupAccountFields } from '../system-backups/backup-account-fields';
-import { formatBackupBytes } from '../system-backups/contracts';
+import { formatBackupBytes } from '../system-backups/format-backup';
 import { SystemBackupsSettings } from '../system-backups/system-backups-settings';
 import {
   cancelRestoreRequest,
   createRestoreRequest,
   type OutgoingRestoreRequest,
   RestoreRequestScope,
-  restoreExportStage,
   restoreRequestStopped,
   sourceOrigin,
 } from './receiver-request-api';
+import { restoreExportStage } from './restore-export-stage';
 import { useRestoreRequests } from './receiver-request-context';
 import { TransferDigits } from './transfer-digits';
 import './receiver-request-panel.css';

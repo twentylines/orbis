@@ -14,7 +14,7 @@ const direct: Record<string, string[]> = {
   install_widget: ['POST widgets/drafts/:id/approve'],
   remove_widget: ['DELETE widgets/own/:id'],
   set_app_overrides: ['PUT user-config/:urn', 'POST user-config/:urn/enable', 'POST user-config/:urn/disable'],
-  set_theme: ['PUT themes/mine', 'PUT themes/sign-in'],
+  set_theme: ['PUT themes/mine'],
   check_theme: ['POST themes/check'],
   install_store_theme: ['POST themes/catalogue/:id'],
   remove_theme: ['DELETE themes/:id'],

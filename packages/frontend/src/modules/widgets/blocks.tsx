@@ -1,5 +1,5 @@
 import type { ChartEntry, DrawnBlock, ViewNode } from '@runtipi/common/schemas/template-view';
-import { markPrefix } from '@runtipi/common/schemas/theme/registry';
+import { markPrefix } from '@runtipi/common/schemas/theme/basics';
 import { createContext, type CSSProperties, type ReactNode, use, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useReducedMotion } from '@/desktop/motion-preferences';

@@ -58,6 +58,7 @@ test('isTaskHistory matches taskHistorySchema on good and bad samples', () => {
     { ...validHistory, tasks: [{ ...validTask, attentionRevision: -1 }] },
     { ...validHistory, tasks: [{ ...validTask, attentionRevision: undefined }] },
     { ...validHistory, tasks: [{ ...validTask, cancellable: undefined }] },
+    ...[0, 40.5, 100, 101, -1, '40', undefined].map((percent) => ({ ...validHistory, tasks: [{ ...validTask, percent }] })),
     { ...validHistory, tasks: [{ ...validTask, status: 'failed', error: 'Port 80 is already in use.', log: 'web | stopped' }] },
     { ...validHistory, tasks: [{ ...validTask, error: undefined }] },
     { ...validHistory, tasks: [{ ...validTask, error: 'e'.repeat(601) }] },

@@ -58,7 +58,8 @@ import {
   type MaintenanceOperation,
 } from './operation-continuity';
 import { useOperationDeparture } from './use-operation-departure';
-import { rememberArrival, useSessionCover } from '@/modules/themes/session/session-cover';
+import { holdFirstScreen, tellFirstScreen } from '@/modules/themes/first-screen/first-screen';
+import { rememberArrival, useSessionCover, type CoverState } from '@/modules/themes/session/session-cover';
 import { restorePresentation } from './restore-presentation';
 import {
   confirmResetSnapshot,
@@ -805,15 +806,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     resetPhase === 'accepted' || (resetPhase === 'handoff' && observedReset.current) || resetSceneVisible(snapshot, observedReset.current);
   const sceneOpen = Boolean(pendingPreparation) || held || (!showChildren && !checkingArrival && snapshot !== null);
   const undone = core?.phase === 'recovering' || core?.phase === 'returned';
-  useSessionCover(
-    // Whenever somebody has to read or decide something, the screen of Orbis stands alone.
+  // Whenever somebody has to read or decide something, the screen of Orbis stands alone.
+  const cover: CoverState | null =
     sceneOpen &&
-      !resetting &&
-      !refused &&
-      !interrupted &&
-      !hostRecovery &&
-      kind !== 'restore' &&
-      (core || pendingPreparation || ['updating', 'downgrading'].includes(server.state))
+    !resetting &&
+    !refused &&
+    !interrupted &&
+    !hostRecovery &&
+    kind !== 'restore' &&
+    (core || pendingPreparation || ['updating', 'downgrading'].includes(server.state))
       ? {
           template: 'shutdown',
           reason: undone ? 'update-undone' : 'update',
@@ -822,8 +823,28 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           progress: download?.totalBytes ? (download.currentBytes / download.totalBytes) * 100 : undefined,
           problem: (undone && core?.message) || (overdue ? 'This is taking longer than usual.' : undefined),
         }
-      : null,
-  );
+      : null;
+  const outage: CoverState | null =
+    sceneOpen && reconnecting && !resetting && !core && !pendingPreparation && !activeKind && !job && !newAddress
+      ? {
+          template: 'shutdown',
+          reason: 'restart',
+          target: 'orbis',
+          step: 'Reconnecting to Orbis',
+          problem: overdue ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
+        }
+      : null;
+  useSessionCover(cover);
+  useSessionCover(outage, { played: true });
+  const covering = cover ?? outage;
+  const covered = covering !== null;
+  const coverStep = covering?.problem ?? covering?.step;
+  const onlyWaits = sceneOpen && waiting && !core && !overdue && !newAddress && !resetting && !refused;
+  const holds = covered || onlyWaits;
+  useLayoutEffect(() => (holds ? holdFirstScreen() : undefined), [holds]);
+  useLayoutEffect(() => {
+    if (coverStep) tellFirstScreen(coverStep);
+  }, [coverStep]);
   if (resetting)
     return (
       <>

@@ -90,7 +90,7 @@ const HOST: &str = "\
 [Unit]
 Description=Orbis Host
 Requires=orbis-host.socket
-After=orbis-host.socket
+After=orbis-host.socket orbis-app-data.service
 StartLimitIntervalSec=0
 
 [Service]
@@ -277,6 +277,17 @@ pub fn files(program: &str, rescue: &str, ports: &Ports) -> Vec<(&'static str, S
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn host_checks_the_app_disk_after_the_boot_mount() {
+        let names = |key: &str| {
+            HOST.lines()
+                .filter_map(|line| line.strip_prefix(key))
+                .any(|list| list.split_whitespace().any(|name| name == DISK))
+        };
+        assert!(names("After="));
+        assert!(!names("Requires=") && !names("Wants="));
+    }
 
     #[test]
     fn systemd_accepts_every_unit() {

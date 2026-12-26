@@ -1,5 +1,6 @@
 import { useStorePreview } from '../../pages/store-preview-context';
 import { nextStorePreviewHistory, type StorePreviewHistory } from '../../pages/store-preview-navigation';
+import { workingStates } from '@/desktop/app-task';
 import { useDockBack } from '@/desktop/dock-back';
 import { usePageArrangement } from '@/desktop/page-modules';
 import { AppLogo } from '@/components/app-logo/app-logo';
@@ -92,9 +93,7 @@ function OwnWorkspace({ info, app, metadata, logo }: Props) {
           <AppActions app={app} metadata={metadata} info={info} localDomain={userSettings.localDomain} sslPort={userSettings.sslPort} />
         </div>
       </header>
-      {app && (app.status === 'updating' || app.status === 'backing_up') ? (
-        <AppJobProgress key={`${user.id}:${info.urn}`} owner={String(user.id)} appUrn={info.urn} />
-      ) : null}
+      {app && workingStates.includes(app.status) ? <AppJobProgress key={`${user.id}:${info.urn}`} owner={String(user.id)} appUrn={info.urn} /> : null}
       {app && (app.status === 'running' || app.status === 'stopped') ? <UnfinishedUpdate appUrn={info.urn} name={info.name} /> : null}
       <dl className="app-workspace-facts">
         <div>

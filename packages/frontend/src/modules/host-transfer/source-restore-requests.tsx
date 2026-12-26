@@ -1,7 +1,8 @@
 import { Button } from '@/components/ui/Button';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { useRestoreRequests } from './receiver-request-context';
-import { RestoreRequestApiError, restoreRequestStopped, restoreExportStage, cancelSourceRestoreRequest } from './receiver-request-api';
+import { RestoreRequestApiError, restoreRequestStopped, cancelSourceRestoreRequest } from './receiver-request-api';
+import { restoreExportStage } from './restore-export-stage';
 import { useRef, useState, useLayoutEffect } from 'react';
 
 export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}) {

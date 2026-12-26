@@ -3,7 +3,8 @@ import type { WidgetManifest } from './manifest.js';
 import type { Report } from './messages.js';
 import { data as knownData, lists as knownLists, suggest, type ValueType } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions, type Text } from './template.js';
-import { ownPrefix, type WidgetSource } from './widget-source.js';
+import { ownPrefix } from './basics.js';
+import type { WidgetSource } from './widget-source.js';
 
 const count = { type: 'number' as const };
 /** What the template of a widget may name: what it asks Orbis for in "data", and what it reads from its own source. */

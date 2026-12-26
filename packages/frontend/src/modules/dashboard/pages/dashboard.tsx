@@ -21,7 +21,7 @@ import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo,
 import { Link, useLocation, useNavigate } from 'react-router';
 import './dashboard.css';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterHome } from '@/desktop/cluster-views';
+import { ClusterHome } from '@/desktop/cluster-view';
 import { HomeAppTile } from '@/desktop/home-app-tile';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { pairedPinIsGone, useClusterApps, usePairedServers } from '@/desktop/paired-apps';

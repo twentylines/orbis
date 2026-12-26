@@ -1,12 +1,12 @@
+import './section-styles';
+import { useDecided } from '@/modules/themes/active-look';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { OrbisMotionConfig } from '@/desktop/motion-config';
-import { Suspense, lazy, useEffect, useRef } from 'react';
+import { Suspense, useEffect, useRef } from 'react';
+import { createLazy } from '@/lib/lazy-component';
 import { useLocation, useNavigate, useNavigation, useSearchParams } from 'react-router';
-import { AppStoresContainer } from '../containers/app-stores-container';
-import { Appearance } from '../containers/appearance';
-import { ClusterSettings } from '../containers/cluster-settings';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
@@ -20,24 +20,48 @@ import { useSettingsToggleSaving } from '../hooks/use-autosaved-toggle';
 import { wholeModule } from '@/desktop/shown-modules';
 import {
   resolveSettingsSection,
+  settingApplies,
   settingAvailable,
   settingsLocation,
   settingsCatalogue,
   type SettingEntry,
   type SettingsSection,
 } from '../helpers/settings-catalogue';
-import { openSettingReview, revealSetting } from '../helpers/reveal-setting';
+import { holdSetting, openSettingReview, revealSetting } from '../helpers/reveal-setting';
 
-const loadUserSettings = () => import('../containers/user-settings').then((module) => ({ default: module.UserSettingsContainer }));
-const loadSecurity = () => import('../containers/security').then((module) => ({ default: module.SecurityContainer }));
-const loadLogs = () => import('../containers/logs').then((module) => ({ default: module.LogsContainer }));
-const loadAbout = () => import('../containers/about').then((module) => ({ default: module.About }));
-const loadIntegrations = () => import('../containers/host-integrations').then((module) => ({ default: module.HostIntegrations }));
-const UserSettingsContainer = lazy(loadUserSettings);
-const SecurityContainer = lazy(loadSecurity);
-const LogsContainer = lazy(loadLogs);
-const About = lazy(loadAbout);
-const HostIntegrations = lazy(loadIntegrations);
+const UserSettings = createLazy(
+  () => import('../containers/user-settings'),
+  (module) => module.UserSettingsContainer,
+);
+const Security = createLazy(
+  () => import('../containers/security'),
+  (module) => module.SecurityContainer,
+);
+const Logs = createLazy(
+  () => import('../containers/logs'),
+  (module) => module.LogsContainer,
+);
+const About = createLazy(
+  () => import('../containers/about'),
+  (module) => module.About,
+);
+const Integrations = createLazy(
+  () => import('../containers/host-integrations'),
+  (module) => module.HostIntegrations,
+);
+const Appearance = createLazy(
+  () => import('../containers/appearance'),
+  (module) => module.Appearance,
+);
+const AppStores = createLazy(
+  () => import('../containers/app-stores-container'),
+  (module) => module.AppStoresContainer,
+);
+const Cluster = createLazy(
+  () => import('../containers/cluster-settings'),
+  (module) => module.ClusterSettings,
+);
+const sections = [UserSettings, Appearance, AppStores, Cluster, Security, Logs, About, Integrations];
 
 export default function SettingsPage() {
   const [searchParams] = useSearchParams();
@@ -54,15 +78,18 @@ export default function SettingsPage() {
   const savingToggle = useSettingsToggleSaving();
   const visible = useWindowVisible();
   const platformAccess = usePlatformAccess();
+  const decided = useDecided();
   const access = {
     operator: user.operator === true,
     advanced: userSettings.advancedSettings === true,
     http: httpsSetupVisible(typeof window === 'undefined' ? '' : window.location.protocol),
     tailscale: platformAccess.detected,
+    decided,
   };
-  const target = settingsCatalogue.find(
+  const asked = settingsCatalogue.find(
     (entry) => entry.id === viewParams.get('setting') || (!viewParams.has('setting') && `#${entry.anchor}` === viewHash),
   );
+  const target = asked && !settingApplies(asked, decided) ? settingsCatalogue.find(({ id }) => id === 'theme-packs') : asked;
   const allowedTarget = target && settingAvailable(target, access) ? target : undefined;
   const browsing = !allowedTarget && !viewParams.has('tab') && viewParams.get('secure_setup') !== '1';
   const requested =
@@ -76,7 +103,7 @@ export default function SettingsPage() {
     if (!browsing) return;
     // A page that is still loading would slide in empty.
     const timer = window.setTimeout(() => {
-      for (const load of [loadUserSettings, loadSecurity, loadLogs, loadAbout, loadIntegrations]) void load().catch(() => undefined);
+      for (const section of sections) void section.preload();
     }, 400);
     return () => window.clearTimeout(timer);
   }, [browsing]);
@@ -109,6 +136,7 @@ export default function SettingsPage() {
     // What a theme draws stands beside this page, not inside of it.
     const element = root.current?.closest<HTMLElement>('.desktop-main[data-drawn]') ?? root.current;
     if (!element || !allowedTarget || !visible || navigating || revealGeneration.current !== location.key) return;
+    let release: (() => void) | undefined;
     const reveal = () => {
       const requestedReview = allowedTarget.review?.id === reviewAction;
       if (requestedReview && reviewedLocation.current === location.key) return true;
@@ -117,9 +145,10 @@ export default function SettingsPage() {
         if (!openSettingReview(element, allowedTarget, reviewAction)) return false;
         reviewedLocation.current = location.key;
       }
+      release = holdSetting(element, allowedTarget);
       return true;
     };
-    if (reveal()) return;
+    if (reveal()) return () => release?.();
     const observer = new MutationObserver(() => {
       if (revealGeneration.current === location.key && reveal()) observer.disconnect();
     });
@@ -128,6 +157,7 @@ export default function SettingsPage() {
     return () => {
       observer.disconnect();
       window.clearTimeout(timeout);
+      release?.();
     };
   }, [allowedTarget, visible, navigating, location.key, reviewAction]);
 
@@ -140,7 +170,7 @@ export default function SettingsPage() {
     user.operator === true ? node : <p className="settings-permission">An operator manages these server settings.</p>;
   const serverPanel = (section: 'general' | 'updates' | 'backups') => (
     <Suspense fallback={loading}>
-      <UserSettingsContainer initialValues={userSettings} section={section} />
+      <UserSettings.Component initialValues={userSettings} section={section} />
     </Suspense>
   );
   return (
@@ -163,10 +193,14 @@ export default function SettingsPage() {
               onSetting={(entry) => updateLocation(entry.section, entry)}
               panels={{
                 general: serverPanel('general'),
-                customise: <Appearance />,
+                customise: (
+                  <Suspense fallback={loading}>
+                    <Appearance.Component />
+                  </Suspense>
+                ),
                 store: (
                   <Suspense fallback={loading}>
-                    <AppStoresContainer />
+                    <AppStores.Component />
                   </Suspense>
                 ),
                 updates: serverPanel('updates'),
@@ -175,29 +209,31 @@ export default function SettingsPage() {
                 https: <HttpsSettings />,
                 security: (
                   <Suspense fallback={loading}>
-                    <SecurityContainer totpEnabled={Boolean(user.totpEnabled)} username={user.username} />
+                    <Security.Component totpEnabled={Boolean(user.totpEnabled)} username={user.username} />
                   </Suspense>
                 ),
                 cluster: protect(
                   <div id="setting-cluster-pairing">
-                    <ClusterSettings />
+                    <Suspense fallback={loading}>
+                      <Cluster.Component />
+                    </Suspense>
                   </div>,
                 ),
                 integrations: (
                   <Suspense fallback={loading}>
-                    <HostIntegrations operator={access.operator} />
+                    <Integrations.Component operator={access.operator} />
                   </Suspense>
                 ),
                 logs: protect(
                   <div id="setting-system-logs">
                     <Suspense fallback={loading}>
-                      <LogsContainer />
+                      <Logs.Component />
                     </Suspense>
                   </div>,
                 ),
                 about: (
                   <Suspense fallback={loading}>
-                    <About />
+                    <About.Component />
                   </Suspense>
                 ),
               }}

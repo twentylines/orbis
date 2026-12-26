@@ -147,7 +147,7 @@ export function createWindowFrame({
     const shows = (bar: WindowBar) => !bars.brought.includes(bar) && (!look?.bars || look.bars.includes(bar));
     const page = useWindowPage(item, workspace);
     const { serverName } = useDesktopPreferences().preferences;
-    const icon = item.category ? `${item.page}.${item.category}` : `page.${item.page}`;
+    const icon = props.icon ?? (item.category ? `${item.page}.${item.category}` : `page.${item.page}`);
     const scope = useThemeScope(nodes, { values: { 'window.title': item.title, 'window.icon': icon, 'window.address': page.address } });
     const format = useFormat();
     const { press, able, ticked, question } = useTemplateActions();
