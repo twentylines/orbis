@@ -197,6 +197,9 @@ function LocalStore({ module }: { module?: StoreSection }) {
   const visibleSearch = themes ? themeSearch : search;
   const reduced = useReducedMotion();
   const { t } = useTranslation();
+  const catalogue = searchAppsInfiniteOptions({ query: { search: querySearch, category, pageSize: 24, storeId: selectedStore } });
+  // The next line holds this page back until it knows the repositories. The apps are asked for at the same time, not after it.
+  if (browsing && !queryClient.getQueryState(catalogue.queryKey)) void queryClient.prefetchInfiniteQuery(catalogue);
   const { data: appStores } = useSuspenseQuery({ ...getEnabledAppStoresOptions(), staleTime: 60000 });
 
   useEffect(() => {
@@ -248,7 +251,7 @@ function LocalStore({ module }: { module?: StoreSection }) {
   };
   const { data, hasNextPage, isFetchingNextPage, isFetching, isError, isFetchNextPageError, isPlaceholderData, refetch, fetchNextPage } =
     useInfiniteQuery({
-      ...searchAppsInfiniteOptions({ query: { search: querySearch, category, pageSize: 24, storeId: selectedStore } }),
+      ...catalogue,
       staleTime: 60000,
       getNextPageParam: (lastPage) => lastPage.nextCursor,
       placeholderData: keepPreviousData,
