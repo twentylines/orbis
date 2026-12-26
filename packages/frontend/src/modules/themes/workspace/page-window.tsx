@@ -13,6 +13,7 @@ import type { WindowArea } from '@/desktop/window-geometry';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { ShellActionsContext } from '@/modules/widgets/template-actions';
 import { useLook } from '../active-look';
+import { callFor } from './attention';
 import { pageDetails } from './page-registry';
 import { stackId, windowName, type PageWindow as WindowState, type PageWorkspace } from './page-workspace';
 import { windowActionsOf } from './workspace-actions';
@@ -156,8 +157,8 @@ export const PageWindow = memo(function PageWindow({
   const { places, brought, placeBar, bringBar } = useWindowBars();
   const bars = useMemo(() => ({ brought, placeBar }), [brought, placeBar]);
   const pageFrame = useMemo<PageFrame>(
-    () => ({ wide, categories, only: category, inUse, place, bars: places, bringBar }),
-    [wide, categories, category, inUse, place, places, bringBar],
+    () => ({ wide, categories, only: category, inUse, place, bars: places, bringBar, callFor: () => callFor(stackId(id)) }),
+    [wide, categories, category, inUse, place, places, bringBar, id],
   );
   const Frame = look?.theme?.window ?? PlainFrame;
   const frameProps: FrameProps = { item, workspace, titleId, active, small, maximised, look: own, handle: geometry.move, body, question, bars };

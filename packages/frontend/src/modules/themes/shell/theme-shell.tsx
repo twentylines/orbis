@@ -27,10 +27,24 @@ import { RightClick, type Menus, type MenuWindow } from './right-click';
 import { SearchField, SearchKeys, useSearchRows } from './shell-search';
 import { defaultStart, StartMenu } from './start-menu';
 import { useMessagePlace } from './use-message-place';
+import { useCalls } from '../workspace/attention';
+import { placeName } from '../workspace/page-names';
+import { useTaskGroups } from './task-groups';
 import './shell.css';
 
 export type ShellProps = { workspace: PageWorkspace; windows: readonly PageWindow[]; ending: boolean };
-type Task = { id: string; title: string; icon: string; active: boolean; minimised: boolean; app?: OpenApp; press: () => void };
+type Task = {
+  id: string;
+  title: string;
+  icon: string;
+  /** What it belongs to: a page, or the app itself. */
+  program: string;
+  active: boolean;
+  minimised: boolean;
+  calls: boolean;
+  app?: OpenApp;
+  press: () => void;
+};
 
 const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean =>
   nodes.some((node) => (node.type === 'part' && names.includes(node.action ?? '')) || ('children' in node && usesAction(node.children, ...names)));
@@ -38,6 +52,7 @@ const usesAction = (nodes: readonly TemplateNode[], ...names: string[]): boolean
 function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Task[] {
   const { apps } = useOpenApps();
   const top = useTopWindow();
+  const calls = useCalls(top);
   const seen = useRef(new Map<string, number>());
   const count = useRef(0);
   return useMemo(() => {
@@ -47,7 +62,9 @@ function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Tas
           id: `window:${stackId(key)}`,
           title,
           icon: category ? `${page}.${category}` : `page.${page}`,
+          program: page,
           active: top === stackId(key),
+          calls: calls.has(stackId(key)),
           minimised,
           press: () => workspace.toggle(key),
         }),
@@ -55,13 +72,66 @@ function useTasks(workspace: PageWorkspace, windows: readonly PageWindow[]): Tas
       ...apps.map((app): Task => {
         const active = app.visible && top === `app:${app.urn}`;
         const press = active ? app.minimise : app.show;
-        return { id: `window:app:${app.urn}`, title: app.name, icon: app.urn, active, minimised: !app.visible, app, press };
+        return {
+          id: `window:app:${app.urn}`,
+          title: app.name,
+          icon: app.urn,
+          program: app.urn,
+          active,
+          minimised: !app.visible,
+          calls: calls.has(`app:${app.urn}`),
+          app,
+          press,
+        };
       }),
     ];
     const known = new Map(tasks.map(({ id }) => [id, seen.current.get(id) ?? ++count.current]));
     seen.current = known;
     return tasks.sort((left, right) => (known.get(left.id) ?? 0) - (known.get(right.id) ?? 0));
-  }, [windows, apps, top, workspace]);
+  }, [windows, apps, top, calls, workspace]);
+}
+
+function TaskGroup({
+  node,
+  tasks,
+  picture,
+  children,
+}: {
+  node: Part;
+  tasks: readonly Task[];
+  picture: TemplateHost['picture'];
+  children: ReactNode;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button
+          type="button"
+          part="taskbar.task"
+          className="shell-control"
+          aria-label={`${node.row?.title}, ${tasks.length} windows`}
+          data-group
+          data-tasks={tasks.map(({ id }) => id.slice('window:'.length)).join(' ')}
+          data-active={tasks.some(({ active }) => active)}
+          data-minimised={tasks.every(({ minimised }) => minimised) || undefined}
+          data-flash={tasks.some(({ calls }) => calls) || undefined}
+          {...own(node.classes)}
+        >
+          <SmallPictures>{children}</SmallPictures>
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {tasks.map(({ id, title, icon, active, press }) => (
+          <DropdownMenuItem key={id} onSelect={() => (active ? undefined : press())}>
+            <span part="menu.item.icon" aria-hidden="true">
+              <SmallPictures>{picture?.(icon, '', [])}</SmallPictures>
+            </span>
+            <span part="menu.item.label">{title}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
 }
 
 function DesktopIcon({ node, twice, open, children }: { node: Part; twice: boolean; open: () => void; children: ReactNode }) {
@@ -165,6 +235,7 @@ export function createThemeShell({
   icons,
   twice,
   corner = false,
+  grouped = false,
   menus = {},
 }: {
   shell: readonly TemplateNode[];
@@ -175,6 +246,8 @@ export function createThemeShell({
   twice: boolean;
   /** Messages come up at the tray. */
   corner?: boolean;
+  /** Windows of one page share a button once the bar is full. */
+  grouped?: boolean;
   menus?: Menus | undefined;
 }): ComponentType<ShellProps> {
   const picture = createPictures(icons, asset);
@@ -198,8 +271,18 @@ export function createThemeShell({
     const looks = look?.theme?.windows ?? {};
     const client = useQueryClient();
     const search = useSearchRows();
+    const frame = useRef<HTMLDivElement | null>(null);
+    const row = useTaskGroups(tasks, area.width, frame, grouped && !(small && hasSwitcher));
+    const groups = new Map<string, Task[]>();
+    const windowRows = row.map((entry): WidgetRow => {
+      if (!Array.isArray(entry)) return { id: entry.id, title: entry.title, icon: entry.icon };
+      const [first] = entry;
+      const program = first?.program ?? '';
+      groups.set(`group:${program}`, entry);
+      return { id: `group:${program}`, title: placeName(looks, program), icon: `page.${program}`, count: entry.length };
+    });
     const given = {
-      lists: { windows: tasks.map(({ id, title, icon }): WidgetRow => ({ id, title, icon })), results: search.rows },
+      lists: { windows: windowRows, results: search.rows },
     };
     const plain = useThemeScope(shell, given);
     const order = useIconOrder();
@@ -286,6 +369,13 @@ export function createThemeShell({
           case 'taskbar.tasks':
             return small && hasSwitcher ? null : undefined;
           case 'taskbar.task': {
+            const group = groups.get(String(node.row?.id));
+            if (group)
+              return (
+                <TaskGroup node={node} tasks={group} picture={picture}>
+                  {children}
+                </TaskGroup>
+              );
             const task = byId.get(String(node.row?.id));
             if (!task || (small && hasSwitcher)) return null;
             return (
@@ -294,6 +384,7 @@ export function createThemeShell({
                 data-task={task.id.slice('window:'.length)}
                 data-active={task.active}
                 data-minimised={task.minimised || undefined}
+                data-flash={task.calls || undefined}
                 data-minimized-app={task.app && task.minimised ? task.app.urn : undefined}
                 aria-pressed={task.active}
                 onClick={task.press}
@@ -326,7 +417,10 @@ export function createThemeShell({
     return (
       <>
         <div
-          ref={listsWindows ? place : undefined}
+          ref={(element) => {
+            frame.current = element;
+            if (listsWindows) place(element);
+          }}
           className="theme-shell"
           inert={ending}
           style={

@@ -152,8 +152,14 @@ export async function loadTheme(
   const asks = presentation.questions;
   const twice = presentation.open === 'double-click';
   const corner = presentation.notifications === 'balloon';
+  const grouped = presentation.tasks === 'grouped';
   let chrome: Chrome = {
-    text: JSON.stringify([windows && [shell, start, frame, menus, manifest.icons, twice, corner], question, asks, question && manifest.icons]),
+    text: JSON.stringify([
+      windows && [shell, start, frame, menus, manifest.icons, twice, corner, grouped],
+      question,
+      asks,
+      question && manifest.icons,
+    ]),
     source: { asset },
   };
   if (before?.chrome.text === chrome.text) chrome = before.chrome;
@@ -167,7 +173,7 @@ export async function loadTheme(
       (question || asks) && import('../shell/question'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
-    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, menus });
+    if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
     if (frame && frames) chrome.window = frames.createWindowFrame({ ...parts, nodes: frame });
   }
   const covering = sessionTemplates.flatMap((name) => (templates[name] ? [[name, templates[name]] as const] : []));

@@ -16,6 +16,8 @@ export type PageFrame = {
   bars?: Partial<Record<WindowBar, HTMLElement>>;
   /** Takes the place of a bar of the frame until the returned function is called. */
   bringBar?: (bar: WindowBar) => () => void;
+  /** Something waits here. Shown only while the window is not in use. */
+  callFor?: () => void;
 };
 
 /** Set only for a page inside a themed window. Without it a page fills the screen, as in the default look. */

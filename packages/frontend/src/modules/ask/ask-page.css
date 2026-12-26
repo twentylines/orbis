@@ -134,6 +134,7 @@
 .ask-found [part~="list.item.detail"] {
   overflow: hidden;
   line-height: 1.4;
+  text-box: normal;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

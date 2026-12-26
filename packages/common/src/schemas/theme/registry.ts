@@ -282,6 +282,8 @@ export const states = {
   moving: ':is([data-moving="true"])',
   opening: ':is([data-flight="opening"])',
   closing: ':is([data-flight="closing"])',
+  flash: ':is([data-flash="true"])',
+  group: ':is([data-group="true"])',
   starting: ':is([data-starting="true"])',
   dragging: ':is([data-dragging="true"])',
   running: ':is([data-status="running"])',
@@ -382,9 +384,10 @@ const named = {
   },
   'taskbar.tasks': { about: 'The open windows in the bar.', template: { in: shell } },
   'taskbar.task': {
-    about: 'One open window in the bar. Click focuses, a second click minimises.',
-    states: ['active', 'minimised', 'busy'],
-    pieces: ['icon', 'label'],
+    about:
+      'One open window in the bar. Click focuses, a second click minimises. [flash] while something waits in a window behind others. [group] stands for {count} windows and opens a list of them.',
+    states: ['active', 'minimised', 'busy', 'flash', 'group', 'open'],
+    pieces: ['icon', 'label', 'count'],
     template: { in: shell, within: 'windows', control: true },
   },
   'taskbar.switcher': {
@@ -787,6 +790,11 @@ export const presentation = {
   },
   notifications: { about: 'Where messages appear: toast as today, balloon at the tray.', values: ['toast', 'balloon'] },
   home: { about: 'Home is a page, a window, or the desktop itself with icons.', values: ['page', 'window', 'desktop'] },
+  tasks: {
+    about:
+      'Buttons of the taskbar: one for each window, or those of one page together once they no longer fit. For that taskbar.task needs a min-width.',
+    values: ['single', 'grouped'],
+  },
   windows: { about: 'Windows lie freely, or one fills the space at a time. Phones start with one.', values: ['free', 'single'] },
   saving: { about: 'Settings are saved as today, or with OK, Cancel and Apply in every window.', values: ['at-once', 'ok-cancel-apply'] },
   open: { about: 'Icons on the desktop open with one or two clicks. Touch always needs one.', values: ['click', 'double-click'] },
@@ -934,7 +942,11 @@ const appFields = {
 } as const;
 /** Lists for <repeat>. Inside one, its fields are used by their short name: {title}. */
 export const lists = {
-  windows: { about: 'Open windows, in the order they were opened.', limit: 40, fields: { title: 'text', icon: 'image' } },
+  windows: {
+    about: 'Open windows, in the order they were opened. count is only there for several in one button, which "tasks": "grouped" allows.',
+    limit: 40,
+    fields: { title: 'text', icon: 'image', count: 'number' },
+  },
   pages: { about: 'The Orbis pages.', limit: 12, fields: { title: 'text', icon: 'image', detail: 'text' } },
   apps: {
     about: 'Installed apps that can be opened.',

@@ -89,6 +89,7 @@ const live = (change: Partial<AssistantLive['message'] & object>, running = true
 const sent = (method: string, part: string) => request.mock.calls.filter(([url, init]) => init?.method === method && url.includes(part));
 
 beforeEach(() => {
+  callFor.mockClear();
   state.ready = true;
   localStorage.clear();
   saved = undefined;
@@ -149,7 +150,8 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const frame = { wide: true, categories: 'windows' as const, inUse: () => true };
+const callFor = vi.fn();
+const frame = { wide: true, categories: 'windows' as const, inUse: () => true, callFor };
 const show = (question = '', address = '/ask') => {
   if (question) fillAskWindow(question);
   const router = createMemoryRouter(
@@ -219,6 +221,7 @@ it('changes something only after a click', async () => {
   await waitFor(() => expect(streams).toHaveLength(1));
   live({ parts: [{ ...action }] }, true);
   const box = await screen.findByRole('region', { name: 'Restart an app' });
+  expect(callFor).toHaveBeenCalledOnce();
   expect(within(box).getByText('jellyfin:store')).toBeInTheDocument();
   expect(sent('POST', '/actions/')).toHaveLength(0);
   await userEvent.click(within(box).getByRole('button', { name: 'Allow: Restart an app' }));

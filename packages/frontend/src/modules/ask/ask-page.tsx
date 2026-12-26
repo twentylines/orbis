@@ -67,6 +67,15 @@ function AskWindow() {
     return onQuestion(() => fill.current?.());
   }, []);
 
+  const waits = ask.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'waiting'));
+  const call = usePageFrame()?.callFor;
+  const before = useRef({ waits, working: ask.working });
+  useEffect(() => {
+    const { current: last } = before;
+    if ((waits && !last.waits) || (last.working && !ask.working)) call?.();
+    before.current = { waits, working: ask.working };
+  }, [waits, ask.working, call]);
+
   if (!ask.ai) return <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />;
 
   const open = (id: string) => {

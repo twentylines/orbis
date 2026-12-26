@@ -4,6 +4,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import type { Look } from '../active-look';
 import type { PageWindow, PageWorkspace } from '../workspace/page-workspace';
+import { callFor } from '../workspace/attention';
 import { Around } from '../workspace/themed-dashboard';
 import { monthWeeks } from './clock-calendar';
 import { createThemeShell } from './theme-shell';
@@ -23,7 +24,12 @@ vi.mock('@/desktop/app-launcher', () => ({
   useOpenApps: () => ({ apps: world.apps, place: () => undefined }),
 }));
 vi.mock('@/desktop/app-window-area', () => ({ useAppWindowArea: () => ({ x: 0, y: 0, width: world.width, height: 700 }) }));
-vi.mock('@/desktop/window-stack', () => ({ useTopWindow: () => world.top, startWindowStack: () => undefined, windowOrder: () => [] }));
+vi.mock('@/desktop/window-stack', () => ({
+  useTopWindow: () => world.top,
+  topWindow: () => world.top,
+  startWindowStack: () => undefined,
+  windowOrder: () => [],
+}));
 vi.mock('@/desktop/cluster', () => ({ ClusterConnection: () => null, ClusterSwitcher: () => null, ClusterProvider: () => null }));
 vi.mock('@/desktop/command-search', () => ({ CommandSearch: () => null }));
 vi.mock('@/desktop/desktop-task-link', () => ({ DesktopTaskLink: () => null }));
@@ -68,7 +74,7 @@ const bar = `<slot name="windows"/><part name="taskbar"><part name="taskbar.star
 const page = (key: string, title: string, minimised = false) => ({ key, title, page: 'monitor', minimised, instance: 1 }) as unknown as PageWindow;
 const workspace = { toggle: vi.fn(), minimise: vi.fn(), focus: vi.fn(), subscribe: () => () => undefined, read: () => none, openPage: vi.fn() };
 const none: PageWindow[] = [];
-const shellOf = (shell = bar, start?: string, corner = false) => {
+const shellOf = (shell = bar, start?: string, corner = false, grouped = false) => {
   const parsed = checkTemplate(shell, 'shell');
   expect(parsed.messages.filter(({ level }) => level === 'error')).toEqual([]);
   return createThemeShell({
@@ -78,6 +84,7 @@ const shellOf = (shell = bar, start?: string, corner = false) => {
     icons: {},
     twice: false,
     corner,
+    grouped,
   });
 };
 const client = new QueryClient();
@@ -126,6 +133,45 @@ test('pages and apps stand in one row, and a click on the one in front puts it a
   press('Gitea');
   expect(app.show).toHaveBeenCalledOnce();
   expect(screen.queryByText('minimised apps')).toBeNull();
+});
+
+test('windows of one page share a button once the bar is full, and it opens a list of them', async () => {
+  const wide = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+    const row = this.closest('[part~="taskbar.tasks"]');
+    const at = row ? [...row.querySelectorAll('[part~="taskbar.task"]')].indexOf(this) : -1;
+    return new DOMRect(at < 0 ? 0 : at * 100, 0, at < 0 ? 250 : 100, 20);
+  });
+  const Shell = shellOf(bar.replace('{title}', '{title}<if data="count"> {count}</if>'), undefined, false, true);
+  const windows = [page('monitor.usage', 'Usage'), page('store', 'Store'), page('monitor.sensors', 'Sensors')].map((one) =>
+    one.key === 'store' ? { ...one, page: 'store' as const } : one,
+  );
+  const { container, rerender } = render(around(Shell, windows));
+  const buttons = () => [...container.querySelectorAll('[part~="taskbar.task"]')].map((button) => button.textContent);
+  expect(buttons()).toEqual(['Monitor 2', 'Store']);
+  const group = screen.getByRole('button', { name: 'Monitor, 2 windows' });
+  expect(group.dataset).toMatchObject({ group: 'true', tasks: 'page:monitor.usage page:monitor.sensors' });
+  fireEvent.keyDown(group, { key: 'Enter' });
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Sensors' }));
+  expect(workspace.toggle).toHaveBeenCalledWith('monitor.sensors');
+  rerender(around(Shell, windows.slice(0, 2)));
+  expect(buttons()).toEqual(['Usage', 'Store']);
+  wide.mockRestore();
+});
+
+test('a window behind others calls until somebody looks at it', () => {
+  world.top = 'page:store';
+  const Shell = shellOf();
+  const windows = [page('monitor', 'Monitor'), page('store', 'Store')];
+  const { rerender } = render(around(Shell, windows));
+  act(() => {
+    callFor('page:monitor');
+    callFor('page:store');
+  });
+  const flashes = (name: string) => screen.getByRole('button', { name }).dataset.flash;
+  expect([flashes('Monitor'), flashes('Store')]).toEqual(['true', undefined]);
+  world.top = 'page:monitor';
+  rerender(around(Shell, [...windows]));
+  expect(flashes('Monitor')).toBeUndefined();
 });
 
 test('the desktop button brings back only what it put away', () => {

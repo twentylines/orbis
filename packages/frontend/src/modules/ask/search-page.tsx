@@ -123,6 +123,11 @@ function SearchWindow() {
   const at = Math.min(marked, Math.max(0, found.length - 1));
 
   const { doing } = ask;
+  const call = usePageFrame()?.callFor;
+  const ended = doing !== undefined && doing.stage !== 'asking' && doing.stage !== 'working';
+  useEffect(() => {
+    if (ended) call?.();
+  }, [ended, call]);
   const keys = (event: KeyboardEvent<HTMLInputElement>) => {
     if (isComposingInput(event.nativeEvent)) return;
     const step = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0;

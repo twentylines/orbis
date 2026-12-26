@@ -26,7 +26,8 @@ export function followWindows({ window: shape, ms }: Motion): () => void {
     shown: !element.hidden,
     maximised: element.dataset.maximised === 'true',
   });
-  const button = (id: string) => document.querySelector<HTMLElement>(`[data-task="${CSS.escape(id)}"]`)?.getBoundingClientRect();
+  const button = (id: string) =>
+    document.querySelector<HTMLElement>(`[data-task="${CSS.escape(id)}"], [data-tasks~="${CSS.escape(id)}"]`)?.getBoundingClientRect();
   const measure = () => {
     for (const { id, element } of allWindows()) if (!element.hidden && !flights.has(id)) seen.set(id, look(element));
   };
