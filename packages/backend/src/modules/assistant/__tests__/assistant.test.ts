@@ -254,6 +254,17 @@ beforeEach(async () => {
     for await (const chunk of request) body += chunk;
     const route = String(request.url);
     asked.push(route);
+    if (route === '/v2/assistant/disks') return void response.end(JSON.stringify({ devices: [{ device: '/dev/vdb', filesystem: 'xfs' }] }));
+    if (route === '/v2/assistant/command') {
+      if (JSON.parse(body).command === 'systemctl restart example')
+        return void response.writeHead(409).end(JSON.stringify({ error: 'Use the service’s own name.' }));
+      if (JSON.parse(body).command === 'sleep 5')
+        return void response.end(JSON.stringify({ exit: -1, output: 'starting', uncertain: true, hint: 'The command reached its time limit.' }));
+      received(JSON.parse(body));
+      if (JSON.parse(body).command === 'sleep 20') return;
+      response.end(JSON.stringify({ exit: 0, output: 'ready\nAPI_KEY=private-marker' }));
+      return;
+    }
     if (route === '/v1/orbis/power') {
       if (!body) {
         if (powerJob !== undefined) return void response.end(JSON.stringify({ job: powerJob }));
@@ -2315,4 +2326,96 @@ it('accepts only the inline private answer for the selected action and never put
   await ended(id);
   expect(received).toHaveBeenCalledExactlyOnceWith('browser', { ...restore, password });
   expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
+});
+
+it('checks a password separately from Full access and runs only the reviewed command', async () => {
+  await enable();
+  await send('POST', '/full', { allow: true });
+  const input = { access: 'root', reason: 'Check file permissions', changes: 'Set permissions', command: 'chmod 600 /etc/example' };
+  const auth = vi.mocked(app.get(AuthService).verifySensitiveAction);
+  auth.mockResolvedValue(fromPartial(user));
+  expect((await send('POST', '/root', { allow: true })).status).toBe(403);
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', input);
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Fix permissions', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  const [card] = actions(await ended(id));
+  expect(card).toMatchObject({ state: 'waiting', code: input.command, rootCommand: true });
+  if (!card) throw Error('Missing card');
+  expect((await decide(id, card.id, true)).status).toBe(403);
+  expect(received).not.toHaveBeenCalled();
+  expect((await send('POST', '/root', { allow: true, password: 'verify-once', totpCode: '123456' })).ok).toBe(true);
+  expect(auth).toHaveBeenCalledWith(3, 'verify-once', '123456');
+  expect((await decide(id, card.id, true)).ok).toBe(true);
+  expect(received).toHaveBeenCalledExactlyOnceWith(input);
+  expect(JSON.stringify(await read(id))).not.toContain('private-marker');
+  expect((await send('POST', '/root', { allow: false })).ok).toBe(true);
+  expect((await app.get(AssistantService).status(3)).allowsRoot).toBe(false);
+});
+
+it('revoking Commands as root closes the running Host request immediately', async () => {
+  await enable();
+  await send('POST', '/full', { allow: true });
+  await send('POST', '/root', { allow: true, password: 'confirm' });
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', { command: 'sleep 20', access: 'root', reason: 'Test cancellation', changes: 'Wait' });
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Check', program: 'claude:anna', mode: 'full' })).json()) as AssistantConversation;
+  const [card] = actions(await ended(id));
+  if (!card) throw Error('Missing root approval');
+  const running = decide(id, card.id, true);
+  await vi.waitFor(() => expect(received).toHaveBeenCalledWith(expect.objectContaining({ command: 'sleep 20' })));
+  await send('POST', '/root', { allow: false });
+  await running;
+  expect(actions(await ended(id))[0]?.state).toBe('unsure');
+});
+
+it.each(['auto', 'ask', 'unattended'])('names Full access without offering a root card in %s', async (mode) => {
+  await enable();
+  if (mode === 'unattended') await send('POST', '/unattended', { allow: true, password: 'confirm' });
+  let reply = '';
+  program = async ({ key }, say) => {
+    reply = (await use(key, 'run_on_server', { command: 'date', access: 'root', reason: 'Check', changes: 'None' })).text;
+    say({ done: true });
+  };
+  const { id } = (await (await send('POST', '/messages', { text: 'Check', program: 'claude:anna', mode })).json()) as AssistantConversation;
+  expect(actions(await ended(id))).toEqual([]);
+  expect(reply).toContain('Full access');
+  expect(reply).toContain('Commands as root');
+  expect(received).not.toHaveBeenCalled();
+});
+
+it('reads disks from the Host without starting a command', async () => {
+  await enable();
+  let value = '';
+  program = async ({ key }, say) => {
+    value = (await use(key, 'disk_overview')).text;
+    say({ done: true });
+  };
+  const { id } = await ask('Show disks');
+  const message = await ended(id);
+  expect(value).toContain('/dev/vdb');
+  expect(message.parts).toContainEqual(expect.objectContaining({ tool: 'disk_overview', read: expect.stringContaining('xfs') }));
+  expect(asked).not.toContain('/v2/assistant/command');
+});
+
+it.each([
+  ['systemctl restart example', 'failed', 'Use the service’s own name.'],
+  ['sleep 5', 'unsure', 'The command reached its time limit.'],
+])('reports the Host outcome for %s', async (command, state, reason) => {
+  await enable();
+  program = async ({ key }, say) => {
+    await use(key, 'run_on_server', { command, access: 'repair', reason: 'Check maintenance', changes: 'Restart the service' });
+    say({ done: true });
+  };
+  const { id } = await ask('Check');
+  const [card] = actions(await ended(id));
+  if (!card) throw Error('Missing command');
+  expect(card.approval?.effects.warnings).toContain('Closing this page does not stop an approved command.');
+  await decide(id, card.id, true);
+  expect(actions(await ended(id))[0]).toMatchObject({ state, result: expect.stringContaining(reason) });
 });

@@ -10,6 +10,7 @@ import { ToolError } from '../agent-access/agent-input';
 import { planOf } from '../agent-access/agent-effects';
 import { hideSecretLines } from '../agent-access/agent-secrets';
 import { startedAsTask } from '../agent-access/agent-tools';
+import { auditCommand } from './assistant-command';
 import { isAppTool, type AppTools } from './assistant-apps';
 import { isPower, sendPower } from './assistant-power';
 import { applied, isReview } from './assistant-appearance';
@@ -96,9 +97,14 @@ export class AssistantRunner {
       action.result = JSON.stringify(secrets.clean(value));
       action.state = 'done';
     } else if (isAppTool(tool)) {
-      if (tool === 'run_on_server') this.logger.info('Assistant running a server command.');
-      const value = await this.apps().run(tool, secrets.resolve(tool, input), api, secrets, signal, plan);
-      action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
+      const run = () => this.apps().run(tool, secrets.resolve(tool, input), api, secrets, signal, plan);
+      const value = tool === 'run_on_server' ? await auditCommand(this.logger, userId, 'Assistant', input, run) : await run();
+      action.state =
+        isRecord(value) && 'uncertain' in value && value.uncertain
+          ? 'unsure'
+          : isRecord(value) && 'exit' in value && typeof value.exit === 'number' && value.exit !== 0
+            ? 'failed'
+            : 'done';
       action.result = JSON.stringify(secrets.clean(value, input.app ? String(input.app) : undefined));
     } else {
       const answer = isPower(tool)

@@ -93,6 +93,7 @@ fn answered(good: u16, result: io::Result<Value>) -> Response {
 
 impl Host {
     pub fn new(config: Config, program: PathBuf) -> Arc<Self> {
+        assistant::command::cleanup(&config.state);
         let state = &config.state.join("state");
         // Only servers that had an earlier Orbis have it already.
         let _ = crate::files::directory(state, 0o700);
@@ -152,6 +153,7 @@ impl Host {
             ("GET", "/v1/processes") => answer(self.processes.read()),
             ("GET", "/v1/sensors") => answer(self.sensors.read()),
             ("GET", "/v1/ai-usage") => answered(200, self.ai_usage.read()),
+            ("GET", "/v2/assistant/disks") => answered(200, crate::disk::overview()),
             ("GET", "/v1/drives") => answer(self.drives.read()),
             ("GET", "/v1/orbis/power") => answer(orbis_power::status(&self.config)),
             ("POST", "/v1/orbis/power") if field("action") == "reboot" => {
@@ -330,7 +332,7 @@ impl Host {
     fn serve(&self, mut stream: UnixStream) {
         let limit = || Instant::now() + Duration::from_secs(10);
         let response = match Request::read(&mut stream, BODY, limit()) {
-            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v1/assistant/command") => {
+            Ok(request) if (request.method.as_str(), request.path.as_str()) == ("POST", "/v2/assistant/command") => {
                 answered(
                     200,
                     assistant::command::run(&self.config, &request.json().unwrap_or_default(), &stream),

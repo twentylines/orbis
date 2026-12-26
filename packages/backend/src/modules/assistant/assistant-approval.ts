@@ -1,4 +1,5 @@
 import { actionFor } from '../agent-access/orbis-actions';
+import { rootWarning } from './assistant-command';
 import { backupRequired } from './assistant-policy';
 import { isAppTool, commandCode } from './assistant-apps';
 import { isPower, powerActions } from './assistant-power';
@@ -59,7 +60,15 @@ export async function approval(
 ): Promise<AssistantAction> {
   const { tool, input, plan, review = [] } = suggestion;
   const power = isPower(tool) ? powerActions[tool] : undefined;
-  const title = power?.title ?? words(isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name));
+  const server = tool === 'run_on_server';
+  const rootCommand = server && input.access === 'root';
+  const title = server
+    ? rootCommand
+      ? 'Run as root on server'
+      : input.access === 'repair'
+        ? 'Repair server'
+        : 'Inspect server'
+    : (power?.title ?? words(isReview(tool) ? `${reviews[tool]}: ${subject?.name}` : describeAction(tool, input, subject?.name)));
   const manifest = tool === 'save_widget_draft' && isRecord(input.files) ? JSON.parse(String(input.files['widget.json'])) : null;
   const targetId = String(input.app ?? input.id ?? input.store ?? input.drive ?? manifest?.id ?? input.name ?? 'orbis');
   const kind: AssistantApproval['target']['kind'] = tool.includes('theme')
@@ -247,6 +256,8 @@ export async function approval(
     (!named && !power && agentTools[tool]?.destructive === true);
   const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
+  if (rootCommand) warnings.push(rootWarning);
+  if (server) warnings.push('Closing this page does not stop an approved command.');
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');
   if (tool === 'update_all_apps') warnings.push('Your apps are not available for a moment.');
   else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);
@@ -264,7 +275,8 @@ export async function approval(
     ...(isAppTool(tool) ? { code: commandCode(input) } : {}),
     subject: subject ? { ...subject, name: words(subject.name) } : undefined,
     details,
-    destructive: Boolean(power) || irreversible,
+    ...(rootCommand && { rootCommand }),
+    destructive: rootCommand || Boolean(power) || irreversible,
     state: 'waiting',
     at: Date.now(),
     approval: { tool, target, changes, access, effects, revision },

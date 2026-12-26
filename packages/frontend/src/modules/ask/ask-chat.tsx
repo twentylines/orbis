@@ -1,3 +1,4 @@
+import { RootCommands } from '../assistant/root-commands';
 import {
   IconActivity,
   IconAlertTriangle,
@@ -65,8 +66,28 @@ const phaseWords = (phase: string) => {
   return plain.charAt(0).toUpperCase() + plain.slice(1);
 };
 const wentWrong = (state: AssistantAction['state']) => state === 'failed' || state === 'unsure' || state === 'expired';
+function resultOf(action: AssistantAction) {
+  const { result } = action;
+  if (!result || action.approval?.tool !== 'run_on_server') return result;
+  try {
+    const value = JSON.parse(result);
+    if (typeof value?.exit !== 'number' || typeof value.output !== 'string') return result;
+    return [
+      value.exit < 0 ? 'Exit status unknown' : `Exit status ${value.exit}`,
+      typeof value.hint === 'string' && value.hint,
+      typeof value.backup === 'string' && value.backup && `Saved copy at ${value.backup}`,
+      value.cut && !value.output.includes('[Middle of output omitted]') && 'Some output was omitted.',
+      value.output,
+    ]
+      .filter(Boolean)
+      .join('\n');
+  } catch {
+    return result;
+  }
+}
+
 const saidOf = (one: Seen) =>
-  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', one.result].filter(Boolean).join('\n\n');
+  one.type === 'tool' ? one.read : [one.code, wentWrong(one.state) ? endings[one.state as 'failed'] : '', resultOf(one)].filter(Boolean).join('\n\n');
 
 /** The assistant did the same thing again, and then it worked. */
 const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
@@ -79,17 +100,17 @@ const wasRepeated = (one: Seen, parts: readonly AssistantPart[]) =>
 /** What was looked at or done without a question, as small tiles. A press shows the details. */
 function Looks({
   looks,
-  parts,
+  parts = [],
   busy,
   nameOf,
   onPage,
 }: {
   looks: readonly Seen[];
   /** The whole answer. */
-  parts: readonly AssistantPart[];
+  parts?: readonly AssistantPart[];
   busy: boolean;
-  nameOf: NameOf;
-  onPage: OpenPage;
+  nameOf?: NameOf;
+  onPage?: OpenPage;
 }) {
   const [shown, setShown] = useState<number>();
   const id = useId();
@@ -105,7 +126,7 @@ function Looks({
           const tool = one.type === 'action' ? one.approval?.tool : one.tool;
           const text = saidOf(one);
           const reading = did ? did.state === 'running' : !page && busy && index === looks.length - 1;
-          const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
+          const about = subject && ((subject.app && nameOf?.(subject.app)) ?? subject.name);
           const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
           const phase = did?.state === 'running' && did.progress?.phase;
           const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
@@ -128,7 +149,7 @@ function Looks({
                       ? `${name}, ${title}`
                       : name
               }
-              onClick={() => (page ? onPage(page) : setShown(shown === index ? undefined : index))}
+              onClick={() => (page ? onPage?.(page) : setShown(shown === index ? undefined : index))}
             >
               {reading ? (
                 <AskSpinner size={18} />
@@ -244,6 +265,18 @@ function Permission({
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
   const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
+  const allow = (
+    <button
+      part="button"
+      type="button"
+      data-yes=""
+      disabled={pending}
+      aria-label={`${verb}: ${title}`}
+      onClick={() => onDecide(action, true, always)}
+    >
+      {verb}
+    </button>
+  );
   return (
     <section
       part={isBare ? undefined : 'chat.permission'}
@@ -307,16 +340,7 @@ function Permission({
         <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
-          <button
-            part="button"
-            type="button"
-            data-yes=""
-            disabled={pending}
-            aria-label={`${verb}: ${title}`}
-            onClick={() => onDecide(action, true, always)}
-          >
-            {verb}
-          </button>
+          {action.rootCommand ? <RootCommands>{allow}</RootCommands> : allow}
           <button part="button" type="button" disabled={pending} aria-label={`Decline: ${title}`} onClick={() => onDecide(action, false)}>
             Decline
           </button>
@@ -327,6 +351,8 @@ function Permission({
             </label>
           ) : null}
         </div>
+      ) : approval?.tool === 'run_on_server' && action.result && state !== 'running' ? (
+        <Looks looks={[{ ...action, title: 'Command result' }]} busy={false} />
       ) : (
         <Steps action={action} />
       )}

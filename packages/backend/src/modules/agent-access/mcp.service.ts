@@ -1,3 +1,4 @@
+import { auditCommand } from '../assistant/assistant-command';
 import { interruptible } from '../assistant/assistant-apps';
 import type { Secrets } from '../assistant/assistant-secrets';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -178,6 +179,11 @@ export class McpService {
     const tool = known(name, agent);
     const outside = !agent.person && !agent.confirmed;
     const catalogue = outside && (name === 'list_orbis_actions' || name === 'run_orbis_action');
+    if (name === 'run_on_server' && outside && (agent.access !== 'full' || !agent.rights.includes('server-commands')))
+      return answer(
+        'Choose Full Control and turn on "Run commands on this server" in Settings > Integrations > Permissions for this connection.',
+        true,
+      );
     if (!tool || (!catalogue && !allows(agent.access, tool.access)))
       return answer(
         `The key "${agent.name}" may not use ${name}. The user can connect this app again with more access in Orbis, under Settings, Integrations.`,
@@ -245,7 +251,12 @@ export class McpService {
       const resolved = name !== 'run_orbis_action' && agent.confirmed && agent.secrets ? agent.secrets.resolve(name, values) : values;
       const operations = this.operations;
       let result = await tool.run(resolved, {
-        operate: operations ? (tool, input) => operations.run(tool, input, agent, api) : undefined,
+        operate: operations
+          ? (tool, input) => {
+              const run = () => operations.run(tool, input, agent, api);
+              return tool === 'run_on_server' ? auditCommand(this.logger, agent.userId, agent.name, input, run) : run();
+            }
+          : undefined,
         resolveProof: agent.confirmed && agent.secrets ? () => agent.secrets?.resolve(name, values).proof as Record<string, string> : undefined,
         privateText: agent.secrets ? (text) => agent.secrets?.capture(text, app) ?? HIDDEN : undefined,
         privateValue: agent.secrets ? (key, value) => agent.secrets?.setting(key, value, app) ?? HIDDEN : undefined,
