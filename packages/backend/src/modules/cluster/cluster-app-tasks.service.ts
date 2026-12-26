@@ -41,7 +41,7 @@ const eventOf = ({ id, appUrn, action, server }: RemoteTask) => ({ requestId: id
 
 /** Whether the paired server certainly did nothing. Once a request may have arrived, only that server can tell. */
 export const nothingHappened = (error: unknown) =>
-  error instanceof ClusterNotCarriedOutException || (error instanceof HttpException && !(error instanceof ServiceUnavailableException));
+  error instanceof ClusterNotCarriedOutException || (error instanceof HttpException && error.getStatus() < 500);
 export const isUnsupported = (error: unknown) => error instanceof ClusterNotCarriedOutException && error.detail === UNSUPPORTED_COMMAND;
 
 function refusal(error: unknown, server: string) {
@@ -139,7 +139,7 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   private async inventory(server: Server) {
     try {
-      const { answer } = await this.state.ask(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing);
+      const answer = await this.state.send(server.id, { action: 'read', resource: 'apps', params: {} }, server.pairing);
       return clusterAppInventory(answer);
     } catch (error) {
       throw nothingHappened(error) ? new ServiceUnavailableException(refusal(error, server.name)) : error;

@@ -120,7 +120,7 @@ function readInventory(value: unknown): Inventory | undefined {
 
 /**
  * Lets paired servers open each other's apps. The admin server reads the apps of its members whenever it needs them.
- * A member cannot ask the admin server for anything, so that one sends its own list along the same signed way.
+ * The main server sends its own inventory to managed servers.
  */
 @Injectable()
 export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
@@ -216,9 +216,8 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
     await Promise.all(
       asked.map(async ([pairing, id]) => {
         try {
-          const { answer, signed } = await this.state.ask(id, { action: 'offer-apps', hash }, pairing);
-          if (!signed || !isRecord(answer) || typeof answer.wanted !== 'boolean')
-            throw new ClusterNotCarriedOutException('Unknown answer.', 'refused');
+          const answer = await this.state.send(id, { action: 'offer-apps', hash }, pairing);
+          if (!isRecord(answer) || typeof answer.wanted !== 'boolean') throw new ClusterNotCarriedOutException('Unknown answer.', 'refused');
           if (answer.wanted) await this.state.send(id, { action: 'share-apps', share }, pairing);
         } catch (error) {
           if (error instanceof ClusterNotCarriedOutException && error.kind !== 'unreachable') this.paused.set(pairing, Date.now() + refusedPause);
@@ -343,7 +342,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
     if (!inCharge(state)) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const pairing = this.pairing(state, id);
     try {
-      const { answer } = await this.state.ask(id, { action: 'read', resource: 'apps', params: {} }, pairing);
+      const answer = await this.state.send(id, { action: 'read', resource: 'apps', params: {} }, pairing);
       const inventory = readInventory(answer);
       if (!inventory) throw new BadGatewayException('The paired server sent an app list that cannot be read. Update Orbis on it, then try again.');
       if (this.pairing(await this.state.read(), id) !== pairing) throw new NotFoundException('The pairing with this server changed.');

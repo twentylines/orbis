@@ -3,8 +3,8 @@ import { lookup } from 'node:dns/promises';
 import https from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { clusterCertificate } from './cluster-certificate';
-import { clusterRequest } from './cluster-transport';
+import { post } from './cluster-transport';
+import { confirmedCertificate } from '@/common/confirmed-certificate';
 import { clusterTlsFixture } from './cluster-tls.fixture';
 
 vi.unmock('node:fs');
@@ -22,12 +22,7 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
-const certificate = (pem: string) =>
-  clusterCertificate({
-    peerCertificatePem: pem,
-    peerCertificateSha256: createHash('sha256').update(new X509Certificate(pem).raw).digest('hex'),
-    confirmPeerCertificate: true,
-  });
+const certificate = (pem: string) => confirmedCertificate(pem, createHash('sha256').update(new X509Certificate(pem).raw).digest('hex'));
 
 async function tlsTest(
   cert: string,
@@ -66,12 +61,11 @@ async function tlsTest(
   }
 }
 const send = (port: string, pem?: string, hostname = 'source.example.test') =>
-  clusterRequest(
+  post(
     `https://${hostname}:${port}`,
     '/api/cluster/peer',
     { code: 'disposable-pairing-code', secret: 'disposable-secret' },
-    {},
-    false,
+
     pem ? certificate(pem) : undefined,
   );
 
@@ -128,7 +122,7 @@ it('refuses mixed/private-public DNS or HTTP-with-certificate before opening any
     { address: '8.8.8.8', family: 4 },
   ];
   await expect(send('8443', fixture.root)).rejects.toThrow('public targets are refused');
-  await expect(clusterRequest('http://192.168.20.5', '/api/cluster/peer', {}, {}, true, certificate(fixture.root))).rejects.toThrow('requires HTTPS');
+  await expect(post('http://192.168.20.5', '/api/cluster/peer', {}, certificate(fixture.root))).rejects.toThrow('requires HTTPS');
   expect(request).not.toHaveBeenCalled();
 });
 it('bounds an unresolved DNS request without opening a TLS connection', async () => {

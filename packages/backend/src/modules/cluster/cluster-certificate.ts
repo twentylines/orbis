@@ -16,24 +16,6 @@ export const clusterCertificateTrustSchema = type({
 export type ClusterCertificateTrust = typeof clusterCertificateTrustSchema.infer;
 export type ClusterCertificate = Readonly<{ pem: string; sha256: string }>;
 
-export function clusterCertificate(
-  input: {
-    peerCertificatePem?: unknown;
-    peerCertificateSha256?: unknown;
-    confirmPeerCertificate?: unknown;
-  },
-  now = Date.now(),
-): ClusterCertificate | undefined {
-  const { peerCertificatePem: pem, peerCertificateSha256: fingerprint, confirmPeerCertificate: confirmed } = input;
-  return confirmedCertificate(
-    pem,
-    fingerprint,
-    confirmed,
-    now,
-    'Upload one current public peer certificate and confirm its SHA-256 fingerprint on that server. Never upload a private key.',
-  );
-}
-
 /** Names one pairing. The same two servers paired again get another one. */
 export const pairingId = (adminId: string, memberId: string, secret: string) => sha256Hex(JSON.stringify({ adminId, memberId, secret }));
 
@@ -60,5 +42,5 @@ export function pairedClusterCertificate(
     trust.generation !== pairingId(adminId, peer.id, peer.secret)
   )
     throw new ConflictException('The approved certificate no longer matches this paired server. Remove it and pair again.');
-  return clusterCertificate({ peerCertificatePem: trust.pem, peerCertificateSha256: trust.sha256, confirmPeerCertificate: true });
+  return confirmedCertificate(trust.pem, trust.sha256);
 }

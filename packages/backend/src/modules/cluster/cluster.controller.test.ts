@@ -41,7 +41,6 @@ describe('cluster installation authorization', () => {
   afterAll(async () => app.close());
   beforeEach(() => {
     cluster.command.mockReset();
-    cluster.invite.mockReset();
   });
   const payload = { action: 'install-app', payload: { urn: 'tools:target', form: { port: 18765 } } };
 
@@ -59,44 +58,6 @@ describe('cluster installation authorization', () => {
     expect(response.headers['cache-control']).toBe('private, no-store');
     expect(response.body).toEqual(expected);
     expect(platform.paired).toHaveBeenCalledWith('http://dashboard.fixture-tailnet.ts.net', expect.objectContaining({ operator: false }));
-  });
-
-  it('protects new trust with operator session, same origin and exact actor forwarding', async () => {
-    const body = {};
-    const endpoint = '/cluster/invite';
-    const base = request(app.getHttpServer());
-    expect((await base.post(endpoint).send(body)).status).toBe(401);
-    expect((await base.post(endpoint).set('Authorization', 'Bearer forward').send(body)).status).toBe(401);
-    for (const role of ['guest', 'cli'])
-      expect(
-        (
-          await base
-            .post(endpoint)
-            .set('Authorization', `Bearer ${role}`)
-            .set('Host', 'orbis.example')
-            .set('Origin', 'http://orbis.example')
-            .send(body)
-        ).status,
-      ).toBe(403);
-    expect(
-      (
-        await base
-          .post(endpoint)
-          .set('Authorization', 'Bearer operator')
-          .set('Host', 'orbis.example')
-          .set('Origin', 'https://other.example')
-          .send(body)
-      ).status,
-    ).toBe(403);
-    expect(cluster.invite).not.toHaveBeenCalled();
-    const response = await base
-      .post(endpoint)
-      .set('Authorization', 'Bearer operator')
-      .set('Host', 'orbis.example')
-      .set('Origin', 'http://orbis.example')
-      .send(body);
-    expect(response.status).toBe(201);
-    expect(cluster.invite).toHaveBeenCalledWith(body, 1);
   });
 
   it('requires an operator browser session and matching origin before dispatching an install', async () => {

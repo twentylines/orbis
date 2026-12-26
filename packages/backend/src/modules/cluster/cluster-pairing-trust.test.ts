@@ -6,8 +6,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from 'vite
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
-import { bindClusterCertificate, clusterCertificate } from './cluster-certificate';
+import { bindClusterCertificate } from './cluster-certificate';
 import { clusterRequest } from './cluster-transport';
+import { confirmedCertificate } from '@/common/confirmed-certificate';
 import { clusterTlsFixture } from './cluster-tls.fixture';
 
 vi.unmock('node:fs');
@@ -26,7 +27,9 @@ afterAll(() => fixture?.remove());
 beforeEach(async () => {
   vi.clearAllMocks();
   root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-cluster-trust-'));
-  config = { get: (key: string) => (key === 'directories' ? { dataDir: root } : { localDomain: 'fixture.lan' }) } as unknown as ConfigurationService;
+  config = {
+    get: (key: string) => (key === 'directories' ? { dataDir: root } : { internalIp: '192.168.40.11', localDomain: 'fixture.lan' }),
+  } as unknown as ConfigurationService;
   state = new ClusterStateService(config);
   service = new ClusterService(...([state] as unknown as ConstructorParameters<typeof ClusterService>));
 });
@@ -37,22 +40,11 @@ afterEach(async () => {
 const pin = () => createHash('sha256').update(new X509Certificate(fixture.root).raw).digest('hex');
 const pair = (secret = 'a'.repeat(64)) =>
   state.transaction((value) => {
-    const certificate = clusterCertificate({ peerCertificatePem: fixture.root, peerCertificateSha256: pin(), confirmPeerCertificate: true });
-    if (!certificate) throw new Error('Expected a certificate');
+    const certificate = confirmedCertificate(fixture.root, pin());
     value.peers = [
       { id: memberId, name: 'Joining', url, secret, insecureLan: false, tls: bindClusterCertificate(certificate, value.id, memberId, url, secret) },
     ];
   });
-
-it('issues only actor-bound account codes', async () => {
-  for (const body of [{ password: 'fixture' }, { ownerId: 2 }, { authVersion: 1 }, { allowLegacy: true }])
-    await expect(service.invite(body, 1)).rejects.toThrow('only the requested');
-  for (const actor of [undefined, 0, -1, 1.5, Number.NaN]) await expect(service.invite({}, actor as number)).rejects.toThrow('operator account');
-  const invitation = await service.invite({}, 1);
-  expect(invitation.code).toMatch(/^[A-F0-9]{24}$/);
-  expect((await state.read()).invite).toMatchObject({ ownerId: 1, authVersion: 2 });
-  expect((await state.read()).role).toBe('standalone');
-});
 
 it('keeps the exact member certificate and secret private, and uses the certificate for that member', async () => {
   await state.create('Fixture cluster', 'Primary');
@@ -106,7 +98,7 @@ it('rejects expired persisted trust before network access, and rejects unknown p
   vi.mocked(clusterRequest).mockClear();
   const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.parse(new X509Certificate(fixture.root).validTo));
   try {
-    await expect(service.read(memberId, 'containers')).rejects.toThrow('current public');
+    await expect(service.read(memberId, 'containers')).rejects.toThrow('invalid or expired');
   } finally {
     clock.mockRestore();
   }
@@ -135,6 +127,6 @@ it('removal deletes member trust; re-pair creates a new generation and old state
   expect((await legacy.read()).peers[0]?.tls).toBeUndefined();
   vi.mocked(clusterRequest).mockClear();
   await service.read(memberId, 'containers');
-  expect(vi.mocked(clusterRequest).mock.calls[0]?.[4]).toBe(true);
+  expect(vi.mocked(clusterRequest).mock.calls[0]?.[3].packet.data).toBeTruthy();
   expect(vi.mocked(clusterRequest).mock.calls[0]?.[5]).toBeUndefined();
 });

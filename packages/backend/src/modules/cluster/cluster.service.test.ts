@@ -6,7 +6,7 @@ import { ClusterService } from './cluster.service';
 
 type Dependencies = ConstructorParameters<typeof ClusterService>;
 
-const authority = { pairing: 'pairing', context: { memberId: 'member', adminId: 'admin', nonce: 'n', secret: 's' } };
+const authority = { pairing: 'pairing', from: 'admin' };
 
 const peerFixture = () => {
   const state = mock<Dependencies[0]>();

@@ -1452,15 +1452,14 @@ ${JSON.stringify({ requested, outcomes })}`;
   private async remote(suggestion: Suggestion, id: string, op: 'execute' | 'status' | 'stop', revision?: string) {
     const { remote } = suggestion;
     if (!remote) throw new ToolError('Pairing unavailable.');
-    const result = await this.cluster.ask(
+    const result = await this.cluster.send(
       remote.id,
       { action: 'assistant', op, id, revision, confirmed: op === 'execute' ? !suggestion.automatic : undefined },
       remote.pairing,
     );
-    if (!result.signed || !isRecord(result.answer)) throw new ToolError('The paired answer could not be verified.');
-    if (typeof result.answer.error === 'string')
-      return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.answer.error };
-    const { state, result: text, progress } = result.answer as PeerResult;
+    if (!isRecord(result)) throw new ToolError('The paired answer could not be verified.');
+    if (typeof result.error === 'string') return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.error };
+    const { state, result: text, progress } = result as PeerResult;
     if (!['running', 'failed', 'done', 'unsure', 'declined'].includes(state)) throw new ToolError('The paired result could not be checked.');
     return { state, result: text, progress };
   }
