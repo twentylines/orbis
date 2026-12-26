@@ -69,7 +69,7 @@ export function ClusterArrangementSettings({ cluster, localName }: { cluster: Cl
       ) : null}
       {change.error && !lost ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
       <ConfirmDialog
-        size="sm"
+        size="md"
         isOpen={wish !== null}
         onClose={() => setWish(null)}
         title={wish?.arrangement === 'equal' ? 'Make all servers equal?' : `Make ${nameOf(wish?.mainId)} the main server?`}

@@ -481,7 +481,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     label: 'Server pairing',
     section: 'cluster',
     anchor: 'setting-cluster-pairing',
-    aliases: 'cluster pair join code certificate private ca trust',
+    aliases: 'cluster pair join connect add another server number approve',
     operator: true,
   },
   {

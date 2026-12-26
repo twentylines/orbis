@@ -5,7 +5,8 @@ import { restartApp, startApp, stopApp } from '@/api-client';
 import { useUserContext } from '@/context/user-context';
 import { useAppContext } from '@/context/app-context';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import type { TranslatableError } from '@/types/error.types';
 import type { AppCommand } from './search-intent';
 import { appMutationInvalidation } from './app-event-cache';
@@ -37,7 +38,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
         if (!open && !mutation.isPending) onClose();
       }}
     >
-      <DialogContent kind="question" busy={mutation.isPending} size="sm">
+      <PressedDialogContent kind="question" busy={mutation.isPending} size="sm">
         <DialogHeader>
           <DialogTitle>
             {labels[request.action]} {request.name}?
@@ -52,14 +53,14 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
         </DialogDescription>
         {error ? <p role="alert">{t(error.message, error.intlParams)}</p> : null}
         <DialogFooter>
-          <Button intent="secondary" disabled={mutation.isPending} onClick={onClose}>
+          <Button data-cancel intent="secondary" disabled={mutation.isPending} onClick={onClose}>
             Cancel
           </Button>
           <Button intent={request.action === 'start' ? 'primary' : 'danger'} loading={mutation.isPending} onClick={() => mutation.mutate()}>
             {labels[request.action]}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

@@ -155,7 +155,9 @@ it('asks to confirm with a question', () => {
     </ConfirmDialog>,
   );
   expectStates('question', part('question'), 'danger');
-  expectStates('button', part('button', part('question.actions')), 'danger');
+  const [cancel, confirm] = parts('button', part('question.actions'));
+  expect(cancel?.textContent).toBe('Cancel');
+  expectStates('button', confirm as HTMLElement, 'danger');
 });
 
 const appWindow = (props: { active?: boolean; mode?: AppWindowMode; launchUrl?: string }) =>

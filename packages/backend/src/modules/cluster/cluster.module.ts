@@ -1,3 +1,4 @@
+import { ClusterIngress, ClusterPeerController } from './cluster-peer.controller';
 import { ThemesModule } from '../themes/themes.module';
 import { ClusterGroupController } from './cluster-group.controller';
 import { ClusterGroupService } from './cluster-group.service';
@@ -20,7 +21,7 @@ import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { SSEModule } from '@/core/sse/sse.module';
 import { TasksModule } from '../tasks/tasks.module';
 import { ClusterController } from './cluster.controller';
-import { ClusterPairingController } from './cluster-pairing.controller';
+import { ClusterPairingController, ClusterPairingPeerController } from './cluster-pairing.controller';
 import { ClusterPairingService } from './cluster-pairing.service';
 import { ClusterService } from './cluster.service';
 import { ClusterStateService } from './cluster-state.service';
@@ -55,9 +56,18 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     TasksModule,
     SSEModule,
   ],
-  controllers: [ClusterGroupController, ClusterController, ClusterPairingController, ClusterSyncController, ClusterPlatformAccessController],
+  controllers: [
+    ClusterPeerController,
+    ClusterGroupController,
+    ClusterController,
+    ClusterPairingController,
+    ClusterPairingPeerController,
+    ClusterSyncController,
+    ClusterPlatformAccessController,
+  ],
   exports: [ClusterStateService, ClusterSyncStore],
   providers: [
+    ClusterIngress,
     ClusterGroupService,
     ClusterPairingService,
     ClusterService,

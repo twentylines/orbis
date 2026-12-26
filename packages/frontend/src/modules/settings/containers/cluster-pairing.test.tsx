@@ -1,0 +1,84 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { ClusterPairingRequest } from '@runtipi/common/schemas/cluster';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
+import { PairingRequests, PairServer } from './cluster-pairing';
+
+const { asked, lists } = vi.hoisted(() => ({ asked: [] as [string, unknown][], lists: { incoming: [] as unknown[], outgoing: [] as unknown[] } }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true } }) }));
+vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
+vi.mock('@/components/nearby-servers/nearby-servers', () => ({ NearbyServers: () => null }));
+vi.mock('@/desktop/cluster', () => ({
+  clusterRequest: async (path: string, method = 'GET', body?: unknown) => {
+    if (method === 'GET') return { version: 2, ...lists };
+    asked.push([path, body]);
+    const step = path.split('/').pop();
+    const next = { ...request, status: step === 'approve' ? 'approved' : step === 'cancel' ? 'cancelled' : request.status };
+    lists[path.includes('incoming') ? 'incoming' : 'outgoing'] = [next];
+    return next;
+  },
+}));
+const request: ClusterPairingRequest = {
+  id: 'one',
+  url: 'http://192.168.0.30',
+  name: 'Atlas',
+  clusterName: 'Home',
+  digits: '482913',
+  expiresAt: Date.now() + 300_000,
+  status: 'awaiting-approval',
+  message: 'Waiting for the other server.',
+};
+const show = (page: React.ReactNode) =>
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{page}</QueryClientProvider>);
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }));
+afterEach(() => {
+  cleanup();
+  asked.length = 0;
+  lists.incoming = [];
+  lists.outgoing = [];
+});
+
+test('asks a server by its plain address, compares the number and tells when both agreed', async () => {
+  const onPaired = vi.fn();
+  show(<PairServer onClose={() => undefined} onPaired={onPaired} />);
+  fireEvent.change(screen.getByLabelText('Address of the other server'), { target: { value: '192.168.0.30' } });
+  press('Connect');
+  expect(await screen.findByRole('img', { name: 'Number 4 8 2 9 1 3' })).toBeTruthy();
+  press('Numbers match');
+  expect(await screen.findByText(/Approve it there/)).toBeTruthy();
+  expect(asked).toEqual([
+    ['/pairing/requests', { url: 'http://192.168.0.30', confirmRequest: true }],
+    ['/pairing/requests/outgoing/one/approve', { digits: '482913' }],
+  ]);
+  expect(onPaired).not.toHaveBeenCalled();
+  lists.outgoing = [{ ...request, status: 'complete' }];
+  await waitFor(() => expect(onPaired).toHaveBeenCalledWith('Atlas'), { timeout: 4000 });
+});
+
+test('a refusal says why and offers another try', async () => {
+  lists.outgoing = [request];
+  show(<PairServer onClose={() => undefined} onPaired={() => undefined} />);
+  await screen.findByRole('button', { name: 'Numbers match' });
+  press('Numbers match');
+  await screen.findByText(/Approve it there/);
+  lists.outgoing = [{ ...request, status: 'rejected', message: 'Pairing refused.' }];
+  expect(await screen.findByText('Pairing refused.', {}, { timeout: 4000 })).toBeTruthy();
+  press('Try again');
+  expect(await screen.findByLabelText('Address of the other server')).toBeTruthy();
+});
+
+test('the asked server needs its own password, and declining needs none', async () => {
+  lists.incoming = [request];
+  show(<PairingRequests onPaired={() => undefined} />);
+  expect(await screen.findByText('Atlas')).toBeTruthy();
+  press('Approve');
+  expect(await screen.findByText('Type your password.')).toBeTruthy();
+  expect(asked).toEqual([]);
+  fireEvent.change(screen.getByLabelText('Your password on this server'), { target: { value: 'secret' } });
+  press('Approve');
+  expect(await screen.findByText('Waiting for Atlas')).toBeTruthy();
+  expect(asked).toEqual([['/pairing/requests/incoming/one/approve', { digits: '482913', password: 'secret' }]]);
+  press('Cancel');
+  await waitFor(() => expect(asked).toHaveLength(2));
+  expect(asked[1]).toEqual(['/pairing/requests/incoming/one/cancel', {}]);
+});

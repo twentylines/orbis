@@ -1,7 +1,8 @@
 import { getAllAppStoresQueryKey, updateAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { updateAppStore, type GetAllAppStoresResponse } from '@/api-client';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
@@ -93,7 +94,7 @@ export const EditAppStoreDialog = ({ appStore }: Props) => {
         {t('APP_STORE_TABLE_EDIT')}
       </Button>
       <Dialog open={editAppStoreDisclosure.isOpen} onOpenChange={changeOpen}>
-        <DialogContent size="sm" className="app-store-dialog">
+        <PressedDialogContent size="sm" className="app-store-dialog">
           <DialogHeader>
             <DialogTitle>{t('APP_STORE_EDIT_DIALOG_TITLE')}</DialogTitle>
           </DialogHeader>
@@ -121,7 +122,7 @@ export const EditAppStoreDialog = ({ appStore }: Props) => {
               {t('APP_STORE_EDIT_DIALOG_SUBMIT')}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

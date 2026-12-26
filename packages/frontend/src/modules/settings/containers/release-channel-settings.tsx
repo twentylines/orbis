@@ -14,6 +14,7 @@ import {
   DialogSection,
   DialogFeedback,
 } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -279,7 +280,7 @@ export function ReleaseChannelSettings() {
       ) : null}
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
-        <DialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
+        <PressedDialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-nightly-description`}>
           <DialogHeader>
             <DialogTitle>Choose Preview?</DialogTitle>
           </DialogHeader>
@@ -288,14 +289,14 @@ export function ReleaseChannelSettings() {
           </DialogDescription>
           {error ? <DialogFeedback>{error}</DialogFeedback> : null}
           <DialogFooter className="release-channel-dialog-actions">
-            <Button variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
+            <Button data-cancel variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
               Keep Stable
             </Button>
             <Button intent="primary" onClick={() => void enroll('nightly')} loading={busy}>
               Choose Preview
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>
@@ -372,7 +373,7 @@ export function ReleaseChannelSettings() {
           ) : null}
           {error ? <DialogFeedback>{error}</DialogFeedback> : null}
           <DialogFooter className="release-channel-dialog-actions">
-            <Button variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
+            <Button data-cancel variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
               Cancel
             </Button>
             {canForce && !plan ? (

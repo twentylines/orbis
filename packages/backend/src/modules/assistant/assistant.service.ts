@@ -1,3 +1,5 @@
+import { ThemePublishingService } from '../themes/theme-publishing.service';
+import { publicationFor } from './assistant-publication';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
@@ -124,6 +126,7 @@ export class AssistantService implements OnModuleDestroy {
     @Inject(DOCKERODE) private readonly docker: Dockerode,
     encryption: EncryptionService,
     private readonly cluster: ClusterStateService,
+    private readonly publishing: ThemePublishingService,
   ) {
     this.rollout = new AssistantRollout(cluster);
     this.runner = new AssistantRunner(mcp, logger, tasks, () => this.apps());
@@ -1189,8 +1192,15 @@ export class AssistantService implements OnModuleDestroy {
         const transfer = conversation.secrets?.references(tool, input).transfer;
         if (conversation.secrets && conversation.secrets.mask(JSON.stringify(input)) !== JSON.stringify(input))
           throw new ToolError('Use secret references only.');
-        const suggestion: Suggestion = { tool, input, plan: look?.plan ?? plan, era, review, transfer };
-        const card = await approval(id, suggestion, this.marketplace, this.api(port, conversation.userId), look?.subject ?? subject);
+        const publication = tool === 'publish_theme' ? await publicationFor(this.publishing, this.users, conversation, input) : undefined;
+        const suggestion: Suggestion = { tool, input, plan: publication?.plan ?? look?.plan ?? plan, era, review, transfer, personal: !!publication };
+        const card = await approval(
+          id,
+          suggestion,
+          this.marketplace,
+          this.api(port, conversation.userId),
+          publication?.subject ?? look?.subject ?? subject,
+        );
         if (look) card.appearance = look.appearance;
         return this.offer(run, card, suggestion);
       },
@@ -1452,15 +1462,14 @@ ${JSON.stringify({ requested, outcomes })}`;
   private async remote(suggestion: Suggestion, id: string, op: 'execute' | 'status' | 'stop', revision?: string) {
     const { remote } = suggestion;
     if (!remote) throw new ToolError('Pairing unavailable.');
-    const result = await this.cluster.ask(
+    const result = await this.cluster.send(
       remote.id,
       { action: 'assistant', op, id, revision, confirmed: op === 'execute' ? !suggestion.automatic : undefined },
       remote.pairing,
     );
-    if (!result.signed || !isRecord(result.answer)) throw new ToolError('The paired answer could not be verified.');
-    if (typeof result.answer.error === 'string')
-      return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.answer.error };
-    const { state, result: text, progress } = result.answer as PeerResult;
+    if (!isRecord(result)) throw new ToolError('The paired answer could not be verified.');
+    if (typeof result.error === 'string') return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.error };
+    const { state, result: text, progress } = result as PeerResult;
     if (!['running', 'failed', 'done', 'unsure', 'declined'].includes(state)) throw new ToolError('The paired result could not be checked.');
     return { state, result: text, progress };
   }
@@ -1539,6 +1548,8 @@ ${JSON.stringify({ requested, outcomes })}`;
         !(await this.users.getUserById(userId))?.operator
       )
         throw new ToolError('This request was stopped or permissions changed.');
+      if (tool === 'publish_theme' && (suggestion.remote || suggestion.automatic))
+        throw new ToolError('Only the owner can confirm publication here.');
       if (suggestion.remote) {
         if (suggestion.automatic && !automatic(await this.currentMode(conversation), action, suggestion, []))
           throw new ToolError('Permissions changed.');
@@ -1554,13 +1565,22 @@ ${JSON.stringify({ requested, outcomes })}`;
       }
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
-      const current = isAppTool(tool)
-        ? await this.apps().plan(tool, input, api, signal)
-        : isPower(tool) && tool !== 'restart_server'
-          ? powerPlan()
-          : (look?.plan ?? (await planOf(tool, input, api)));
+      const publication = tool === 'publish_theme' ? await publicationFor(this.publishing, this.users, conversation, input) : undefined;
+      const current =
+        publication?.plan ??
+        (isAppTool(tool)
+          ? await this.apps().plan(tool, input, api, signal)
+          : isPower(tool) && tool !== 'restart_server'
+            ? powerPlan()
+            : (look?.plan ?? (await planOf(tool, input, api))));
       const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined };
-      const card = await approval(randomUUID(), next, this.marketplace, api, look?.subject ?? (await subjectOf(input, api).catch(() => undefined)));
+      const card = await approval(
+        randomUUID(),
+        next,
+        this.marketplace,
+        api,
+        publication?.subject ?? look?.subject ?? (await subjectOf(input, api).catch(() => undefined)),
+      );
       if (look) card.appearance = look.appearance;
       if (!sameJson(current, plan) || action.approval?.revision !== card.approval?.revision) {
         action.state = 'failed';
@@ -1594,16 +1614,21 @@ ${JSON.stringify({ requested, outcomes })}`;
       signal.throwIfAborted();
       dispatched = true;
       conversation.secrets ??= new Secrets();
-      const draft = await this.runner.start(
-        userId,
-        port,
-        action,
-        suggestion,
-        conversation.secrets,
-        signal,
-        async () => !suggestion.stop && !signal.aborted && ['full', 'unattended'].includes(await this.currentMode(conversation)),
-      );
-      if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
+      if (publication) {
+        action.result = await publication.send();
+        action.state = 'done';
+      } else {
+        const draft = await this.runner.start(
+          userId,
+          port,
+          action,
+          suggestion,
+          conversation.secrets,
+          signal,
+          async () => !suggestion.stop && !signal.aborted && ['full', 'unattended'].includes(await this.currentMode(conversation)),
+        );
+        if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
+      }
       if (interrupts(tool)) {
         if (suggestion.task) await this.rollout.task(action.id, suggestion.task);
         else await this.rollout.finish(action.id);

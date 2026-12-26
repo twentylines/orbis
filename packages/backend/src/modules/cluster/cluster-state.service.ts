@@ -4,31 +4,18 @@ import { isMissing } from '@/common/read-private-file';
 import { isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { randomBytes, randomUUID } from 'node:crypto';
-import {
-  BadGatewayException,
-  BadRequestException,
-  ConflictException,
-  ForbiddenException,
-  Injectable,
-  NotFoundException,
-  UnauthorizedException,
-} from '@nestjs/common';
+import { isIP } from 'node:net';
+import { randomUUID } from 'node:crypto';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnauthorizedException } from '@nestjs/common';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import {
-  ANSWER_PROTOCOL,
-  accountPairingCodeHash,
-  clusterOrigin,
-  clusterRequest,
-  equalSecret,
-  signedHeaders,
-  verifyAnswer,
-} from './cluster-transport';
+import { clusterOrigin, clusterRequest, privateAddress } from './cluster-transport';
+import { inbound, outbound, type PeerEndpoint, type PeerIdentity } from './cluster-wire';
 import { clusterCertificateTrustSchema, pairedClusterCertificate, pairingId } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
 
 export const peerSchema = type({
+  '+': 'reject',
   id: 'string',
   name: 'string',
   url: 'string',
@@ -51,6 +38,8 @@ const stateSchema = type({
   'admin?': { id: 'string', name: 'string', secret: 'string' },
   peers: peerSchema.array().atMostLength(12),
   'invite?': { hash: 'string', expiresAt: 'number', 'ownerId?': 'number', 'authVersion?': '2' },
+  'sent?': 'number.integer >= 0',
+  'received?': type({ pairing: 'string', seq: 'number.integer >= 1' }).array(),
   nonces: type({ value: 'string', expiresAt: 'number' }).array(),
 });
 export type ClusterState = typeof stateSchema.infer;
@@ -69,6 +58,8 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
   return peer;
 }
 
+/** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
+const inFlight = 256;
 export function groupOf(state: ClusterState): ClusterGroup {
   const mainId = state.admin?.id ?? state.id;
   return state.group ?? { arrangement: 'main', mainId, counter: 0, author: mainId };
@@ -82,6 +73,8 @@ export function assistantFrom(state: ClusterState, id: string): AssistantFrom {
 
 @Injectable()
 export class ClusterStateService {
+  private readonly stop = new AbortController();
+  private sequence = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private cached: ClusterState | null = null;
   constructor(private readonly config: ConfigurationService) {}
@@ -132,55 +125,108 @@ export class ClusterStateService {
 
   assistant?: (from: string, pairing: string, body: Record<string, unknown>) => Promise<unknown>;
 
+  onModuleDestroy() {
+    this.stop.abort();
+  }
+
+  address(state: ClusterState) {
+    if (state.address) return clusterOrigin(state.address.url).origin;
+    const { internalIp, port } = this.config.get('userSettings');
+    if (!privateAddress(internalIp)) throw new BadRequestException('Set this server’s private LAN address first.');
+    return clusterOrigin(`http://${isIP(internalIp) === 6 ? `[${internalIp}]` : internalIp}:${port || 80}`).origin;
+  }
+
   async exchange<T>(peer: ClusterPeer, body: object) {
-    if (!peer.url.startsWith('https:')) throw new ForbiddenException('Pair again over HTTPS first.');
     const state = await this.read();
-    const reply = await this.ask(peer.id, body, pairingId(state.id, peer.id, peer.secret));
-    if (!reply.signed) throw new BadGatewayException(`Update Orbis on ${peer.name} first.`);
-    return reply.answer as T;
+    return this.send<T>(peer.id, body, pairingId(state.id, peer.id, peer.secret));
   }
 
-  async send<T>(id: string, body: object, pairing?: string): Promise<T> {
-    return (await this.request<T>(id, body, pairing)).answer;
+  send<T>(id: string, body: object, pairing?: string) {
+    return this.request<T>(id, '/api/cluster/peer', body, pairing);
   }
 
-  /** Like `send`, but asks the paired server to sign its answer. An older Orbis answers without a signature. */
-  async ask(id: string, body: object, pairing: string): Promise<{ answer: unknown; signed: boolean }> {
-    const signedBody = { ...body, signed: true };
-    const { answer, envelope, context, secure } = await this.request<unknown>(id, signedBody, pairing);
-    if (!isRecord(answer) || answer.protocol !== ANSWER_PROTOCOL) {
-      if (!secure) throw new BadGatewayException('The paired server sent an unsigned reply. Update Orbis there or pair again over HTTPS.');
-      return { answer, signed: false };
-    }
-    const verified = verifyAnswer(ANSWER_PROTOCOL, answer, context, envelope);
-    if (verified === null)
-      throw new BadGatewayException('The answer of the paired server could not be verified. Check the connection, then try again.');
-    return { answer: verified, signed: true };
-  }
-
-  private async request<T>(id: string, body: object, pairing?: string) {
-    const state = await this.read();
-    const direct = 'action' in body && (body.action === 'group' || body.action === 'assistant');
-    if (!inCharge(state) && !direct) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
-    const peer = state.peers.find((entry) => entry.id === id);
-    if (!peer || (pairing && pairing !== pairingId(state.id, id, peer.secret))) throw new NotFoundException('Paired server not found.');
-    if (direct && !peer.url.startsWith('https:')) throw new ForbiddenException('Pair over HTTPS first.');
-    const envelope = { ...body, clusterName: state.name, adminName: state.serverName };
-    const headers = signedHeaders(state.id, peer.secret, JSON.stringify(envelope));
-    const answer = await clusterRequest<T>(
-      peer.url,
-      '/api/cluster/peer',
-      envelope,
-      headers,
-      peer.insecureLan,
-      pairedClusterCertificate(state.id, peer),
-    );
-    return {
-      answer,
-      envelope,
-      secure: peer.url.startsWith('https:'),
-      context: { adminId: state.id, memberId: id, nonce: headers['x-orbis-nonce'], secret: peer.secret },
+  async request<T>(id: string, path: PeerEndpoint, body: object, pairing?: string): Promise<T> {
+    const { peer, channel, certificate, envelope } = await this.transaction((state) => {
+      this.stop.signal.throwIfAborted();
+      const direct = path === '/api/cluster/peer' && 'action' in body && (body.action === 'group' || body.action === 'assistant');
+      if (!inCharge(state) && !direct) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
+      const peer = state.peers.find((entry) => entry.id === id);
+      if (!peer || (pairing && pairing !== pairingId(state.id, id, peer.secret))) throw new NotFoundException('Paired server not found.');
+      const certificate = pairedClusterCertificate(state.id, peer);
+      const envelope = path === '/api/cluster/peer' ? { ...body, clusterName: state.name, adminName: state.serverName } : body;
+      if (!this.sequence) this.sequence = Math.max(state.sent ?? 0, Date.now() * 1000);
+      const seq = ++this.sequence;
+      if (seq > (state.sent ?? 0)) state.sent = seq + 255;
+      const channel = {
+        from: state.id,
+        pairing: pairingId(state.id, id, peer.secret),
+        ...outbound(path, state.id, id, peer.secret, seq, this.address(state), envelope),
+      };
+      return { peer, certificate, channel, envelope };
+    });
+    const learn = async (address: string) => {
+      if (address === peer.url) return;
+      await this.transaction((current) => {
+        const target = current.peers.find((p) => p.id === id && p.url === peer.url && p.secret === peer.secret);
+        if (target) this.learn(target, address);
+      });
     };
+    return clusterRequest<T>(peer.url, path, envelope, channel, learn, certificate, this.stop.signal);
+  }
+
+  private learn(peer: ClusterPeer, address: string) {
+    const url = clusterOrigin(address);
+    if (url.origin !== address) throw new BadRequestException('Invalid paired address.');
+    if (peer.url !== address) {
+      peer.url = address;
+      peer.insecureLan = false;
+      delete peer.tls;
+    }
+  }
+
+  async receive(path: PeerEndpoint, raw: unknown, handle: (identity: PeerIdentity, body: Record<string, unknown>) => Promise<unknown>) {
+    const { message, identity, address } = await this.transaction((state) => {
+      const from = isRecord(raw) ? raw.from : undefined;
+      const source = state.admin && state.admin.id === from ? state.admin : state.peers.find((p) => p.id === from);
+      if (!source) throw new UnauthorizedException('Invalid encrypted cluster request.');
+      const message = inbound(path, raw, state.id, source.secret);
+      const pairing = pairingId(source.id, state.id, source.secret);
+      const identity = { from: source.id, pairing };
+      this.check(state, identity, message.body);
+      const last = state.received?.find((item) => item.pairing === pairing);
+      state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
+      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === message.nonce) || (last && message.seq <= last.seq - inFlight))
+        throw new UnauthorizedException('Cluster request has already been used or rate limited.');
+      state.nonces.push({ value: message.nonce, expiresAt: Date.now() + 120_000 });
+      const active = new Set([...state.peers, ...(state.admin ? [state.admin] : [])].map((p) => pairingId(p.id, state.id, p.secret)));
+      state.received = [
+        ...(state.received ?? []).filter((item) => item.pairing !== pairing && active.has(item.pairing)),
+        { pairing, seq: Math.max(message.seq, last?.seq ?? 0) },
+      ];
+      let peer = state.peers.find((p) => p.id === from);
+      if (!peer && state.admin && state.admin.id === from) {
+        peer = { ...state.admin, url: '', insecureLan: false };
+        state.peers.push(peer);
+      }
+      if (peer) this.learn(peer, message.address);
+      return { message, identity, address: this.address(state) };
+    });
+    return message.respond(address, () => handle(identity, message.body));
+  }
+
+  private check(state: ClusterState, { from, pairing }: Partial<PeerIdentity>, body: object) {
+    const action = isRecord(body) ? body.action : undefined;
+    const expanded =
+      action === 'group' ||
+      action === 'assistant' ||
+      (state.group?.arrangement === 'equal' && (action === 'read' || action === 'command' || action === 'read-platform-apps'));
+    const source = state.admin && state.admin.id === from ? state.admin : expanded ? state.peers.find((peer) => peer.id === from) : undefined;
+    if (!source || pairing !== pairingId(source.id, state.id, source.secret)) throw new UnauthorizedException('Invalid cluster signature.');
+    return { pairing, from: source.id };
+  }
+
+  authorize(identity: Partial<PeerIdentity>, body: object) {
+    return this.transaction((state) => this.check(state, identity, body));
   }
 
   async describe(): Promise<ClusterDescription> {
@@ -230,54 +276,6 @@ export class ClusterStateService {
     });
   }
 
-  invite(ownerId: number) {
-    return this.transaction((state) => {
-      if (state.role !== 'standalone') throw new ConflictException('This server already belongs to a cluster. Leave it before pairing.');
-      if (!Number.isSafeInteger(ownerId) || ownerId <= 0) throw new BadRequestException('An operator account is required for pairing.');
-      const code = randomBytes(12).toString('hex').toUpperCase();
-      const expiresAt = Date.now() + 5 * 60_000;
-      state.invite = { hash: accountPairingCodeHash(code), expiresAt, ownerId, authVersion: 2 };
-      return { code, expiresAt: new Date(expiresAt).toISOString() };
-    });
-  }
-
-  /** Tells to which pairing the request belongs, and what an answer to it is signed with. */
-  async authorize(headers: Record<string, unknown>, body: object) {
-    const context = await this.authorizeMembership(headers, body);
-    return { pairing: pairingId(context.adminId, context.memberId, context.secret), context };
-  }
-
-  authorizeMembership(headers: Record<string, unknown>, body: object) {
-    return this.transaction((state) => {
-      const id = headers['x-orbis-server'];
-      const action = isRecord(body) ? body.action : undefined;
-      const expanded =
-        action === 'group' ||
-        action === 'assistant' ||
-        (state.group?.arrangement === 'equal' && (action === 'read' || action === 'command' || action === 'read-platform-apps'));
-      const source = state.admin && state.admin.id === id ? state.admin : expanded ? state.peers.find((peer) => peer.id === id) : undefined;
-      const timestamp = headers['x-orbis-time'];
-      const nonce = headers['x-orbis-nonce'];
-      const signature = headers['x-orbis-signature'];
-      if (
-        !source ||
-        typeof timestamp !== 'string' ||
-        !/^\d{13}$/.test(timestamp) ||
-        Math.abs(Date.now() - Number(timestamp)) > 60_000 ||
-        typeof nonce !== 'string' ||
-        !/^[a-f0-9]{48}$/.test(nonce) ||
-        typeof signature !== 'string' ||
-        !equalSecret(signature, signedHeaders(source.id, source.secret, JSON.stringify(body), timestamp, nonce)['x-orbis-signature'])
-      )
-        throw new UnauthorizedException('Invalid cluster signature.');
-      state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
-      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === nonce))
-        throw new UnauthorizedException('Cluster request has already been used or rate limited.');
-      state.nonces.push({ value: nonce, expiresAt: Date.now() + 120_000 });
-      return { memberId: state.id, adminId: source.id, secret: source.secret, nonce };
-    });
-  }
-
   leave() {
     return this.transaction((state) => {
       if (state.role === 'admin' && state.peers.length) throw new ConflictException('Remove paired servers before deleting this cluster.');
@@ -291,11 +289,8 @@ export class ClusterStateService {
       delete state.admin;
       delete state.invite;
       state.nonces = [];
+      delete state.received;
       return { left: true };
     });
-  }
-
-  validatePeerUrl(url: unknown, insecureLan: boolean) {
-    return clusterOrigin(url, insecureLan).origin;
   }
 }

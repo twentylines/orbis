@@ -21,7 +21,7 @@ import { TasksService } from '../tasks/tasks.service';
 import { ClusterAppCommandsService } from './cluster-app-commands.service';
 import { ClusterAppTasksService } from './cluster-app-tasks.service';
 import type { ClusterInstallService } from './cluster-install.service';
-import { joinCluster } from './cluster.fixture';
+import { joinCluster, deliverPacket } from './cluster.fixture';
 import { pairingId } from './cluster-certificate';
 import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService } from './cluster-state.service';
@@ -57,7 +57,9 @@ const docker = mock<DockerService>();
 const unfinished = new Set<string>();
 
 const configuration = (dataDir: string) =>
-  fromAny<ConfigurationService, unknown>({ get: (key: string) => (key === 'directories' ? { dataDir } : { localDomain: 'fixture.local' }) });
+  fromAny<ConfigurationService, unknown>({
+    get: (key: string) => (key === 'directories' ? { dataDir } : { internalIp: '192.168.40.11', localDomain: 'fixture.local' }),
+  });
 const cluster = (state: ClusterStateService, commands?: ClusterAppCommandsService, tasks?: ClusterAppTasksService) => {
   const shared = new ClusterSharedAppsService(state, inventory, memberConfig, mock<PlatformAccessService>(), mock<SSEService>(), logger);
   const dependencies: unknown[] = Array.from({ length: 19 });
@@ -802,10 +804,10 @@ describe('what a paired server accepts', () => {
     let first: Parameters<Wire> | undefined;
     wire = (...request) => {
       first ??= request;
-      return deliver(...request);
+      return deliverPacket(member, request[1] as Parameters<typeof clusterRequest>[3], (identity, body) => peer.peer(identity, body));
     };
     await run();
-    await expect(deliver(...(first as Parameters<Wire>))).rejects.toThrow('already been used');
+    await expect(wire(...(first as Parameters<Wire>))).rejects.toThrow('already been used');
     const { id } = await only();
     expect(await send('app', { id, command: { action: 'start', urn, installation } })).toMatchObject({ id, known: true });
     await startMember();

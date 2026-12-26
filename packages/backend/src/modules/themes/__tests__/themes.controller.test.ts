@@ -1,3 +1,4 @@
+import { UserRepository } from '../../user/user.repository';
 import { ThemeCatalogueService } from '../theme-catalogue.service';
 import fs from 'node:fs/promises';
 import os from 'node:os';
@@ -25,6 +26,7 @@ vi.unmock('node:fs/promises');
 
 const people = {
   operator: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', dashboardSessionId: 'one' },
+  other: { user: { id: 4, username: 'other', operator: true }, authMethod: 'session', dashboardSessionId: 'four' },
   member: { user: { id: 2, username: 'mallory', operator: false }, authMethod: 'session', dashboardSessionId: 'two' },
   agent: { user: { id: 1, username: 'olivia', operator: true }, authMethod: 'session', agent: { name: 'Claude', rights: [] } },
   full: {
@@ -46,6 +48,8 @@ beforeEach(async () => {
   await fs.mkdir(path.join(dataDir, 'state'));
   const logger = { error: vi.fn(), warn: vi.fn(), debug: vi.fn() };
   const module = await Test.createTestingModule({ imports: [ThrottlerModule.forRoot([{ ttl: 1, limit: 1000 }]), ThemesModule] })
+    .overrideProvider(UserRepository)
+    .useValue({ getFirstOperator: async () => people.operator.user })
     .overrideModule(AuthModule)
     .useModule({ module: SignedIn, providers: [{ provide: AuthService, useValue: auth }], exports: [AuthService] })
     .useMocker((token) => (token === ConfigurationService ? { get: () => ({ dataDir }) } : token === LoggerService ? logger : undefined))
@@ -466,6 +470,25 @@ describe('drafts', () => {
 describe('publishing', () => {
   beforeEach(() => {
     vi.spyOn(app.get(ThemeCatalogueService), 'latest').mockResolvedValue({ version: 1, issue: 0, themes: [], withdrawn: [] });
+  });
+
+  it('keeps GitHub access with the owner and makes no requests without a client id', async () => {
+    const github = '/api/themes/publishing/github';
+    const calls = vi.spyOn(globalThis, 'fetch').mockRejectedValue(new Error('Unexpected request'));
+    try {
+      for (const who of ['full', 'publisher', 'agent', 'other', 'member'] as const) {
+        await call('get', github, who).expect(403);
+        await call('post', `${github}/connect`, who).expect(403);
+        await call('post', `${github}/poll`, who).expect(403);
+        await call('delete', github, who).expect(403);
+      }
+      await call('get', github, 'operator').expect(200, { available: false, login: null, problem: null });
+      await call('post', `${github}/connect`, 'operator').expect(409);
+      await call('delete', github, 'operator').expect(200);
+      expect(calls).not.toHaveBeenCalled();
+    } finally {
+      calls.mockRestore();
+    }
   });
 
   it('downloads the signed ZIP only through an operator dashboard session', async () => {

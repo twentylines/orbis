@@ -445,3 +445,66 @@ test('only what is public can be withdrawn', async () => {
   await confirm('Withdraw');
   await screen.findByText('The withdrawal was sent to the theme store.');
 });
+
+test('a theme goes to the store with one press once GitHub is connected', async () => {
+  installed(hills);
+  share();
+  let login: string | null = null;
+  const bodies: unknown[] = [];
+  answers.set('GET /api/themes/publishing/github', () => Response.json({ available: true, login, problem: null }));
+  answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json({ ...toPublish, login, digest: login ? 'e'.repeat(64) : digest }));
+  answers.set('POST /api/themes/publishing/github/connect', () =>
+    Response.json({ code: 'ABCD-1234', address: 'https://github.com/login/device', expiresAt: Date.now() + 60_000, interval: 0.01 }),
+  );
+  let polls = 0;
+  answers.set('POST /api/themes/publishing/github/poll', () => {
+    if (++polls > 1) login = 'someone';
+    return Response.json({ available: true, login, problem: null, waiting: !login, interval: 0.01 });
+  });
+  answers.set('POST /api/themes/publishing/hills', (init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ sent: true, next: null, issue: { url: 'https://github.com/a/b/issues/1', status: 'waiting' } });
+  });
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
+  await choose('Hills', 'Publish');
+  await screen.findByRole('button', { name: 'Send it as a file instead' });
+  await confirm('Connect GitHub');
+  await screen.findByText('ABCD-1234');
+  await screen.findByText('someone');
+  await confirm('Publish');
+  await screen.findByText('Hills was sent to the theme store.');
+  expect(bodies).toEqual([{ digest: 'e'.repeat(64), notes: '', personal: false }]);
+});
+
+test('a refusal of GitHub says why, and the file is still there to take', async () => {
+  installed(hills);
+  share();
+  answers.set('GET /api/themes/publishing/github', () => Response.json({ available: true, login: 'someone', problem: null }));
+  answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json({ ...toPublish, login: 'someone' }));
+  answers.set('POST /api/themes/publishing/hills', () =>
+    Response.json({ sent: true, submission, next: null, problem: 'GitHub refused the request (403).' }),
+  );
+  answers.set(`GET /api/themes/publishing/files/${digest}`, () => new Response('zip'));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
+  await choose('Hills', 'Publish');
+  await confirm('Publish');
+  await screen.findByText('GitHub refused the request (403).');
+  await screen.findByRole('button', { name: 'Save file and open store' });
+});
+
+test('what the theme store answered is shown with the theme', async () => {
+  installed(hills);
+  share({
+    sent: [{ action: 'publish', id: 'hills', versions: ['1.0.0'], issue: { url: 'https://github.com/a/b/issues/1', status: 'needs-changes' } }],
+  });
+  show(<ThemeStore />);
+  await screen.findByText('The theme store asks for changes in version 1.0.0.');
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  await choose('Hills', 'View on GitHub');
+  expect(open).toHaveBeenCalledWith('https://github.com/a/b/issues/1', '_blank', 'noopener,noreferrer');
+  open.mockRestore();
+});

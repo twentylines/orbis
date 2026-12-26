@@ -1,22 +1,30 @@
-import { SystemService } from '../system/system.service';
-import { createHmac, X509Certificate } from 'node:crypto';
+import { createHmac } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import type { ClusterChange, ClusterGroup } from '@runtipi/common/schemas/cluster';
 import { type } from 'arktype';
 import { enterBackupMutation } from '@/common/backup-maintenance';
-import { sameJson, sha256Hex } from '@/common/values';
+import { sameJson, SHA256 } from '@/common/values';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { UserRepository } from '../user/user.repository';
-import { bindClusterCertificate, clusterCertificate, pairedClusterCertificate } from './cluster-certificate';
-import { ClusterNotCarriedOutException } from './cluster-transport';
-import { assistantFrom, sourcePeer, ClusterStateService, type ClusterState, type ClusterPeer, groupOf, peerSchema } from './cluster-state.service';
+import { bindClusterCertificate, pairedClusterCertificate } from './cluster-certificate';
+import { ClusterNotCarriedOutException, clusterOrigin } from './cluster-transport';
+import {
+  assistantFrom,
+  clusterName,
+  sourcePeer,
+  ClusterStateService,
+  type ClusterState,
+  type ClusterPeer,
+  groupOf,
+  peerSchema,
+} from './cluster-state.service';
 import { accessSchema, groupSchema, newer, replicaSchema, type Replica } from './cluster-group.schema';
 import { parseSync, syncId } from './cluster-sync.schema';
 import { ClusterSyncService } from './cluster-sync.service';
 
 const changeSchema = type({ '+': 'reject', arrangement: "'main' | 'equal'", 'mainId?': syncId, 'replaceLostMain?': syncId });
-const helloSchema = type({ group: groupSchema, assistantFrom: accessSchema, version: 'string', protocol: '1', id: syncId });
+const helloSchema = type({ '+': 'reject', group: groupSchema, assistantFrom: accessSchema, version: 'string', protocol: '1', id: syncId });
 const rosterSchema = peerSchema.array().atMostLength(12);
 const hello = (state: ClusterState, from: string) => ({
   protocol: 1,
@@ -60,7 +68,6 @@ export class ClusterGroupService implements OnModuleDestroy {
     private readonly sync: ClusterSyncService,
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
-    private readonly system: SystemService,
   ) {}
 
   onApplicationBootstrap() {
@@ -68,9 +75,8 @@ export class ClusterGroupService implements OnModuleDestroy {
     this.timer.unref();
     void this.tick();
   }
-  async onModuleDestroy() {
+  onModuleDestroy() {
     clearInterval(this.timer);
-    await this.pending;
   }
 
   private async owner(userId: number) {
@@ -89,55 +95,48 @@ export class ClusterGroupService implements OnModuleDestroy {
 
   async address(userId: number, body: Record<string, unknown>) {
     await this.owner(userId);
-    const url = this.state.validatePeerUrl(body.url, false);
-    const certificate = clusterCertificate(body);
+    if (!body || Object.keys(body).some((field) => field !== 'url')) throw new BadRequestException('Provide only the server address.');
+    const url = clusterOrigin(body.url).origin;
     await this.state.transaction((state) => {
-      state.address = { url, certificate };
+      state.address = { url };
     });
     this.retry.clear();
     return { url };
   }
 
-  private async snapshot() {
-    const state = await this.state.read();
-    if (state.role === 'admin' && state.peers.length && !state.address) {
-      const { localDomain, sslPort, internalIp } = this.config.get('userSettings');
-      const url = this.state.validatePeerUrl(`https://${localDomain || internalIp}:${sslPort || 443}`, false);
-      const pem = await this.system.getLocalCertificate().catch(() => undefined);
-      state.address = { url, certificate: pem ? { pem, sha256: sha256Hex(new X509Certificate(pem).raw) } : undefined };
-    }
-    return state;
-  }
-
   private roster(state: ClusterState, peer: ClusterPeer) {
-    if (!state.address) throw changed();
-    const { url } = state.address;
+    const url = this.state.address(state);
     const own = {
       id: state.id,
       name: state.serverName,
       secret: peer.secret,
       url,
       insecureLan: false,
-      tls: state.address.certificate ? bindClusterCertificate(state.address.certificate, peer.id, state.id, url, peer.secret) : undefined,
+      tls: state.address?.certificate ? bindClusterCertificate(state.address.certificate, peer.id, state.id, url, peer.secret) : undefined,
     };
     return [
       own,
       ...state.peers
         .filter((other) => other.id !== peer.id)
         .map((other) => {
-          if (!other.url.startsWith('https:')) throw update(other);
           const [first, second] = peer.id < other.id ? [peer, other] : [other, peer];
           const secret = createHmac('sha256', first.secret)
             .update(JSON.stringify(['orbis.peer', state.id, first.id, second.id, second.secret]))
             .digest('hex');
           const cert = pairedClusterCertificate(state.id, other);
-          return { ...other, secret, tls: cert ? bindClusterCertificate(cert, peer.id, other.id, other.url, secret) : undefined };
+          return {
+            id: other.id,
+            name: other.name,
+            url: other.url,
+            insecureLan: false,
+            secret,
+            tls: cert ? bindClusterCertificate(cert, peer.id, other.id, other.url, secret) : undefined,
+          };
         }),
     ];
   }
 
   private async contact(state: ClusterState, peer: ClusterPeer, prepare?: ClusterGroup) {
-    if (!peer.url.startsWith('https:')) throw update(peer);
     const group = groupOf(state);
     const roster = state.role === 'admin' ? this.roster(state, peer) : undefined;
     try {
@@ -159,7 +158,7 @@ export class ClusterGroupService implements OnModuleDestroy {
   async change(userId: number, raw: ClusterChange) {
     await this.owner(userId);
     const body = parseSync(changeSchema, raw);
-    const state = await this.snapshot();
+    const state = await this.state.read();
     const before = groupOf(state);
     if (state.role === 'standalone') throw new ConflictException('Pair a server first.');
     if (!mayArrange(state, state.id)) throw new ForbiddenException(`Change this on ${state.admin?.name ?? 'the main server'}.`);
@@ -207,7 +206,6 @@ export class ClusterGroupService implements OnModuleDestroy {
   }
 
   async receive(from: string, pairing: string, body: Record<string, unknown>) {
-    if (body.signed !== true) throw new ForbiddenException();
     return this.state.transaction(async (state) => {
       sourcePeer(state, from, pairing);
       if (body.op === 'info') return hello(state, from);
@@ -235,7 +233,14 @@ export class ClusterGroupService implements OnModuleDestroy {
         if (!roster.some((p) => p.id === from && p.secret === state.admin?.secret) || new Set(roster.map((p) => p.id)).size !== roster.length)
           throw changed();
         for (const peer of roster) {
-          if (peer.id === state.id || !syncId.allows(peer.id) || peer.insecureLan || this.state.validatePeerUrl(peer.url, false) !== peer.url)
+          if (
+            peer.id === state.id ||
+            !syncId.allows(peer.id) ||
+            !SHA256.test(peer.secret) ||
+            peer.insecureLan ||
+            clusterOrigin(peer.url).origin !== peer.url ||
+            clusterName(peer.name) !== peer.name
+          )
             throw changed();
           pairedClusterCertificate(state.id, peer);
         }
@@ -278,7 +283,7 @@ export class ClusterGroupService implements OnModuleDestroy {
   }
 
   private async round() {
-    const state = await this.snapshot();
+    const state = await this.state.read();
     if (!state.peers.length || this.config.get('demoMode')) return;
     const group = groupOf(state);
     const replica =

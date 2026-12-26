@@ -3,7 +3,8 @@ import { useQuery } from '@tanstack/react-query';
 import { IconLoader2, IconRefresh } from '@tabler/icons-react';
 import type { DockerApp } from '@runtipi/common/schemas';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { useContainerTelemetry } from '@/desktop/containers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { DockerPower } from './docker-power';
@@ -38,7 +39,7 @@ export function DockerManagement({ app, onClose }: { app: DockerApp; onClose: ()
         if (!open) onClose();
       }}
     >
-      <DialogContent className="docker-app-removal docker-management" size="md">
+      <PressedDialogContent className="docker-app-removal docker-management" size="md">
         <DialogHeader>
           <DialogTitle>
             <span className="docker-app-identifier">{app.name}</span>
@@ -86,7 +87,7 @@ export function DockerManagement({ app, onClose }: { app: DockerApp; onClose: ()
         <DialogFooter>
           <Button onClick={onClose}>Done</Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

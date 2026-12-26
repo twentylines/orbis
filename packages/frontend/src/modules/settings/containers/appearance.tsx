@@ -17,7 +17,8 @@ import { presetLabels, presetWallpaperPreviews, visibleThemePresets } from '@/de
 import { AppearanceRange } from './appearance-controls';
 import { Button } from '@/components/ui/Button';
 import { Switch } from '@/components/ui/Switch/Switch';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import './appearance.css';
 import { useDebouncedPreferenceSave } from '../hooks/use-debounced-preference-save';
 import { useUserContext } from '@/context/user-context';
@@ -56,7 +57,13 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
         </div>
       </section>
       <Dialog open={open} onOpenChange={onOpenChange}>
-        <DialogContent kind="question" data-destructive size="md" className="appearance-reset-dialog" aria-describedby="appearance-reset-description">
+        <PressedDialogContent
+          kind="question"
+          data-destructive
+          size="md"
+          className="appearance-reset-dialog"
+          aria-describedby="appearance-reset-description"
+        >
           <DialogHeader>
             <DialogTitle>Reset customisation?</DialogTitle>
           </DialogHeader>
@@ -70,7 +77,7 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
             <p>Your selected theme pack and uploaded images are kept. Accounts, installed apps and their data are unchanged.</p>
           </DialogDescription>
           <DialogFooter className="appearance-reset-actions">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button data-cancel type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button
@@ -84,7 +91,7 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
               Reset
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </>
   );

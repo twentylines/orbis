@@ -14,14 +14,15 @@ import { ClusterSyncController } from './cluster-sync.controller';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
-import { joinCluster } from './cluster.fixture';
+import { joinCluster, deliverPacket } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterSyncService } from './cluster-sync.service';
 import { ClusterSyncStore } from './cluster-sync.store';
 import { customisationSchema, projectCustomisation, syncHash, syncPeerSchema, syncValueSchemas, type SyncCategory } from './cluster-sync.schema';
-import { clusterRequest, signedHeaders } from './cluster-transport';
+import { clusterRequest } from './cluster-transport';
 
-import { bindClusterCertificate, clusterCertificate } from './cluster-certificate';
+import { bindClusterCertificate, pairingId } from './cluster-certificate';
+import { confirmedCertificate } from '@/common/confirmed-certificate';
 import { clusterTlsFixture } from './cluster-tls.fixture';
 
 vi.unmock('node:fs');
@@ -62,7 +63,7 @@ function config(directory: string, timezone: string): ConfigurationService {
       key === 'directories'
         ? { dataDir: directory }
         : key === 'userSettings'
-          ? { localDomain: 'fixture.local', timeZone: timezone }
+          ? { internalIp: '192.168.40.11', localDomain: 'fixture.local', timeZone: timezone }
           : key === 'demoMode'
             ? false
             : undefined,
@@ -130,7 +131,10 @@ beforeEach(async () => {
   targetStore = new ClusterSyncStore(targetConfig);
   source = service(sourceState, sourceStore, sourcePrefs, sourceUpdates, sourceConfig);
   target = service(targetState, targetStore, targetPrefs, targetUpdates, targetConfig);
-  vi.mocked(clusterRequest).mockImplementation(async (_origin, _endpoint, body, headers) => target.peer(headers ?? {}, body));
+  vi.mocked(clusterRequest).mockImplementation(
+    async (_origin, endpoint, _body, channel) =>
+      deliverPacket(targetState, channel, (identity, body) => target.peer(identity, body), endpoint) as Promise<never>,
+  );
 });
 afterEach(async () => {
   await source?.onModuleDestroy();
@@ -295,11 +299,11 @@ it('binds signed requests to paired source/target identities, prevents replay an
   await target.receiving(2, { revision: 0, categories: ['customisation'] });
   const body = { version: 1, action: 'status', sourceId, targetId };
   await expect(target.peer({}, body)).rejects.toThrow('signature');
-  const headers = signedHeaders(sourceId, pairingSecret, JSON.stringify(body));
+  const headers = { from: sourceId, pairing: pairingId(sourceId, targetId, pairingSecret) };
   await target.peer(headers, body);
-  await expect(target.peer(headers, body)).rejects.toThrow('already been used');
+  await expect(target.peer({ ...headers, pairing: 'wrong' }, body)).rejects.toThrow('signature');
   const wrongTarget = { ...body, targetId: sourceId };
-  await expect(target.peer(signedHeaders(sourceId, pairingSecret, JSON.stringify(wrongTarget)), wrongTarget)).rejects.toThrow('exact host');
+  await expect(target.peer({ from: sourceId, pairing: pairingId(sourceId, targetId, pairingSecret) }, wrongTarget)).rejects.toThrow('exact host');
   await expect(source.receiving(1, { revision: 0, categories: ['customisation'] })).rejects.toThrow('member');
   await expect(source.status(3)).rejects.toThrow('operator');
 });
@@ -734,7 +738,7 @@ it('clears receiving consent until the restored operator explicitly chooses an a
       },
     ],
   };
-  await expect(target.peer(signedHeaders(sourceId, pairingSecret, JSON.stringify(body)), body)).rejects.toThrow('Enable receiving');
+  await expect(target.peer({ from: sourceId, pairing: pairingId(sourceId, targetId, pairingSecret) }, body)).rejects.toThrow('Enable receiving');
   expect(await targetPrefs.read(2)).toEqual(before);
   await expect(target.receiving(1, { revision: 1, categories: ['customisation'] })).rejects.toThrow('changed');
   await target.receiving(1, { revision: restored.receiving.revision, categories: ['customisation'] });
@@ -744,12 +748,7 @@ it('clears receiving consent until the restored operator explicitly chooses an a
 it('uses only bound per-member certificate trust for signed settings sync and blocks a copied origin before any peer request', async () => {
   const fixture = clusterTlsFixture();
   try {
-    const certificate = clusterCertificate({
-      peerCertificatePem: fixture.root,
-      peerCertificateSha256: createHash('sha256').update(new X509Certificate(fixture.root).raw).digest('hex'),
-      confirmPeerCertificate: true,
-    });
-    if (!certificate) throw new Error('Missing test certificate');
+    const certificate = confirmedCertificate(fixture.root, createHash('sha256').update(new X509Certificate(fixture.root).raw).digest('hex'));
     await sourceState.transaction((value) => {
       const peer = value.peers[0];
       if (!peer) throw new Error('Missing peer');

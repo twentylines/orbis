@@ -1,7 +1,8 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { disableTotpMutation, getTotpUriMutation, setupTotpMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { OtpInput } from '@/components/ui/OtpInput/OtpInput';
 import { Switch } from '@/components/ui/Switch/Switch';
@@ -28,7 +29,7 @@ const PasswordDialog = ({ disclosure, pending, intent, action, onPassword, onSub
   const formId = React.useId();
   return (
     <Dialog open={disclosure.isOpen} onOpenChange={(open: boolean) => disclosure.toggle(open)}>
-      <DialogContent size="sm">
+      <PressedDialogContent size="sm">
         <DialogHeader>
           <DialogTitle>{t('SETTINGS_SECURITY_PASSWORD_NEEDED')}</DialogTitle>
         </DialogHeader>
@@ -55,7 +56,7 @@ const PasswordDialog = ({ disclosure, pending, intent, action, onPassword, onSub
             {action}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 };

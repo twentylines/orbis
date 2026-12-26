@@ -16,7 +16,7 @@ import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
 import { joinCluster } from './cluster.fixture';
-import { ClusterNotCarriedOutException, clusterRequest, signedHeaders } from './cluster-transport';
+import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
 
 vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
 
@@ -81,8 +81,12 @@ beforeEach(async () => {
   await joinCluster(member.state, { id: adminId, name: 'Hades', secret });
   apps.getInstalledInventory.mockResolvedValue({ installed: [installed()], omitted: 0 });
   access.status.mockResolvedValue(fromAny({ mode: 'lan', dashboardUrl: null }));
-  peer = async (body, headers) => JSON.parse(JSON.stringify(await member.service.peer(headers, JSON.parse(JSON.stringify(body)))));
-  vi.mocked(clusterRequest).mockImplementation((_origin, _endpoint, body, headers) => peer(body as Body, headers as Body) as Promise<never>);
+  peer = async (_body, headers) => member.state.receive('/api/cluster/peer', headers.packet, (identity, body) => member.service.peer(identity, body));
+  vi.mocked(clusterRequest).mockImplementation(async (_origin, _endpoint, body, headers) => {
+    const result = headers.read(await peer(body as Body, headers));
+    if (result.status !== 200) throw new Error('Invalid answer');
+    return result.answer as never;
+  });
 });
 afterEach(async () => {
   vi.useRealTimers();
@@ -211,8 +215,8 @@ it('keeps the list after a restart, but not after the pairing has ended or was r
 it('only accepts a list from its own admin server', async () => {
   await admin.shared.share();
   const { body, headers } = requests('share-apps')[0] as { body: Body; headers: Body };
-  await expect(member.service.peer(headers, body)).rejects.toThrow('already been used');
-  await expect(member.service.peer({ ...headers, 'x-orbis-signature': '0'.repeat(64) }, body)).rejects.toThrow('Invalid cluster signature');
+  await expect(peer(body, headers)).rejects.toThrow('already been used');
+  await expect(peer(body, { ...headers, packet: { ...(headers.packet as Body), data: 'wrong' } })).rejects.toThrow('Invalid encrypted');
   await expect(admin.service.peer(headers, body)).rejects.toThrow('Invalid cluster signature');
 });
 
@@ -300,7 +304,7 @@ it('keeps nothing of an ended pairing, not even from an answer that comes late',
 
 it('checks what a member answers before anybody sees it', async () => {
   const answer = (value: unknown) => {
-    peer = async () => value;
+    peer = async (_body, headers) => member.state.receive('/api/cluster/peer', headers.packet, async () => value);
     return admin.service.read(memberId, 'apps');
   };
   const good = JSON.parse(JSON.stringify(await member.shared.inventory()));
@@ -318,22 +322,19 @@ it('accepts no changed answer, and no unsigned one over plain HTTP even on the f
   peer = async (body, headers) => ({ ...((await real(body, headers)) as Body), payload: '{"installed":[],"addresses":{}}' });
   await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
   await change('http://192.168.1.2');
-  const unsigned = async (body: Body, headers: Body) => {
-    const { signed: _, ...rest } = body;
-    return real(rest, { ...headers, ...signedHeaders(adminId, secret, JSON.stringify(rest)) });
-  };
+  const unsigned = async () => ({ installed: [], addresses: {} });
   peer = unsigned;
-  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('unsigned reply');
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
   peer = real;
   await admin.service.read(memberId, 'apps');
   peer = unsigned;
-  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('unsigned reply');
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
   await change('https://192.168.1.2');
-  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}] });
+  await expect(admin.service.read(memberId, 'apps')).rejects.toThrow('could not be verified');
 });
 
 it('asks a member once for a reading that several browsers want at the same moment', async () => {
-  peer = async () => ({ sampledAt: 'now' });
+  peer = async (_body, headers) => member.state.receive('/api/cluster/peer', headers.packet, async () => ({ sampledAt: 'now' }));
   await Promise.all([admin.service.read(memberId, 'telemetry'), admin.service.read(memberId, 'telemetry')]);
   await admin.service.read(memberId, 'telemetry');
   expect(requests('read')).toHaveLength(1);
@@ -342,7 +343,7 @@ it('asks a member once for a reading that several browsers want at the same mome
   expect(requests('read')).toHaveLength(4);
   peer = async () => Promise.reject(away());
   await expect(admin.service.read(memberId, 'host-sensors')).rejects.toThrow();
-  peer = async () => ({ available: true });
+  peer = async (_body, headers) => member.state.receive('/api/cluster/peer', headers.packet, async () => ({ available: true }));
   expect(await admin.service.read(memberId, 'host-sensors')).toEqual({ available: true });
 });
 

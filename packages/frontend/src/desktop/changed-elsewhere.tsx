@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { TranslatableError } from '@/types/error.types';
 import { useDrafts } from './page-frame';
 
@@ -75,7 +76,7 @@ export function useChangedElsewhere<Value>({
   };
   const question = conflict ? (
     <Dialog open onOpenChange={(open) => !open && setConflict(null)}>
-      <DialogContent kind="question" data-destructive size="sm">
+      <PressedDialogContent kind="question" data-destructive size="sm">
         <DialogHeader>
           <DialogTitle>Changed in another window</DialogTitle>
         </DialogHeader>
@@ -100,7 +101,7 @@ export function useChangedElsewhere<Value>({
             Save mine
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   ) : null;
   return { save, question };

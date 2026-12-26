@@ -3,9 +3,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ConfigurationService } from '@/core/config/configuration.service';
+import { outbound } from './cluster-wire';
 import { joinCluster } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
-import { clusterOrigin, privateAddress, signedHeaders } from './cluster-transport';
+import { clusterOrigin, privateAddress } from './cluster-transport';
 
 describe('cluster pairing and authority', () => {
   let root: string;
@@ -13,7 +14,9 @@ describe('cluster pairing and authority', () => {
   let state: ClusterStateService;
   beforeEach(async () => {
     root = await fs.mkdtemp(path.join(os.tmpdir(), 'orbis-cluster-'));
-    config = { get: (key: string) => (key === 'directories' ? { dataDir: root } : { localDomain: 'test.local' }) } as unknown as ConfigurationService;
+    config = {
+      get: (key: string) => (key === 'directories' ? { dataDir: root } : { internalIp: '192.168.1.70', port: 8080, localDomain: 'orbis.lan' }),
+    } as unknown as ConfigurationService;
     state = new ClusterStateService(config);
   });
   afterEach(async () => {
@@ -25,10 +28,8 @@ describe('cluster pairing and authority', () => {
     const first = await state.describe();
     const again = await new ClusterStateService(config).describe();
     expect(again.localId).toBe(first.localId);
-    const invitation = await state.invite(1);
     const file = path.join(root, 'state', 'cluster.json');
     expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
-    expect(await fs.readFile(file, 'utf8')).not.toContain(invitation.code);
     await joinCluster(state, admin);
     expect(JSON.stringify(await state.describe())).not.toContain('1'.repeat(64));
   });
@@ -36,8 +37,6 @@ describe('cluster pairing and authority', () => {
   it('keeps a member in its cluster until it leaves', async () => {
     await joinCluster(state, admin);
     await expect(state.create('Another')).rejects.toThrow('Leave this cluster');
-    await expect(state.invite(1)).rejects.toThrow('already belongs');
-    await expect(new ClusterStateService(config).invite(1)).rejects.toThrow('already belongs');
   });
 
   it.each(['', '   ', 'x'.repeat(65), 'line\nbreak', 7])('refuses %j as a name and keeps the previous one', async (name) => {
@@ -46,20 +45,48 @@ describe('cluster pairing and authority', () => {
     expect((await state.describe()).name).toBe('Home');
   });
 
-  it('requires the selected admin signature and binds it to the complete command body', async () => {
+  it('authenticates both directions, takes requests in any order but never twice, and learns addresses only from verified requests', async () => {
     await joinCluster(state, admin);
-    const body = { action: 'command', command: 'update-apps', payload: {} };
-    const headers = signedHeaders(admin.id, admin.secret, JSON.stringify(body));
-    await expect(state.authorize(headers, { ...body, command: 'apply-orbis' })).rejects.toThrow('signature');
-    await expect(state.authorize({ ...headers, 'x-orbis-server': 'another' }, body)).rejects.toThrow('signature');
-    await expect(state.authorize(signedHeaders(admin.id, admin.secret, JSON.stringify(body), String(Date.now() - 61_000)), body)).rejects.toThrow(
-      'signature',
-    );
-    expect((await state.authorize(headers, body)).pairing).toMatch(/^[a-f0-9]{64}$/);
-    await expect(state.authorize(headers, body)).rejects.toThrow('already been used');
-    await expect(new ClusterStateService(config).authorize(headers, body)).rejects.toThrow('already been used');
+    const local = (await state.read()).id;
+    const endpoint = '/api/cluster/peer';
+    const address = 'http://192.168.1.20:8080';
+    const send = (seq: number, url = address) =>
+      outbound(endpoint, admin.id, local, admin.secret, seq, url, { action: 'command', command: 'private-command' });
+    const first = send(1);
+    const second = send(2);
+    const handle = async () => ({ answer: 'private-answer' });
+    const packet = second.packet;
+    expect(JSON.stringify(packet)).not.toMatch(/private-command|192.168|command/);
+    for (const change of [
+      { seq: 3 },
+      { nonce: 'a'.repeat(48) },
+      { time: packet.time - 1 },
+      { extra: 1 },
+      { data: `${packet.data}!` },
+      { from: local },
+      { to: admin.id },
+    ])
+      await expect(state.receive(endpoint, { ...packet, ...change }, handle)).rejects.toThrow();
+    await expect(state.receive('/api/cluster/settings-sync/peer', packet, handle)).rejects.toThrow();
+    expect((await state.read()).peers).toHaveLength(0);
+    const reply = await state.receive(endpoint, packet, handle);
+    expect(JSON.stringify(reply)).not.toContain('private-answer');
+    for (const bad of [packet, { data: packet.data }, { ...reply, data: `${reply.data}!` }, { ...reply, extra: 1 }])
+      expect(() => second.read(bad)).toThrow();
+    expect(second.read(reply)).toEqual({ address: 'http://192.168.1.70:8080', status: 200, answer: await handle() });
+    expect(() => second.read(reply)).toThrow();
+    expect(() => first.read(reply)).toThrow();
+    expect((await state.read()).peers[0]?.url).toBe(address);
+    await state.receive(endpoint, first.packet, handle);
+    await state.receive(endpoint, send(1000).packet, handle);
+    for (const old of [packet, first.packet, send(3).packet])
+      await expect(new ClusterStateService(config).receive(endpoint, old, handle)).rejects.toThrow('already been used');
+    await expect(state.receive(endpoint, send(1001, 'http://203.0.113.4').packet, handle)).rejects.toThrow();
+    expect((await state.read()).peers[0]?.url).toBe(address);
+    await state.receive(endpoint, send(1002, 'http://192.168.1.50').packet, handle);
+    expect((await state.read()).peers[0]?.url).toBe('http://192.168.1.50');
     await state.leave();
-    await expect(state.authorize(signedHeaders(admin.id, admin.secret, JSON.stringify(body)), body)).rejects.toThrow('signature');
+    await expect(state.receive(endpoint, send(1003).packet, handle)).rejects.toThrow();
   });
 
   it('keeps admin authority separate from member authority and refuses an orphaning cluster delete', async () => {
@@ -93,9 +120,9 @@ describe('cluster network target restrictions', () => {
     '0.0.0.0',
     'example.org',
   ])('refuses non-private or ambiguous target %s', (address) => expect(privateAddress(address)).toBe(false));
-  it('requires deliberate LAN HTTP consent and rejects URL credentials, queries, fragments and paths', () => {
-    expect(clusterOrigin('http://192.168.0.2', true).origin).toBe('http://192.168.0.2');
-    expect(() => clusterOrigin('http://192.168.0.2')).toThrow('https://');
+  it('accepts LAN HTTP and rejects URL credentials, queries, fragments and paths', () => {
+    expect(clusterOrigin('http://192.168.0.2').origin).toBe('http://192.168.0.2');
+    expect(() => clusterOrigin('http://8.8.8.8')).toThrow();
     for (const url of [
       'https://user:pass@192.168.0.2',
       'https://192.168.0.2/api',

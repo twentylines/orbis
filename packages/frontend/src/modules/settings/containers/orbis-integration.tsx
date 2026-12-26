@@ -2,16 +2,8 @@ import { type FormEvent, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { Button } from '@/components/ui/Button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFeedback,
-  DialogFooter,
-  DialogHeader,
-  DialogSection,
-  DialogTitle,
-} from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFeedback, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -252,7 +244,7 @@ export function OrbisIntegration() {
       </div>
       <AssistantSettings />
       <Dialog open={connecting} onOpenChange={(open) => (open ? setConnecting(true) : close())}>
-        <DialogContent size="md" restoreFocusTo={connectButton} onInteractOutside={(event) => secret && event.preventDefault()}>
+        <PressedDialogContent size="md" restoreFocusTo={connectButton} onInteractOutside={(event) => secret && event.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{secret ? 'Add Orbis to your AI app' : 'Connect an AI app'}</DialogTitle>
           </DialogHeader>
@@ -266,7 +258,7 @@ export function OrbisIntegration() {
               }}
             />
           )}
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
       <ConfirmDialog
         title={`Remove ${removing?.name ?? 'this app'}?`}

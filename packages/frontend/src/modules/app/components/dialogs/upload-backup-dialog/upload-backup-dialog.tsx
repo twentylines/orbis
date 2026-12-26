@@ -1,5 +1,6 @@
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import type React from 'react';
 import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -53,7 +54,7 @@ export const UploadBackupDialog: React.FC<IProps> = ({ isOpen, onClose, onConfir
 
   return (
     <Dialog open={isOpen} onOpenChange={handleClose}>
-      <DialogContent size="sm" className="backup-dialog upload-backup-dialog">
+      <PressedDialogContent size="sm" className="backup-dialog upload-backup-dialog">
         <DialogHeader>
           <DialogTitle>{t('APP_BACKUP_UPLOAD_TITLE')}</DialogTitle>
         </DialogHeader>
@@ -89,7 +90,7 @@ export const UploadBackupDialog: React.FC<IProps> = ({ isOpen, onClose, onConfir
             {t('APP_BACKUP_UPLOAD_SUBMIT')}
           </Button>
         </DialogFooter>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 };

@@ -3,8 +3,8 @@ import { sha256Hex } from '@/common/values';
 import { X509Certificate } from 'node:crypto';
 
 /** One current self-signed certificate whose fingerprint was compared by the person who trusts it. */
-function readConfirmed(pem: unknown, fingerprint: unknown, confirmed: unknown, now: number) {
-  if (confirmed !== true || typeof pem !== 'string' || Buffer.byteLength(pem) > 65536 || typeof fingerprint !== 'string') return;
+function readConfirmed(pem: unknown, fingerprint: unknown, now: number) {
+  if (typeof pem !== 'string' || Buffer.byteLength(pem) > 65536 || typeof fingerprint !== 'string') return;
   const normalized = fingerprint.trim().toLowerCase();
   if (!/^[a-f0-9]{64}$/.test(normalized) && !/^(?:[a-f0-9]{2}:){31}[a-f0-9]{2}$/.test(normalized)) return;
   const match = /^\s*-----BEGIN CERTIFICATE-----\r?\n([A-Za-z0-9+/=\r\n]+)\r?\n-----END CERTIFICATE-----\s*$/.exec(pem);
@@ -32,9 +32,8 @@ function readConfirmed(pem: unknown, fingerprint: unknown, confirmed: unknown, n
   }
 }
 
-export function confirmedCertificate(pem: unknown, fingerprint: unknown, confirmed: unknown, now: number, refusal: string) {
-  if (pem === undefined && fingerprint === undefined && confirmed === undefined) return;
-  const certificate = readConfirmed(pem, fingerprint, confirmed, now);
-  if (!certificate) throw new BadRequestException(refusal);
+export function confirmedCertificate(pem: unknown, fingerprint: unknown, now = Date.now()) {
+  const certificate = readConfirmed(pem, fingerprint, now);
+  if (!certificate) throw new BadRequestException('The saved SHA-256 fingerprint or certificate is invalid or expired. Pair again.');
   return certificate;
 }

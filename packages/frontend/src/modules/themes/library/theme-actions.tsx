@@ -1,4 +1,5 @@
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
+import type { ThemeIssue } from '@runtipi/common/schemas/theme/publishing';
 import { IconDots } from '@tabler/icons-react';
 import { Suspense, useRef, useState, type RefObject } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
@@ -28,6 +29,13 @@ const publishDialog = createLazy(
 export type Choice = [label: string, run: () => void];
 export type AnyTheme = InstalledTheme | StoreTheme;
 export const inStore = (theme: AnyTheme): theme is StoreTheme => 'newest' in theme;
+
+const waits: Record<ThemeIssue['status'], (version: string) => string> = {
+  waiting: (version) => `Version ${version} waits for the theme store.`,
+  ready: (version) => `Version ${version} was checked and goes public soon.`,
+  'needs-changes': (version) => `The theme store asks for changes in version ${version}.`,
+  closed: (version) => `The theme store did not take version ${version}.`,
+};
 
 /** What can be done with a theme, for its card and for its page. */
 export function useThemeActions() {
@@ -72,13 +80,18 @@ export function useThemeActions() {
       () => void update(theme, using).then((done) => done && setMessage(`${theme.name} was updated.`)),
     ];
   };
+  const review = (theme: AnyTheme): Choice[] => {
+    const url = publishing?.sent.find(({ id, issue }) => id === theme.id && issue)?.issue?.url;
+    return url ? [['View on GitHub', () => void window.open(url, '_blank', 'noopener,noreferrer')]] : [];
+  };
   const withdrawal = (theme: AnyTheme): Choice[] => (isPublic(theme.id) ? [['Withdraw', () => share(theme, 'withdraw')]] : []);
   const restFor = (theme: AnyTheme, menu: RefObject<HTMLButtonElement | null>): Choice[] =>
     manage
       ? inStore(theme)
-        ? withdrawal(theme)
+        ? [...review(theme), ...withdrawal(theme)]
         : [
             ...(theme.source === 'file' && publishing?.available ? [['Publish', () => share(theme, 'publish')] as Choice] : []),
+            ...review(theme),
             ...withdrawal(theme),
             ...(theme.source === 'file' ? [['Download', () => void run('download', () => themeRequests.download(theme))] as Choice] : []),
             [
@@ -100,7 +113,7 @@ export function useThemeActions() {
     const asked = publishing?.waiting.find(({ id }) => id === theme.id);
     if (asked) return `${asked.by} asks to publish it.`;
     const sent = publishing?.sent.find(({ id, action }) => id === theme.id && action === 'publish');
-    if (sent) return `Version ${sent.versions[0]} waits for the theme store.`;
+    if (sent) return waits[sent.issue?.status ?? 'waiting'](sent.versions[0] ?? '');
     return theme.update && shown?.id === theme.id ? `Version ${theme.update.version} is ready.` : null;
   };
   const said = problem ? (

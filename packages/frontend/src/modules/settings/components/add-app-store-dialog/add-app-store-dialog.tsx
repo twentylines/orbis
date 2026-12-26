@@ -1,6 +1,7 @@
 import { createAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
@@ -66,7 +67,7 @@ export const AddAppStoreDialog = () => {
           if (!open) addAppStoreDisclosure.close();
         }}
       >
-        <DialogContent className="app-store-dialog">
+        <PressedDialogContent size="md" className="app-store-dialog">
           <DialogHeader>
             <DialogTitle>{t('APP_STORE_ADD_DIALOG_TITLE')}</DialogTitle>
           </DialogHeader>
@@ -97,7 +98,7 @@ export const AddAppStoreDialog = () => {
               {t('APP_STORE_ADD_FORM_SUBMIT')}
             </Button>
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

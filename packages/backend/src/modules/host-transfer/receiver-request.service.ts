@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 import { setTimeout as delay } from 'node:timers/promises';
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
@@ -7,7 +6,7 @@ import { isRecord } from '@/common/values';
 import { AuthService } from '../auth/auth.service';
 import { BackupImportsService } from '../system-backups/backup-imports.service';
 import { SystemBackupsService, type TransferArchiveGrant } from '../system-backups/system-backups.service';
-import { Channel, commitment, ephemeral, Interrupted, type Control } from './transfer-channel';
+import { Channel, offer, acceptOffer, openOffer, ephemeral, Interrupted, type Control } from './transfer-channel';
 import { TransferTransport, transferLimits, privateTransferAddress, type TransferTarget } from './transfer-transport';
 import { requestFields, requestId, requestSecret, requestTerminal } from './receiver-request.types';
 
@@ -120,8 +119,8 @@ export class ReceiverRequestService implements OnModuleDestroy {
       active.length >= transferLimits.offers
     )
       throw new ConflictException('Finish or cancel the existing transfer first.');
-    const id = randomUUID();
-    const pending = ephemeral();
+    const { pending, reply } = offer('transfer');
+    const { id } = reply;
     const source: Incoming = {
       address,
       pending,
@@ -131,7 +130,7 @@ export class ReceiverRequestService implements OnModuleDestroy {
     };
     this.incoming.set(id, source);
     this.deadline(source, transferLimits.pendingMs);
-    return { version: 2, id, key: pending.key };
+    return reply;
   }
 
   private source(id: unknown, address: string) {
@@ -142,15 +141,8 @@ export class ReceiverRequestService implements OnModuleDestroy {
   }
 
   reveal(body: unknown, address: string) {
-    const { id, key, opening, proof } = requestFields(body, ['id', 'key', 'opening', 'proof']);
-    const source = this.source(id, address);
-    const pair = source.pending;
-    if (!pair || !requestSecret(key) || !requestSecret(opening) || commitment(key, opening) !== source.commit) throw invalid();
-    const channel = pair.agree(source.view.id, pair.key, key, opening, 'sender');
-    const input = requestFields(proof, ['id', 'seq', 'data']);
-    if (input.id !== id) throw invalid();
-    const { seq } = channel.accept(input, 'status');
-    source.pending = undefined;
+    const source = this.source(requestFields(body, ['id', 'key', 'opening', 'proof']).id, address);
+    const { channel, seq } = openOffer(source, body, 'status');
     source.channel = channel;
     source.view.digits = channel.digits;
     return channel.reply(seq, this.state(source));
@@ -305,13 +297,12 @@ export class ReceiverRequestService implements OnModuleDestroy {
       const target = await this.transport.resolve(origin);
       importId = (await this.imports.create(owner, credentials)).id;
       const pair = ephemeral();
-      const offer = requestFields(await this.transport.pair(target, { version: 2, commit: pair.commit }), ['version', 'id', 'key']);
-      if (offer.version !== 2 || !requestId(offer.id) || !requestSecret(offer.key) || this.outgoing.has(offer.id)) throw invalid();
-      const id = offer.id;
-      channel = pair.agree(id, offer.key, pair.key, pair.opening, 'receiver');
-      const proof = channel.request(id, 'status');
-      const reply = await this.transport.json(target, 'reveal', { id, key: pair.key, opening: pair.opening, proof }, AbortSignal.timeout(12_000));
-      const state = channel.read(reply, proof.seq);
+      const accepted = acceptOffer(pair, await this.transport.pair(target, { version: 2, commit: pair.commit }));
+      const { id, reveal } = accepted;
+      channel = accepted.channel;
+      if (this.outgoing.has(id)) throw invalid();
+      const reply = await this.transport.json(target, 'reveal', reveal, AbortSignal.timeout(12_000));
+      const state = channel.read(reply, reveal.proof.seq);
       if (this.closing || !isRecord(state) || state.status !== 'awaiting-approval') throw invalid();
       const destination: Outgoing = {
         owner,

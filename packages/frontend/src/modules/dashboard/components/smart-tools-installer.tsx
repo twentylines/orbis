@@ -5,7 +5,8 @@ import type { SmartToolsPlan } from '@runtipi/common/schemas/drive-health';
 import { usePreparedReview } from '@/components/ui/Dialog/use-prepared-review';
 import { hostRequest } from '@/desktop/core-update-api';
 import type { CoreUpdateStatus } from '@/desktop/core-update-state';
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { reviewSmartTools, smartToolsRequest, SmartToolsRequestError, type SmartToolsJob } from '@/desktop/smart-tools';
 
 export function SmartToolsInstaller({
@@ -156,7 +157,7 @@ export function SmartToolsInstaller({
           if (!waiting) setOpen(value);
         }}
       >
-        <DialogContent kind="question" size="sm" closeDisabled={waiting} className="drive-health-confirmation-dialog">
+        <PressedDialogContent kind="question" size="sm" closeDisabled={waiting} className="drive-health-confirmation-dialog">
           <DialogHeader>
             <DialogTitle>Install SMART tools?</DialogTitle>
           </DialogHeader>
@@ -188,7 +189,7 @@ export function SmartToolsInstaller({
             ) : null}
           </DialogDescription>
           <DialogFooter>
-            <button part="button" className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
+            <button data-cancel part="button" className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
               Cancel
             </button>
             {requested ? (
@@ -227,7 +228,7 @@ export function SmartToolsInstaller({
               </button>
             )}
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </div>
   );

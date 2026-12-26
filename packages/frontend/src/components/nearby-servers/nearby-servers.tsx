@@ -6,17 +6,7 @@ import { initialNearbySearch, NearbySearch } from './nearby-search';
 import type { NearbyCandidate } from './nearby-api';
 import './nearby-servers.css';
 
-export function NearbyResult({
-  item,
-  plain = false,
-  disabled,
-  onSelect,
-}: {
-  item: NearbyCandidate;
-  plain?: boolean;
-  disabled: boolean;
-  onSelect: () => void;
-}) {
+export function NearbyResult({ item, disabled, onSelect }: { item: NearbyCandidate; disabled: boolean; onSelect: () => void }) {
   return (
     <li part="list.item">
       <div>
@@ -24,19 +14,15 @@ export function NearbyResult({
         <span part="list.item.detail">
           {item.kind === 'address' ? (item.port === 80 ? item.address : `${item.address}:${item.port}`) : item.origin}
         </span>
-        {plain ? null : <span part="list.item.detail">{item.kind === 'address' ? 'Unverified · HTTPS required' : 'Unverified'}</span>}
       </div>
-      {item.kind === 'address' && !plain ? null : (
-        <Button type="button" variant="outline" disabled={disabled} onClick={onSelect}>
-          Select
-        </Button>
-      )}
+      <Button type="button" variant="outline" disabled={disabled} onClick={onSelect}>
+        Select
+      </Button>
     </li>
   );
 }
 
-/** With `plain` a server without HTTPS can be chosen too, because what follows seals its own traffic. */
-export function NearbyServers({ onSelect, plain = false }: { onSelect: (origin: string) => void; plain?: boolean }) {
+export function NearbyServers({ onSelect }: { onSelect: (origin: string) => void }) {
   const visible = useWindowVisible();
   const [state, setState] = useState(initialNearbySearch);
   const search = useRef<NearbySearch | null>(null);
@@ -52,7 +38,7 @@ export function NearbyServers({ onSelect, plain = false }: { onSelect: (origin: 
     return () => controller.hide();
   }, [visible, controller]);
   return (
-    <div className="nearby-servers" data-plain={plain || undefined}>
+    <div className="nearby-servers">
       <div className="nearby-servers-controls">
         {interfaces && interfaces.length > 1 ? (
           <Select
@@ -76,9 +62,9 @@ export function NearbyServers({ onSelect, plain = false }: { onSelect: (origin: 
               ))}
             </SelectContent>
           </Select>
-        ) : plain ? (
+        ) : (
           <span>On your network</span>
-        ) : null}
+        )}
         <Button type="button" variant="outline" disabled={busy || !visible} onClick={() => void controller.refresh()}>
           Refresh
         </Button>
@@ -90,17 +76,15 @@ export function NearbyServers({ onSelect, plain = false }: { onSelect: (origin: 
             <NearbyResult
               key={item.id}
               item={item}
-              plain={plain}
               disabled={busy || !visible}
               onSelect={() => {
-                const origin = controller.choose(item.id, plain);
+                const origin = controller.choose(item.id);
                 if (origin) onSelect(origin);
               }}
             />
           ))}
         </ul>
       ) : null}
-      {plain ? null : <p>Verify the selected server before pairing or restoring. You can also enter its address manually.</p>}
     </div>
   );
 }

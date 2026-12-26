@@ -16,8 +16,7 @@ import { automatic } from '../assistant/assistant-policy';
 import { Secrets } from '../assistant/assistant-secrets';
 import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
 import type { UserRepository } from '../user/user.repository';
-import { clusterTlsFixture } from './cluster-tls.fixture';
-import { joinCluster } from './cluster.fixture';
+import { joinCluster, deliverPacket } from './cluster.fixture';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterGroupService } from './cluster-group.service';
 import { ClusterSyncService } from './cluster-sync.service';
@@ -37,10 +36,15 @@ let old: string | undefined;
 const away = new Set<string>();
 
 async function server(name: string) {
-  const url = `https://${name}.local`;
+  const internalIp = name === 'amber' ? '192.168.1.30' : name === 'blue' ? '192.168.1.31' : '192.168.1.32';
+  const url = `http://${internalIp}:8080`;
   const config = fromAny<ConfigurationService, unknown>({
     get: (key: string) =>
-      key === 'directories' ? { dataDir: path.join(root, name) } : key === 'userSettings' ? { localDomain: `${name}.local` } : false,
+      key === 'directories'
+        ? { dataDir: path.join(root, name) }
+        : key === 'userSettings'
+          ? { internalIp, port: 8080, localDomain: 'orbis.lan' }
+          : false,
   });
   const state = new ClusterStateService(config);
   const { id } = await state.read();
@@ -54,10 +58,7 @@ async function server(name: string) {
   const updates = new AutomaticUpdatesService(config, mock(), mock(), mock(), apps, mock(), mock(), logger, mock());
   const themes = { choice: async () => ({ theme: null, scheme: null, mode: null }) };
   const sync = new ClusterSyncService(state, mock(), prefs, updates, users, config, logger, fromAny(themes));
-  const getLocalCertificate = vi.fn(async (): Promise<string> => {
-    throw new Error('No certificate');
-  });
-  const group = new ClusterGroupService(state, users, sync, config, logger, fromAny({ getLocalCertificate }));
+  const group = new ClusterGroupService(state, users, sync, config, logger);
   const deps: unknown[] = Array.from({ length: 20 });
   deps[0] = state;
   deps[10] = { plan: async () => ({ name }) };
@@ -67,7 +68,7 @@ async function server(name: string) {
   const runner = new AssistantRunner(mcp, logger, mock(), () => mock());
   const assistant = new AssistantPeer(state, users, mock(), mock(), mcp, () => mock(), runner, logger, 3000);
   state.assistant = (from, pairing, body) => assistant.receive(from, pairing, body);
-  return { id, name, url, state, api, prefs, group, updates, getLocalCertificate };
+  return { id, name, url, state, api, prefs, group, updates };
 }
 let a: Awaited<ReturnType<typeof server>>;
 let b: typeof a;
@@ -89,7 +90,7 @@ beforeEach(async () => {
     if (!target || away.has(target.id)) throw new ClusterNotCarriedOutException('offline', 'unreachable');
     if (target.id === old && body.action === 'group') throw new ClusterNotCarriedOutException('Unsupported cluster request.', 'refused');
     if (body.op === 'execute' && cut === 'before') throw new Error('connection lost');
-    const answer = await target.api.peer(headers ?? {}, body);
+    const answer = await deliverPacket(target.state, headers, (identity, body) => target.api.peer(identity, body));
     if (body.op === 'execute' && cut === 'after') throw new Error('connection lost');
     return answer;
   });
@@ -312,20 +313,4 @@ it('never lets a managed server make itself the main one', async () => {
   await Promise.all([a.group.tick(), c.group.tick()]);
   for (const server of [a, c]) expect((await server.state.describe()).mainId).toBe(a.id);
   await expect(command(b, c)).rejects.toThrow();
-});
-
-it('binds the main server public CA to each direct reverse connection', async () => {
-  const fixture = clusterTlsFixture();
-  try {
-    a.getLocalCertificate.mockResolvedValue(fixture.root);
-    await a.group.tick();
-    const peer = (await b.state.read()).peers.find((p) => p.id === a.id);
-    expect(peer?.tls).toMatchObject({ origin: a.url, memberId: a.id, pem: fixture.root });
-    expect(JSON.stringify(await b.state.describe())).not.toContain('BEGIN CERTIFICATE');
-    await equal();
-    await command(b, a);
-    expect(vi.mocked(clusterRequest).mock.calls.at(-1)?.[5]?.pem).toContain('BEGIN CERTIFICATE');
-  } finally {
-    fixture.remove();
-  }
 });

@@ -7,7 +7,7 @@ export type ClusterChange = {
   mainId?: string;
   replaceLostMain?: string;
 };
-export type ClusterAddress = { url: string; peerCertificatePem?: string; peerCertificateSha256?: string; confirmPeerCertificate?: boolean };
+export type ClusterAddress = { url: string };
 export type ClusterAssistantAccess = { assistantFrom: AssistantFrom };
 export type ClusterServer = {
   id: string;
@@ -35,3 +35,15 @@ export type AssistantServer = Pick<ClusterServer, 'id' | 'name' | 'role'> & {
   version: string | null;
   assistantFrom: AssistantFrom;
 };
+
+export type ClusterPairingRequest = {
+  id: string;
+  url: string;
+  name: string;
+  clusterName: string;
+  digits: string;
+  expiresAt: number;
+  status: 'awaiting-approval' | 'approved' | 'complete' | 'cancelled' | 'rejected' | 'expired' | 'failed';
+  message: string;
+};
+export type ClusterPairingRequests = { version: 2; incoming: ClusterPairingRequest[]; outgoing: ClusterPairingRequest[] };

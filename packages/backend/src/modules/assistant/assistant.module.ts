@@ -1,3 +1,4 @@
+import { ThemesModule } from '../themes/themes.module';
 import { ClusterModule } from '../cluster/cluster.module';
 import { DockerModule } from '../docker/docker.module';
 import { EncryptionModule } from '@/core/encryption/encryption.module';
@@ -13,7 +14,18 @@ import { AssistantController } from './assistant.controller';
 import { AssistantService } from './assistant.service';
 
 @Module({
-  imports: [ClusterModule, DockerModule, EncryptionModule, MarketplaceModule, TasksModule, UserModule, AuthModule, AgentAccessModule, SSEModule],
+  imports: [
+    ThemesModule,
+    ClusterModule,
+    DockerModule,
+    EncryptionModule,
+    MarketplaceModule,
+    TasksModule,
+    UserModule,
+    AuthModule,
+    AgentAccessModule,
+    SSEModule,
+  ],
   controllers: [AssistantController, AssistantToolsController],
   providers: [AssistantService],
   exports: [AssistantService],

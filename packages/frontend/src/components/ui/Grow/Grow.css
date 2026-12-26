@@ -1,0 +1,26 @@
+[data-grow],
+[data-grow] > div {
+  min-width: 0;
+}
+[data-grow][data-growing] {
+  overflow: clip;
+  overflow-clip-margin: 0;
+}
+:root:not([data-orbis-motion="reduced"], [data-orbis-motion="theme"], [data-orbis-effects="low"]) [data-grow-step] {
+  animation: grow-step 480ms var(--orbis-bounce) backwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root [data-grow] [data-grow-step] {
+    animation: none;
+  }
+}
+@keyframes grow-step {
+  from {
+    opacity: 0;
+    translate: 0 10px;
+    scale: 0.97;
+  }
+  35% {
+    opacity: 1;
+  }
+}

@@ -26,8 +26,8 @@ export class AssistantRollout {
     const previous = (await this.state.read()).rollout;
     if (previous) {
       if (previous.peer && previous.pairing) {
-        const result = await this.state.ask(previous.peer, { action: 'assistant', op: 'peek', id: previous.id }, previous.pairing).catch(() => null);
-        if (!result?.signed || !isRecord(result.answer) || !['done', 'failed'].includes(String(result.answer.state))) throw wait();
+        const result = await this.state.send(previous.peer, { action: 'assistant', op: 'peek', id: previous.id }, previous.pairing).catch(() => null);
+        if (!isRecord(result) || !['done', 'failed'].includes(String(result.state))) throw wait();
       } else {
         if (!previous.task) throw wait();
         const job = await jobStatus(api, previous.tool, previous.task, AbortSignal.timeout(5000));

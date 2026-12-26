@@ -18,8 +18,8 @@ import { UnsupportedDesktopPreferencesError } from '../desktop-preferences/deskt
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
 import { UserRepository } from '../user/user.repository';
 import { ClusterStateService, type ClusterState, type ClusterPeer } from './cluster-state.service';
-import { clusterRequest, signedHeaders } from './cluster-transport';
-import { pairedClusterCertificate } from './cluster-certificate';
+import type { PeerIdentity } from './cluster-wire';
+import { pairingId } from './cluster-certificate';
 import { ClusterSyncStore, syncResultSchema, type SyncPlan, type SyncStoreState } from './cluster-sync.store';
 import {
   mergeCustomisationAppearance,
@@ -93,19 +93,18 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     await this.membership
       .read()
       .then(({ id }) => this.store.read(id))
-      .catch((error) => this.report(error));
+      .catch(() => this.report());
     this.timer = setInterval(() => {
       void this.tick();
     }, 60_000);
     this.timer.unref();
   }
-  async onModuleDestroy() {
+  onModuleDestroy() {
     this.stopped = true;
     clearInterval(this.timer);
-    await this.pending;
   }
-  private report(error: unknown) {
-    if (!this.reported) this.logger.warn('Cluster settings sync needs operator review. No unconfirmed action will be replayed.', error);
+  private report() {
+    if (!this.reported) this.logger.warn('Cluster settings sync needs operator review. No unconfirmed action will be replayed.');
     this.reported = true;
   }
   private async operator(userId: number) {
@@ -217,14 +216,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     };
   }
   private send<T>(cluster: ClusterState, peer: ClusterPeer, body: object): Promise<T> {
-    return clusterRequest<T>(
-      peer.url,
-      '/api/cluster/settings-sync/peer',
-      body,
-      signedHeaders(cluster.id, peer.secret, JSON.stringify(body)),
-      peer.insecureLan,
-      pairedClusterCertificate(cluster.id, peer),
-    );
+    return this.membership.request<T>(peer.id, '/api/cluster/settings-sync/peer', body, pairingId(cluster.id, peer.id, peer.secret));
   }
   private async remoteStatus(cluster: ClusterState, peer: ClusterPeer) {
     const result = parseSync(
@@ -464,14 +456,20 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       this.active.delete(plan.hostId);
     }
   }
-  async peer(headers: Record<string, unknown>, raw: unknown) {
+  async peer(identity: Partial<PeerIdentity>, raw: unknown) {
     this.assertAvailable();
     if (!raw || typeof raw !== 'object' || (JSON.stringify(raw)?.length ?? 0) > 128 * 1024)
       throw new BadRequestException('The sync payload exceeded its limit.');
-    await this.membership.authorize(headers, raw as object);
+    const { pairing } = await this.membership.authorize(identity, raw as object);
     const body = parseSync(syncPeerSchema, raw);
     return this.membership.transaction(async (cluster) => {
-      if (cluster.role !== 'member' || cluster.group?.arrangement === 'equal' || cluster.id !== body.targetId || cluster.admin?.id !== body.sourceId)
+      if (
+        cluster.role !== 'member' ||
+        cluster.group?.arrangement === 'equal' ||
+        cluster.id !== body.targetId ||
+        cluster.admin?.id !== body.sourceId ||
+        pairing !== pairingId(cluster.admin.id, cluster.id, cluster.admin.secret)
+      )
         throw new ForbiddenException('Settings sync is bound to the paired admin and this exact host.');
       return this.store.transaction(cluster.id, async (stored) => {
         const userId = stored.receiving.userId;
@@ -574,7 +572,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       .then(() => {
         this.reported = false;
       })
-      .catch((error) => this.report(error))
+      .catch(() => this.report())
       .finally(() => {
         release();
         this.pending = undefined;

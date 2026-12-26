@@ -127,7 +127,7 @@ test('rapid interface changes reject old success/error/finally without clearing 
     expect(search.snapshot).toMatchObject({ selected: 'wlan0', busy: false });
     expect(search.snapshot.candidates[0]?.id).toBe('b'.repeat(32));
     search.hide();
-    expect(search.choose('b'.repeat(32), false, 1)).toBeUndefined();
+    expect(search.choose('b'.repeat(32), 1)).toBeUndefined();
   }
 });
 
@@ -174,7 +174,7 @@ test('refresh revalidates inventory and discards prior choices and results', asy
   expect(loads).toBe(2);
   expect(scans).toEqual(['eth0']);
   expect(search.snapshot).toMatchObject({ selected: '', candidates: [], busy: false });
-  expect(search.choose(candidate.id, false, 1)).toBeUndefined();
+  expect(search.choose(candidate.id, 1)).toBeUndefined();
 });
 
 test('unavailable and empty inventories keep the manual fallback and never scan', async () => {
@@ -209,8 +209,8 @@ test('candidate selection remains an unverified origin hint and rejects expired 
   });
   await search.show();
   expect(search.snapshot.candidates[0]?.verified).toBe(false);
-  expect(search.choose(candidate.id, false, 1)).toBe(candidate.origin);
-  expect(search.choose(candidate.id, false, 60_000)).toBeUndefined();
+  expect(search.choose(candidate.id, 1)).toBe(candidate.origin);
+  expect(search.choose(candidate.id, 60_000)).toBeUndefined();
   expect(search.snapshot.candidates).toEqual([]);
   expect(search.snapshot.message).toContain('This list is old');
 });
@@ -239,16 +239,14 @@ test('the production API path issues one interface GET and one bounded scan POST
   }
 });
 
-test('the picker starts without a separate search setup action and retains manual verification guidance', () => {
+test('the picker starts without a separate search setup action ', () => {
   const markup = renderToStaticMarkup(createElement(NearbyServers, { onSelect: () => {} }));
   expect(markup).toContain('>Refresh</button>');
   expect(markup).not.toContain('>Search</button>');
   expect(markup).not.toContain('Find nearby servers');
-  expect(markup).toContain('Verify the selected server');
-  expect(markup).toContain('enter its address manually');
 });
 
-test('address-only results are visible but cannot select, rewrite a URL or start transfer', async () => {
+test('a server without HTTPS is offered by its plain address', async () => {
   const hint: NearbyCandidate = {
     kind: 'address',
     id: 'c'.repeat(32),
@@ -263,17 +261,14 @@ test('address-only results are visible but cannot select, rewrite a URL or start
   });
   await search.show();
   expect(search.snapshot.candidates).toEqual([hint]);
-  expect(search.choose(hint.id, false, 1)).toBeUndefined();
-  expect(search.choose(hint.id, true, 1)).toBe(new URL(`http://${hint.address}:${hint.port}`).origin);
+  expect(search.choose(hint.id, 1)).toBe(new URL(`http://${hint.address}:${hint.port}`).origin);
   let selections = 0;
   const markup = renderToStaticMarkup(createElement(NearbyResult, { item: hint, disabled: false, onSelect: () => selections++ }));
   expect(markup).toContain('192.168.1.3:8080');
-  expect(markup).toContain('Unverified · HTTPS required');
-  expect(markup).not.toContain('<button');
+  expect(markup).toContain('>Select</button>');
   expect(markup).not.toContain('href=');
   expect(markup).not.toContain('https://192.168.1.3');
   expect(selections).toBe(0);
   const secure = renderToStaticMarkup(createElement(NearbyResult, { item: candidate, disabled: false, onSelect: () => selections++ }));
   expect(secure).toContain('>Select</button>');
-  expect(secure).toContain('Unverified');
 });

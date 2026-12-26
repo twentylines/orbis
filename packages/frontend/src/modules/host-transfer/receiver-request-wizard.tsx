@@ -184,7 +184,6 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
             {step === 'choose' ? (
               <form ref={form} className="receiver-request-form" onSubmit={connect} noValidate>
                 <NearbyServers
-                  plain
                   onSelect={(origin) => {
                     setAddress(origin);
                     setError(null);
