@@ -18,6 +18,7 @@ export type HistorySpot = { moment: string; app?: AppUrn; path: string };
 export type HostHistory = {
   run: HostBackup | null;
   schedule: HistorySchedule;
+  zone?: { name: string | null; offsetMinutes: number } | null;
   next: number | null;
   moments: {
     id: string;
@@ -26,7 +27,7 @@ export type HostHistory = {
     whole: boolean;
     /** How much this moment needed. Unknown for one from an older Orbis. */
     added?: number | null;
-    parts: { app: string | null; at: number; complete: boolean; empty: boolean }[];
+    parts: { app: string | null; at: number; bytes?: number | null; complete: boolean; empty: boolean }[];
   }[];
   problem: string | null;
   /** There is a history, and this server has lost its recovery key. */
@@ -66,7 +67,7 @@ const restoreSteps: Record<string, string> = {
 };
 
 function percent(done: number, total: number | null) {
-  return total ? Math.min(100, Math.floor((done / total) * 100)) : null;
+  return total ? Math.min(99, Math.floor((done / total) * 100)) : null;
 }
 
 function running(run: HostBackup) {
@@ -109,6 +110,7 @@ export class HistoryService {
       keySaved,
       place: { folder: place.folder, state: place.state, sameDisk: place.sameDisk, freeBytes: place.free },
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
+      zone: history.zone,
       next,
       run: run && { ...running(run), addedBytes: run.size },
       moments: moments.map(({ id, at, why, whole, added, parts }) => ({
@@ -117,24 +119,30 @@ export class HistoryService {
         why,
         whole,
         addedBytes: added ?? null,
-        apps: parts.flatMap(({ app, complete, empty }) => (app && !empty ? [{ urn: app, complete }] : [])),
+        apps: parts.flatMap(({ app, complete, empty, bytes }) => (app && !empty ? [{ urn: app, complete, bytes: bytes ?? null }] : [])),
       })),
       restore: back && {
         id: back.id,
         moment: back.backup,
         app: back.app ?? null,
+        ...(back.path && { path: back.path }),
+        safetyMoment: back.safetyMoment ?? null,
         status: ({ changing: 'running', undoing: 'running', complete: 'succeeded', undone: 'rolled-back' } as const)[back.state],
         message: this.restoreMessage(back),
-        percent: back.state === 'changing' ? back.percent : null,
+        percent: back.state === 'changing' && back.percent !== null ? Math.min(99, back.percent) : null,
         canCancel: back.state === 'changing' && back.early,
         updatedAt: back.changed,
       },
     };
   }
 
-  private restoreMessage({ state, step, reason }: HostRestore) {
+  private restoreMessage({ state, step, reason, app }: HostRestore) {
     if (state === 'complete') return 'The data from that time is back.';
     if (state === 'undone') return `${reason ?? 'This did not work.'} Everything is as it was before.`.slice(0, 1024);
+    if (!app && state === 'changing') {
+      if (step === 'open') return 'Reading the data from that time. The server keeps running.';
+      if (step === 'stop') return 'Stopping Orbis and your apps.';
+    }
     return state === 'undoing' ? 'Going back to what you had.' : (restoreSteps[step] ?? 'Putting the data in place.');
   }
 
@@ -159,11 +167,16 @@ export class HistoryService {
     return this.describe(await this.host.history<HostHistory>('/schedule', schedule));
   }
 
-  async check(moment: string, app?: AppUrn) {
-    const { until, orbis, installed, bytes, apps, gone, notes, withoutSafety } = await this.host.history<HostLook>('/check', { id: moment, app });
+  async check(moment: string, app?: AppUrn, path?: string) {
+    const { until, orbis, installed, bytes, apps, gone, notes, withoutSafety } = await this.host.history<HostLook>(path ? '/check-item' : '/check', {
+      id: moment,
+      app,
+      path,
+    });
     return {
       moment,
       app: app ?? null,
+      ...(path && { path }),
       until,
       version: orbis,
       installedVersion: installed,
@@ -175,9 +188,9 @@ export class HistoryService {
     };
   }
 
-  async goBack(owner: number, request: Request, moment: string, app: AppUrn | undefined, credentials?: Credentials) {
+  async goBack(owner: number, request: Request, moment: string, app: AppUrn | undefined, credentials?: Credentials, path?: string) {
     await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
-    await this.host.history('/back', { id: moment, app });
+    await this.host.history(path ? '/back-item' : '/back', { id: moment, app, path });
     return this.read();
   }
 
@@ -211,6 +224,13 @@ export class HistoryService {
   async beginNew(owner: number, { password, totpCode }: Credentials) {
     await this.auth.verifySensitiveAction(owner, password, totpCode);
     return this.describe(await this.host.history<HostHistory>('/new', {}));
+  }
+
+  search(moment: string, name: string, limit: number) {
+    return this.host.history<{
+      items: { name: string; app: string | null; path: string; kind: 'file'; size: number; changed: number }[];
+      more: boolean;
+    }>('/search', { moment, name, limit });
   }
 
   browse(spot: HistorySpot) {

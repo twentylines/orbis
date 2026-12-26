@@ -70,6 +70,45 @@ pub fn of<'a>(mounts: &'a [Mount], path: &Path) -> Option<&'a Mount> {
     above.max_by_key(|mount| mount.place.components().count())
 }
 
+pub fn same_tree(mounts: &[Mount], path: &Path, root: &Path) -> bool {
+    let Some((one, other)) = of(mounts, path).zip(of(mounts, root)) else {
+        return false;
+    };
+    let inner = |mount: &Mount, path: &Path| mount.root.join(path.strip_prefix(&mount.place).unwrap());
+    let actual = inner(one, path);
+    (one.device == other.device && actual.starts_with(inner(other, root)))
+        || mounts
+            .iter()
+            .any(|mount| mount.device == one.device && mount.place.starts_with(root) && actual.starts_with(&mount.root))
+}
+
+pub fn on_disk(mounts: &[Mount], path: &Path) -> bool {
+    #[cfg(test)]
+    if crate::fake::mounted().iter().any(|mount| path.starts_with(mount)) {
+        return true;
+    }
+    of(mounts, path)
+        .is_some_and(|mount| mount.place != Path::new("/") && (mount.source.starts_with("/dev") || mount.kind == "zfs"))
+}
+
+#[cfg(test)]
+#[test]
+fn a_bind_of_a_child_still_belongs_to_the_same_tree() {
+    let mounts = parse(
+        "1 0 8:1 / / rw - ext4 /dev/sda1 rw
+2 1 8:1 /apps/one/data /usb rw - ext4 /dev/sda1 rw
+3 1 0:3 / /run rw - tmpfs tmpfs rw
+4 1 8:2 /live /apps/two/data rw - ext4 /dev/sdb1 rw
+5 1 8:2 / /backup rw - ext4 /dev/sdb1 rw",
+    );
+    assert!(same_tree(&mounts, Path::new("/usb/new"), Path::new("/apps")));
+    assert!(!same_tree(&mounts, Path::new("/usb/new"), Path::new("/apps/two")));
+    assert!(same_tree(&mounts, Path::new("/backup/live/new"), Path::new("/apps")));
+    assert!(!same_tree(&mounts, Path::new("/backup/other"), Path::new("/apps")));
+    assert!(!on_disk(&mounts, Path::new("/mnt/missing")));
+    assert!(!on_disk(&mounts, Path::new("/run")));
+}
+
 /// The number of the disk that a path is on. Not every kind has one.
 pub fn number(path: &Path) -> String {
     let mounts = mounts().unwrap_or_default();

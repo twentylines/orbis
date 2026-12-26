@@ -828,7 +828,7 @@ pub struct Backups {
     recovery: Mutex<HashMap<String, crate::history::recovery::Session>>,
     moments: Mutex<Option<(HistoryStamp, Value)>>,
     /// Moments that were checked, and for which app.
-    looks: Mutex<HashMap<(String, Option<String>), Review>>,
+    looks: Mutex<HashMap<Spot, Review>>,
 }
 
 impl Backups {
@@ -1061,14 +1061,24 @@ impl Backups {
     pub fn history(&self) -> Value {
         self.tidy();
         let schedule = Schedule::read(&self.store.root);
-        let (moments, problem) = match self.moments() {
+        let clock = (now() / 1000) as i64;
+        let read = || keeper::tidying(&self.state).map_or_else(|| self.moments(), Ok);
+        let moments = read().or_else(|error| {
+            if error.to_string() == crate::history::repository::BUSY {
+                read()
+            } else {
+                Err(error)
+            }
+        });
+        let (moments, problem) = match moments {
             Ok(moments) => (moments, None),
             Err(error) => (json!([]), Some(error.to_string())),
         };
         json!({
             "run": self.store.last_run(),
             "schedule": schedule,
-            "next": schedule.next((now() / 1000) as i64).map(|next| next * 1000),
+            "zone": crate::history::schedule::zone(clock),
+            "next": schedule.next(clock).map(|next| next * 1000),
             "moments": moments,
             // Then it takes the recovery key, or a new beginning.
             "locked": problem.is_some() && keeper::is_locked(&self.store.root, &self.state).unwrap_or_default(),
@@ -1231,19 +1241,24 @@ impl Backups {
     }
 
     /// What going back to this moment would replace. Only after this it can be done.
-    pub fn look_at(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
-        self.reviewed(self.ask("look", &json!({ "moment": moment, "app": app }))?, moment, app)
+    pub fn look_at(&self, spot: Spot) -> io::Result<Value> {
+        self.reviewed(self.ask("look", &spot)?, spot)
     }
 
-    pub(crate) fn reviewed(&self, mut found: Value, moment: &str, app: Option<&str>) -> io::Result<Value> {
+    pub fn search(&self, request: &Value) -> io::Result<Value> {
+        self.ask("search", request)
+    }
+
+    pub(crate) fn reviewed(&self, mut found: Value, spot: Spot) -> io::Result<Value> {
         found["until"] = json!(now() + REVIEWED.as_millis() as u64);
         let mut looks = files::locked(&self.looks);
         looks.retain(|_, review| review.at.elapsed() < REVIEWED);
+        let whole = spot.app.is_none() && spot.path.is_empty();
         looks.insert(
-            (moment.to_owned(), app.map(str::to_owned)),
+            spot,
             Review {
                 at: Instant::now(),
-                without_safety: app.is_none() && found["withoutSafety"] == true,
+                without_safety: whole && found["withoutSafety"] == true,
             },
         );
         Ok(found)
@@ -1263,6 +1278,11 @@ impl Backups {
             self.program.as_os_str()
         });
         if self.apart {
+            command.arg(if action == "search" {
+                "--property=RuntimeMaxSec=10"
+            } else {
+                "--property=RuntimeMaxSec=115"
+            });
             command
                 .args(["--quiet", "--collect", "--pipe", "--wait", "--"])
                 .arg(&self.program);
@@ -1278,11 +1298,9 @@ impl Backups {
             .take()
             .ok_or(io::ErrorKind::BrokenPipe)?
             .write_all(&serde_json::to_vec(question)?)?;
-        let answer = child.wait_with_output()?;
-        if !answer.status.success() {
-            return Err(refuse(String::from_utf8_lossy(&answer.stderr).trim()));
-        }
-        Ok(serde_json::from_slice(&answer.stdout)?)
+        let limit = if action == "search" { 12 } else { 118 };
+        let answer = crate::command::answer(child, Duration::from_secs(limit))?;
+        Ok(serde_json::from_slice(&answer)?)
     }
 
     /// Gets a file or a folder out of the history, for a download.
@@ -1445,7 +1463,11 @@ impl Backups {
     }
 
     /// Puts back the whole server as it was at a moment in the history, or what one stopped app stored.
-    pub fn go_back(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+    pub fn go_back(&self, spot: Spot) -> io::Result<Value> {
+        let (moment, app) = (spot.moment.as_str(), spot.app.as_deref());
+        if !spot.path.is_empty() {
+            spot.item()?;
+        }
         self.free()?;
         let known = self.moments()?;
         let found = known.each().find(|one| one["id"] == moment);
@@ -1454,7 +1476,7 @@ impl Backups {
             return Err(refuse("This moment does not hold that. Choose another one."));
         }
         let without_safety = files::locked(&self.looks)
-            .get(&(moment.to_owned(), app.map(str::to_owned)))
+            .get(&spot)
             .filter(|review| review.at.elapsed() < REVIEWED)
             .map(|review| review.without_safety)
             .ok_or_else(|| refuse("Check again what would be replaced."))?;
@@ -1469,7 +1491,7 @@ impl Backups {
             &*self.units,
             &self.store.root,
             moment,
-            app,
+            Some(&spot),
             |unit| self.send(unit, moment, "go-back", if without_safety { b"no-room" } else { b"-" }),
         )
     }

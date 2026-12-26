@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::io;
-use std::os::unix::fs::MetadataExt;
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -20,18 +21,18 @@ use super::schedule::{Age, outdated};
 use super::tree::{self, Before, Restorer, Root, Saver};
 use crate::auth::random;
 use crate::backup::{self, Backup, DUMP, Database, MEDIA, PARTS, Plan, SUMMARY, Store, Summary, Volume, Worker};
-use crate::files;
 use crate::http::{invalid, refuse};
 use crate::json::Json;
 use crate::package::{hex, require_spaces};
 use crate::pause::{self, Pause};
+use crate::{disk, files};
 
 const ORBIS: &str = "orbis";
 /// Letters and digits that nobody mixes up.
 const LETTERS: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 const NEEDS_KEY: &str = "The history of this server needs its recovery key.";
 /// The disks the apps had at the last run, so that one that went away is noticed.
-const MOUNTS: &str = "backups/history-mounts.json";
+pub(crate) const MOUNTS: &str = "backups/history-mounts.json";
 const PLACE: &str = "backups/history-place.json";
 /// What the history is called in a folder that somebody chose.
 const FOLDER: &str = "orbis-history";
@@ -146,17 +147,53 @@ pub fn settle_in(root: &Path, state: &Path, roots: &[PathBuf], folder: Option<&P
             _ => files::sync_name(&file),
         };
     };
-    if !folder.is_absolute() || !folder.is_dir() {
-        return Err(refuse("Choose a folder that exists on this server."));
+    if !folder.is_absolute() || folder.components().any(|part| part == std::path::Component::ParentDir) {
+        return Err(refuse("Choose an absolute folder path without '..'."));
     }
-    let folder = files::real(folder);
+    let mut parent = folder;
+    while !parent.try_exists()? {
+        parent = parent.parent().ok_or_else(|| refuse("The disk is missing."))?;
+    }
+    let rest = folder.strip_prefix(parent).unwrap();
+    let parent = parent.canonicalize()?;
+    let open = |path: &Path| {
+        fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
+            .open(path)
+    };
+    let mut held = open(&parent)?;
+    let mounts = disk::mounts()?;
+    let folder = if rest.as_os_str().is_empty() {
+        parent.clone()
+    } else {
+        parent.join(rest)
+    };
+    if (!rest.as_os_str().is_empty() && !disk::on_disk(&mounts, &parent))
+        || (choice(root)?.is_some_and(|old| old.folder == folder) && !Repository::exists(&folder.join(FOLDER)))
+    {
+        return Err(refuse("Connect the backup disk before creating this folder."));
+    }
     // It would become a part of itself, or go away together with what it protects.
     let at = folder.join(FOLDER);
     let actual = files::real(&at);
     for own in roots {
-        if files::within(&at, own)? || (actual != at && files::within(&actual, own)?) {
+        if files::within(&at, own)?
+            || (actual != at && files::within(&actual, own)?)
+            || disk::same_tree(&mounts, &actual, &files::real(own))
+        {
             return Err(refuse("Choose a folder outside of Orbis and the data it backs up."));
         }
+    }
+    let pinned = |file: &fs::File| PathBuf::from(format!("/proc/self/fd/{}", file.as_raw_fd()));
+    for part in rest {
+        let next = pinned(&held).join(part);
+        fs::DirBuilder::new().mode(0o700).create(&next)?;
+        held = open(&next)?;
+    }
+    let at = pinned(&held).join(FOLDER);
+    if at.is_symlink() {
+        return Err(refuse("Choose a folder where orbis-history is not a link."));
     }
     if Repository::exists(&at) {
         // A server without a history can take one over. It asks for the key then.
@@ -167,7 +204,13 @@ pub fn settle_in(root: &Path, state: &Path, roots: &[PathBuf], folder: Option<&P
             })?;
         }
     } else {
+        if !at.try_exists()? {
+            fs::DirBuilder::new().mode(0o700).create(&at)?;
+        }
         Repository::initialize(&at, || secret_or_new(state))?;
+    }
+    if files::identity(&folder)? != files::identity(&pinned(&held))? {
+        return Err(refuse("The backup disk changed during setup."));
     }
     Chosen::save(root, folder)
 }
@@ -280,6 +323,7 @@ pub fn list(repository: &Repository) -> io::Result<Value> {
         runs.entry((starts[run], run.to_owned())).or_default().push(json!({
             "id": name,
             "app": snapshot.tag("app:"),
+            "bytes": snapshot.number("bytes:"),
             "at": snapshot.seconds() * 1000,
             "complete": snapshot.is(COMPLETE),
             "empty": snapshot.is(EMPTY),
@@ -354,12 +398,30 @@ pub fn forget(root: &Path, state: &Path, run: &str) -> io::Result<()> {
     remove(&repository, &snapshots, run)
 }
 
+pub fn tidying(state: &Path) -> Option<Value> {
+    let file = fs::File::open(state.join("history-cleanup.json")).ok()?;
+    matches!(file.try_lock_shared(), Err(fs::TryLockError::WouldBlock))
+        .then(|| serde_json::from_reader(file).ok())
+        .flatten()
+}
+
 /// Lets go of what became too old and frees its space. Then it reads a part of the history, so that everything was read
 /// once after a month of daily runs. Returns the damaged parts.
 pub fn tidy(root: &Path, state: &Path) -> io::Result<Vec<String>> {
+    let preview = state.join("history-cleanup.json");
     let mut repository = open(root, state)?;
+    files::save(&preview, &list(&repository)?)?;
+    let held = fs::File::open(&preview)?;
+    held.try_lock().map_err(io::Error::other)?;
+    let result = clean(&mut repository);
+    drop(repository);
+    let _ = fs::remove_file(preview);
+    result
+}
+
+fn clean(repository: &mut Repository) -> io::Result<Vec<String>> {
     repository.maintain()?;
-    let known = list(&repository)?;
+    let known = list(repository)?;
     let ages = known.each().map(|moment| Age {
         id: moment["id"].text(),
         at: moment["at"].as_i64().unwrap_or_default() / 1000,
@@ -386,7 +448,7 @@ pub fn tidy(root: &Path, state: &Path) -> io::Result<Vec<String>> {
             return Err(invalid(DAMAGED));
         }
         for run in outdated(&ages, now) {
-            remove(&repository, &snapshots, run)?;
+            remove(repository, &snapshots, run)?;
         }
     }
     repository.clean()?;
@@ -465,6 +527,13 @@ impl Moment {
     fn app(&self, urn: &str) -> io::Result<&Part> {
         let missing = || refuse(format!("This moment has nothing of {urn}. Choose another one."));
         self.apps.get(urn).ok_or_else(missing)
+    }
+
+    pub(super) fn trees(&self) -> impl Iterator<Item = (Option<&str>, &Id)> {
+        self.orbis
+            .iter()
+            .map(|part| (None, &part.tree))
+            .chain(self.apps.iter().map(|(urn, part)| (Some(urn.as_str()), &part.tree)))
     }
 
     pub fn tree(&self, app: Option<&str>) -> io::Result<&Id> {

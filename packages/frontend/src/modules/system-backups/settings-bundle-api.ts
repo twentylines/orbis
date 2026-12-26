@@ -10,7 +10,7 @@ import {
   settingsBackupRestoreJobSchema,
 } from '@runtipi/common/schemas/settings-backup-import';
 import { parseBackupResponse } from './contracts';
-import { safeBackupErrorMessage, type BackupCredentials } from './backup-api';
+import { safeBackupError, type BackupCredentials } from './backup-api';
 
 const root = '/api/system-backups/settings-bundles';
 const listSchema = type({ version: '1', jobs: settingsBackupJobSchema.array().atMostLength(32) }).onDeepUndeclaredKey('reject');
@@ -28,6 +28,7 @@ export class SettingsBundleApiError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly reason?: 'password' | 'totp',
   ) {
     super(message);
   }
@@ -42,15 +43,17 @@ function path(value: string) {
 async function refused(response: Response) {
   const { status } = response;
   // Only known account and backup errors are safe to display.
-  const reason = status === 400 || status === 409 ? await readBoundedJson(response, limit).catch(() => null) : null;
+  const reason = status === 400 || status === 403 || status === 409 ? await readBoundedJson(response, limit).catch(() => null) : null;
+  const safe = safeBackupError(status, JSON.stringify(reason));
   return new SettingsBundleApiError(
     status,
-    safeBackupErrorMessage(status, JSON.stringify(reason)) ??
+    safe.message ??
       (status === 401
         ? 'Sign in again to continue.'
         : status === 429
           ? 'Too many attempts. Wait a minute and try again.'
           : 'The backup could not continue. Refresh its status before trying again.'),
+    safe.reason,
   );
 }
 export const settingsBundleRequest = async (url: string, method = 'GET', body?: unknown, signal?: AbortSignal) =>

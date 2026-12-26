@@ -80,6 +80,11 @@ fn run_backup(arguments: &[String]) -> Outcome {
         state: config.state.clone(),
         docker: &docker,
     };
+    if action == "search" {
+        let wanted = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = orbis::history::browse::search(&root, &config.state, &wanted)?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
     if action == "browse" {
         let spot = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
         let found = orbis::history::browse::list(&root, &config.state, &spot)?;
@@ -103,8 +108,12 @@ fn run_backup(arguments: &[String]) -> Outcome {
         return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
     }
     if action == "look" {
-        let wanted: serde_json::Value = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
-        let found = restorer.look(wanted["moment"].as_str().unwrap_or_default(), wanted["app"].as_str())?;
+        let spot: orbis::history::browse::Spot = serde_json::from_reader(std::io::stdin().take(32 << 10))?;
+        let found = if spot.path.is_empty() {
+            restorer.look(&spot.moment, spot.app.as_deref())?
+        } else {
+            restorer.look_item(&spot)?
+        };
         return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
     }
     if action != "restore" && action != "go-back" {

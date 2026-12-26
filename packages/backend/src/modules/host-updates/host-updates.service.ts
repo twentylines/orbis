@@ -67,6 +67,16 @@ export type HostDownloadProgress = {
 export type HostUpdateStatus = {
   available: boolean;
   capabilities?: string[];
+  restoreNotice?: {
+    id: string;
+    state: 'complete' | 'undone';
+    moment: string;
+    app: string | null;
+    path: string | null;
+    safetyMoment: string | null;
+    at: number;
+    reason: string | null;
+  } | null;
   automaticPackages?: { available: boolean; reason: string | null };
   publisherSignatureRequiredFrom?: string;
   enrolled?: boolean;

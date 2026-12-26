@@ -79,7 +79,7 @@ pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()
         ("NGINX_PORT_SSL", wanted.https.to_string()),
         (LISTEN, "0.0.0.0".to_owned()),
         ("RUNTIPI_FORWARD_AUTH_URL", FORWARD_AUTH.to_owned()),
-        ("TZ", time_zone()),
+        ("TZ", time_zone().unwrap_or_else(|| "UTC".to_owned())),
         ("LOCAL_DOMAIN", "orbis.lan".to_owned()),
         ("DOMAIN", "orbis.invalid".to_owned()),
     ];
@@ -88,11 +88,10 @@ pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()
     files::replace(&root.join("VERSION"), format!("{runtipi}\n").as_bytes(), 0o600)
 }
 
-fn time_zone() -> String {
+pub(crate) fn time_zone() -> Option<String> {
     fs::canonicalize("/etc/localtime")
         .ok()
         .and_then(|path| path.to_str()?.split_once("zoneinfo/").map(|(_, zone)| zone.to_owned()))
-        .unwrap_or_else(|| "UTC".to_owned())
 }
 
 fn environment(root: &Path) -> Vec<String> {

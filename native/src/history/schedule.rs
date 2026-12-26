@@ -41,6 +41,23 @@ fn file(root: &Path) -> PathBuf {
     root.join("backups/history.json")
 }
 
+pub fn zone(now: i64) -> serde_json::Value {
+    let mut local: libc::tm = unsafe { std::mem::zeroed() };
+    let clock = now as libc::time_t;
+    if unsafe { libc::localtime_r(&clock, &mut local) }.is_null() {
+        return serde_json::Value::Null;
+    }
+    let name = match std::env::var("TZ") {
+        Ok(zone) => {
+            let zone = zone.trim_start_matches(':').trim_start_matches("/usr/share/zoneinfo/");
+            (!zone.starts_with('/') && !zone.contains("..") && Path::new("/usr/share/zoneinfo").join(zone).is_file())
+                .then(|| zone.to_owned())
+        }
+        Err(_) => crate::fresh::time_zone(),
+    };
+    serde_json::json!({"name": name, "offsetMinutes": local.tm_gmtoff / 60})
+}
+
 impl Schedule {
     pub fn read(root: &Path) -> Self {
         files::load(&file(root), 4096).unwrap_or_default()

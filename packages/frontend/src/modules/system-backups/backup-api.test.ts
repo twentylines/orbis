@@ -317,6 +317,8 @@ test('native attachment POST clears credential fields and exposes no success cla
 
 test('known account-auth, archive-key, storage and status failures have distinct fixed guidance', async () => {
   for (const [status, body, expected] of [
+    [403, 'AUTH_ERROR_INVALID_PASSWORD', 'current account password is incorrect'],
+    [403, 'Confirm this backup action with your account password.', 'Confirm this backup action'],
     [400, 'AUTH_ERROR_INVALID_PASSWORD', 'current account password is incorrect'],
     [400, 'AUTH_ERROR_TOTP_INVALID_CODE', 'authentication code is incorrect or expired'],
     [400, 'This backup could not be opened. Check its password.', 'backup could not be opened. Check its password'],

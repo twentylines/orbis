@@ -22,15 +22,17 @@ const accountMessages: Record<string, string> = {
   AUTH_ERROR_TOTP_INVALID_CODE: 'The authentication code is incorrect or expired. Enter a new code for this account.',
 };
 
-export function safeBackupErrorMessage(status: number, text: string): string | undefined {
-  if ((status !== 400 && status !== 409) || text.length > conflictBodyLimit) return undefined;
+export function safeBackupError(status: number, text: string): { message?: string; reason?: 'password' | 'totp' } {
+  if ((status !== 400 && status !== 403 && status !== 409) || text.length > conflictBodyLimit) return {};
   try {
-    const message = (JSON.parse(text) as { message?: unknown } | null)?.message;
-    if (typeof message !== 'string') return undefined;
-    // The server writes these for people. Codes and anything else are left to the general message.
-    return accountMessages[message] ?? (/^[A-Z][^<>{}]{8,398}[.!]$/.test(message) ? message : undefined);
+    const { message, reason } = JSON.parse(text) as { message?: unknown; reason?: unknown };
+    if (typeof message !== 'string') return {};
+    return {
+      message: Object.hasOwn(accountMessages, message) ? accountMessages[message] : /^[A-Z][^<>{}]{8,398}[.!]$/.test(message) ? message : undefined,
+      reason: status === 403 && (reason === 'password' || reason === 'totp') ? reason : undefined,
+    };
   } catch {
-    return undefined;
+    return {};
   }
 }
 
@@ -46,9 +48,10 @@ export class BackupApiError extends Error {
   constructor(
     public readonly status: number,
     public readonly recognizedSafeMessage?: string,
+    public readonly reason?: 'password' | 'totp',
   ) {
     super(
-      ((status === 400 || status === 409) && recognizedSafeMessage) ||
+      ((status === 400 || status === 403 || status === 409) && recognizedSafeMessage) ||
         (guidance[status] ?? 'The backup request did not finish. Check the connection and refresh status before retrying.'),
     );
   }
@@ -56,8 +59,9 @@ export class BackupApiError extends Error {
 
 export async function backupRefusal(response: Response) {
   const { status } = response;
-  const text = status === 400 || status === 409 ? await readBoundedText(response, conflictBodyLimit).catch(() => '') : '';
-  return new BackupApiError(status, safeBackupErrorMessage(status, text));
+  const text = status === 400 || status === 403 || status === 409 ? await readBoundedText(response, conflictBodyLimit).catch(() => '') : '';
+  const { message, reason } = safeBackupError(status, text);
+  return new BackupApiError(status, message, reason);
 }
 
 const root = '/api/system-backups';
@@ -116,7 +120,7 @@ export async function uploadBackup(
     throw new BackupApiError(0);
   }
   if (response.status < 200 || response.status >= 300)
-    throw new BackupApiError(response.status, safeBackupErrorMessage(response.status, response.text));
+    throw new BackupApiError(response.status, safeBackupError(response.status, response.text).message);
   try {
     const result = parseBackupResponse(importJobSchema, JSON.parse(response.text));
     if (result.id !== id || result.status !== 'uploaded' || result.uploadedBytes !== file.size) throw new Error();

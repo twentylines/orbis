@@ -24,7 +24,7 @@ export type Known = Readable | { state: 'unknown'; themes: []; reason: string };
 const unreadable = 'Orbis cannot read which themes are installed or withdrawn, so it uses its own look and changes nothing.';
 export const unknownReason = `${unreadable} Check the disk and restart the server. If that does not help, an operator can repair the themes.`;
 const waitingReason =
-  'A settings restore was cut short and still has to be taken back, so themes stay as they are. Open Settings > Backup & recovery and choose Roll back.';
+  'A settings restore was cut short and still has to be taken back, so themes stay as they are. Open Settings > Memory Lane and choose Roll back.';
 const recordLost = 'Orbis lost its record of withdrawn themes. Allow this theme again if you trust it.';
 const retryAfter = 30_000;
 const LIST = 'installed.json';

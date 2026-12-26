@@ -1,6 +1,6 @@
 import type { HistoryMoment, HistorySchedule } from '../history/history-api';
 import { formatBackupBytes } from '../system-backups/format-backup';
-import type { Shape } from './lane-model';
+import type { History, Shape } from './lane-model';
 
 export const size = (bytes: number) => formatBackupBytes(bytes);
 
@@ -60,15 +60,10 @@ export function scheduleLabel(schedule: HistorySchedule) {
   return schedule.every === 'day' ? `Daily ${at}` : `Weekly · ${weekdays[schedule.day]} ${at}`;
 }
 
-/**
- * The server keeps the schedule in its own clock. Its offset only shows through `next`, the moment that schedule leads to.
- * Returns the server's offset from UTC in minutes when it differs from this browser's, otherwise null.
- */
-export function serverClockOffset(schedule: HistorySchedule, next: number | null) {
-  if (schedule.every === 'never' || next === null) return null;
-  const at = new Date(next);
-  const server = ((((schedule.hour * 60 + schedule.minute - (at.getUTCHours() * 60 + at.getUTCMinutes())) % 1440) + 2160) % 1440) - 720;
-  return server === -at.getTimezoneOffset() ? null : server;
+export function serverClock(zone: History['zone']) {
+  if (!zone) return 'server time';
+  const offset = utcLabel(zone.offsetMinutes);
+  return zone.name ? `${zone.name} (${offset})` : offset;
 }
 
 export function utcLabel(offset: number) {

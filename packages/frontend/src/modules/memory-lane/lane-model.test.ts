@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { HistoryCheck, HistoryMoment } from '../history/history-api';
-import { serverClockOffset, utcLabel } from './lane-words';
+import { serverClock, utcLabel } from './lane-words';
 import {
   CHECK_AGAIN,
   appsAround,
@@ -195,16 +195,25 @@ describe('putting back', () => {
       'Orbis could not save everything on this server. The disk is full. If you continue, any data Orbis cannot save will be lost.',
     ];
     expect(safetyOf(check({ notes }))).toEqual({ warning: null, notes });
-    const unsafe = safetyOf({ ...check({ notes }), withoutSafety: true } as HistoryCheck);
+    const unsafe = safetyOf({ ...check({ notes }), withoutSafety: true });
     expect(unsafe.warning).toContain('The disk is full.');
     expect(unsafe.notes).toEqual(['Not included: bind mounts.']);
-    expect(safetyOf({ ...check({ notes: [] }), withoutSafety: true } as HistoryCheck).warning).toBe(WITHOUT_SAFETY);
+    expect(safetyOf({ ...check({ notes: [] }), withoutSafety: true }).warning).toBe(WITHOUT_SAFETY);
   });
 
   test('somebody who is not an operator cannot confirm', () => {
     const ready = run(startPutBack(one), { type: 'check' }, { type: 'checked', check: check({ app: 'jellyfin:store' }), now: 1 });
     expect(canConfirm(ready, false, 1)).toBe(false);
     expect(run(ready, { type: 'confirm', now: 2, addFirst: false, operator: false }).step).toBe('ready');
+  });
+
+  test('a check of the whole app or a different path cannot confirm a file', () => {
+    const target = { moment: id(2), app: 'jellyfin:store', path: 'data/show' };
+    const checking = putBack(startPutBack(target), { type: 'check' });
+    for (const path of [undefined, 'data/other', target.path]) {
+      const state = putBack(checking, { type: 'checked', check: check({ ...target, path }), now: 1000 });
+      expect(state.step).toBe(path === target.path ? 'ready' : 'checking');
+    }
   });
 
   test('a check for something else, or arriving late, changes nothing', () => {
@@ -225,14 +234,10 @@ describe('putting back', () => {
 });
 
 describe('schedule clock', () => {
-  test('a server on another clock is noticed through its next moment', () => {
-    const next = Date.UTC(2026, 11, 26, 14, 33);
-    const browser = -new Date(next).getTimezoneOffset();
-    const schedule = { every: 'day' as const, day: 0, hour: 14, minute: 33 };
-    expect(serverClockOffset(schedule, next)).toBe(browser === 0 ? null : 0);
-    const local = new Date(next);
-    expect(serverClockOffset({ ...schedule, hour: local.getHours(), minute: local.getMinutes() }, next)).toBeNull();
-    expect(serverClockOffset({ ...schedule, every: 'never' }, next)).toBeNull();
+  test('uses the server zone even before the first schedule and beyond UTC+12', () => {
+    expect(serverClock({ name: 'Pacific/Kiritimati', offsetMinutes: 840 })).toBe('Pacific/Kiritimati (UTC+14)');
+    expect(serverClock({ name: null, offsetMinutes: 345 })).toBe('UTC+5:45');
+    expect(serverClock(undefined)).toBe('server time');
     expect(utcLabel(0)).toBe('UTC');
     expect(utcLabel(330)).toBe('UTC+5:30');
     expect(utcLabel(-300)).toBe('UTC−5');

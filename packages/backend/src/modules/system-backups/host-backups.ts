@@ -47,6 +47,8 @@ export type HostRestore = {
   backup: string;
   /** Only this app is put back, and Orbis keeps running. */
   app?: string | null;
+  path?: string | null;
+  safetyMoment?: string | null;
   state: 'changing' | 'undoing' | 'complete' | 'undone';
   step: string;
   percent: number | null;
