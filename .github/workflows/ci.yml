@@ -98,7 +98,8 @@ jobs:
           key: host-${{ matrix.runner }}-${{ hashFiles('native/Cargo.lock', 'native/rust-toolchain.toml') }}
       - name: Cut the power at every step
         if: matrix.part == 'power-cuts'
-        run: TMPDIR=/dev/shm cargo test --locked --lib whole::
+        run: |
+          TMPDIR=/dev/shm cargo test --locked --lib whole::
       - if: matrix.part == 'host'
         run: cargo fmt --check
       - if: matrix.part == 'host'
