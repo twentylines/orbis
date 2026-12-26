@@ -16,6 +16,13 @@ export function pressOf({ press, row }: Pick<Part, 'press' | 'row'>, host: Pick<
   return id.startsWith('app:') ? host.press({ action: 'open-app', target }) : undefined;
 }
 
+/** The name an icon of the desktop is kept under. */
+export function iconIdOf({ press, row }: Pick<Part, 'press' | 'row'>): string | undefined {
+  if (press?.action === 'open-page' && press.target) return `page:${press.target.replace(/^page:/, '')}`;
+  const id = typeof row?.id === 'string' ? row.id : '';
+  return /^(?:app|link|page):/.test(id) ? id : undefined;
+}
+
 const steady = ['running', 'stopped', 'missing', 'failed', 'paused'];
 /** What an entry stands for and how that is doing, as the states of its part. */
 export function statusOf(row?: WidgetRow) {
@@ -25,6 +32,7 @@ export function statusOf(row?: WidgetRow) {
     ...(status && { 'data-status': status }),
     ...(id.startsWith('app:') && { 'data-app': id.slice(4), 'data-source': 'app' }),
     ...(id.startsWith('link:') && { 'data-source': 'link' }),
+    ...(id.startsWith('bin:') && { 'data-removed': id.slice(4) }),
     ...(row?.new === true && { 'data-new': true }),
     ...(row?.update === true && { 'data-update': true }),
   };

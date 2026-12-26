@@ -7,11 +7,16 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { appStatus, serverAddresses } from '../agent-access/addresses';
 import { hideSecretsDeep } from '../agent-access/agent-secrets';
 import { pick, type InstalledApp } from '../agent-access/agent-tools';
+import { cards, homeIds, isCard, type Preferences, tileId, wallpaperView, type Workspace } from '../agent-access/desk';
+import { laneSummary } from '../agent-access/memory-lane-tools';
+import type { WidgetPlaceContent } from '@runtipi/common/schemas/widgets';
 
 const paths = new Set([
   '/apps/installed',
   '/desktop-preferences',
   '/themes/mine',
+  '/widgets/places',
+  '/system-backups/history',
   '/system-backups',
   '/tasks',
   '/tasks/attention',
@@ -47,7 +52,15 @@ function project(path: string, value: Values) {
           metadata: pick(metadata, ['localSubdomain', 'latestVersion']),
         }));
     case '/desktop-preferences':
-      return pick(value, ['preset', 'mode', 'serverName', 'density']);
+      return {
+        ...pick(value, ['preset', 'mode', 'serverName', 'density']),
+        wallpaper: wallpaperView({ preferences: value as Preferences }).picture,
+        workspace: value.workspace,
+      };
+    case '/widgets/places':
+      return isRecord(value.places) ? value.places.home : undefined;
+    case '/system-backups/history':
+      return laneSummary(value);
     case '/themes/mine':
       return pick(value, ['theme', 'mode', 'scheme']);
     case '/system-backups':
@@ -76,6 +89,22 @@ function project(path: string, value: Values) {
     case '/system/platform-access/apps':
       return value.apps;
   }
+}
+
+/** Home from its first tile to its last. Without the widgets it was not read yet. */
+function homeSummary(workspace: Workspace, placed: unknown) {
+  const home = (isRecord(placed) && Array.isArray(placed.widgets) ? placed : { widgets: [] }) as WidgetPlaceContent;
+  const tiles = homeIds({ preferences: { workspace } as Preferences, home }).map((id) => {
+    const widget = home.widgets.find(({ key }) => tileId(key) === id);
+    return widget ? `${widget.widget} ${widget.size}` : isCard(id) ? cards[id].name : id;
+  });
+  const apps = workspace.pinnedApps ?? [];
+  return {
+    tiles: tiles.slice(0, 16),
+    ...(placed === undefined && { widgets: 'unknown, see get_home' }),
+    apps: workspace.showAllApps ? 'all' : apps.slice(0, 12),
+    ...((tiles.length > 16 || apps.length > 12) && { more: true }),
+  };
 }
 
 @Injectable()
@@ -114,9 +143,12 @@ export class AssistantOverview implements NestInterceptor {
     const routes = get('/system/platform-access/apps');
     const seen = get('/tasks/attention');
     const alerts = get('/tasks');
+    const { workspace, ...look } = (get('/desktop-preferences') ?? {}) as Values;
     const summary = {
       server: serverAddresses(settings, get('/system/platform-access')).map((item) => item.url),
-      look: get('/desktop-preferences'),
+      look: Object.keys(look).length ? look : undefined,
+      home: isRecord(workspace) ? homeSummary(workspace as Workspace, get('/widgets/places')) : undefined,
+      memoryLane: get('/system-backups/history'),
       theme: get('/themes/mine'),
       lastSuccessfulServerBackup: get('/system-backups'),
       updates: {

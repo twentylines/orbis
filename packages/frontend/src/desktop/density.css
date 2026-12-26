@@ -16,9 +16,6 @@
 .desktop[data-desktop-density="compact"] :is(.desktop-host-overview, .desktop-telemetry-grid, .desktop-network-charts, .monitor-summary-grid) {
   gap: var(--desktop-density-gap);
 }
-.desktop[data-desktop-density="compact"] [data-widgets] > .workspace-widget-placed {
-  --tile-gap: var(--desktop-density-gap);
-}
 .desktop[data-desktop-density="compact"] :is(.workspace-heading, .workspace-section-heading) {
   gap: var(--desktop-density-section);
   margin-bottom: var(--desktop-density-section);

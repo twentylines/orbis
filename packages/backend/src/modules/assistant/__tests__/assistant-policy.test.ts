@@ -1,4 +1,6 @@
-import { it, expect } from 'vitest';
+import { it, expect, vi } from 'vitest';
+import type { AgentApi } from '../../agent-access/agent-api';
+import { hostJob, jobStatus, jobTool } from '../assistant-jobs';
 import { isRead } from '../assistant-apps';
 import { automatic, similarity } from '../assistant-policy';
 import type { Suggestion } from '../assistant-store';
@@ -93,6 +95,52 @@ it.each([
   };
   for (const mode of ['ask', 'auto', 'full', 'unattended'] as const)
     expect(automatic(mode, {} as AssistantAction, suggestion, [similarity(suggestion)])).toBe(false);
+});
+
+it.each([
+  ['change_windows', {}, true],
+  ['change_home', {}, true],
+  ['set_widget_layout', {}, true],
+  ['change_bars', {}, true],
+  ['set_wallpaper', {}, true],
+  ['change_desktop_icons', {}, true],
+  ['back_up_to_memory_lane', {}, true],
+  ['save_desktop_preferences', { undo: true, preferences: { appearance: { wallpaperDim: 5 } }, clear: [['appLaunch', 'apps', 'a:b']] }, true],
+  ['save_desktop_preferences', { preferences: { appearance: { textScale: 120 } } }, false],
+  ['save_desktop_preferences', { undo: true, clear: [['powerControl']] }, false],
+  ['schedule_memory_lane', {}, false],
+] as const)('runs %s %j in Auto without asking: %s', (tool, input, runs) => {
+  const suggestion = { tool, input, plan: { effects: [], targets: [] }, era: 'test' } as unknown as Suggestion;
+  expect(automatic('auto', { title: 'x' } as AssistantAction, suggestion, [])).toBe(runs);
+  expect(automatic('ask', { title: 'x' } as AssistantAction, suggestion, [])).toBe(false);
+});
+
+it('lets only a person agree to put an app back without a safety copy', () => {
+  const back = (body: Record<string, unknown>): Suggestion => ({
+    tool: 'run_orbis_action',
+    input: { action: 'memory_lane_restore_app', body: { moment: 'one', app: 'demo:store', ...body } },
+    plan: { effects: [], targets: [] },
+    era: 'test',
+  });
+  const suggestion = back({ acceptWithoutSafety: true });
+  for (const mode of ['ask', 'auto', 'full', 'unattended'] as const)
+    expect(automatic(mode, {} as AssistantAction, suggestion, [similarity(suggestion)])).toBe(false);
+  expect(automatic('full', {} as AssistantAction, back({}), [])).toBe(true);
+});
+
+it('follows Memory Lane until it is done, failed or taken back', async () => {
+  const get = vi.fn().mockResolvedValue({
+    run: { id: 'run', status: 'running', message: 'Saving Demo.' },
+    restore: { id: 'back', status: 'rolled-back', message: 'Demo is as it was.' },
+  });
+  const api = { get } as unknown as AgentApi;
+  const { signal } = new AbortController();
+  const restore = jobTool('run_orbis_action', { action: 'memory_lane_restore_app' });
+  expect(hostJob(restore) && hostJob('back_up_to_memory_lane')).toBe(true);
+  expect(hostJob(jobTool('run_orbis_action', { action: 'memory_lane_forget' }))).toBe(false);
+  expect(await jobStatus(api, 'back_up_to_memory_lane', 'run', signal)).toMatchObject({ status: 'running', finishedAt: false });
+  expect(await jobStatus(api, restore, 'back', signal)).toMatchObject({ status: 'failed', finishedAt: true, error: 'Demo is as it was.' });
+  expect(await jobStatus(api, restore, 'another', signal)).toBeUndefined();
 });
 
 it.each([

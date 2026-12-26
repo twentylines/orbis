@@ -130,7 +130,8 @@ it('points to the app page instead of offering an unreviewed Umbrel access chang
 });
 
 const effects = async (name: string, input: Record<string, unknown>) => {
-  return (await agentEffects[name]?.(input, api))?.map(({ label, value }) => `${label}: ${value}`);
+  const described = await agentEffects[name]?.(input, api);
+  return (Array.isArray(described) ? described : described?.effects)?.map(({ label, value }) => `${label}: ${value}`);
 };
 
 it.each([

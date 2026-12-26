@@ -254,8 +254,12 @@ export async function approval(
   else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);
   else if (input.action === 'stop') warnings.push(`${target.name} stops until you start it again.`);
   else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
-  if (dataLoss) warnings.push('Data will be deleted or replaced.');
-  if (irreversible) warnings.push('Orbis cannot undo this automatically.');
+  if (tool === 'back_up_to_memory_lane') warnings.push('Each app stops for a moment while it is saved.');
+  if (input.action === 'memory_lane_restore_app') warnings.push('The app stops for a moment.');
+  const lost = details.some(({ label, value }) => label === 'Safety copy' && value.startsWith('None'));
+  if (lost) warnings.push('There is no way back. Orbis cannot make a safety copy, so what is there now is lost for good.');
+  else if (dataLoss) warnings.push('Data will be deleted or replaced.');
+  if (irreversible && !lost) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');
   const effects = { restart, downtime, dataLoss, irreversible, disconnect, warnings };
   const revision = revisionOf({ tool, input, plan, target, state, access, changes });
@@ -269,6 +273,6 @@ export async function approval(
     destructive: Boolean(power) || irreversible,
     state: 'waiting',
     at: Date.now(),
-    approval: { tool, target, changes, access, effects, revision },
+    approval: { tool, target, changes, access, effects, revision, ...(plan.look && { look: plan.look }) },
   };
 }

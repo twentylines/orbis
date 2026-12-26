@@ -5,6 +5,8 @@ import type { DockSections } from './dock-sections';
 import { createDockCorner } from './dock-corner-motion';
 import { createDockMotion } from './dock-motion';
 import type { DockMotionOptions, DockMotionState } from './dock-stage';
+import { DockToolSlot } from './dock-tools';
+import { prefersReducedMotion } from './motion-setting';
 import './dock.css';
 
 export function dockNavigationFocusTarget() {
@@ -110,6 +112,7 @@ export function DockMain({
         <circle className="desktop-dock-orbit" />
         <circle className="desktop-dock-moon" />
       </svg>
+      <DockToolSlot />
     </div>
   );
 }
@@ -124,6 +127,7 @@ export function useDockMotion(
   const motion = useRef<ReturnType<typeof createDockMotion | typeof createDockCorner> | null>(null);
   const latest = useRef({ state, options });
   latest.current = { state, options };
+  const style = useRef<boolean>(undefined);
   useLayoutEffect(() => {
     if (!enabled || !dock.current) return;
     const controller = (corner ? createDockCorner : createDockMotion)(dock.current, {
@@ -132,16 +136,20 @@ export function useDockMotion(
       onSections: (open) => latest.current.options.onSections(open),
     });
     controller.start(latest.current.state);
+    // The other style of bar takes over, so it comes up instead of jumping into place.
+    if (style.current !== undefined && style.current !== corner && !prefersReducedMotion())
+      dock.current.animate?.([{ transform: 'translateY(140%)' }, { transform: 'none' }], { duration: 460, easing: 'cubic-bezier(0.2, 1.3, 0.4, 1)' });
+    style.current = corner;
     motion.current = controller;
     return () => {
       motion.current = null;
       controller.dispose();
     };
   }, [dock, enabled, corner]);
-  const { selected, collapsed, scrollTop, iconOnly, back, sections, open } = state;
+  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools } = state;
   useLayoutEffect(() => {
-    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open });
-  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open]);
+    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools });
+  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools]);
 }
 
 const openGuard = 400;

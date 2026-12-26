@@ -5,7 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { usePressed } from '@/components/ui/Dialog/pressed';
 import type { ComponentProps, ReactNode } from 'react';
 
-type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'className' | 'busy'> & {
+type Props = Pick<ComponentProps<typeof DialogContent>, 'type' | 'size' | 'className' | 'busy' | 'restoreFocusTo'> & {
   title: ReactNode;
   submitLabel: string;
   cancelLabel?: string;

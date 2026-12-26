@@ -1,5 +1,6 @@
+import { type } from 'arktype';
 import { expect, test } from 'bun:test';
-import { toolbarActionIds, toolbarOrderSchema, workspaceLayoutSchema } from './workspace-layout';
+import { homeGridSchema, toolbarActionIds, toolbarOrderSchema, workspaceLayoutSchema } from './workspace-layout';
 
 test('toolbar layout is a complete permutation and rejects nonactions', () => {
   expect(toolbarOrderSchema.allows([...toolbarActionIds].reverse())).toBe(true);
@@ -18,4 +19,35 @@ test('workspace layout survives JSON roundtrip with bounded future metadata and 
     Object.fromEntries(Array.from({ length: 33 }, (_, i) => [`widget-${i}`, { columns: 2, height: 320 }])),
   ])
     expect(workspaceLayoutSchema.allows({ ...layout, widgets })).toBe(false);
+});
+test('the grid of Home keeps known tiles once, inside its columns, and drops what a newer version added', () => {
+  const grid = {
+    version: 1,
+    wide: {
+      columns: 6,
+      tiles: [
+        { id: 'applications', x: 0 },
+        { id: 'activity', x: 4 },
+        { id: 'w:clock0001', x: 0, w: 2 },
+      ],
+    },
+    phone: { columns: 2, tiles: [{ id: 'activity', x: 0 }] },
+    small: ['activity'],
+    only: { clock0001: 'Media' },
+  };
+  expect(homeGridSchema.assert(JSON.parse(JSON.stringify({ ...grid, later: 1 })))).toEqual(grid as never);
+  for (const wide of [
+    { columns: 5, tiles: [] },
+    { columns: 6, tiles: [{ id: 'activity', x: 6 }] },
+    { columns: 6, tiles: [{ id: 'constructor', x: 0 }] },
+    {
+      columns: 6,
+      tiles: [
+        { id: 'activity', x: 0 },
+        { id: 'activity', x: 2 },
+      ],
+    },
+    { columns: 6, tiles: Array.from({ length: 65 }, (_, i) => ({ id: `w:tile${String(i).padStart(4, '0')}`, x: 0 })) },
+  ])
+    expect(homeGridSchema({ ...grid, wide })).toBeInstanceOf(type.errors);
 });

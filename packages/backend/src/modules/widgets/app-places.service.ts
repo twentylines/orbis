@@ -49,7 +49,7 @@ export class AppPlacesService {
     const now = await this.prove(found);
     if (now.place !== approved)
       throw new NotAsked(
-        `${found.info.name} was installed again or has another port or sign-in than the one that was approved, so Orbis did not ask it. An operator can open this widget with Edit under Add widget and approve it again.`,
+        `${found.info.name} was installed again or has another port or sign-in than the one that was approved, so Orbis did not ask it. An operator can approve it again on Home, under Edit Home, Add and Manage widgets.`,
       );
     return now;
   }

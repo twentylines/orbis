@@ -42,6 +42,30 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   expect(overview.read(1)).toMatchObject({ warnings: [] });
   record('system/orbis-release', null);
   expect(JSON.stringify(overview.read(1))).not.toContain('v1.2.3');
+  record('desktop-preferences', {
+    preset: 'graphite',
+    wallpaperMode: 'custom',
+    wallpaperPreset: 'ocean',
+    workspace: {
+      order: ['applications', 'activity', 'storage', 'attention'],
+      hidden: ['activity', 'storage', 'attention'],
+      pinnedApps: ['demo1:store'],
+    },
+  });
+  record('widgets/places', { places: { home: { widgets: [{ key: 'abcdefgh', widget: 'clock', size: 'small' }] } } });
+  record('system-backups/history', {
+    available: true,
+    place: { state: 'ready' },
+    zone: { name: 'Europe/Berlin', offsetMinutes: 60 },
+    next: null,
+    moments: [{ id: 'one', at: Date.parse('2026-12-22T01:00:00Z'), apps: [] }],
+  });
+  expect(overview.read(1)).toMatchObject({
+    look: { preset: 'graphite', wallpaper: 'ocean' },
+    home: { tiles: ['Applications', 'clock small'], apps: ['demo1:store'] },
+    memoryLane: { last: 'tue 2026-12-22 02:00', next: 'none, the schedule is off' },
+  });
+  expect(Buffer.byteLength(JSON.stringify(overview.read(1)))).toBeLessThan(4600);
   overview.clear();
   expect(overview.read(1)).not.toHaveProperty('apps');
 });

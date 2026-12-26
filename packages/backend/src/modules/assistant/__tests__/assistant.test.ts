@@ -63,6 +63,14 @@ const [annas, codex] = hostSays['/v1/assistant']?.answer.programs as object[];
 const received = vi.fn();
 const realFetch = globalThis.fetch;
 
+const history = {
+  available: true,
+  place: { state: 'ready' },
+  moments: [],
+  next: null,
+  schedule: { every: 'never', day: 0, hour: 3, minute: 0 },
+};
+
 @Controller()
 class Health {
   @Get('health')
@@ -76,7 +84,12 @@ class DashboardRoutes {
   @Post('system-backups/history/schedule')
   saveSchedule(@Body() body: unknown) {
     received('schedule', body);
-    return { saved: true };
+    history.schedule = body as typeof history.schedule;
+    return history;
+  }
+  @Get('system-backups/history')
+  readHistory() {
+    return history;
   }
 
   @Post('system-backups/setup/check')
@@ -185,7 +198,7 @@ class DashboardRoutes {
   }
 }
 
-type Question = { program: string; sha256: string; key: string; rules: string; question: string };
+type Question = { live: boolean; program: string; sha256: string; key: string; rules: string; question: string };
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
 const lab = process.env.ORBIS_AGENT_LAB === 'agentcore' ? new (await import('./agent-lab')).AgentLab() : undefined;
@@ -195,6 +208,7 @@ let app: INestApplication;
 let base: string;
 let host: http.Server;
 let program: Program;
+let steer: (body: { id: string; text: string }) => void;
 let continuing = false;
 let phase = 'succeeded';
 let themeDigest = 'a'.repeat(64);
@@ -217,6 +231,9 @@ const session = { cookie: 'session=browser' };
 
 beforeEach(async () => {
   received.mockReset();
+  steer = () => {
+    throw new Error('Unexpected steering request');
+  };
   questions = [];
   installed = { id: 7, createdAt: 5, status: 'running', version: 1, config: {} };
   fields = [];
@@ -266,6 +283,11 @@ beforeEach(async () => {
             input.action === 'reboot' ? { state: 'restarting', jobId: input.planId } : { state: 'accepted', action: input.action, jobId: 'power-1' },
           ),
         );
+      return;
+    }
+    if (route === '/v1/assistant/steer') {
+      steer(JSON.parse(body));
+      response.end(JSON.stringify({ sent: true }));
       return;
     }
     const said = hostSays[route];
@@ -1519,7 +1541,8 @@ it('stops a running summary and keeps the original context', async () => {
   program = async (_q, _say, gone) => gone;
   const route = `/conversations/${id}`;
   await send('POST', `${route}/compact`);
-  await vi.waitFor(() => expect(questions.at(-1)?.key).toBe(''));
+  await vi.waitFor(() => expect(questions.at(-1)).toMatchObject({ key: '', live: false }));
+  expect((await read(id)).steerable).toBe(false);
   expect((await send('POST', `${route}/compact`)).status).toBe(409);
   await send('POST', `${route}/stop`);
   expect((await ended(id)).parts[0]).toMatchObject({ type: 'compaction', state: 'failed' });
@@ -1527,6 +1550,133 @@ it('stops a running summary and keeps the original context', async () => {
   await ask('Continue', id);
   await ended(id);
   expect(questions.at(-1)?.question).toContain('Original text');
+});
+
+it('steers once, splitting the live answer at the acknowledgement and keeping the same grant', async () => {
+  await enable();
+  docker.getLogsSnapshot.mockResolvedValue({ text: 'all fine', truncated: false });
+  const taken = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const inputs: string[] = [];
+  program = async ({ key }, say) => {
+    steer = ({ id, text }) => {
+      inputs.push(text);
+      expect(id).toBe('first');
+      taken.resolve();
+    };
+    await use(key, 'show_steps', { steps: [{ text: 'Connect', state: 'doing' }] });
+    say({ text: 'Before' });
+    say({ steer: 'first' });
+    await taken.promise;
+    say({ steered: 'first' });
+    say({ steer: 'second' });
+    await use(key, 'get_app_logs', { app: 'photos:store' });
+    expect((await use(key, 'current_work')).text).toContain('Connect');
+    say({ text: 'After' });
+    await finish.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('Start');
+  await vi.waitFor(async () => expect((await read(id)).steerable).toBe(true));
+  const route = `/conversations/${id}`;
+  const updates: string[] = [];
+  const events = app
+    .get(AssistantService)
+    .live(id, user.id)
+    .subscribe(({ data }) => {
+      if (data.messages) updates.push(data.messages.map((m) => m.role).join(','));
+    });
+  expect(questions[0]?.live).toBe(true);
+  expect((await send('POST', '/messages', { conversation: id, mode: 'auto', text: 'Change mode', program: 'claude:anna' })).status).toBe(409);
+  const queued = await ask('Instead use password=not-shared', id);
+  const key = queued.queued?.[0]?.id;
+  const url = `${route}/queued/${key}/steer`;
+  expect((await send('POST', url, undefined, {})).ok).toBe(false);
+  expect(inputs).toEqual([]);
+  const responses = await Promise.all([send('POST', url, { mode: 'full', confirm: true }), send('POST', url)]);
+  expect(responses.some((r) => r.ok)).toBe(true);
+  expect(inputs).toEqual([queued.queued?.[0]?.text]);
+  expect(inputs[0]).not.toContain('not-shared');
+  await vi.waitFor(async () => {
+    const current = await read(id);
+    expect(current.steerable).toBe(true);
+    expect(current.mode).toBe('ask');
+    expect(current.queued).toEqual([]);
+    expect(current.messages.slice(1)).toMatchObject([
+      { role: 'assistant', state: 'done', parts: [{ type: 'steps' }, { text: 'Before' }] },
+      { role: 'person', id: key, parts: [{ text: inputs[0] }] },
+      { role: 'assistant', state: 'running', parts: [{ type: 'tool' }, { text: 'After' }] },
+    ]);
+    expect(updates).toEqual(['person,assistant,person,assistant']);
+  });
+  finish.resolve();
+  await ended(id);
+  expect(questions).toHaveLength(1);
+  expect(updates).toHaveLength(1);
+  events.unsubscribe();
+});
+
+it.each(['finish', 'stop', 'reject'])('keeps a steering request safe across %s', async (what) => {
+  await enable();
+  const more = Promise.withResolvers<void>();
+  program = async (_q, say, gone) => {
+    if (questions.length === 1) {
+      steer = () => more.resolve();
+      say({ steer: 'token' });
+      await more.promise;
+      if (what === 'stop') return gone;
+      if (what === 'reject') {
+        say({ rejected: 'token' });
+        return gone;
+      }
+    }
+    say({ done: true });
+  };
+  const { id } = await ask('Start');
+  const route = `/conversations/${id}`;
+  const key = (await ask('Next', id)).queued?.[0]?.id;
+  await vi.waitFor(async () => expect((await read(id)).steerable).toBe(true));
+  const sending = send('POST', `${route}/queued/${key}/steer`);
+  await more.promise;
+  if (what === 'stop') {
+    expect((await send('DELETE', `${route}/queued/${key}`)).status).toBe(409);
+    await send('POST', `${route}/stop`);
+  }
+  expect((await sending).status).toBe(what === 'finish' ? 201 : 409);
+  if (what === 'reject') await send('POST', `${route}/stop`);
+  await ended(id);
+  const current = await read(id);
+  expect(current.steerable).toBe(false);
+  expect(questions).toHaveLength(what === 'finish' ? 2 : 1);
+  expect(current.queued).toHaveLength(what === 'finish' ? 0 : 1);
+  expect(current.messages.filter((m) => m.id === key)).toHaveLength(what === 'finish' ? 1 : 0);
+  expect((await send('POST', `${route}/queued/${key}/steer`)).status).toBe(what === 'finish' ? 201 : 409);
+  expect(questions).toHaveLength(what === 'finish' ? 2 : 1);
+});
+
+it('cannot steer a private request or a pending approval', async () => {
+  await enable();
+  for (const tool of ['ask_person', 'control_app']) {
+    program = async ({ key }, say, gone) => {
+      say({ steer: 'token' });
+      await use(
+        key,
+        tool,
+        tool === 'control_app'
+          ? { app: 'photos:store', action: 'restart' }
+          : { title: 'Sign in', fields: [{ name: 'password', label: 'Password', isSecret: true }] },
+      );
+      await gone;
+    };
+    const { id } = await ask('Start');
+    await vi.waitFor(async () => expect((await read(id)).messages.at(-1)?.parts[0]).toMatchObject({ state: 'waiting' }));
+    const current = await ask('Yes', id);
+    expect(current.steerable).toBe(false);
+    const key = current.queued?.[0]?.id;
+    expect((await send('POST', `/conversations/${id}/queued/${key}/steer`)).status).toBe(409);
+    expect((await read(id)).queued).toEqual(current.queued);
+    await send('POST', `/conversations/${id}/stop`);
+  }
 });
 
 it('queues five at most, withdraws one and sends the rest once in order', async () => {
@@ -2006,7 +2156,7 @@ it.each(['full', 'unattended'])('runs ordinary named changes but requires a pers
     if (!replies.length) {
       replies.push((await use(key, 'run_orbis_action', { action: 'pairing_requests' })).text);
       await use(key, 'open_page', { page: 'passkeys' });
-      await use(key, 'run_orbis_action', { action: 'memory_lane_schedule', body: schedule });
+      await use(key, 'schedule_memory_lane', { weekday: 'tuesday', time: '14:15' });
       await use(key, 'run_orbis_action', { action: 'restore_system_backup', body: restore, confirmation: 'restore_system_backup' });
     }
     say({ done: true });

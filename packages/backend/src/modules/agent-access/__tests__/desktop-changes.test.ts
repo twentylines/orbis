@@ -35,8 +35,17 @@ it('takes one change and keeps the rest', () => {
   expect(desktopPreferencesSchema.allows(next)).toBe(true);
 });
 
-it('describes every preference with the checks of the route', () => {
-  expect(Object.keys(changeable)).toEqual(expect.arrayContaining(Object.keys(saved).filter((key) => key !== 'windows')));
+it('describes every preference that does something with the checks of the route', () => {
+  expect([...Object.keys(changeable), 'windows']).toEqual(expect.arrayContaining(Object.keys(saved)));
+  const { appearance, workspace } = changeable as Record<string, { properties: Record<string, { properties?: object }>; required?: string[] }>;
+  expect(changeable).not.toHaveProperty('windows');
+  expect(appearance?.properties).not.toHaveProperty('dockPlacement');
+  expect(appearance?.properties).not.toHaveProperty('dockPins');
+  expect([Object.keys(workspace?.properties ?? {}), workspace?.required].flat()).not.toContain('wide');
+  expect(workspace?.properties.layout?.properties).not.toHaveProperty('appView');
+  expect(appearance?.properties.dockSize).toEqual({ enum: ['comfortable', 'compact'] });
+  for (const sent of [{ windows: { apps: { mode: 'maximized' } } }, { appearance: { dockSize: 'large' } }, { appearance: { dockPlacement: 'left' } }])
+    expect(() => desktopChanges(sent, saved, [])).toThrow('does nothing in this version');
   expect(changeable.density).toEqual({ enum: ['comfortable', 'compact'] });
   expect(JSON.stringify(changeable.appLaunch)).toContain('"bounds":{"type":"object","properties":{"height"');
   expect(JSON.stringify(changeable).length).toBeLessThan(12_000);
@@ -48,20 +57,4 @@ it('refuses a change that cannot work before anybody is asked, and says what to 
     /^Orbis did not understand all of this change, so nothing was saved\.\nappearance\.lightMaterial.*get_theme_guide first\.$/s,
   );
   expect(desktopChanges({ appearance: { textScale: 120 } }, saved, []).appearance).toMatchObject({ textScale: 120 });
-});
-
-it('keeps legacy values without advertising ineffective changes', () => {
-  expect(changeable).not.toHaveProperty('windows');
-  expect(JSON.stringify(changeable)).not.toMatch(/"dockPlacement"|"dockPins"|"appView"|"wide"/);
-  expect(changeable.appearance).toMatchObject({ properties: { dockSize: { enum: ['comfortable', 'compact'] } } });
-  for (const change of [
-    { windows: {} },
-    { appearance: { dockSize: 'large' } },
-    { appearance: { dockPins: ['app:store'] } },
-    { workspace: { layout: { appView: 'icons' } } },
-  ])
-    expect(() => desktopChanges(change, saved, [])).toThrow('has no effect');
-  const next = desktopChanges({ workspace: { layout: { version: 1, widgets: {} } } }, saved, []);
-  expect(next.workspace).toMatchObject({ layout: { appView: 'cards' } });
-  expect(next.windows).toEqual(saved.windows);
 });

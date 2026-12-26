@@ -32,6 +32,10 @@ const encrypted = { ...dashboard, privateFields: archive };
 const credentials = { ...proof, nested: true };
 const spot = { moment: text, app: text };
 const file = { ...spot, path: text };
+const unsafe = {
+  acceptWithoutSafety: { ...flag, description: 'Only after the person agreed that what is there now is lost' },
+  confirmation: { ...choice('replace'), description: 'Can be left out' },
+};
 const backup = { importId: text, manifestSha256: text };
 const selection = { ...object, description: '{version:1, settings:boolean, dashboard:boolean, wallpapers:boolean, themes:boolean, timeMachine:[]}' };
 const media = {
@@ -53,33 +57,26 @@ const patch = (route: string, fields: ToolInput, privateFields: string[]) => sen
 const remove = (route: string, options: Partial<Action> = {}): Action => ({ method: 'DELETE', route, ...options });
 
 export const dashboardActions: Record<string, Action> = {
-  memory_lane: get('/system-backups/history'),
-  memory_lane_save: send('/system-backups/history'),
-  memory_lane_schedule: send('/system-backups/history/schedule', {
-    every: choice('never', 'day', 'week'),
-    day: { ...integer, maximum: 6 },
-    hour: { ...integer, maximum: 23 },
-    minute: { ...integer, maximum: 59 },
-  }),
-  memory_lane_check: send('/system-backups/history/check', spot, { ...review, required: ['moment'] }),
-  memory_lane_search: send(
-    '/system-backups/history/search',
-    { moment: text, name: text, limit: { ...integer, minimum: 1, maximum: 100 } },
-    { ...review, required: ['moment', 'name'] },
-  ),
-  memory_lane_browse: send('/system-backups/history/browse', file, { ...review, required: ['moment', 'path'] }),
+  memory_lane_check: send('/system-backups/history/check', file, { ...review, required: ['moment'] }),
   memory_lane_take: send('/system-backups/history/take', file, { ...credentials, required: ['moment', 'path'] }),
   memory_lane_taken: get('/system-backups/history/taken/:id'),
-  memory_lane_restore_app: send('/system-backups/history/back', { ...spot, confirmation: choice('replace') }, { ...credentials, ...loss }),
+  memory_lane_restore_app: send(
+    '/system-backups/history/back',
+    { ...file, path: { ...text, description: 'One file or folder such as data/notes.txt. Leave out for the whole app.' }, ...unsafe },
+    { ...credentials, ...loss, required: ['moment', 'app'] },
+  ),
   memory_lane_restore_server: send(
     '/system-backups/history/back',
-    { moment: text, confirmation: choice('replace') },
-    { ...credentials, ...human, ...loss },
+    { moment: text, ...unsafe },
+    { ...credentials, ...human, ...loss, required: ['moment'] },
   ),
   memory_lane_forget: send('/system-backups/history/forget', { moment: text }, { ...credentials, ...loss }),
   memory_lane_place: send(
     '/system-backups/history/place',
-    { folder: { ...text, description: 'Absolute folder. Omit for the default location.' } },
+    {
+      folder: { ...text, description: 'Absolute folder. Omit for the default location.' },
+      acceptSameDisk: { ...flag, description: 'Only after the person agreed to a folder on the disk that also holds the apps' },
+    },
     { ...credentials, required: [] },
   ),
   memory_lane_unlock: send('/system-backups/history/unlock', {}, { ...credentials, privateFields: [...password, 'key'] }),

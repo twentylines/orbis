@@ -425,3 +425,14 @@ test('the way back stays out of sight until the look has trouble or somebody pre
   expect(showWayBack).toHaveBeenLastCalledWith(expect.objectContaining({ name: 'Theme white' }), false);
   vi.useRealTimers();
 });
+
+test('three times Esc offers nothing when the desktop menu of the theme goes back by itself, but trouble still does', async () => {
+  vi.mocked(showWayBack).mockClear();
+  const menu = [{ kind: 'part', name: 'menu.item', action: 'orbis-look', children: [] }];
+  await start(offerTheme('classic', { presentation: { pages: 'window' }, templates: { shell: [], 'menu.desktop': menu } }));
+  expect(currentLook()?.theme?.leaves).toBe(true);
+  for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(showWayBack).not.toHaveBeenCalled();
+  window.dispatchEvent(new Event(lookBroke));
+  expect(showWayBack).toHaveBeenCalledWith(expect.objectContaining({ name: 'Theme classic' }), false);
+});

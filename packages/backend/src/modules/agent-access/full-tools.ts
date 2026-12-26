@@ -1,15 +1,14 @@
 import { serverFields as settings, saveSettings } from './server-settings';
 import { serverAddresses } from './addresses';
-import { revisionOf } from '@/common/revision';
-import { HIDDEN, hidePaths } from './agent-secrets';
+import { hidePaths } from './agent-secrets';
 
 import { isRecord } from '@/common/values';
-import { lookParts, type LookPart, withoutDecided } from '@runtipi/common/schemas/theme/decides';
-import { placeSizes, widgetPlaces } from '@runtipi/common/schemas/widgets';
-import { type AgentApi, apiPath } from './agent-api';
+import { withoutDecided } from '@runtipi/common/schemas/theme/decides';
+import { drawnPlaces, placeSizes, type WidgetPlaceContent, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
-import { changeable, desktopChanges } from './desktop-changes';
+import { readDesk, saveDesk, sentDesk, undoHint } from './desk';
+import { changeable, decidedParts, desktop, used } from './desktop-changes';
 
 type ExternalTool = Omit<Tool, 'access'>;
 const id = { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } as const;
@@ -44,18 +43,9 @@ function remove(title: string, route: string): ExternalTool {
   };
 }
 
-/** What the theme of the account decides. Settings for it change nothing, so nobody is offered them. */
-export async function decidedParts(api: AgentApi): Promise<LookPart[]> {
-  const chosen = await api.get('/themes/mine').catch(() => null);
-  const named = isRecord(chosen) && Array.isArray(chosen.decides) ? chosen.decides : [];
-  return named.filter((part): part is LookPart => typeof part === 'string' && Object.hasOwn(lookParts, part));
-}
-
-async function desktop(api: AgentApi) {
-  const [onboarding, preferences] = await Promise.all([api.get('/desktop-preferences/onboarding'), api.get('/desktop-preferences')]);
-  if (!isRecord(onboarding) || !isRecord(preferences)) throw new ToolError('Desktop preferences are unavailable.');
-  const generation = onboarding.generation ?? 'none';
-  return { preferences, generation, revision: revisionOf({ generation, preferences }) };
+export function requireDrawn(place: unknown) {
+  if (!drawnPlaces.some((one) => one === place))
+    throw new ToolError(`This version of Orbis shows no widgets there, only on ${drawnPlaces.join(' and ')}. Offer change_home instead.`);
 }
 
 const tools: Record<string, ExternalTool> = {
@@ -97,27 +87,25 @@ const tools: Record<string, ExternalTool> = {
       'Read the account desktop, workspace, toolbar, wallpaper and launch preferences before editing them. `fields` names every preference that can be saved and its values, also how each app opens and where its window is. Settings that the current theme decides itself are left out.',
     run: async (_input, { api }) => {
       const { preferences, revision } = await desktop(api);
-      const decided = await decidedParts(api);
-      return { preferences: withoutDecided(preferences, decided), revision, fields: withoutDecided(changeable, decided) };
+      const { parts } = await decidedParts(api);
+      return { preferences: withoutDecided(used(preferences), parts), revision, fields: withoutDecided(changeable, parts) };
     },
   },
   save_desktop_preferences: {
     title: 'Save desktop preferences',
-    description:
-      'Send the revision from get_desktop_preferences and only what changes, nested as `fields` describes it. The rest stays as it is. Lists replace the saved list. For own colours of backgrounds, surfaces, text or borders make a theme instead, starting with get_theme_guide.',
-    input: { revision, preferences: { type: 'object' } },
-    required: ['revision', 'preferences'],
+    description: `Send the revision from get_desktop_preferences and only what changes, nested as \`fields\` describes it. The rest stays as it is. Lists replace the saved list. For own colours of backgrounds, surfaces, text or borders make a theme instead, starting with get_theme_guide. ${undoHint}`,
+    input: {
+      revision,
+      preferences: { type: 'object' },
+      undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear and home. It needs no revision.' },
+      clear: { type: 'array', maxItems: 200, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 210 } } },
+      home: { type: 'object' },
+    },
     destructive: true,
     run: async (input, { api }) => {
-      const { preferences, generation, revision } = await desktop(api);
-      if (revision !== input.revision) throw new ToolError('The desktop changed. Read the preferences again.');
-      if (JSON.stringify(input.preferences).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
-      const next = desktopChanges(input.preferences as Record<string, unknown>, preferences, await decidedParts(api));
-      const selection = isRecord(preferences.appearance) ? preferences.appearance.wallpaperUnsplash : null;
-      return api.call('PUT', '/api/desktop-preferences', next, {
-        'x-orbis-reset-generation': String(generation),
-        'x-orbis-unsplash-selection': String(selection ?? 'none'),
-      });
+      const desk = await readDesk(api);
+      const { next, note } = sentDesk(desk, input);
+      return saveDesk(api, desk, next, note);
     },
   },
   suspend_orbis: power(
@@ -237,16 +225,17 @@ const tools: Record<string, ExternalTool> = {
   get_widget_layout: {
     prepares: true,
     title: 'Read widget layouts',
-    description: 'Show widgets, order and revisions for each placement, and allowed sizes.',
+    description:
+      'Raw layouts with keys and revisions of every placement. For Home use get_home and change_home instead, they are simpler. drawn names the placements that this version shows.',
     run: async (_input, { api }) => {
       const result = await api.get('/widgets/places');
-      return isRecord(result) ? { ...result, placeSizes } : result;
+      return isRecord(result) ? { ...result, placeSizes, drawn: drawnPlaces } : result;
     },
   },
   set_widget_layout: {
     title: 'Save one widget layout',
     description:
-      'Replace one placement using revisions[place] from get_widget_layout. Preserve existing items unless asked to remove them. Each widget has a unique key (8 to 32 lowercase letters or digits), widget id and size from placeSizes.',
+      'Prefer change_home. Replaces one whole placement using revisions[place] from get_widget_layout. Preserve existing items unless asked to remove them. Each widget has a unique key (8 to 32 lowercase letters or digits), widget id and size from placeSizes.',
     input: {
       place: { type: 'string', enum: widgetPlaces },
       revision,
@@ -254,7 +243,12 @@ const tools: Record<string, ExternalTool> = {
     },
     required: ['place', 'revision', 'layout'],
     destructive: true,
-    run: (input, { api }) => api.call('PUT', apiPath('/widgets/places/:place', input), input.layout, { 'if-match': String(input.revision) }),
+    run: async (input, { api }) => {
+      requireDrawn(input.place);
+      const desk = await readDesk(api);
+      if (input.revision !== desk.homeRevision) throw new ToolError('Home changed. Read get_widget_layout again and send its new revision.');
+      return saveDesk(api, desk, { preferences: desk.preferences, home: input.layout as WidgetPlaceContent });
+    },
   },
 };
 
@@ -265,6 +259,13 @@ export const localSettings = new Set([
   'save_desktop_preferences',
   'get_widget_layout',
   'set_widget_layout',
+  'get_desktop',
+  'get_home',
+  'change_windows',
+  'change_home',
+  'change_bars',
+  'set_wallpaper',
+  'change_desktop_icons',
 ]);
 export const fullTools: Record<string, Tool> = Object.fromEntries(
   Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const, outside: !localSettings.has(name) }]),

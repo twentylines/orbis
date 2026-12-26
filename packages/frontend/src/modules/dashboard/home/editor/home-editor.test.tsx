@@ -1,0 +1,209 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useRef, useState } from 'react';
+import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { DesktopPreferences } from '@/desktop/preferences';
+import type { HomeDraft } from '../home-content';
+import { HomeEditor } from './home-editor';
+
+const page = vi.hoisted(() => ({ commit: vi.fn(), update: vi.fn() }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, username: 'Alex', operator: true }, userSettings: {} }) }));
+vi.mock('@/desktop/preferences', async (original) => {
+  const real = await original<typeof import('@/desktop/preferences')>();
+  return { ...real, useDesktopPreferences: () => ({ preferences: real.defaultDesktopPreferences, ...page }) };
+});
+
+const { defaultDesktopPreferences } = await import('@/desktop/preferences');
+const { workspace } = defaultDesktopPreferences;
+const places = { widgets: [{ key: 'clock0001', widget: 'clock', size: 'small' as const }], order: ['applications', 'storage', 'w:clock0001'] };
+const start: HomeDraft = {
+  workspace: { ...workspace, hidden: ['activity', 'attention'] },
+  widgets: places.widgets,
+  tiles: [
+    { id: 'applications', x: 0, y: 0 },
+    { id: 'storage', x: 0, y: 500 },
+    { id: 'w:clock0001', x: 2, y: 500 },
+  ],
+  toolbar: undefined,
+};
+const saved = { workspace: start.workspace, places };
+let server: { places: typeof places; preferences: DesktopPreferences };
+let sent: { body: typeof places; match: string | null }[];
+let ended: boolean;
+const cards = { applications: null, activity: null, storage: null, attention: null };
+const placed = [{ key: 'clock0001', widget: 'clock', size: 'small' as const, name: 'Clock', sizes: ['small', 'medium', 'large'] as const }];
+
+function Home() {
+  const grid = useRef<HTMLDivElement>(null);
+  const opener = useRef<HTMLButtonElement>(null);
+  const [draft, setDraft] = useState(start);
+  const [active, setActive] = useState(true);
+  const [ready, setReady] = useState(false);
+  useEffect(() => setReady(true), []);
+  return (
+    <div className="desktop">
+      <button type="button" ref={opener}>
+        Edit Home
+      </button>
+      <div ref={grid} style={{ width: 1000, rowGap: 10 }}>
+        {draft.tiles.map(({ id }) => (
+          <div key={id} data-home-tile={id}>
+            <div className="workspace-widget-content" />
+          </div>
+        ))}
+      </div>
+      {ready && (
+        <HomeEditor
+          grid={grid}
+          opener={opener}
+          view="middle"
+          columns={4}
+          userId={1}
+          active={active}
+          start={start}
+          saved={saved}
+          draft={draft}
+          begin={undefined}
+          cards={cards}
+          placed={placed.filter(({ key }) => draft.widgets.some((widget) => widget.key === key))}
+          apps={{ choices: [], missing: [], ready: true, failed: false }}
+          problem={undefined}
+          onDraft={setDraft}
+          onEnd={() => {
+            ended = true;
+            setActive(false);
+          }}
+          onGone={() => undefined}
+        />
+      )}
+    </div>
+  );
+}
+const tile = (name: string) => screen.queryByRole('button', { name: new RegExp(`^${name}`) });
+const button = (name: string) => screen.getByRole('button', { name });
+const press = (element: Element | null, key: string) => fireEvent.keyDown(element as Element, { key });
+const open = () =>
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <Home />
+    </QueryClientProvider>,
+  );
+
+beforeEach(() => {
+  document.documentElement.dataset.orbisMotion = 'reduced';
+  localStorage.clear();
+  ended = false;
+  sent = [];
+  server = { places, preferences: { ...defaultDesktopPreferences, workspace: start.workspace } };
+  page.commit.mockReset().mockResolvedValue(undefined);
+  page.update.mockReset();
+  vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input instanceof Request ? input.url : input);
+    if (init?.method === 'PUT') {
+      sent.push({ body: JSON.parse(String(init.body)), match: new Headers(init.headers).get('if-match') });
+      return Response.json({ revision: 'two' });
+    }
+    if (url.endsWith('/places')) return Response.json({ places: { home: server.places }, revisions: { home: 'one' } });
+    if (url.endsWith('/desktop-preferences')) return Response.json(server.preferences);
+    return url.endsWith('/widgets') ? Response.json({ widgets: [], manage: true }) : Response.json({ message: 'Not here.' }, { status: 404 });
+  });
+});
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  delete document.documentElement.dataset.orbisMotion;
+});
+
+test('every step can be taken back, and Cancel asks only when something would be lost', async () => {
+  open();
+  press(tile('Clock'), '+');
+  expect(tile('Clock, Medium')).toBeTruthy();
+  press(tile('Recent operations'), 'Delete');
+  expect(tile('Recent operations')).toBeNull();
+  fireEvent.click(button('Undo'));
+  expect(tile('Recent operations')).toBeTruthy();
+  expect(tile('Clock, Medium')).toBeTruthy();
+  fireEvent.click(button('Undo'));
+  expect(tile('Clock, Small')).toBeTruthy();
+  expect(button('Undo').getAttribute('aria-disabled')).toBe('true');
+  fireEvent.click(button('Cancel'));
+  expect(ended).toBe(true);
+  expect(sent).toEqual([]);
+  expect(page.commit).not.toHaveBeenCalled();
+});
+
+test('a discarded change leaves Home as it was', async () => {
+  open();
+  press(tile('Clock'), 'Delete');
+  expect(localStorage.getItem('orbis-home-draft-v1:1')).toContain('storage');
+  fireEvent.click(button('Cancel'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(document.querySelectorAll('[data-home-tile]')).toHaveLength(3);
+  expect(localStorage.getItem('orbis-home-draft-v1:1')).toBeNull();
+  expect(sent).toEqual([]);
+});
+
+test('Done saves the widgets first, then the arrangement', async () => {
+  open();
+  press(tile('Clock'), 'Delete');
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent).toEqual([{ body: { widgets: [], order: ['applications', 'storage'] }, match: '"one"' }]);
+  const [{ workspace: kept }] = page.commit.mock.calls[0] as [{ workspace: typeof workspace }];
+  expect(kept.hidden).toEqual(['activity', 'attention']);
+  expect(kept.grid?.middle).toEqual({
+    columns: 4,
+    tiles: [
+      { id: 'applications', x: 0 },
+      { id: 'storage', x: 0 },
+    ],
+  });
+});
+
+test('a refused save says why, keeps the work and sends only what is missing', async () => {
+  page.commit.mockRejectedValueOnce(new Error('The disk is full.'));
+  open();
+  press(tile('Clock'), 'Delete');
+  fireEvent.click(button('Done'));
+  expect((await screen.findByRole('alert')).textContent).toBe('The disk is full.');
+  expect(ended).toBe(false);
+  expect(tile('Clock')).toBeNull();
+  server.places = sent[0]?.body as typeof places;
+  fireEvent.click(button('Done'));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent).toHaveLength(1);
+  expect(page.commit).toHaveBeenCalledTimes(2);
+});
+
+test('a Home changed elsewhere is replaced only after a question', async () => {
+  open();
+  press(tile('Clock'), 'Delete');
+  server.preferences = { ...server.preferences, workspace: { ...start.workspace, hidden: ['activity'] } };
+  fireEvent.click(button('Done'));
+  const question = await screen.findByRole('dialog', { name: 'Replace the newer Home?' });
+  expect(sent).toEqual([]);
+  fireEvent.click(within(question).getByRole('button', { name: 'Cancel' }));
+  expect(ended).toBe(false);
+  fireEvent.click(button('Done'));
+  fireEvent.click(await screen.findByRole('button', { name: 'Replace' }));
+  await waitFor(() => expect(ended).toBe(true));
+  expect(sent).toHaveLength(1);
+  expect(page.commit).toHaveBeenCalledTimes(1);
+});
+
+test('a tile is carried with the keys, and said out loud', async () => {
+  open();
+  const words = () => document.querySelector('#home-move-help + output')?.textContent;
+  press(tile('Clock'), ' ');
+  expect(words()).toBe('Clock picked up.');
+  press(tile('Clock'), 'ArrowRight');
+  expect(words()).toBe('Column 4.');
+  press(tile('Clock'), 'Escape');
+  expect(words()).toBe('Put back.');
+  press(tile('Clock'), ' ');
+  press(tile('Clock'), 'ArrowRight');
+  await act(async () => void press(tile('Clock'), 'Enter'));
+  expect(words()).toContain('Clock placed. Column 4');
+  expect(button('Undo').getAttribute('aria-disabled')).toBe('false');
+});
