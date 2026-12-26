@@ -147,7 +147,8 @@ describe('putting back', () => {
     const ready = run(startPutBack(whole), { type: 'check' }, { type: 'checked', check: check({ until: 100 }), now: 1 });
     expect(run(ready, { type: 'tick', now: 50 }).step).toBe('ready');
     const expired = run(ready, { type: 'tick', now: 100 });
-    expect(expired.step).toBe('expired');
+    expect(expired).toMatchObject({ step: 'expired' });
+    expect('stale' in expired && expired.stale).toBeFalsy();
     expect(canConfirm(expired, true, 100)).toBe(false);
     expect(run(expired, { type: 'confirm', now: 101, addFirst: false, operator: true }).step).toBe('expired');
     expect(run(ready, { type: 'confirm', now: 150, addFirst: false, operator: true }).step).toBe('expired');
@@ -172,7 +173,7 @@ describe('putting back', () => {
       step: 'refused',
       reason: 'This moment is no longer in the history.',
     });
-    expect(run(going, { type: 'refused', reason: CHECK_AGAIN }).step).toBe('expired');
+    expect(run(going, { type: 'refused', reason: CHECK_AGAIN })).toMatchObject({ step: 'expired', stale: true });
     expect(canClose(going)).toBe(false);
     expect(canClose(run(going, { type: 'refused', reason: 'x' }))).toBe(true);
   });

@@ -65,6 +65,7 @@ function placeLabel(history: History) {
   if (place.state === 'away') return 'Backup disk away';
   if (place.state === 'wrong') return 'Another history on the disk';
   if (place.state === 'full') return 'Backup disk full';
+  if (place.sameDisk) return `Same disk as Orbis${free}`;
   return `Backup disk${free}`;
 }
 
@@ -249,7 +250,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
                 'place',
                 placeLabel(history),
                 history.place.folder ? IconDeviceFloppy : IconServer,
-                ['wrong', 'full'].includes(history.place.state ?? ''),
+                ['wrong', 'full'].includes(history.place.state ?? '') || (history.place.folder !== null && history.place.sameDisk),
               )}
               {chip('schedule', `${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`, IconClock)}
               {history.locked

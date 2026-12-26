@@ -81,7 +81,8 @@ export type PutBack =
   | { step: 'checking'; target: Target }
   | { step: 'check-failed'; target: Target; reason: string }
   | { step: 'ready'; target: Target; check: HistoryCheck; unsafe?: boolean }
-  | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean }
+  /** `stale` is a check the server no longer accepts before its time ran out, for example after Orbis restarted. */
+  | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean; stale?: boolean }
   | { step: 'adding'; target: Target; check: HistoryCheck; unsafe?: boolean }
   | { step: 'going'; target: Target; check: HistoryCheck; added?: boolean; unsafe?: boolean }
   /** With a check that is still good, the same confirmation can be tried again, for example after a wrong password. */
@@ -147,7 +148,8 @@ export function putBack(state: PutBack, event: PutBackEvent): PutBack {
       return state.step === 'adding' ? { step: 'ready', target, check: state.check, unsafe: state.unsafe } : state;
     case 'refused':
       if (state.step !== 'going' && state.step !== 'adding') return state;
-      if (event.reason === CHECK_AGAIN && check) return { step: 'expired', target, check };
+      if (event.reason === CHECK_AGAIN && check)
+        return { step: 'expired', target, check, stale: true, ...(state.step === 'going' && state.added ? { added: true } : {}) };
       return {
         step: 'refused',
         target,

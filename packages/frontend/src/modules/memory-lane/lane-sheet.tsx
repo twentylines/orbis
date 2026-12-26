@@ -261,8 +261,8 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                 <span className="ml-muted">Checking what would be replaced…</span>
               ) : step === 'check-failed' ? (
                 <span className="ml-danger-text">Could not check</span>
-              ) : step === 'expired' ? (
-                <span className="ml-amber-text">Ran out</span>
+              ) : state.step === 'expired' ? (
+                <span className="ml-amber-text">{state.stale ? 'Out of date' : 'Ran out'}</span>
               ) : check ? (
                 <span>
                   Checked · good until <span className="ml-num">{time(check.until)}</span>
@@ -276,7 +276,14 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
               <p className="ml-expired">
                 <IconClockHour4 size={16} aria-hidden="true" />
                 <span>
-                  {state.added ? 'The new moment is saved. ' : ''}The check ran out at <span className="ml-num">{time(state.check.until)}</span>.
+                  {state.added ? 'The new moment is saved. ' : ''}
+                  {state.stale ? (
+                    'The server no longer accepts this check, for example because Orbis restarted.'
+                  ) : (
+                    <>
+                      The check ran out at <span className="ml-num">{time(state.check.until)}</span>.
+                    </>
+                  )}{' '}
                   Check again before putting back.
                 </span>
               </p>
