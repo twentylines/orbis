@@ -1,4 +1,4 @@
-import { releasePorts } from '../../docker/published-ports';
+import { dnsPort, releasePorts } from '../../docker/published-ports';
 import { AppPorts } from '../services/app-ports';
 import { hasPendingDockerAdoption } from '../../docker-apps/docker-adoption-journal';
 import { readFreshInstallResult } from '../install-result';
@@ -166,6 +166,7 @@ export class InstallAppHandler {
     )
       return false;
     if (!(await undo()) || !(await this.retire(() => spent.retire(), spent.reservation))) return false;
+    await dnsPort('release', appUrn);
     const { preserveExisting } = spent.reservation;
     this.statusManager.emitEvent({ appUrn, event: 'install_error', error, ...(preserveExisting ? { appStatus: 'missing' as const } : {}) });
     return true;

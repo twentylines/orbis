@@ -230,7 +230,7 @@ export function portInUse(reason: string) {
 
 function dockerRefusal(output: string) {
   const reason = [...output.matchAll(/Error response from daemon: ([^\r\n]+)/g)].at(-1)?.[1]?.trim();
-  return (reason && portInUse(reason)) || reason;
+  return portInUse(reason ?? output) ?? reason;
 }
 
 @Injectable()

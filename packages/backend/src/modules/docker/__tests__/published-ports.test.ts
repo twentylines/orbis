@@ -1,4 +1,7 @@
-import { expect, it } from 'vitest';
+import { randomUUID } from 'node:crypto';
+import type Dockerode from 'dockerode';
+import { cleanPreviousInstall } from '../app-containers';
+import { expect, it, vi } from 'vitest';
 import type { AppUrn } from '@runtipi/common/types';
 import { nextPort, portConflict, publishedPorts, reason, type Listener } from '../published-ports';
 import { portInUse } from '../docker.service';
@@ -37,3 +40,36 @@ it.each([
   'listen udp6 [::]:53: bind: address already in use',
   'Bind for 0.0.0.0:53 failed: port is already allocated',
 ])('explains a late port refusal %s', (text) => expect(portInUse(text)).toBe('Port 53 is already in use.'));
+
+it('respects host network service declarations and pending ranges', () => {
+  const ports = publishedPorts({ services: { host: { network_mode: 'host', labels: { 'orbis.web-port': '9000' } } } }, [8000]);
+  expect(ports.map((port) => port.port)).toEqual([9000]);
+  expect(nextPort(8080, [], [{ ...tcp, port: 8081, end: 8084 }])).toBe(8085);
+});
+
+it('removes only a previous Orbis install, never its volumes or a matching foreign project', async () => {
+  const labels = {
+    'com.docker.compose.project': 'demo_store',
+    'runtipi.managed': 'true',
+    'runtipi.appurn': urn,
+    'io.orbis.app-update.stage': randomUUID(),
+  };
+  const remove = vi.fn().mockResolvedValue(undefined);
+  const docker = {
+    listContainers: async () =>
+      [
+        labels,
+        { ...labels, 'runtipi.appurn': 'other:store' },
+        { ...labels, 'io.orbis.app-update.stage': '' },
+        { 'com.docker.compose.project': 'demo_store' },
+      ].map((Labels, Id) => ({ Labels, Id: String(Id) })),
+    getContainer: vi.fn(() => ({ remove })),
+  };
+  const verify = vi.fn().mockRejectedValueOnce(new Error('ownership lost')).mockResolvedValue(undefined);
+  const clear = () => cleanPreviousInstall(docker as unknown as Dockerode, urn, verify);
+  await expect(clear()).rejects.toThrow('ownership lost');
+  expect(remove).not.toHaveBeenCalled();
+  await clear();
+  expect(docker.getContainer.mock.calls).toEqual([['0']]);
+  expect(remove.mock.calls).toEqual([[{ force: true }]]);
+});

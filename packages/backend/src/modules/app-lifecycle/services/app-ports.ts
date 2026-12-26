@@ -29,7 +29,19 @@ import {
 import type { AppEventFormInput } from '../../queue/entities/app-events';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
 
-type Choice = { notices: PortNotice[]; error?: string; port?: number; field?: string };
+type Choice = { notices: PortNotice[]; error?: string; port?: number; field?: string; changes?: Record<string, number> };
+type Plan = Choice & { bindings?: Listener[]; retry?: boolean };
+
+async function bounded<T>(operation: Promise<T>) {
+  const controller = new AbortController();
+  try {
+    return await Promise.race([operation, delay(1400, undefined, { signal: controller.signal })]);
+  } catch {
+    return undefined;
+  } finally {
+    controller.abort();
+  }
+}
 type Action = 'install' | 'start' | 'settings' | 'update';
 @Injectable()
 export class AppPorts {
@@ -60,7 +72,13 @@ export class AppPorts {
       const form = appFormSchema.assert(input);
       const app = await this.apps.getAppByUrn(urn);
       const info = app ? await this.files.getInstalledAppInfo(urn) : await this.store.getAppInfoFromAppStore(urn);
-      if (info) return await this.plan(urn, info, form, app ? 'settings' : 'install', true);
+      if (info) {
+        const choice = await bounded(this.plan(urn, info, form, app ? 'settings' : 'install', false));
+        if (choice) {
+          const { notices, error, port, field, changes } = choice;
+          return { notices, error, port, field, changes };
+        }
+      }
     } catch {
       return { notices: [] };
     }
@@ -68,13 +86,19 @@ export class AppPorts {
   }
 
   async choose(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, stage?: string) {
-    const choice = await this.plan(urn, info, form, action, false, stage).catch(() => undefined);
+    let choice = await bounded(this.plan(urn, info, form, action, action !== 'install', stage));
+    if (choice?.retry) {
+      await delay(2500);
+      choice = await bounded(this.plan(urn, info, form, action, false, stage));
+    }
     if (choice?.error) throw new ConflictException(choice.error);
-    for (const n of choice?.notices ?? []) if ('to' in n) form[choice?.field ?? 'port'] = n.to;
-    return choice?.port;
+    if (!choice?.bindings) return;
+    claims.set(urn, { ports: choice.bindings, notices: choice.notices.filter((n) => 'to' in n) });
+    Object.assign(form, choice.changes);
+    return choice.port;
   }
 
-  private async plan(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, preview: boolean, stage?: string): Promise<Choice> {
+  private async plan(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, wait: boolean, stage?: string): Promise<Plan> {
     const empty = { notices: [] };
     if (!process.env.ORBIS_HOST_SOCKET || form.skipEnv) return empty;
     const app = await this.apps.getAppByUrn(urn);
@@ -125,41 +149,39 @@ export class AppPorts {
       for (const [other, claim] of claims) if (other !== urn) reserved.push(...claim.ports);
       return [...current, ...reserved];
     };
-    let all = await inspect(live);
-    if (!preview && action !== 'install' && portConflict(urn, ports, live).holder) {
-      await delay(2500);
-      const refreshed = await listeners();
-      if (!refreshed) return empty;
-      all = await inspect(refreshed);
-    }
-    const { holder, dns } = portConflict(urn, ports, all);
-    const notices: PortNotice[] = dns ? [{ dns: true }] : [];
-    const reserve = (requested: Listener[], changes: PortNotice[]) => {
-      if (!preview) claims.set(urn, { ports: requested, notices: changes.filter((n) => 'to' in n) });
-    };
-    if (!holder) {
-      reserve(ports, notices);
-      return { notices };
-    }
-    const message = await reason(holder, async (other) => (await this.files.getInstalledAppInfo(other))?.name);
-    const field =
-      holder.port === main && form.openPort
-        ? 'port'
-        : info.form_fields.find((f) => /(?:^|_)PORT$/.test(f.env_variable) && Number(form[f.env_variable] ?? f.default) === holder.port)
-            ?.env_variable;
-    const next = field && nextPort(holder.port, ports, all);
-    if (next && field) {
-      const revised = await render({ ...form, [field]: next });
-      const changed = !revised.some((p) => p.port === holder.port) && revised.some((p) => p.port === next);
-      if (changed && !portConflict(urn, revised, all).holder) {
-        if (action === 'settings' && field === 'port' && form.port !== app?.port)
-          return { error: `${message} Try port ${next}.`, notices, port: next };
-        notices.push({ from: holder.port, to: next });
-        reserve(revised, notices);
-        return { notices, field, port: next };
+    if (wait && portConflict(urn, ports, live).holder) return { ...empty, retry: true };
+    const all = await inspect(live);
+    const notices: PortNotice[] = [];
+    const changes: Record<string, number> = {};
+    let bindings = ports;
+    for (;;) {
+      const { holder, dns } = portConflict(urn, bindings, all);
+      if (!holder) {
+        if (dns) notices.push({ dns: true });
+        const field = changes.port ? 'port' : Object.keys(changes)[0];
+        return { bindings, notices, changes, field, port: field ? changes[field] : undefined };
       }
+      const message = await reason(holder, async (other) => (await this.files.getInstalledAppInfo(other))?.name);
+      const field =
+        holder.port === main && form.openPort
+          ? 'port'
+          : info.form_fields.find((f) => /(?:^|_)PORT$/.test(f.env_variable) && Number(form[f.env_variable] ?? f.default) === holder.port)
+              ?.env_variable;
+      const next = field && !Object.hasOwn(changes, field) && nextPort(holder.port, bindings, all);
+      if (next && field) {
+        const revised = await render({ ...form, ...changes, [field]: next });
+        if (!revised.some((p) => p.port === holder.port) && revised.some((p) => p.port === next)) {
+          const before = field === 'port' ? app?.port : app?.config[field];
+          if (action === 'settings' && form[field] !== undefined && String(form[field]) !== String(before))
+            return { error: `${message} Try port ${next}.`, notices: [], port: next };
+          notices.push({ from: holder.port, to: next });
+          changes[field] = next;
+          bindings = revised;
+          continue;
+        }
+      }
+      const why = holder.port === 53 ? 'DNS requests need port 53.' : `${info.name} needs this port.`;
+      return { error: `${message} ${why} Change the other service’s port or choose another network address.`, notices: [] };
     }
-    const why = holder.port === 53 ? 'DNS requests need port 53.' : `${info.name} needs this port.`;
-    return { error: `${message} ${why} Change the other service’s port or choose another network address.`, notices: [] };
   }
 }

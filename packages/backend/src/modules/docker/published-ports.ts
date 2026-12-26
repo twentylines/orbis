@@ -22,7 +22,10 @@ export function publishedPorts(compose: unknown, declared: number[] = []): Bindi
     if (!isRecord(service) || (Array.isArray(active) && !active.includes(name))) continue;
     const host = service.network_mode === 'host';
     const entries = Array.isArray(service.ports) ? [...service.ports] : [];
-    if (host) entries.push(...(Array.isArray(service.expose) ? service.expose : []), ...declared);
+    if (host) {
+      const main = isRecord(service.labels) && service.labels['orbis.web-port'];
+      entries.push(...(Array.isArray(service.expose) ? service.expose : []), ...(main ? [main] : declared));
+    }
     for (const entry of entries) {
       const match = !isRecord(entry) && /^(?:(?:(\[[^\]]+\]|[^:]+):)?(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:\/(tcp|udp))?$/.exec(String(entry));
       const value = isRecord(entry) ? entry : match ? { host_ip: match[1], published: match[2], target: match[3], protocol: match[4] } : undefined;
@@ -62,9 +65,10 @@ export function portConflict(urn: AppUrn, ports: Binding[], listeners: Listener[
 export function nextPort(port: number, ports: Binding[], listeners: Listener[]) {
   if (fixed.has(port)) return;
   const used = new Set(listeners.map((l) => l.port));
+  const ranges = [...ports, ...listeners.filter((l) => l.end && l.end > l.port)];
   for (let i = 1; i < 64512; i++) {
     const next = 1024 + ((port - 1024 + i) % 64512);
-    if (!fixed.has(next) && !used.has(next) && !ports.some((p) => next >= p.port && next <= (p.end ?? p.port))) return next;
+    if (!fixed.has(next) && !used.has(next) && !ranges.some((p) => next >= p.port && next <= (p.end ?? p.port))) return next;
   }
 }
 
@@ -88,6 +92,7 @@ export const dnsPort = async (action: 'free' | 'keep' | 'release' | 'status', ap
     (value) => (isRecord(value) && value.ok === true ? value : undefined),
     () => undefined,
     { action, app },
+    action === 'status' || action === 'keep' ? 650 : undefined,
   ).catch(() => undefined);
   if (!answer && action === 'free')
     throw new Error('Orbis could not safely free port 53. Check that this server has a working upstream DNS server and try again.');

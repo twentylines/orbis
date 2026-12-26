@@ -36,6 +36,7 @@ export async function readHostSocket<T>(
   parse: (value: unknown) => T,
   unavailable: (reason?: 'missing' | 'older') => T,
   body?: unknown,
+  timeout = patience[endpoint] ?? 2000,
 ): Promise<T> {
   if (!socketPath || !path.isAbsolute(socketPath) || socketPath.includes('\0')) return unavailable('missing');
   const maximum = endpoint === '/v1/drives' ? 2 * 1024 * 1024 : 256 * 1024;
@@ -46,7 +47,7 @@ export async function readHostSocket<T>(
         path: endpoint,
         method: body === undefined ? 'GET' : 'POST',
         ...(body === undefined ? {} : { headers: { 'Content-Type': 'application/json' } }),
-        signal: AbortSignal.timeout(patience[endpoint] ?? 2000),
+        signal: AbortSignal.timeout(timeout),
       },
       (response) => {
         response.on('error', reject);

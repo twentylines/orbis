@@ -19,7 +19,7 @@ import { DockerComposeBuilder } from '../../docker/builders/compose.builder';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { AppUpdateStage } from '../../docker/app-update-stage';
 import { keepsRunning } from '../../docker/restart-loops';
-import { stopAppContainers } from '../../docker/app-containers';
+import { cleanPreviousInstall, stopAppContainers } from '../../docker/app-containers';
 import { AppStorageWitnessError } from '../../host-updates/app-storage-observation';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { SubnetManagerService } from '../../network/subnet-manager.service';
@@ -108,6 +108,10 @@ export async function installFreshApp(input: {
   };
   try {
     const { app, ledger } = await freshOwner();
+    await cleanPreviousInstall(input.docker, input.appUrn, async () => {
+      await freshOwner();
+      if (!(await freshInstallCandidate(freshPaths))) throw fail();
+    });
     await input.report('preparing');
     changed = true;
     await directory(paths.appInstalledDir, 0o750);

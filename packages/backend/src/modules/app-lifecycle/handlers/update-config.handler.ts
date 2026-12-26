@@ -1,3 +1,4 @@
+import { releasePorts } from '../../docker/published-ports';
 import { AppPorts } from '../services/app-ports';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { requireRevision } from '@/common/revision';
@@ -56,7 +57,10 @@ export class UpdateConfigHandler {
     }
 
     await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings');
-    await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
+    await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id).catch((error) => {
+      releasePorts(appUrn);
+      throw error;
+    });
 
     const requestId = randomUUID();
 
@@ -70,7 +74,10 @@ export class UpdateConfigHandler {
       })
       .then(
         (result) => ({ result }),
-        (error) => ({ error }),
+        (error) => {
+          releasePorts(appUrn);
+          return { error };
+        },
       );
 
     return {
