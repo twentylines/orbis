@@ -267,6 +267,6 @@ export async function approval(
     destructive: Boolean(power) || irreversible,
     state: 'waiting',
     at: Date.now(),
-    approval: { tool, target, changes, access, effects, revision },
+    approval: { tool, target, changes, access, effects, revision, ...(plan.look && { look: plan.look }) },
   };
 }

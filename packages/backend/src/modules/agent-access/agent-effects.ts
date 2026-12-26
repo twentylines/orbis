@@ -1,5 +1,8 @@
+import type { LookChange } from '@runtipi/common/schemas/look-change';
+import { type Preferences, readDesk } from './desk';
 import { desktopChanges } from './desktop-changes';
-import { decidedParts } from './full-tools';
+import { describeLook, lookEffects, type LookPlan } from './desktop-tools';
+import { requireDrawn } from './full-tools';
 import { actionEffects } from './orbis-actions';
 import { REVIEW_ACCESS } from '../app-stores/umbrel-catalog';
 import { revisionOf } from '@/common/revision';
@@ -24,7 +27,7 @@ import {
 
 type Input = Record<string, unknown>;
 export type Effect = { label: string; value: string };
-type Effects = (input: Input, api: AgentApi) => Promise<Effect[]> | Effect[];
+type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | LookPlan> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
 export const shown = (value: unknown): string => {
@@ -129,14 +132,15 @@ export const agentEffects: Record<string, Effects> = {
     return Object.entries(input).map(([key, value]) => change(settingLabels[key] ?? key, current[key], value));
   },
   save_desktop_preferences: async (input, api) => {
-    const saved = await api.get('/desktop-preferences');
-    if (!isRecord(saved) || !isRecord(input.preferences)) throw new ToolError('Read desktop preferences again.');
-    const next = desktopChanges(input.preferences, saved, await decidedParts(api));
-    return Array.from(new Set([...Object.keys(saved), ...Object.keys(next)]))
-      .filter((key) => revisionOf({ value: saved[key] }) !== revisionOf({ value: next[key] }))
-      .map((key) => change(key, saved[key], next[key]));
+    const desk = await readDesk(api);
+    const preferences = desktopChanges(isRecord(input.preferences) ? input.preferences : {}, desk.preferences, desk.decided) as Preferences;
+    return describeLook(desk, { preferences, home: desk.home });
   },
-  set_widget_layout: (input) => [row('Placement', input.place), row('New layout', input.layout)],
+  set_widget_layout: (input) => {
+    requireDrawn(input.place);
+    return [row('Placement', input.place), row('New layout', input.layout)];
+  },
+  ...lookEffects,
   install_app: async (input, api) => {
     const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');
@@ -394,11 +398,12 @@ async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknow
 }
 
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { effects: Effect[]; targets: Target[]; seen?: string };
+export type Plan = { effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
-  const [effects, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
-  return { effects, targets, ...(typeof seen === 'string' && { seen }) };
+  const [described, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
+  const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
+  return { effects, targets, ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
 }

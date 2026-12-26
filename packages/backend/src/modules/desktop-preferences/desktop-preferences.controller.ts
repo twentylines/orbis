@@ -5,6 +5,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Headers,
   Post,
   Put,
@@ -22,6 +23,7 @@ import type { Request, Response } from 'express';
 import { DesktopPreferencesDto } from './desktop-preferences.dto';
 import { DesktopPreferencesService } from './desktop-preferences.service';
 import { DesktopWallpaperService, WALLPAPER_LIMIT } from './desktop-wallpaper.service';
+import { LOOK_STEP_HEADER, LookChangesService } from './look-changes.service';
 
 @Controller('desktop-preferences')
 @UseGuards(AuthGuard)
@@ -29,7 +31,16 @@ export class DesktopPreferencesController {
   constructor(
     private readonly preferences: DesktopPreferencesService,
     private readonly wallpapers: DesktopWallpaperService,
+    private readonly changes: LookChangesService,
   ) {}
+
+  /** What assistants changed about the look of this account, the newest first. */
+  @Get('changes')
+  @Header('Cache-Control', 'private, no-store')
+  async lookChanges(@Req() request: Request) {
+    if (!request.user?.id) throw new UnauthorizedException();
+    return { steps: await this.changes.read(request.user.id) };
+  }
 
   @Get('wallpaper/info')
   wallpaperInfo(@Req() request: Request) {
@@ -99,8 +110,11 @@ export class DesktopPreferencesController {
     @Body() body: DesktopPreferencesDto,
     @Headers('x-orbis-reset-generation') generation?: string,
     @Headers('x-orbis-unsplash-selection') expectedSelection?: string,
+    @Headers(LOOK_STEP_HEADER) step?: string,
   ) {
-    if (!request.user?.id) throw new UnauthorizedException();
-    return this.preferences.write(request.user.id, body, generation ?? null, expectedSelection);
+    const id = request.user?.id;
+    if (!id) throw new UnauthorizedException();
+    const record = (before: object, after: object) => this.changes.record(id, step, { preferences: before }, { preferences: after });
+    return this.preferences.write(id, body, generation ?? null, expectedSelection, request.agent ? record : undefined);
   }
 }

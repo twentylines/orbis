@@ -127,7 +127,12 @@ export class ThemesController {
   async mine(@Req() request: Request, @Res({ passthrough: true }) response: Response) {
     rememberLook(request, response, this.config.get('jwtSecret'));
     const account = person(request);
-    return { ...(await this.store.current(account)), decides: await this.store.decides(account), manage: request.user?.operator === true };
+    return {
+      ...(await this.store.current(account)),
+      decides: await this.store.decides(account),
+      manage: request.user?.operator === true,
+      ...(request.agent && { bin: await this.store.hasBin(account) }),
+    };
   }
 
   @Put('mine')

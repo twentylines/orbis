@@ -22,6 +22,7 @@ import type { NextFunction, Request, Response } from 'express';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { type LoadedTheme, ThemeStoreService } from '../../themes/theme-store.service';
+import { LookChangesService } from '../../desktop-preferences/look-changes.service';
 import { AppPlacesService } from '../app-places.service';
 import { OwnSourcesService } from '../own-sources.service';
 import { digestOf, WidgetLibraryService } from '../widget-library.service';
@@ -97,6 +98,7 @@ beforeEach(async () => {
     providers: [
       WidgetLibraryService,
       WidgetPlacesService,
+      LookChangesService,
       AppPlacesService,
       OwnSourcesService,
       EncryptionService,

@@ -1,0 +1,416 @@
+import { randomUUID } from 'node:crypto';
+import type { AppLaunchPreferences } from '@runtipi/common/schemas';
+import type { BarsView, HomeTileView, HomeView, IconView, LookChange, WallpaperView, WindowView } from '@runtipi/common/schemas/look-change';
+import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
+import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
+import type { WidgetEntry, WidgetPlaceContent, WidgetPlaces } from '@runtipi/common/schemas/widgets';
+import { toolbarActionIds } from '@runtipi/common/schemas/workspace-layout';
+import { canonicalJson, isRecord } from '@/common/values';
+import type { DesktopPreferences } from '../desktop-preferences/desktop-preferences.service';
+import { type ChangedValue, changedValues, LOOK_STEP_HEADER, type LookStep } from '../desktop-preferences/look-changes.service';
+import type { AgentApi } from './agent-api';
+import type { Effect } from './agent-effects';
+import { ToolError } from './agent-input';
+import type { InstalledApp } from './agent-tools';
+import { checkedDesktop, decidedParts, desktop } from './desktop-changes';
+
+export type Workspace = NonNullable<DesktopPreferences['workspace']>;
+export type CardId = Workspace['order'][number];
+export type Preferences = DesktopPreferences & { workspace: Workspace; appLaunch: AppLaunchPreferences };
+/** All that decides how the desktop of one account looks. */
+export type State = { preferences: Preferences; home: WidgetPlaceContent };
+export type Named = { id: string; name: string };
+export type Desk = State & {
+  generation: unknown;
+  homeRevision: string;
+  decided: LookPart[];
+  /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
+  classic: boolean;
+  apps: (Named & { made: number; status: string })[];
+  widgets: (Named & { sizes: WidgetSize[]; data: string[] })[];
+  links: Named[];
+  /** Names the picture that was uploaded, chosen or not. */
+  uploaded?: string | undefined;
+};
+
+export const cards: Record<CardId, { name: string; sizes: readonly WidgetSize[]; about: string }> = {
+  applications: { name: 'Applications', sizes: ['medium', 'large'], about: 'the pinned apps' },
+  activity: { name: 'System status', sizes: ['medium', 'large'], about: 'load of the server' },
+  storage: { name: 'Recent operations', sizes: ['medium', 'large'], about: 'the last tasks' },
+  attention: { name: 'Needs attention', sizes: ['large'], about: 'apps that are stopped or have updates' },
+};
+export const isCard = (id: string): id is CardId => Object.hasOwn(cards, id);
+export const toolbarNames: Record<string, string> = {
+  mode: 'Light and dark',
+  tasks: 'Tasks',
+  battery: 'Battery',
+  search: 'Search',
+  connection: 'Server address',
+  logout: 'Sign out',
+};
+export const sizeNames: Record<WidgetSize, string> = { bar: 'Bar', small: 'Small', medium: 'Medium', large: 'Large' };
+export const pictures = ['frost', 'graphite', 'forest', 'stone', 'ocean', 'blush', 'burgundy', 'amber', 'orange'] as const;
+const oldPictures: Record<string, string> = { sandstone: 'stone', tidal: 'ocean', canopy: 'forest' };
+/** Larger than any screen: the browser cuts it down to all the room there is. */
+export const fullSize = { x: 0, y: 0, width: 8192, height: 8192 };
+const isFull = (bounds?: { width: number; height: number }) => Boolean(bounds && bounds.width >= 8192 && bounds.height >= 8192);
+
+export const same = (left: unknown, right: unknown) => canonicalJson(left) === canonicalJson(right);
+export const tileId = (key: string) => `w:${key}`;
+
+export async function readDesk(api: AgentApi): Promise<Desk> {
+  const [saved, theme, places, library, installed, links, picture] = await Promise.all([
+    desktop(api),
+    decidedParts(api),
+    api.get('/widgets/places') as Promise<WidgetPlaces>,
+    api.get('/widgets') as Promise<{ widgets: WidgetEntry[] }>,
+    api.get('/apps/installed') as Promise<{ installed: InstalledApp[] }>,
+    (api.get('/links') as Promise<{ links: { id: number; title: string }[] }>).catch(() => ({ links: [] })),
+    api.get('/desktop-preferences/wallpaper/info').catch(() => null),
+  ]);
+  return {
+    preferences: saved.preferences as Preferences,
+    generation: saved.generation,
+    home: places.places.home ?? { widgets: [] },
+    homeRevision: places.revisions.home,
+    decided: theme.parts,
+    classic: theme.classic,
+    apps: installed.installed.map(({ app, info }) => ({
+      id: String(info.urn),
+      name: String(info.name),
+      made: Number(app?.createdAt ?? 0),
+      status: String(app?.status),
+    })),
+    widgets: library.widgets.flatMap(({ id, active }) =>
+      active?.manifest ? [{ id, name: active.manifest.name, sizes: active.manifest.sizes, data: [...active.manifest.data] }] : [],
+    ),
+    links: links.links.map(({ id, title }) => ({ id: `link:${id}`, name: title })),
+    uploaded: isRecord(picture) && typeof picture.hash === 'string' ? picture.hash : undefined,
+  };
+}
+
+const nameOf = (list: readonly Named[], id: string) => list.find((one) => one.id === id)?.name ?? id;
+
+const tile = (state: State, desk: Desk, id: string): HomeTileView | undefined => {
+  const { grid } = state.preferences.workspace;
+  if (isCard(id)) return { id, name: cards[id].name, kind: 'card', size: grid?.small?.some((card) => card === id) ? 'medium' : 'large' };
+  const placed = state.home.widgets.find(({ key }) => tileId(key) === id);
+  if (!placed) return;
+  const only = grid?.only?.[placed.key];
+  return {
+    id,
+    name: nameOf(desk.widgets, placed.widget),
+    kind: 'widget',
+    size: placed.size,
+    widget: placed.widget,
+    ...(only !== undefined && { only }),
+  };
+};
+/** What is on Home, in the order it is read. An arranged wide Home decides it, as on a desktop screen. */
+export function homeIds({ preferences: { workspace }, home }: State): string[] {
+  const shown = workspace.order.filter((id) => !workspace.hidden.includes(id));
+  const here = [...shown, ...home.widgets.map(({ key }) => tileId(key))];
+  const saved = workspace.grid?.wide?.tiles.map(({ id }) => id) ?? home.order ?? [];
+  const known = saved.filter((id) => here.includes(id));
+  const order = [...known, ...here.filter((id) => !known.includes(id))];
+  if (workspace.grid?.wide) return order;
+  let next = 0;
+  return order.map((id) => (isCard(id) ? (shown[next++] ?? id) : id));
+}
+export const homeView = (state: State, desk: Desk): HomeView => ({
+  tiles: homeIds(state).flatMap((id) => tile(state, desk, id) ?? []),
+  pinned: (state.preferences.workspace.pinnedApps ?? []).map((app) => ({ app, name: nameOf(desk.apps, app) })),
+  allApps: state.preferences.workspace.showAllApps === true,
+});
+
+const opens = (mode: 'window' | 'tab', bounds?: WindowView['bounds']): Pick<WindowView, 'opens' | 'bounds'> => {
+  if (mode === 'tab') return { opens: 'tab' };
+  return isFull(bounds) ? { opens: 'maximized' } : { opens: 'window', ...(bounds && { bounds }) };
+};
+export const windowsView = ({ preferences: { appLaunch } }: State, desk: Desk): WindowView[] => [
+  { app: null, name: 'All apps', opens: appLaunch.mode },
+  ...Object.entries(appLaunch.apps)
+    .filter(([, own]) => own.mode || own.bounds)
+    .map(([app, own]) => ({
+      app,
+      name: nameOf(desk.apps, app),
+      ...opens(appLaunch.mode === 'tab' ? 'tab' : (own.mode ?? 'window'), own.bounds),
+    })),
+];
+
+export function wallpaperView({ preferences }: State): WallpaperView {
+  const { appearance = {}, wallpaperPreset, wallpaper = '' } = preferences;
+  const image = preferences.wallpaperMode === 'custom' ? appearance.wallpaperImage : null;
+  return {
+    picture:
+      preferences.wallpaperMode !== 'custom'
+        ? 'match-colours'
+        : image
+          ? 'uploaded'
+          : (wallpaperPreset ?? oldPictures[wallpaper] ?? preferences.preset),
+    ...(image && { image }),
+    fit: appearance.wallpaperFit ?? 'cover',
+    x: appearance.wallpaperX ?? 50,
+    y: appearance.wallpaperY ?? 0,
+    dim: appearance.wallpaperDim ?? 0,
+    blur: appearance.wallpaperBlur ?? 0,
+  };
+}
+
+export const barsView = ({ preferences: { toolbarOrder = [...toolbarActionIds], appearance = {} } }: State): BarsView => ({
+  top: toolbarOrder.map((id) => ({ id, name: toolbarNames[id] ?? id })),
+  bottom: appearance.dockSize === 'compact' ? 'corner' : 'bar',
+  hides: appearance.dockAutoHide ? 'automatic' : appearance.dockCompactOnScroll === false ? 'never' : 'on scroll',
+});
+
+export type Icons = NonNullable<Workspace['desktopIcons']>;
+const settled = ({ status }: { status: string }) => status !== 'installing' && status !== 'missing';
+/** What the browser writes down when a classic theme is first used: from here on every new app gets an icon. */
+export const firstIcons = ({ apps }: Desk): Icons => ({ since: Math.max(0, ...apps.filter(settled).map(({ made }) => made)) });
+/** The icons of a classic desktop, first to last, and then what lies in its bin. */
+export function iconsView({ preferences: { workspace } }: State, desk: Desk): IconView[] {
+  if (!desk.classic) return [];
+  const icons = workspace.desktopIcons ?? firstIcons(desk);
+  const pinned = workspace.pinnedApps ?? [];
+  const removed = (id: string, made?: number) => {
+    const entry = icons.removed?.[id];
+    return entry && (made === undefined || entry.made === undefined || entry.made === made) ? entry : undefined;
+  };
+  const apps = desk.apps.map((app) => ({ ...app, icon: `app:${app.id}` }));
+  const known = [...apps, ...desk.links.map((link) => ({ ...link, icon: link.id, made: undefined }))];
+  const view = ({ icon, name }: { icon: string; name: string }): IconView => {
+    const place = icons.places?.[icon];
+    return { id: icon, name, ...(place && { place: [place[0], place[1]] }) };
+  };
+  const here = apps.filter(({ icon, made }) => !removed(icon, made));
+  const more = here
+    .filter((app) => !pinned.includes(app.id) && (icons.added?.includes(app.icon) || (settled(app) && app.made > icons.since)))
+    .sort((left, right) => left.made - right.made);
+  return [
+    ...pinned.flatMap((urn) => here.filter(({ id }) => id === urn)).map(view),
+    ...more.map(view),
+    ...desk.links.filter(({ id }) => !removed(id)).map(({ id, name }) => view({ icon: id, name })),
+    ...known.flatMap((one) => {
+      const entry = removed(one.icon, one.made);
+      return entry && !entry.gone ? [{ id: one.icon, name: one.name, binned: true as const }] : [];
+    }),
+  ];
+}
+
+/** Only what differs. `screen` is the largest one a window was ever placed on, or a common one. */
+export function lookChange(before: State, after: State, desk: Desk): LookChange {
+  const places = [before, after].flatMap(({ preferences }) =>
+    Object.values(preferences.appLaunch.apps).flatMap(({ bounds }) => (bounds && !isFull(bounds) ? [bounds] : [])),
+  );
+  const screen = screenOf(places);
+  const change = <T>(view: (state: State, desk: Desk) => T) => {
+    const [from, to] = [view(before, desk), view(after, desk)];
+    return same(from, to) ? undefined : { before: from, after: to };
+  };
+  const windows = change(windowsView);
+  const parts = {
+    windows: windows && { ...windows, screen },
+    wallpaper: change(wallpaperView),
+    home: change(homeView),
+    bars: change(barsView),
+    icons: change(iconsView),
+  };
+  return Object.fromEntries(Object.entries(parts).filter(([, value]) => value));
+}
+export const screenOf = (places: readonly { x: number; y: number; width: number; height: number }[]) => ({
+  width: Math.max(1920, ...places.map(({ x, width }) => x + width)),
+  height: Math.max(1080, ...places.map(({ y, height }) => y + height)),
+});
+
+const names = (list: readonly { name: string }[]) => list.map(({ name }) => name).join(', ') || 'None';
+const windowWords = (view?: WindowView) => {
+  if (!view) return 'As all apps';
+  if (view.opens === 'tab') return 'New tab';
+  if (view.opens === 'maximized') return 'Full size';
+  return view.bounds
+    ? `Window of ${view.bounds.width} × ${view.bounds.height}, ${view.bounds.x} from the left and ${view.bounds.y} from the top`
+    : 'Window';
+};
+const pictureWords = (picture: string) =>
+  ({ 'match-colours': 'Matches the colours', uploaded: 'Your own picture' })[picture] ?? picture.replace(/^./, (letter) => letter.toUpperCase());
+const iconWords = (icon?: IconView) =>
+  icon ? (icon.binned ? 'In the Recycle Bin' : icon.place ? `Column ${icon.place[0]}, row ${icon.place[1]}` : 'On the desktop') : 'Not there';
+const tileWords = (one?: HomeTileView) => (one ? `${sizeNames[one.size]}${one.only === undefined ? '' : `, only ${one.only}`}` : 'Not on Home');
+
+/** What the browser does not draw anywhere, or what the other rows say already. */
+const said = [
+  'appLaunch',
+  'wallpaper',
+  'wallpaperMode',
+  'wallpaperPreset',
+  'toolbarOrder',
+  'workspace.order',
+  'workspace.hidden',
+  'workspace.grid',
+  'workspace.pinnedApps',
+  'workspace.showAllApps',
+  'workspace.desktopIcons',
+  'appearance.wallpaper',
+  'appearance.dockSize',
+  'appearance.dockAutoHide',
+  'appearance.dockCompactOnScroll',
+];
+const plain = (value: unknown) =>
+  value === undefined || value === null ? 'Standard' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+
+/** The same change in words, one row for each thing that ends up differently. */
+export function lookRows(before: State, after: State, desk: Desk): Effect[] {
+  const { windows, wallpaper, home, bars, icons } = lookChange(before, after, desk);
+  const rows: Effect[] = [];
+  const add = (label: string, from: string, to: string) => from !== to && rows.push({ label, value: `${from} → ${to}` });
+  const each = <T>(from: readonly T[], to: readonly T[], key: (one: T) => string, show: (id: string, was?: T, is?: T) => void) => {
+    for (const id of new Set([...from, ...to].map(key)))
+      show(
+        id,
+        from.find((one) => key(one) === id),
+        to.find((one) => key(one) === id),
+      );
+  };
+  if (windows)
+    each(
+      windows.before,
+      windows.after,
+      (one) => one.app ?? '',
+      (_id, was, is) => add(`${(is ?? was)?.name} open`, windowWords(was), windowWords(is)),
+    );
+  if (wallpaper) {
+    const { before: was, after: is } = wallpaper;
+    if (was.picture === is.picture && was.image !== is.image) rows.push({ label: 'Wallpaper', value: 'Another picture of yours' });
+    add('Wallpaper', pictureWords(was.picture), pictureWords(is.picture));
+    add('Wallpaper fit', was.fit === 'cover' ? 'Fills the screen' : 'Shows all of it', is.fit === 'cover' ? 'Fills the screen' : 'Shows all of it');
+    add('Wallpaper position', `${was.x}% across, ${was.y}% down`, `${is.x}% across, ${is.y}% down`);
+    add('Wallpaper dimming', `${was.dim}%`, `${is.dim}%`);
+    add('Wallpaper blur', `${was.blur} px`, `${is.blur} px`);
+  }
+  if (home) {
+    const { before: was, after: is } = home;
+    each(
+      was.tiles,
+      is.tiles,
+      ({ id }) => id,
+      (_id, from, to) => add(`${(to ?? from)?.name} on Home`, tileWords(from), tileWords(to)),
+    );
+    add('Home, first to last', names(was.tiles), names(is.tiles));
+    add('Apps on Home', names(was.pinned), names(is.pinned));
+    add('Home shows all apps', was.allApps ? 'Yes' : 'No', is.allApps ? 'Yes' : 'No');
+  }
+  if (bars) {
+    const { before: was, after: is } = bars;
+    add('Top bar, first to last', names(was.top), names(is.top));
+    const style = { bar: 'Bar', corner: 'Corner button' };
+    add('Bottom bar', style[was.bottom], style[is.bottom]);
+    const hides = { 'on scroll': 'Becomes small on scrolling', never: 'Always open', automatic: 'Hides by itself' };
+    add('Bottom bar while you work', hides[was.hides], hides[is.hides]);
+  }
+  if (icons)
+    each(
+      icons.before,
+      icons.after,
+      ({ id }) => id,
+      (_id, was, is) => add(`Icon of ${(is ?? was)?.name}`, iconWords(was), iconWords(is)),
+    );
+  for (const { path, before: was, after: is } of changedValues(before.preferences, after.preferences)) {
+    const name = path.join('.');
+    if (!said.some((known) => name === known || name.startsWith(`${known}.`) || (known === 'appearance.wallpaper' && name.startsWith(known))))
+      add(name, plain(was), plain(is));
+  }
+  return rows;
+}
+
+/** Refuses what the server would refuse, before anybody is asked. */
+export function checkedState(next: State, desk: Desk): State {
+  const preferences = checkedDesktop(next.preferences) as Preferences;
+  if (!same(withSaved(preferences, desk.preferences, desk.decided), preferences))
+    throw new ToolError(
+      'The current theme decides this itself, so nothing was changed. Choose another theme or the Orbis look with set_theme first.',
+    );
+  return { ...next, preferences };
+}
+
+export const undoHint = 'undo_look_change puts it back.';
+
+/** Saves it the way the interface does, reads it again and answers with what is there now. */
+export async function saveDesk(api: AgentApi, desk: Desk, next: State, { undoes, note }: { undoes?: string; note?: string | undefined } = {}) {
+  const wanted = checkedState(next, desk);
+  const step = [randomUUID(), ...(undoes ? [undoes] : [])].join(' ');
+  const headers = { [LOOK_STEP_HEADER]: step };
+  const saveHome = (content: WidgetPlaceContent, revision: string) =>
+    api.put('/widgets/places/home', {}, content, { ...headers, 'if-match': revision }) as Promise<{ revision: string }>;
+  const placed = same(wanted.home, desk.home) ? undefined : await saveHome(wanted.home, desk.homeRevision);
+  try {
+    await api.put('/desktop-preferences', {}, wanted.preferences, {
+      ...headers,
+      'x-orbis-reset-generation': String(desk.generation),
+      'x-orbis-unsplash-selection': String(desk.preferences.appearance?.wallpaperUnsplash ?? 'none'),
+    });
+  } catch (error) {
+    // Home is kept in two places. One half of a change would be worse than none.
+    if (placed) await saveHome(desk.home, placed.revision).catch(() => undefined);
+    throw error;
+  }
+  const now = await readDesk(api).catch(() => undefined);
+  if (!now) return { verified: false, message: 'Orbis saved this but could not read it again. Read get_desktop or get_home before trying again.' };
+  const missing = changedValues({ preferences: wanted.preferences, home: wanted.home }, { preferences: now.preferences, home: now.home });
+  const changed = !same([desk.preferences, desk.home], [now.preferences, now.home]);
+  return {
+    verified: !missing.length,
+    changed,
+    ...(missing.length
+      ? {
+          message: `Not everything was saved as asked: ${missing.map(({ path }) => path.join('.')).join(', ')}. Read it again before trying once more.`,
+        }
+      : !changed && { message: 'It was already like this. It was saved again, and open browsers show it anew.' }),
+    now: lookRows(desk, now, desk).map(({ label, value }) => `${label}: ${value.split(' → ').at(-1)}`),
+    ...(changed && { undo: undoHint }),
+    ...(note && { note }),
+  };
+}
+
+/** The steps that can be taken back, the newest first, or only the one that was asked for. */
+export async function stepsToUndo(api: AgentApi, id?: unknown): Promise<LookStep[]> {
+  const { steps } = (await api.get('/desktop-preferences/changes')) as { steps: LookStep[] };
+  const undone = new Set(steps.map(({ undoes }) => undoes));
+  const found = steps.filter((one) => (id === undefined ? !one.undoes && !undone.has(one.id) : one.id === id));
+  if (found.length || id === undefined) return found;
+  throw new ToolError('This change is not kept any more. Leave change out to take back the last one, or read get_desktop with show changes.');
+}
+
+const text = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
+/** Goes back to `before`, and keeps what somebody added or removed since then. */
+function backTo(before: unknown, after: unknown, now: unknown): unknown {
+  if (same(now, after)) return before;
+  if (text(before) && text(after) && text(now)) {
+    const lost = after.filter((one) => !now.includes(one));
+    const added = now.filter((one) => !after.includes(one) && !before.includes(one));
+    return [...before.filter((one) => !lost.includes(one)), ...added];
+  }
+  return before;
+}
+function put(target: Record<string, unknown>, [key = '', ...rest]: string[], change: (now: unknown) => unknown): Record<string, unknown> {
+  const inside = target[key];
+  const value = rest.length ? put(isRecord(inside) ? inside : {}, rest, change) : change(inside);
+  const { [key]: _gone, ...others } = target;
+  return value === undefined ? others : { ...others, [key]: value };
+}
+
+export function withoutStep(state: State, { values }: LookStep): State {
+  const tree = { preferences: state.preferences, widgets: { home: state.home } } as Record<string, unknown>;
+  const next = values.reduce((now, { path, before, after }: ChangedValue) => put(now, path, (value) => widgetsBack(before, after, value)), tree);
+  const { preferences, widgets } = next as { preferences: Preferences; widgets?: { home?: WidgetPlaceContent } };
+  return { preferences, home: widgets?.home ?? { widgets: [] } };
+}
+/** Widgets that a person placed since then stay where they are. */
+function widgetsBack(before: unknown, after: unknown, now: unknown) {
+  const [was, then, is] = [before, after, now].map((one) => (isRecord(one) && Array.isArray(one.widgets) ? (one as WidgetPlaceContent) : undefined));
+  if (!then || !is || same(is, then)) return backTo(before, after, now);
+  const known = new Set([...then.widgets, ...(was?.widgets ?? [])].map(({ key }) => key));
+  const lost = new Set(then.widgets.filter(({ key }) => !is.widgets.some((one) => one.key === key)).map(({ key }) => key));
+  const widgets = [...(was?.widgets ?? []).filter(({ key }) => !lost.has(key)), ...is.widgets.filter(({ key }) => !known.has(key))];
+  const order = backTo(was?.order ?? [], then.order ?? [], is.order ?? []) as string[];
+  return { widgets, ...(order.length && { order }) };
+}

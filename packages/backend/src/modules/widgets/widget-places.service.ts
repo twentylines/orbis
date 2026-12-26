@@ -55,7 +55,13 @@ export class WidgetPlacesService {
   }
 
   /** `loaded` is the revision this change began with. */
-  async save(userId: number, place: string, content: unknown, loaded?: string) {
+  async save(
+    userId: number,
+    place: string,
+    content: unknown,
+    loaded?: string,
+    saved?: (before: WidgetPlaceContent, after: WidgetPlaceContent) => Promise<unknown>,
+  ) {
     const known = widgetPlaces.find((name): name is WidgetPlace => name === place);
     if (!known) throw new NotFoundException('Orbis has no such place for widgets.');
     const value = widgetPlaceSchema(content);
@@ -71,6 +77,7 @@ export class WidgetPlacesService {
       const file = this.file(userId);
       await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
       await writePrivateFile(file, this.encode({ ...places, [known]: value }));
+      await saved?.(places[known] ?? { widgets: [] }, value);
     });
     return { content: value, revision: revision(value) };
   }

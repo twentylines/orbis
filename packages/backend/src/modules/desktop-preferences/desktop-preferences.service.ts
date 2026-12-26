@@ -155,10 +155,19 @@ export class DesktopPreferencesService {
     });
   }
 
-  async write(userId: number, preferences: DesktopPreferences, generation?: string | null, expectedSelection?: string): Promise<DesktopPreferences> {
+  async write(
+    userId: number,
+    preferences: DesktopPreferences,
+    generation?: string | null,
+    expectedSelection?: string,
+    saved?: (before: DesktopPreferences, after: DesktopPreferences) => Promise<unknown>,
+  ): Promise<DesktopPreferences> {
     return this.writes.run(userId, async () => {
       await this.assertClientGeneration(generation);
-      return this.writePreferences(userId, preferences, generation !== undefined, expectedSelection);
+      const before = saved && (await this.read(userId));
+      const after = await this.writePreferences(userId, preferences, generation !== undefined, expectedSelection);
+      if (before) await saved(before, after);
+      return after;
     });
   }
 

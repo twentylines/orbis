@@ -1,3 +1,4 @@
+import { LookChangesService } from '../../desktop-preferences/look-changes.service';
 import { ThemePublishingService } from '../../themes/theme-publishing.service';
 import { AssistantPeer } from '../assistant-peer';
 import { AssistantRunner } from '../assistant-runner';
@@ -361,6 +362,7 @@ beforeEach(async () => {
       },
       WidgetLibraryService,
       WidgetPlacesService,
+      LookChangesService,
       AppPlacesService,
       OwnSourcesService,
       EncryptionService,

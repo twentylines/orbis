@@ -13,6 +13,8 @@ export const placeSizes: Record<WidgetPlace, readonly WidgetSize[]> = {
   desktop: ['small', 'medium', 'large'],
   start: ['small', 'medium'],
 };
+/** Where the interface draws widgets today. The other places are only stored. */
+export const drawnPlaces: readonly WidgetPlace[] = ['home'];
 
 type Source = {
   label: string;
