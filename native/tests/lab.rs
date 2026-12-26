@@ -549,3 +549,86 @@ fn the_usual_address_survives_a_dead_proxy(lab: &Lab, app: String) {
         memory.lines().find(|line| line.starts_with("RssAnon")).unwrap()
     );
 }
+
+#[test]
+fn history_restores_a_containers_bind_and_volume() {
+    use orbis::backup::Worker;
+    use orbis::change::{Change, Turn};
+    use orbis::history::keeper;
+    use orbis::place::Place;
+    use orbis::restore::{Restorer, Source};
+    use std::fs;
+
+    let Some(socket) = common::socket() else { return };
+    let name = format!("history-lab-{}", std::process::id());
+    let root = std::env::temp_dir().join(&name);
+    let data = root.join("app-data/lab/example");
+    let place = Place::under(&root);
+    fs::create_dir_all(root.join("state")).unwrap();
+    fs::create_dir_all(&place.state).unwrap();
+    fs::create_dir_all(&data).unwrap();
+    let container = podman(&[
+        "run",
+        "-d",
+        "--name",
+        &name,
+        "--label=runtipi.managed=true",
+        "--label=runtipi.appurn=example:lab",
+        "-v",
+        &format!("{}:/data", data.display()),
+        "-v",
+        &format!("{name}:/storage"),
+        IMAGE,
+        "sh",
+        "-c",
+        "trap 'exit 0' TERM; while :; do sleep 1; done",
+    ]);
+    assert!(!container.is_empty());
+    let result = std::panic::catch_unwind(|| {
+        let docker = Docker::at(&socket);
+        let worker = Worker {
+            root: root.clone(),
+            state: place.state.clone(),
+            docker: &docker,
+        };
+        let write = |value: &str| {
+            let cmd = format!("echo {value} >/data/a && echo {value} >/storage/b && echo ok");
+            assert_eq!(podman(&["exec", &container, "sh", "-c", &cmd]), "ok");
+        };
+        write("then");
+        let app = "example:lab";
+        let known = keeper::read_app(&worker, app, "then").unwrap();
+        docker.halt(&container, 2).unwrap();
+        keeper::keep_app(&worker, app, "then", known).unwrap();
+        docker.start(&container).unwrap();
+        write("now");
+        let extra = json!({"kind":"restore", "backup":"then", "root":root, "app":app});
+        let turn = Turn::take(&place.state, Duration::from_secs(1)).unwrap().unwrap();
+        drop(turn.begin(Change::new("now", None, "1.0.0", extra)).unwrap());
+        let restorer = Restorer {
+            place: &place,
+            docker: &docker,
+            units: &FakeUnits::default(),
+            root: root.clone(),
+            patience: Duration::from_secs(5),
+        };
+        restorer.run(&Source::Moment("then")).unwrap();
+        assert_eq!(
+            podman(&["exec", &container, "cat", "/data/a", "/storage/b"]),
+            "then\nthen"
+        );
+        let saved = keeper::Moment::open(&root, &place.state, "now").unwrap();
+        let to = root.join("before");
+        fs::create_dir(&to).unwrap();
+        saved.unpack_app(app, &to, &mut |_| Ok(())).unwrap();
+        for file in ["data/a".to_owned(), format!("volume.{name}/b")] {
+            assert_eq!(fs::read_to_string(to.join(file)).unwrap(), "now\n");
+        }
+    });
+    podman(&["rm", "-f", "-t", "0", &container]);
+    podman(&["volume", "rm", &name]);
+    fs::remove_dir_all(root).unwrap();
+    if let Err(panic) = result {
+        std::panic::resume_unwind(panic);
+    }
+}

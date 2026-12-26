@@ -6,7 +6,8 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::fs::{FileExt, OpenOptionsExt};
+use std::os::fd::AsRawFd;
+use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -228,7 +229,25 @@ struct Lock {
     since: Instant,
 }
 
+const BUSY: &str = "Another program is working with this history. Try again later.";
+
+fn lock(directory: &File, exclusive: bool) -> io::Result<()> {
+    let result = files::retry(Duration::from_millis(100), 10, || {
+        if exclusive {
+            directory.try_lock()
+        } else {
+            directory.try_lock_shared()
+        }
+    });
+    result.map_err(|error| match error {
+        fs::TryLockError::WouldBlock => refuse(BUSY),
+        fs::TryLockError::Error(error) => error,
+    })
+}
+
 pub struct Repository {
+    directory: File,
+    location: PathBuf,
     at: PathBuf,
     pub id: String,
     master: Master,
@@ -236,6 +255,7 @@ pub struct Repository {
     known: [HashMap<Id, Spot>; 2],
     /// Packs that are gone or too short. What was in them counts as missing, so the next run adds it again.
     bad: HashSet<u32>,
+    changed: HashSet<u32>,
     /// Pieces that are in more than one pack.
     double: Vec<(Kind, Id)>,
     filling: [Pack; 2],
@@ -285,7 +305,26 @@ fn write(at: &Path, place: &str, name: &str, data: &[u8]) -> io::Result<()> {
     file.write_all(data)?;
     file.sync_all()?;
     files::point()?;
-    fs::rename(&draft, directory.join(name))?;
+    if name == "config" {
+        let from = std::ffi::CString::new(draft.as_os_str().as_encoded_bytes())?;
+        let to = std::ffi::CString::new(directory.join(name).as_os_str().as_encoded_bytes())?;
+        let here = libc::AT_FDCWD;
+        if unsafe {
+            libc::syscall(
+                libc::SYS_renameat2,
+                here,
+                from.as_ptr(),
+                here,
+                to.as_ptr(),
+                libc::RENAME_NOREPLACE,
+            )
+        } != 0
+        {
+            return Err(io::Error::last_os_error());
+        }
+    } else {
+        fs::rename(&draft, directory.join(name))?;
+    }
     files::point()?;
     settle(&directory)?;
     if place.starts_with("data/") {
@@ -359,7 +398,16 @@ impl Repository {
 
     /// Only in an empty directory, or in one where this was cut short before.
     pub fn create(at: &Path, secret: &str) -> io::Result<Self> {
+        Self::initialize(at, || Ok(secret.to_owned()))
+    }
+
+    pub fn initialize(at: &Path, secret: impl FnOnce() -> io::Result<String>) -> io::Result<Self> {
         fs::create_dir_all(at)?;
+        let location = at;
+        let directory = File::open(location)?;
+        lock(&directory, true)?;
+        let pinned = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let at = &pinned;
         for item in fs::read_dir(at)? {
             let name = item?.file_name();
             let own = name
@@ -376,32 +424,46 @@ impl Repository {
         for place in PLACES {
             fs::create_dir_all(at.join(place))?;
         }
+        let secret = secret()?;
         let master = Master::new()?;
-        key_file(at, &master, secret)?;
+        key_file(at, &master, &secret)?;
         let id = hex(random::<32>()?);
         let config = json!({ "version": 2, "id": id, "chunker_polynomial": POLYNOMIAL });
         let sealed = master.seal(config.to_string().as_bytes())?;
         write(at, "", "config", &sealed)?;
-        settle(at.parent().unwrap_or(at))?;
-        Self::open(at, secret)
+        settle(location.parent().unwrap_or(location))?;
+        directory.unlock()?;
+        let repository = Self::open(location, &secret)?;
+        if repository.id != id {
+            return Err(refuse("The history disk changed during setup."));
+        }
+        Ok(repository)
     }
 
     pub fn open(at: &Path, secret: &str) -> io::Result<Self> {
         let mut repository = Self::enter(at, secret)?;
+        repository.others(false)?;
         repository.refresh()?;
         Ok(repository)
     }
 
     /// Enough to see which snapshots there are, without remembering where every piece is.
     pub fn enter(at: &Path, secret: &str) -> io::Result<Self> {
-        let master = unlock(at, secret)?;
+        let location = at.to_owned();
+        let directory = File::open(at)?;
+        lock(&directory, false)?;
+        let at = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
+        let master = unlock(&at, secret)?;
         let mut repository = Self {
-            at: at.to_owned(),
+            directory,
+            location,
+            at,
             id: String::new(),
             master,
             packs: Vec::new(),
             known: Default::default(),
             bad: HashSet::new(),
+            changed: HashSet::new(),
             double: Vec::new(),
             filling: Default::default(),
             waiting: Vec::new(),
@@ -411,7 +473,7 @@ impl Repository {
             here: here(),
             stored: 0,
         };
-        let config: Value = repository.document(&read_small(&at.join("config"))?)?;
+        let config: Value = repository.document(&read_small(&repository.at.join("config"))?)?;
         if config["version"] != 2 {
             return Err(refuse("This history was made by a newer or much older program."));
         }
@@ -432,7 +494,6 @@ impl Repository {
     pub fn work_on(at: &Path, secret: &str) -> io::Result<Self> {
         let mut repository = Self::enter(at, secret)?;
         repository.claim()?;
-        repository.refresh()?;
         Ok(repository)
     }
 
@@ -441,9 +502,12 @@ impl Repository {
         self.packs.clear();
         self.known = Default::default();
         self.bad.clear();
+        self.changed.clear();
         self.double.clear();
         let mut numbers: HashMap<Id, u32> = HashMap::new();
         for name in names(&self.at.join("index"))? {
+            self.alive()?;
+            let indexed = fs::metadata(self.at.join("index").join(&name))?.modified()?;
             let index: Index = self.read("index", &name)?;
             for pack in index.packs {
                 let pack_id = id(&pack.id)?;
@@ -456,7 +520,11 @@ impl Repository {
                         .iter()
                         .map(|piece| u64::from(piece.offset) + u64::from(piece.length));
                     match fs::metadata(self.pack(number)) {
-                        Ok(info) if info.len() > end.max().unwrap_or_default() => {}
+                        Ok(info) if info.len() > end.max().unwrap_or_default() => {
+                            if info.modified()? > indexed {
+                                self.changed.insert(number);
+                            }
+                        }
                         Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
                         _ => drop(self.bad.insert(number)),
                     }
@@ -474,7 +542,10 @@ impl Repository {
                     let kind = if piece.kind == "tree" { Kind::Tree } else { Kind::Data };
                     let piece = id(&piece.id)?;
                     let other = self.known[kind as usize].insert(piece, spot);
-                    if other.is_some_and(|other| other.pack != number) {
+                    if let Some(other) = other.filter(|other| other.pack != number) {
+                        if self.piece(kind, &piece).is_err() {
+                            self.known[kind as usize].insert(piece, other);
+                        }
                         self.double.push((kind, piece));
                     }
                 }
@@ -485,7 +556,23 @@ impl Repository {
 
     /// From now on nobody else may clean up here.
     pub fn claim(&mut self) -> io::Result<()> {
-        self.claim_as(false)
+        self.claim_as(false)?;
+        self.refresh()
+    }
+
+    pub fn maintain(&mut self) -> io::Result<()> {
+        if !self.exclusive {
+            if let Err(error) = lock(&self.directory, true) {
+                // An unsuccessful flock upgrade can drop the shared lock.
+                lock(&self.directory, false)?;
+                self.refresh()?;
+                return Err(error);
+            }
+            self.claim_as(true)
+                .and_then(|()| self.refresh())
+                .inspect_err(|_| self.exclusive = false)?;
+        }
+        Ok(())
     }
 
     /// Two programs that look at the same time both see nothing, so this looks again once its own lock is there.
@@ -494,7 +581,7 @@ impl Repository {
         self.exclusive = exclusive;
         self.renew()?;
         let alone = self.others(exclusive).inspect_err(|_| self.release())?;
-        if alone {
+        if exclusive && alone {
             for item in files::items(self.at.join(DRAFTS)) {
                 let _ = fs::remove_file(item.path());
             }
@@ -512,17 +599,19 @@ impl Repository {
     fn others(&self, exclusive: bool) -> io::Result<bool> {
         let mut alone = true;
         for name in names(&self.at.join("locks"))? {
-            let lock: io::Result<Value> = self.read("locks", &name);
-            let Ok(lock) = lock else { continue };
+            let lock: Value = match self.read("locks", &name) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                other => other?,
+            };
             let since = moment::read(lock["time"].text()).unwrap_or_default().0;
             let old = files::clock().as_secs().saturating_sub(since.max(0) as u64) > STALE;
             let own = self.lock.as_ref().is_some_and(|own| own.path.ends_with(&name));
             let over = old || !own && self.is_dead(&lock);
             if (exclusive || lock["exclusive"] == true) && !over && !own {
-                return Err(refuse("Another program is working with this history. Try again later."));
+                return Err(refuse(BUSY));
             }
             alone &= over || own;
-            if over && !own {
+            if over && !own && exclusive {
                 let _ = fs::remove_file(self.at.join("locks").join(name));
             }
         }
@@ -589,6 +678,7 @@ impl Repository {
     }
 
     fn write(&mut self, place: &str, value: &impl Serialize) -> io::Result<String> {
+        self.connected()?;
         let mut plain = vec![2];
         plain.extend(self.squeeze.compress(&serde_json::to_vec(value)?)?);
         let sealed = self.master.seal(&plain)?;
@@ -597,15 +687,39 @@ impl Repository {
         Ok(name)
     }
 
+    fn connected(&self) -> io::Result<()> {
+        let disk = self.directory.metadata()?;
+        let now = fs::metadata(&self.location)?;
+        if (disk.dev(), disk.ino()) != (now.dev(), now.ino()) {
+            return Err(refuse(
+                "The history disk changed. Reconnect the original disk and try again.",
+            ));
+        }
+        Ok(())
+    }
+
     pub fn has(&self, kind: Kind, id: &Id) -> bool {
         self.known[kind as usize].contains_key(id)
+    }
+
+    pub fn reusable(&self, id: &Id) -> bool {
+        self.known[Kind::Data as usize]
+            .get(id)
+            .is_some_and(|spot| !self.changed.contains(&spot.pack) || self.piece(Kind::Data, id).is_ok())
     }
 
     /// Keeps this piece, unless it is there already.
     pub fn add(&mut self, kind: Kind, data: &[u8]) -> io::Result<Id> {
         let id = sha(data);
-        if self.has(kind, &id) {
-            return Ok(id);
+        if let Some(spot) = self.known[kind as usize].get(&id) {
+            if spot.pack == FILLING {
+                return Ok(id);
+            }
+            match self.piece(kind, &id) {
+                Ok(_) => return Ok(id),
+                Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+                Err(error) => return Err(error),
+            }
         }
         let small = self.squeeze.compress(data)?;
         let small = Some(small).filter(|small| small.len() < data.len());
@@ -639,7 +753,8 @@ impl Repository {
             head.extend(id);
         }
         let head = self.master.seal(&head)?;
-        require_space(&self.at, ROOM)?;
+        self.connected()?;
+        require_space(&self.location, ROOM + data.len() as u64)?;
         data.extend(&head);
         data.extend((head.len() as u32).to_le_bytes());
         let id = sha(&data);
@@ -775,8 +890,7 @@ impl Repository {
     /// A pack first disappears from the lists and is deleted a day later. Until then a mistake can be repaired.
     pub fn clean(&mut self) -> io::Result<u64> {
         self.flush()?;
-        self.claim_as(true)?;
-        self.refresh()?;
+        self.maintain()?;
         let (snapshots, damaged) = self.snapshots()?;
         if !damaged.is_empty() {
             return Err(invalid(DAMAGED));
@@ -797,6 +911,7 @@ impl Repository {
         let listed: HashSet<Id> = self.packs.iter().copied().collect();
         let mut freed = 0;
         for directory in fs::read_dir(self.at.join("data"))? {
+            self.alive()?;
             for name in names(&directory?.path())? {
                 let pack = self.at.join("data").join(&name[..2]).join(&name);
                 let info = fs::metadata(&pack)?;
@@ -839,15 +954,19 @@ impl Repository {
         let old = names(&self.at.join("index"))?;
         self.flush()?;
         // Their day begins now, also if the power fails right after this.
-        for number in dropped.iter().filter(|number| !self.bad.contains(number)) {
+        for number in &dropped {
             files::point()?;
-            let pack = File::open(self.pack(*number))?;
+            let pack = match File::open(self.pack(*number)) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound && self.bad.contains(number) => continue,
+                file => file?,
+            };
             pack.set_modified(std::time::SystemTime::now())?;
             pack.sync_all()?;
         }
         let gone: HashSet<String> = dropped.iter().map(|number| hex(self.packs[*number as usize])).collect();
         // The pieces that are still needed are in new packs, and those are in a list already.
         for name in old {
+            self.alive()?;
             let mut index: Index = self.read("index", &name)?;
             let before = index.packs.len();
             index.packs.retain(|pack| !gone.contains(&pack.id));
@@ -866,6 +985,7 @@ impl Repository {
 
     /// Saves what can still be read of these packs and puts them away. The rest counts as missing from then on.
     pub fn set_aside(&mut self, packs: &[String]) -> io::Result<()> {
+        self.maintain()?;
         for pack in packs {
             let number = self.packs.iter().position(|known| hex(known) == *pack);
             let number = number.ok_or(io::ErrorKind::NotFound)? as u32;
@@ -910,7 +1030,12 @@ impl Repository {
             let whole = match fs::metadata(&path) {
                 _ if self.bad.contains(&(number as u32)) => false,
                 Ok(info) if info.len() <= end => false,
-                Ok(_) if usize::from(self.packs[number][0]) % parts != part => true,
+                Ok(_)
+                    if !self.changed.contains(&(number as u32))
+                        && usize::from(self.packs[number][0]) % parts != part =>
+                {
+                    true
+                }
                 Ok(_) => {
                     let mut hash = Sha256::new();
                     io::copy(&mut File::open(&path)?, &mut hash)? > end
@@ -930,6 +1055,7 @@ impl Repository {
 impl Drop for Repository {
     fn drop(&mut self) {
         self.release();
+        let _ = self.directory.unlock();
     }
 }
 
@@ -952,5 +1078,93 @@ mod tests {
         assert!(!dead(host, boot, 1));
         assert!(!dead("another server", "an earlier one", child.id()));
         assert!(!repository.is_dead(&json!({ "hostname": host, "pid": child.id() })));
+    }
+
+    #[test]
+    fn setup_respects_a_creator_and_a_reader_prevents_cleanup() {
+        let root = crate::fake::Folder::new("ownership");
+        let at = root.join("history");
+        fs::create_dir(&at).unwrap();
+        let owner = File::open(&at).unwrap();
+        owner.try_lock().unwrap();
+        assert!(Repository::create(&at, "other").is_err());
+        assert!(!Repository::exists(&at));
+        drop(owner);
+        let reader = Repository::create(&at, "secret").unwrap();
+        let prune = || {
+            std::process::Command::new("flock")
+                .arg("-n")
+                .arg(&at)
+                .arg("true")
+                .status()
+                .unwrap()
+                .success()
+        };
+        assert!(!prune());
+        let mut writer = Repository::work_on(&at, "secret").unwrap();
+        assert!(writer.clean().is_err());
+        drop(reader);
+        assert!(!prune());
+        writer.clean().unwrap();
+        drop(writer);
+        assert!(prune());
+    }
+
+    #[test]
+    fn a_reader_never_loses_a_sound_duplicate() {
+        let root = crate::fake::Folder::new("duplicate");
+        let at = root.join("history");
+        let mut repo = Repository::create(&at, "secret").unwrap();
+        let data = b"one good copy";
+        let id = repo.add(Kind::Data, data).unwrap();
+        repo.flush().unwrap();
+        repo.known[Kind::Data as usize].remove(&id);
+        repo.add(Kind::Data, data).unwrap();
+        repo.flush().unwrap();
+        repo.refresh().unwrap();
+        let file = repo.pack(repo.known[Kind::Data as usize][&id].pack);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        fs::write(file, bytes).unwrap();
+        repo.refresh().unwrap();
+        assert_eq!(repo.piece(Kind::Data, &id).unwrap(), data);
+    }
+
+    #[test]
+    fn a_disconnected_history_never_writes_to_the_empty_mountpoint() {
+        let root = crate::fake::Folder::new("unplug");
+        let at = root.join("history");
+        let mut repo = Repository::create(&at, "secret").unwrap();
+        repo.add(Kind::Data, b"changed").unwrap();
+        fs::rename(&at, root.join("away")).unwrap();
+        fs::create_dir(&at).unwrap();
+        assert!(repo.flush().is_err());
+        assert!(fs::read_dir(at).unwrap().next().is_none());
+    }
+
+    #[test]
+    fn a_fresh_backup_replaces_a_corrupt_piece() {
+        let root = crate::fake::Folder::new("damaged-piece");
+        let at = root.join("history");
+        let mut repo = Repository::create(&at, "secret").unwrap();
+        let data = b"original";
+        let id = repo.add(Kind::Data, data).unwrap();
+        repo.flush().unwrap();
+        let file = repo
+            .pack(repo.known[Kind::Data as usize][&id].pack)
+            .canonicalize()
+            .unwrap();
+        drop(repo);
+        let mut bytes = fs::read(&file).unwrap();
+        bytes[0] ^= 1;
+        fs::write(file, bytes).unwrap();
+        let mut repo = Repository::work_on(&at, "secret").unwrap();
+        repo.add(Kind::Data, data).unwrap();
+        repo.flush().unwrap();
+        drop(repo);
+        assert_eq!(
+            Repository::open(&at, "secret").unwrap().piece(Kind::Data, &id).unwrap(),
+            data
+        );
     }
 }

@@ -47,6 +47,7 @@ export type HostLook = {
   apps: { app: string; at: number; bytes: number; complete: boolean; empty: boolean; replaces: boolean }[];
   gone: string[];
   notes: string[];
+  withoutSafety?: boolean;
 };
 
 const statuses = { waiting: 'running', working: 'running', ready: 'succeeded', failed: 'failed', cancelled: 'cancelled' } as const;
@@ -60,6 +61,7 @@ const restoreSteps: Record<string, string> = {
   prepare: 'Getting ready.',
   open: 'Reading the data from that time. The app keeps running.',
   stop: 'Stopping the app.',
+  safety: 'Saving a safety moment before replacing your data.',
   replace: 'Putting the data in place.',
 };
 
@@ -158,7 +160,7 @@ export class HistoryService {
   }
 
   async check(moment: string, app?: AppUrn) {
-    const { until, orbis, installed, bytes, apps, gone, notes } = await this.host.history<HostLook>('/check', { id: moment, app });
+    const { until, orbis, installed, bytes, apps, gone, notes, withoutSafety } = await this.host.history<HostLook>('/check', { id: moment, app });
     return {
       moment,
       app: app ?? null,
@@ -169,6 +171,7 @@ export class HistoryService {
       apps: apps.map(({ app: urn, ...part }) => ({ urn, ...part })),
       gone,
       notes,
+      ...(withoutSafety && { withoutSafety }),
     };
   }
 

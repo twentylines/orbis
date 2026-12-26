@@ -138,6 +138,8 @@ pub struct Volume {
     pub name: String,
     #[serde(default)]
     pub labels: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub created: Option<String>,
 }
 
 /// The first thing in every backup.
@@ -393,7 +395,7 @@ impl<'a> Database<'a> {
         Ok((format!("{}/{name}", self.inside), self.outside.join(name)))
     }
 
-    fn installed(&self) -> io::Result<BTreeSet<String>> {
+    pub(crate) fn installed(&self) -> io::Result<BTreeSet<String>> {
         let (inside, outside) = self.exchange(".orbis-apps.json")?;
         let query =
             "SELECT coalesce(json_agg(json_build_array(app_name, app_store_slug, status)), '[]') FROM public.app";
@@ -522,18 +524,18 @@ pub struct Plan {
     pub stages: Vec<String>,
     pub volumes: BTreeMap<String, Vec<(String, PathBuf)>>,
     pub notes: Vec<String>,
+    pub problems: BTreeMap<String, String>,
     lookup_error: Option<io::Error>,
 }
 
 impl Plan {
     /// The history adds nothing that could lack an app without saying so.
-    pub fn all_there(self, data: &Path) -> io::Result<Self> {
+    pub fn verified(self) -> io::Result<Self> {
         if let Some(error) = self.lookup_error {
             return Err(refuse(format!(
                 "Orbis could not check which apps are installed. Retry the backup. {error}"
             )));
         }
-        require_apps(&self.summary.apps, data)?;
         Ok(self)
     }
 
@@ -792,6 +794,18 @@ pub struct Order<'a> {
     pub label: Option<String>,
 }
 
+#[derive(PartialEq)]
+struct HistoryStamp {
+    changed: SystemTime,
+    key: [u8; 32],
+    config: [u8; 32],
+}
+
+struct Review {
+    at: Instant,
+    without_safety: bool,
+}
+
 pub struct Backups {
     store: Store,
     state: PathBuf,
@@ -802,9 +816,9 @@ pub struct Backups {
     /// Keys of checked backups, so nobody has to type a password twice.
     keys: Mutex<HashMap<String, (Key, Instant)>>,
     recovery: Mutex<HashMap<String, crate::history::recovery::Session>>,
-    moments: Mutex<Option<(SystemTime, Value)>>,
+    moments: Mutex<Option<(HistoryStamp, Value)>>,
     /// Moments that were checked, and for which app.
-    looks: Mutex<HashMap<(String, Option<String>), Instant>>,
+    looks: Mutex<HashMap<(String, Option<String>), Review>>,
 }
 
 impl Backups {
@@ -1057,17 +1071,27 @@ impl Backups {
 
     /// Reading them takes a moment, and pages ask often.
     fn moments(&self) -> io::Result<Value> {
-        let place = keeper::place(&self.store.root)?.join("snapshots");
-        let changed = fs::metadata(&place).and_then(|info| info.modified()).ok();
+        let place = keeper::place(&self.store.root)?;
+        let stamp = || -> Option<HistoryStamp> {
+            let changed = fs::metadata(place.join("snapshots")).ok()?.modified().ok()?;
+            let key = keeper::secret(&self.state).ok()??;
+            let config = crate::history::repository::read_small(&place.join("config")).ok()?;
+            Some(HistoryStamp {
+                changed,
+                key: Sha256::digest(key).into(),
+                config: Sha256::digest(config).into(),
+            })
+        };
+        let changed = stamp();
         let mut known = files::locked(&self.moments);
-        if let (Some((at, moments)), Some(changed)) = (&*known, changed)
-            && *at == changed
+        if let (Some((at, moments)), Some(changed)) = (&*known, &changed)
+            && at == changed
         {
             return Ok(moments.clone());
         }
         let moments = keeper::moments(&self.store.root, &self.state)?;
         // Another change right after this one could get the same time.
-        let settled = |at: &SystemTime| at.elapsed().is_ok_and(|age| age > Duration::from_secs(2));
+        let settled = |at: &HistoryStamp| at.changed.elapsed().is_ok_and(|age| age > Duration::from_secs(2));
         *known = changed.filter(settled).map(|at| (at, moments.clone()));
         Ok(moments)
     }
@@ -1189,8 +1213,14 @@ impl Backups {
     pub(crate) fn reviewed(&self, mut found: Value, moment: &str, app: Option<&str>) -> io::Result<Value> {
         found["until"] = json!(now() + REVIEWED.as_millis() as u64);
         let mut looks = files::locked(&self.looks);
-        looks.retain(|_, at| at.elapsed() < REVIEWED);
-        looks.insert((moment.to_owned(), app.map(str::to_owned)), Instant::now());
+        looks.retain(|_, review| review.at.elapsed() < REVIEWED);
+        looks.insert(
+            (moment.to_owned(), app.map(str::to_owned)),
+            Review {
+                at: Instant::now(),
+                without_safety: app.is_none() && found["withoutSafety"] == true,
+            },
+        );
         Ok(found)
     }
 
@@ -1398,12 +1428,11 @@ impl Backups {
         if !found["parts"].each().any(|part| part["app"].as_str() == app) {
             return Err(refuse("This moment does not hold that. Choose another one."));
         }
-        let seen = files::locked(&self.looks)
+        let without_safety = files::locked(&self.looks)
             .get(&(moment.to_owned(), app.map(str::to_owned)))
-            .is_some_and(|at| at.elapsed() < REVIEWED);
-        if !seen {
-            return Err(refuse("Check again what would be replaced."));
-        }
+            .filter(|review| review.at.elapsed() < REVIEWED)
+            .map(|review| review.without_safety)
+            .ok_or_else(|| refuse("Check again what would be replaced."))?;
         self.finish_tidying()?;
         let place = Place {
             state: self.state.clone(),
@@ -1416,7 +1445,7 @@ impl Backups {
             &self.store.root,
             moment,
             app,
-            |unit| self.send(unit, moment, "go-back", b"-"),
+            |unit| self.send(unit, moment, "go-back", if without_safety { b"no-room" } else { b"-" }),
         )
     }
 
@@ -1542,10 +1571,10 @@ impl Worker<'_> {
             }
         }
         store.save(&mut backup)?;
-        if action == "history" && result.is_ok() {
+        if action == "history" && (result.is_ok() || backup.size > 0) {
             // The moment is safe, so whatever goes wrong from here on is only worth a note.
             let note = match keeper::tidy(&self.root, &self.state) {
-                Ok(damaged) if damaged.is_empty() => return Ok(()),
+                Ok(damaged) if damaged.is_empty() => return result,
                 Ok(damaged) => format!(
                     "{} parts of the history are damaged. The disk may be failing. Older moments may not be complete.",
                     damaged.len()
@@ -1612,6 +1641,7 @@ impl Worker<'_> {
             stages: Vec::new(),
             volumes: BTreeMap::new(),
             notes: Vec::new(),
+            problems: BTreeMap::new(),
             lookup_error: None,
         };
         let mut known = apps(self.docker)?;
@@ -1656,58 +1686,68 @@ impl Worker<'_> {
                 urn: urn.clone(),
                 ..App::default()
             };
-            // An app that is stopped has no containers, but its storage is still there.
-            let mut volumes = storage.remove(&urn.replacen(':', "_", 1)).unwrap_or_default();
-            let home = folder(&urn).map(|folder| files::real(&data.join(folder)));
-            for container in &containers {
-                let details = self.docker.inspect(&container.id)?;
-                app.running |= crate::install::running(&details);
-                app.images
-                    .extend(details["Config"]["Image"].as_str().map(str::to_owned));
-                for mount in details["Mounts"].each() {
-                    let source = files::real(Path::new(mount["Source"].text()));
-                    match mount["Type"].as_str() {
-                        Some("volume") => volumes.push(mount["Name"].text().to_owned()),
-                        Some("bind") if mount["RW"] == true && source.is_absolute() => {
-                            let own = [Some(data), Some(&root), home.as_deref()];
-                            let own = own.into_iter().flatten().any(|place| source.starts_with(place));
-                            let system = ["/run", "/var/run", "/dev", "/sys", "/proc", "/tmp"];
-                            let system = system.iter().any(|place| source.starts_with(place));
-                            let name = source.to_string_lossy().into_owned();
-                            if !own && !system && seen.insert(name.clone()) {
-                                plan.notes.push(format!("Not included: {name}, used by {urn}."));
+            let storage_result = (|| -> io::Result<()> {
+                // An app that is stopped has no containers, but its storage is still there.
+                let mut volumes = storage.remove(&urn.replacen(':', "_", 1)).unwrap_or_default();
+                let home = folder(&urn).map(|folder| files::real(&data.join(folder)));
+                for container in &containers {
+                    let details = self.docker.inspect(&container.id)?;
+                    app.running |= crate::install::running(&details);
+                    app.images
+                        .extend(details["Config"]["Image"].as_str().map(str::to_owned));
+                    for mount in details["Mounts"].each() {
+                        let source = files::real(Path::new(mount["Source"].text()));
+                        match mount["Type"].as_str() {
+                            Some("volume") => volumes.push(mount["Name"].text().to_owned()),
+                            Some("bind") if mount["RW"] == true && source.is_absolute() => {
+                                let own = [Some(data), Some(&root), home.as_deref()];
+                                let own = own.into_iter().flatten().any(|place| source.starts_with(place));
+                                let system = ["/run", "/var/run", "/dev", "/sys", "/proc", "/tmp"];
+                                let system = system.iter().any(|place| source.starts_with(place));
+                                let name = source.to_string_lossy().into_owned();
+                                if !own && !system && seen.insert(name.clone()) {
+                                    plan.notes.push(format!("Not included: {name}, used by {urn}."));
+                                }
                             }
+                            _ => {}
                         }
-                        _ => {}
                     }
                 }
-            }
-            for name in volumes {
-                if name.is_empty() || crate::power::is_container(&name) || !seen.insert(name.clone()) {
-                    continue;
-                }
-                let details = self.docker.volume(&name)?;
-                let path = details["Mountpoint"].as_str().map(PathBuf::from);
-                // Docker only mounts these while the app runs, so there is nothing to see in their directory.
-                let elsewhere = details["Options"]["device"]
-                    .as_str()
-                    .is_some_and(|device| !device.is_empty());
-                let local = details["Driver"] == "local" && !elsewhere;
-                let present = path.as_deref().map(is_directory).transpose()?.unwrap_or(false);
-                if local && !present && installed.contains(&urn) {
-                    return Err(lost(&[&urn], path.as_deref().unwrap_or(Path::new(&name))));
-                }
-                match path.filter(|_| local && present) {
-                    Some(path) => {
-                        let volumes = plan.volumes.entry(urn.clone()).or_default();
-                        volumes.push((name.clone(), path));
-                        plan.summary.volumes.push(Volume {
-                            name,
-                            labels: details["Labels"].clone(),
-                        });
+                for name in volumes {
+                    if name.is_empty() || crate::power::is_container(&name) || !seen.insert(name.clone()) {
+                        continue;
                     }
-                    None => plan.notes.push(format!("Not included: the storage {name} of {urn}.")),
+                    let details = self.docker.volume(&name)?;
+                    let path = details["Mountpoint"].as_str().map(PathBuf::from);
+                    // Docker only mounts these while the app runs, so there is nothing to see in their directory.
+                    let elsewhere = details["Options"]["device"]
+                        .as_str()
+                        .is_some_and(|device| !device.is_empty());
+                    let local = details["Driver"] == "local" && !elsewhere;
+                    let present = path.as_deref().map(is_directory).transpose()?.unwrap_or(false);
+                    if local && !present && installed.contains(&urn) {
+                        return Err(lost(&[&urn], path.as_deref().unwrap_or(Path::new(&name))));
+                    }
+                    match path.filter(|_| local && present) {
+                        Some(path) => {
+                            let volumes = plan.volumes.entry(urn.clone()).or_default();
+                            volumes.push((name.clone(), path));
+                            plan.summary.volumes.push(Volume {
+                                name,
+                                labels: details["Labels"].clone(),
+                                created: details["CreatedAt"].as_str().map(str::to_owned),
+                            });
+                        }
+                        None => plan.notes.push(format!("Not included: the storage {name} of {urn}.")),
+                    }
                 }
+                Ok(())
+            })();
+            if let Err(error) = storage_result {
+                if backup.origin != Origin::History {
+                    return Err(error);
+                }
+                plan.problems.insert(urn.clone(), error.to_string());
             }
             if installed.contains(&urn) || (plan.summary.unverified && app.running) {
                 plan.summary.apps.push(app);

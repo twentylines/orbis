@@ -350,12 +350,16 @@ impl Server {
 
     /// Puts something back, from a backup or from the history.
     fn put(&self, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
+        self.attempt("a", id, app, source)
+    }
+
+    fn attempt(&self, attempt: &str, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
         let mut extra = json!({ "kind": "restore", "backup": id, "root": self.root });
         if let Some(app) = app {
             extra["app"] = app.into();
         }
         let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
-        drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
+        drop(turn.begin(Change::new(attempt, None, "1.0.0", extra))?);
         self.restorer().run(source)
     }
 
@@ -699,7 +703,7 @@ fn setup_restores_from_another_disk_or_stays_fresh_at_every_cut() {
         server.write("state/marker", "fresh");
         server.write("state/settings.json", r#"{"port":2}"#);
         let source = session.select(&run.id, false).unwrap();
-        let review = server.restorer().inspect(source.open(&run.id).unwrap(), None).unwrap();
+        let review = server.restorer().inspect(&source.open(&run.id).unwrap(), None).unwrap();
         assert_eq!(review["apps"].each().count(), 2);
         session.checked = Some(run.id.clone());
         let source = session.select(&run.id, true).unwrap();
@@ -817,7 +821,7 @@ fn what_a_moment_does_not_hold_is_never_replaced() {
         assert!(error.contains(reason), "{error}");
     };
     refused(None, "does not hold the whole server");
-    refused(Some("photos:store"), "nothing of photos:store");
+    refused(Some("photos:store"), "incomplete");
     assert!(server.backups().go_back(&run.id, Some("photos:store")).is_err());
     assert!(server.backups().go_back("somewhere", None).is_err());
 }
@@ -1619,7 +1623,7 @@ fn a_missing_disk_never_looks_like_an_empty_app() {
     let refused = remember(&server, run);
     assert_eq!(refused.state, crate::backup::State::Failed);
     assert!(refused.reason.unwrap().starts_with("The data of photos is not in"));
-    assert_eq!(backups.history()["moments"].each().count(), 1);
+    assert_eq!(backups.history()["moments"].each().count(), 2);
 
     // What was lost for good comes back, although a new moment would be refused.
     server
@@ -1781,7 +1785,7 @@ fn an_app_that_does_not_stop_costs_the_others_nothing() {
     let stuck = format!("stop {photos}");
     server.fake.refused.lock().unwrap().insert(stuck, String::new());
     let run = remember(&server, |id| server.worker().run("history", id));
-    assert_eq!(run.state, crate::backup::State::Ready, "{:?}", run.reason);
+    assert_eq!(run.state, crate::backup::State::Failed, "{:?}", run.reason);
     let noted = run
         .notes
         .iter()
@@ -1789,9 +1793,21 @@ fn an_app_that_does_not_stop_costs_the_others_nothing() {
     assert!(noted, "{:?}", run.notes);
     assert!(server.fake.running.lock().unwrap().contains(&photos));
     let (moments, ..) = kept(&server, Some("notes:store"));
+    let photos = moments[0]["parts"]
+        .each()
+        .find(|part| part["app"] == "photos:store")
+        .unwrap();
+    assert_eq!(photos["complete"], false);
+    let files = crate::history::browse::Spot {
+        moment: run.id.clone(),
+        app: Some("photos:store".to_owned()),
+        path: "data".to_owned(),
+    };
+    let files = crate::history::browse::list(&server.root, &server.place.state, &files).unwrap();
+    assert!(files.to_string().contains("picture"));
     assert_eq!(
         (moments[0]["parts"].each().count(), &moments[0]["whole"]),
-        (2, &json!(false))
+        (3, &json!(false))
     );
 }
 
@@ -2350,4 +2366,202 @@ fn setup_opens_only_the_chosen_history_until_the_disk_changes() {
     assert!(selected.open(&run.id).is_err());
     crate::history::Repository::create(&disk.join("orbis-history"), &key).unwrap();
     assert!(selected.open(&run.id).is_err());
+}
+
+#[test]
+fn a_removed_apps_old_volume_is_left_alone() {
+    let server = Server::new("back-orphan");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.fill("after");
+    server
+        .fake
+        .details
+        .lock()
+        .unwrap()
+        .retain(|_, d| d["Name"].text().trim_start_matches('/') != "photos");
+    let result = server.put(&run.id, Some("photos:store"), &Source::Moment(&run.id));
+    assert!(result.is_err());
+    assert_eq!(server.album(), "after");
+}
+
+#[test]
+fn a_whole_restore_keeps_what_it_replaces() {
+    let server = Server::new("whole-before");
+    go_back(&server)().unwrap();
+    let moments = server.backups().history()["moments"].clone();
+    let saved = moments.each().find(|m| m["why"] == "before").unwrap();
+    assert_eq!(saved["whole"], true);
+    let before = crate::history::keeper::Moment::open(&server.root, &server.place.state, saved["id"].text()).unwrap();
+    let to = server.folder.join("later");
+    fs::create_dir(&to).unwrap();
+    before.unpack_app("later:store", &to, &mut |_| Ok(())).unwrap();
+    assert_eq!(fs::read_to_string(to.join("data/file")).unwrap(), "after");
+}
+
+#[test]
+fn one_missing_app_does_not_block_its_neighbours() {
+    let server = Server::new("history-missing");
+    fs::remove_dir_all(server.root.join("app-data/store/notes")).unwrap();
+    let run = remember(&server, |id| server.worker().run("history", id));
+    assert!(run.reason.as_ref().unwrap().contains("notes"));
+    let (moments, ..) = kept(&server, Some("photos:store"));
+    assert_eq!(moments[0]["whole"], false);
+}
+
+#[test]
+fn an_incomplete_app_is_available_for_download_only() {
+    use std::os::unix::fs::PermissionsExt;
+    let server = Server::new("history-incomplete");
+    let path = server.root.join("app-data/store/photos/private");
+    fs::write(&path, "unreadable").unwrap();
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o0)).unwrap();
+    if fs::File::open(&path).is_ok() {
+        return;
+    }
+    let run = remember(&server, |id| server.worker().run("history", id));
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+    let (moments, ..) = kept(&server, Some("photos:store"));
+    assert_eq!(moments[0]["whole"], false);
+    assert!(server.restorer().look(&run.id, Some("photos:store")).is_err());
+    assert!(server.restorer().look(&run.id, Some("notes:store")).is_ok());
+}
+
+#[test]
+fn cached_history_notices_a_lost_key() {
+    let server = Server::new("lost-key");
+    remember(&server, |id| server.worker().run("history", id));
+    let backups = server.backups();
+    let snapshots = server.root.join("backups/history/snapshots");
+    fs::File::open(snapshots)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH)
+        .unwrap();
+    assert_eq!(backups.history()["moments"].each().count(), 1);
+    fs::remove_file(server.place.state.join("history.key")).unwrap();
+    assert_eq!(backups.history()["locked"], true);
+}
+
+#[test]
+fn another_disk_appears_in_the_middle_of_saving() {
+    let server = Server::new("history-swapped");
+    let photos = server.fake.id("photos").unwrap();
+    let from = server.root.join("app-data/store/photos");
+    let away = server.folder.join("away");
+    server.on_call(move |call| {
+        if call == format!("stop {photos}") && !away.exists() {
+            fs::rename(&from, &away).unwrap();
+            fs::create_dir(&from).unwrap();
+            fs::write(from.join("wrong"), "not this disk").unwrap();
+        }
+    });
+    let run = remember(&server, |id| server.worker().run("history", id));
+    assert_eq!(run.state, crate::backup::State::Failed);
+    let (moments, ..) = kept(&server, Some("notes:store"));
+    assert_eq!(moments[0]["whole"], false);
+    assert!(!moments[0]["parts"].each().any(|p| p["app"] == "photos:store"));
+}
+
+#[test]
+fn a_newer_app_or_server_is_not_silently_treated_as_the_old_one() {
+    let server = Server::new("history-version");
+    server.write(".env", "RUNTIPI_VERSION='v1.2.0'\n");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    let photos = server.fake.id("photos").unwrap();
+    server.fake.details.lock().unwrap().get_mut(&photos).unwrap()["Config"]["Image"] = "photos:2".into();
+    server.write(".env", "RUNTIPI_VERSION='v1.3.0'\n");
+    let look = server.restorer().look(&run.id, Some("photos:store")).unwrap();
+    assert_eq!(look["installed"], "1.3.0", "{look}");
+    assert!(look["notes"].each().any(|note| note.text().contains("photos:store")));
+    assert!(server.restorer().look(&run.id, None).is_ok());
+    server.write(".env", "RUNTIPI_VERSION='v1.1.0'\n");
+    assert!(server.restorer().look(&run.id, None).is_err());
+    assert!(server.restorer().look(&run.id, Some("photos:store")).is_err());
+}
+
+#[test]
+fn continuing_without_space_requires_a_warning_in_the_review() {
+    let server = Server::new("history-room");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.fill("after");
+    let review = server.restorer().review(&run.id, None, 1 << 60).unwrap();
+    assert_eq!(review["withoutSafety"], true);
+    assert!(
+        review["notes"]
+            .each()
+            .any(|note| note.text().contains("not enough space"))
+    );
+    server.put(&run.id, None, &Source::WithoutSafety(&run.id)).unwrap();
+    assert_eq!(server.album(), "before");
+    assert_eq!(server.backups().history()["moments"].each().count(), 2);
+}
+
+fn failed_safety(server: &Server, problem: &str) -> String {
+    let run = remember(server, |id| server.worker().run("history", id));
+    server.fill("after");
+    server.write("app-data/store/later/file", "after");
+    server.write("state/settings.json", r#"{"port":2}"#);
+    match problem {
+        "notes" => fs::remove_dir_all(server.root.join("app-data/store/notes")).unwrap(),
+        "dump unavailable" => server.fake.refuse("pg_dump", problem),
+        "cannot start" => {
+            server.docker.stop(DATABASE, 1).unwrap();
+            server.fake.refuse(DATABASE, problem);
+            let refused = server.fake.refused.clone();
+            let old = server.root.join("data/postgres/table");
+            server.on_call(move |call| {
+                if call == format!("start {DATABASE}") && !old.exists() {
+                    refused.lock().unwrap().remove(DATABASE);
+                }
+            });
+        }
+        _ => {
+            let drafts = server.root.join("backups/history/unfinished");
+            fs::remove_dir(&drafts).unwrap();
+            fs::write(drafts, "unwritable").unwrap();
+        }
+    }
+    let before = server.see();
+    let reason = server
+        .attempt("first", &run.id, None, &Source::Moment(&run.id))
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains(problem), "{reason}");
+    same(&before, &server.see(), &reason);
+    let review = server.restorer().look(&run.id, None).unwrap();
+    assert_eq!(review["withoutSafety"], true, "{review}");
+    assert!(
+        review["notes"].each().any(|note| note.text().contains(&reason)),
+        "{review}"
+    );
+    run.id
+}
+
+#[test]
+fn a_failed_safety_copy_allows_a_reviewed_second_try() {
+    for problem in ["notes", "dump unavailable", "cannot start", "File exists"] {
+        let server = Server::new("history-retry");
+        let id = failed_safety(&server, problem);
+        server.put(&id, None, &Source::WithoutSafety(&id)).unwrap();
+        server.assert_restored();
+        assert_ne!(server.restorer().look(&id, None).unwrap()["withoutSafety"], true);
+        if problem != "File exists" {
+            let kept = server.backups().history()["moments"].clone();
+            let safety = kept.each().find(|m| m["why"] == "before" && m["id"] == "a").unwrap();
+            assert_eq!(safety["whole"], false);
+            assert!(
+                safety["parts"]
+                    .each()
+                    .any(|p| p["app"] == "photos:store" && p["complete"] == true)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reviewed_retry_can_be_cut_anywhere() {
+    fn retry(server: &Server) -> Work<'_> {
+        let id = failed_safety(server, "dump unavailable");
+        Box::new(move || server.put(&id, None, &Source::WithoutSafety(&id)))
+    }
+    everywhere("retry", retry, Server::assert_restored);
 }
