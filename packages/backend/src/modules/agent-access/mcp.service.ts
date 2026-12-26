@@ -29,6 +29,7 @@ export type Agent = TicketAgent & {
   access: AgentAccess;
   port: number;
   person?: {
+    paired?: (name: string, input: Record<string, unknown>, server?: string) => Promise<string>;
     countRead?: () => void;
     interact?: (name: string, input: Record<string, unknown>) => Promise<string>;
     suggest: (name: string, input: Record<string, unknown>, plan: Plan, subject?: { name: string; app?: string }) => Promise<string>;

@@ -4608,9 +4608,9 @@
         ]
       }
     },
-    "/api/system-backups/transfers/certificates/fingerprint": {
+    "/api/system-backups/setup/progress": {
       "post": {
-        "operationId": "hostTransferCertificateFingerprint",
+        "operationId": "setupRestoreProgress",
         "parameters": [],
         "responses": {
           "200": {
@@ -4618,7 +4618,63 @@
           }
         },
         "tags": [
-          "HostTransfer"
+          "SetupRestore"
+        ]
+      }
+    },
+    "/api/system-backups/setup/restore": {
+      "post": {
+        "operationId": "setupRestoreRestore",
+        "parameters": [],
+        "responses": {
+          "202": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SetupRestore"
+        ]
+      }
+    },
+    "/api/system-backups/setup/check": {
+      "post": {
+        "operationId": "setupRestoreCheck",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SetupRestore"
+        ]
+      }
+    },
+    "/api/system-backups/setup/open": {
+      "post": {
+        "operationId": "setupRestoreOpen",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SetupRestore"
+        ]
+      }
+    },
+    "/api/system-backups/setup/find": {
+      "post": {
+        "operationId": "setupRestoreFind",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "SetupRestore"
         ]
       }
     },
@@ -4717,29 +4773,6 @@
         ]
       }
     },
-    "/api/system-backups/transfers/requests/outgoing/{id}/start": {
-      "post": {
-        "operationId": "receiverRequestStart",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "202": {
-            "description": ""
-          }
-        },
-        "tags": [
-          "ReceiverRequest"
-        ]
-      }
-    },
     "/api/system-backups/transfers/requests/outgoing/{id}/cancel": {
       "post": {
         "operationId": "receiverRequestCancelOutgoing",
@@ -4766,6 +4799,34 @@
     "/api/system-backups/transfers/peer/request": {
       "post": {
         "operationId": "receiverRequestPeerCreate",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/received": {
+      "post": {
+        "operationId": "receiverRequestPeerReceived",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "ReceiverRequestPeer"
+        ]
+      }
+    },
+    "/api/system-backups/transfers/peer/reveal": {
+      "post": {
+        "operationId": "receiverRequestPeerReveal",
         "parameters": [],
         "responses": {
           "200": {

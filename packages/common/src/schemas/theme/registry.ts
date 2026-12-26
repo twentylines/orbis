@@ -320,7 +320,7 @@ export const states = {
   grid: ':is([data-kind="grid"])',
   stack: ':is([data-kind="stack"])',
   round: ':is([data-kind="round"])',
-  wordless: ':is(.btn-icon)',
+  wordless: ':is(.btn-icon, [data-wordless])',
   dial: ':is([data-kind="dial"])',
   digits: ':is([data-kind="digits"])',
   used: ':is([data-kind="used"])',
@@ -552,6 +552,7 @@ const named = {
   link: { about: 'A link in text.', essential: true },
   'link.drop': { about: 'The address that rises out of a link to another site. Hide it with display: none.' },
   field: { about: 'A text field.', states: ['invalid', 'disabled', 'readonly'], essential: true },
+  'field.box': { about: 'The box around a password field and the button that shows the password. Set its border to 0 when the field has its own.' },
   select: {
     pieces: ['icon'],
     about:

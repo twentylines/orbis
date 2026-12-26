@@ -49,7 +49,7 @@ test('collectPreloadAssets derives assets from the build manifest and fails when
         'components/routes/authenticated-route': {
           module: '/assets/auth-12345678.js',
           imports: ['/assets/shared-12345678.js', '/assets/listed-12345678.js'],
-          css: ['/assets/auth-12345678.css'],
+          css: ['/assets/auth-12345678.css#'],
         },
         'modules/app/pages/installed-apps-layout': {
           module: '/assets/apps-layout-12345678.js',

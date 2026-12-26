@@ -24,22 +24,23 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
     ) ?? [];
   if (!requests || !records.length) return null;
   return (
-    <section className="receiver-request-card" aria-label="Incoming restore requests">
-      <h3>Restore requests</h3>
+    <section className="receiver-request-card" aria-label="Servers that copy from this one">
+      <h3>Moving to another server</h3>
       <ul className="receiver-request-list">
         {records.map((value) => (
           <li key={value.id}>
             <strong>
               {value.status === 'awaiting-approval'
-                ? 'A destination is waiting for approval'
+                ? 'A new server is waiting for you'
                 : value.status === 'exporting'
-                  ? 'Creating encrypted backup'
+                  ? 'Preparing everything'
                   : value.status === 'sending'
-                    ? 'Sending encrypted backup'
-                    : 'Backup approved'}
+                    ? 'Copying to the new server'
+                    : 'Approved'}
             </strong>
             <small>
-              Destination {value.destinationFingerprint.slice(0, 12)} · Expires {new Date(value.expiresAt).toLocaleTimeString()}
+              Number {value.digits.slice(0, 3)} {value.digits.slice(3)}, until{' '}
+              {new Date(value.expiresAt).toLocaleTimeString([], { timeStyle: 'short' })}
             </small>
             {value.exportProgress ? (
               <RecoveryProgress
@@ -49,7 +50,7 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
               />
             ) : null}
             {value.status === 'sending' ? (
-              <RecoveryProgress label="Sending encrypted backup" completed={value.completedBytes} total={value.totalBytes} />
+              <RecoveryProgress label="Copying to the new server" completed={value.completedBytes} total={value.totalBytes} />
             ) : null}
             {value.status === 'awaiting-approval' ? (
               <Button
@@ -58,7 +59,7 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
                 disabled={!requests.available}
                 onClick={(event) => requests.review(value.id, event.currentTarget)}
               >
-                View request
+                Look
               </Button>
             ) : (
               <Button
@@ -75,11 +76,7 @@ export function SourceRestoreRequests({ requestId }: { requestId?: string } = {}
                     })
                     .catch((error: unknown) => {
                       if (generation.current === token)
-                        setError(
-                          error instanceof RestoreRequestApiError
-                            ? error.message
-                            : 'The backup could not be cancelled. Refresh its status before retrying.',
-                        );
+                        setError(error instanceof RestoreRequestApiError ? error.message : 'It could not be stopped. Try again.');
                     })
                     .finally(() => {
                       if (generation.current === token) setBusy(null);

@@ -115,7 +115,7 @@ export function NearbyVisibility({ disabled = false }: { disabled?: boolean }) {
   return (
     <div className="nearby-visibility">
       <AutosavedSettingSwitch label="Allow nearby discovery" toggle={{ ...toggle, disabled: toggle.disabled || toggle.pending }} showStatus />
-      <p>When advertising, nearby Orbis servers can find this host’s private LAN address. Pairing and transfers still require HTTPS and approval.</p>
+      <p>Orbis servers on your network can then find the address of this one. They still need your approval to do anything here.</p>
       <output aria-live="polite">
         {toggle.pending || toggle.error
           ? ''

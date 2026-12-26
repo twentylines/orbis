@@ -212,13 +212,40 @@ export class Secrets {
     return this.scrub(collect(value), false, captured);
   }
 
-  references(tool: string, input: Record<string, unknown>) {
+  forPeer(tool: string, input: Record<string, unknown>) {
+    const { names } = this.references(tool, input, true);
+    return names.flatMap((name) => {
+      const entry = this.entries.get(name);
+      return entry ? [{ name, value: entry.value }] : [];
+    });
+  }
+
+  importValues(values: unknown) {
+    if (!Array.isArray(values) || values.length > 256) throw new ToolError('Invalid private values.');
+    for (const item of values) {
+      if (
+        !isRecord(item) ||
+        typeof item.name !== 'string' ||
+        !/^[-\w]{1,80}$/.test(item.name) ||
+        typeof item.value !== 'string' ||
+        !item.value ||
+        item.value.length > 16384
+      )
+        throw new ToolError('Invalid private value.');
+      const old = this.entries.get(item.name);
+      if (old && old.value !== item.value) throw new ToolError('Use a distinct name for this private value.');
+      if (!old && this.entries.size >= 256) throw new ToolError('Start a new conversation.');
+      this.entries.set(item.name, { value: item.value });
+    }
+  }
+
+  references(tool: string, input: Record<string, unknown>, allowRemote = false) {
     const names = new Set<string>();
     for (const [key, value] of Object.entries(input)) {
       const matches = JSON.stringify(value)?.matchAll(reference) ?? [];
       for (const match of matches) {
         const name = String(match[1]);
-        if (!this.entries.has(name)) throw new ToolError('Unknown secret. Ask for it again.');
+        if (!allowRemote && !this.entries.has(name)) throw new ToolError('Unknown secret. Ask for it again.');
         if (!destinations[tool]?.includes(key))
           throw new ToolError('Use a private value only in request data, app settings, file contents or command stdin.');
         names.add(name);

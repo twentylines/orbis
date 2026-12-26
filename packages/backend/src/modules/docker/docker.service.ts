@@ -789,7 +789,11 @@ export class DockerService {
     }
   }
 
-  public async composeApp(appUrn: AppUrn, command: string, options?: AppComposeOptions) {
+  public async composeApp(
+    appUrn: AppUrn,
+    command: string,
+    options?: AppComposeOptions,
+  ): Promise<{ success: boolean; stdout: string; stderr: string }> {
     const base = await this.getBaseComposeArgsApp(appUrn, options);
     const { args, isCustomConfig, retainedImages } = base;
     const operation = command.split(' ').filter(Boolean);
@@ -816,7 +820,15 @@ export class DockerService {
           redact: base.redact,
           appEnvironment: true,
         });
-      if (operation[0] === 'up') return await this.starting(appUrn, run, options?.signal);
+      if (operation[0] === 'up')
+        return await this.starting(appUrn, run, options?.signal).catch(async (error: unknown) => {
+          const gone = error instanceof Error && /no such image/i.test(error.message);
+          if (!gone || !retainedImages || options?.requiredImages || options?.imagePinUpdate) throw error;
+          // The app came from another server, or somebody cleaned up Docker. Its Compose file still says what to download.
+          this.logger.info(`The images of ${appUrn} are not on this server any more, so they are downloaded again.`);
+          await removeAppImagePins(this.imagePinDirectory(), appUrn);
+          return this.composeApp(appUrn, command, options);
+        });
       return await run().catch(async (error: unknown) => {
         if (options?.signal?.aborted || !(error instanceof Error)) throw error;
         throw new Error(await this.filteredFailure(appUrn, error.message));

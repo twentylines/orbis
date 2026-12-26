@@ -355,3 +355,44 @@
 .cluster-settings .nearby-visibility > p {
   line-height: 1.65;
 }
+.cluster-arrangement {
+  display: grid;
+  gap: 16px;
+}
+.cluster-arrangement-choices {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+  gap: 12px;
+}
+.cluster-arrangement-choices > button {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 14px 16px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 13px;
+  background: var(--desktop-surface);
+  color: var(--desktop-ink);
+  font: inherit;
+  text-align: start;
+}
+.cluster-arrangement-choices > button[aria-checked="true"] {
+  border-color: var(--desktop-accent);
+  background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-surface));
+}
+.cluster-arrangement-choices > button > span {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.cluster-settings-servers.cluster-allowances > li {
+  align-items: center;
+  justify-content: space-between;
+}
+.cluster-allowances .alert {
+  flex-basis: 100%;
+  margin: 0;
+}
+.cluster-allowances .orbis-select-trigger {
+  min-width: 10.5rem;
+}

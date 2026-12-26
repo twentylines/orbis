@@ -1,25 +1,17 @@
-export const freshSetupSteps = ['choose', 'server', 'customisation', 'performance', 'updates', 'time-machine', 'ready'] as const;
-export const migrationSetupSteps = ['customisation', 'performance', 'updates', 'time-machine', 'ready'] as const;
+export const freshSetupSteps = ['choose', 'server', 'customisation', 'performance', 'updates', 'ready'] as const;
+export const migrationSetupSteps = ['customisation', 'performance', 'updates', 'ready'] as const;
 export type SetupStep = (typeof freshSetupSteps)[number] | 'restore' | 'transfer';
 export type SetupEntry = 'fresh' | 'restore' | 'transfer' | 'migration' | null;
 
 export const setupStepCopy: Record<SetupStep, { title: string; description: string }> = {
-  choose: { title: 'Welcome to Orbis', description: 'Start fresh, restore an encrypted backup, or transfer from another server.' },
+  choose: { title: 'Welcome to Orbis', description: 'Start fresh, or bring back what you had.' },
   server: { title: 'Your server', description: 'Give this server a name. You can change every choice later in Settings.' },
   customisation: { title: 'Customisation', description: 'Choose your colours and display mode. You can add custom wallpapers later in Settings.' },
   performance: { title: 'Performance', description: 'Choose the balance that suits your devices. Your apps keep all their features.' },
   updates: { title: 'Updates', description: 'Keep updates manual, or choose what Orbis may update automatically.' },
-  'time-machine': { title: 'Time Machine', description: 'Saved restore points' },
   ready: { title: 'Ready', description: '' },
-  restore: {
-    title: 'Restore your server',
-    description:
-      'Upload and verify an encrypted backup before replacing this server. Its saved configuration and managed app data are restored together.',
-  },
-  transfer: {
-    title: 'Transfer a server',
-    description: 'Transfer from Orbis to Orbis over private HTTPS. Review the encrypted backup before replacing this server.',
-  },
+  restore: { title: 'Restore a backup', description: 'Bring back your apps, their data and your settings.' },
+  transfer: { title: 'Move from another server', description: 'Copy your apps, their data and your settings from an Orbis server on your network.' },
 };
 
 export function nextSetupStep(step: SetupStep, entry: SetupEntry): SetupStep | null {

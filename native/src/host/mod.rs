@@ -275,6 +275,7 @@ impl Host {
             ("POST", "/v1/backups/receive") => backups.receive(owner, body["from"].as_str()).map(told),
             ("POST", "/v1/backups/received") => backups.received(id).map(told),
             ("POST", "/v1/backups/check") => backups.check(id, password).map(told),
+            ("POST", "/v1/backups/inspect") => backups.inspect_file(id, body["seal"].text()),
             ("POST", "/v1/backups/restore") => backups.restore(id, body["seal"].text()),
             ("POST", "/v1/backups/restore/cancel") => backups.cancel_restore(id),
             ("POST", "/v1/backups/cancel") => backups.cancel(id).map(told),
@@ -292,6 +293,11 @@ impl Host {
             ("GET", "/v1/history") => Ok(backups.history()),
             ("POST", "/v1/history") => backups.remember(owner, "hand").map(|run| json!(run)),
             ("POST", "/v1/history/schedule") => backups.schedule(body),
+            ("POST", "/v1/history/find") => crate::history::recovery::find(body["folder"].as_str()),
+            ("POST", "/v1/history/open") => backups.open_history(owner, body["folder"].text(), body["key"].text()),
+            ("POST", "/v1/history/inspect" | "/v1/history/restore") => {
+                backups.recover_history(owner, body["history"].text(), id, path.ends_with("/restore"))
+            }
             ("POST", "/v1/history/check") => backups.look_at(id, body["app"].as_str()),
             ("POST", "/v1/history/back") => backups.go_back(id, body["app"].as_str()),
             ("POST", "/v1/history/forget") => backups.forget(id),

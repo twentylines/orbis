@@ -4,6 +4,10 @@
   gap: 1rem;
   min-width: 0;
 }
+.receiver-request-form > .alert,
+.receiver-request-card > .alert {
+  margin: 0;
+}
 .receiver-request-form p,
 .receiver-request-card p {
   margin: 0;
@@ -23,25 +27,10 @@
   flex: 1 1 8rem;
   min-width: 0;
 }
-.receiver-request-fingerprint {
-  display: grid;
-  gap: 0.35rem;
-  min-width: 0;
-}
-.receiver-request-fingerprint > span {
-  font-size: 0.85em;
-  color: var(--desktop-muted);
-}
-.receiver-request-fingerprint code {
-  display: block;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  line-height: 1.65;
-  user-select: all;
-}
 .receiver-request-notice {
   width: 100%;
   gap: 0.5rem;
+  justify-content: flex-start;
 }
 .receiver-request-list {
   display: grid;
@@ -50,25 +39,6 @@
   margin: 0;
   padding: 0;
   list-style: none;
-}
-.receiver-request-resume {
-  display: grid;
-  gap: 0.5rem;
-  min-width: 0;
-}
-.receiver-request-resume-trigger {
-  justify-self: start;
-}
-.receiver-request-resume-copy {
-  display: grid;
-  gap: 0.2rem;
-  min-width: 0;
-}
-.receiver-request-resume-copy > span,
-.receiver-request-resume-copy > time {
-  color: var(--desktop-muted);
-  font-size: 0.9em;
-  overflow-wrap: anywhere;
 }
 .receiver-request-list li {
   display: flex;

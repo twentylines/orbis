@@ -1,11 +1,12 @@
 import { IconBrandOpenai, IconChevronDown, IconSearch, IconSparkles, IconStar, IconStarFilled } from '@tabler/icons-react';
 import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgram } from '@runtipi/common/schemas/assistant';
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { Spring } from '@/desktop/spring';
+import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
 import { claudeMark } from '@/modules/widgets/provider-marks';
-import { effortName, modelsOf, modes, providerOf, type UsableChoice } from './ask-models';
+import { effortName, modelsOf, modes, modesFor, providerOf, type UsableChoice } from './ask-models';
 
 export function ProviderMark({ program, size }: { program: string; size: number }) {
   const kind = providerOf(program);
@@ -129,6 +130,37 @@ function usePour(open: boolean, body: RefObject<HTMLDivElement | null>, button: 
   }, [open, body, button]);
 }
 
+type Credentials = { password: string; totpCode?: string };
+function AllowUnattended({ onAllow }: { onAllow: (credentials: Credentials) => Promise<unknown> }) {
+  const id = useId();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  return (
+    <form
+      className="ask-unattended"
+      onSubmit={(event) => {
+        event.preventDefault();
+        const values = new FormData(event.currentTarget);
+        const totpCode = String(values.get('totpCode') ?? '');
+        setBusy(true);
+        setProblem('');
+        onAllow({ password: String(values.get('password') ?? ''), ...(totpCode && { totpCode }) }).catch((error: unknown) => {
+          setProblem(error instanceof Error ? error.message : 'That did not work. Try again.');
+          setBusy(false);
+        });
+      }}
+    >
+      <BackupAccountFields id={id} label="Your password" disabled={busy} />
+      {problem ? <p role="alert">{problem}</p> : null}
+      <div className="ask-answers">
+        <button type="submit" data-yes="" disabled={busy}>
+          Allow unattended
+        </button>
+      </div>
+    </form>
+  );
+}
+
 type Listed = { program: AssistantProgram; model: UsableChoice['model'] };
 
 export function AskModels({
@@ -136,12 +168,15 @@ export function AskModels({
   choice,
   mode,
   allowsFull,
+  allowsUnattended,
+  paired,
   favourites,
   open,
   byKey,
   button,
   onChoose,
   onMode,
+  onUnattended,
   onFavourite,
   onClose,
   onGone,
@@ -150,12 +185,16 @@ export function AskModels({
   choice: UsableChoice;
   mode: AssistantMode;
   allowsFull: boolean;
+  allowsUnattended: boolean;
+  /** Another server is paired with this one. */
+  paired: boolean;
   favourites: readonly AssistantFavourite[];
   open: boolean;
   byKey: boolean;
   button: RefObject<HTMLButtonElement | null>;
   onChoose: (choice: AssistantChoice) => void;
   onMode: (mode: AssistantMode) => void;
+  onUnattended: (credentials: Credentials) => Promise<unknown>;
   onFavourite: (favourite: AssistantFavourite & { favourite: boolean }) => void;
   onClose: () => void;
   onGone: () => void;
@@ -165,8 +204,8 @@ export function AskModels({
   const [tab, setTab] = useState(choice.program.id);
   const [search, setSearch] = useState('');
   const [hot, setHot] = useState(-1);
-  const [wantsFull, setWantsFull] = useState(false);
-  const shownMode = wantsFull ? 'full' : mode;
+  const [wants, setWants] = useState<'full' | 'unattended'>();
+  const shownMode = wants ?? mode;
   usePour(open, body, button, onGone);
   useEffect(() => {
     if (open && byKey) field.current?.focus({ preventScroll: true });
@@ -316,7 +355,7 @@ export function AskModels({
         <div className="ask-effort ask-mode">
           <span id="ask-mode-label">Changes</span>
           <SelectionGroup className="ask-efforts" role="radiogroup" aria-labelledby="ask-mode-label" data-selection-joined="">
-            {modes.map(({ id, name }) => (
+            {modesFor(paired, mode).map(({ id, name }) => (
               // biome-ignore lint/a11y/useSemanticElements: The shared selection follows buttons.
               <button
                 key={id}
@@ -325,8 +364,8 @@ export function AskModels({
                 aria-checked={shownMode === id}
                 data-selection-active={shownMode === id}
                 onClick={() => {
-                  const asks = id === 'full' && !allowsFull;
-                  setWantsFull(asks);
+                  const asks = (id === 'full' && !allowsFull) || (id === 'unattended' && !allowsUnattended) ? id : undefined;
+                  setWants(asks);
                   if (!asks) onMode(id);
                 }}
               >
@@ -335,19 +374,21 @@ export function AskModels({
             ))}
           </SelectionGroup>
           <p>{modes.find(({ id }) => id === shownMode)?.about}</p>
-          {wantsFull ? (
+          {wants === 'full' ? (
             <div className="ask-answers">
               <button
                 type="button"
                 data-yes=""
                 onClick={() => {
-                  setWantsFull(false);
+                  setWants(undefined);
                   onMode('full');
                 }}
               >
                 Allow full access
               </button>
             </div>
+          ) : wants === 'unattended' ? (
+            <AllowUnattended onAllow={(credentials) => onUnattended(credentials).then(() => setWants(undefined))} />
           ) : null}
         </div>
       </div>

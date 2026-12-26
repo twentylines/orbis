@@ -26,24 +26,16 @@ export class ReceiverRequestController {
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   create(@Req() request: Request, @Body() body: unknown) {
     const owner = backupOperator(request);
-    const input = requestFields(
-      body,
-      [...authentication, 'sourceOrigin', 'confirmRequest', 'sourceCertificatePem', 'sourceCertificateSha256', 'confirmSourceCertificate'],
-      70 * 1024,
-    );
-    return this.requests.create(owner, input.sourceOrigin, credentials(input), input.confirmRequest, {
-      sourceCertificatePem: input.sourceCertificatePem,
-      sourceCertificateSha256: input.sourceCertificateSha256,
-      confirmSourceCertificate: input.confirmSourceCertificate,
-    });
+    const input = requestFields(body, [...authentication, 'sourceOrigin', 'confirmRequest'], 8192);
+    return this.requests.create(owner, input.sourceOrigin, credentials(input), input.confirmRequest);
   }
   @Post('incoming/:id/approve')
   @HttpCode(202)
   @Throttle({ default: { limit: 5, ttl: 60_000 } })
   approve(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     const owner = backupOperator(request);
-    const input = requestFields(body, [...authentication, 'destinationFingerprint', 'encryption', 'passphrase'], 8192);
-    return this.requests.approve(id, owner, credentials(input), input.destinationFingerprint, input.encryption, input.passphrase);
+    const input = requestFields(body, [...authentication, 'digits', 'encryption', 'passphrase'], 8192);
+    return this.requests.approve(id, owner, credentials(input), input.digits, input.encryption, input.passphrase);
   }
   @Post('incoming/:id/reject')
   @HttpCode(200)
@@ -59,13 +51,6 @@ export class ReceiverRequestController {
     const owner = backupOperator(request);
     requestFields(body, []);
     return this.requests.cancelIncoming(id, owner);
-  }
-  @Post('outgoing/:id/start')
-  @HttpCode(202)
-  start(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
-    const owner = backupOperator(request);
-    const input = requestFields(body, ['sourceFingerprint', 'confirmReceive']);
-    return this.requests.start(id, owner, input.sourceFingerprint, input.confirmReceive);
   }
   @Post('outgoing/:id/cancel')
   @HttpCode(200)
@@ -85,7 +70,7 @@ export class ReceiverRequestPeerController {
   private async peer(request: Request) {
     const forwarded = request.headers['x-forwarded-for'] !== undefined || request.headers['x-forwarded-proto'] !== undefined;
     const proxies = forwarded ? await this.ingress.addresses(request.socket.remoteAddress ?? '') : [];
-    assertPrivateTransferPeer(request, proxies);
+    assertPrivateTransferPeer(request, proxies, true);
     return (request.ip ?? '').replace(/^::ffff:/i, '');
   }
   @Post('request')
@@ -95,6 +80,20 @@ export class ReceiverRequestPeerController {
     const address = await this.peer(request);
     response.setHeader('Cache-Control', 'no-store');
     return this.requests.peerRequest(body, address);
+  }
+  @Post('reveal')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  async reveal(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    response.setHeader('Cache-Control', 'no-store');
+    return this.requests.reveal(body, await this.peer(request));
+  }
+  @Post('received')
+  @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async received(@Req() request: Request, @Body() body: unknown, @Res({ passthrough: true }) response: Response) {
+    response.setHeader('Cache-Control', 'no-store');
+    return this.requests.received(body, await this.peer(request));
   }
   @Post('request-status')
   @HttpCode(200)

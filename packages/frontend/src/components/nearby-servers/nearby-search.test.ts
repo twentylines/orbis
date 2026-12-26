@@ -64,7 +64,7 @@ test('multiple interfaces wait for a valid choice and a choice starts its scan w
   await search.select('wlan0');
   await search.select('wlan0');
   expect(scans).toEqual(['wlan0']);
-  expect(search.snapshot.message).toContain('No nearby servers');
+  expect(search.snapshot.message).toContain('No other server');
 });
 
 test('hidden or unmounted inventory is aborted and cannot replace a later visible activation', async () => {
@@ -127,7 +127,7 @@ test('rapid interface changes reject old success/error/finally without clearing 
     expect(search.snapshot).toMatchObject({ selected: 'wlan0', busy: false });
     expect(search.snapshot.candidates[0]?.id).toBe('b'.repeat(32));
     search.hide();
-    expect(search.choose('b'.repeat(32), 1)).toBeUndefined();
+    expect(search.choose('b'.repeat(32), false, 1)).toBeUndefined();
   }
 });
 
@@ -174,7 +174,7 @@ test('refresh revalidates inventory and discards prior choices and results', asy
   expect(loads).toBe(2);
   expect(scans).toEqual(['eth0']);
   expect(search.snapshot).toMatchObject({ selected: '', candidates: [], busy: false });
-  expect(search.choose(candidate.id, 1)).toBeUndefined();
+  expect(search.choose(candidate.id, false, 1)).toBeUndefined();
 });
 
 test('unavailable and empty inventories keep the manual fallback and never scan', async () => {
@@ -190,7 +190,7 @@ test('unavailable and empty inventories keep the manual fallback and never scan'
     await search.show();
     expect(scans).toBe(0);
     expect(search.snapshot.busy).toBe(false);
-    expect(search.snapshot.message).toContain('manually');
+    expect(search.snapshot.message).toMatch(/ype the address/);
   }
   const search = new NearbySearch(() => {}, {
     interfaces: async () => {
@@ -209,10 +209,10 @@ test('candidate selection remains an unverified origin hint and rejects expired 
   });
   await search.show();
   expect(search.snapshot.candidates[0]?.verified).toBe(false);
-  expect(search.choose(candidate.id, 1)).toBe(candidate.origin);
-  expect(search.choose(candidate.id, 60_000)).toBeUndefined();
+  expect(search.choose(candidate.id, false, 1)).toBe(candidate.origin);
+  expect(search.choose(candidate.id, false, 60_000)).toBeUndefined();
   expect(search.snapshot.candidates).toEqual([]);
-  expect(search.snapshot.message).toContain('expired');
+  expect(search.snapshot.message).toContain('This list is old');
 });
 
 test('the production API path issues one interface GET and one bounded scan POST, with no trust or transfer requests', async () => {
@@ -263,7 +263,8 @@ test('address-only results are visible but cannot select, rewrite a URL or start
   });
   await search.show();
   expect(search.snapshot.candidates).toEqual([hint]);
-  expect(search.choose(hint.id, 1)).toBeUndefined();
+  expect(search.choose(hint.id, false, 1)).toBeUndefined();
+  expect(search.choose(hint.id, true, 1)).toBe(new URL(`http://${hint.address}:${hint.port}`).origin);
   let selections = 0;
   const markup = renderToStaticMarkup(createElement(NearbyResult, { item: hint, disabled: false, onSelect: () => selections++ }));
   expect(markup).toContain('192.168.1.3:8080');

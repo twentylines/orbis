@@ -155,7 +155,8 @@ export class ClusterAppCommandsService implements OnApplicationBootstrap {
   /** A request can wait in the queue for longer than its pairing lasts. */
   private async outdated(pairing: string) {
     try {
-      const { id, admin } = await this.state.read();
+      const { id, admin, group, peers } = await this.state.read();
+      if (group?.arrangement === 'equal' && peers.some((p) => pairing === pairingId(p.id, id, p.secret))) return undefined;
       if (admin && pairing === pairingId(admin.id, id, admin.secret)) return undefined;
       return 'The server that asked for this is no longer paired in the same way, so nothing was changed.';
     } catch (error) {

@@ -76,7 +76,7 @@ function Looks({ looks, busy, nameOf }: { looks: readonly Seen[]; busy: boolean;
           const text = saidOf(one);
           const reading = did ? did.state === 'running' : busy && index === looks.length - 1;
           const about = subject && ((subject.app && nameOf(subject.app)) ?? subject.name);
-          const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : title;
+          const name = !did && about ? (/log/i.test(title) ? `${about} log` : about) : did?.server ? `${title} on ${did.server.name}` : title;
           const phase = did?.state === 'running' && did.progress?.phase;
           const Glyph = glyphOf(`${tool ?? ''} ${title}`.toLowerCase());
           return (
@@ -200,10 +200,11 @@ function Permission({ action, pending, onDecide, onOpen }: { action: AssistantAc
   const open = state === 'waiting' || action.reviewing;
   const verb = verbs[approval?.tool ?? ''] ?? 'Allow';
   return (
-    <section part="chat.permission" className="ask-permission" aria-label={title}>
+    <section part="chat.permission" className="ask-permission" aria-label={action.server ? `${title} on ${action.server.name}` : title}>
       <div className="ask-permission-top">
         <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
         <b part="chat.permission.title">{title}</b>
+        {action.server ? <span>On {action.server.name}</span> : null}
       </div>
       {open ? (
         <dl part="facts chat.permission.facts">

@@ -25,7 +25,7 @@ import {
   type ClusterAppReport,
 } from './cluster-app.schema';
 import { pairingId } from './cluster-certificate';
-import { ClusterStateService } from './cluster-state.service';
+import { ClusterStateService, inCharge } from './cluster-state.service';
 import { ClusterNotCarriedOutException } from './cluster-transport';
 
 type Server = NonNullable<TaskRecord['server']>;
@@ -93,7 +93,7 @@ export class ClusterAppTasksService implements OnApplicationBootstrap, OnModuleD
 
   private async server(id: string): Promise<Server> {
     const state = await this.state.read();
-    const peer = state.role === 'admin' && state.peers.find((entry) => entry.id === id);
+    const peer = inCharge(state) && state.peers.find((entry) => entry.id === id);
     if (!peer) throw new NotFoundException('Paired server not found.');
     return { id, name: peer.name, pairing: pairingId(state.id, id, peer.secret) };
   }

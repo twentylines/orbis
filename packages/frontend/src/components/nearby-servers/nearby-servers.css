@@ -14,6 +14,14 @@
   flex: 0 0 auto;
   min-height: 44px;
 }
+.nearby-servers[data-plain] .nearby-servers-controls {
+  align-items: center;
+  justify-content: space-between;
+}
+.nearby-servers[data-plain] .nearby-servers-controls > span {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
 .nearby-servers > output:empty {
   display: none;
 }
@@ -53,6 +61,10 @@
   gap: 16px;
   padding-block: 12px;
   border-bottom: 1px solid var(--desktop-line);
+}
+.nearby-servers[data-plain] li {
+  padding-block: 0;
+  border-bottom: 0;
 }
 .nearby-servers li > div {
   display: grid;

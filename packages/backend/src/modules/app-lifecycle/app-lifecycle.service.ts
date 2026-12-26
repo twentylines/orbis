@@ -1016,7 +1016,12 @@ export class AppLifecycleService {
         const { finished } = await this.admit(appUrn, 'start', () => this.appState.start(appUrn, { requestId }));
         await finished;
       } catch (error) {
-        if (error instanceof HttpException && error.getStatus() === HttpStatus.NOT_FOUND) return;
+        if (error instanceof HttpException && error.getStatus() === HttpStatus.NOT_FOUND) {
+          await this.tasks.finish({ appUrn, requestId, command: 'start' }, false, {
+            error: `Orbis could not find ${appUrn} after restoring. Check its app store and disk.`,
+          });
+          return;
+        }
         if (!attempt) this.logger.warn(`${appUrn} could not be started after the restore yet.`, error);
       }
     }

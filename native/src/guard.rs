@@ -643,6 +643,7 @@ mod tests {
             let server = crate::whole::Server::new("sentinel");
             let disk = crate::moving::drive(&server, "disk");
             let guard = Guard::new(Setup {
+                backups: server.backups(),
                 releases: Releases::new(None),
                 root: server.root.clone(),
                 state: server.place.state.clone(),

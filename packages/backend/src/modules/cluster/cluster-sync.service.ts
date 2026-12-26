@@ -1,3 +1,5 @@
+import { ThemeStoreService } from '../themes/theme-store.service';
+import { categories, newer, projections, type Replica, type UpdatePreferences } from './cluster-group.schema';
 import {
   BadRequestException,
   ConflictException,
@@ -84,6 +86,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     private readonly users: UserRepository,
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
+    private readonly themes?: ThemeStoreService,
   ) {}
   async onModuleInit() {
     // Reading the state withdraws the choices of accounts that a restore has replaced. Until that worked it cannot be read.
@@ -125,6 +128,64 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     ]);
     return { customisation: projectCustomisation(preferences), ...automatic, customisationUnsupported: unsupported };
   }
+  async reconcile(state: ClusterState, incoming: Replica) {
+    this.assertAvailable();
+    const owner = await this.users.getFirstOperator();
+    if (!owner || !this.themes || state.group?.arrangement !== 'equal') throw new ForbiddenException();
+    const userId = owner.id;
+    const automatic = await this.automatic.equalSnapshot();
+    const values = {
+      ...automatic,
+      theme: await this.themes.choice(userId),
+      customisation: await this.preferences
+        .readSelected(userId)
+        .then(projectCustomisation)
+        .catch(() => undefined),
+    };
+    const changes: Partial<UpdatePreferences> = {};
+    state.replica ??= {};
+    const replica = state.replica;
+    for (const category of categories) {
+      if (category === 'customisation' && !values.customisation) continue;
+      const value = values[category];
+      const hash = syncHash(value);
+      const prior = replica[category];
+      const local = prior?.hash === hash ? prior : { counter: (prior?.counter ?? 0) + 1, author: state.id, hash, value };
+      replica[category] = local;
+      const next = incoming[category];
+      if (!next || !newer(next, local) || !projections[category].allows(next.value)) continue;
+      try {
+        let applied: unknown;
+        if (syncHash(next.value) === hash) applied = value;
+        else if (category === 'customisation') {
+          const customisation = parseSync(projections.customisation, next.value);
+          const saved = await this.preferences.updateSelected(userId, (current) => {
+            if (syncHash(projectCustomisation(current)) !== hash) throw new ConflictException();
+            return { ...current, ...customisation, appearance: mergeCustomisationAppearance(current.appearance, customisation.appearance) };
+          });
+          applied = projectCustomisation(saved);
+        } else if (category === 'theme') {
+          await this.themes.choose(userId, next.value, values.theme);
+          applied = await this.themes.choice(userId);
+        } else {
+          Object.assign(changes, { [category]: next.value });
+          continue;
+        }
+        replica[category] = { ...next, hash: syncHash(applied) };
+      } catch {
+        this.logger.warn(`Could not apply paired ${category}. Retrying when available.`);
+      }
+    }
+    if (Object.keys(changes).length) {
+      const saved = await this.automatic.applyEqual(changes, automatic);
+      for (const key of ['app-updates', 'orbis-updates', 'schedules'] as const) {
+        const next = incoming[key];
+        if (changes[key] && next) replica[key] = { ...next, hash: syncHash(saved[key]) };
+      }
+    }
+    return structuredClone(replica);
+  }
+
   private token(cluster: ClusterState, stored: SyncStoreState, category: SyncCategory, value: unknown) {
     return syncHash({
       version: 1,
@@ -190,7 +251,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       usesYourAccount: stored.receiving.userId === userId,
       configured: stored.receiving.userId !== null && stored.receiving.trustRevision === this.receivingTrust(cluster),
     };
-    if (cluster.role !== 'admin') return { version: 1, role: cluster.role, receiving, hosts: [], source: null };
+    if (cluster.role !== 'admin' || cluster.group?.arrangement === 'equal')
+      return { version: 1, role: cluster.role, receiving, hosts: [], source: null };
     const values = await this.values(userId);
     const hosts = await Promise.all(
       cluster.peers.map(async (peer) => {
@@ -220,7 +282,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     await this.operator(userId);
     const body = parseSync(receivingBody, raw);
     return this.membership.transaction(async (cluster) => {
-      if (cluster.role !== 'member') throw new ForbiddenException('Receiving settings is available only on a paired member server.');
+      if (cluster.role !== 'member' || cluster.group?.arrangement === 'equal')
+        throw new ForbiddenException('Receiving settings is available only on a paired member server.');
       return this.store.transaction(cluster.id, (stored) => {
         if (stored.receiving.revision !== body.revision) throw new ConflictException('Receiving choices changed. Refresh before saving.');
         stored.receiving = {
@@ -241,7 +304,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     parseSync(syncId, hostId);
     const body = parseSync(planBody, raw);
     const cluster = await this.membership.read();
-    if (cluster.role !== 'admin') throw new ForbiddenException('Only the primary admin can sync settings to paired hosts.');
+    if (cluster.role !== 'admin' || cluster.group?.arrangement === 'equal')
+      throw new ForbiddenException('Only the primary admin can sync settings to paired hosts.');
     const peer = cluster.peers.find((item) => item.id === hostId);
     if (!peer) throw new NotFoundException('Paired server not found.');
     if (body.automatic && body.categories.length) await this.assertReviewed(cluster, peer, body);
@@ -277,7 +341,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     this.active.add(hostId);
     try {
       const cluster = await this.membership.read();
-      const peer = cluster.role === 'admin' ? cluster.peers.find((item) => item.id === hostId) : undefined;
+      const peer = cluster.role === 'admin' && cluster.group?.arrangement !== 'equal' ? cluster.peers.find((item) => item.id === hostId) : undefined;
       if (!peer) throw new ForbiddenException('Only the primary admin can update this paired host.');
       const trust = peerTrust(cluster, peer);
       const validatePlan = (plan?: SyncPlan) => {
@@ -311,7 +375,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     await this.operator(userId);
     const body = parseSync(runBody, raw);
     const cluster = await this.membership.read();
-    if (cluster.role !== 'admin') throw new ForbiddenException('Only the primary admin can sync settings.');
+    if (cluster.role !== 'admin' || cluster.group?.arrangement === 'equal') throw new ForbiddenException('Only the primary admin can sync settings.');
     const stored = await this.store.read(cluster.id);
     const plan = stored.plans.find((item) => item.hostId === hostId);
     if (!plan || plan.revision !== body.revision || plan.sourceUserId !== userId)
@@ -332,7 +396,8 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
         throw new ConflictException('Sync choices changed. Refresh before continuing.');
       if (plan.sourceUserId === null) throw new ConflictException('Save and review sync choices using your account before continuing.');
       const peer = cluster.peers.find((item) => item.id === plan.hostId);
-      if (cluster.role !== 'admin' || !peer) throw new ForbiddenException('This host is no longer paired to this admin.');
+      if (cluster.role !== 'admin' || cluster.group?.arrangement === 'equal' || !peer)
+        throw new ForbiddenException('This host is no longer paired to this admin.');
       if (plan.trustRevision !== peerTrust(cluster, peer)) throw new ConflictException('Pairing changed. Save sync choices again.');
       const [remote, values] = await Promise.all([this.remoteStatus(cluster, peer), this.values(plan.sourceUserId)]);
       const changes: SyncChange[] = [];
@@ -406,7 +471,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
     await this.membership.authorize(headers, raw as object);
     const body = parseSync(syncPeerSchema, raw);
     return this.membership.transaction(async (cluster) => {
-      if (cluster.role !== 'member' || cluster.id !== body.targetId || cluster.admin?.id !== body.sourceId)
+      if (cluster.role !== 'member' || cluster.group?.arrangement === 'equal' || cluster.id !== body.targetId || cluster.admin?.id !== body.sourceId)
         throw new ForbiddenException('Settings sync is bound to the paired admin and this exact host.');
       return this.store.transaction(cluster.id, async (stored) => {
         const userId = stored.receiving.userId;
@@ -495,7 +560,7 @@ export class ClusterSyncService implements OnModuleInit, OnModuleDestroy {
       this.assertAvailable();
       const cluster = await this.membership.read();
       const stored = await this.store.read(cluster.id);
-      if (cluster.role !== 'admin') return;
+      if (cluster.role !== 'admin' || cluster.group?.arrangement === 'equal') return;
       for (const plan of stored.plans)
         if (
           plan.automatic &&

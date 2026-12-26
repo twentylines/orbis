@@ -61,7 +61,7 @@ export const InputGroup = ({
           {label}
         </label>
       )}
-      <div className={groupClassName ?? 'input-group orbis-input-group'}>
+      <div part={groupClassName && 'field.box'} className={groupClassName ?? 'input-group orbis-input-group'}>
         {prefix}
         <input
           part="field"

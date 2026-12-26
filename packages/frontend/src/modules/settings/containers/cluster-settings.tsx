@@ -9,12 +9,12 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
-import { pairedServers } from '@/desktop/cluster-data';
-import { ServerStateLabel, useServerStates } from '@/desktop/server-state';
+import { ServerStateLabel, useServerStates, type ServerState } from '@/desktop/server-state';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
 import { copyText } from '@/lib/clipboard';
+import { ClusterArrangementSettings, ClusterAssistantSettings } from './cluster-group-settings';
 import { ClusterSyncSettings } from './cluster-sync-settings';
 import { NearbyServers } from '@/components/nearby-servers/nearby-servers';
 import { NearbyVisibility } from '@/components/nearby-servers/nearby-visibility';
@@ -183,6 +183,8 @@ function ClusterSection({ id, title, description, children }: { id: string; titl
   );
 }
 
+const KnownState = ({ state }: { state: ServerState | undefined }) => (state ? <ServerStateLabel state={state} /> : null);
+
 export function ClusterSettings() {
   const visible = useWindowVisible();
   const { user, sessionIdentity } = useAppContext();
@@ -192,7 +194,7 @@ export function ClusterSettings() {
   const pairingAccess = useQuery({
     queryKey: ['cluster-pairing-access', user.id, user.username, cluster.data?.localId],
     queryFn: clusterPairingAccess,
-    enabled: visible && user.operator && pairingOpen && cluster.data?.role === 'admin',
+    enabled: visible && user.operator && pairingOpen && cluster.data?.isMain === true,
     staleTime: 0,
     retry: false,
   });
@@ -343,10 +345,15 @@ export function ClusterSettings() {
     }
   };
   const standalone = cluster.data?.role === 'standalone';
-  const canManage = cluster.data?.role === 'admin';
-  const member = cluster.data?.role === 'member';
-  const rows: ClusterServer[] = [...(cluster.data?.servers ?? []), ...(member ? pairedServers(cluster.data) : [])];
-  const states = useServerStates(rows);
+  const canManage = cluster.data?.isMain === true;
+  const member = !standalone && !canManage;
+  const equal = cluster.data?.arrangement === 'equal';
+  const others = cluster.data?.others ?? [];
+  const rows: ClusterServer[] = [...(cluster.data?.servers.filter(({ local }) => local) ?? []), ...others];
+  /** A managed server hears only from the main one. */
+  const known = (server: ClusterServer) => server.local || cluster.data?.role === 'admin' || (server.role === 'admin' && cluster.data?.admin?.apps);
+  const states = useServerStates(rows.filter(known));
+  const stateOf = (server: ClusterServer) => states[rows.filter(known).indexOf(server)];
   const closePairing = () => {
     clearPairingTrust({ url: '', code: '', name: '' });
     setPairingOpen(false);
@@ -387,16 +394,22 @@ export function ClusterSettings() {
         <ClusterSection
           id="servers"
           title="Servers"
-          description={member ? `${cluster.data?.admin?.name ?? 'The admin server'} manages this server.` : 'This server manages the others.'}
+          description={
+            equal
+              ? 'Each server manages the others.'
+              : member
+                ? `${cluster.data?.admin?.name ?? 'The main server'} manages this server.`
+                : 'This server manages the others.'
+          }
         >
           <div className="cluster-settings-paired">
             <ul className="cluster-settings-servers">
-              {rows.map((server, index) => (
+              {rows.map((server) => (
                 <li part="card" key={server.id}>
                   <IconServer part="card.icon" size={22} aria-hidden="true" />
                   <div>
                     <strong part="card.title">{server.local ? preferences.serverName : server.name}</strong>
-                    {server.local || !states[index] ? <span>This server</span> : <ServerStateLabel state={states[index]} />}
+                    {server.local ? <span>This server</span> : <KnownState state={stateOf(server)} />}
                     {server.local || !server.url ? null : <span>{server.url.replace(/^https:\/\//i, '')}</span>}
                     {server.url.toLowerCase().startsWith('http://') ? (
                       <span className="cluster-server-http">HTTP · Unencrypted private LAN</span>
@@ -432,6 +445,16 @@ export function ClusterSettings() {
           </div>
         </ClusterSection>
       )}
+      {cluster.data && others.length && (canManage || equal) ? (
+        <ClusterSection id="arrangement" title="Who is in charge" description="Apps and accounts stay on their own server.">
+          <ClusterArrangementSettings cluster={cluster.data} localName={preferences.serverName} />
+        </ClusterSection>
+      ) : null}
+      {others.length ? (
+        <ClusterSection id="assistant" title="Assistant" description="What the assistant on another server may do on this one.">
+          <ClusterAssistantSettings others={others} />
+        </ClusterSection>
+      ) : null}
       {canManage && pairingOpen ? (
         <ClusterSection
           id="pair"
@@ -651,7 +674,7 @@ export function ClusterSettings() {
         onClose={closeInvite}
         onGenerate={createInvite}
       />
-      <ClusterSyncSettings />
+      {equal ? null : <ClusterSyncSettings />}
       {pairing.connection ? (
         <ClusterRemoteAccountDialog
           key={pairing.connection.value.pendingId}

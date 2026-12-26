@@ -1,332 +1,139 @@
-import { randomUUID } from 'node:crypto';
-import { PassThrough, Readable } from 'node:stream';
+import { randomBytes, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
+import { buffer } from 'node:stream/consumers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ReceiverRequestService } from './receiver-request.service';
+import { ephemeral } from './transfer-channel';
 import { transferLimits } from './transfer-transport';
 
-const sourceCredentials = { password: 'example source account password', totpCode: '123456' };
-const destinationCredentials = { password: 'example destination password' };
-const sourceAddress = '192.168.20.10';
-const destinationAddress = '192.168.20.11';
-const target = Object.freeze({
-  origin: 'https://source.example.test',
-  hostname: 'source.example.test',
-  address: sourceAddress,
-  family: 4,
-  port: '443',
-});
-const bytes = Buffer.alloc(96, 7);
+const address = '192.168.20.10';
+const credentials = { password: 'example account password' };
+const auth = { verifySensitiveAction: vi.fn() };
+const backups = { startTransferExport: vi.fn() };
 let source: ReceiverRequestService;
-let destination: ReceiverRequestService;
-let backups: { startTransferExport: ReturnType<typeof vi.fn> };
-let auth: { verifySensitiveAction: ReturnType<typeof vi.fn> };
-let imports: {
-  create: ReturnType<typeof vi.fn>;
-  remove: ReturnType<typeof vi.fn>;
-  receive: ReturnType<typeof vi.fn>;
-  cancel: ReturnType<typeof vi.fn>;
-};
-let transport: { resolve: ReturnType<typeof vi.fn>; json: ReturnType<typeof vi.fn>; download: ReturnType<typeof vi.fn> };
-let grant: {
-  requestId: string;
-  backupId: string;
-  ready: Promise<{ bytes: number }>;
-  progress: ReturnType<typeof vi.fn>;
-  open: ReturnType<typeof vi.fn>;
-  cancel: ReturnType<typeof vi.fn>;
-};
-const peerInput = () => ({ version: 1, nonce: randomUUID(), destinationFingerprint: 'a'.repeat(64) });
-const peerBody = (value: ReturnType<ReceiverRequestService['peerRequest']>) => ({
-  version: 1,
-  requestId: value.id,
-  nonce: value.nonce,
-  token: value.token,
-  destinationFingerprint: value.destinationFingerprint,
-});
-async function settle() {
-  for (let count = 0; count < 8; count++) await Promise.resolve();
-}
-function instance() {
-  return new ReceiverRequestService(...([backups, imports, auth, transport] as unknown as ConstructorParameters<typeof ReceiverRequestService>));
-}
 beforeEach(() => {
-  auth = { verifySensitiveAction: vi.fn().mockResolvedValue({ id: 1 }) };
-  grant = {
-    requestId: '',
-    backupId: randomUUID(),
-    ready: Promise.resolve({ bytes: bytes.length }),
-    progress: vi.fn().mockReturnValue({ stage: 'encrypting', completedBytes: 10, totalBytes: 100 }),
-    open: vi.fn().mockImplementation(async () => ({ stream: Readable.from([bytes]), bytes: bytes.length })),
-    cancel: vi.fn().mockResolvedValue(undefined),
-  };
-  backups = {
-    startTransferExport: vi.fn().mockImplementation(async (_owner, _credentials, _key, id) => {
-      grant.requestId = id;
-      return grant;
-    }),
-  };
-  imports = {
-    create: vi.fn().mockImplementation(async () => ({ id: randomUUID() })),
-    remove: vi.fn().mockResolvedValue({ removed: true }),
-    cancel: vi.fn().mockResolvedValue({ status: 'cancelled' }),
-    receive: vi.fn().mockImplementation(async (_id, stream: Readable, count: string) => {
-      const received: Buffer[] = [];
-      for await (const chunk of stream) received.push(Buffer.from(chunk));
-      expect(Buffer.concat(received)).toEqual(bytes);
-      expect(count).toBe(String(bytes.length));
-      return { status: 'uploaded' };
-    }),
-  };
-  transport = { resolve: vi.fn().mockResolvedValue(target), json: vi.fn(), download: vi.fn() };
-  source = instance();
-  destination = instance();
-  transport.json.mockImplementation(async (_target, endpoint, body) => {
-    if (endpoint === 'request') return source.peerRequest(body, destinationAddress);
-    if (endpoint === 'request-status') return source.peerStatus(body, destinationAddress);
-    if (endpoint === 'request-cancel') return source.peerCancel(body, destinationAddress);
-    throw new Error('Unexpected endpoint');
-  });
-  transport.download.mockImplementation(async (_target, body) => (await source.peerFile(body, destinationAddress)).stream);
+  vi.resetAllMocks();
+  source = new ReceiverRequestService(backups as never, {} as never, auth as never, {} as never);
 });
 afterEach(async () => {
-  await Promise.allSettled([source.onModuleDestroy(), destination.onModuleDestroy()]);
+  await source.onModuleDestroy();
   vi.useRealTimers();
 });
 
-it('requests a new source backup, binds fresh approval to the source operator, and streams only encrypted bytes into the owned import', async () => {
-  const requested = await destination.create(2, target.origin, destinationCredentials, true);
-  expect(imports.create).toHaveBeenCalledWith(2, destinationCredentials);
-  const incoming = source.list(1).incoming[0];
-  if (!incoming) throw new Error('Expected incoming request');
+function pair(receiver = ephemeral()) {
+  const offer = source.peerRequest({ version: 2, commit: receiver.commit }, address);
+  const { id, key } = offer;
+  const channel = receiver.agree(id, key, receiver.key, receiver.opening, 'receiver');
+  const proof = channel.request(id, 'status');
+  const reveal = { id, key: receiver.key, opening: receiver.opening, proof };
+  const state = channel.read(source.reveal(reveal, address), proof.seq);
+  expect(state).toMatchObject({ status: 'awaiting-approval' });
+  expect(state).not.toHaveProperty('digits');
+  return { channel, id, reveal, offer };
+}
+
+it('only accepts one opening and fresh authenticated controls from the paired private peer', async () => {
+  const { channel, id, reveal } = pair();
+  expect(() => source.reveal(reveal, address)).toThrow();
+  const request = channel.request(id, 'status');
+  expect(() => source.peerStatus(request, '192.168.1.2')).toThrow();
+  expect(() => source.peerCancel(request, address)).toThrow();
+  const reply = source.peerStatus(request, address);
+  expect(channel.read(reply, request.seq)).toMatchObject({ status: 'awaiting-approval' });
+  expect(() => source.peerStatus(request, address)).toThrow();
+  expect(() => channel.read(reply, request.seq + 1)).toThrow();
+  await expect(source.peerFile(channel.request(id, 'file'), address)).rejects.toThrow();
   expect(backups.startTransferExport).not.toHaveBeenCalled();
-  await source.approve(incoming.id, 1, sourceCredentials, requested.destinationFingerprint, 'source-account-password');
-  expect(backups.startTransferExport).toHaveBeenCalledWith(1, sourceCredentials, sourceCredentials.password, incoming.id, expect.any(Number));
-  await settle();
-  destination.start(requested.id, 2, requested.sourceFingerprint, true);
-  await vi.waitFor(() => expect(destination.list(2).outgoing[0]?.status).toBe('complete'));
-  expect(imports.receive).toHaveBeenCalledWith(requested.importId, expect.any(Readable), String(bytes.length));
-  expect(source.list(1).incoming[0]?.status).toBe('complete');
-  expect(source.list(3).incoming).toEqual([]);
-  expect(destination.list(3).outgoing).toEqual([]);
-  const publicState = JSON.stringify([source.list(1), destination.list(2), transport.json.mock.calls.map((call) => call[2])]);
-  expect(publicState).not.toContain(sourceCredentials.password);
-  expect(publicState).not.toContain(destinationCredentials.password);
-  expect(destination.list(2).outgoing[0]?.requiresReview).toBe(true);
 });
-it('requires explicit local request and fingerprint consent and rejects unrelated source/owner selectors', async () => {
-  await expect(destination.create(2, target.origin, destinationCredentials, false)).rejects.toThrow('Confirm');
-  expect(transport.resolve).not.toHaveBeenCalled();
-  const requested = await destination.create(2, target.origin, destinationCredentials, true);
-  expect(() => destination.start(requested.id, 3, requested.sourceFingerprint, true)).toThrow('unavailable');
-  expect(() => destination.start(requested.id, 2, '0'.repeat(64), true)).toThrow('fingerprint');
-  expect(() => destination.start(requested.id, 2, requested.sourceFingerprint, false)).toThrow('fingerprint');
-  for (const extra of [{ callbackUrl: 'https://other.example' }, { password: sourceCredentials.password }, { ownerId: 1 }])
-    expect(() => source.peerRequest({ ...peerInput(), ...extra }, '192.168.20.99')).toThrow();
-  expect(() => source.peerRequest(peerInput(), '203.0.113.10')).toThrow();
-});
-it('binds every peer operation to nonce, capability, destination fingerprint and the validated private peer IP', () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  const body = peerBody(value);
-  for (const mutation of [
-    { token: 'b'.repeat(64) },
-    { nonce: randomUUID() },
-    { requestId: randomUUID() },
-    { destinationFingerprint: 'b'.repeat(64) },
-    { ownerId: 1 },
-  ])
-    expect(() => source.peerStatus({ ...body, ...mutation }, destinationAddress)).toThrow();
-  expect(() => source.peerStatus(body, '192.168.20.12')).toThrow();
-  expect(source.peerStatus(body, destinationAddress).status).toBe('awaiting-approval');
-  expect(JSON.stringify(source.list(1))).not.toContain(value.token);
-});
-it('reserves approval before awaiting export auth and prevents a second operator from approving or cancelling it', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  let approve!: (value: typeof grant) => void;
-  backups.startTransferExport.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        approve = resolve;
-      }),
-  );
-  const pending = source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password');
-  await expect(source.approve(value.id, 3, sourceCredentials, value.destinationFingerprint, 'source-account-password')).rejects.toThrow();
-  grant.requestId = value.id;
-  approve(grant);
-  await pending;
-  await settle();
-  expect(backups.startTransferExport).toHaveBeenCalledTimes(1);
-  await expect(source.cancelIncoming(value.id, 3)).rejects.toThrow();
-  expect(source.list(3).incoming).toEqual([]);
-});
-it('failed authentication releases only the approval reservation, while explicit rejection never starts an export', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  backups.startTransferExport.mockRejectedValueOnce(new Error('Denied'));
-  await expect(source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password')).rejects.toThrow('Denied');
-  expect(source.list(1).incoming[0]?.status).toBe('awaiting-approval');
-  await source.reject(value.id, 3, sourceCredentials);
-  expect(auth.verifySensitiveAction).toHaveBeenCalledWith(3, sourceCredentials.password, sourceCredentials.totpCode);
+
+it('rejects a substituted opening and displays nothing before proof of possession', () => {
+  const first = ephemeral();
+  const second = ephemeral();
+  const offer = source.peerRequest({ version: 2, commit: first.commit }, address);
+  expect(() => source.reveal({ id: offer.id, key: second.key, opening: second.opening }, address)).toThrow();
   expect(source.list(1).incoming).toEqual([]);
-  expect(source.list(3).incoming[0]?.status).toBe('rejected');
-  await expect(source.peerFile(peerBody(value), destinationAddress)).rejects.toThrow();
 });
-it('a cancellation while fresh authentication is pending cancels the returned grant and cannot resurrect approval', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  let approve!: (value: typeof grant) => void;
-  backups.startTransferExport.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        approve = resolve;
-      }),
-  );
-  const pending = source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password');
-  await source.peerCancel(peerBody(value), destinationAddress);
-  grant.requestId = value.id;
-  approve(grant);
-  await expect(pending).rejects.toThrow('unavailable');
-  expect(grant.cancel).toHaveBeenCalledTimes(1);
-  expect(source.peerStatus(peerBody(value), destinationAddress).status).toBe('cancelled');
-});
-it('accepts eight-character archive keys and keeps explicit encryption choices distinct', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  await expect(source.approve(value.id, 1, { password: 'short' }, value.destinationFingerprint, 'source-account-password')).rejects.toThrow(
-    '8 and 1024',
-  );
+
+it('two independent pairings with substituted keys display different digits and cannot authorize an export', async () => {
+  const receiver = ephemeral();
+  const substitute = ephemeral();
+  const { id, channel, offer } = pair(substitute);
+  const other = ephemeral();
+  const screen = receiver.agree(id, other.key, receiver.key, receiver.opening, 'receiver');
+  expect(offer.key).not.toBe(other.key);
+  expect(source.list(1).incoming[0]?.digits).toBe(channel.digits);
+  expect(screen.digits).not.toBe(channel.digits);
+  await expect(source.approve(id, 1, credentials, screen.digits)).rejects.toThrow('digits do not match');
+  await source.reject(id, 1, credentials);
+  const request = channel.request(id, 'status');
+  expect(channel.read(source.peerStatus(request, address), request.seq)).toMatchObject({ status: 'rejected' });
+  await expect(source.peerFile(channel.request(id, 'file'), address)).rejects.toThrow();
   expect(backups.startTransferExport).not.toHaveBeenCalled();
-  await expect(
-    source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password', 'unused phrase'),
-  ).rejects.toThrow('one');
-  await source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'separate-passphrase', '12345678');
-  expect(backups.startTransferExport.mock.calls[0]?.[2]).toBe('12345678');
-  expect(source.list(1).incoming[0]?.encryption).toBe('separate-passphrase');
 });
-it('uses an eight-character source account password as the transfer archive key', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  const credentials = { password: '12345678' };
-  await source.approve(value.id, 1, credentials, value.destinationFingerprint, 'source-account-password');
-  expect(backups.startTransferExport).toHaveBeenCalledWith(1, credentials, credentials.password, value.id, expect.any(Number));
+
+it('reserves one approval, binds ownership and can stop while exporting', async () => {
+  const { id, channel } = pair();
+  const cancel = vi.fn(async () => {});
+  backups.startTransferExport.mockResolvedValue({ requestId: id, ready: new Promise(() => {}), progress: () => ({ stage: 'copy' }), cancel });
+  const approval = source.approve(id, 1, credentials, channel.digits);
+  await expect(source.approve(id, 2, credentials, channel.digits)).rejects.toThrow();
+  await approval;
+  expect(source.list(2).incoming).toHaveLength(0);
+  expect(() => source.cancelIncoming(id, 2)).toThrow();
+  source.cancelIncoming(id, 1);
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(source.list(1).incoming[0]?.status).toBe('cancelled');
 });
-it('expired, failed and restarted requests cannot open stale grants or be approved again', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  const originalNow = Date.now();
-  vi.spyOn(Date, 'now').mockReturnValue(originalNow + transferLimits.pendingMs + 1);
-  expect(source.peerStatus(peerBody(value), destinationAddress).status).toBe('expired');
-  await expect(source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password')).rejects.toThrow();
-  vi.restoreAllMocks();
-  const fresh = instance();
-  expect(() => fresh.peerStatus(peerBody(value), destinationAddress)).toThrow();
-  await fresh.onModuleDestroy();
+
+it('expires unapproved requests and limits outstanding commitments', () => {
+  vi.useFakeTimers();
+  const { id } = pair();
+  const offer = { version: 2, commit: ephemeral().commit };
+  expect(() => source.peerRequest(offer, address)).toThrow();
+  expect(() => source.peerRequest(offer, '8.8.8.8')).toThrow();
+  for (let i = 1; i < transferLimits.offers; i++) source.peerRequest({ version: 2, commit: ephemeral().commit }, `192.168.1.${i}`);
+  expect(() => source.peerRequest(offer, '192.168.2.2')).toThrow();
+  vi.advanceTimersByTime(transferLimits.pendingMs + 1);
+  expect(source.list(1).incoming[0]).toMatchObject({ id, status: 'expired' });
 });
-it('source export failure is terminal and never permits a file claim', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  grant.ready = Promise.reject(new Error('Export aborted'));
-  void grant.ready.catch(() => undefined);
-  await source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password');
-  await settle();
-  expect(source.list(1).incoming[0]?.status).toBe('failed');
-  await expect(source.peerFile(peerBody(value), destinationAddress)).rejects.toThrow();
-  expect(grant.open).not.toHaveBeenCalled();
+
+it('rejects changed, missing, repeated, reordered or truncated records and a missing or repeated end mark', async () => {
+  const a = ephemeral();
+  const b = ephemeral();
+  const id = randomUUID();
+  const sender = a.agree(id, a.key, b.key, b.opening, 'sender');
+  const receiver = b.agree(id, a.key, b.key, b.opening, 'receiver');
+  const bytes = randomBytes(2 * 256 * 1024 + 13);
+  const stream = sender.stream(1, 0, bytes.length);
+  const chunks = await Array.fromAsync(stream.records(Readable.from([bytes]), true, vi.fn()));
+  const [first, second, last, end] = chunks as [Buffer, Buffer, Buffer, Buffer];
+  const read = (pieces: Buffer[], attempt = 1) =>
+    buffer(Readable.from(receiver.stream(attempt, 0, bytes.length).records(Readable.from(pieces), false, vi.fn())));
+  expect(Buffer.concat(chunks).length).toBe(stream.length);
+  expect((await read(chunks)).equals(bytes)).toBe(true);
+  const changed = Buffer.from(first);
+  changed[0] = (changed[0] ?? 0) ^ 1;
+  for (const pieces of [
+    [changed, second, last, end],
+    [second, last, end],
+    [first, first, last, end],
+    [second, first, last, end],
+    [first, second, last],
+    [first, second, last, end, end],
+    [first.subarray(1)],
+  ])
+    await expect(read(pieces)).rejects.toThrow();
+  await expect(read(chunks, 2)).rejects.toThrow();
 });
-it('a file claim is one-use and a disconnected source stream closes its underlying archive', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  await source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password');
-  await settle();
-  const input = new PassThrough();
-  grant.open.mockResolvedValueOnce({ stream: input, bytes: bytes.length });
-  const claimed = await source.peerFile(peerBody(value), destinationAddress);
-  await expect(source.peerFile(peerBody(value), destinationAddress)).rejects.toThrow();
-  claimed.stream.destroy();
-  await settle();
-  await new Promise((resolve) => setImmediate(resolve));
-  expect(input.destroyed).toBe(true);
-  expect(source.list(1).incoming[0]?.status).toBe('failed');
-});
-it('refuses a fifth unfinished source request and frees its place when one ends', () => {
-  const requests = Array.from({ length: 4 }, (_, count) => source.peerRequest(peerInput(), `192.168.20.${30 + count}`));
-  expect(() => source.peerRequest(peerInput(), '192.168.20.99')).toThrow('existing source transfer');
-  const first = requests[0];
-  if (!first) throw new Error('Expected a request');
-  source.peerCancel(peerBody(first), '192.168.20.30');
-  expect(() => source.peerRequest(peerInput(), '192.168.20.99')).not.toThrow();
-  expect(source.list(1).incoming).toHaveLength(5);
-});
-it('counts destination requests that are still being created', async () => {
-  let open!: () => void;
-  transport.resolve.mockReturnValue(
-    new Promise((resolve) => {
-      open = () => resolve(target);
-    }),
-  );
-  const pending = Array.from({ length: 16 }, () => destination.create(2, target.origin, destinationCredentials, true));
-  await expect(destination.create(2, target.origin, destinationCredentials, true)).rejects.toThrow('existing transfers');
-  transport.json.mockRejectedValue(new Error('source offline'));
-  open();
-  await Promise.allSettled(pending);
-  expect(imports.remove).toHaveBeenCalledTimes(16);
-  await expect(destination.create(2, target.origin, destinationCredentials, true)).rejects.toThrow('source offline');
-});
-it('bounds each private peer to one pending request and refuses malformed or oversized peer bodies', () => {
-  source.peerRequest(peerInput(), destinationAddress);
-  expect(() => source.peerRequest(peerInput(), destinationAddress)).toThrow('existing request');
-  expect(() => source.peerRequest({ version: 1, nonce: 'a'.repeat(2048), destinationFingerprint: 'b'.repeat(64) }, '192.168.20.99')).toThrow();
-  expect(() => source.peerRequest({ ...peerInput(), version: 2 }, '192.168.20.99')).toThrow();
-});
-it('receives one backup at a time and frees the lease after cancellation', async () => {
-  let sources = 0;
-  transport.json.mockImplementation(async (_target, endpoint, body) => {
-    const address = `192.168.20.${40 + sources}`;
-    if (endpoint === 'request') return source.peerRequest(body, `192.168.20.${40 + ++sources}`);
-    return endpoint === 'request-cancel' ? source.peerCancel(body, '192.168.20.41') : source.peerStatus(body, address);
-  });
-  const first = await destination.create(2, target.origin, destinationCredentials, true);
-  const second = await destination.create(2, target.origin, destinationCredentials, true);
-  destination.start(first.id, 2, first.sourceFingerprint, true);
-  expect(() => destination.start(second.id, 2, second.sourceFingerprint, true)).toThrow('current transfer');
-  expect(destination.list(2).outgoing[1]?.canStart).toBe(true);
-  await destination.cancelOutgoing(first.id, 2);
-  expect(() => destination.start(second.id, 2, second.sourceFingerprint, true)).not.toThrow();
-  await destination.cancelOutgoing(second.id, 2);
-});
-it('cancellation during a pending archive open never returns a stream or rewrites the terminal cancellation', async () => {
-  const value = source.peerRequest(peerInput(), destinationAddress);
-  await source.approve(value.id, 1, sourceCredentials, value.destinationFingerprint, 'source-account-password');
-  await settle();
-  let finish!: (opened: { stream: Readable; bytes: number }) => void;
-  grant.open.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = resolve;
-      }),
-  );
-  const pending = source.peerFile(peerBody(value), destinationAddress);
-  await source.peerCancel(peerBody(value), destinationAddress);
-  const input = new PassThrough();
-  finish({ stream: input, bytes: bytes.length });
-  await expect(pending).rejects.toThrow('unavailable');
-  expect(input.destroyed).toBe(true);
-  expect(source.peerStatus(peerBody(value), destinationAddress).status).toBe('cancelled');
-});
-it.each([
-  {
-    side: 'source',
-    fill: async () => {
-      await source.peerCancel(peerBody(source.peerRequest(peerInput(), destinationAddress)), destinationAddress);
-    },
-    refusal: 'existing source transfer',
-  },
-  {
-    side: 'destination',
-    fill: async () => {
-      const job = await destination.create(2, target.origin, destinationCredentials, true);
-      await destination.cancelOutgoing(job.id, 2);
-      source.onModuleDestroy();
-      source = instance();
-    },
-    refusal: 'existing transfers',
-  },
-])('keeps 16 finished $side requests and reclaims them once they age out', async ({ fill, refusal }) => {
-  for (let index = 0; index < 16; index++) await fill();
-  await expect(fill()).rejects.toThrow(refusal);
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(Date.now() + 2 * transferLimits.transferMs);
-  await expect(fill()).resolves.toBeUndefined();
+
+it('allows another password attempt and keeps an oversized export off the wire', async () => {
+  const { id, channel } = pair();
+  backups.startTransferExport.mockRejectedValueOnce(new Error('Password refused'));
+  await expect(source.approve(id, 1, credentials, channel.digits)).rejects.toThrow('Password refused');
+  const cancel = vi.fn(async () => {});
+  backups.startTransferExport.mockResolvedValue({ requestId: id, ready: Promise.resolve({ bytes: transferLimits.bytes + 1 }), cancel });
+  await source.approve(id, 1, credentials, channel.digits);
+  expect(source.list(1).incoming[0]).toMatchObject({ status: 'failed', totalBytes: null });
+  await expect(source.peerFile(channel.request(id, 'file'), address)).rejects.toThrow();
+  expect(cancel).toHaveBeenCalledOnce();
 });

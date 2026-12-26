@@ -1,3 +1,4 @@
+import { backupRequired } from './assistant-policy';
 import { isAppTool, commandCode } from './assistant-apps';
 import { isPower, powerActions } from './assistant-power';
 import { castAppUrn } from '@/common/helpers/app-helpers';
@@ -87,6 +88,10 @@ export async function approval(
         { label: 'How to return', value: power.resume },
       ]
     : [...review, ...plan.effects];
+  if (backupRequired(tool)) {
+    const index = rows.findIndex((row) => row.label === 'Backup first');
+    rows.splice(index < 0 ? rows.length : index, index < 0 ? 0 : 1, { label: 'Backup first', value: 'Required. Stop if the backup fails.' });
+  }
   if (typeof input.app === 'string') {
     const { app, info, metadata } = await readApp(api, input.app);
     for (const field of info.form_fields ?? []) if (hidesSetting(field)) hidden.add(field.label || field.env_variable);

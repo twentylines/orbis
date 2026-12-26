@@ -3,6 +3,7 @@ import { Suspense, useContext, useEffect, useLayoutEffect, useRef, useState, typ
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useNavigate } from 'react-router';
 import { IconSwitchHorizontal } from '@tabler/icons-react';
+import type { AssistantFrom, ClusterArrangement } from '@runtipi/common/schemas/cluster';
 import { useDesktopDisplay } from './preferences';
 import type { Telemetry } from './telemetry';
 import { useAppContext } from '@/context/app-context';
@@ -11,6 +12,7 @@ import { useHostUpdateWatch } from './host-update-watch';
 import { coreWatchIsActive, coreUpdateTitle } from './core-update-state';
 import { TrayFormContext } from './tray-form';
 import { ClusterContext } from './cluster-context';
+import { seenFromHere } from './cluster-data';
 import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
 import './cluster.css';
@@ -29,6 +31,8 @@ export type ClusterServer = {
   local: boolean;
   certificateSha256?: string;
   pairing?: string;
+  /** What the assistant of that server may do on this one. */
+  assistantFrom?: AssistantFrom;
 };
 export type Cluster = {
   id: string;
@@ -36,6 +40,11 @@ export type Cluster = {
   role: 'standalone' | 'admin' | 'member';
   localId: string;
   servers: ClusterServer[];
+  /** This server is the one the others were paired with. `role` says who may manage the others, which among equal servers is every one. */
+  isMain?: boolean;
+  arrangement?: ClusterArrangement;
+  /** Every paired server, also those that cannot be managed from here. */
+  others?: ClusterServer[];
   /** On a member. `apps` is set when the admin server lets this one open its apps. */
   admin?: { id: string; name: string; apps?: boolean; pairing?: string };
 };
@@ -72,7 +81,7 @@ export function ClusterProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate();
   const cluster = useQuery({
     queryKey: clusterQueryKey,
-    queryFn: () => clusterRequest<Cluster>(''),
+    queryFn: () => clusterRequest<Cluster>('').then(seenFromHere),
     staleTime: 15_000,
     refetchInterval: 30_000,
     refetchIntervalInBackground: false,

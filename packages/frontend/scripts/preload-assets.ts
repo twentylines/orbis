@@ -19,7 +19,7 @@ export function collectPreloadAssets(manifest: RouteManifest, html: string) {
       if (!route?.module) throw new Error(`Missing route ${id} in route manifest.`);
       return [route.module, ...(route.imports ?? []), ...(route.css ?? [])];
     });
-    return [...new Set(all)].filter((file) => !listed.has(file));
+    return [...new Set(all.map((file) => file.replace(/#$/, '')))].filter((file) => !listed.has(file));
   };
   const shell = files(['components/routes/authenticated-route']);
   if (!shell.length) throw new Error('No shell assets found to preload.');

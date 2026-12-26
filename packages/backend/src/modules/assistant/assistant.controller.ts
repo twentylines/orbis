@@ -1,9 +1,10 @@
+import { AuthService } from '../auth/auth.service';
 import { UUID_V4 } from '@/common/values';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
 import { CacheService } from '@/core/cache/cache.service';
 import { prepareTransport, requestStream } from '@/core/sse/session-stream';
 import { SSEService } from '@/core/sse/sse.service';
-import { Body, Controller, Delete, Get, Header, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, ForbiddenException, Get, Header, Param, Post, Put, Req, Res, Sse, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
 import { type } from 'arktype';
 import type { Request, Response } from 'express';
@@ -12,9 +13,13 @@ import { requirePerson } from '../agent-access/agent-access.controller';
 import { AuthGuard } from '../auth/auth.guard';
 import { AssistantService } from './assistant.service';
 
-const modes = "'ask' | 'auto' | 'full'" as const;
+const modes = "'ask' | 'auto' | 'full' | 'unattended'" as const;
 class AssistantModeDto extends createArkDto(type({ mode: modes }).onUndeclaredKey('reject'), { name: 'AssistantModeDto' }) {}
 class AssistantFullDto extends createArkDto(type({ allow: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantFullDto' }) {}
+class AssistantUnattendedDto extends createArkDto(
+  type({ allow: 'boolean', 'password?': '1 <= string <= 1024', 'totpCode?': 'string <= 16' }).onUndeclaredKey('reject'),
+  { name: 'AssistantUnattendedDto' },
+) {}
 const askSchema = type({
   'mode?': modes,
   'conversation?': UUID_V4,
@@ -55,6 +60,7 @@ export class AssistantController {
     private readonly assistant: AssistantService,
     private readonly cache: CacheService,
     private readonly events: SSEService,
+    private readonly auth: AuthService,
   ) {}
 
   @Get()
@@ -125,6 +131,17 @@ export class AssistantController {
   async removeAssistantConversation(@Req() request: Request, @Param('id') id: string) {
     await this.assistant.remove(id, person(request));
     return { removed: true };
+  }
+
+  @Post('unattended')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async unattended(@Req() request: Request, @Body() body: AssistantUnattendedDto) {
+    const id = person(request);
+    if (body.allow) {
+      if (!body.password) throw new ForbiddenException('Confirm your password first.');
+      await this.auth.verifySensitiveAction(id, body.password, body.totpCode);
+    }
+    return this.assistant.full(id, body.allow, 'unattended');
   }
 
   @Post('full')

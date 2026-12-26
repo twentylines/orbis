@@ -1,0 +1,331 @@
+import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
+import { randomUUID } from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import os from 'node:os';
+import { fromAny } from '@total-typescript/shoehorn';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mock } from 'vitest-mock-extended';
+import type { ConfigurationService } from '@/core/config/configuration.service';
+import type { LoggerService } from '@/core/logger/logger.service';
+import { AgentApi } from '../agent-access/agent-api';
+import { McpService } from '../agent-access/mcp.service';
+import { AssistantPeer, type PeerPlan, type PeerResult, servers } from '../assistant/assistant-peer';
+import { AssistantRunner } from '../assistant/assistant-runner';
+import { automatic } from '../assistant/assistant-policy';
+import { Secrets } from '../assistant/assistant-secrets';
+import { DesktopPreferencesService, DEFAULT_DESKTOP_PREFERENCES } from '../desktop-preferences/desktop-preferences.service';
+import type { UserRepository } from '../user/user.repository';
+import { clusterTlsFixture } from './cluster-tls.fixture';
+import { joinCluster } from './cluster.fixture';
+import { ClusterStateService } from './cluster-state.service';
+import { ClusterGroupService } from './cluster-group.service';
+import { ClusterSyncService } from './cluster-sync.service';
+import { ClusterService } from './cluster.service';
+import { clusterRequest, ClusterNotCarriedOutException } from './cluster-transport';
+
+vi.unmock('node:fs');
+vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
+let root: string;
+const log = vi.fn();
+const logger = fromAny<LoggerService, unknown>({ info: log, warn: log });
+const users = fromAny<UserRepository, unknown>({ getFirstOperator: async () => ({ id: 1 }), getUserDtoById: async () => ({ operator: true }) });
+const run = vi.fn();
+const conversation = randomUUID();
+let cut: 'before' | 'after' | undefined;
+let old: string | undefined;
+const away = new Set<string>();
+
+async function server(name: string) {
+  const url = `https://${name}.local`;
+  const config = fromAny<ConfigurationService, unknown>({
+    get: (key: string) =>
+      key === 'directories' ? { dataDir: path.join(root, name) } : key === 'userSettings' ? { localDomain: `${name}.local` } : false,
+  });
+  const state = new ClusterStateService(config);
+  const { id } = await state.read();
+  await state.transaction((s) => {
+    s.serverName = name;
+  });
+  const prefs = new DesktopPreferencesService(config);
+  const apps = fromAny<ConstructorParameters<typeof AutomaticUpdatesService>[4], unknown>({
+    getApps: async () => [{ appName: 'private-inventory', appStoreSlug: 'store' }],
+  });
+  const updates = new AutomaticUpdatesService(config, mock(), mock(), mock(), apps, mock(), mock(), logger, mock());
+  const themes = { choice: async () => ({ theme: null, scheme: null, mode: null }) };
+  const sync = new ClusterSyncService(state, mock(), prefs, updates, users, config, logger, fromAny(themes));
+  const getLocalCertificate = vi.fn(async (): Promise<string> => {
+    throw new Error('No certificate');
+  });
+  const group = new ClusterGroupService(state, users, sync, config, logger, fromAny({ getLocalCertificate }));
+  const deps: unknown[] = Array.from({ length: 20 });
+  deps[0] = state;
+  deps[10] = { plan: async () => ({ name }) };
+  deps[19] = group;
+  const api = new ClusterService(...(deps as ConstructorParameters<typeof ClusterService>));
+  const mcp = new McpService(mock(), fromAny({ getTranslation: async () => ({}) }), logger);
+  const runner = new AssistantRunner(mcp, logger, mock(), () => mock());
+  const assistant = new AssistantPeer(state, users, mock(), mock(), mcp, () => mock(), runner, logger, 3000);
+  state.assistant = (from, pairing, body) => assistant.receive(from, pairing, body);
+  return { id, name, url, state, api, prefs, group, updates, getLocalCertificate };
+}
+let a: Awaited<ReturnType<typeof server>>;
+let b: typeof a;
+let c: typeof a;
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), 'paired-group-'));
+  [a, b, c] = await Promise.all([server('amber'), server('blue'), server('cyan')]);
+  await a.state.create('Home', a.name);
+  for (const peer of [b, c]) {
+    const secret = randomUUID().replaceAll('-', '').repeat(2);
+    await joinCluster(peer.state, { id: a.id, name: a.name, secret });
+    await a.state.transaction((s) => {
+      s.peers.push({ id: peer.id, name: peer.name, secret, url: peer.url, insecureLan: false });
+    });
+  }
+  vi.mocked(clusterRequest).mockImplementation(async (url, _path, raw, headers) => {
+    const target = [a, b, c].find((s) => s.url === url);
+    const body = JSON.parse(JSON.stringify(raw));
+    if (!target || away.has(target.id)) throw new ClusterNotCarriedOutException('offline', 'unreachable');
+    if (target.id === old && body.action === 'group') throw new ClusterNotCarriedOutException('Unsupported cluster request.', 'refused');
+    if (body.op === 'execute' && cut === 'before') throw new Error('connection lost');
+    const answer = await target.api.peer(headers ?? {}, body);
+    if (body.op === 'execute' && cut === 'after') throw new Error('connection lost');
+    return answer;
+  });
+  await a.group.tick();
+});
+afterEach(async () => {
+  for (const node of [a, b, c]) node.updates.onModuleDestroy();
+  vi.restoreAllMocks();
+  vi.clearAllMocks();
+  away.clear();
+  cut = old = undefined;
+  await fs.rm(root, { recursive: true, force: true });
+});
+const equal = () => a.group.change(1, { arrangement: 'equal', mainId: a.id });
+const command = (from: typeof a, to: typeof a) => from.api.command(to.id, 'plan-orbis');
+
+it('uses direct links, settles concurrent changes, catches up, switches main and recovers from loss', async () => {
+  await expect(command(b, c)).rejects.toThrow();
+  await expect(command(a, c)).resolves.toEqual({ name: c.name });
+  expect((await b.state.read()).peers).toHaveLength(2);
+  await equal();
+  await Promise.all([b.group.tick(), c.group.tick(), a.group.tick()]);
+  await expect(command(b, c)).resolves.toEqual({ name: c.name });
+  await expect(command(c, a)).resolves.toEqual({ name: a.name });
+  away.add(c.id);
+  const preset = a.id > b.id ? 'forest' : 'blush';
+  await Promise.all([
+    a.prefs.write(1, { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'forest', serverName: 'private' }),
+    b.prefs.write(1, { ...DEFAULT_DESKTOP_PREFERENCES, preset: 'blush' }),
+  ]);
+  await Promise.all([a.group.tick(), b.group.tick()]);
+  for (const peer of [a, b]) expect((await peer.prefs.readSelected(1)).preset).toBe(preset);
+  expect((await c.prefs.readSelected(1)).preset).not.toBe(preset);
+  away.clear();
+  await c.group.tick();
+  expect((await c.prefs.readSelected(1)).preset).toBe(preset);
+  expect(JSON.stringify((await c.state.read()).replica)).not.toContain('private');
+  const replica = (await c.state.read()).replica;
+  await c.group.tick();
+  expect((await c.state.read()).replica).toEqual(replica);
+  await b.group.change(1, { arrangement: 'main', mainId: c.id });
+  await c.group.tick();
+  await expect(command(a, b)).rejects.toThrow();
+  await expect(command(c, a)).resolves.toEqual({ name: a.name });
+  await expect(b.group.change(1, { arrangement: 'main', mainId: b.id })).rejects.toThrow('Change this on cyan');
+  await c.group.change(1, { arrangement: 'equal' });
+  away.add(c.id);
+  await expect(b.group.change(1, { arrangement: 'main', mainId: b.id })).rejects.toThrow('two main servers');
+  await expect(b.group.change(2, { arrangement: 'main', mainId: b.id, replaceLostMain: c.id })).rejects.toThrow('owner');
+  await b.group.change(1, { arrangement: 'main', mainId: b.id, replaceLostMain: c.id });
+  await expect(command(b, a)).resolves.toEqual({ name: a.name });
+  away.clear();
+  await c.group.tick();
+  expect((await c.state.describe()).mainId).toBe(b.id);
+  await c.state.leave();
+  expect((await c.prefs.readSelected(1)).preset).toBe(preset);
+  expect((await c.state.read()).peers).toEqual([]);
+});
+
+it('refuses older Orbis and offline transfers before a change, and teaches an offline member the arrangement', async () => {
+  old = c.id;
+  await expect(equal()).rejects.toThrow('cyan');
+  for (const node of [a, b, c]) expect((await node.state.describe()).arrangement).toBe('main');
+  old = undefined;
+  away.add(c.id);
+  await expect(a.group.change(1, { mainId: c.id, arrangement: 'main' })).rejects.toThrow('online');
+  await equal();
+  expect((await c.state.describe()).arrangement).toBe('main');
+  away.clear();
+  await c.group.tick();
+  expect((await c.state.describe()).arrangement).toBe('equal');
+});
+
+async function send<T>(body: Record<string, unknown>) {
+  const peer = (await a.state.read()).peers[0];
+  if (!peer) throw new Error();
+  return a.state.exchange<T>(peer, { action: 'assistant', ...body });
+}
+const plan = (input: object = { maxBackups: 5 }) =>
+  send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool: 'change_settings', input });
+const review = async () => {
+  const result = await plan();
+  if (!('card' in result)) throw new Error(JSON.stringify(result));
+  return { op: 'execute', confirmed: true, id: result.card.id, revision: result.card.approval?.revision };
+};
+function settings() {
+  let count = 1;
+  vi.spyOn(AgentApi.prototype, 'call').mockImplementation(async (method, path, body) => {
+    if (path === '/api/app-context') return { userSettings: { maxBackups: count } };
+    if (method === 'PATCH' && path === '/api/user-settings') {
+      run(body);
+      return {};
+    }
+    throw new Error('unexpected request');
+  });
+  return () => count++;
+}
+async function status(id: string, state: string) {
+  await vi.waitFor(async () => expect(await send<PeerResult>({ op: 'status', id })).toMatchObject({ state }));
+}
+
+it('requires the receiving owner, enforces all four modes, rejects forwarding and rechecks the destination plan', async () => {
+  const change = settings();
+  expect(await servers(a.state)).toMatchObject([{ assistantFrom: 'ask', online: true }, { assistantFrom: 'ask' }]);
+  expect((await servers(b.state))[0]?.assistantFrom).toBe('nobody');
+  await expect(b.group.access(2, a.id, 'all')).rejects.toThrow('owner');
+  for (const access of ['nobody', 'ask', 'all'] as const) {
+    await b.group.access(1, a.id, access);
+    for (const mode of ['ask', 'auto', 'full', 'unattended'] as const) {
+      const result = await plan();
+      if (access === 'nobody') {
+        expect(result).toHaveProperty('error');
+        continue;
+      }
+      if (!('card' in result)) throw new Error('Missing plan');
+      expect(
+        automatic(
+          mode,
+          result.card,
+          {
+            tool: 'change_settings',
+            input: {},
+            era: '',
+            plan: { targets: [], effects: [] },
+            remote: { id: b.id, access: result.access, pairing: '' },
+          },
+          [],
+        ),
+      ).toBe(mode === 'unattended' && access === 'all');
+    }
+  }
+  expect(await plan({ server: c.id })).toHaveProperty('error');
+  const pending = await review();
+  await b.group.access(1, a.id, 'ask');
+  expect(await send({ ...pending, confirmed: false })).toHaveProperty('error');
+  change();
+  await send(pending);
+  await status(pending.id, 'failed');
+  expect(run).not.toHaveBeenCalled();
+});
+
+it.each(['before', 'after'] as const)('reconciles by id after the wire breaks %s execution without repeating it', async (when) => {
+  settings();
+  const request = await review();
+  cut = when;
+  await expect(send(request)).rejects.toThrow('connection lost');
+  await status(request.id, when === 'before' ? 'failed' : 'done');
+  cut = undefined;
+  await send(request);
+  expect(run).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+  expect(await send({ op: 'status', id: randomUUID() })).toMatchObject({ state: 'unsure' });
+});
+
+it('sends only referenced secrets and masks them on the receiving server', () => {
+  const secrets = new Secrets();
+  const token = secrets.put('login', 'test-private-value');
+  secrets.put('other', 'never-forward');
+  const body = secrets.forPeer('write_app_file', { text: token });
+  expect(body).toEqual([{ name: 'login', value: 'test-private-value' }]);
+  const remote = new Secrets();
+  remote.importValues(body);
+  expect(remote.mask('test-private-value', true)).toBe('[hidden]');
+});
+
+it('shares update defaults and schedules without sending the installed inventory', async () => {
+  await equal();
+  await a.group.tick();
+  await b.updates.update({
+    orbis: { enabled: true, mode: 'scheduled' },
+    apps: { enabled: true },
+    schedule: { time: '04:21' },
+    orbisSchedule: { time: '05:33' },
+  });
+  await b.group.tick();
+  const next = await c.updates.equalSnapshot();
+  expect(next).toMatchObject({ 'app-updates': { enabled: true }, 'orbis-updates': { enabled: true }, schedules: { time: '04:21', orbis: '05:33' } });
+  expect(JSON.stringify(vi.mocked(clusterRequest).mock.calls)).not.toContain('private-inventory');
+});
+
+it('honours Stop before dispatch and refuses a delayed execute', async () => {
+  settings();
+  const request = await review();
+  expect(await send({ op: 'stop', id: request.id })).toMatchObject({ state: 'declined' });
+  await send(request);
+  expect(run).not.toHaveBeenCalled();
+});
+
+it('keeps a failed handoff unchanged and recovers its decision if only the reply is lost', async () => {
+  await equal();
+  const wire = vi.mocked(clusterRequest);
+  const route = wire.getMockImplementation();
+  if (!route) throw new Error('Missing transport.');
+  let delivered = false;
+  wire.mockImplementation(async (...arguments_) => {
+    if ('op' in arguments_[2] && arguments_[2].op === 'decide') {
+      if (delivered) await route(...arguments_);
+      throw new Error('disconnected');
+    }
+    return route(...arguments_);
+  });
+  const transfer = () => b.group.change(1, { arrangement: 'main', mainId: b.id });
+  await expect(transfer()).rejects.toThrow();
+  for (const server of [a, b, c]) expect((await server.state.describe()).mainId).toBe(a.id);
+  delivered = true;
+  await transfer();
+  for (const server of [a, b, c]) expect((await server.state.describe()).mainId).toBe(b.id);
+});
+
+it('never lets a managed server make itself the main one', async () => {
+  const before = { arrangement: 'main', mainId: a.id, counter: 0, author: a.id };
+  const group = { arrangement: 'main', mainId: b.id, counter: 1, author: b.id };
+  const { peers } = await b.state.read();
+  for (const peer of peers)
+    for (const op of ['decide', 'commit', 'hello']) await b.state.exchange(peer, { action: 'group', op, before, group }).catch(() => undefined);
+  await b.state.transaction((state) => {
+    state.group = { ...group, arrangement: 'main' };
+    state.role = 'admin';
+    delete state.admin;
+  });
+  await Promise.all([a.group.tick(), c.group.tick()]);
+  for (const server of [a, c]) expect((await server.state.describe()).mainId).toBe(a.id);
+  await expect(command(b, c)).rejects.toThrow();
+});
+
+it('binds the main server public CA to each direct reverse connection', async () => {
+  const fixture = clusterTlsFixture();
+  try {
+    a.getLocalCertificate.mockResolvedValue(fixture.root);
+    await a.group.tick();
+    const peer = (await b.state.read()).peers.find((p) => p.id === a.id);
+    expect(peer?.tls).toMatchObject({ origin: a.url, memberId: a.id, pem: fixture.root });
+    expect(JSON.stringify(await b.state.describe())).not.toContain('BEGIN CERTIFICATE');
+    await equal();
+    await command(b, a);
+    expect(vi.mocked(clusterRequest).mock.calls.at(-1)?.[5]?.pem).toContain('BEGIN CERTIFICATE');
+  } finally {
+    fixture.remove();
+  }
+});
