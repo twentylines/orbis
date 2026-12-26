@@ -77,12 +77,6 @@ export type BackupSnapshot = {
 export const parseBackupResponse = <T>(schema: (value: unknown) => T | type.errors, value: unknown) =>
   checked(schema, value, 'The server returned an unsupported backup response. Refresh Orbis and try again.');
 
-export function progressPercent(completed: number, total: number | null, settled = false): number | undefined {
-  if (settled) return 100;
-  if (total === null || total <= 0 || !Number.isSafeInteger(total) || !Number.isSafeInteger(completed) || completed < 0) return undefined;
-  return Math.min(99, Math.floor((completed / total) * 100));
-}
-
 export function canRestore(job: ImportJob, now: number): boolean {
   return Boolean(
     job.status === 'reviewed' &&
