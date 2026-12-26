@@ -189,28 +189,25 @@
 }
 .bar-badge,
 .bar-status .desktop-task-badge {
-  position: absolute;
-  top: -7px;
-  right: auto;
-  left: 11px;
-  box-sizing: border-box;
-  min-width: 15px;
-  height: 15px;
-  padding: 0 4px;
+  position: relative;
+  inset: auto;
+  min-width: 0;
+  height: auto;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
-  background: var(--desktop-action);
+  border-radius: 0;
+  background: none;
   box-shadow: none;
-  color: var(--desktop-action-ink);
-  font-size: 0.625rem;
-  font-weight: 700;
-  line-height: 15px;
-  text-align: center;
+  color: inherit;
+  font-size: 0.8125rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
 }
 .bar-status .desktop-task-badge,
 .bar-badge[data-warns] {
-  background: #e9c588;
-  color: #1d1605;
+  background: none;
+  color: var(--bar-warning);
 }
 .bar-clock {
   font-variant-numeric: tabular-nums;
@@ -493,12 +490,18 @@
 .bar-task:not([data-tone="running"]):has(> .bar-task-side:not(:empty)) > .bar-roll {
   right: 38px;
 }
+.bar-pill .bar-task:has(.bar-task-more) > .bar-roll {
+  right: var(--bar-side);
+}
 .bar-pill:not([data-tight]) .bar-roll > span {
   max-width: none;
 }
 .bar-task-side {
   top: 50%;
   right: 13px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
   height: 20px;
   margin-top: -10px;
   color: var(--desktop-muted);
@@ -530,30 +533,6 @@ svg.bar-task-mark:not(.tabler-icon) {
 .bar-task[data-tone="failed"] :is(.bar-task-mark, .bar-task-icon[data-glyph]) {
   color: var(--bar-warning);
 }
-.bar-task-count {
-  position: absolute;
-  top: -7px;
-  right: -7px;
-  box-sizing: border-box;
-  min-width: 18px;
-  height: 18px;
-  padding: 0 5px;
-  border-radius: 9px;
-  background: var(--desktop-action);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--desktop-surface) 90%, transparent);
-  color: var(--desktop-action-ink);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  line-height: 18px;
-  text-align: center;
-  opacity: var(--inside, 1);
-  animation: bar-task-count 420ms var(--orbis-bounce);
-}
-@keyframes bar-task-count {
-  from {
-    scale: 0;
-  }
-}
 .bar-task-ruler {
   position: absolute;
   visibility: hidden;
@@ -564,7 +543,8 @@ svg.bar-task-mark:not(.tabler-icon) {
   pointer-events: none;
 }
 .bar-task-ruler > [data-side] {
-  display: inline-block;
+  display: inline-flex;
+  gap: 8px;
   font-weight: 500;
   font-variant-numeric: tabular-nums;
 }

@@ -15,7 +15,7 @@ function TaskIcon({ icon, urn }: Pick<BarTask, 'icon' | 'urn'>) {
 }
 
 /** The same fill in the pill and in every row of its list. `mini` is the round one of narrow windows. */
-export function BarTaskFace({ task, mini = false }: { task: BarTask; mini?: boolean }) {
+export function BarTaskFace({ task, mini = false, more = 0 }: { task: BarTask; mini?: boolean; more?: number }) {
   const { tone, value, text } = task;
   const band = tone === 'running' && value === undefined;
   const share = tone === 'running' ? (value ?? 0) : tone === 'done' ? 1 : 0;
@@ -53,7 +53,12 @@ export function BarTaskFace({ task, mini = false }: { task: BarTask; mini?: bool
         <TaskIcon icon={task.icon} urn={task.urn} />
       </span>
       {mini ? null : <RollText text={text} />}
-      {mini ? null : <span className="bar-task-side">{mark ?? percentOf(value)}</span>}
+      {mini ? null : (
+        <span className="bar-task-side">
+          {mark ?? percentOf(value)}
+          {more ? <span className="bar-task-more">+{more}</span> : null}
+        </span>
+      )}
       {mini && tone === 'done' ? mark : null}
     </span>
   );

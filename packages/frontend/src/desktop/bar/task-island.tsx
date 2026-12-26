@@ -114,6 +114,7 @@ export function TaskIsland() {
     const right = side.current?.offsetWidth ?? 0;
     const natural = 42 + Math.ceil(text.current.getBoundingClientRect().width) + (right ? 10 + right : 0) + 14;
     pill.current?.toggleAttribute('data-tight', natural > room);
+    pill.current?.style.setProperty('--bar-side', pixels(23 + right));
     springs.width.target = small ? place.offsetHeight : Math.min(natural, room);
     if (springs.come.value < 0.02) springs.width.snap();
     draw();
@@ -200,6 +201,7 @@ export function TaskIsland() {
             <span ref={text}>{first.text}</span>
             <span ref={side} data-side="">
               {first.tone === 'running' ? first.value === undefined ? '' : '100%' : <i />}
+              {many ? <span>+{rows.length - 1}</span> : null}
             </span>
           </span>
           <button
@@ -212,12 +214,7 @@ export function TaskIsland() {
             aria-expanded={many ? listed : undefined}
             onClick={() => (many ? setListed(true) : open(first))}
           >
-            <BarTaskFace task={first} mini={mini} />
-            {many ? (
-              <span className="bar-task-count" aria-hidden="true">
-                {rows.length}
-              </span>
-            ) : null}
+            <BarTaskFace task={first} mini={mini} more={rows.length - 1} />
           </button>
           {drawsList ? (
             // biome-ignore lint/a11y/useSemanticElements: A fieldset cannot take the shape of the pill.
