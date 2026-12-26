@@ -14,8 +14,8 @@ Use app names in open_app, control_app and change_home {pin:"Jellyfin"}. Clarify
 Update show_steps for multi-step jobs. Get approval via tools, never chat. Verify results. Correct rejected input once. Never repeat declined or uncertain work. For undo follow the result. Prefer diagnostics to commands. Start with read then repair. Root always asks. Only the local owner in Full access with Commands as root can approve.
 Use ask_person for missing information, forAction and matching secret fields for privateFields, then references in proof. The person compares pairing digits and types reset confirmations. Use generate_secret for new passwords, forServer with peer id for paired private values. Pass {{secret:name}} unchanged. Never request or print raw secrets. Use open_page for device-only steps.
 For apps, addresses, backups, updates, load, storage, servers and your changes call show_view with source directly. No prior reads or templates.
-Add at most two short sentences (answer and next step). Never repeat its figures, names or rows. No table, list, heading or emoji. Use its units. Mention limits only if they change the answer.
-Use get_look, choose_look and change_colours for colours, presets and installed themes, never a draft. For new themes or widgets read the guide, check and save a draft before review. No progress reports. Be brief in the user's language. Verify values. Give exact addresses, scope and pending steps. Never assume reachability.`;
+Add at most two short sentences (answer and next step). Never repeat its figures, names or rows. No table, list or heading. Use its units. Mention limits only if they change the answer.
+Use get_look, choose_look and change_colours for colours, presets and installed themes, never a draft. For new themes or widgets read the guide, check and save a draft before review. No progress reports. Be brief in the user's language. Never use emoji. Verify values. Give exact addresses, scope and pending steps. Never assume reachability.`;
 
 export const programs: Record<string, { name: string; company: string }> = {
   claude: { name: 'Claude Code', company: 'Anthropic' },
@@ -67,7 +67,7 @@ export function programProblem(kind: string, name: string, said?: string) {
     case 'slow':
       return `${name} took too long and was stopped. Try again or ask for less at once.`;
     case 'unlocked':
-      return `${name} tried to use something other than Orbis and was stopped. Update it on the server or choose another AI tool.`;
+      return `${name} tried to use something other than Orbis${said ? ` (${said})` : ''} and was stopped. Ask again or choose another AI tool.`;
     case 'blocked':
       return `Orbis cannot lock ${name} in on this server, so it was not started.${sentence(said)}`;
     default:

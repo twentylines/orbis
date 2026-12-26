@@ -41,7 +41,7 @@ import { AskSpinner } from './ask-doing';
 import { ApprovalPreview, hasPreview } from './ask-preview';
 import { AskView } from './ask-view';
 import { waitingIn } from './ask-waiting';
-import { endings, type NameOf, phaseWords, type Seen, wasRepeated, wentWrong } from './ask-words';
+import { endings, type NameOf, phaseWords, type Seen, wasRepeated, wentWrong, withoutEmoji } from './ask-words';
 
 export type { NameOf };
 
@@ -408,7 +408,7 @@ function Answer({
           />
         ) : block.text ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
-          <LateMarkdown key={index} className="ask-text" content={withoutSecrets(block.text)} isPassive hasWords={live.current} />
+          <LateMarkdown key={index} className="ask-text" content={withoutEmoji(withoutSecrets(block.text))} isPassive hasWords={live.current} />
         ) : null,
       )}
       {secrets.map((name) => (

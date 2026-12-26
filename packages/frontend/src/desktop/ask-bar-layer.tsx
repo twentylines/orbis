@@ -759,7 +759,13 @@ export function AskBarLayer({
           }
           onPointerLeave={() => end.aim(null)}
           onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
-          onClickCapture={({ target }) => target instanceof Element && target.closest('[aria-expanded="false"]') && look(!ask.working)}
+          onClickCapture={({ target }) => {
+            const folds = target instanceof Element && target.closest('[aria-expanded]');
+            if (!folds) return;
+            // What somebody folds away gives its room back.
+            reached.current = 0;
+            if (folds.ariaExpanded === 'false') look(!ask.working);
+          }}
           onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
           onScroll={({ currentTarget }) => {
             const motion = springs.current;

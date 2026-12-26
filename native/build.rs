@@ -57,8 +57,12 @@ fn main() {
          connect-src 'self'; base-uri 'none'; frame-ancestors 'self'; form-action 'none'"
     );
     let output = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR"));
-    let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
-    packed.write_all(page.as_bytes()).expect("memory");
-    fs::write(output.join("page.gz"), packed.finish().expect("memory")).expect("OUT_DIR");
+    println!("cargo:rerun-if-changed=cards");
+    let cards = fs::read_to_string("cards").expect("the names of graphics cards");
+    for (name, text) in [("page.gz", &page), ("cards.gz", &cards)] {
+        let mut packed = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+        packed.write_all(text.as_bytes()).expect("memory");
+        fs::write(output.join(name), packed.finish().expect("memory")).expect("OUT_DIR");
+    }
     fs::write(output.join("policy"), policy).expect("OUT_DIR");
 }

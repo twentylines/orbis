@@ -430,7 +430,7 @@
 .ask-layer > .ask-models {
   position: absolute;
   top: calc(var(--bar-top) + var(--bar-height) + 8px);
-  left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 372px);
+  left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 440px);
   max-width: var(--bar-width);
 }
 @media (max-width: 640px) {

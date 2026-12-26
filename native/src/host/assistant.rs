@@ -411,6 +411,22 @@ struct Reader {
     last: Option<(&'static str, String)>,
 }
 
+/// Codex names its own parts differently in its two ways of speaking.
+fn codex_tool(item: &Value, done: bool) -> Step {
+    let lists = ["list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"];
+    match item["type"].text() {
+        "webSearch" | "web_search" if done && item["action"]["type"] == "search" => search(item),
+        "webSearch" | "web_search" => Step::Nothing,
+        // Codex answers these itself, from what Orbis offers.
+        "mcpToolCall" | "mcp_tool_call"
+            if item["server"] == "orbis" || item["server"] == "codex" && lists.contains(&item["tool"].text()) =>
+        {
+            Step::Nothing
+        }
+        other => Reader::unlocked(other),
+    }
+}
+
 fn search(item: &Value) -> Step {
     let queries = item["action"]["queries"].texts().collect::<Vec<_>>();
     Step::Search(if queries.is_empty() {
@@ -561,9 +577,7 @@ impl Reader {
                 // Without its host a plain tool call only returns an error.
                 "tool_call" if !self.summary => Step::Nothing,
                 "agent_message" | "reasoning" | "error" | "todo_list" => Step::Nothing,
-                "web_search" if !self.summary && line["type"] != "item.completed" => Step::Nothing,
-                "web_search" if !self.summary && item["action"]["type"] == "search" => search(item),
-                "mcp_tool_call" if !self.summary && item["server"] == "orbis" => Step::Nothing,
+                _ if !self.summary => codex_tool(item, line["type"] == "item.completed"),
                 other => Self::unlocked(other),
             },
             _ => Step::Nothing,
@@ -1847,6 +1861,9 @@ pub mod tests {
         ));
         let own = item(json!({ "type": "mcp_tool_call", "server": "orbis" }));
         assert_eq!(Reader::default().codex(&own), Step::Nothing);
+        let built_in = |tool| item(json!({ "type": "mcp_tool_call", "server": "codex", "tool": tool }));
+        assert_eq!(Reader::default().codex(&built_in("list_mcp_resources")), Step::Nothing);
+        assert!(unlocked(Reader::default().codex(&built_in("shell"))));
     }
 
     #[test]
@@ -1871,10 +1888,10 @@ pub mod tests {
         );
         let event = json!({"type":"item.completed","item":{"type":"web_search","query":"orbis test query","action":{"type":"search","queries":["orbis test query"]}}});
         assert_eq!(reader.codex(&event), Step::Search("orbis test query".into()));
-        assert!(matches!(
-            reader.codex(&json!({"type":"item.completed","item":{"type":"web_search","action":{"type":"open_page"}}})),
-            Step::Failed("unlocked", _)
-        ));
+        for action in ["open_page", "find_in_page", "other"] {
+            let looks = json!({"type":"item.completed","item":{"type":"web_search","action":{"type":action}}});
+            assert_eq!(reader.codex(&looks), Step::Nothing);
+        }
         reader.summary = true;
         assert!(matches!(reader.codex(&event), Step::Failed("unlocked", _)));
         assert!(matches!(reader.claude(&init), Step::Failed("unlocked", _)));

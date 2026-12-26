@@ -1,0 +1,3334 @@
+# Names of graphics cards, for servers without a list of their own.
+# From pci.ids (GPL-2.0-or-later, Martin Mares and Albert Pool) and amdgpu.ids of libdrm (MIT).
+10021114 Krackan [Radeon 840M / 860M Graphics]
+10021114c2 AMD Radeon 860M Graphics
+10021114c3 AMD Radeon 840M Graphics
+10021114d2 AMD Radeon 860M Graphics
+10021114d3 AMD Radeon 840M Graphics
+10021114e2 AMD Radeon 860M Graphics
+10021114e4 AMD Radeon 860M Graphics
+10021114e5 AMD Radeon 840M Graphics
+10021114e9 AMD Radeon 860M Graphics
+10021114ea AMD Radeon 840M Graphics
+10021114ed AMD Radeon 860M Graphics
+10021114ee AMD Radeon 840M Graphics
+10021114f2 AMD Radeon 860M Graphics
+10021114f3 AMD Radeon 840M Graphics
+10021114f9 AMD Radeon 860M Graphics
+10021114fa AMD Radeon 840M Graphics
+10021114fc AMD Radeon 860M Graphics
+10021114fd AMD Radeon 840M Graphics
+10021309 Kaveri [Radeon R6/R7 Graphics]
+1002130900 AMD Radeon R7 Graphics
+1002130a Kaveri [Radeon R6 Graphics]
+1002130a00 AMD Radeon R6 Graphics
+1002130b Kaveri [Radeon R4 Graphics]
+1002130b00 AMD Radeon R4 Graphics
+1002130c Kaveri [Radeon R7 Graphics]
+1002130c00 AMD Radeon R7 Graphics
+1002130d Kaveri [Radeon R6 Graphics]
+1002130d00 AMD Radeon R6 Graphics
+1002130e Kaveri [Radeon R5 Graphics]
+1002130e00 AMD Radeon R5 Graphics
+1002130f Kaveri [Radeon R7 Graphics]
+1002130f00 AMD Radeon R7 Graphics
+1002130fd4 AMD Radeon R7 Graphics
+1002130fd5 AMD Radeon R7 Graphics
+1002130fd6 AMD Radeon R7 Graphics
+1002130fd7 AMD Radeon R7 Graphics
+10021313 Kaveri [Radeon R7 Graphics]
+1002131300 AMD Radeon R7 Graphics
+10021313d4 AMD Radeon R7 Graphics
+10021313d5 AMD Radeon R7 Graphics
+10021313d6 AMD Radeon R7 Graphics
+10021315 Kaveri [Radeon R5 Graphics]
+1002131500 AMD Radeon R5 Graphics
+10021315d4 AMD Radeon R5 Graphics
+10021315d5 AMD Radeon R5 Graphics
+10021315d6 AMD Radeon R5 Graphics
+10021315d7 AMD Radeon R5 Graphics
+10021316 Kaveri [Radeon R5 Graphics]
+1002131600 AMD Radeon R5 Graphics
+10021318 Kaveri [Radeon R5 Graphics]
+1002131800 AMD Radeon R5 Graphics
+1002131b Kaveri [Radeon R4 Graphics]
+1002131b00 AMD Radeon R4 Graphics
+1002131c Kaveri [Radeon R7 Graphics]
+1002131c00 AMD Radeon R7 Graphics
+1002131d Kaveri [Radeon R6 Graphics]
+1002131d00 AMD Radeon R6 Graphics
+100213c0 Granite Ridge [Radeon 610M]
+100213db Cyan Skillfish [PlayStation 5 APU]
+100213fb Cyan Skillfish [PlayStation 5 APU]
+100213fe Cyan Skillfish [BC-250]
+10021435 Sephiroth [AMD Custom GPU 0405]
+10021435ae AMD Custom GPU 0932
+10021506 Mendocino [Radeon 610M]
+10021506c1 AMD Radeon 610M
+10021506c2 AMD Radeon 610M
+10021506c3 AMD Radeon 610M
+10021506c4 AMD Radeon 610M
+1002150e Strix [Radeon 880M / 890M]
+1002150ec1 AMD Radeon 890M Graphics
+1002150ec4 AMD Radeon 880M Graphics
+1002150ec5 AMD Radeon 890M Graphics
+1002150ec6 AMD Radeon 890M Graphics
+1002150ec7 AMD Radeon 890M Graphics
+1002150ed1 AMD Radeon 890M Graphics
+1002150ed2 AMD Radeon 880M Graphics
+1002150ed3 AMD Radeon 890M Graphics
+1002150ee1 AMD Radeon 890M Graphics
+1002150ee3 AMD Radeon 890M Graphics
+1002150ee4 AMD Radeon 890M Graphics
+1002150ef1 AMD Radeon 890M Graphics
+1002150ef3 AMD Radeon 890M Graphics
+1002154c Kryptos [Radeon RX 350]
+10021586 Strix Halo [Radeon Graphics / Radeon 8050S Graphics / Radeon 8060S Graphics]
+10021586c1 AMD Radeon 8060S Graphics
+10021586c2 AMD Radeon 8050S Graphics
+10021586c3 AMD Radeon 8060S Graphics
+10021586c4 AMD Radeon 8050S Graphics
+10021586c6 AMD Radeon 8060S Graphics
+10021586d1 AMD Radeon 8060S Graphics
+10021586d2 AMD Radeon 8050S Graphics
+10021586d4 AMD Radeon 8050S Graphics
+10021586d5 AMD Radeon 8040S Graphics
+100215bf Phoenix1 [Radeon 740M / 760M / 780M Graphics]
+100215bf00 AMD Radeon 780M Graphics
+100215bf01 AMD Radeon 760M Graphics
+100215bf02 AMD Radeon 780M Graphics
+100215bf03 AMD Radeon 760M Graphics
+100215bf05 AMD Radeon 760M Graphics
+100215bf06 AMD Radeon 780M Graphics
+100215bf07 AMD Radeon 740M Graphics
+100215bf08 AMD Radeon 740M Graphics
+100215bfc1 AMD Radeon 780M Graphics
+100215bfc2 AMD Radeon 780M Graphics
+100215bfc3 AMD Radeon 760M Graphics
+100215bfc4 AMD Radeon 780M Graphics
+100215bfc5 AMD Radeon 740M Graphics
+100215bfc6 AMD Radeon 780M Graphics
+100215bfc7 AMD Radeon 780M Graphics
+100215bfc8 AMD Radeon 760M Graphics
+100215bfc9 AMD Radeon 780M Graphics
+100215bfca AMD Radeon 740M Graphics
+100215bfcb AMD Radeon 760M Graphics
+100215bfcc AMD Radeon 740M Graphics
+100215bfcd AMD Radeon 760M Graphics
+100215bfce AMD Radeon 740M Graphics
+100215bfcf AMD Radeon 780M Graphics
+100215bfd0 AMD Radeon 780M Graphics
+100215bfd1 AMD Radeon 780M Graphics
+100215bfd2 AMD Radeon 780M Graphics
+100215bfd3 AMD Radeon 780M Graphics
+100215bfd4 AMD Radeon 780M Graphics
+100215bfd5 AMD Radeon 760M Graphics
+100215bfd6 AMD Radeon 760M Graphics
+100215bfd7 AMD Radeon 780M Graphics
+100215bfd8 AMD Radeon 740M Graphics
+100215bfd9 AMD Radeon 780M Graphics
+100215bfda AMD Radeon 780M Graphics
+100215bfdb AMD Radeon 760M Graphics
+100215bfdc AMD Radeon 760M Graphics
+100215bfdd AMD Radeon 780M Graphics
+100215bfde AMD Radeon 740M Graphics
+100215bfdf AMD Radeon 760M Graphics
+100215bff0 AMD Radeon 760M Graphics
+100215c8 Phoenix2 [Radeon 740M Graphics]
+100215c8c1 AMD Radeon 740M Graphics
+100215c8c2 AMD Radeon 740M Graphics
+100215c8c3 AMD Radeon 740M Graphics
+100215c8c4 AMD Radeon 740M Graphics
+100215c8c5 AMD Radeon 740M Graphics
+100215c8c6 AMD Radeon 740M Graphics
+100215c8c7 AMD Radeon 740M Graphics
+100215c8c8 AMD Radeon 740M Graphics
+100215c8d1 AMD Radeon 740M Graphics
+100215c8d2 AMD Radeon 740M Graphics
+100215c8d3 AMD Radeon 740M Graphics
+100215c8d4 AMD Radeon 740M Graphics
+100215c8d5 AMD Radeon 740M Graphics
+100215c8d6 AMD Radeon 740M Graphics
+100215c8d7 AMD Radeon 740M Graphics
+100215c8d8 AMD Radeon 740M Graphics
+100215d8 Picasso/Raven 2 [Radeon Vega Series / Radeon Vega Mobile Series]
+100215d800 AMD Radeon RX Vega 8 Graphics WS
+100215d891 AMD Radeon Vega 3 Graphics
+100215d891 AMD Ryzen Embedded R1606G with Radeon Vega Gfx
+100215d892 AMD Radeon Vega 3 Graphics
+100215d892 AMD Ryzen Embedded R1505G with Radeon Vega Gfx
+100215d893 AMD Radeon Vega 1 Graphics
+100215d8a1 AMD Radeon Vega 10 Graphics
+100215d8a2 AMD Radeon Vega 8 Graphics
+100215d8a3 AMD Radeon Vega 6 Graphics
+100215d8a4 AMD Radeon Vega 3 Graphics
+100215d8b1 AMD Radeon Vega 10 Graphics
+100215d8b2 AMD Radeon Vega 8 Graphics
+100215d8b3 AMD Radeon Vega 6 Graphics
+100215d8b4 AMD Radeon Vega 3 Graphics
+100215d8c1 AMD Radeon Vega 10 Graphics
+100215d8c2 AMD Radeon Vega 8 Graphics
+100215d8c3 AMD Radeon Vega 6 Graphics
+100215d8c4 AMD Radeon Vega 3 Graphics
+100215d8c5 AMD Radeon Vega 3 Graphics
+100215d8c8 AMD Radeon Vega 11 Graphics
+100215d8c9 AMD Radeon Vega 8 Graphics
+100215d8ca AMD Radeon Vega 11 Graphics
+100215d8cb AMD Radeon Vega 8 Graphics
+100215d8cc AMD Radeon Vega 3 Graphics
+100215d8ce AMD Radeon Vega 3 Graphics
+100215d8cf AMD Ryzen Embedded R1305G with Radeon Vega Gfx
+100215d8d1 AMD Radeon Vega 10 Graphics
+100215d8d2 AMD Radeon Vega 8 Graphics
+100215d8d3 AMD Radeon Vega 6 Graphics
+100215d8d4 AMD Radeon Vega 3 Graphics
+100215d8d8 AMD Radeon Vega 11 Graphics
+100215d8d9 AMD Radeon Vega 8 Graphics
+100215d8da AMD Radeon Vega 11 Graphics
+100215d8db AMD Radeon Vega 3 Graphics
+100215d8db AMD Radeon Vega 8 Graphics
+100215d8dc AMD Radeon Vega 3 Graphics
+100215d8dd AMD Radeon Vega 3 Graphics
+100215d8de AMD Radeon Vega 3 Graphics
+100215d8df AMD Radeon Vega 3 Graphics
+100215d8e3 AMD Radeon Vega 3 Graphics
+100215d8e4 AMD Ryzen Embedded R1102G with Radeon Vega Gfx
+100215dd Raven Ridge [Radeon Vega Series / Radeon Vega Mobile Series]
+100215dd81 AMD Ryzen Embedded V1807B with Radeon Vega Gfx
+100215dd82 AMD Ryzen Embedded V1756B with Radeon Vega Gfx
+100215dd83 AMD Ryzen Embedded V1605B with Radeon Vega Gfx
+100215dd84 AMD Radeon Vega 6 Graphics
+100215dd85 AMD Ryzen Embedded V1202B with Radeon Vega Gfx
+100215dd86 AMD Radeon Vega 11 Graphics
+100215dd88 AMD Radeon Vega 8 Graphics
+100215ddc1 AMD Radeon Vega 11 Graphics
+100215ddc2 AMD Radeon Vega 8 Graphics
+100215ddc3 AMD Radeon Vega 3 / 10 Graphics
+100215ddc4 AMD Radeon Vega 8 Graphics
+100215ddc5 AMD Radeon Vega 3 Graphics
+100215ddc6 AMD Radeon Vega 11 Graphics
+100215ddc8 AMD Radeon Vega 8 Graphics
+100215ddc9 AMD Radeon Vega 11 Graphics
+100215ddca AMD Radeon Vega 8 Graphics
+100215ddcb AMD Radeon Vega 3 Graphics
+100215ddcc AMD Radeon Vega 6 Graphics
+100215ddce AMD Radeon Vega 3 Graphics
+100215ddcf AMD Radeon Vega 3 Graphics
+100215ddd0 AMD Radeon Vega 10 Graphics
+100215ddd1 AMD Radeon Vega 8 Graphics
+100215ddd3 AMD Radeon Vega 11 Graphics
+100215ddd5 AMD Radeon Vega 8 Graphics
+100215ddd6 AMD Radeon Vega 11 Graphics
+100215ddd7 AMD Radeon Vega 8 Graphics
+100215ddd8 AMD Radeon Vega 3 Graphics
+100215ddd9 AMD Radeon Vega 6 Graphics
+100215dde1 AMD Radeon Vega 3 Graphics
+100215dde2 AMD Radeon Vega 3 Graphics
+100215ff Fenghuang [Zhongshan Subor Z+]
+10021636 Renoir [Radeon Vega Series / Radeon Vega Mobile Series]
+10021638 Cezanne [Radeon Vega Series / Radeon Vega Mobile Series]
+1002163f VanGogh [AMD Custom GPU 0405]
+1002163fae AMD Custom GPU 0405
+1002163fe1 AMD Custom GPU 0405
+1002164e Raphael [Radeon 610M]
+1002164ed8 AMD Radeon 610M
+1002164ed9 AMD Radeon 610M
+1002164eda AMD Radeon 610M
+1002164edb AMD Radeon 610M
+1002164edc AMD Radeon 610M
+10021681 Rembrandt [Radeon 660M / 680M]
+1002168106 AMD Radeon 680M
+1002168107 AMD Radeon 660M
+100216810a AMD Radeon 680M
+100216810b AMD Radeon 660M
+10021681c7 AMD Radeon 680M
+10021681c8 AMD Radeon 680M
+10021681c9 AMD Radeon 660M
+10021900 HawkPoint1 [Radeon 760M / 780M Graphics]
+1002190001 AMD Radeon 780M Graphics
+1002190002 AMD Radeon 760M Graphics
+1002190003 AMD Radeon 780M Graphics
+1002190004 AMD Radeon 760M Graphics
+1002190005 AMD Radeon 780M Graphics
+1002190006 AMD Radeon 780M Graphics
+1002190007 AMD Radeon 760M Graphics
+10021900b0 AMD Radeon 780M Graphics
+10021900b1 AMD Radeon 780M Graphics
+10021900b2 AMD Radeon 780M Graphics
+10021900b3 AMD Radeon 780M Graphics
+10021900b4 AMD Radeon 780M Graphics
+10021900b5 AMD Radeon 780M Graphics
+10021900b6 AMD Radeon 780M Graphics
+10021900b7 AMD Radeon 760M Graphics
+10021900b8 AMD Radeon 760M Graphics
+10021900b9 AMD Radeon 780M Graphics
+10021900ba AMD Radeon 780M Graphics
+10021900bb AMD Radeon 780M Graphics
+10021900c0 AMD Radeon 780M Graphics
+10021900c1 AMD Radeon 760M Graphics
+10021900c2 AMD Radeon 780M Graphics
+10021900c3 AMD Radeon 760M Graphics
+10021900c4 AMD Radeon 780M Graphics
+10021900c5 AMD Radeon 780M Graphics
+10021900c6 AMD Radeon 760M Graphics
+10021900c7 AMD Radeon 780M Graphics
+10021900c8 AMD Radeon 760M Graphics
+10021900c9 AMD Radeon 780M Graphics
+10021900ca AMD Radeon 760M Graphics
+10021900cb AMD Radeon 780M Graphics
+10021900cc AMD Radeon 780M Graphics
+10021900cd AMD Radeon 760M Graphics
+10021900ce AMD Radeon 780M Graphics
+10021900cf AMD Radeon 760M Graphics
+10021900d0 AMD Radeon 780M Graphics
+10021900d1 AMD Radeon 760M Graphics
+10021900d2 AMD Radeon 780M Graphics
+10021900d3 AMD Radeon 760M Graphics
+10021900d4 AMD Radeon 780M Graphics
+10021900d5 AMD Radeon 780M Graphics
+10021900d6 AMD Radeon 760M Graphics
+10021900d7 AMD Radeon 780M Graphics
+10021900d8 AMD Radeon 760M Graphics
+10021900d9 AMD Radeon 780M Graphics
+10021900da AMD Radeon 760M Graphics
+10021900db AMD Radeon 780M Graphics
+10021900dc AMD Radeon 780M Graphics
+10021900dd AMD Radeon 760M Graphics
+10021900de AMD Radeon 780M Graphics
+10021900df AMD Radeon 760M Graphics
+10021900f0 AMD Radeon 780M Graphics
+10021900f1 AMD Radeon 780M Graphics
+10021900f2 AMD Radeon 780M Graphics
+10021901 HawkPoint2 [Radeon 740M Graphics]
+10021901c1 AMD Radeon 740M Graphics
+10021901c2 AMD Radeon 740M Graphics
+10021901c3 AMD Radeon 740M Graphics
+10021901c6 AMD Radeon 740M Graphics
+10021901c7 AMD Radeon 740M Graphics
+10021901c8 AMD Radeon 740M Graphics
+10021901c9 AMD Radeon 740M Graphics
+10021901ca AMD Radeon 740M Graphics
+10021901d1 AMD Radeon 740M Graphics
+10021901d2 AMD Radeon 740M Graphics
+10021901d3 AMD Radeon 740M Graphics
+10021901d4 AMD Radeon 740M Graphics
+10021901d5 AMD Radeon 740M Graphics
+10021901d6 AMD Radeon 740M Graphics
+10021901d7 AMD Radeon 740M Graphics
+10021901d8 AMD Radeon 740M Graphics
+10021902 Krackan2 [Radeon 820M / 840M Graphics]
+10021902c0 AMD Radeon 840M Graphics
+10021902c1 AMD Radeon 840M Graphics
+10021902c2 AMD Radeon 820M Graphics
+10021902c3 AMD Radeon 840M Graphics
+10021902c6 AMD Radeon 820M Graphics
+10021902c7 AMD Radeon 840M Graphics
+10021902c8 AMD Radeon 840M Graphics
+10021902c9 AMD Radeon 820M Graphics
+10021902ca AMD Radeon 840M Graphics
+10021902d1 AMD Radeon 840M Graphics
+10021902d3 AMD Radeon 840M Graphics
+10021902d7 AMD Radeon 840M Graphics
+10021902d8 AMD Radeon 840M Graphics
+10023150 RV380/M24 [Mobility Radeon X600]
+10023151 RV380 GL [FireMV 2400]
+10023152 RV370/M22 [Mobility Radeon X300]
+10023154 RV380/M24 GL [Mobility FireGL V3200]
+10023155 RV380 GL [FireMV 2400]
+10023171 RV380 GL [FireMV 2400] (Secondary)
+10023e50 RV380 [Radeon X550/X600]
+10023e54 RV380 GL [FireGL V3200]
+10023e70 RV380 [Radeon X550/X600] (Secondary)
+10024136 RS100 [Mobility IGP 320M]
+10024137 RS200 [Radeon IGP 340]
+10024144 R300 [Radeon 9500]
+10024146 R300 [Radeon 9700 PRO]
+10024147 R300 GL [FireGL Z1]
+10024148 R350 [Radeon 9800/9800 SE]
+10024150 RV350 [Radeon 9550/9600/X1050 Series]
+10024151 RV350 [Radeon 9600 Series]
+10024152 RV360 [Radeon 9600/X1050 Series]
+10024153 RV350 [Radeon 9550]
+10024154 RV350 GL [FireGL T2]
+10024155 RV350 [Radeon 9600]
+10024157 RV350 GL [FireGL T2]
+10024164 R300 [Radeon 9500 PRO] (Secondary)
+10024165 R300 [Radeon 9700 PRO] (Secondary)
+10024166 R300 [Radeon 9700 PRO] (Secondary)
+10024168 RV350 [Radeon 9800 SE] (Secondary)
+10024170 RV350 [Radeon 9550/9600/X1050 Series] (Secondary)
+10024171 RV350 [Radeon 9600] (Secondary)
+10024172 RV350 [Radeon 9600/X1050 Series] (Secondary)
+10024173 RV350 [Radeon 9550] (Secondary)
+10024242 R200 [All-In-Wonder Radeon 8500 DV]
+10024336 RS100 [Radeon IGP 320M]
+10024337 RS200M [Radeon IGP 330M/340M/345M/350M]
+10024346 Crayola 6 [XENOS Parent Die (XBOX 360)]
+10024358 Mach64 CX [Graphics Xpression]
+10024437 RS250 [Mobility Radeon 7000 IGP]
+10024554 210888ET [Mach64 ET]
+10024742 Rage 3 [3D Rage PRO AGP 2X]
+10024744 Rage 3 [3D Rage PRO AGP 1X]
+10024754 Mach64 GT/GT-B [3D Rage I/II]
+10024755 Mach64 GT-B [3D Rage II+ DVD]
+10024757 Rage 2 [3D Rage IIC AGP]
+10024758 Mach64 GX [WinTurbo]
+10024966 RV250 [Radeon 9000 Series]
+1002496e RV250 [Radeon 9000] (Secondary)
+10024a49 R420 [Radeon X800 PRO/GTO AGP]
+10024a4a R420 [Radeon X800 GT AGP]
+10024a4b R420 [Radeon X800 AGP Series]
+10024a4d R420 GL [FireGL X3-256]
+10024a4e RV420/M18 [Mobility Radeon 9800]
+10024a4f R420 [Radeon X850 AGP]
+10024a50 R420 [Radeon X800 XT Platinum Edition AGP]
+10024a54 R420 [Radeon X800 VE AGP]
+10024a69 R420 [Radeon X800 PRO/GTO] (Secondary)
+10024a6a R420 [Radeon X800] (Secondary)
+10024a6b R420 [Radeon X800 XT AGP] (Secondary)
+10024a70 R420 [Radeon X800 XT Platinum Edition AGP] (Secondary)
+10024a74 R420 [Radeon X800 VE] (Secondary)
+10024b49 R481 [Radeon X850 XT AGP]
+10024b4b R481 [Radeon X850 PRO AGP]
+10024b4c R481 [Radeon X850 XT Platinum Edition AGP]
+10024b69 R481 [Radeon X850 XT AGP] (Secondary)
+10024b6b R481 [Radeon X850 PRO AGP] (Secondary)
+10024b6c R481 [Radeon X850 XT Platinum Edition AGP] (Secondary)
+10024c42 Mach64 LT [3D Rage LT PRO AGP]
+10024c54 264LT [Mach64 LT]
+10024c57 RV200/M7 [Mobility Radeon 7500]
+10024c58 RV200/M7 GL [Mobility FireGL 7800]
+10024c59 RV100/M6 [Rage/Radeon Mobility Series]
+10024c66 RV250/M9 GL [Mobility FireGL 9000/Radeon 9000]
+10024c6e RV250/M9 [Mobility Radeon 9000] (Secondary)
+10024e44 R300 [Radeon 9700/9700 PRO]
+10024e45 R300 [Radeon 9500 PRO/9700]
+10024e46 R300 [Radeon 9600 TX]
+10024e47 R300 GL [FireGL X1]
+10024e48 R350 [Radeon 9800 Series]
+10024e49 R350 [Radeon 9800]
+10024e4a R360 [Radeon 9800 XXL/XT]
+10024e4b R350 GL [FireGL X2 AGP Pro]
+10024e50 RV350/M10 / RV360/M11 [Mobility Radeon 9600 (PRO) / 9700]
+10024e51 RV350 [Radeon 9550/9600/X1050 Series]
+10024e52 RV350/M10 [Mobility Radeon 9500/9700 SE]
+10024e54 RV350/M10 GL [Mobility FireGL T2]
+10024e56 RV360/M12 [Mobility Radeon 9550]
+10024e64 R300 [Radeon 9700 PRO] (Secondary)
+10024e65 R300 [Radeon 9500 PRO] (Secondary)
+10024e66 RV350 [Radeon 9600] (Secondary)
+10024e67 R300 GL [FireGL X1] (Secondary)
+10024e68 R350 [Radeon 9800 PRO] (Secondary)
+10024e69 R350 [Radeon 9800] (Secondary)
+10024e6a RV350 [Radeon 9800 XT] (Secondary)
+10024e71 RV350/M10 [Mobility Radeon 9600] (Secondary)
+10024f72 RV250 [Radeon 9000 Series]
+10024f73 RV250 [Radeon 9000 Series] (Secondary)
+10025046 Rage 4 [Rage 128 PRO AGP 4X]
+10025052 Rage 4 [Rage 128 PRO AGP 4X]
+10025144 R100 [Radeon 7200 / All-In-Wonder Radeon]
+10025148 R200 GL [FireGL 8800]
+1002514c R200 [Radeon 8500/8500 LE]
+1002514d R200 [Radeon 9100]
+10025157 RV200 [Radeon 7500/7500 LE]
+10025159 RV100 [Radeon 7000 / Radeon VE]
+10025460 RV370/M22 [Mobility Radeon X300]
+10025461 RV370/M22 [Mobility Radeon X300]
+10025462 RV380/M24C [Mobility Radeon X600 SE]
+10025464 RV370/M22 GL [Mobility FireGL V3100]
+10025549 R423 [Radeon X800 GTO]
+1002554a R423 [Radeon X800 XT Platinum Edition]
+1002554b R423 [Radeon X800 GT/SE]
+1002554d R480 [Radeon X800 GTO2/XL]
+1002554e R430 [All-In-Wonder X800 GT]
+1002554f R430 [Radeon X800]
+10025550 R423 GL [FireGL V7100]
+10025551 R423 GL [FireGL V5100]
+10025569 R423 [Radeon X800 PRO] (Secondary)
+1002556b R423 [Radeon X800 GT] (Secondary)
+1002556d R480 [Radeon X800 GTO2/XL] (Secondary)
+1002556f R430 [Radeon X800] (Secondary)
+10025571 R423 GL [FireGL V5100] (Secondary)
+1002564b RV410/M26 GL [Mobility FireGL V5000]
+1002564f RV410/M26 [Mobility Radeon X700 XL]
+10025652 RV410/M26 [Mobility Radeon X700]
+10025653 RV410/M26 [Mobility Radeon X700]
+10025654 Mach64 VT [Video Xpression]
+10025655 264VT3 [Mach64 VT3]
+10025656 Mach64 VT4 [Video Xpression+]
+10025657 RV410 [Radeon X550 XTX / X700]
+10025834 RS300 [Radeon 9100 IGP]
+10025835 RS300M [Mobility Radeon 9100 IGP]
+10025854 RS480 [Radeon Xpress 200 Series] (Secondary)
+10025874 RS480 [Radeon Xpress 1150] (Secondary)
+10025940 RV280 [Radeon 9200 PRO] (Secondary)
+10025941 RV280 [Radeon 9200] (Secondary)
+10025954 RS480 [Radeon Xpress 200 Series]
+10025955 RS480M [Mobility Radeon Xpress 200]
+10025960 RV280 [Radeon 9200 PRO / 9250]
+10025961 RV280 [Radeon 9200]
+10025962 RV280 [Radeon 9200]
+10025964 RV280 [Radeon 9200 SE]
+10025974 RS482/RS485 [Radeon Xpress 1100/1150]
+10025975 RS482M [Mobility Radeon Xpress 200]
+10025a41 RS400 [Radeon Xpress 200]
+10025a42 RS400M [Radeon Xpress 200M]
+10025a61 RC410 [Radeon Xpress 200/1100]
+10025a62 RC410M [Mobility Radeon Xpress 200M]
+10025b60 RV370 [Radeon X300]
+10025b62 RV370 [Radeon X600/X600 SE]
+10025b63 RV370 [Radeon X300/X550/X1050 Series]
+10025b64 RV370 GL [FireGL V3100]
+10025b65 RV370 GL [FireMV 2200]
+10025b70 RV370 [Radeon X300 SE]
+10025b72 RV380 [Radeon X300/X550/X1050 Series] (Secondary)
+10025b73 RV370 [Radeon X300/X550/X1050 Series] (Secondary)
+10025b74 RV370 GL [FireGL V3100] (Secondary)
+10025b75 RV370 GL [FireMV 2200] (Secondary)
+10025c61 RV280/M9+ [Mobility Radeon 9200 AGP]
+10025c63 RV280/M9+ [Mobility Radeon 9200 AGP]
+10025d44 RV280 [Radeon 9200 SE] (Secondary)
+10025d48 R423/M28 [Mobility Radeon X800 XT]
+10025d49 R423/M28 GL [Mobility FireGL V5100]
+10025d4a R423/M28 [Mobility Radeon X800]
+10025d4d R480 [Radeon X850 XT Platinum Edition]
+10025d4e R480 [Radeon X850 SE]
+10025d4f R480 [Radeon X800 GTO]
+10025d50 R480 GL [FireGL V7200]
+10025d52 R480 [Radeon X850 XT]
+10025d57 R423 [Radeon X800 XT]
+10025d6d R480 [Radeon X850 XT Platinum Edition] (Secondary)
+10025d6f R480 [Radeon X800 GTO] (Secondary)
+10025d72 R480 [Radeon X850 XT] (Secondary)
+10025d77 R423 [Radeon X800 XT] (Secondary)
+10025e48 RV410 GL [FireGL V5000]
+10025e49 RV410 [Radeon X700 Series]
+10025e4a RV410 [Radeon X700 XT]
+10025e4b RV410 [Radeon X700 PRO]
+10025e4c RV410 [Radeon X700 SE]
+10025e4d RV410 [Radeon X700]
+10025e4f RV410 [Radeon X700]
+10025e6b RV410 [Radeon X700 PRO] (Secondary)
+10025e6d RV410 [Radeon X700] (Secondary)
+10025f57 R423 [Radeon X800 XT]
+10026600 Mars [Radeon HD 8670A/8670M/8750M / R7 M370]
+1002660000 AMD Radeon HD 8600 / 8700M
+1002660081 AMD Radeon R7 M370
+10026601 Mars [Radeon HD 8730M]
+1002660100 AMD Radeon HD 8500M / 8700M
+10026604 Opal XT [Radeon R7 M265/M365X/M465]
+1002660400 AMD Radeon R7 M265 Series
+1002660481 AMD Radeon R7 M350
+10026605 Opal PRO [Radeon R7 M260X]
+1002660500 AMD Radeon R7 M260 Series
+1002660581 AMD Radeon R7 M340
+10026606 Mars XTX [Radeon HD 8790M]
+1002660600 AMD Radeon HD 8790M
+10026607 Mars LE [Radeon HD 8530M / R5 M240]
+1002660700 AMD Radeon R5 M240
+10026608 Oland GL [FirePro W2100]
+1002660800 AMD FirePro W2100
+10026609 Oland GL [FirePro W2100 / Barco MXRT 2600]
+10026610 Oland XT [Radeon HD 8670 / R5 340X OEM / R7 250/350/350X OEM]
+1002661000 AMD Radeon R7 200 Series
+1002661081 AMD Radeon R7 350
+1002661083 AMD Radeon R5 340
+1002661087 AMD Radeon R7 200 Series
+10026611 Oland [Radeon HD 8570 / R5 430 OEM / R7 240/340/430 / Radeon 520 OEM]
+1002661100 AMD Radeon R7 200 Series
+1002661187 AMD Radeon R7 200 Series
+10026613 Oland PRO [Radeon R7 240/340 / Radeon 520]
+1002661300 AMD Radeon R7 200 Series
+10026617 Oland LE [Radeon R7 240]
+1002661700 AMD Radeon R7 240 Series
+1002661787 AMD Radeon R7 200 Series
+10026617c7 AMD Radeon R7 240 Series
+10026640 Saturn XT [FirePro M6100]
+1002664000 AMD Radeon HD 8950
+1002664080 AMD Radeon R9 M380
+10026641 Saturn PRO [Radeon HD 8930M]
+10026646 Bonaire XT [Radeon R9 M280X / FirePro W6150M]
+1002664600 AMD Radeon R9 M280X
+1002664680 AMD Radeon R9 M385
+1002664680 AMD Radeon R9 M470X
+10026647 Saturn PRO/XT [Radeon R9 M270X/M280X]
+1002664700 AMD Radeon R9 M200X Series
+1002664780 AMD Radeon R9 M380
+10026649 Bonaire [FirePro W5100]
+1002664900 AMD FirePro W5100
+1002664d Bonaire [FirePro W5100 / Barco MXRT-5600]
+10026658 Bonaire XTX [Radeon R7 260X/360]
+1002665800 AMD Radeon R7 200 Series
+1002665c Bonaire XT [Radeon HD 7790/8770 / R7 360 / R9 260/360 OEM]
+1002665c00 AMD Radeon HD 7700 Series
+1002665d Bonaire [Radeon R7 200 Series]
+1002665d00 AMD Radeon R7 200 Series
+1002665f Tobago PRO [Radeon R7 360 / R9 360 OEM]
+1002665f81 AMD Radeon R7 360 Series
+10026660 Sun XT [Radeon HD 8670A/8670M/8690M / R5 M330 / M430 / Radeon 520 Mobile]
+1002666000 AMD Radeon HD 8600M Series
+1002666081 AMD Radeon R5 M335
+1002666083 AMD Radeon R5 M330
+10026663 Sun PRO [Radeon HD 8570A/8570M]
+1002666300 AMD Radeon HD 8500M Series
+1002666383 AMD Radeon R5 M320
+10026664 Jet XT [Radeon R5 M240]
+1002666400 AMD Radeon R5 M200 Series
+10026665 Jet PRO [Radeon R5 M230 / R7 M260DX / Radeon 520/610 Mobile]
+1002666500 AMD Radeon R5 M230 Series
+1002666583 AMD Radeon R5 M320
+10026665c3 AMD Radeon R5 M435
+1002666600 AMD Radeon R5 M200 Series
+10026667 Jet ULT [Radeon R5 M230]
+1002666700 AMD Radeon R5 M200 Series
+1002666f Sun LE [Radeon HD 8550M / R5 M230]
+1002666f00 AMD Radeon HD 8500M
+100266a0 Vega 20 [Radeon Pro/Radeon Instinct]
+100266a1 Vega 20 [Radeon Pro VII/Radeon Instinct MI50]
+100266a102 AMD Instinct MI60 / MI50
+100266a106 AMD Radeon Pro VII
+100266a3 Vega 20 [Radeon Pro Vega II/Radeon Pro Vega II Duo]
+100266a7 Vega 20 [Radeon Pro Vega 20]
+100266af Vega 20 [Radeon VII]
+100266afc1 AMD Radeon VII
+10026704 Cayman PRO GL [FirePro V7900]
+10026707 Cayman LE GL [FirePro V5900]
+10026718 Cayman XT [Radeon HD 6970]
+10026719 Cayman PRO [Radeon HD 6950]
+1002671c Antilles [Radeon HD 6990]
+1002671d Antilles [Radeon HD 6990]
+1002671f Cayman CE [Radeon HD 6930]
+10026720 Blackcomb [Radeon HD 6970M/6990M]
+10026738 Barts XT [Radeon HD 6870]
+10026739 Barts PRO [Radeon HD 6850]
+1002673e Barts LE [Radeon HD 6790]
+10026740 Whistler [Radeon HD 6730M/6770M/7690M XT]
+10026741 Whistler [Radeon HD 6630M/6650M/6750M/7670M/7690M]
+10026742 Whistler LE [Radeon HD 6610M/7610M]
+10026743 Whistler [Radeon E6760]
+10026749 Turks GL [FirePro V4900]
+1002674a Turks GL [FirePro V3900]
+10026750 Onega [Radeon HD 6650A/7650A]
+10026751 Turks [Radeon HD 7650A/7670A]
+10026758 Turks XT [Radeon HD 6670/7670]
+10026759 Turks PRO [Radeon HD 6570/7570/8550 / R5 230]
+1002675b Turks [Radeon HD 7600 Series]
+1002675d Turks PRO [Radeon HD 7570]
+1002675f Turks LE [Radeon HD 5570/6510/7510/8510]
+10026760 Seymour [Radeon HD 6400M/7400M Series]
+10026761 Seymour LP [Radeon HD 6430M]
+10026763 Seymour [Radeon E6460]
+10026764 Seymour [Radeon HD 6400M Series]
+10026765 Seymour [Radeon HD 6400M Series]
+10026770 Caicos [Radeon HD 6450A/7450A]
+10026771 Caicos XTX [Radeon HD 8490 / R5 235X OEM]
+10026772 Caicos [Radeon HD 7450A]
+10026778 Caicos XT [Radeon HD 7470/8470 / R5 235/310 OEM]
+10026779 Caicos [Radeon HD 6450/7450/8450 / R5 230 OEM]
+1002677b Caicos PRO [Radeon HD 7450]
+10026780 Tahiti XT GL [FirePro W9000]
+1002678000 AMD FirePro W9000
+10026784 Tahiti [FirePro Series Graphics Adapter]
+1002678400 ATI FirePro V (FireGL V) Graphics Adapter
+10026788 Tahiti [FirePro Series Graphics Adapter]
+1002678800 ATI FirePro V (FireGL V) Graphics Adapter
+1002678a Tahiti PRO GL [FirePro Series]
+1002678a00 AMD FirePro W8000
+10026798 Tahiti XT [Radeon HD 7970/8970 OEM / R9 280X]
+1002679800 AMD Radeon R9 200 / HD 7900 Series
+1002679900 AMD Radeon HD 7900 Series
+1002679a Tahiti PRO [Radeon HD 7950/8950 OEM / R9 280]
+1002679a00 AMD Radeon HD 7900 Series
+1002679b Malta [Radeon HD 7990/8990 OEM]
+1002679b00 AMD Radeon HD 7900 Series
+1002679e Tahiti LE [Radeon HD 7870 XT]
+1002679e00 AMD Radeon HD 7800 Series
+100267a0 Hawaii XT GL [FirePro W9100]
+100267a000 AMD Radeon FirePro W9100
+100267a1 Hawaii PRO GL [FirePro W8100]
+100267a100 AMD Radeon FirePro W8100
+100267b0 Hawaii XT / Grenada XT [Radeon R9 290X/390X]
+100267b000 AMD Radeon R9 200 Series
+100267b080 AMD Radeon R9 390 Series
+100267b1 Hawaii PRO [Radeon R9 290/390]
+100267b100 AMD Radeon R9 200 Series
+100267b180 AMD Radeon R9 390 Series
+100267b8 Hawaii XT [Radeon R9 290X Engineering Sample]
+100267b9 Vesuvius [Radeon R9 295X2]
+100267b900 AMD Radeon R9 200 Series
+100267c0 Ellesmere [Radeon Pro WX 7100 Mobile]
+100267c000 AMD Radeon Pro WX 7100 Graphics
+100267c080 AMD Radeon E9550
+100267c2 Ellesmere [Radeon Pro V7300X / V7350x2]
+100267c201 AMD Radeon Pro V7350x2
+100267c202 AMD Radeon Pro V7300X
+100267c4 Ellesmere [Radeon Pro WX 7100]
+100267c400 AMD Radeon Pro WX 7100 Graphics
+100267c480 AMD Radeon E9560 / E9565 Graphics
+100267c7 Ellesmere [Radeon Pro WX 5100]
+100267c700 AMD Radeon Pro WX 5100 Graphics
+100267c780 AMD Radeon E9390 Graphics
+100267ca Ellesmere [Polaris10]
+100267cc Ellesmere [Polaris10]
+100267cf Ellesmere [Polaris10]
+100267d0 Ellesmere [Radeon Pro V7300X / V7350x2]
+100267d001 AMD Radeon Pro V7350x2
+100267d002 AMD Radeon Pro V7300X
+100267d4 Ellesmere [Radeon Pro WX 7100 / Barco MXRT-8700]
+100267d7 Ellesmere [Radeon Pro WX 5100 / Barco MXRT-6700]
+100267df Ellesmere [Radeon RX 470/480/570/570X/580/580X/590]
+100267dfc0 AMD Radeon Pro 580X
+100267dfc1 AMD Radeon RX 580 Series
+100267dfc2 AMD Radeon RX 570 Series
+100267dfc3 AMD Radeon RX 580 Series
+100267dfc4 AMD Radeon RX 480 Graphics
+100267dfc5 AMD Radeon RX 470 Graphics
+100267dfc6 AMD Radeon RX 570 Series
+100267dfc7 AMD Radeon RX 480 Graphics
+100267dfcf AMD Radeon RX 470 Graphics
+100267dfd7 AMD Radeon RX 470 Graphics
+100267dfe0 AMD Radeon RX 470 Series
+100267dfe1 AMD Radeon RX 590 Series
+100267dfe3 AMD Radeon RX Series
+100267dfe7 AMD Radeon RX 580 Series
+100267dfeb AMD Radeon Pro 580X
+100267dfef AMD Radeon RX 570 Series
+100267dff7 AMD Radeon RX P30PH
+100267dfff AMD Radeon RX 470 Series
+100267e0 Baffin [Radeon Pro WX 4170]
+100267e000 AMD Radeon Pro WX Series
+100267e1 Baffin [Polaris11]
+100267e3 Baffin [Radeon Pro WX 4100]
+100267e300 AMD Radeon Pro WX 4100
+100267e8 Baffin [Radeon Pro WX 4130/4150]
+100267e800 AMD Radeon Pro WX Series
+100267e801 AMD Radeon Pro WX Series
+100267e880 AMD Radeon E9260 Graphics
+100267e9 Baffin [Polaris11]
+100267eb Baffin [Radeon Pro V5300X]
+100267eb00 AMD Radeon Pro V5300X
+100267ef Baffin [Radeon RX 460/560D / Pro 450/455/460/555/555X/560/560X]
+100267efc0 AMD Radeon RX Graphics
+100267efc1 AMD Radeon RX 460 Graphics
+100267efc2 AMD Radeon Pro Series
+100267efc3 AMD Radeon RX Series
+100267efc5 AMD Radeon RX 460 Graphics
+100267efc7 AMD Radeon RX Graphics
+100267efcf AMD Radeon RX 460 Graphics
+100267efe0 AMD Radeon RX 560 Series
+100267efe1 AMD Radeon RX Series
+100267efe2 AMD Radeon RX 560X
+100267efe3 AMD Radeon RX Series
+100267efe5 AMD Radeon RX 560 Series
+100267efe7 AMD Radeon RX 560 Series
+100267efef AMD Radeon 550 Series
+100267efff AMD Radeon RX 460 Graphics
+100267ff Baffin [Radeon RX 550 640SP / RX 560/560X]
+100267ffc0 AMD Radeon Pro 465
+100267ffc1 AMD Radeon RX 560 Series
+100267ffcf AMD Radeon RX 560 Series
+100267ffef AMD Radeon RX 560 Series
+100267ffff AMD Radeon RX 550 Series
+10026800 Wimbledon XT [Radeon HD 7970M]
+1002680000 AMD Radeon HD 7970M
+10026801 Neptune XT [Radeon HD 8970M]
+1002680100 AMD Radeon HD 8970M
+1002680600 AMD Radeon R9 M290X
+10026808 Pitcairn XT GL [FirePro W7000]
+1002680800 AMD FirePro W7000
+1002680800 ATI FirePro V (FireGL V) Graphics Adapter
+10026809 Pitcairn LE GL [FirePro W5000]
+1002680900 ATI FirePro W5000
+10026810 Curacao XT / Trinidad XT [Radeon R7 370 / R9 270X/370X]
+1002681000 AMD Radeon R9 200 Series
+1002681081 AMD Radeon R9 370 Series
+10026811 Curacao PRO [Radeon R7 370 / R9 270/370 OEM]
+1002681100 AMD Radeon R9 200 Series
+1002681181 AMD Radeon R7 370 Series
+10026818 Pitcairn XT [Radeon HD 7870 GHz Edition]
+1002681800 AMD Radeon HD 7800 Series
+10026819 Pitcairn PRO [Radeon HD 7850 / R7 265 / R9 270 1024SP]
+1002681900 AMD Radeon HD 7800 Series
+10026820 Venus XTX [Radeon HD 8890M / R9 M275X/M375X]
+1002682000 AMD Radeon R9 M275X
+1002682081 AMD Radeon R9 M375
+1002682083 AMD Radeon R9 M375X
+10026821 Venus XT [Radeon HD 8870M / R9 M270X/M370X]
+1002682100 AMD Radeon R9 M200X Series
+1002682183 AMD Radeon R9 M370X
+1002682187 AMD Radeon R7 M380
+10026822 Venus PRO [Radeon E8860]
+1002682200 AMD Radeon E8860
+10026823 Venus PRO [Radeon HD 8850M / R9 M265X]
+1002682300 AMD Radeon R9 M200X Series
+10026825 Heathrow XT [Radeon HD 7870M]
+1002682500 AMD Radeon HD 7800M Series
+10026826 Chelsea LP [Radeon HD 7700M Series]
+1002682600 AMD Radeon HD 7700M Series
+10026827 Heathrow PRO [Radeon HD 7850M/8850M]
+1002682700 AMD Radeon HD 7800M Series
+10026828 Cape Verde PRO [FirePro W600]
+1002682800 AMD FirePro W600
+1002682b Cape Verde PRO / Venus LE / Tropo PRO-L [Radeon HD 8830M / R7 250 / R7 M465X]
+1002682b00 AMD Radeon HD 8800M Series
+1002682b87 AMD Radeon R9 M360
+1002682c Cape Verde GL [FirePro W4100]
+1002682c00 AMD FirePro W4100
+1002682d Chelsea XT GL [FirePro M4000]
+1002682d00 AMD Radeon HD 7700M Series
+1002682f Chelsea LP [Radeon HD 7730M]
+1002682f00 AMD Radeon HD 7700M Series
+1002683000 AMD Radeon 7800M Series
+1002683100 AMD Radeon 7700M Series
+10026835 Cape Verde PRX [Radeon R9 255 OEM]
+1002683500 AMD Radeon R7 Series / HD 9000 Series
+10026837 Cape Verde LE [Radeon HD 7730/8730]
+1002683700 AMD Radeon HD 7700 Series
+1002683d Cape Verde XT [Radeon HD 7770/8760 / R7 250X]
+1002683d00 AMD Radeon HD 7700 Series
+1002683f Cape Verde PRO [Radeon HD 7750/8740 / R7 250E]
+1002683f00 AMD Radeon HD 7700 Series
+10026840 Thames [Radeon HD 7500M/7600M Series]
+10026841 Thames [Radeon HD 7550M/7570M/7650M]
+10026842 Thames LE [Radeon HD 7000M Series]
+10026843 Thames [Radeon HD 7670M]
+1002684c00 ATI FirePro V (FireGL V) Graphics Adapter
+10026860 Vega 10 [Instinct MI25/MI25x2/V340/V320]
+1002686000 AMD Radeon Instinct MI25
+1002686001 AMD Radeon Instinct MI25
+1002686002 AMD Radeon Instinct MI25
+1002686003 AMD Radeon Pro V340
+1002686004 AMD Radeon Instinct MI25x2
+1002686007 AMD Radeon Pro V320
+10026861 Vega 10 XT [Radeon PRO WX 9100]
+1002686100 AMD Radeon Pro WX 9100
+10026862 Vega 10 XT [Radeon PRO SSG]
+1002686200 AMD Radeon Pro SSG
+10026863 Vega 10 XTX [Radeon Vega Frontier Edition]
+1002686300 AMD Radeon Vega Frontier Edition
+10026864 Vega 10 [Radeon Pro V340/Instinct MI25x2]
+1002686403 AMD Radeon Pro V340
+1002686404 AMD Radeon Instinct MI25x2
+1002686405 AMD Radeon Pro V340
+10026867 Vega 10 XL [Radeon Pro Vega 56]
+10026868 Vega 10 [Radeon PRO WX 8100/8200]
+1002686800 AMD Radeon Pro WX 8200
+10026869 Vega 10 XGA [Radeon Pro Vega 48]
+1002686b Vega 10 XTXA [Radeon Pro Vega 64X]
+1002686c Vega 10 [Instinct MI25 MxGPU/MI25x2 MxGPU/V340 MxGPU/V340L MxGPU]
+1002686c00 AMD Radeon Instinct MI25 MxGPU
+1002686c01 AMD Radeon Instinct MI25 MxGPU
+1002686c02 AMD Radeon Instinct MI25 MxGPU
+1002686c03 AMD Radeon Pro V340 MxGPU
+1002686c04 AMD Radeon Instinct MI25x2 MxGPU
+1002686c05 AMD Radeon Pro V340L MxGPU
+1002686c06 AMD Radeon Instinct MI25 MxGPU
+1002687f Vega 10 XL/XT [Radeon RX Vega 56/64]
+1002687f01 AMD Radeon RX Vega
+1002687fc0 AMD Radeon RX Vega
+1002687fc1 AMD Radeon RX Vega
+1002687fc3 AMD Radeon RX Vega
+1002687fc7 AMD Radeon RX Vega
+10026880 Lexington [Radeon HD 6550M]
+10026888 Cypress XT [FirePro V8800]
+10026889 Cypress PRO [FirePro V7800]
+1002688a Cypress XT [FirePro V9800]
+1002688c Cypress XT GL [FireStream 9370]
+1002688d Cypress PRO GL [FireStream 9350]
+10026898 Cypress XT [Radeon HD 5870]
+10026899 Cypress PRO [Radeon HD 5850]
+1002689b Cypress PRO [Radeon HD 6800 Series]
+1002689c Hemlock [Radeon HD 5970]
+1002689d Hemlock [Radeon HD 5970]
+1002689e Cypress LE [Radeon HD 5830]
+100268a0 Broadway XT [Mobility Radeon HD 5870]
+100268a1 Broadway PRO [Mobility Radeon HD 5850]
+100268a8 Granville [Radeon HD 6850M/6870M]
+100268a9 Juniper XT [FirePro V5800]
+100268b8 Juniper XT [Radeon HD 5770]
+100268b9 Juniper LE [Radeon HD 5670 640SP Edition]
+100268ba Juniper XT [Radeon HD 6770]
+100268be Juniper PRO [Radeon HD 5750]
+100268bf Juniper PRO [Radeon HD 6750]
+100268c0 Madison [Mobility Radeon HD 5730 / 6570M]
+100268c1 Madison [Mobility Radeon HD 5650/5750 / 6530M/6550M]
+100268c7 Pinewood [Mobility Radeon HD 5570/6550A]
+100268c8 Redwood XT GL [FirePro V4800]
+100268c9 Redwood PRO GL [FirePro V3800]
+100268d8 Redwood XT [Radeon HD 5670/5690/5730]
+100268d9 Redwood PRO [Radeon HD 5550/5570/5630/6510/6610/7570]
+100268da Redwood LE [Radeon HD 5550/5570/5630/6390/6490/7570]
+100268e0 Park [Mobility Radeon HD 5430/5450/5470]
+100268e1 Park [Mobility Radeon HD 5430]
+100268e4 Robson CE [Radeon HD 6370M/7370M]
+100268e5 Robson LE [Radeon HD 6330M]
+100268e9 Cedar [ATI FirePro (FireGL) Graphics Adapter]
+100268f1 Cedar GL [FirePro 2460]
+100268f2 Cedar GL [FirePro 2270]
+100268f8 Cedar [Radeon HD 7300 Series]
+100268f9 Cedar [Radeon HD 5000/6000/7350/8350 Series]
+100268fa Cedar [Radeon HD 7350/8350 / R5 220]
+10026900 Topaz XT [Radeon R7 M260/M265 / M340/M360 / M440/M445 / 530/535 / 620/625 Mobile]
+1002690000 AMD Radeon R7 M260
+1002690081 AMD Radeon R7 M360
+1002690083 AMD Radeon R7 M340
+10026900c1 AMD Radeon R5 M465 Series
+10026900c3 AMD Radeon R5 M445 Series
+10026900d1 AMD Radeon 530 Series
+10026900d3 AMD Radeon 530 Series
+10026901 Topaz PRO [Radeon R5 M255]
+1002690100 AMD Radeon R5 M255
+1002690200 AMD Radeon Series
+10026907 Meso XT [Radeon R5 M315]
+1002690700 AMD Radeon R5 M255
+1002690787 AMD Radeon R5 M315
+10026920 Amethyst [Radeon R9 M395/ M395X Mac Edition]
+1002692000 AMD Radeon R9 M395X
+1002692001 AMD Radeon R9 M390X
+10026921 Amethyst XT [Radeon R9 M295X / M390X]
+1002692100 AMD Radeon R9 M390X
+10026929 Tonga XT GL [FirePro S7150]
+1002692900 AMD FirePro S7150
+1002692901 AMD FirePro S7100X
+1002692b Tonga PRO GL [FirePro W7100]
+1002692b00 AMD FirePro W7100
+1002692f Tonga XTV GL [FirePro S7150V]
+10026930 Tonga PRO [Radeon R9 380 4GB]
+10026938 Tonga XT / Amethyst XT [Radeon R9 380X / R9 M295X]
+1002693800 AMD Radeon R9 200 Series
+10026938f0 AMD Radeon R9 200 Series
+10026938f1 AMD Radeon R9 380 Series
+10026939 Tonga PRO [Radeon R9 285/380]
+1002693900 AMD Radeon R9 200 Series
+10026939f0 AMD Radeon R9 200 Series
+10026939f1 AMD Radeon R9 380 Series
+1002693b Tonga PRO GL [FirePro W7100 / Barco MXRT-7600]
+1002694c Polaris 22 XT [Radeon RX Vega M GH]
+1002694cc0 AMD Radeon RX Vega M GH Graphics
+1002694e Polaris 22 XL [Radeon RX Vega M GL]
+1002694ec0 AMD Radeon RX Vega M GL Graphics
+1002694f Polaris 22 MGL XL [Radeon Pro WX Vega M GL]
+1002698000 AMD Radeon Pro WX 3100
+10026981 Lexa XT [Radeon PRO WX 3200]
+1002698100 AMD Radeon Pro WX 3200 Series
+1002698101 AMD Radeon Pro WX 3200 Series
+1002698110 AMD Radeon Pro WX 3200 Series
+10026985 Lexa XT [Radeon PRO WX 3100]
+1002698500 AMD Radeon Pro WX 3100
+1002698600 AMD Radeon Pro WX 2100
+10026987 Lexa [Radeon 540X/550X/630 / RX 640 / E9171 MCM]
+1002698780 AMD Embedded Radeon E9171
+10026987c0 AMD Radeon 550X Series
+10026987c1 AMD Radeon RX 640
+10026987c3 AMD Radeon 540X Series
+10026987c7 AMD Radeon 540
+1002698f Lexa XT [Radeon PRO WX 3100 / Barco MXRT 4700]
+10026995 Lexa XT [Radeon PRO WX 2100]
+1002699500 AMD Radeon Pro WX 2100
+1002699700 AMD Radeon Pro WX 2100
+1002699f Lexa PRO [Radeon 540/540X/550/550X / RX 540X/550/550X]
+1002699f81 AMD Embedded Radeon E9170 Series
+1002699fc0 AMD Radeon 500 Series
+1002699fc1 AMD Radeon 540 Series
+1002699fc3 AMD Radeon 500 Series
+1002699fc7 AMD Radeon RX 550 / 550 Series
+1002699fc9 AMD Radeon 540
+100269af Vega 12 [Radeon Pro Vega 20]
+10026fdf Polaris 20 XL/XTR [Radeon RX 580 2048SP / RX 590 GME]
+10026fdfe7 AMD Radeon RX 590 GME
+10026fdfef AMD Radeon RX 580 2048SP
+10027100 R520 [Radeon X1800 XT]
+10027101 R520/M58 [Mobility Radeon X1800 XT]
+10027102 R520/M58 [Mobility Radeon X1800]
+10027104 R520 GL [FireGL V7200 / Barco MXTR-5100]
+10027109 R520 [Radeon X1800 XL]
+1002710a R520 [Radeon X1800 GTO]
+1002710b R520 [Radeon X1800 GTO]
+1002710e R520 GL [FireGL V7300]
+1002710f R520 GL [FireGL V7350]
+10027120 R520 [Radeon X1800] (Secondary)
+10027124 R520 GL [FireGL V7200] (Secondary)
+10027129 R520 [Radeon X1800] (Secondary)
+1002712e R520 GL [FireGL V7300] (Secondary)
+1002712f R520 GL [FireGL V7350] (Secondary)
+10027140 RV515 [Radeon X1300/X1550/X1600 Series]
+10027142 RV515 PRO [Radeon X1300/X1550 Series]
+10027143 RV505 [Radeon X1300/X1550 Series]
+10027145 RV515/M54 [Mobility Radeon X1400]
+10027146 RV515 [Radeon X1300/X1550]
+10027147 RV505 [Radeon X1550 64-bit]
+10027149 RV515/M52 [Mobility Radeon X1300]
+1002714a RV515/M52 [Mobility Radeon X1300]
+10027152 RV515 GL [FireGL V3300]
+10027153 RV515 GL [FireGL V3350]
+1002715f RV505 CE [Radeon X1550 64-bit]
+10027162 RV515 PRO [Radeon X1300/X1550 Series] (Secondary)
+10027163 RV505 [Radeon X1550 Series] (Secondary)
+10027166 RV515 [Radeon X1300/X1550 Series] (Secondary)
+10027167 RV515 [Radeon X1550 64-bit] (Secondary)
+10027172 RV515 GL [FireGL V3300] (Secondary)
+10027173 RV515 GL [FireGL V3350] (Secondary)
+10027181 RV516 [Radeon X1600/X1650 Series]
+10027183 RV516 [Radeon X1300/X1550 Series]
+10027186 RV516/M64 [Mobility Radeon X1450]
+10027187 RV516 [Radeon X1300/X1550 Series]
+10027188 RV516/M64-S [Mobility Radeon X2300]
+1002718a RV516/M64 [Mobility Radeon X2300]
+1002718b RV516/M62 [Mobility Radeon X1350]
+1002718c RV516/M62-CSP64 [Mobility Radeon X1350]
+1002718d RV516/M64-CSP128 [Mobility Radeon X1450]
+10027193 RV516 [Radeon X1550 Series]
+10027196 RV516/M62-S [Mobility Radeon X1350]
+1002719b RV516 GL [FireMV 2250]
+1002719f RV516 [Radeon X1550 Series]
+100271a0 RV516 [Radeon X1300/X1550 Series] (Secondary)
+100271a1 RV516 [Radeon X1600/X1650 Series] (Secondary)
+100271a3 RV516 [Radeon X1300/X1550 Series] (Secondary)
+100271a7 RV516 [Radeon X1300/X1550 Series] (Secondary)
+100271bb RV516 GL [FireMV 2250] (Secondary)
+100271c0 RV530 [Radeon X1600 XT/X1650 GTO]
+100271c1 RV535 [Radeon X1650 PRO]
+100271c2 RV530 [Radeon X1600 PRO]
+100271c3 RV530 [Radeon X1600 PRO]
+100271c4 RV530/M56 GL [Mobility FireGL V5200]
+100271c5 RV530/M56-P [Mobility Radeon X1600]
+100271c6 RV530LE [Radeon X1600/X1650 PRO]
+100271c7 RV535 [Radeon X1650 PRO]
+100271ce RV530 [Radeon X1300 XT/X1600 PRO]
+100271d2 RV530 GL [FireGL V3400]
+100271d4 RV530/M66 GL [Mobility FireGL V5250]
+100271d5 RV530/M66-P [Mobility Radeon X1700]
+100271d6 RV530/M66-XT [Mobility Radeon X1700]
+100271de RV530/M66 [Mobility Radeon X1700/X2500]
+100271e0 RV530 [Radeon X1600] (Secondary)
+100271e1 RV535 [Radeon X1650 PRO] (Secondary)
+100271e2 RV530 [Radeon X1600] (Secondary)
+100271e6 RV530 [Radeon X1650] (Secondary)
+100271e7 RV535 [Radeon X1650 PRO] (Secondary)
+100271f2 RV530 GL [FireGL V3400] (Secondary)
+10027210 RV550/M71 [Mobility Radeon HD 2300]
+10027211 RV550/M71 [Mobility Radeon X2300 HD]
+10027240 R580+ [Radeon X1950 XTX]
+10027244 R580+ [Radeon X1950 XT]
+10027248 R580 [Radeon X1950]
+10027249 R580 [Radeon X1900 XT]
+1002724b R580 [Radeon X1900 GT]
+1002724e R580 GL [FireGL V7350]
+10027269 R580 [Radeon X1900 XT] (Secondary)
+1002726b R580 [Radeon X1900 GT] (Secondary)
+1002726e R580 [AMD Stream Processor] (Secondary)
+10027280 RV570 [Radeon X1950 PRO]
+10027288 RV570 [Radeon X1950 GT]
+10027291 RV560 [Radeon X1650 XT]
+10027293 RV560 [Radeon X1650 GT]
+100272a0 RV570 [Radeon X1950 PRO] (Secondary)
+100272a8 RV570 [Radeon X1950 GT] (Secondary)
+100272b1 RV560 [Radeon X1650 XT] (Secondary)
+100272b3 RV560 [Radeon X1650 GT] (Secondary)
+10027300 Fiji [Radeon R9 FURY / NANO Series]
+10027300c1 AMD FirePro S9300 x2
+10027300c8 AMD Radeon R9 Fury Series
+10027300c9 AMD Radeon Pro Duo
+10027300ca AMD Radeon R9 Fury Series
+10027300cb AMD Radeon R9 Fury Series
+10027310 Navi 10 [Radeon Pro W5700X]
+10027312 Navi 10 [Radeon Pro W5700]
+1002731200 AMD Radeon Pro W5700
+10027319 Navi 10 [Radeon Pro 5700 XT]
+1002731b Navi 10 [Radeon Pro 5700]
+1002731ec6 AMD Radeon RX 5700XTB
+1002731ec7 AMD Radeon RX 5700B
+1002731f Navi 10 [Radeon RX 5600 OEM/5600 XT / 5700/5700 XT]
+1002731fc0 AMD Radeon RX 5700 XT 50th Anniversary
+1002731fc1 AMD Radeon RX 5700 XT
+1002731fc2 AMD Radeon RX 5600M
+1002731fc3 AMD Radeon RX 5700M
+1002731fc4 AMD Radeon RX 5700
+1002731fc5 AMD Radeon RX 5700 XT
+1002731fca AMD Radeon RX 5600 XT
+1002731fcb AMD Radeon RX 5600 OEM
+10027340 Navi 14 [Radeon RX 5500/5500M / Pro 5300/5300M/5500M]
+10027340c1 AMD Radeon RX 5500M
+10027340c3 AMD Radeon RX 5300M
+10027340c5 AMD Radeon RX 5500 XT
+10027340c7 AMD Radeon RX 5500
+10027340c9 AMD Radeon RX 5500XTB
+10027340cf AMD Radeon RX 5300
+10027341 Navi 14 [Radeon Pro W5500]
+1002734100 AMD Radeon Pro W5500
+10027347 Navi 14 [Radeon Pro W5500M]
+1002734700 AMD Radeon Pro W5500M
+1002734f Navi 14 [Radeon Pro W5300M]
+10027360 Navi 12 [Radeon Pro 5600M/V520/BC-160]
+1002736041 AMD Radeon Pro 5600M
+10027360c3 AMD Radeon Pro V520
+10027362 Navi 12 [Radeon Pro V520/V540]
+10027362c1 AMD Radeon Pro V540
+10027362c3 AMD Radeon Pro V520
+1002738c Arcturus GL-XL [Instinct MI100]
+1002738c01 AMD Instinct MI100
+1002738e Arcturus GL-XL [Instinct MI100]
+100273a1 Navi 21 [Radeon Pro V620]
+100273a100 AMD Radeon Pro V620
+100273a2 Navi 21 Pro-XTA [Radeon Pro W6900X]
+100273a3 Navi 21 GL-XL [Radeon PRO W6800]
+100273a300 AMD Radeon Pro W6800
+100273a5 Navi 21 [Radeon RX 6950 XT]
+100273a5c0 AMD Radeon RX 6950 XT
+100273ab Navi 21 Pro-XLA [Radeon Pro W6800X/Radeon Pro W6800X Duo]
+100273ae Navi 21 [Radeon Pro V620 MxGPU]
+100273ae00 AMD Radeon Pro V620 MxGPU
+100273af Navi 21 [Radeon RX 6900 XT]
+100273afc0 AMD Radeon RX 6900 XT
+100273bf Navi 21 [Radeon RX 6800/6800 XT / 6900 XT]
+100273bfc0 AMD Radeon RX 6900 XT
+100273bfc1 AMD Radeon RX 6800 XT
+100273bfc3 AMD Radeon RX 6800
+100273df Navi 22 [Radeon RX 6700/6700 XT/6750 XT / 6800M/6850M XT]
+100273dfc0 AMD Radeon RX 6750 XT
+100273dfc1 AMD Radeon RX 6700 XT
+100273dfc2 AMD Radeon RX 6800M
+100273dfc3 AMD Radeon RX 6800M
+100273dfc5 AMD Radeon RX 6700 XT
+100273dfcf AMD Radeon RX 6700M
+100273dfd5 AMD Radeon RX 6750 GRE 12GB
+100273dfd7 AMD TDC-235
+100273dfdf AMD Radeon RX 6700
+100273dfe5 AMD Radeon RX 6750 GRE 12GB
+100273dfff AMD Radeon RX 6700
+100273e000 AMD Radeon RX 6600M
+100273e1 Navi 23 WKS-XM [Radeon PRO W6600M]
+100273e100 AMD Radeon Pro W6600M
+100273e3 Navi 23 WKS-XL [Radeon PRO W6600]
+100273e300 AMD Radeon Pro W6600
+100273ef Navi 23 [Radeon RX 6650 XT / 6700S / 6800S]
+100273efc0 AMD Radeon RX 6800S
+100273efc1 AMD Radeon RX 6650 XT
+100273efc2 AMD Radeon RX 6700S
+100273efc3 AMD Radeon RX 6650M
+100273efc4 AMD Radeon RX 6650M XT
+100273f0 Navi 33 [Radeon RX 7600M XT]
+100273ff Navi 23 [Radeon RX 6600/6600 XT/6600M]
+100273ffc1 AMD Radeon RX 6600 XT
+100273ffc3 AMD Radeon RX 6600M
+100273ffc7 AMD Radeon RX 6600
+100273ffcb AMD Radeon RX 6600S
+100273ffcf AMD Radeon RX 6600 LE
+100273ffdf AMD Radeon RX 6750 GRE 10GB
+10027408 Aldebaran/MI200 [Instinct MI250X]
+1002740800 AMD Instinct MI250X
+1002740c Aldebaran/MI200 [Instinct MI250X/MI250]
+1002740c01 AMD Instinct MI250X / MI250
+1002740f Aldebaran/MI200 [Instinct MI210]
+1002740f02 AMD Instinct MI210
+10027421 Navi 24 [Radeon PRO W6500M]
+1002742100 AMD Radeon Pro W6500M
+10027422 Navi 24 [Radeon PRO W6400]
+1002742200 AMD Radeon Pro W6400
+10027423 Navi 24 [Radeon PRO W6300/W6300M]
+1002742300 AMD Radeon Pro W6300M
+1002742301 AMD Radeon Pro W6300
+10027424 Navi 24 [Radeon RX 6300]
+1002742400 AMD Radeon RX 6300
+1002743f Navi 24 [Radeon RX 6400/6500 XT/6500M]
+1002743fc1 AMD Radeon RX 6500 XT
+1002743fc3 AMD Radeon RX 6500
+1002743fc3 AMD Radeon RX 6500M
+1002743fc7 AMD Radeon RX 6400
+1002743fc8 AMD Radeon RX 6500M
+1002743fcc AMD Radeon 6550S
+1002743fce AMD Radeon RX 6450M
+1002743fcf AMD Radeon RX 6300M
+1002743fd3 AMD Radeon RX 6550M
+1002743fd7 AMD Radeon RX 6400
+10027448 Navi 31 [Radeon Pro W7900]
+1002744800 AMD Radeon Pro W7900
+10027449 Navi 31 [Radeon Pro W7800 48GB]
+1002744900 AMD Radeon Pro W7800 48GB
+1002744a Navi 31 [Radeon Pro W7900 Dual Slot]
+1002744a00 AMD Radeon Pro W7900 Dual Slot
+1002744b Navi 31 [Radeon Pro W7900D]
+1002744b00 AMD Radeon Pro W7900D
+1002744c Navi 31 [Radeon RX 7900 XT/7900 XTX/7900 GRE/7900M]
+1002744cc8 AMD Radeon RX 7900 XTX
+1002744ccc AMD Radeon RX 7900 XT
+1002744cce AMD Radeon RX 7900 GRE
+1002744ccf AMD Radeon RX 7900M
+1002745e Navi 31 [Radeon Pro W7800]
+1002745ecc AMD Radeon Pro W7800
+10027460 Navi 32 GL-XL [AMD Radeon PRO V710]
+1002746000 AMD Radeon Pro V710
+10027461 Navi 32 [AMD Radeon PRO V710]
+1002746100 AMD Radeon Pro V710 MxGPU
+10027470 Navi 32 [Radeon PRO W7700]
+1002747000 AMD Radeon Pro W7700
+1002747e Navi 32 [Radeon RX 7700 XT / 7800 XT]
+1002747ec8 AMD Radeon RX 7800 XT
+1002747ed8 AMD Radeon RX 7800M
+1002747edb AMD Radeon RX 7700
+1002747eff AMD Radeon RX 7700 XT
+10027480 Navi 33 [Radeon RX 7600/7600 XT/7600M XT/7600S/7700S / PRO W7600]
+1002748000 AMD Radeon Pro W7600
+10027480c0 AMD Radeon RX 7600 XT
+10027480c1 AMD Radeon RX 7700S
+10027480c2 AMD Radeon RX 7650 GRE
+10027480c3 AMD Radeon RX 7600S
+10027480c7 AMD Radeon RX 7600M XT
+10027480cf AMD Radeon RX 7600
+10027481 Navi 33 [Steam Machine]
+10027481c7 AMD Steam Machine
+10027483 Navi 33 [Radeon RX 7600M/7600M XT]
+10027483cf AMD Radeon RX 7600M
+10027487 Navi 33 [Radeon Graphics]
+10027489 Navi 33 [Radeon Pro W7500]
+1002748900 AMD Radeon Pro W7500
+1002748b Navi 33 [Radeon Graphics]
+10027499 Navi 33 [Radeon RX 7400/7300/Pro W7400]
+1002749900 AMD Radeon Pro W7400
+10027499c0 AMD Radeon RX 7400
+10027499c1 AMD Radeon RX 7300
+1002749f Navi 33 [Radeon RX 7500]
+100274a0 Aqua Vanjaram [Instinct MI300A]
+100274a000 AMD Instinct MI300A
+100274a1 Aqua Vanjaram [Instinct MI300X]
+100274a100 AMD Instinct MI300X
+100274a2 Aqua Vanjaram [Instinct MI308X]
+100274a200 AMD Instinct MI308X
+100274a5 Aqua Vanjaram [Instinct MI325X]
+100274a500 AMD Instinct MI325X
+100274a800 AMD Instinct MI308X HF
+100274a9 Aqua Vanjaram [Instinct MI300X HF]
+100274a900 AMD Instinct MI300X HF
+100274b5 Aqua Vanjaram [Instinct MI300X VF]
+100274b500 AMD Instinct MI300X VF
+100274b600 AMD Instinct MI308X
+100274b9 Aqua Vanjaram [Instinct MI325X VF]
+100274bd Aqua Vanjaram [Instinct MI300X HF]
+100274bd00 AMD Instinct MI300X HF
+10027550 Navi 48 [Radeon RX 9070/9070 XT/9070 GRE]
+10027550c0 AMD Radeon RX 9070 XT
+10027550c2 AMD Radeon RX 9070 GRE
+10027550c3 AMD Radeon RX 9070
+10027551 Navi 48 [Radeon AI PRO R9700]
+10027551c0 AMD Radeon AI PRO R9700
+10027551c8 AMD Radeon AI PRO R9600D
+10027590 Navi 44 [Radeon RX 9050 / 9060 XT]
+10027590c0 AMD Radeon RX 9060 XT
+10027590c1 AMD Radeon RX 9060 XT LP
+10027590c7 AMD Radeon RX 9060
+100275a0 Aqua Vanjaram [Instinct MI350X]
+100275a000 AMD Instinct MI350X
+100275a3 Aqua Vanjaram [Instinct MI355X]
+100275a300 AMD Instinct MI355X
+100275a8 Aqua Vanjaram [Instinct MI350P]
+100275b000 AMD Instinct MI350X VF
+100275b300 AMD Instinct MI355X VF
+10027834 RS350 [Radeon 9100 PRO/XT IGP]
+10027835 RS350M [Mobility Radeon 9000 IGP]
+1002791e RS690 [Radeon X1200]
+1002791f RS690M [Radeon Xpress 1200/1250/1270]
+1002793f RS690M [Radeon Xpress 1200/1250/1270] (Secondary)
+10027941 RS600 [Radeon Xpress 1250]
+10027942 RS600M [Radeon Xpress 1250]
+1002796e RS740 [Radeon 2100]
+10029400 R600 [Radeon HD 2900 PRO/XT]
+10029401 R600 [Radeon HD 2900 XT]
+10029403 R600 [Radeon HD 2900 PRO]
+10029405 R600 [Radeon HD 2900 GT]
+1002940a R600 GL [FireGL V8650]
+1002940b R600 GL [FireGL V8600]
+1002940f R600 GL [FireGL V7600]
+10029440 RV770 [Radeon HD 4870]
+10029441 R700 [Radeon HD 4870 X2]
+10029442 RV770 [Radeon HD 4850]
+10029443 R700 [Radeon HD 4850 X2]
+10029444 RV770 GL [FirePro V8750]
+10029446 RV770 GL [FirePro V7760]
+1002944a RV770/M98L [Mobility Radeon HD 4850]
+1002944b RV770/M98 [Mobility Radeon HD 4850 X2]
+1002944c RV770 LE [Radeon HD 4830]
+1002944e RV770 CE [Radeon HD 4710]
+10029450 RV770 GL [FireStream 9270]
+10029452 RV770 GL [FireStream 9250]
+10029456 RV770 GL [FirePro V8700]
+1002945a RV770/M98-XT [Mobility Radeon HD 4870]
+10029460 RV790 [Radeon HD 4890]
+10029462 RV790 [Radeon HD 4860]
+1002946a RV770 GL [FirePro M7750]
+10029480 RV730/M96 [Mobility Radeon HD 4650/5165]
+10029488 RV730/M96-XT [Mobility Radeon HD 4670]
+10029489 RV730/M96 GL [Mobility FireGL V5725]
+10029490 RV730 XT [Radeon HD 4670]
+10029491 RV730/M96-CSP [Radeon E4690]
+10029495 RV730 [Radeon HD 4600 AGP Series]
+10029498 RV730 PRO [Radeon HD 4650]
+1002949c RV730 GL [FirePro V7750]
+1002949e RV730 GL [FirePro V5700]
+1002949f RV730 GL [FirePro V3750]
+100294a0 RV740/M97 [Mobility Radeon HD 4830]
+100294a1 RV740/M97-XT [Mobility Radeon HD 4860]
+100294a3 RV740/M97 GL [FirePro M7740]
+100294b3 RV740 PRO [Radeon HD 4770]
+100294b4 RV740 PRO [Radeon HD 4750]
+100294c1 RV610 [Radeon HD 2400 PRO/XT]
+100294c3 RV610 [Radeon HD 2400 PRO]
+100294c4 RV610 LE [Radeon HD 2400 PRO AGP]
+100294c5 RV610 [Radeon HD 2400 LE]
+100294c7 RV610 [Radeon HD 2350]
+100294c8 RV610/M74 [Mobility Radeon HD 2400 XT]
+100294c9 RV610/M72-S [Mobility Radeon HD 2400]
+100294cb RV610 [Radeon E2400]
+10029500 RV670 [Radeon HD 3850 X2]
+10029501 RV670 [Radeon HD 3870]
+10029504 RV670/M88 [Mobility Radeon HD 3850]
+10029505 RV670 [Radeon HD 3690/3850]
+10029506 RV670/M88 [Mobility Radeon HD 3850 X2]
+10029507 RV670 [Radeon HD 3830]
+10029508 RV670/M88-XT [Mobility Radeon HD 3870]
+10029509 RV670/M88 [Mobility Radeon HD 3870 X2]
+1002950f R680 [Radeon HD 3870 X2]
+10029511 RV670 GL [FireGL V7700]
+10029513 RV670 [Radeon HD 3850 X2]
+10029515 RV670 PRO [Radeon HD 3850 AGP]
+10029519 RV670 GL [FireStream 9170]
+10029540 RV710 [Radeon HD 4550]
+1002954f RV710 [Radeon HD 4350/4550]
+10029552 RV710/M92 [Mobility Radeon HD 4330/4350/4550]
+10029553 RV710/M92 [Mobility Radeon HD 4530/4570/5145/530v/540v/545v]
+10029555 RV711/M93 [Mobility Radeon HD 4350/4550/530v/540v/545v / FirePro RG220]
+10029557 RV711/M93 GL [FirePro RG220]
+1002955f RV710/M92 [Mobility Radeon HD 4330]
+10029580 RV630 [Radeon HD 2600 PRO]
+10029581 RV630/M76 [Mobility Radeon HD 2600]
+10029583 RV630/M76 [Mobility Radeon HD 2600 XT/2700]
+10029586 RV630 XT [Radeon HD 2600 XT AGP]
+10029587 RV630 PRO [Radeon HD 2600 PRO AGP]
+10029588 RV630 XT [Radeon HD 2600 XT]
+10029589 RV630 PRO [Radeon HD 2600 PRO]
+1002958a RV630 [Radeon HD 2600 X2]
+1002958b RV630/M76 [Mobility Radeon HD 2600 XT]
+1002958c RV630 GL [FireGL V5600]
+1002958d RV630 GL [FireGL V3600]
+10029591 RV635/M86 [Mobility Radeon HD 3650]
+10029593 RV635/M86 [Mobility Radeon HD 3670]
+10029595 RV635/M86 GL [Mobility FireGL V5700]
+10029596 RV635 PRO [Radeon HD 3650 AGP]
+10029597 RV635 PRO [Radeon HD 3650 AGP]
+10029598 RV635 [Radeon HD 3650/3750/4570/4580]
+10029599 RV635 PRO [Radeon HD 3650 AGP]
+100295c0 RV620 PRO [Radeon HD 3470]
+100295c2 RV620/M82 [Mobility Radeon HD 3410/3430]
+100295c4 RV620/M82 [Mobility Radeon HD 3450/3470]
+100295c5 RV620 LE [Radeon HD 3450]
+100295c6 RV620 LE [Radeon HD 3450 AGP]
+100295cc RV620 GL [FirePro V3700]
+100295cd RV620 GL [FirePro 2450]
+100295cf RV620 GL [FirePro 2260]
+10029610 RS780 [Radeon HD 3200]
+10029611 RS780C [Radeon 3100]
+10029612 RS780M [Mobility Radeon HD 3200]
+10029613 RS780MC [Mobility Radeon HD 3100]
+10029614 RS780D [Radeon HD 3300]
+10029615 RS780E [Radeon HD 3200]
+10029616 RS780L [Radeon 3000]
+10029640 Sumo [Radeon HD 6550D]
+10029641 Sumo [Radeon HD 6620G]
+10029642 SuperSumo [Radeon HD 6370D]
+10029643 SuperSumo [Radeon HD 6380G]
+10029644 SuperSumo [Radeon HD 6410D]
+10029645 SuperSumo [Radeon HD 6410D]
+10029647 Sumo [Radeon HD 6520G]
+10029648 Sumo [Radeon HD 6480G]
+10029649 SuperSumo [Radeon HD 6480G]
+1002964a Sumo [Radeon HD 6530D]
+10029710 RS880 [Radeon HD 4200]
+10029712 RS880M [Mobility Radeon HD 4225/4250]
+10029713 RS880M [Mobility Radeon HD 4100]
+10029714 RS880 [Radeon HD 4290]
+10029715 RS880 [Radeon HD 4250]
+10029802 Wrestler [Radeon HD 6310]
+10029803 Wrestler [Radeon HD 6310]
+10029804 Wrestler [Radeon HD 6250]
+10029805 Wrestler [Radeon HD 6250]
+10029806 Wrestler [Radeon HD 6320]
+10029807 Wrestler [Radeon HD 6290]
+10029808 Wrestler [Radeon HD 7340]
+10029809 Wrestler [Radeon HD 7310]
+1002980a Wrestler [Radeon HD 7290]
+10029830 Kabini [Radeon HD 8400 / R3 Series]
+1002983000 AMD Radeon HD 8400 / R3 Series
+10029831 Kabini [Radeon HD 8400E]
+1002983100 AMD Radeon HD 8400E
+10029832 Kabini [Radeon HD 8330]
+1002983200 AMD Radeon HD 8330
+10029833 Kabini [Radeon HD 8330E]
+1002983300 AMD Radeon HD 8330E
+10029834 Kabini [Radeon HD 8210]
+1002983400 AMD Radeon HD 8210
+10029835 Kabini [Radeon HD 8310E]
+1002983500 AMD Radeon HD 8210E
+10029836 Kabini [Radeon HD 8280 / R3 Series]
+1002983600 AMD Radeon HD 8200 / R3 Series
+10029837 Kabini [Radeon HD 8280E]
+1002983700 AMD Radeon HD 8280E
+10029838 Kabini [Radeon HD 8240 / R3 Series]
+1002983800 AMD Radeon HD 8200 / R3 series
+10029839 Kabini [Radeon HD 8180]
+1002983900 AMD Radeon HD 8180
+1002983d Temash [Radeon HD 8250/8280G]
+1002983d00 AMD Radeon HD 8250
+10029850 Mullins [Radeon R2/R3 Graphics]
+1002985000 AMD Radeon R3 Graphics
+1002985003 AMD Radeon R3 Graphics
+1002985040 AMD Radeon R2 Graphics
+1002985045 AMD Radeon R3 Graphics
+10029851 Mullins [Radeon R4/R5 Graphics]
+1002985100 AMD Radeon R4 Graphics
+1002985101 AMD Radeon R5E Graphics
+1002985105 AMD Radeon R5 Graphics
+1002985106 AMD Radeon R5E Graphics
+1002985140 AMD Radeon R4 Graphics
+1002985145 AMD Radeon R5 Graphics
+10029852 Mullins [Radeon R2 Graphics]
+1002985200 AMD Radeon R2 Graphics
+1002985240 AMD Radeon E1 Graphics
+10029853 Mullins [Radeon R2 Graphics]
+1002985300 AMD Radeon R2 Graphics
+1002985301 AMD Radeon R4E Graphics
+1002985303 AMD Radeon R2 Graphics
+1002985305 AMD Radeon R1E Graphics
+1002985306 AMD Radeon R1E Graphics
+1002985307 AMD Radeon R1E Graphics
+1002985308 AMD Radeon R1E Graphics
+1002985340 AMD Radeon R2 Graphics
+10029854 Mullins [Radeon R3E Graphics]
+1002985400 AMD Radeon R3 Graphics
+1002985401 AMD Radeon R3E Graphics
+1002985402 AMD Radeon R3 Graphics
+1002985405 AMD Radeon R2 Graphics
+1002985406 AMD Radeon R4 Graphics
+1002985407 AMD Radeon R3 Graphics
+10029855 Mullins [Radeon R6 Graphics]
+1002985502 AMD Radeon R6 Graphics
+1002985505 AMD Radeon R4 Graphics
+10029856 Mullins [Radeon R1E/R2E Graphics]
+1002985600 AMD Radeon R2 Graphics
+1002985601 AMD Radeon R2E Graphics
+1002985602 AMD Radeon R2 Graphics
+1002985605 AMD Radeon R1E Graphics
+1002985606 AMD Radeon R2 Graphics
+1002985607 AMD Radeon R1E Graphics
+1002985608 AMD Radeon R1E Graphics
+1002985613 AMD Radeon R1E Graphics
+10029857 Mullins [Radeon APU XX-2200M with R2 Graphics]
+10029874 Wani [Radeon R5/R6/R7 Graphics]
+1002987481 AMD Radeon R6 Graphics
+1002987484 AMD Radeon R7 Graphics
+1002987485 AMD Radeon R6 Graphics
+1002987487 AMD Radeon R5 Graphics
+1002987488 AMD Radeon R7E Graphics
+1002987489 AMD Radeon R6E Graphics
+10029874c4 AMD Radeon R7 Graphics
+10029874c5 AMD Radeon R6 Graphics
+10029874c6 AMD Radeon R6 Graphics
+10029874c7 AMD Radeon R5 Graphics
+10029874c8 AMD Radeon R7 Graphics
+10029874c9 AMD Radeon R7 Graphics
+10029874ca AMD Radeon R5 Graphics
+10029874cb AMD Radeon R5 Graphics
+10029874cc AMD Radeon R7 Graphics
+10029874cd AMD Radeon R7 Graphics
+10029874ce AMD Radeon R5 Graphics
+10029874e1 AMD Radeon R7 Graphics
+10029874e2 AMD Radeon R7 Graphics
+10029874e3 AMD Radeon R7 Graphics
+10029874e4 AMD Radeon R7 Graphics
+10029874e5 AMD Radeon R5 Graphics
+10029874e6 AMD Radeon R5 Graphics
+100298e4 Stoney [Radeon R2/R3/R4/R5 Graphics]
+100298e480 AMD Radeon R5E Graphics
+100298e481 AMD Radeon R4E Graphics
+100298e483 AMD Radeon R2E Graphics
+100298e484 AMD Radeon R2E Graphics
+100298e486 AMD Radeon R1E Graphics
+100298e4c0 AMD Radeon R4 Graphics
+100298e4c1 AMD Radeon R5 Graphics
+100298e4c2 AMD Radeon R4 Graphics
+100298e4c4 AMD Radeon R5 Graphics
+100298e4c6 AMD Radeon R5 Graphics
+100298e4c8 AMD Radeon R4 Graphics
+100298e4c9 AMD Radeon R4 Graphics
+100298e4ca AMD Radeon R5 Graphics
+100298e4d0 AMD Radeon R2 Graphics
+100298e4d1 AMD Radeon R2 Graphics
+100298e4d2 AMD Radeon R2 Graphics
+100298e4d4 AMD Radeon R2 Graphics
+100298e4d9 AMD Radeon R5 Graphics
+100298e4da AMD Radeon R5 Graphics
+100298e4db AMD Radeon R3 Graphics
+100298e4e1 AMD Radeon R3 Graphics
+100298e4e2 AMD Radeon R3 Graphics
+100298e4e9 AMD Radeon R4 Graphics
+100298e4ea AMD Radeon R4 Graphics
+100298e4eb AMD Radeon R3 Graphics
+100298e4eb AMD Radeon R4 Graphics
+10029900 Trinity [Radeon HD 7660G]
+10029901 Trinity [Radeon HD 7660D]
+10029903 Trinity [Radeon HD 7640G]
+10029904 Trinity [Radeon HD 7560D]
+10029905 Trinity GL [FirePro A300]
+10029906 Trinity GL [FirePro A320]
+10029907 Trinity [Radeon HD 7620G]
+10029908 Trinity [Radeon HD 7600G]
+10029909 Trinity [Radeon HD 7500G]
+1002990a Trinity [Radeon HD 7500G]
+1002990b Richland [Radeon HD 8650G]
+1002990c Richland [Radeon HD 8670D]
+1002990d Richland [Radeon HD 8550G]
+1002990e Richland [Radeon HD 8570D]
+1002990f Richland [Radeon HD 8610G]
+10029910 Trinity [Radeon HD 7660G]
+10029913 Trinity [Radeon HD 7640G]
+10029917 Trinity [Radeon HD 7620G]
+10029918 Trinity [Radeon HD 7600G]
+10029919 Trinity [Radeon HD 7500G]
+1002991e Bishop [Xbox One S APU]
+10029920 Liverpool [PlayStation 4]
+10029922 Liverpool+ [PlayStation 4]
+10029923 Liverpool2 [PlayStation 4 Slim]
+10029924 Gladius [PlayStation 4 Pro]
+10029990 Trinity 2 [Radeon HD 7520G]
+10029991 Trinity 2 [Radeon HD 7540D]
+10029992 Trinity 2 [Radeon HD 7420G]
+10029993 Trinity 2 [Radeon HD 7480D]
+10029994 Trinity 2 [Radeon HD 7400G]
+10029995 Richland [Radeon HD 8450G]
+10029996 Richland [Radeon HD 8470D]
+10029997 Richland [Radeon HD 8350G]
+10029998 Richland [Radeon HD 8370D]
+10029999 Richland [Radeon HD 8510G]
+1002999a Richland [Radeon HD 8410G]
+1002999b Richland [Radeon HD 8310G]
+1002999c Richland [Radeon HD 8650D]
+1002999d Richland [Radeon HD 8550D]
+100299a0 Trinity 2 [Radeon HD 7520G]
+100299a2 Trinity 2 [Radeon HD 7420G]
+100299a4 Trinity 2 [Radeon HD 7400G]
+102b0520 MGA G200
+102b0521 MGA G200 AGP
+102b0522 MGA G200e [Pilot] ServerEngines (SEP1)
+102b0530 MGA G200EV
+102b0532 MGA G200eW WPCM450
+102b0533 MGA G200EH
+102b0534 G200eR2
+102b0536 Integrated Matrox G200eW3 Graphics Controller
+102b0538 MGA G200eH3
+102b4cdc Morphis JPEG2000 accelerator
+10de0008 NV1 [STG2000X-B Series]
+10de0009 NV1 [NV1 Series]
+10de0018 NV3 [Riva 128]
+10de0019 NV3 [Riva 128ZX]
+10de0020 NV4 [Riva TNT]
+10de0028 NV5 [Riva TNT2 / TNT2 Pro]
+10de0029 NV5 [Riva TNT2 Ultra]
+10de002c NV6 [Vanta LT / Vanta / Vanta-16]
+10de002d NV6 [Riva TNT2 Model 64 / Model 64 Pro]
+10de0040 NV40 [GeForce 6800 Ultra]
+10de0041 NV40 [GeForce 6800]
+10de0042 NV40 [GeForce 6800 LE]
+10de0043 NV40 [GeForce 6800 XE]
+10de0044 NV40 [GeForce 6800 XT]
+10de0045 NV40 [GeForce 6800 GT]
+10de0047 NV40 [GeForce 6800 GS]
+10de0048 NV40 [GeForce 6800 XT]
+10de004e NV40GL [Quadro FX 4000]
+10de0090 G70 [GeForce 7800 GTX]
+10de0091 G70 [GeForce 7800 GTX]
+10de0092 G70 [GeForce 7800 GT]
+10de0093 G70 [GeForce 7800 GS]
+10de0095 G70 [GeForce 7800 SLI]
+10de0097 G70 [GeForce GTS 250]
+10de0098 G70M [GeForce Go 7800]
+10de0099 G70M [GeForce Go 7800 GTX]
+10de009d G70GL [Quadro FX 4500]
+10de00a0 NV0A [Aladdin TNT2 IGP]
+10de00c0 NV41 [GeForce 6800 GS]
+10de00c1 NV41 [GeForce 6800]
+10de00c2 NV41 [GeForce 6800 LE]
+10de00c3 NV41 [GeForce 6800 XT]
+10de00c8 NV41M [GeForce Go 6800]
+10de00c9 NV41M [GeForce Go 6800 Ultra]
+10de00cc NV41GLM [Quadro FX Go1400]
+10de00cd NV42GL [Quadro FX 3450/4000 SDI]
+10de00ce NV41GL [Quadro FX 1400]
+10de00f1 NV43 [GeForce 6600 GT]
+10de00f2 NV43 [GeForce 6600]
+10de00f3 NV43 [GeForce 6200]
+10de00f4 NV43 [GeForce 6600 LE]
+10de00f5 G70/G71 [GeForce 7800 GS AGP]
+10de00f6 NV43 [GeForce 6800 GS/XT]
+10de00f8 NV45GL [Quadro FX 3400/4400]
+10de00f9 NV40 [GeForce 6800 GT/GTO/Ultra]
+10de00fa NV39 [GeForce PCX 5750]
+10de00fb NV35 [GeForce PCX 5900]
+10de00fc NV37GL [Quadro FX 330/GeForce PCX 5300]
+10de00fe NV38GL [Quadro FX 1300]
+10de00ff NV19 [GeForce PCX 4300]
+10de0100 NV10 [GeForce 256 SDR]
+10de0101 NV10 [GeForce 256 DDR]
+10de0103 NV10GL [Quadro]
+10de0110 NV11 [GeForce2 MX/MX 400]
+10de0111 NV11 [GeForce2 MX200]
+10de0112 NV11M [GeForce2 Go]
+10de0113 NV11GL [Quadro2 MXR/EX/Go]
+10de0140 NV43 [GeForce 6600 GT]
+10de0141 NV43 [GeForce 6600]
+10de0142 NV43 [GeForce 6600 LE]
+10de0143 NV43 [GeForce 6600 VE]
+10de0144 NV43M [GeForce Go 6600]
+10de0145 NV43 [GeForce 6610 XL]
+10de0146 NV43M [GeForce Go6200 TE / 6600 TE]
+10de0147 NV43 [GeForce 6700 XL]
+10de0148 NV43M [GeForce Go 6600]
+10de0149 NV43M [GeForce Go 6600 GT]
+10de014a NV43 [Quadro NVS 440]
+10de014d NV43GL [Quadro FX 550]
+10de014e NV43GL [Quadro FX 540]
+10de014f NV43 [GeForce 6200]
+10de0150 NV15 [GeForce2 GTS/Pro]
+10de0151 NV15 [GeForce2 Ti]
+10de0152 NV15 [GeForce2 Ultra]
+10de0153 NV15GL [Quadro2 Pro]
+10de0160 NV44 [GeForce 6500]
+10de0161 NV44 [GeForce 6200 TurboCache]
+10de0162 NV44 [GeForce 6200 SE TurboCache]
+10de0163 NV44 [GeForce 6200 LE]
+10de0164 NV44M [GeForce Go 6200]
+10de0165 NV44 [Quadro NVS 285]
+10de0166 NV44M [GeForce Go 6400]
+10de0167 NV44M [GeForce Go 6200]
+10de0168 NV44M [GeForce Go 6400]
+10de0169 NV44 [GeForce 6250]
+10de016a NV44 [GeForce 7100 GS]
+10de0170 NV17 [GeForce4 MX 460]
+10de0171 NV17 [GeForce4 MX 440]
+10de0172 NV17 [GeForce4 MX 420]
+10de0173 NV17 [GeForce4 MX 440-SE]
+10de0174 NV17M [GeForce4 440 Go]
+10de0175 NV17M [GeForce4 420 Go]
+10de0176 NV17M [GeForce4 420 Go 32M]
+10de0177 NV17M [GeForce4 460 Go]
+10de0178 NV17GL [Quadro4 550 XGL]
+10de0179 NV17M [GeForce4 440 Go 64M]
+10de017a NV17GL [Quadro NVS]
+10de017b NV17GL [Quadro4 550 XGL]
+10de017c NV17GL [Quadro4 500 GoGL]
+10de0181 NV18 [GeForce4 MX 440 AGP 8x]
+10de0182 NV18 [GeForce4 MX 440SE AGP 8x]
+10de0183 NV18 [GeForce4 MX 420 AGP 8x]
+10de0184 NV18 [GeForce4 MX]
+10de0185 NV18 [GeForce4 MX 4000]
+10de0186 NV18M [GeForce4 448 Go]
+10de0187 NV18M [GeForce4 488 Go]
+10de0188 NV18GL [Quadro4 580 XGL]
+10de0189 NV18 [GeForce4 MX with AGP8X (Mac)]
+10de018a NV18GL [Quadro NVS 280 SD]
+10de018b NV18GL [Quadro4 380 XGL]
+10de018d NV18M [GeForce4 448 Go]
+10de0190 G80 [GeForce 8800 GTS / 8800 GTX]
+10de0191 G80 [GeForce 8800 GTX]
+10de0192 G80 [GeForce 8800 GTS]
+10de0193 G80 [GeForce 8800 GTS]
+10de0194 G80 [GeForce 8800 Ultra]
+10de0197 G80GL [Tesla C870]
+10de019d G80GL [Quadro FX 5600]
+10de019e G80GL [Quadro FX 4600]
+10de01a0 nForce 220/420 NV1A [GeForce2 MX]
+10de01d0 G72 [GeForce 7350 LE]
+10de01d1 G72 [GeForce 7300 LE]
+10de01d2 G72 [GeForce 7550 LE]
+10de01d3 G72 [GeForce 7200 GS / 7300 SE]
+10de01d6 G72M [GeForce Go 7200]
+10de01d7 G72M [Quadro NVS 110M/GeForce Go 7300]
+10de01d8 G72M [GeForce Go 7400]
+10de01d9 G72M [GeForce Go 7450]
+10de01da G72M [Quadro NVS 110M]
+10de01db G72M [Quadro NVS 120M]
+10de01dc G72GLM [Quadro FX 350M]
+10de01dd G72 [GeForce 7500 LE]
+10de01de G72GL [Quadro FX 350]
+10de01df G72 [GeForce 7300 GS]
+10de01f0 NV1F C17 [GeForce4 MX IGP]
+10de0200 NV20 [GeForce3]
+10de0201 NV20 [GeForce3 Ti 200]
+10de0202 NV20 [GeForce3 Ti 500]
+10de0203 NV20GL [Quadro DCC]
+10de0211 NV48 [GeForce 6800]
+10de0212 NV48 [GeForce 6800 LE]
+10de0215 NV48 [GeForce 6800 GT]
+10de0218 NV48 [GeForce 6800 XT]
+10de0221 NV44A [GeForce 6200]
+10de0222 NV44 [GeForce 6200 A-LE]
+10de0240 C51PV [GeForce 6150]
+10de0241 C51 [GeForce 6150 LE]
+10de0242 C51G [GeForce 6100]
+10de0244 C51 [GeForce Go 6150]
+10de0245 C51 [Quadro NVS 210S/GeForce 6150LE]
+10de0247 C51 [GeForce Go 6100]
+10de0250 NV25 [GeForce4 Ti 4600]
+10de0251 NV25 [GeForce4 Ti 4400]
+10de0252 NV25 [GeForce4 Ti]
+10de0253 NV25 [GeForce4 Ti 4200]
+10de0258 NV25GL [Quadro4 900 XGL]
+10de0259 NV25GL [Quadro4 750 XGL]
+10de025b NV25GL [Quadro4 700 XGL]
+10de0280 NV28 [GeForce4 Ti 4800]
+10de0281 NV28 [GeForce4 Ti 4200 AGP 8x]
+10de0282 NV28 [GeForce4 Ti 4800 SE]
+10de0286 NV28M [GeForce4 Ti 4200 Go AGP 8x]
+10de0288 NV28GL [Quadro4 980 XGL]
+10de0289 NV28GL [Quadro4 780 XGL]
+10de028c NV28GLM [Quadro4 Go700]
+10de0290 G71 [GeForce 7900 GTX]
+10de0291 G71 [GeForce 7900 GT/GTO]
+10de0292 G71 [GeForce 7900 GS]
+10de0293 G71 [GeForce 7900 GX2]
+10de0294 G71 [GeForce 7950 GX2]
+10de0295 G71 [GeForce 7950 GT]
+10de0297 G71M [GeForce Go 7950 GTX]
+10de0298 G71M [GeForce Go 7900 GS]
+10de0299 G71M [GeForce Go 7900 GTX]
+10de029a G71GLM [Quadro FX 2500M]
+10de029b G71GLM [Quadro FX 1500M]
+10de029c G71GL [Quadro FX 5500]
+10de029d G71GL [Quadro FX 3500]
+10de029e G71GL [Quadro FX 1500]
+10de029f G71GL [Quadro FX 4500 X2]
+10de02a0 NV2A [XGPU]
+10de02e0 G73 [GeForce 7600 GT AGP]
+10de02e1 G73 [GeForce 7600 GS AGP]
+10de02e2 G73 [GeForce 7300 GT AGP]
+10de02e3 G71 [GeForce 7900 GS AGP]
+10de02e4 G71 [GeForce 7950 GT AGP]
+10de02e5 G71 [GeForce 7600 GS AGP]
+10de0300 NV30 [GeForce FX]
+10de0301 NV30 [GeForce FX 5800 Ultra]
+10de0302 NV30 [GeForce FX 5800]
+10de0308 NV30GL [Quadro FX 2000]
+10de0309 NV30GL [Quadro FX 1000]
+10de0311 NV31 [GeForce FX 5600 Ultra]
+10de0312 NV31 [GeForce FX 5600]
+10de0314 NV31 [GeForce FX 5600XT]
+10de031a NV31M [GeForce FX Go5600]
+10de031b NV31M [GeForce FX Go5650]
+10de031c NV31GLM [Quadro FX Go700]
+10de0320 NV34 [GeForce FX 5200]
+10de0321 NV34 [GeForce FX 5200 Ultra]
+10de0322 NV34 [GeForce FX 5200]
+10de0323 NV34 [GeForce FX 5200LE]
+10de0324 NV34M [GeForce FX Go5200 64M]
+10de0325 NV34M [GeForce FX Go5250]
+10de0326 NV34 [GeForce FX 5500]
+10de0327 NV34 [GeForce FX 5100]
+10de0328 NV34M [GeForce FX Go5200 32M/64M]
+10de0329 NV34M [GeForce FX Go5200]
+10de032c NV34M [GeForce FX Go5300 / Go5350]
+10de032d NV34M [GeForce FX Go5100]
+10de032f NV34 [GeForce FX 5200]
+10de0330 NV35 [GeForce FX 5900 Ultra]
+10de0331 NV35 [GeForce FX 5900]
+10de0332 NV35 [GeForce FX 5900XT]
+10de0333 NV38 [GeForce FX 5950 Ultra]
+10de0334 NV35 [GeForce FX 5900ZT]
+10de0338 NV35GL [Quadro FX 3000]
+10de033f NV35GL [Quadro FX 700]
+10de0341 NV36 [GeForce FX 5700 Ultra]
+10de0342 NV36 [GeForce FX 5700]
+10de0343 NV36 [GeForce FX 5700LE]
+10de0344 NV36 [GeForce FX 5700VE]
+10de0347 NV36M [GeForce FX Go5700]
+10de0348 NV36M [GeForce FX Go5700]
+10de034c NV36 [Quadro FX Go1000]
+10de034e NV36GL [Quadro FX 1100]
+10de038b G73 [GeForce 7650 GS]
+10de0390 G73 [GeForce 7650 GS]
+10de0391 G73 [GeForce 7600 GT]
+10de0392 G73 [GeForce 7600 GS]
+10de0393 G73 [GeForce 7300 GT]
+10de0394 G73 [GeForce 7600 LE]
+10de0395 G73 [GeForce 7300 GT]
+10de0397 G73M [GeForce Go 7700]
+10de0398 G73M [GeForce Go 7600]
+10de0399 G73M [GeForce Go 7600 GT]
+10de039a G73M [Quadro NVS 300M]
+10de039b G73M [GeForce Go 7900 SE]
+10de039c G73GLM [Quadro FX 550M]
+10de039e G73GL [Quadro FX 560]
+10de03d0 C61 [GeForce 6150SE nForce 430]
+10de03d1 C61 [GeForce 6100 nForce 405]
+10de03d2 C61 [GeForce 6100 nForce 400]
+10de03d5 C61 [GeForce 6100 nForce 420]
+10de03d6 C61 [GeForce 7025 / nForce 630a]
+10de0400 G84 [GeForce 8600 GTS]
+10de0401 G84 [GeForce 8600 GT]
+10de0402 G84 [GeForce 8600 GT]
+10de0403 G84 [GeForce 8600 GS]
+10de0404 G84 [GeForce 8400 GS]
+10de0405 G84M [GeForce 9500M GS]
+10de0406 G84 [GeForce 8300 GS]
+10de0407 G84M [GeForce 8600M GT]
+10de0408 G84M [GeForce 9650M GS]
+10de0409 G84M [GeForce 8700M GT]
+10de040a G84GL [Quadro FX 370]
+10de040b G84GLM [Quadro NVS 320M]
+10de040c G84GLM [Quadro FX 570M]
+10de040d G84GLM [Quadro FX 1600M]
+10de040e G84GL [Quadro FX 570]
+10de040f G84GL [Quadro FX 1700]
+10de0410 G92 [GeForce GT 330]
+10de0414 G92 [GeForce 9800 GT]
+10de0418 G92 [GeForce GT 330 OEM]
+10de0420 G86 [GeForce 8400 SE]
+10de0421 G86 [GeForce 8500 GT]
+10de0422 G86 [GeForce 8400 GS]
+10de0423 G86 [GeForce 8300 GS]
+10de0424 G86 [GeForce 8400 GS]
+10de0425 G86M [GeForce 8600M GS]
+10de0426 G86M [GeForce 8400M GT]
+10de0427 G86M [GeForce 8400M GS]
+10de0428 G86M [GeForce 8400M G]
+10de0429 G86M [Quadro NVS 140M]
+10de042a G86M [Quadro NVS 130M]
+10de042b G86M [Quadro NVS 135M]
+10de042c G86 [GeForce 9400 GT]
+10de042d G86GLM [Quadro FX 360M]
+10de042e G86M [GeForce 9300M G]
+10de042f G86 [Quadro NVS 290]
+10de0531 C67 [GeForce 7150M / nForce 630M]
+10de0533 C67 [GeForce 7000M / nForce 610M]
+10de053a C68 [GeForce 7050 PV / nForce 630a]
+10de053b C68 [GeForce 7050 PV / nForce 630a]
+10de053e C68 [GeForce 7025 / nForce 630a]
+10de05e0 GT200b [GeForce GTX 295]
+10de05e1 GT200 [GeForce GTX 280]
+10de05e2 GT200 [GeForce GTX 260]
+10de05e3 GT200b [GeForce GTX 285]
+10de05e6 GT200b [GeForce GTX 275]
+10de05e7 GT200GL [Tesla C1060 / M1060]
+10de05ea GT200 [GeForce GTX 260]
+10de05eb GT200 [GeForce GTX 295]
+10de05ed GT200GL [Quadro Plex 2200 D2]
+10de05f1 GT200 [GeForce GTX 280]
+10de05f2 GT200 [GeForce GTX 260]
+10de05f8 GT200GL [Quadro Plex 2200 S4]
+10de05f9 GT200GL [Quadro CX]
+10de05fd GT200GL [Quadro FX 5800]
+10de05fe GT200GL [Quadro FX 4800]
+10de05ff GT200GL [Quadro FX 3800]
+10de0600 G92 [GeForce 8800 GTS 512]
+10de0601 G92 [GeForce 9800 GT]
+10de0602 G92 [GeForce 8800 GT]
+10de0603 G92 [GeForce GT 230 OEM]
+10de0604 G92 [GeForce 9800 GX2]
+10de0605 G92 [GeForce 9800 GT]
+10de0606 G92 [GeForce 8800 GS]
+10de0607 G92 [GeForce GTS 240]
+10de0608 G92M [GeForce 9800M GTX]
+10de0609 G92M [GeForce 8800M GTS]
+10de060a G92M [GeForce GTX 280M]
+10de060b G92M [GeForce 9800M GT]
+10de060c G92M [GeForce 8800M GTX]
+10de060d G92 [GeForce 8800 GS]
+10de060f G92M [GeForce GTX 285M]
+10de0610 G92 [GeForce 9600 GSO]
+10de0611 G92 [GeForce 8800 GT]
+10de0612 G92 [GeForce 9800 GTX / 9800 GTX+]
+10de0613 G92 [GeForce 9800 GTX+]
+10de0614 G92 [GeForce 9800 GT]
+10de0615 G92 [GeForce GTS 250]
+10de0617 G92M [GeForce 9800M GTX]
+10de0618 G92M [GeForce GTX 260M]
+10de0619 G92GL [Quadro FX 4700 X2]
+10de061a G92GL [Quadro FX 3700]
+10de061b G92GL [Quadro VX 200]
+10de061c G92GLM [Quadro FX 3600M]
+10de061d G92GLM [Quadro FX 2800M]
+10de061e G92GLM [Quadro FX 3700M]
+10de061f G92GLM [Quadro FX 3800M]
+10de0620 G94 [GeForce 9800 GT]
+10de0621 G94 [GeForce GT 230]
+10de0622 G94 [GeForce 9600 GT]
+10de0623 G94 [GeForce 9600 GS]
+10de0624 G94 [GeForce 9600 GT Green Edition]
+10de0625 G94 [GeForce 9600 GSO 512]
+10de0626 G94 [GeForce GT 130]
+10de0627 G94 [GeForce GT 140]
+10de0628 G94M [GeForce 9800M GTS]
+10de062a G94M [GeForce 9700M GTS]
+10de062b G94M [GeForce 9800M GS]
+10de062c G94M [GeForce 9800M GTS]
+10de062d G94 [GeForce 9600 GT]
+10de062e G94 [GeForce 9600 GT]
+10de062f G94 [GeForce 9800 S]
+10de0630 G94 [GeForce 9600 GT]
+10de0631 G94M [GeForce GTS 160M]
+10de0632 G94M [GeForce GTS 150M]
+10de0633 G94 [GeForce GT 220]
+10de0635 G94 [GeForce 9600 GSO]
+10de0637 G94 [GeForce 9600 GT]
+10de0638 G94GL [Quadro FX 1800]
+10de063a G94GLM [Quadro FX 2700M]
+10de063f G94 [GeForce 9600 GE]
+10de0640 G96C [GeForce 9500 GT]
+10de0641 G96C [GeForce 9400 GT]
+10de0642 G96 [D9M-10]
+10de0643 G96 [GeForce 9500 GT]
+10de0644 G96 [GeForce 9500 GS]
+10de0645 G96C [GeForce 9500 GS]
+10de0646 G96C [GeForce GT 120]
+10de0647 G96CM [GeForce 9600M GT]
+10de0648 G96CM [GeForce 9600M GS]
+10de0649 G96CM [GeForce 9600M GT]
+10de064a G96M [GeForce 9700M GT]
+10de064b G96M [GeForce 9500M G]
+10de064c G96CM [GeForce 9650M GT]
+10de064e G96C [GeForce 9600 GSO / 9800 GT]
+10de0651 G96CM [GeForce G 110M]
+10de0652 G96CM [GeForce GT 130M]
+10de0653 G96CM [GeForce GT 120M]
+10de0654 G96CM [GeForce GT 220M]
+10de0655 G96 [GeForce GT 120 Mac Edition]
+10de0656 G96 [GeForce GT 120 Mac Edition]
+10de0658 G96GL [Quadro FX 380]
+10de0659 G96CGL [Quadro FX 580]
+10de065a G96GLM [Quadro FX 1700M]
+10de065b G96C [GeForce 9400 GT]
+10de065c G96GLM [Quadro FX 770M]
+10de065d G96 [GeForce 9500 GA / 9600 GT / GTS 250]
+10de065f G96C [GeForce G210]
+10de06c0 GF100 [GeForce GTX 480]
+10de06c4 GF100 [GeForce GTX 465]
+10de06ca GF100M [GeForce GTX 480M]
+10de06cb GF100 [GeForce GTX 480]
+10de06cd GF100 [GeForce GTX 470]
+10de06d1 GF100GL [Tesla C2050 / C2070]
+10de06d2 GF100GL [Tesla M2070]
+10de06d8 GF100GL [Quadro 6000]
+10de06d9 GF100GL [Quadro 5000]
+10de06da GF100GLM [Quadro 5000M]
+10de06dc GF100GL [Quadro 6000]
+10de06dd GF100GL [Quadro 4000]
+10de06de GF100GL [Tesla T20 Processor]
+10de06df GF100GL [Tesla M2070-Q]
+10de06e0 G98 [GeForce 9300 GE]
+10de06e1 G98 [GeForce 9300 GS]
+10de06e2 G98 [GeForce 8400]
+10de06e3 G98 [GeForce 8300 GS]
+10de06e4 G98 [GeForce 8400 GS Rev. 2]
+10de06e5 G98M [GeForce 9300M GS]
+10de06e6 G98 [GeForce G 100]
+10de06e7 G98 [GeForce 9300 SE]
+10de06e8 G98M [GeForce 9200M GS]
+10de06e9 G98M [GeForce 9300M GS]
+10de06ea G98M [Quadro NVS 150M]
+10de06eb G98M [Quadro NVS 160M]
+10de06ec G98M [GeForce G 105M]
+10de06ed G98 [GeForce 9600 GT / 9800 GT]
+10de06ee G98 [GeForce 9600 GT / 9800 GT / GT 240]
+10de06ef G98M [GeForce G 103M]
+10de06f1 G98M [GeForce G 105M]
+10de06f8 G98 [Quadro NVS 420]
+10de06f9 G98GL [Quadro FX 370 LP]
+10de06fa G98 [Quadro NVS 450]
+10de06fb G98GLM [Quadro FX 370M]
+10de06fd G98 [Quadro NVS 295]
+10de06ff G98 [HICx16 + Graphics]
+10de0753 MCP78S [GeForce 8200] Co-Processor
+10de0759 MCP78S [GeForce 8200] IDE
+10de07e0 C73 [GeForce 7150 / nForce 630i]
+10de07e1 C73 [GeForce 7100 / nForce 630i]
+10de07e2 C73 [GeForce 7050 / nForce 630i]
+10de07e3 C73 [GeForce 7050 / nForce 610i]
+10de07e5 C73 [GeForce 7100 / nForce 620i]
+10de0840 C77 [GeForce 8200M]
+10de0844 C77 [GeForce 9100M G]
+10de0845 C77 [GeForce 8200M G]
+10de0846 C77 [GeForce 9200]
+10de0847 C78 [GeForce 9100]
+10de0848 C77 [GeForce 8300]
+10de0849 C77 [GeForce 8200]
+10de084a C77 [nForce 730a]
+10de084b C77 [GeForce 8200]
+10de084c C77 [nForce 780a/980a SLI]
+10de084d C77 [nForce 750a SLI]
+10de084f C77 [GeForce 8100 / nForce 720a]
+10de0860 C79 [GeForce 9300]
+10de0861 C79 [GeForce 9400]
+10de0862 C79 [GeForce 9400M G]
+10de0863 C79 [GeForce 9400M]
+10de0864 C79 [GeForce 9300]
+10de0865 C79 [GeForce 9300 / ION]
+10de0866 C79 [GeForce 9400M G]
+10de0867 C79 [GeForce 9400]
+10de0868 C79 [nForce 760i SLI]
+10de0869 MCP7A [GeForce 9400]
+10de086a C79 [GeForce 9400]
+10de086c C79 [GeForce 9300 / nForce 730i]
+10de086d C79 [GeForce 9200]
+10de086e C79 [GeForce 9100M G]
+10de086f MCP79 [GeForce 8200M G]
+10de0870 C79 [GeForce 9400M]
+10de0871 C79 [GeForce 9200]
+10de0872 C79 [GeForce G102M]
+10de0873 C79 [GeForce G102M]
+10de0874 C79 [ION]
+10de0876 C79 [GeForce 9400M / ION]
+10de087a C79 [GeForce 9400]
+10de087d C79 [ION]
+10de087e C79 [ION LE]
+10de087f C79 [ION LE]
+10de08a0 MCP89 [GeForce 320M]
+10de08a2 MCP89 [GeForce 320M]
+10de08a3 MCP89 [GeForce 320M]
+10de08a4 MCP89 [GeForce 320M]
+10de08a5 MCP89 [GeForce 320M]
+10de0a20 GT216 [GeForce GT 220]
+10de0a21 GT216M [GeForce GT 330M]
+10de0a22 GT216 [GeForce 315]
+10de0a23 GT216 [GeForce 210]
+10de0a24 GT216 [GeForce 405]
+10de0a26 GT216 [GeForce 405]
+10de0a27 GT216 [GeForce 405]
+10de0a28 GT216M [GeForce GT 230M]
+10de0a29 GT216M [GeForce GT 330M]
+10de0a2a GT216M [GeForce GT 230M]
+10de0a2b GT216M [GeForce GT 330M]
+10de0a2c GT216M [NVS 5100M]
+10de0a2d GT216M [GeForce GT 320M]
+10de0a30 GT216 [GeForce 505]
+10de0a32 GT216 [GeForce GT 415]
+10de0a34 GT216M [GeForce GT 240M]
+10de0a35 GT216M [GeForce GT 325M]
+10de0a38 GT216GL [Quadro 400]
+10de0a3c GT216GLM [Quadro FX 880M]
+10de0a60 GT218 [GeForce G210]
+10de0a62 GT218 [GeForce 205]
+10de0a63 GT218 [GeForce 310]
+10de0a64 GT218 [ION]
+10de0a65 GT218 [GeForce 210]
+10de0a66 GT218 [GeForce 310]
+10de0a67 GT218 [GeForce 315]
+10de0a68 GT218M [GeForce G 105M]
+10de0a69 GT218M [GeForce G 105M]
+10de0a6a GT218M [NVS 2100M]
+10de0a6c GT218M [NVS 3100M]
+10de0a6e GT218M [GeForce 305M]
+10de0a6f GT218M [ION]
+10de0a70 GT218M [GeForce 310M]
+10de0a71 GT218M [GeForce 305M]
+10de0a72 GT218M [GeForce 310M]
+10de0a73 GT218M [GeForce 305M]
+10de0a74 GT218M [GeForce G210M]
+10de0a75 GT218M [GeForce 310M]
+10de0a76 GT218M [ION 2]
+10de0a78 GT218GL [Quadro FX 380 LP]
+10de0a7a GT218M [GeForce 315M]
+10de0a7b GT218 [GeForce 505]
+10de0a7c GT218GLM [Quadro FX 380M]
+10de0ca0 GT215 [GeForce GT 330]
+10de0ca2 GT215 [GeForce GT 320]
+10de0ca3 GT215 [GeForce GT 240]
+10de0ca4 GT215 [GeForce GT 340]
+10de0ca5 GT215 [GeForce GT 220]
+10de0ca7 GT215 [GeForce GT 330]
+10de0ca8 GT215M [GeForce GTS 260M]
+10de0ca9 GT215M [GeForce GTS 250M]
+10de0cac GT215 [GeForce GT 220/315]
+10de0caf GT215M [GeForce GT 335M]
+10de0cb0 GT215M [GeForce GTS 350M]
+10de0cb1 GT215M [GeForce GTS 360M]
+10de0cbc GT215GLM [Quadro FX 1800M]
+10de0dc0 GF106 [GeForce GT 440]
+10de0dc4 GF106 [GeForce GTS 450]
+10de0dc5 GF106 [GeForce GTS 450 OEM]
+10de0dc6 GF106 [GeForce GTS 450 OEM]
+10de0dcd GF106M [GeForce GT 555M]
+10de0dce GF106M [GeForce GT 555M]
+10de0dd1 GF106M [GeForce GTX 460M]
+10de0dd2 GF106M [GeForce GT 445M]
+10de0dd3 GF106M [GeForce GT 435M]
+10de0dd6 GF106M [GeForce GT 550M]
+10de0dd8 GF106GL [Quadro 2000]
+10de0dda GF106GLM [Quadro 2000M]
+10de0de0 GF108 [GeForce GT 440]
+10de0de1 GF108 [GeForce GT 430]
+10de0de2 GF108 [GeForce GT 420]
+10de0de3 GF108M [GeForce GT 635M]
+10de0de4 GF108 [GeForce GT 520]
+10de0de5 GF108 [GeForce GT 530]
+10de0de7 GF108 [GeForce GT 610]
+10de0de8 GF108M [GeForce GT 620M]
+10de0de9 GF108M [GeForce GT 620M/630M/635M/640M LE]
+10de0dea GF108M [GeForce 610M]
+10de0deb GF108M [GeForce GT 555M]
+10de0dec GF108M [GeForce GT 525M]
+10de0ded GF108M [GeForce GT 520M]
+10de0dee GF108M [GeForce GT 415M]
+10de0def GF108M [NVS 5400M]
+10de0df0 GF108M [GeForce GT 425M]
+10de0df1 GF108M [GeForce GT 420M]
+10de0df2 GF108M [GeForce GT 435M]
+10de0df3 GF108M [GeForce GT 420M]
+10de0df4 GF108M [GeForce GT 540M]
+10de0df5 GF108M [GeForce GT 525M]
+10de0df6 GF108M [GeForce GT 550M]
+10de0df7 GF108M [GeForce GT 520M]
+10de0df8 GF108GL [Quadro 600]
+10de0df9 GF108GLM [Quadro 500M]
+10de0dfa GF108GLM [Quadro 1000M]
+10de0dfc GF108GLM [NVS 5200M]
+10de0e22 GF104 [GeForce GTX 460]
+10de0e23 GF104 [GeForce GTX 460 SE]
+10de0e24 GF104 [GeForce GTX 460 OEM]
+10de0e30 GF104M [GeForce GTX 470M]
+10de0e31 GF104M [GeForce GTX 485M]
+10de0e3a GF104GLM [Quadro 3000M]
+10de0e3b GF104GLM [Quadro 4000M]
+10de0f00 GF108 [GeForce GT 630]
+10de0f01 GF108 [GeForce GT 620]
+10de0f02 GF108 [GeForce GT 730]
+10de0f03 GF108 [GeForce GT 610]
+10de0f06 GF108 [GeForce GT 730]
+10de0fa0 GK11x [GK11x_FPGA]
+10de0fa7 GK11x [Tegra on x86 (PEATRANS)]
+10de0fc0 GK107 [GeForce GT 640 OEM]
+10de0fc1 GK107 [GeForce GT 640]
+10de0fc2 GK107 [GeForce GT 630 OEM]
+10de0fc4 GK107 [D14P1-15]
+10de0fc5 GK107 [GeForce GT 1030]
+10de0fc6 GK107 [GeForce GTX 650]
+10de0fc8 GK107 [GeForce GT 740]
+10de0fc9 GK107 [GeForce GT 730]
+10de0fcb GK107 [EXK107]
+10de0fcc GK107 [GeForce GT 720]
+10de0fcd GK107M [GeForce GT 755M]
+10de0fce GK107M [GeForce GT 640M LE]
+10de0fcf GK107 [GEN3 ESI]
+10de0fd0 GK107 [NB1G]
+10de0fd1 GK107M [GeForce GT 650M]
+10de0fd2 GK107M [GeForce GT 640M]
+10de0fd3 GK107M [GeForce GT 640M LE]
+10de0fd4 GK107M [GeForce GTX 660M]
+10de0fd5 GK107M [GeForce GT 650M Mac Edition]
+10de0fd6 GK107M [N13P-GS-W]
+10de0fd7 GK107 [GK107-GTX]
+10de0fd8 GK107M [GeForce GT 640M Mac Edition]
+10de0fd9 GK107M [GeForce GT 645M]
+10de0fda GK107 [GK107-ES-A1]
+10de0fdb GK107 [GK107-ESP-A1]
+10de0fdc GK107 [GK107-INT22-A1]
+10de0fdd GK107 [GK107-INT11-A1]
+10de0fde GK107 [GK107-ES-KA-E1]
+10de0fdf GK107M [GeForce GT 740M]
+10de0fe0 GK107M [GeForce GTX 660M Mac Edition]
+10de0fe1 GK107M [GeForce GT 730M]
+10de0fe2 GK107M [GeForce GT 745M]
+10de0fe3 GK107M [GeForce GT 745M]
+10de0fe4 GK107M [GeForce GT 750M]
+10de0fe5 GK107 [GeForce K340 USM]
+10de0fe6 GK107 [GRID K1 NVS USM]
+10de0fe7 GK107GL [GRID K100 vGPU]
+10de0fe8 GK107M [N14P-GS]
+10de0fe9 GK107M [GeForce GT 750M Mac Edition]
+10de0fea GK107M [GeForce GT 755M Mac Edition]
+10de0fec GK107M [GeForce 710A]
+10de0fed GK107M [GeForce 820M]
+10de0fee GK107M [GeForce 810M]
+10de0fef GK107GL [GRID K340]
+10de0ff0 GK107 [NB1Q]
+10de0ff1 GK107 [NVS 1000]
+10de0ff2 GK107GL [GRID K1]
+10de0ff3 GK107GL [Quadro K420]
+10de0ff5 GK107GL [GRID K1 Tesla USM]
+10de0ff6 GK107GLM [Quadro K1100M]
+10de0ff7 GK107GL [GRID K140Q vGPU]
+10de0ff8 GK107GLM [Quadro K500M]
+10de0ff9 GK107GL [Quadro K2000D]
+10de0ffa GK107GL [Quadro K600]
+10de0ffb GK107GLM [Quadro K2000M]
+10de0ffc GK107GLM [Quadro K1000M]
+10de0ffd GK107 [NVS 510]
+10de0ffe GK107GL [Quadro K2000]
+10de0fff GK107GL [Quadro 410]
+10de1001 GK110B [GeForce GTX TITAN Z]
+10de1003 GK110 [GeForce GTX Titan LE]
+10de1004 GK110 [GeForce GTX 780]
+10de1005 GK110 [GeForce GTX TITAN]
+10de1007 GK110 [GeForce GTX 780 Rev. 2]
+10de1008 GK110 [GeForce GTX 780 Ti 6GB]
+10de100a GK110B [GeForce GTX 780 Ti]
+10de100c GK110B [GeForce GTX TITAN Black]
+10de101e GK110GL [Tesla K20X]
+10de101f GK110GL [Tesla K20]
+10de1020 GK110GL [Tesla K20X]
+10de1021 GK110GL [Tesla K20Xm]
+10de1022 GK110GL [Tesla K20c]
+10de1023 GK110BGL [Tesla K40m]
+10de1024 GK180GL [Tesla K40c]
+10de1026 GK110GL [Tesla K20s]
+10de1027 GK110BGL [Tesla K40st]
+10de1028 GK110GL [Tesla K20m]
+10de1029 GK110BGL [Tesla K40s]
+10de102a GK110BGL [Tesla K40t]
+10de102d GK210GL [Tesla K80]
+10de102e GK110BGL [Tesla K40d]
+10de102f GK110BGL [Tesla Stella Solo]
+10de103a GK110GL [Quadro K6000]
+10de103c GK110GL [Quadro K5200]
+10de103f GK110BGL [Tesla Stella SXM]
+10de1040 GF119 [GeForce GT 520]
+10de1042 GF119 [GeForce 510]
+10de1048 GF119 [GeForce 605]
+10de1049 GF119 [GeForce GT 620 OEM]
+10de104a GF119 [GeForce GT 610]
+10de104b GF119 [GeForce GT 625 OEM]
+10de104c GF119 [GeForce GT 705]
+10de104d GF119 [GeForce GT 710]
+10de1050 GF119M [GeForce GT 520M]
+10de1051 GF119M [GeForce GT 520MX]
+10de1052 GF119M [GeForce GT 520M]
+10de1054 GF119M [GeForce 410M]
+10de1055 GF119M [GeForce 410M]
+10de1056 GF119M [NVS 4200M]
+10de1057 GF119M [Quadro NVS 4200M]
+10de1058 GF119M [GeForce 610M]
+10de1059 GF119M [GeForce 610M]
+10de105a GF119M [GeForce 610M]
+10de105b GF119M [GeForce 705M]
+10de107c GF119 [NVS 315]
+10de107d GF119 [NVS 310]
+10de1080 GF110 [GeForce GTX 580]
+10de1081 GF110 [GeForce GTX 570]
+10de1082 GF110 [GeForce GTX 560 Ti OEM]
+10de1084 GF110 [GeForce GTX 560 OEM]
+10de1086 GF110 [GeForce GTX 570 Rev. 2]
+10de1087 GF110 [GeForce GTX 560 Ti 448 Cores]
+10de1088 GF110 [GeForce GTX 590]
+10de1089 GF110 [GeForce GTX 580 Rev. 2]
+10de108b GF110 [GeForce GTX 580]
+10de108e GF110GL [Tesla C2090]
+10de1091 GF110GL [Tesla M2090]
+10de1094 GF110GL [Tesla M2075]
+10de1096 GF110GL [Tesla C2050 / C2075]
+10de109a GF100GLM [Quadro 5010M]
+10de109b GF100GL [Quadro 7000]
+10de10c0 GT218 [GeForce 9300 GS Rev. 2]
+10de10c3 GT218 [GeForce 8400 GS Rev. 3]
+10de10c5 GT218 [GeForce 405]
+10de10d8 GT218 [NVS 300]
+10de1140 GF117M [GeForce 610M/710M/810M/820M / GT 620M/625M/630M/720M]
+10de1180 GK104 [GeForce GTX 680]
+10de1182 GK104 [GeForce GTX 760 Ti]
+10de1183 GK104 [GeForce GTX 660 Ti]
+10de1184 GK104 [GeForce GTX 770]
+10de1185 GK104 [GeForce GTX 660 OEM]
+10de1186 GK104 [GeForce GTX 660 Ti]
+10de1187 GK104 [GeForce GTX 760]
+10de1188 GK104 [GeForce GTX 690]
+10de1189 GK104 [GeForce GTX 670]
+10de118a GK104GL [GRID K520]
+10de118b GK104GL [GRID K2 GeForce USM]
+10de118c GK104 [GRID K2 NVS USM]
+10de118d GK104GL [GRID K200 vGPU]
+10de118e GK104 [GeForce GTX 760 OEM]
+10de118f GK104GL [Tesla K10]
+10de1191 GK104 [GeForce GTX 760 Rev. 2]
+10de1193 GK104 [GeForce GTX 760 Ti OEM]
+10de1194 GK104GL [Tesla K8]
+10de1195 GK104 [GeForce GTX 660 Rev. 2]
+10de1198 GK104M [GeForce GTX 880M]
+10de1199 GK104M [GeForce GTX 870M]
+10de119a GK104M [GeForce GTX 860M]
+10de119d GK104M [GeForce GTX 775M Mac Edition]
+10de119e GK104M [GeForce GTX 780M Mac Edition]
+10de119f GK104M [GeForce GTX 780M]
+10de11a0 GK104M [GeForce GTX 680M]
+10de11a1 GK104M [GeForce GTX 670MX]
+10de11a2 GK104M [GeForce GTX 675MX Mac Edition]
+10de11a3 GK104M [GeForce GTX 680MX]
+10de11a4 GK104 [GK104-ESA]
+10de11a5 GK104 [GK104-ESA]
+10de11a7 GK104M [GeForce GTX 675MX]
+10de11a8 GK104GLM [Quadro K5100M]
+10de11a9 GK104M [GeForce GTX 870M]
+10de11aa GK104 [GK104-INT]
+10de11ac GK104 [GK104-CS]
+10de11af GK104GLM [GRID IceCube]
+10de11b0 GK104GL [GRID K240Q / K260Q vGPU]
+10de11b1 GK104GL [GRID K2 Tesla USM]
+10de11b4 GK104GL [Quadro K4200]
+10de11b6 GK104GLM [Quadro K3100M]
+10de11b7 GK104GLM [Quadro K4100M]
+10de11b8 GK104GLM [Quadro K5100M]
+10de11ba GK104GL [Quadro K5000]
+10de11bb GK104GL [Quadro 4100]
+10de11bc GK104GLM [Quadro K5000M]
+10de11bd GK104GLM [Quadro K4000M]
+10de11be GK104GLM [Quadro K3000M]
+10de11bf GK104GL [GRID K2]
+10de11c0 GK106 [GeForce GTX 660]
+10de11c1 GK106 [D14P2-30]
+10de11c2 GK106 [GeForce GTX 650 Ti Boost]
+10de11c3 GK106 [GeForce GTX 650 Ti OEM]
+10de11c4 GK106 [GeForce GTX 645 OEM]
+10de11c5 GK106 [GeForce GT 740]
+10de11c6 GK106 [GeForce GTX 650 Ti]
+10de11c7 GK106 [GeForce GTX 750 Ti]
+10de11c8 GK106 [GeForce GTX 650 OEM]
+10de11cb GK106 [GeForce GT 740]
+10de11d0 GK106 [GK106-INT353]
+10de11d1 GK106 [GK106-INT343]
+10de11d2 GK106 [GK106-INT232]
+10de11d3 GK106 [GK106-ES]
+10de11e0 GK106M [GeForce GTX 770M]
+10de11e1 GK106M [GeForce GTX 765M]
+10de11e2 GK106M [GeForce GTX 765M]
+10de11e3 GK106M [GeForce GTX 760M]
+10de11fa GK106GL [Quadro K4000]
+10de11fc GK106GLM [Quadro K2100M]
+10de11ff GK106 [NB1Q]
+10de1200 GF114 [GeForce GTX 560 Ti]
+10de1201 GF114 [GeForce GTX 560]
+10de1202 GF114 [GeForce GTX 560 Ti OEM]
+10de1203 GF114 [GeForce GTX 460 SE v2]
+10de1205 GF114 [GeForce GTX 460 v2]
+10de1206 GF114 [GeForce GTX 555]
+10de1207 GF114 [GeForce GT 645 OEM]
+10de1208 GF114 [GeForce GTX 560 SE]
+10de1210 GF114M [GeForce GTX 570M]
+10de1211 GF114M [GeForce GTX 580M]
+10de1212 GF114M [GeForce GTX 675M]
+10de1213 GF114M [GeForce GTX 670M]
+10de1241 GF116 [GeForce GT 545 OEM]
+10de1243 GF116 [GeForce GT 545]
+10de1244 GF116 [GeForce GTX 550 Ti]
+10de1245 GF116 [GeForce GTS 450 Rev. 2]
+10de1246 GF116M [GeForce GT 550M]
+10de1247 GF116M [GeForce GT 555M/635M]
+10de1248 GF116M [GeForce GT 555M/635M]
+10de1249 GF116 [GeForce GTS 450 Rev. 3]
+10de124b GF116 [GeForce GT 640 OEM]
+10de124d GF116M [GeForce GT 555M/635M]
+10de1251 GF116M [GeForce GT 560M]
+10de1280 GK208 [GeForce GT 635]
+10de1281 GK208 [GeForce GT 710]
+10de1282 GK208 [GeForce GT 640 Rev. 2]
+10de1283 GK208 [D15M2-10]
+10de1284 GK208 [GeForce GT 630 Rev. 2]
+10de1285 GK208 [GK208-100]
+10de1286 GK208 [GeForce GT 720]
+10de1287 GK208B [GeForce GT 730]
+10de1288 GK208B [GeForce GT 720]
+10de1289 GK208 [GeForce GT 710]
+10de128b GK208B [GeForce GT 710]
+10de1290 GK208M [GeForce GT 730M]
+10de1291 GK208M [GeForce GT 735M]
+10de1292 GK208M [GeForce GT 740M]
+10de1293 GK208M [GeForce GT 730M]
+10de1294 GK208M [GeForce GT 740M]
+10de1295 GK208M [GeForce 710M]
+10de1296 GK208M [GeForce 825M]
+10de1298 GK208M [GeForce GT 720M]
+10de1299 GK208BM [GeForce 920M]
+10de129a GK208BM [GeForce 910M]
+10de12ad GK208 [GK208-ES]
+10de12ae GK208 [GK208-CS1-C]
+10de12af GK208 [GK208-INT]
+10de12b0 GK208 [GK208-CS-Q]
+10de12b1 GK208 [GK208 INT]
+10de12b9 GK208GLM [Quadro K610M]
+10de12ba GK208GLM [Quadro K510M]
+10de130b GK110 [Q12U-1]
+10de1340 GM108M [GeForce 830M]
+10de1341 GM108M [GeForce 840M]
+10de1344 GM108M [GeForce 845M]
+10de1346 GM108M [GeForce 930M]
+10de1347 GM108M [GeForce 940M]
+10de1348 GM108M [GeForce 945M / 945A]
+10de1349 GM108M [GeForce 930M]
+10de134b GM108M [GeForce 940MX]
+10de134d GM108M [GeForce 940MX]
+10de134e GM108M [GeForce 930MX]
+10de134f GM108M [GeForce 920MX]
+10de137a GM108GLM [Quadro K620M / Quadro M500M]
+10de137b GM108GLM [Quadro M520 Mobile]
+10de137d GM108M [GeForce 940A]
+10de1380 GM107 [GeForce GTX 750 Ti]
+10de1381 GM107 [GeForce GTX 750]
+10de1382 GM107 [GeForce GTX 745]
+10de1389 GM107GL [GRID M30]
+10de1390 GM107M [GeForce 845M]
+10de1391 GM107M [GeForce GTX 850M]
+10de1392 GM107M [GeForce GTX 860M]
+10de1393 GM107M [GeForce 840M]
+10de1398 GM107M [GeForce 845M]
+10de1399 GM107M [GeForce 945M]
+10de139a GM107M [GeForce GTX 950M]
+10de139b GM107M [GeForce GTX 960M]
+10de139c GM107M [GeForce 940M]
+10de139d GM107M [GeForce GTX 750 Ti]
+10de13ad GM204 [GM107 INT52]
+10de13ae GM204 [GM107 CS1]
+10de13b0 GM107GLM [Quadro M2000M]
+10de13b1 GM107GLM [Quadro M1000M]
+10de13b2 GM107GLM [Quadro M600M]
+10de13b3 GM107GLM [Quadro K2200M]
+10de13b4 GM107GLM [Quadro M620 Mobile]
+10de13b6 GM107GLM [Quadro M1200 Mobile]
+10de13b9 GM107GL [NVS 810]
+10de13ba GM107GL [Quadro K2200]
+10de13bb GM107GL [Quadro K620]
+10de13bc GM107GL [Quadro K1200]
+10de13bd GM107GL [Tesla M10]
+10de13be GM204 [GM107 CS1]
+10de13bf GM204 [GM107 INT52]
+10de13c0 GM204 [GeForce GTX 980]
+10de13c2 GM204 [GeForce GTX 970]
+10de13c4 GM204 [D17U-20]
+10de13d7 GM204M [GeForce GTX 980M]
+10de13d8 GM204M [GeForce GTX 960 OEM / 970M]
+10de13d9 GM204M [GeForce GTX 965M]
+10de13da GM204M [GeForce GTX 980 Mobile]
+10de13e4 GM204 [Graphics Device ES-A]
+10de13e7 GM204GL [GeForce GTX 980 Engineering Sample]
+10de13f0 GM204GL [Quadro M5000]
+10de13f1 GM204GL [Quadro M4000]
+10de13f2 GM204GL [Tesla M60]
+10de13f3 GM204GL [Tesla M6]
+10de13f8 GM204GLM [Quadro M5000M / M5000 SE]
+10de13f9 GM204GLM [Quadro M4000M]
+10de13fa GM204GLM [Quadro M3000M]
+10de13fb GM204GLM [Quadro M5500]
+10de1401 GM206 [GeForce GTX 960]
+10de1402 GM206 [GeForce GTX 950]
+10de1404 GM206 [GeForce GTX 960 FAKE]
+10de1406 GM206 [GeForce GTX 960 OEM]
+10de1407 GM206 [GeForce GTX 750 v2]
+10de1427 GM206M [GeForce GTX 965M]
+10de1430 GM206GL [Quadro M2000]
+10de1431 GM206GL [Tesla M4]
+10de1436 GM206GLM [Quadro M2200 Mobile]
+10de15c2 GP100 [CMP 100-100]
+10de15f0 GP100GL [Quadro GP100]
+10de15f9 GP100GL [Tesla P100 SXM2 16GB]
+10de15fa GP100GL [DGX Station / PH402 SKU 200]
+10de15fb GP100GL [GP100 SKU 200]
+10de15fc GP100GL [Tesla P100-DGXS-16GB]
+10de15ff GP100GL [GP100 SKU 15ff]
+10de1613 GM204GL [GRID M60 Service Provider]
+10de1617 GM204M [GeForce GTX 980M]
+10de1618 GM204M [GeForce GTX 970M]
+10de1619 GM204M [GeForce GTX 965M]
+10de161a GM204M [GeForce GTX 980 Mobile]
+10de1667 GM204M [GeForce GTX 965M]
+10de1676 GM204GLM [Quadro M2200 Mobile]
+10de174d GM108M [GeForce MX130]
+10de174e GM108M [GeForce MX110]
+10de1789 GM107GL [GRID M3-3020]
+10de179c GM107 [GeForce 940MX]
+10de17c2 GM200 [GeForce GTX TITAN X]
+10de17c8 GM200 [GeForce GTX 980 Ti]
+10de17f0 GM200GL [Quadro M6000]
+10de17f1 GM200GL [Quadro M6000 24GB]
+10de17fd GM200GL [Tesla M40]
+10de1af1 GA100 [A100 NVSwitch]
+10de1b00 GP102 [TITAN X Pascal]
+10de1b01 GP102 [GeForce GTX 1080 Ti 10GB]
+10de1b02 GP102 [TITAN Xp]
+10de1b06 GP102 [GeForce GTX 1080 Ti]
+10de1b07 GP102 [P102-100]
+10de1b30 GP102GL [Quadro P6000]
+10de1b38 GP102GL [Tesla P40]
+10de1b39 GP102GL [Tesla P10]
+10de1b80 GP104 [GeForce GTX 1080]
+10de1b81 GP104 [GeForce GTX 1070]
+10de1b82 GP104 [GeForce GTX 1070 Ti]
+10de1b83 GP104 [GeForce GTX 1060 6GB]
+10de1b84 GP104 [GeForce GTX 1060 3GB]
+10de1b87 GP104 [P104-100]
+10de1ba0 GP104M [GeForce GTX 1080 Mobile]
+10de1ba1 GP104M [GeForce GTX 1070 Mobile]
+10de1ba2 GP104M [GeForce GTX 1070 Mobile]
+10de1bad GP104 [GeForce GTX 1070 Engineering Sample]
+10de1bb0 GP104GL [Quadro P5000]
+10de1bb1 GP104GL [Quadro P4000]
+10de1bb3 GP104GL [Tesla P4]
+10de1bb4 GP104GL [Tesla P6]
+10de1bb5 GP104GLM [Quadro P5200 Mobile]
+10de1bb6 GP104GLM [Quadro P5000 Mobile]
+10de1bb7 GP104GLM [Quadro P4000 Mobile]
+10de1bb8 GP104GLM [Quadro P3000 Mobile]
+10de1bb9 GP104GLM [Quadro P4200 Mobile]
+10de1bbb GP104GLM [Quadro P3200 Mobile]
+10de1bc7 GP104 [P104-101]
+10de1be0 GP104BM [GeForce GTX 1080 Mobile]
+10de1be1 GP104BM [GeForce GTX 1070 Mobile]
+10de1c02 GP106 [GeForce GTX 1060 3GB]
+10de1c03 GP106 [GeForce GTX 1060 6GB]
+10de1c04 GP106 [GeForce GTX 1060 5GB]
+10de1c06 GP106 [GeForce GTX 1060 6GB Rev. 2]
+10de1c07 GP106 [P106-100]
+10de1c09 GP106 [P106-090]
+10de1c20 GP106M [GeForce GTX 1060 Mobile]
+10de1c21 GP106M [GeForce GTX 1050 Ti Mobile]
+10de1c22 GP106M [GeForce GTX 1050 Mobile]
+10de1c23 GP106M [GeForce GTX 1060 Mobile Rev. 2]
+10de1c30 GP106GL [Quadro P2000]
+10de1c31 GP106GL [Quadro P2200]
+10de1c35 GP106M [Quadro P2000 Mobile / DRIVE PX 2 AutoChauffeur]
+10de1c36 GP106 [P106M]
+10de1c60 GP106BM [GeForce GTX 1060 Mobile 6GB]
+10de1c61 GP106BM [GeForce GTX 1050 Ti Mobile]
+10de1c62 GP106BM [GeForce GTX 1050 Mobile]
+10de1c81 GP107 [GeForce GTX 1050]
+10de1c82 GP107 [GeForce GTX 1050 Ti]
+10de1c83 GP107 [GeForce GTX 1050 3GB]
+10de1c8c GP107M [GeForce GTX 1050 Ti Mobile]
+10de1c8d GP107M [GeForce GTX 1050 Mobile]
+10de1c8f GP107M [GeForce GTX 1050 Ti Max-Q]
+10de1c90 GP107M [GeForce MX150]
+10de1c91 GP107M [GeForce GTX 1050 3 GB Max-Q]
+10de1c92 GP107M [GeForce GTX 1050 Mobile]
+10de1c94 GP107M [GeForce MX350]
+10de1c96 GP107M [GeForce MX350]
+10de1cb1 GP107GL [Quadro P1000]
+10de1cb2 GP107GL [Quadro P600]
+10de1cb3 GP107GL [Quadro P400]
+10de1cb6 GP107GL [Quadro P620]
+10de1cba GP107GLM [Quadro P2000 Mobile]
+10de1cbb GP107GLM [Quadro P1000 Mobile]
+10de1cbc GP107GLM [Quadro P600 Mobile]
+10de1cbd GP107GLM [Quadro P620]
+10de1ccc GP107BM [GeForce GTX 1050 Ti Mobile]
+10de1ccd GP107BM [GeForce GTX 1050 Mobile]
+10de1cfa GP107GL [Quadro P2000]
+10de1cfb GP107GL [Quadro P1000]
+10de1d01 GP108 [GeForce GT 1030]
+10de1d02 GP108 [GeForce GT 1010]
+10de1d10 GP108M [GeForce MX150]
+10de1d11 GP108M [GeForce MX230]
+10de1d12 GP108M [GeForce MX150]
+10de1d13 GP108M [GeForce MX250]
+10de1d16 GP108M [GeForce MX330]
+10de1d33 GP108GLM [Quadro P500 Mobile]
+10de1d34 GP108GLM [Quadro P520]
+10de1d52 GP108BM [GeForce MX250]
+10de1d56 GP108BM [GeForce MX330]
+10de1d81 GV100 [TITAN V]
+10de1d83 GV100 [CMP 100-200]
+10de1d84 GV100 [CMP 100-210]
+10de1db0 GV100GL [Tesla GV100 SXM2-16GB SKU 890]
+10de1db1 GV100GL [Tesla V100 SXM2 16GB]
+10de1db2 GV100GL [Tesla V100 DGXS 16GB]
+10de1db3 GV100GL [Tesla V100 FHHL 16GB]
+10de1db5 GV100GL [Tesla V100 SXM2 32GB]
+10de1db7 GV100GL [Tesla V100 DGXS 32GB]
+10de1db8 GV100GL [Tesla V100 SXM3 32GB]
+10de1dba GV100GL [Quadro GV100]
+10de1dbd GV100GL [Tesla GV100 DGX1-V]
+10de1dc1 GV100 [CMP 100-200]
+10de1df0 GV100GL [Tesla PG500-216]
+10de1df2 GV100GL [Tesla PG503-216]
+10de1df4 GV100 [CMP 100-210]
+10de1df5 GV100GL [Tesla V100 SXM2 16GB]
+10de1e02 TU102 [TITAN RTX]
+10de1e03 TU102 [GeForce RTX 2080 Ti 12GB]
+10de1e04 TU102 [GeForce RTX 2080 Ti]
+10de1e07 TU102 [GeForce RTX 2080 Ti Rev. A]
+10de1e09 TU102 [CMP 50HX]
+10de1e2d TU102 [GeForce RTX 2080 Ti Engineering Sample]
+10de1e2e TU102 [GeForce RTX 2080 Ti 12GB Engineering Sample]
+10de1e30 TU102GL [Quadro RTX 6000/8000]
+10de1e35 TU102GL [Tesla T10]
+10de1e36 TU102GL [Quadro RTX 6000]
+10de1e37 TU102GL [Tesla T10 16GB / GRID RTX T10-2/T10-4/T10-8]
+10de1e38 TU102GL [Tesla T40 24GB]
+10de1e78 TU102GL [Quadro RTX 6000/8000]
+10de1e81 TU104 [GeForce RTX 2080 SUPER]
+10de1e82 TU104 [GeForce RTX 2080]
+10de1e84 TU104 [GeForce RTX 2070 SUPER]
+10de1e87 TU104 [GeForce RTX 2080 Rev. A]
+10de1e89 TU104 [GeForce RTX 2060]
+10de1e90 TU104M [GeForce RTX 2080 Mobile]
+10de1e91 TU104M [GeForce RTX 2070 SUPER Mobile / Max-Q]
+10de1e93 TU104M [GeForce RTX 2080 SUPER Mobile / Max-Q]
+10de1eae TU104M [GeForce GTX 2080 Engineering Sample]
+10de1eb0 TU104GL [Quadro RTX 5000]
+10de1eb1 TU104GL [Quadro RTX 4000]
+10de1eb4 TU104GL [T4G]
+10de1eb5 TU104GLM [Quadro RTX 5000 Mobile / Max-Q]
+10de1eb6 TU104GLM [Quadro RTX 4000 Mobile / Max-Q]
+10de1eb8 TU104GL [Tesla T4]
+10de1eba TU104GL [PG189 SKU600]
+10de1ec2 TU104 [GeForce RTX 2070 SUPER]
+10de1ec7 TU104 [GeForce RTX 2070 SUPER]
+10de1ed0 TU104BM [GeForce RTX 2080 Mobile]
+10de1ed1 TU104BM [GeForce RTX 2070 SUPER Mobile / Max-Q]
+10de1ed3 TU104BM [GeForce RTX 2080 SUPER Mobile / Max-Q]
+10de1ef5 TU104GLM [Quadro RTX 5000 Mobile Refresh]
+10de1f02 TU106 [GeForce RTX 2070]
+10de1f03 TU106 [GeForce RTX 2060 12GB]
+10de1f06 TU106 [GeForce RTX 2060 SUPER]
+10de1f07 TU106 [GeForce RTX 2070 Rev. A]
+10de1f08 TU106 [GeForce RTX 2060 Rev. A]
+10de1f09 TU106 [GeForce GTX 1660 SUPER]
+10de1f0a TU106 [GeForce GTX 1650]
+10de1f0b TU106 [CMP 40HX]
+10de1f10 TU106M [GeForce RTX 2070 Mobile]
+10de1f11 TU106M [GeForce RTX 2060 Mobile]
+10de1f12 TU106M [GeForce RTX 2060 Max-Q]
+10de1f14 TU106M [GeForce RTX 2070 Mobile / Max-Q Refresh]
+10de1f15 TU106M [GeForce RTX 2060 Mobile]
+10de1f36 TU106GLM [Quadro RTX 3000 Mobile / Max-Q]
+10de1f42 TU106 [GeForce RTX 2060 SUPER]
+10de1f47 TU106 [GeForce RTX 2060 SUPER]
+10de1f50 TU106BM [GeForce RTX 2070 Mobile / Max-Q]
+10de1f51 TU106BM [GeForce RTX 2060 Mobile]
+10de1f54 TU106BM [GeForce RTX 2070 Mobile]
+10de1f55 TU106BM [GeForce RTX 2060 Mobile]
+10de1f76 TU106GLM [Quadro RTX 3000 Mobile Refresh]
+10de1f82 TU117 [GeForce GTX 1650]
+10de1f83 TU117 [GeForce GTX 1630]
+10de1f91 TU117M [GeForce GTX 1650 Mobile / Max-Q]
+10de1f92 TU117M [GeForce GTX 1650 Mobile]
+10de1f94 TU117M [GeForce GTX 1650 Mobile]
+10de1f95 TU117M [GeForce GTX 1650 Ti Mobile]
+10de1f96 TU117M [GeForce GTX 1650 Mobile / Max-Q]
+10de1f97 TU117M [GeForce MX450]
+10de1f98 TU117M [GeForce MX450]
+10de1f99 TU117M [GeForce GTX 1650 Mobile / Max-Q]
+10de1f9c TU117M [GeForce MX450]
+10de1f9d TU117M [GeForce GTX 1650 Mobile / Max-Q]
+10de1f9f TU117M [GeForce MX550]
+10de1fa0 TU117M [GeForce MX550]
+10de1fb0 TU117GLM [Quadro T1000 Mobile]
+10de1fb1 TU117GL [T600]
+10de1fb2 TU117GLM [Quadro T400 Mobile]
+10de1fb6 TU117GLM [T600 Laptop GPU]
+10de1fb7 TU117GLM [T550 Laptop GPU]
+10de1fb8 TU117GLM [Quadro T2000 Mobile / Max-Q]
+10de1fb9 TU117GLM [Quadro T1000 Mobile]
+10de1fba TU117GLM [T600 Mobile]
+10de1fbb TU117GLM [Quadro T500 Mobile]
+10de1fbc TU117GLM [T1200 Laptop GPU]
+10de1fd9 TU117BM [GeForce GTX 1650 Mobile Refresh]
+10de1fdd TU117BM [GeForce GTX 1650 Mobile Refresh]
+10de1ff0 TU117GL [T1000 8GB]
+10de1ff2 TU117GL [T400 4GB / T400E]
+10de1ff9 TU117GLM [Quadro T1000 Mobile]
+10de2082 GA100 [CMP 170HX]
+10de20b0 GA100 [A100 SXM4 40GB]
+10de20b2 GA100 [A100 SXM4 80GB]
+10de20b3 GA100 [A100-SXM-64GB]
+10de20b6 GA100GL [PG506-232]
+10de20b8 GA100 [A100X]
+10de20b9 GA100 [A30X]
+10de20bb GA100 [DRIVE A100 PROD]
+10de20bd GA100 [A800 SXM4 40GB]
+10de20be GA100 [GRID A100A]
+10de20bf GA100 [GRID A100B]
+10de20c0 GA100 [Initial DevID]
+10de20c2 GA100 [CMP 170HX]
+10de20f0 GA100 [A100-PG506-207]
+10de20f2 GA100 [A100-PG506-217]
+10de20f3 GA100 [A800-SXM4-80GB]
+10de20fd GA100 [AX800 Converged Accelerator]
+10de20fe GA100 [INT SKU]
+10de2182 TU116 [GeForce GTX 1660 Ti]
+10de2184 TU116 [GeForce GTX 1660]
+10de2186 TU116 [PG160 SKU18]
+10de2187 TU116 [GeForce GTX 1650 SUPER]
+10de2188 TU116 [GeForce GTX 1650]
+10de2189 TU116 [CMP 30HX]
+10de2191 TU116M [GeForce GTX 1660 Ti Mobile]
+10de2192 TU116M [GeForce GTX 1650 Ti Mobile]
+10de21c4 TU116 [GeForce GTX 1660 SUPER]
+10de21d1 TU116BM [GeForce GTX 1660 Ti Mobile]
+10de2203 GA102 [GeForce RTX 3090 Ti]
+10de2204 GA102 [GeForce RTX 3090]
+10de2205 GA102 [GeForce RTX 3080 Ti 20GB]
+10de2206 GA102 [GeForce RTX 3080]
+10de2207 GA102 [GeForce RTX 3070 Ti]
+10de2208 GA102 [GeForce RTX 3080 Ti]
+10de220a GA102 [GeForce RTX 3080 12GB]
+10de220d GA102 [CMP 90HX]
+10de2216 GA102 [GeForce RTX 3080 Lite Hash Rate]
+10de222b GA102 [GeForce RTX 3090 Engineering Sample]
+10de222f GA102 [GeForce RTX 3080 11GB / 12GB Engineering Sample]
+10de2230 GA102GL [RTX A6000]
+10de2231 GA102GL [RTX A5000]
+10de2232 GA102GL [RTX A4500]
+10de2233 GA102GL [RTX A5500]
+10de2235 GA102GL [A40]
+10de2236 GA102GL [A10]
+10de2237 GA102GL [A10G]
+10de2238 GA102GL [A10M]
+10de22a3 GH100 [H100 NVSwitch]
+10de230c GH100 [H20 NVL16]
+10de230e GH100 [H20 NVL16]
+10de2313 GH100 [H100 CNX]
+10de2321 GH100 [H100L 94GB]
+10de2324 GH100 [H800]
+10de2328 GH100 [H20B]
+10de2329 GH100 [H20]
+10de232c GH100 [H20 HBM3e]
+10de2330 GH100 [H100 SXM5 80GB]
+10de2335 GH100 [H200 SXM 141GB]
+10de2336 GH100 [H100]
+10de2337 GH100 [H100 SXM5 64GB]
+10de2338 GH100 [H100 SXM5 96GB]
+10de2339 GH100 [H100 SXM5 94GB]
+10de233a GH100 [H800L 94GB]
+10de233b GH100 [H200 NVL]
+10de233d GH100 [H100 96GB]
+10de2342 GH100 [GH200 120GB / 480GB]
+10de2345 GH100 [GH100-88K-A1]
+10de2348 GH100 [GH200 144G HBM3e]
+10de237e GH100 [H100 GH3]
+10de237f GH100 [Skinny Joe]
+10de2414 GA103 [GeForce RTX 3060 Ti]
+10de2420 GA103M [GeForce RTX 3080 Ti Mobile]
+10de2438 GA103GLM [RTX A5500 Laptop GPU]
+10de2460 GA103M [GeForce RTX 3080 Ti Laptop GPU]
+10de2480 GA104 [Reserved Dev ID A]
+10de2482 GA104 [GeForce RTX 3070 Ti]
+10de2484 GA104 [GeForce RTX 3070]
+10de2486 GA104 [GeForce RTX 3060 Ti]
+10de2487 GA104 [GeForce RTX 3060]
+10de2488 GA104 [GeForce RTX 3070 Lite Hash Rate]
+10de2489 GA104 [GeForce RTX 3060 Ti Lite Hash Rate]
+10de248a GA104 [CMP 70HX]
+10de248c GA104 [GeForce RTX 3070 Ti]
+10de248d GA104 [GeForce RTX 3070]
+10de248e GA104 [GeForce RTX 3060 Ti]
+10de249c GA104M [GeForce RTX 3080 Mobile / Max-Q 8GB/16GB]
+10de249d GA104M [GeForce RTX 3070 Mobile / Max-Q]
+10de24a0 GA104 [Geforce RTX 3070 Ti Laptop GPU]
+10de24ac GA104 [GeForce RTX 30x0 Engineering Sample]
+10de24ad GA104 [GeForce RTX 3060 Engineering Sample]
+10de24af GA104 [GeForce RTX 3070 Engineering Sample]
+10de24b0 GA104GL [RTX A4000]
+10de24b1 GA104GL [RTX A4000H]
+10de24b6 GA104GLM [RTX A5000 Mobile]
+10de24b7 GA104GLM [RTX A4000 Mobile]
+10de24b8 GA104GLM [RTX A3000 Mobile]
+10de24b9 GA104GLM [RTX A3000 12GB Laptop GPU]
+10de24ba GA104GLM [RTX A4500 Laptop GPU]
+10de24bb GA104GLM [RTX A3000 Laptop GPU]
+10de24bf GA104 [GeForce RTX 3070 Engineering Sample]
+10de24c0 GA104 [Initial Dev ID B]
+10de24c7 GA104 [GeForce RTX 3060 8GB]
+10de24c8 GA104 [GeForce RTX 3070 GDDR6X]
+10de24c9 GA104 [GeForce RTX 3060 Ti GDDR6X]
+10de24dc GA104M [GeForce RTX 3080 Mobile / Max-Q 8GB/16GB]
+10de24dd GA104M [GeForce RTX 3070 Mobile / Max-Q]
+10de24e0 GA104M [Geforce RTX 3070 Ti Laptop GPU]
+10de24fa GA104 [RTX A4500 Embedded GPU]
+10de2501 GA106 [GeForce RTX 3060]
+10de2503 GA106 [GeForce RTX 3060]
+10de2504 GA106 [GeForce RTX 3060 Lite Hash Rate]
+10de2507 GA106 [Geforce RTX 3050]
+10de2508 GA106 [GeForce RTX 3050 OEM]
+10de2509 GA106 [GeForce RTX 3060 12GB Rev. 2]
+10de2520 GA106M [GeForce RTX 3060 Mobile / Max-Q]
+10de2521 GA106M [GeForce RTX 3060 Laptop GPU]
+10de2523 GA106M [GeForce RTX 3050 Ti Mobile / Max-Q]
+10de252f GA106 [GeForce RTX 3060 Engineering Sample]
+10de2531 GA106 [RTX A2000]
+10de2544 GA106 [GeForce RTX 3060]
+10de2560 GA106M [GeForce RTX 3060 Mobile / Max-Q]
+10de2561 GA106M [GeForce RTX 3060 Laptop GPU]
+10de2563 GA106M [GeForce RTX 3050 Ti Mobile / Max-Q]
+10de2571 GA106 [RTX A2000 12GB]
+10de2582 GA107 [GeForce RTX 3050 8GB]
+10de2583 GA107 [GeForce RTX 3050 4GB]
+10de2584 GA107 [GeForce RTX 3050 6GB]
+10de25a0 GA107M [GeForce RTX 3050 Ti Mobile]
+10de25a2 GA107M [GeForce RTX 3050 Mobile]
+10de25a5 GA107M [GeForce RTX 3050 Mobile]
+10de25a6 GA107M [GeForce MX570]
+10de25a7 GA107M [GeForce MX570]
+10de25a9 GA107M [GeForce RTX 2050]
+10de25aa GA107M [GeForce MX570 A]
+10de25ab GA107M [GeForce RTX 3050 4GB Laptop GPU]
+10de25ac GA107BM / GN20-P0-R-K2 [GeForce RTX 3050 6GB Laptop GPU]
+10de25ad GA107 [GeForce RTX 2050]
+10de25af GA107 [GeForce RTX 3050 Engineering Sample]
+10de25b0 GA107GL [RTX A1000]
+10de25b2 GA107GL [RTX A400]
+10de25b5 GA107GLM [RTX A4 Mobile]
+10de25b6 GA107GL [A2 / A16]
+10de25b8 GA107GLM [RTX A2000 Mobile]
+10de25b9 GA107GLM [RTX A1000 Laptop GPU]
+10de25ba GA107GLM [RTX A2000 8GB Laptop GPU]
+10de25bb GA107GLM [RTX A500 Laptop GPU]
+10de25bc GA107GLM [RTX A1000 6GB Laptop GPU]
+10de25bd GA107GLM [RTX A500 Laptop GPU]
+10de25e0 GA107BM [GeForce RTX 3050 Ti Mobile]
+10de25e2 GA107BM [GeForce RTX 3050 Mobile]
+10de25e5 GA107BM [GeForce RTX 3050 Mobile]
+10de25ec GA107BM / GN20-P0-R-K2 [GeForce RTX 3050 6GB Laptop GPU]
+10de25ed GA107 [GeForce RTX 2050]
+10de25f9 GA107 [RTX A1000 Embedded GPU]
+10de25fa GA107 [RTX A2000 Embedded GPU]
+10de25fb GA107 [RTX A500 Embedded GPU]
+10de2681 AD102 [RTX TITAN Ada]
+10de2682 AD102 [GeForce RTX 4090 Ti]
+10de2684 AD102 [GeForce RTX 4090]
+10de2685 AD102 [GeForce RTX 4090 D]
+10de2687 AD102 [GeForce RTX 4080]
+10de2689 AD102 [GeForce RTX 4070 Ti SUPER]
+10de26af AD102 [PG137]
+10de26b1 AD102GL [RTX 6000 Ada Generation]
+10de26b2 AD102GL [RTX 5000 Ada Generation]
+10de26b3 AD102GL [RTX 5880 Ada Generation]
+10de26b5 AD102GL [L40]
+10de26b7 AD102GL [L20]
+10de26b8 AD102GL [L40G]
+10de26b9 AD102GL [L40S]
+10de26ba AD102GL [L20]
+10de26bb AD102GL [L30]
+10de26f5 AD102GL [L40 CNX]
+10de2702 AD103 [GeForce RTX 4080 SUPER]
+10de2703 AD103 [GeForce RTX 4080 SUPER]
+10de2704 AD103 [GeForce RTX 4080]
+10de2705 AD103 [GeForce RTX 4070 Ti SUPER]
+10de2709 AD103 [GeForce RTX 4070]
+10de2717 AD103M / GN21-X11 [GeForce RTX 4090 Laptop GPU]
+10de2730 AD103GLM [RTX 5000 Ada Generation Laptop GPU]
+10de2757 AD103M / GN21-X11 [GeForce RTX 4090 Laptop GPU]
+10de2770 AD103GLM [RTX 5000 Ada Generation Embedded GPU]
+10de2782 AD104 [GeForce RTX 4070 Ti]
+10de2783 AD104 [GeForce RTX 4070 SUPER]
+10de2785 AD104 [AC AD104 20GB]
+10de2786 AD104 [GeForce RTX 4070]
+10de2788 AD104 [GeForce RTX 4060 Ti]
+10de27a0 AD104M [GeForce RTX 4080 Max-Q / Mobile]
+10de27b0 AD104GL [RTX 4000 SFF Ada Generation]
+10de27b1 AD104GL [RTX 4500 Ada Generation]
+10de27b2 AD104GL [RTX 4000 Ada Generation]
+10de27b6 AD104GL [L2]
+10de27b7 AD104GL [L16]
+10de27b8 AD104GL [L4]
+10de27ba AD104GLM [RTX 4000 Ada Generation Laptop GPU]
+10de27bb AD104GLM [RTX 3500 Ada Generation Laptop GPU]
+10de27e0 AD104M [GeForce RTX 4080 Max-Q / Mobile]
+10de27fa AD104GLM [RTX 4000 Ada Generation Embedded GPU]
+10de27fb AD104GLM [RTX 3500 Ada Generation Embedded GPU]
+10de2803 AD106 [GeForce RTX 4060 Ti]
+10de2805 AD106 [GeForce RTX 4060 Ti 16GB]
+10de2808 AD106 [GeForce RTX 4060]
+10de2820 AD106M [GeForce RTX 4070 Max-Q / Mobile]
+10de2822 AD106M [GeForce RTX 3050 A Laptop GPU]
+10de2838 AD106GLM [RTX 3000 Ada Generation Laptop GPU]
+10de2860 AD106M [GeForce RTX 4070 Max-Q / Mobile]
+10de2878 AD106GLM [RTX 3000 Ada Generation Embedded GPU]
+10de2882 AD107 [GeForce RTX 4060]
+10de28a0 AD107M [GeForce RTX 4060 Max-Q / Mobile]
+10de28a1 AD107M [GeForce RTX 4050 Max-Q / Mobile]
+10de28a3 AD107M [GeForce RTX 3050 A Laptop GPU]
+10de28b0 AD107GL [RTX 2000 / 2000E Ada Generation]
+10de28b8 AD107GLM [RTX 2000 Ada Generation Laptop GPU]
+10de28b9 AD107GLM [RTX 1000 Ada Generation Laptop GPU]
+10de28ba AD107GLM [RTX 500 Ada Generation Laptop GPU]
+10de28bb AD107GLM [RTX 500 Ada Generation Laptop GPU]
+10de28e0 AD107M [GeForce RTX 4060 Max-Q / Mobile]
+10de28e1 AD107M [GeForce RTX 4050 Max-Q / Mobile]
+10de28e3 AD107M [GeForce RTX 3050 A Laptop GPU]
+10de28f8 AD107GLM [RTX 2000 Ada Generation Embedded GPU]
+10de2900 GB100 [Reserved Dev ID A]
+10de2901 GB100 [B200]
+10de2909 GB100 [HGX B200 168GB]
+10de290a GB100 [B200]
+10de2920 GB100 [TS4 / B100]
+10de2940 GB100 [Reserved Dev ID B]
+10de2941 GB100 [HGX GB200]
+10de2980 GB102 [Reserved Dev ID A]
+10de29bb GB102 [DRIVE P2021]
+10de29bc GB102 [B100]
+10de29c0 GB102 [Reserved Dev ID B]
+10de2b00 GB10B [Jetson AGX Thor]
+10de2b85 GB202 [GeForce RTX 5090]
+10de2b87 GB202 [GeForce RTX 5090 D]
+10de2b8c GB202 [GeForce RTX 5090 D V2]
+10de2bb1 GB202GL [RTX PRO 6000 Blackwell Workstation Edition]
+10de2bb2 GB202GL [RTX PRO 6000D Blackwell Workstation Edition]
+10de2bb3 GB202GL [RTX PRO 5000 Blackwell / RTX PRO 5000 72GB Blackwell]
+10de2bb4 GB202GL [RTX PRO 6000 Blackwell Max-Q Workstation Edition]
+10de2bb5 GB202GL [RTX PRO 6000 Blackwell Server Edition]
+10de2bb9 GB202GL [RTX 6000D]
+10de2bbc GB202GL [RTX PRO 6000D Blackwell Max-Q Workstation Edition]
+10de2bbd GB202GL [RTX PRO 5500 Blackwell Workstation Edition]
+10de2c02 GB203 [GeForce RTX 5080]
+10de2c05 GB203 [GeForce RTX 5070 Ti]
+10de2c09 GB203 [GeForce RTX 5070]
+10de2c18 GB203M / GN22 [GeForce RTX 5090 Max-Q / Mobile]
+10de2c19 GB203M / GN22 [GeForce RTX 5080 Max-Q / Mobile]
+10de2c31 GB203GL [RTX PRO 4500 Blackwell]
+10de2c33 GB203GL [RTX PRO 4000 Blackwell SFF Edition]
+10de2c34 GB203GL [RTX PRO 4000 Blackwell]
+10de2c38 GB203GLM [RTX PRO 5000 Blackwell Generation Laptop GPU]
+10de2c39 GB203GLM [RTX PRO 4000 Blackwell Generation Laptop GPU]
+10de2c3a GB203GL [RTX PRO 4500 Blackwell Server Edition]
+10de2c58 GB203M / GN22-X11 [GeForce RTX 5090 Max-Q / Mobile]
+10de2c59 GB203M / GN22-X9 [GeForce RTX 5080 Max-Q / Mobile]
+10de2c77 GB203GLM [RTX PRO 5000 Blackwell Embedded GPU]
+10de2c79 GB203GLM [RTX PRO 4000 Blackwell Embedded GPU]
+10de2d04 GB206 [GeForce RTX 5060 Ti]
+10de2d05 GB206 [GeForce RTX 5060]
+10de2d18 GB206M [GeForce RTX 5070 Max-Q / Mobile]
+10de2d19 GB206M [GeForce RTX 5060 Max-Q / Mobile]
+10de2d30 GB206GL [RTX PRO 2000 Blackwell]
+10de2d39 GB206GLM [RTX PRO 2000 Blackwell Generation Laptop GPU]
+10de2d58 GB206M [GeForce RTX 5070 Max-Q / Mobile]
+10de2d59 GB206M [GeForce RTX 5060 Max-Q / Mobile]
+10de2d79 GB206GLM [RTX PRO 2000 Blackwell Embedded GPU]
+10de2d83 GB207 [GeForce RTX 5050]
+10de2d98 GB207M [GeForce RTX 5050 Max-Q / Mobile]
+10de2db8 GB207GLM [RTX PRO 1000 Blackwell Generation Laptop GPU]
+10de2db9 GB207GLM [RTX PRO 500 Blackwell Generation Laptop GPU]
+10de2dd8 GB207M [GeForce RTX 5050 Max-Q / Mobile]
+10de2df9 GB207GLM [RTX PRO 500 Blackwell Embedded GPU]
+10de2e02 GB20B [JMJWOA-Generic-GPU]
+10de2e03 GB20B [RTX Spark N1X (6144-core Blackwell RTX GPU)]
+10de2e06 GB20B [RTX Spark N1X (5120-core Blackwell RTX GPU)]
+10de2e12 GB20B [GB10]
+10de2e13 GB20B [RTX Spark N1X (6144-core Blackwell RTX GPU)]
+10de2e2a GB20B [JMJWOA-Generic-GPU]
+10de2f02 GB205 [GeForce RTX 5070 SUPER]
+10de2f04 GB205 [GeForce RTX 5070]
+10de2f06 GB205 [GeForce RTX 5060]
+10de2f18 GB205M [GeForce RTX 5070 Ti Mobile]
+10de2f38 GB205GLM [RTX PRO 3000 Blackwell Generation Laptop GPU]
+10de2f58 GB205M [GeForce RTX 5070 Ti Mobile]
+10de3000 GR100 [Reserved Dev ID A]
+10de3040 GR100 [Reserved Dev ID B]
+10de3041 GR100 [VR NVL72 / NVL4]
+10de3080 GR102 [Reserved Dev ID A]
+10de30c0 GR102 [Reserved Dev ID B]
+10de3180 GB110 [Reserved Dev ID A]
+10de3182 GB110 [B300 SXM6 AC]
+10de31a1 GB110 [GB300 MaxQ]
+10de31c0 GB110 [Reserved Dev ID B]
+10de31c2 GB110 [GB300]
+10de31c3 GB110 [GB300-252]
+10de3400 GB10B [Tegra RP iGPU]
+12341111 QEMU graphics
+15ad0405 SVGA II Adapter
+1a032000 ASPEED Graphics Family
+1af41050 Virtio 1.0 GPU
+1b360100 QXL paravirtual graphic card
+80860042 Core Processor Integrated Graphics Controller
+80860046 Core Processor Integrated Graphics Controller
+8086004a Core Processor Integrated Graphics Controller
+80860102 2nd Generation Core Processor Family Integrated Graphics Controller
+80860106 2nd Generation Core Processor Family Integrated Graphics Controller
+8086010a Xeon E3-1200 Processor Family Integrated Graphics Controller
+8086010b Xeon E3-1200/2nd Generation Core Processor Family Integrated Graphics Controller
+8086010e Xeon E3-1200/2nd Generation Core Processor Family Integrated Graphics Controller
+80860112 2nd Generation Core Processor Family Integrated Graphics Controller
+80860116 2nd Generation Core Processor Family Integrated Graphics Controller
+80860122 2nd Generation Core Processor Family Integrated Graphics Controller
+80860126 2nd Generation Core Processor Family Integrated Graphics Controller
+80860152 Xeon E3-1200 v2/3rd Gen Core processor Graphics Controller
+8086015e Xeon E3-1200 v2/3rd Gen Core processor Graphics Controller
+8086016a Xeon E3-1200 v2/3rd Gen Core processor Graphics Controller
+80860172 Xeon E3-1200 v2/3rd Gen Core processor Graphics Controller
+80860176 3rd Gen Core processor Graphics Controller
+80860402 Xeon E3-1200 v3/4th Gen Core Processor Integrated Graphics Controller
+80860406 Haswell Integrated Graphics Controller
+8086040a Xeon E3-1200 v3 Processor Integrated Graphics Controller
+80860412 Xeon E3-1200 v3/4th Gen Core Processor Integrated Graphics Controller
+80860416 4th Gen Core Processor Integrated Graphics Controller
+8086041a Xeon E3-1200 v3 Processor Integrated Graphics Controller
+8086041e 4th Generation Core Processor Family Integrated Graphics Controller
+8086080d Moorestown External Displays
+808608cf Atom Processor Z2760 Integrated Graphics Controller
+80860a06 Haswell-ULT Integrated Graphics Controller
+80860a16 Haswell-ULT Integrated Graphics Controller
+80860a22 Haswell-ULT Integrated Graphics Controller
+80860a26 Haswell-ULT Integrated Graphics Controller
+80860a2a Haswell-ULT Integrated Graphics Controller
+80860a2e Haswell-ULT Integrated Graphics Controller
+80860b69 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1450]
+80860b6e Ponte Vecchio XT (1 Tile) [Data Center GPU Max 1100C]
+80860bd4 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1550VG]
+80860bd5 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1550]
+80860bd6 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1550]
+80860bd7 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1350]
+80860bd8 Ponte Vecchio XT (2 Tile) [Data Center GPU Max 1350]
+80860bd9 Ponte Vecchio XT (1 Tile) [Data Center GPU Max 1100]
+80860bda Ponte Vecchio XT (1 Tile) [Data Center GPU Max 1100]
+80860bdb Ponte Vecchio XT (1 Tile) [Data Center GPU Max 1100]
+80860be0 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be1 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be2 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be3 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be4 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be5 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be6 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be7 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be8 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860be9 Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860bea Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860beb Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860bec Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860bed Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860bee Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860bef Atom Processor D2xxx/N2xxx Integrated Graphics Controller
+80860d12 Crystal Well Integrated Graphics Controller
+80860d16 Crystal Well Integrated Graphics Controller
+80860d22 Crystal Well Integrated Iris Pro Graphics 5200
+80860d26 Crystal Well Integrated Graphics Controller
+80860d36 Crystal Well Integrated Graphics Controller
+80860f31 Atom Processor Z36xxx/Z37xxx Series Graphics & Display
+80861132 82815 Chipset Graphics Controller (CGC)
+80861240 82752 (752) AGP Graphics Accelerator
+80861602 Broadwell-U Integrated Graphics
+80861606 Broadwell-U GT1 [HD Graphics]
+8086160a Broadwell-U Integrated Graphics
+8086160b Broadwell-U Integrated Graphics
+8086160d Broadwell-U Integrated Graphics
+8086160e Broadwell-U Integrated Graphics
+80861612 Broadwell-H GT2 [HD Graphics 5600]
+80861616 Broadwell-U GT2 [HD Graphics 5500]
+8086161a Broadwell-U Integrated Graphics
+8086161b Broadwell-U Integrated Graphics
+8086161d Broadwell-U Integrated Graphics
+8086161e Broadwell-Y GT2 [HD Graphics 5300]
+80861622 Broadwell-DT/H GT3 [Iris Pro Graphics 6200]
+80861626 Broadwell-U GT3 [HD Graphics 6000]
+8086162a Broadwell-DT GT3 [Iris Pro Graphics P6300]
+8086162b Broadwell-U GT3 [Iris Graphics 6100]
+8086162d Broadwell-U Integrated Graphics
+8086162e Broadwell-U Integrated Graphics
+80861632 Broadwell-U Integrated Graphics
+80861636 Broadwell-U Integrated Graphics
+8086163a Broadwell-U Integrated Graphics
+8086163b Broadwell-U Integrated Graphics
+8086163d Broadwell-U Integrated Graphics
+8086163e Broadwell-U Integrated Graphics
+80861902 Skylake-S GT1 [HD Graphics 510]
+80861906 Skylake-U GT1 [HD Graphics 510]
+8086190b HD Graphics 510
+80861912 Skylake-S GT2 [HD Graphics 530]
+80861916 Skylake-U GT2 [HD Graphics 520]
+8086191b Skylake-H GT2 [HD Graphics 530]
+8086191d Skylake-DT/H GT2 [HD Graphics P530]
+8086191e Skylake-Y GT2 [HD Graphics 515]
+80861921 HD Graphics 520
+80861923 HD Graphics 535
+80861926 Skylake-U GT3 [Iris Graphics 540]
+80861927 Skylake-U GT3 [Iris Graphics 550]
+8086192b Iris Graphics 555
+8086192d Skylake-H GT3 [Iris Graphics P555]
+80861932 Iris Pro Graphics 580
+8086193a Skylake-H GT4 [Iris Pro Graphics P580]
+8086193b Skylake-H GT4 [Iris Pro Graphics 580]
+8086193d Skylake-H GT4 [Iris Pro Graphics P580]
+80861a12 Timna CPU Graphics
+808622b0 Atom/Celeron/Pentium Processor x5-E8000/J3xxx/N3xxx Integrated Graphics Controller
+808622b1 Atom/Celeron/Pentium Processor x5-E8000/J3xxx/N3xxx Integrated Graphics Controller
+80862562 82845G/GL[Brookdale-G]/GE Chipset Integrated Graphics Device
+80862572 82865G Integrated Graphics Controller
+80862582 82915G/GV/910GL Integrated Graphics Controller
+8086258a E7221 Integrated Graphics Controller
+80862592 Mobile 915GM/GMS/910GML Express Graphics Controller
+80862772 82945G/GZ Integrated Graphics Controller
+80862776 82945G/GZ Integrated Graphics Controller
+80862780 82915G/GV/GL/910GL [Grantsdale] Graphics Device
+80862782 82915G Integrated Graphics Controller
+80862792 Mobile 915GM/GMS/910GML Express Graphics Controller
+808627a2 Mobile 945GM/GMS, 943/940GML Express Integrated Graphics Controller
+808627a6 Mobile 945GM/GMS/GME, 943/940GML Express Integrated Graphics Controller
+808627ae Mobile 945GSE Express Integrated Graphics Controller
+80862972 82946GZ/GL Integrated Graphics Controller
+80862973 82946GZ/GL Integrated Graphics Controller
+80862982 82G35 Express Integrated Graphics Controller
+80862983 82G35 Express Integrated Graphics Controller
+80862992 82Q963/Q965 Integrated Graphics Controller
+80862993 82Q963/Q965 Integrated Graphics Controller
+808629a2 82G965 Integrated Graphics Controller
+808629a3 82G965 Integrated Graphics Controller
+808629b2 82Q35 Express Integrated Graphics Controller
+808629b3 82Q35 Express Integrated Graphics Controller
+808629c2 82G33/G31 Express Integrated Graphics Controller
+808629c3 82G33/G31 Express Integrated Graphics Controller
+808629d2 82Q33 Express Integrated Graphics Controller
+808629d3 82Q33 Express Integrated Graphics Controller
+80862a02 Mobile GM965/GL960 Integrated Graphics Controller (primary)
+80862a03 Mobile GM965/GL960 Integrated Graphics Controller (secondary)
+80862a12 Mobile GME965/GLE960 Integrated Graphics Controller
+80862a13 Mobile GME965/GLE960 Integrated Graphics Controller
+80862a41 Mobile 4 Series Chipset PCI Express Graphics Port
+80862a42 Mobile 4 Series Chipset Integrated Graphics Controller
+80862a43 Mobile 4 Series Chipset Integrated Graphics Controller
+80862e02 4 Series Chipset Integrated Graphics Controller
+80862e03 4 Series Chipset Integrated Graphics Controller
+80862e12 4 Series Chipset Integrated Graphics Controller
+80862e13 4 Series Chipset Integrated Graphics Controller
+80862e22 4 Series Chipset Integrated Graphics Controller
+80862e23 4 Series Chipset Integrated Graphics Controller
+80862e32 4 Series Chipset Integrated Graphics Controller
+80862e33 4 Series Chipset Integrated Graphics Controller
+80862e42 4 Series Chipset Integrated Graphics Controller
+80862e43 4 Series Chipset Integrated Graphics Controller
+80862e5b Graphics Media Accelerator 500 Graphics
+80862e61 CE Media Processor Video Display Controller
+80862e92 4 Series Chipset Integrated Graphics Controller
+80862e93 4 Series Chipset Integrated Graphics Controller
+80863184 GeminiLake [UHD Graphics 605]
+80863185 GeminiLake [UHD Graphics 600]
+80863577 82830M/MG Integrated Graphics Controller
+80863582 82852/855GM Integrated Graphics Device
+8086358e 82854 GMCH Integrated Graphics Device
+80863e90 CoffeeLake-S GT1 [UHD Graphics 610]
+80863e91 CoffeeLake-S GT2 [UHD Graphics 630]
+80863e92 CoffeeLake-S GT2 [UHD Graphics 630]
+80863e93 CoffeeLake-S GT1 [UHD Graphics 610]
+80863e94 Coffee Lake-S GT2 [UHD Graphics P630]
+80863e96 CoffeeLake-S GT2 [UHD Graphics P630]
+80863e98 CoffeeLake-S GT2 [UHD Graphics 630]
+80863e9a Coffee Lake-S GT2 [UHD Graphics P630]
+80863e9b CoffeeLake-H GT2 [UHD Graphics 630]
+80863e9c Coffee Lake-S GT1 [UHD Graphics 610]
+80863ea0 WhiskeyLake-U GT2 [UHD Graphics 620]
+80863ea1 Whiskey Lake-U GT1 [UHD Graphics 610]
+80863ea5 CoffeeLake-U GT3e [Iris Plus Graphics 655]
+80863ea6 Coffee Lake-U GT3 [Iris Plus Graphics 645]
+80863ea8 Coffee Lake-U GT3 [Iris Plus Graphics 655]
+80863ea9 Coffee Lake-U GT2 [UHD Graphics 620]
+80864100 Moorestown Graphics and Video
+80864108 Atom Processor E6xx Integrated Graphics Controller
+80864109 Atom Processor E6xx Integrated Graphics Controller
+8086410a Atom Processor E6xx Integrated Graphics Controller
+8086410b Atom Processor E6xx Integrated Graphics Controller
+8086410c Atom Processor E6xx Integrated Graphics Controller
+8086410d Atom Processor E6xx Integrated Graphics Controller
+8086410e Atom Processor E6xx Integrated Graphics Controller
+8086410f Atom Processor E6xx Integrated Graphics Controller
+80864555 Elkhart Lake [UHD Graphics Gen11 16EU]
+80864571 Elkhart Lake [UHD Graphics Gen11 32EU]
+80864626 Alder Lake-P Integrated Graphics Controller
+80864628 Alder Lake-UP3 GT2 [UHD Graphics]
+8086462a AlderLake-P [UHD Graphics]
+80864636 AlderLake-P [UHD Graphics]
+80864638 AlderLake-P [UHD Graphics]
+8086463a AlderLake-P [UHD Graphics]
+80864680 Alder Lake-S GT1 [UHD Graphics 770]
+80864682 Alder Lake-S GT1 [UHD Graphics 730]
+80864688 Alder Lake-HX GT1 [UHD Graphics 770]
+8086468a Alder Lake-S [UHD Graphics]
+8086468b Alder Lake-S [UHD Graphics]
+80864690 Alder Lake-S GT1 [UHD Graphics 770]
+80864692 Alder Lake-S GT1 [UHD Graphics 730]
+80864693 Alder Lake-S GT1 [UHD Graphics 710]
+808646a1 UHD Graphics
+808646a3 Alder Lake-P GT1 [UHD Graphics]
+808646a6 Alder Lake-P GT2 [Iris Xe Graphics]
+808646a8 Alder Lake-UP3 GT2 [Iris Xe Graphics]
+808646aa Alder Lake-UP4 GT2 [Iris Xe Graphics]
+808646b0 AlderLake-P [Iris Xe Graphics]
+808646b1 AlderLake-P [Iris Xe Graphics]
+808646b3 Alder Lake-UP3 GT1 [UHD Graphics]
+808646b6 AlderLake-P [Iris Xe Graphics]
+808646b8 AlderLake-P [Iris Xe Graphics]
+808646ba AlderLake-P [Iris Xe Graphics]
+808646c1 AlderLake-M [Iris Xe Graphics]
+808646c3 Alder Lake-UP4 GT1 [UHD Graphics]
+808646d0 Alder Lake-N [UHD Graphics]
+808646d1 Alder Lake-N [UHD Graphics]
+808646d2 Alder Lake-N [UHD Graphics]
+808646d3 Alder Lake-N [Intel Graphics]
+808646d4 Alder Lake-N [Intel Graphics]
+80864905 DG1 [Iris Xe MAX Graphics]
+80864906 DG1 [Iris Xe Pod]
+80864908 DG1 [Iris Xe Graphics]
+80864909 DG1 [Iris Xe MAX 100]
+80864c8a 11th Gen Core Processor 8C DT GT1 [UHD Graphics 750]
+80864c8b RocketLake-S GT1 [UHD Graphics 730]
+80864c90 11th Gen Core Processor 8C WS GT1 [UHD Graphics P750]
+80864c9a RocketLake-S [UHD Graphics]
+80864e55 JasperLake [UHD Graphics]
+80864e61 JasperLake [UHD Graphics]
+80864e71 JasperLake [UHD Graphics]
+80864f80 DG2 [Intel Xe Graphics]
+80864f81 DG2 [Intel Xe Graphics]
+80864f82 DG2 [Intel Xe Graphics]
+80864f83 DG2 [Intel Xe Graphics]
+80864f84 DG2 [Intel Xe Graphics]
+80864f85 DG2 [Intel Xe Graphics]
+80864f86 DG2 [Intel Xe Graphics]
+80864f87 DG2 [Intel Xe Graphics]
+80864f88 DG2 [Intel Xe Graphics]
+80864f89 ACMP [Xe Graphics]
+80864f8c ACMP [Xe Graphics]
+80865002 LE80578 Graphics Processor Unit
+80865009 LE80578 Video Display Controller
+80865690 DG2 [Arc A770M]
+80865691 DG2 [Arc A730M]
+80865692 DG2 [Arc A550M]
+80865693 DG2 [Arc A370M]
+80865694 DG2 [Arc A350M]
+80865695 DG2 [Iris Xe MAX A200M]
+80865696 DG2 [Arc A570M]
+80865697 DG2 [Arc A530M]
+80865698 DG2 [Arc Xe Graphics]
+808656a0 DG2 [Arc A770]
+808656a1 DG2 [Arc A750]
+808656a2 DG2 [Arc A580]
+808656a3 DG2 [Arc Xe Graphics]
+808656a4 DG2 [Arc Xe Graphics]
+808656a5 DG2 [Arc A380]
+808656a6 DG2 [Arc A310]
+808656a7 DG2 [Arc Xe Graphics]
+808656a8 DG2 [Arc Xe Graphics]
+808656a9 DG2 [Arc Xe Graphics]
+808656b0 DG2 [Arc Pro A30M]
+808656b1 DG2 [Arc Pro A40/A50]
+808656b2 DG2 [Arc Pro A60M]
+808656b3 DG2 [Arc Pro A60]
+808656ba DG2 [Arc A380E]
+808656bb DG2 [Arc A310E]
+808656bc DG2 [Arc A370E]
+808656bd DG2 [Arc A350E]
+808656be DG2 [Arc A750E]
+808656bf DG2 [Arc A580E]
+808656c0 ATS-M [Data Center GPU Flex 170]
+808656c1 ATS-M [Data Center GPU Flex 140]
+808656c2 ATS-M [Data Center GPU Flex 170V]
+80865902 Kaby Lake-S GT1 [HD Graphics 610]
+80865906 Kaby Lake-U GT1 [HD Graphics 610]
+8086590b HD Graphics 610
+80865912 Kaby Lake-S GT2 [HD Graphics 630]
+80865916 Kaby Lake-U GT2 [HD Graphics 620]
+80865917 Kaby Lake-R GT2 [UHD Graphics 620]
+8086591b Kaby Lake-H GT2 [HD Graphics 630]
+8086591c UHD Graphics 615
+8086591d Kaby Lake-DT GT2 [HD Graphics P630]
+8086591e Kaby Lake-Y GT2 [HD Graphics 615]
+80865921 HD Graphics 620
+80865923 HD Graphics 635
+80865926 Kaby Lake-U GT3 [Iris Plus Graphics 640]
+80865927 Kaby Lake-U GT3 [Iris Plus Graphics 650]
+80865a84 Apollo Lake [HD Graphics 505]
+80865a85 Apollo Lake GT1 [HD Graphics 500]
+80866420 Lunar Lake [Intel Graphics]
+808664a0 Core Ultra 200V Series Processors Arc Graphics 130V/140V GPU
+808664b0 Lunar Lake [Intel Graphics]
+80867120 82810 GMCH (Graphics Memory Controller Hub)
+80867121 82810 (CGC) Chipset Graphics Controller
+80867122 82810 DC-100 (GMCH) Graphics Memory Controller Hub
+80867123 82810 DC-100 (CGC) Chipset Graphics Controller
+80867124 82810E DC-133 (GMCH) Graphics Memory Controller Hub
+80867125 82810E DC-133 (CGC) Chipset Graphics Controller
+80867126 82810 DC-133 System and Graphics Controller
+80867128 82810-M DC-100 System and Graphics Controller
+8086712a 82810-M DC-133 System and Graphics Controller
+80867800 82740 (i740) AGP Graphics Accelerator
+80867d40 Meteor Lake-M [Intel Graphics]
+80867d41 Arrow Lake-U [Intel Graphics]
+80867d45 Meteor Lake-P [Intel Graphics]
+80867d51 Arrow Lake-P [Arc Pro 130T/140T]
+80867d55 Meteor Lake-P [Intel Arc Graphics]
+80867d60 Meteor Lake-M [Intel Graphics]
+80867d67 Arrow Lake-S [Intel Graphics]
+80867dd1 Arrow Lake-P [Intel Graphics]
+80867dd5 Meteor Lake-P [Intel Graphics]
+80868108 US15W/US15X SCH [Poulsbo] Graphics Controller
+80868109 US15L/UL11L SCH [Poulsbo] Graphics Controller
+80868182 Atom Processor E6xx Integrated Graphics Controller
+808687c0 UHD Graphics 617
+808687ca UHD Graphics 617
+80868a51 Iris Plus Graphics G7 (Ice Lake)
+80868a52 Iris Plus Graphics G7
+80868a53 Iris Plus Graphics G7
+80868a56 Iris Plus Graphics G1 (Ice Lake)
+80868a58 Ice Lake-Y GT1 [UHD Graphics G1]
+80868a5a Iris Plus Graphics G4 (Ice Lake)
+80868a5c Iris Plus Graphics G4 (Ice Lake)
+80869840 Lakefield GT2 [UHD Graphics]
+80869841 Lakefield GT1.5 [UHD Graphics]
+80869a40 11th Gen Core Processor UP4 GT2 [Iris Xe Graphics]
+80869a49 11th Gen Core Processor GT2 [Iris Xe Graphics]
+80869a60 11th Gen Core Processor H GT1 [UHD Graphics]
+80869a68 11th Gen Core Processor H GT1 [UHD Graphics]
+80869a70 Tiger Lake-H GT1 [UHD Graphics]
+80869b21 Comet Lake-U GT2 [UHD Graphics 620]
+80869b41 CometLake-U GT2 [UHD Graphics]
+80869ba4 Comet Lake-H GT1 [UHD Graphics 610]
+80869ba8 CometLake-S GT1 [UHD Graphics 610]
+80869baa Comet Lake UHD Graphics
+80869bac Comet Lake UHD Graphics
+80869bc4 CometLake-H GT2 [UHD Graphics]
+80869bc5 CometLake-S GT2 [UHD Graphics 630]
+80869bc6 Comet Lake-S GT2 [UHD Graphics P630]
+80869bc8 CometLake-S GT2 [UHD Graphics 630]
+80869bca Comet Lake UHD Graphics
+80869bcc Comet Lake UHD Graphics
+80869be6 Comet Lake-S GT2 [UHD Graphics P630]
+80869bf6 Coffee Lake-S GT2 [UHD Graphics P630]
+8086a001 Atom Processor D4xx/D5xx/N4xx/N5xx Integrated Graphics Controller
+8086a002 Atom Processor D4xx/D5xx/N4xx/N5xx Integrated Graphics Controller
+8086a011 Atom Processor D4xx/D5xx/N4xx/N5xx Integrated Graphics Controller
+8086a012 Atom Processor D4xx/D5xx/N4xx/N5xx Integrated Graphics Controller
+8086a70d Raptor Lake PCI Express 5.0 Graphics Port (PEG010)
+8086a720 Raptor Lake-P [UHD Graphics]
+8086a721 Raptor Lake-P [UHD Graphics]
+8086a74d Raptor Lake PCI Express 4.0 Graphics Port
+8086a780 Raptor Lake-S GT1 [UHD Graphics 770]
+8086a781 Raptor Lake-S UHD Graphics
+8086a782 Raptor Lake-S UHD Graphics
+8086a783 Raptor Lake-S UHD Graphics
+8086a788 Raptor Lake-S UHD Graphics
+8086a789 Raptor Lake-S UHD Graphics
+8086a78a Raptor Lake-S UHD Graphics
+8086a78b Raptor Lake-S UHD Graphics
+8086a7a0 Raptor Lake-P [Iris Xe Graphics]
+8086a7a1 Raptor Lake-P [Iris Xe Graphics]
+8086a7a8 Raptor Lake-P [UHD Graphics]
+8086a7a9 Raptor Lake-P [UHD Graphics]
+8086a7aa Raptor Lake-P [Intel Graphics]
+8086a7ab Raptor Lake-P [Intel Graphics]
+8086a7ac Raptor Lake-U [Intel Graphics]
+8086a7ad Raptor Lake-U [Intel Graphics]
+8086b080 Panther Lake [Arc B390]
+8086b081 Panther Lake [Arc B370]
+8086b082 Panther Lake [Arc B390]
+8086b083 Panther Lake [Arc B370]
+8086b084 Panther Lake [Arc Pro B390]
+8086b085 Panther Lake [Arc Pro B370]
+8086b086 Panther Lake [Arc Pro B390]
+8086b087 Panther Lake [Arc Pro B370]
+8086b08f Panther Lake [Intel Graphics]
+8086b090 Panther Lake [Intel Graphics]
+8086b0a0 Panther Lake [Intel Graphics]
+8086b0b0 Panther Lake [Intel Graphics]
+8086b0ff Panther Lake [Intel Graphics]
+8086b640 Arrow Lake-H [Intel Graphics]
+8086e202 Battlemage G21 [Intel Graphics]
+8086e20b Battlemage G21 [Arc B580]
+8086e20c Battlemage G21 [Arc B570]
+8086e20d Battlemage G21 [Intel Graphics]
+8086e210 Battlemage G21 [Intel Graphics]
+8086e211 Battlemage G21 [Arc Pro B60]
+8086e212 Battlemage G21 [Arc Pro B50]
+8086e215 Battlemage G21 [Intel Graphics]
+8086e216 Battlemage G21 [Intel Graphics]
+8086e220 Battlemage G31 [Intel Graphics]
+8086e221 Battlemage G31 [Intel Graphics]
+8086e222 Battlemage G31 [Arc Pro B65]
+8086e223 Battlemage G31 [Arc Pro B70]
+8086fd80 Wildcat Lake [Intel Graphics]
+8086fd81 Wildcat Lake [Intel Graphics]
+80eebeef VirtualBox Graphics Adapter

@@ -104,3 +104,12 @@ export function resultOf(one: Seen) {
     return result;
   }
 }
+
+const emoji = String.raw`(?:(?:\p{Emoji_Presentation}|\p{Extended_Pictographic}\uFE0F)[\p{Emoji_Modifier}\uFE0F\u200D]*)+`;
+const emojis = new RegExp(String.raw`(^|\n)${emoji}[ \t]*|[ \t]?${emoji}`, 'gu');
+/** An answer without the little pictures some AI tools like to add. Code stays as it is. */
+export const withoutEmoji = (text: string) =>
+  text
+    .split(/(```[\s\S]*?(?:```|$)|`[^`\n]*`)/)
+    .map((part, index) => (index % 2 ? part : part.replace(emojis, '$1')))
+    .join('');

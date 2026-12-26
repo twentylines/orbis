@@ -238,14 +238,11 @@ impl<'a> Session<'a> {
                             Step::Text(item["text"].text().to_owned())
                         }
                         "userMessage" | "agentMessage" | "reasoning" | "plan" => Step::Nothing,
-                        "mcpToolCall" if item["server"] == "orbis" => Step::Nothing,
-                        "webSearch" if !done => Step::Nothing,
-                        "webSearch" if item["action"]["type"] == "search" => search(item),
                         "contextCompaction" => {
                             writeln!(stream, "{}", json!({"compacting":!done,"compacted":done}))?;
                             Step::Nothing
                         }
-                        other => Reader::unlocked(other),
+                        _ => codex_tool(item, done),
                     });
                 }
                 _ => {}
@@ -347,7 +344,13 @@ mod tests {
         );
         assert_eq!(receive(&mut updates), json!({"size":200000,"used":123}));
         let item = |value| json!({"method":"item/completed","params":{"threadId":"a","turnId":"b","item":value}});
-        assert_eq!(say(item(json!({"type":"mcpToolCall","server":"orbis"}))), Step::Nothing);
+        for own in [
+            json!({"type":"mcpToolCall","server":"orbis"}),
+            json!({"type":"mcpToolCall","server":"codex","tool":"list_mcp_resources"}),
+            json!({"type":"webSearch","action":{"type":"openPage","url":"https://example.com"}}),
+        ] {
+            assert_eq!(say(item(own)), Step::Nothing);
+        }
         assert_eq!(
             say(item(json!({"type":"agentMessage","text":"answer"}))),
             Step::Text("answer".into())
@@ -363,6 +366,7 @@ mod tests {
         for other in [
             json!({"type":"commandExecution"}),
             json!({"type":"mcpToolCall","server":"other"}),
+            json!({"type":"mcpToolCall","server":"codex","tool":"shell"}),
         ] {
             assert!(matches!(say(item(other)), Step::Failed("unlocked", _)));
         }
