@@ -229,6 +229,20 @@ it('takes back only what it changed itself', async () => {
   expect((await desk.use('get_home')).pinned_apps).toEqual([{ app: 'vault:orbis', name: 'Vaultwarden' }]);
 });
 
+it('undoes added and removed pins without discarding pins added later or bringing back pins removed later', async () => {
+  await desk.use('change_home', { changes: [{ item: 'jellyfin' }, { item: 'immich' }] });
+  const answer = await desk.use('change_home', { changes: [{ do: 'remove', item: 'jellyfin' }] });
+  await desk.preferences.write(1, fromPins(await desk.preferences.read(1), ['vault:orbis']));
+  await desk.undo(answer);
+  expect((await desk.preferences.read(1)).workspace?.pinnedApps).toEqual(['jellyfin:orbis', 'vault:orbis']);
+});
+it('keeps a pin added after the assistant pinned the first app', async () => {
+  const answer = await desk.use('change_home', { changes: [{ item: 'jellyfin' }] });
+  await desk.preferences.write(1, fromPins(await desk.preferences.read(1), ['jellyfin:orbis', 'vault:orbis']));
+  await desk.undo(answer);
+  expect((await desk.preferences.read(1)).workspace?.pinnedApps).toEqual(['vault:orbis']);
+});
+
 it('checks the arguments of an undo and keeps them out of other changes', async () => {
   await expect(desk.use('save_desktop_preferences', { undo: true, home: { widgets: [] } })).rejects.toThrow('exactly as the result had them');
   await expect(desk.use('save_desktop_preferences', { clear: [['mode']] })).rejects.toThrow('belong to an undo');

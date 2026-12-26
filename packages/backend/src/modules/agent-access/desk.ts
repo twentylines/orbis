@@ -350,6 +350,9 @@ const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'hom
 /** Everything the interface could save, as a call that takes back what `now` has over `before`. */
 function undoOf(before: State, now: State) {
   const values = changedValues(before.preferences, now.preferences);
+  const lists = values.filter(
+    ({ before, after }) => Array.isArray(after) && after.every((item) => typeof item === 'string') && (before === undefined || Array.isArray(before)),
+  );
   const cleared = values.filter((value) => value.before === undefined).map(({ path }) => path);
   const kept = values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value }));
   const [was, is] = [before.home.widgets, now.home.widgets];
@@ -359,6 +362,7 @@ function undoOf(before: State, now: State) {
     tool: 'save_desktop_preferences',
     arguments: {
       undo: true,
+      ...(lists.length && { appliedLists: atPaths(lists.map(({ path, after }) => ({ path, value: after }))) }),
       ...(kept.length && { preferences: atPaths(kept) }),
       ...(cleared.length && { clear: cleared }),
       ...(!same(before.home, now.home) && {
@@ -379,23 +383,71 @@ function placedBack({ widgets }: WidgetPlaceContent, { keys, put = [], remove = 
   return { widgets: here.sort((left, right) => at(left) - at(right)), ...(order && { order }) };
 }
 
+function restoreList(before: string[], applied: string[], current: string[]) {
+  const kept = current.filter((item) => before.includes(item) || !applied.includes(item));
+  const shared = kept.filter((item) => before.includes(item) && applied.includes(item));
+  if (
+    same(
+      shared,
+      applied.filter((item) => shared.includes(item)),
+    )
+  ) {
+    const order = before.filter((item) => shared.includes(item));
+    let index = 0;
+    for (const [at, item] of kept.entries()) if (shared.includes(item)) kept[at] = order[index++] ?? item;
+  }
+  for (const [index, item] of before.entries()) {
+    if (applied.includes(item) || kept.includes(item)) continue;
+    const next = before.slice(index + 1).find((other) => kept.includes(other));
+    kept.splice(next === undefined ? Math.min(index, kept.length) : kept.indexOf(next), 0, item);
+  }
+  return kept;
+}
+
+function restoreLists(sent: Record<string, unknown>, clear: string[][], applied: Record<string, unknown>, current: Preferences) {
+  const at = (source: unknown, path: string[]) => path.reduce<unknown>((v, k) => (isRecord(v) && Object.hasOwn(v, k) ? v[k] : undefined), source);
+  const updates = [];
+  const strings = (v: unknown): v is string[] => Array.isArray(v) && v.length <= 1024 && v.every((item) => typeof item === 'string');
+  const paths = [...changedValues(sent, applied).map(({ path }) => path), ...clear.filter((path) => at(sent, path) === undefined)];
+  for (const path of paths) {
+    const before = at(sent, path);
+    const after = at(applied, path);
+    if (!strings(after)) continue;
+    const missing = clear.findIndex((entry) => same(entry, path));
+    if (missing === -1 && !strings(before)) continue;
+    const list = at(current, path) ?? [];
+    if (!strings(list) || path.some((key) => ['__proto__', 'prototype', 'constructor'].includes(key)))
+      throw new ToolError('Read the current desktop before changing this list.');
+    const value = restoreList(strings(before) ? before : [], after, list);
+    if (missing !== -1) {
+      if (!value.length) continue;
+      clear.splice(missing, 1);
+    }
+    updates.push({ path, value });
+  }
+  return withChanges(atPaths(updates), sent);
+}
+
 /** What save_desktop_preferences was sent, over what is saved. */
 export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: State; note?: string | undefined } {
   if (JSON.stringify(input).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (input.undo !== true) {
-    if (input.home !== undefined || input.clear !== undefined) throw new ToolError('home and clear belong to an undo. Change Home with change_home.');
+    if (input.home !== undefined || input.clear !== undefined || input.appliedLists !== undefined)
+      throw new ToolError('home and clear belong to an undo. Change Home with change_home.');
     if (input.revision !== desk.revision) throw new ToolError('The desktop changed. Read get_desktop_preferences again and send its new revision.');
     if (!isRecord(input.preferences)) throw new ToolError('Send what changes in preferences.');
   }
   const {
-    preferences: sent = {},
-    clear = [],
+    preferences: previous = {},
+    clear: removed = [],
     home,
   } = validate(
     backSchema,
     Object.fromEntries(['preferences', 'clear', 'home'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))),
     'Send the arguments of `undo` exactly as the result had them.',
   ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer };
+  const clear = [...removed];
+  const sent = isRecord(input.appliedLists) ? restoreLists(previous, clear, input.appliedLists, desk.preferences) : previous;
   const preferences = desktopChanges(sent, desk.preferences, desk.decided, clear) as Preferences;
   const ignored = changedValues(withChanges(sent, desk.preferences), preferences).filter(
     ({ path }) => !clear.some((one) => one.every((key, index) => path[index] === key)),
