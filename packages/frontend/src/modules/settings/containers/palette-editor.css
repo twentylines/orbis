@@ -54,6 +54,7 @@
     background-color 0.2s ease;
 }
 .palette-editor-colour {
+  flex: none;
   width: 36px;
   height: 36px;
   border: 1px solid var(--desktop-line);
@@ -89,6 +90,20 @@
 }
 :root[data-orbis-motion="reduced"] .appearance :is(.palette-editor-mode, .palette-editor-well) {
   transition: none;
+}
+:root[data-orbis-theme] .palette-editor-wells {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:root[data-orbis-theme] .appearance .palette-editor-well {
+  grid-template-columns: auto minmax(0, 1fr);
+  justify-items: start;
+  align-items: center;
+  padding: 4px;
+  text-align: start;
+}
+:root[data-orbis-theme] .palette-editor-colour {
+  width: 18px;
+  height: 18px;
 }
 /* While a colour is dragged the tile keeps up with the hand. */
 .palette-editor .look-tile * {
