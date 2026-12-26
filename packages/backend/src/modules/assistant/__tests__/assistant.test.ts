@@ -763,6 +763,60 @@ it('delivers a first word immediately and flushes the last one on completion', a
   expect(updates.at(-1)).toBe('Last');
 });
 
+it('does not block a display-only tool on a pending checkpoint and finishes with durable steps', async () => {
+  await enable();
+  const service = app.get(AssistantService);
+  const store = service['store'];
+  const release = Promise.withResolvers<void>();
+  let shown = false;
+  program = async ({ key }, say) => {
+    const save = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(async (conversation) => {
+      await release.promise;
+      await save(conversation);
+    });
+    const result = await use(key, 'show_steps', { steps: [{ text: 'Testing', state: 'doing' }] });
+    shown = !result.error;
+    say({ done: true });
+  };
+  const { id } = await ask('Show a plan');
+  const run = service['runs'].get(id);
+  try {
+    await vi.waitFor(() => expect(shown).toBe(true));
+    expect(run?.checkpoint).toBeDefined();
+  } finally {
+    release.resolve();
+    await run?.over;
+  }
+  expect((await store.read(id, user.id))?.messages.at(-1)).toMatchObject({ state: 'done', parts: [{ type: 'steps' }] });
+});
+
+it('skips reading all chats below the limit and prunes by owner and update time above it', async () => {
+  await enable();
+  const service = app.get(AssistantService);
+  const store = service['store'];
+  const ids = Array.from({ length: 52 }, () => randomUUID());
+  const save = (id: string, i: number) =>
+    store.save({
+      version: 1,
+      userId: i === 0 ? 99 : user.id,
+      id,
+      title: 'Test',
+      createdAt: 0,
+      updatedAt: i,
+      messages: [],
+      suggestions: {},
+    });
+  await Promise.all(ids.slice(0, 50).map(save));
+  const reads = vi.spyOn(store, 'read');
+  await service['forgetOldest'](user.id);
+  expect(reads).not.toHaveBeenCalled();
+  await Promise.all(ids.slice(50).map((id, i) => save(id, i + 50)));
+  await service['forgetOldest'](user.id);
+  expect((await store.list(user.id)).map(({ id }) => id)).toEqual(ids.slice(2).reverse());
+  expect(await store.list(99)).toMatchObject([{ id: ids[0] }]);
+});
+
 it('opts into SSE text pieces only for the requested connection', async () => {
   await enable();
   const more = Promise.withResolvers<void>();

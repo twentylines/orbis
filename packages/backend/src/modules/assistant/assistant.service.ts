@@ -114,6 +114,7 @@ type Run = {
   changed: Subject<'state' | 'text'>;
   stop: AbortController;
   actions: AbortController;
+  checkpoint?: Promise<void>;
   over: Promise<void>;
 };
 function cancelRun(run: Run) {
@@ -1072,8 +1073,17 @@ export class AssistantService implements OnModuleDestroy {
     }
   }
 
+  private checkpoint(run: Run) {
+    if (run.checkpoint) return;
+    run.checkpoint = this.save(run.conversation)
+      .catch((error) => this.logger.error('Could not save the answer in progress', error))
+      .finally(() => {
+        run.checkpoint = undefined;
+      });
+  }
+
   private async forgetOldest(userId: number) {
-    const old = (await this.store.list(userId)).slice(maximumConversations);
+    const old = (await this.store.list(userId, maximumConversations)).slice(maximumConversations);
     await Promise.all(old.filter(({ id }) => !this.held.has(id)).map(({ id }) => this.store.remove(id)));
   }
 
@@ -1090,13 +1100,14 @@ export class AssistantService implements OnModuleDestroy {
       signal: stop.signal,
     });
     stop.signal.addEventListener('abort', grant.revoke);
-    let checkpoint: Promise<void> | undefined;
+    let pruning: Promise<void> | undefined;
     let saved = Date.now();
     let size = 0;
     let finished = false;
     try {
       await this.save(conversation);
-      if (conversation.messages.length === 2) await this.forgetOldest(conversation.userId);
+      if (conversation.messages.length === 2)
+        pruning = this.forgetOldest(conversation.userId).catch((error) => this.logger.error('Could not remove old conversations', error));
       const sha256 = await this.approved(kind, chosen, stop.signal);
       stop.signal.throwIfAborted();
       const request = {
@@ -1194,13 +1205,9 @@ export class AssistantService implements OnModuleDestroy {
           else message.parts.push({ type: 'text', text: safe });
         }
         run.changed.next(event.text && last?.type === 'text' ? 'text' : 'state');
-        if (!checkpoint && Date.now() - saved > saveEvery) {
+        if (!run.checkpoint && Date.now() - saved > saveEvery) {
           saved = Date.now();
-          checkpoint = this.save(conversation)
-            .catch((error) => this.logger.error('Could not save the answer in progress', error))
-            .finally(() => {
-              checkpoint = undefined;
-            });
+          this.checkpoint(run);
         }
       }
       if (!finished) message.problem ??= programProblem('crashed', name);
@@ -1229,7 +1236,7 @@ export class AssistantService implements OnModuleDestroy {
       delete message.now;
       conversation.context = nextContext(conversation);
       conversation.updatedAt = Date.now();
-      await checkpoint;
+      await Promise.all([run.checkpoint, pruning]);
       await this.save(conversation).catch((error) => {
         message.problem = 'This answer could not be saved. Check the free space of this server.';
         this.logger.error('A conversation with the assistant could not be saved', error);
@@ -1307,6 +1314,11 @@ export class AssistantService implements OnModuleDestroy {
     const countRead = () => {
       if (stop.signal.aborted) throw new ToolError('The answer has ended.');
       if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+    };
+    const saveDisplay = async () => {
+      changed.next('state');
+      if (conversation.secrets?.dirty) await this.save(conversation);
+      else this.checkpoint(run);
     };
     const measured = new DiskMeasurements();
     const record = (look: AssistantLook) => {
@@ -1534,7 +1546,7 @@ export class AssistantService implements OnModuleDestroy {
             throw error;
           }
           run.meter?.add(JSON.stringify(input));
-          await this.save(conversation);
+          await saveDisplay();
           return result;
         }
         if (name === 'current_work')
@@ -1550,7 +1562,7 @@ export class AssistantService implements OnModuleDestroy {
           const old = message.parts.findIndex((p) => p.type === 'steps');
           if (old >= 0) message.parts[old] = steps;
           else message.parts.push(steps);
-          await this.save(conversation);
+          await saveDisplay();
           return 'Plan shown.';
         }
         if (name === 'generate_secret') {
