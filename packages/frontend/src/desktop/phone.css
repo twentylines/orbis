@@ -454,7 +454,7 @@
     display: contents;
   }
   .desktop .settings-category-panel .settings-save-fields :is(.settings-general-toggles > div, div:has(> .d-flex > h2) > div:not(.d-flex)),
-  .desktop .settings-category-panel .settings-save-fields > div:not(.settings-general-toggles, :has(> .d-flex > h2)) {
+  .desktop .settings-general-form .settings-save-fields > div:not(.settings-general-toggles, :has(> .d-flex > h2)) {
     margin: 0 !important;
     padding: 14px;
     border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);

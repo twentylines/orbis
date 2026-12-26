@@ -107,6 +107,7 @@
 }
 .mls-pin[data-tone] .mls-sentence {
   color: var(--desktop-ink);
+  line-height: 20px;
 }
 .mls-glyph {
   flex: none;
@@ -130,6 +131,11 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: pre;
+}
+.mls-pin[data-tone] :is(.mls-text, .mls-main, .mls-tail) {
+  display: inline;
+  overflow: visible;
+  white-space: normal;
 }
 .mls-value {
   flex: none;
@@ -488,9 +494,22 @@
     flex-basis: 100%;
     line-height: 20px;
   }
-  .mls-text {
-    flex-wrap: wrap;
+  .mls-text,
+  .mls-main,
+  .mls-tail {
+    display: inline;
+    overflow: visible;
     white-space: normal;
+  }
+  .mls-result {
+    flex-wrap: wrap;
+  }
+  .mls-result p {
+    flex: 1 0 calc(100% - 64px);
+  }
+  .mls-result .mls-link {
+    order: 1;
+    margin-inline-start: 24px;
   }
   .mls-row:first-child > .btn {
     margin-left: auto;
