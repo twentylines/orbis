@@ -40,6 +40,11 @@ it('binds the one cleanup approval to the stopped containers it actually names',
   const api = { post: async () => ({ notices: [], previous }) } as unknown as AgentApi;
   const review = await installPorts(api, appUrn, {}, 'Music');
   expect(review.previous).toBe(previous.revision);
-  expect(review.rows[0]?.value).toContain('music_store-player-1');
-  expect(review.rows[0]?.value).toContain('Volumes and app data stay');
+  expect(review.rows[0]).toEqual({
+    label: 'Clean-up',
+    value: 'Removes 1 leftover part of an earlier install. Your data stays.',
+    names: previous.names,
+  });
+  previous.names.push('music_store-player-config-1');
+  expect((await installPorts(api, appUrn, {}, 'Music')).rows[0]?.value).toContain('Removes 2 leftover parts');
 });

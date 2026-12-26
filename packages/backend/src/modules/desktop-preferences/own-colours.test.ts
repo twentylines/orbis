@@ -9,7 +9,7 @@ import { afterEach, beforeEach, expect, it } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import { desktopPreferencesSchema } from './desktop-preferences.dto';
 import { extrasOf, withExtras, withoutExtras } from './desktop-preferences-extras';
-import { DEFAULT_DESKTOP_PREFERENCES, DesktopPreferencesService } from './desktop-preferences.service';
+import { coloursRevision, DEFAULT_DESKTOP_PREFERENCES, DesktopPreferencesService } from './desktop-preferences.service';
 import { mergeSettingsPreferences, splitSettingsPreferences } from '../system-backups/settings-backup-preferences';
 
 let directory: string;
@@ -76,6 +76,14 @@ it('lets two windows change colours and something else at the same time', async 
   await service.write(1, { ...loaded, serverName: 'Attic' }, { generation: null, fields: 'serverName' });
   await service.write(1, { ...loaded, colours: { chosen: null, presets: [preset] } }, { generation: null, fields: 'colours' });
   expect(await service.read(1)).toMatchObject({ serverName: 'Attic', colours: { chosen: null, presets: [preset] } });
+});
+
+it('saves a preset only over the state it was changed from', async () => {
+  const seen = coloursRevision(await service.read(1));
+  await service.write(1, { ...(await service.read(1)), serverName: 'Attic' });
+  await service.write(1, purple, { generation: null, fields: 'preset colours', colours: seen });
+  await expect(service.write(1, purple, { generation: null, fields: 'preset colours', colours: seen })).rejects.toMatchObject({ status: 412 });
+  expect(await service.read(1)).toMatchObject({ serverName: 'Attic', colours: purple.colours });
 });
 
 it('travels in a backup of the look, beside presets made since then', async () => {

@@ -11,7 +11,7 @@ import { wallpaperColourOverrides } from '@/desktop/wallpaper-presets';
 import type { DesktopMaterial } from '@runtipi/common/schemas/desktop-appearance';
 import { palettesFrom } from '@runtipi/common/schemas/colour-palette';
 import { useColourPresets } from '@/desktop/use-colour-presets';
-import { ColourPresetActions, ColourPresetEditor } from './colour-presets';
+import { ColourPresetActions, ColourPresetEditor, PresetsFull } from './colour-presets';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 
 function effectiveOpacity(style: CSSStyleDeclaration, property: string) {
@@ -43,6 +43,7 @@ export function ColourSettings() {
           Use the wallpaper’s colours.
         </p>
       </div>
+      <PresetsFull />
       <details id="appearance-custom-colours" className="appearance-custom-colours">
         <summary ref={summary}>Edit colours</summary>
         {auto ? (

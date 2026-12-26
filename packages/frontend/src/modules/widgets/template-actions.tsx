@@ -21,7 +21,7 @@ import { openAssistant } from '@/modules/assistant/assistant-access';
 import { copyText } from '@/lib/clipboard';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { withoutPlaces } from '@/desktop/desktop-icons';
-import { iconAction, isIconAction, throwAway, type IconQuestion } from '@/modules/themes/shell/icon-actions';
+import { iconAction, isIconAction, takeOut, throwAway, type IconQuestion } from '@/modules/themes/shell/icon-actions';
 import { setIconOrder, useIconOrder } from '@/modules/themes/shell/icon-order';
 
 const pages: Record<string, string> = { home: '/dashboard', store: '/app-store' };
@@ -90,6 +90,8 @@ export function useTemplateActions(given?: ShellActions): {
   ticked: (action: ViewAction) => boolean | undefined;
   /** Puts an icon into the bin without asking, as dropping it there does. */
   discard: (id: string) => void;
+  /** Puts an icon from the bin where it was dropped. */
+  takeBack: (id: string, place: { x: number; y: number }) => void;
   question: ReactNode;
 } {
   const navigate = useNavigate();
@@ -311,6 +313,7 @@ export function useTemplateActions(given?: ShellActions): {
     press,
     able,
     discard: (id) => throwAway(id, icons),
+    takeBack: (id, place) => takeOut(id, place, icons),
     ticked: ({ action, target }) => (action === 'toggle-sounds' ? sounds.enabled : action === 'sort-icons' ? target === order : undefined),
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (

@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { desktopPreferencesSchema } from './desktop-preferences.dto';
 import { defaultAppLaunch, defaultDesktopAppearance, normaliseDesktopAppearance } from '@runtipi/common/schemas';
+import { noOwnColours } from '@runtipi/common/schemas/colour-presets';
 import { ResetState } from '../system-reset/reset-state';
 import { patchSelectedPreferences, selectedPreferences, UnsupportedDesktopPreferencesError } from './desktop-preferences-sync';
 import { notifyClientStatusChanged } from '@/common/restoration-status';
@@ -28,9 +29,12 @@ export type ClientWrite = {
   loaded?: string;
   /** The same for the workspace alone. */
   workspace?: string;
+  /** The same for the preset and the own presets. */
+  colours?: string;
   /** Everything is meant to start over, also what the sender does not know. */
   reset?: boolean;
 };
+export const coloursRevision = ({ preset, colours = noOwnColours }: DesktopPreferences) => revisionOf({ preset, colours });
 export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences & { workspace: NonNullable<DesktopPreferences['workspace']> } = {
   serverName: 'Server',
   preset: 'frost',
@@ -278,6 +282,7 @@ export class DesktopPreferencesService {
     const previous = this.clientPreferences(stored);
     requireRevision(client?.loaded, revisionOf(previous));
     requireRevision(client?.workspace, revisionOf(previous.workspace));
+    requireRevision(client?.colours, coloursRevision(previous));
     const preferences = client?.fields === undefined ? sent : withFields(previous, sent, client.fields);
     const expectedSelection = client?.expectedSelection;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;

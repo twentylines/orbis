@@ -15,6 +15,9 @@ const colours = ['accent', 'background', 'chrome', 'ink', 'surface'] as const;
 /** Its rules for dark, before and after Orbis wrote its selectors out. */
 const dark = /\[(?:data-desktop-mode="dark"|dark)\]/;
 
+/** Which of the two a theme with one mode only is, by what its pages stand on. */
+export const modeOfSurface = (surface: string): 'light' | 'dark' => ((hexLuminance(surface) ?? 1) > 0.18 ? 'light' : 'dark');
+
 export type Decided = { parts: LookPart[]; mode: 'light' | 'dark' | null };
 /** What this theme decides with this colour scheme. `mode` is the only one it has. */
 export function decidedBy(
@@ -26,8 +29,8 @@ export function decidedBy(
   const chosen = manifest.schemes.find(({ id }) => id === scheme);
   const own = Object.keys(tokens.dark).length > 0;
   const both = own ? colours.some((name) => (tokens.dark[name] ?? tokens.light[name]) !== tokens.light[name]) : dark.test(css);
-  const bright = hexLuminance(tokens.light.surface ?? tokens.light.background);
-  const single = palette && !both && bright !== null;
+  const surface = tokens.light.surface ?? tokens.light.background;
+  const single = palette && !both && hexLuminance(surface) !== null;
   const parts: Record<LookPart, boolean> = {
     palette,
     mode: single,
@@ -38,7 +41,7 @@ export function decidedBy(
   };
   return {
     parts: (Object.keys(parts) as LookPart[]).filter((part) => parts[part]),
-    mode: single ? (bright > 0.18 ? 'light' : 'dark') : null,
+    mode: single ? modeOfSurface(String(surface)) : null,
   };
 }
 

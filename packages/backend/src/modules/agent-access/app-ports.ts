@@ -3,6 +3,7 @@ import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { appNetwork, appStatus } from './addresses';
 import { portNotice } from '../docker/published-ports';
 import type { AgentApi } from './agent-api';
+import type { Effect } from './agent-effects';
 import { ToolError } from './agent-input';
 import type { InstalledApp } from './agent-tools';
 
@@ -12,7 +13,7 @@ export async function installPorts(api: AgentApi, urn: unknown, form: Record<str
     | undefined;
   if (preview?.error) throw new ToolError(preview.error);
   const settings = { ...form, ...preview?.changes };
-  const rows = (preview?.notices ?? []).map((change) => {
+  const rows = (preview?.notices ?? []).map((change): Effect => {
     if ('dns' in change)
       return {
         label: 'Port 53',
@@ -20,8 +21,11 @@ export async function installPorts(api: AgentApi, urn: unknown, form: Record<str
       };
     return { label: 'Port change', value: `Port ${change.from} is in use, so ${name} will use ${change.to}.` };
   });
-  if (preview?.previous)
-    rows.unshift({ label: 'Remove stopped containers', value: preview.previous.names.join(', ') + '. Volumes and app data stay.' });
+  if (preview?.previous) {
+    const { names } = preview.previous;
+    const parts = names.length === 1 ? '1 leftover part' : `${names.length} leftover parts`;
+    rows.unshift({ label: 'Clean-up', value: `Removes ${parts} of an earlier install. Your data stays.`, names });
+  }
   return { rows, settings, ...(preview?.previous && { previous: preview.previous.revision }) };
 }
 

@@ -394,6 +394,17 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     expect(await fs.readdir(path.join(folder, 'kept.local-tls-earlier'))).toEqual(['cert.pem.backup']);
   });
 
+  it('repairs a half-replaced leaf even when the certificate is still valid', async () => {
+    await service.ensure('tipi.lan');
+    const root = await read('ca.pem');
+    const leaf = await read('cert.pem');
+    await fs.copyFile(path.join(folder, 'ca-key.pem'), path.join(folder, 'key.pem'));
+    await service.ensure('tipi.lan');
+    expect(await read('ca.pem')).toBe(root);
+    expect(await read('cert.pem')).not.toBe(leaf);
+    expect((await cert('cert.pem')).checkPrivateKey(createPrivateKey(await read('key.pem')))).toBe(true);
+  });
+
   it('replaces mismatched roots and corrupt leaves with valid material', async () => {
     await service.ensure('tipi.lan');
     const root = await read('ca.pem');
@@ -464,5 +475,44 @@ describe('LocalTlsService with real OpenSSL material', { timeout: 30_000 }, () =
     await service.ensure('new.lan');
     expect(await read('ca.pem')).toBe(original);
     expect((await cert('cert.pem')).subjectAltName).toBe('DNS:new.lan, DNS:*.new.lan');
+  });
+
+  it('reuses valid certificates without writing when TLS storage is read-only', async () => {
+    await service.ensure('tipi.lan');
+    const erofs = () => Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
+    const mkdir = vi.spyOn(fs, 'mkdir').mockRejectedValue(erofs());
+    const mkdtemp = vi.spyOn(fs, 'mkdtemp').mockRejectedValue(erofs());
+    const chmod = vi.spyOn(fs, 'chmod').mockRejectedValue(erofs());
+
+    await expect(service.ensure('tipi.lan')).resolves.toBeUndefined();
+    expect(mkdtemp).not.toHaveBeenCalled();
+    expect(chmod).not.toHaveBeenCalled();
+
+    mkdir.mockRestore();
+    mkdtemp.mockRestore();
+    chmod.mockRestore();
+  });
+
+  it('warns without failing when existing valid keys cannot be chmodded on read-only storage', async () => {
+    await service.ensure('tipi.lan');
+    await fs.chmod(path.join(folder, 'key.pem'), 0o644);
+    const erofs = Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
+    const mkdtemp = vi.spyOn(fs, 'mkdtemp').mockRejectedValue(erofs);
+    const chmod = vi.spyOn(fs, 'chmod').mockRejectedValue(erofs);
+
+    await expect(service.ensure('tipi.lan')).resolves.toBeUndefined();
+    expect(mkdtemp).not.toHaveBeenCalled();
+    expect(logger.warn).toHaveBeenCalledWith(expect.stringContaining('read-only'));
+
+    mkdtemp.mockRestore();
+    chmod.mockRestore();
+  });
+
+  it('rejects with EROFS when certificates are missing on read-only storage', async () => {
+    const erofs = Object.assign(new Error('EROFS: read-only file system'), { code: 'EROFS' });
+    const mkdtemp = vi.spyOn(fs, 'mkdtemp').mockRejectedValue(erofs);
+
+    await expect(service.ensure('tipi.lan')).rejects.toMatchObject({ code: 'EROFS' });
+    mkdtemp.mockRestore();
   });
 });

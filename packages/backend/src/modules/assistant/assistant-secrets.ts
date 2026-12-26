@@ -2,6 +2,8 @@ import { isRecord } from '@/common/values';
 import { randomBytes } from 'node:crypto';
 import { ToolError } from '../agent-access/agent-input';
 
+export const jellyfinClient = 'MediaBrowser Client="Orbis", Device="Orbis", DeviceId="Orbis", Version="1.0"';
+
 export function privateName(name: string) {
   const words = name
     .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
@@ -107,8 +109,11 @@ export class Secrets {
     return jar;
   }
   dirty = false;
-  constructor(saved?: string) {
-    if (saved) {
+  constructor(saved?: string | Secrets) {
+    if (saved instanceof Secrets) {
+      this.jars = saved.jars;
+      for (const [name, entry] of saved.entries) this.entries.set(name, { ...entry });
+    } else if (saved) {
       const { entries, jars } = JSON.parse(saved);
       for (const [name, entry] of entries) this.entries.set(name, entry);
       for (const [app, cookies] of jars) this.jars.set(app, new Map(cookies));
@@ -255,6 +260,7 @@ export class Secrets {
       return Object.fromEntries(
         Object.entries(child).map(([key, item]) => {
           const field = (key === 'value' || key === 'default') && (privateName(named) || child.type === 'password' || child.type === 'random');
+          if (key.toLowerCase() === 'authorization' && item === jellyfinClient) return [key, item];
           if (privateName(key) || field) return [key, typeof item === 'string' ? found(field ? named : key, item) : '[hidden]'];
           return [key, next(item)];
         }),
@@ -329,6 +335,9 @@ export class Secrets {
       if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]));
       return value;
     };
-    return visit(input) as Record<string, unknown>;
+    const resolved = visit(input) as Record<string, unknown>;
+    if (tool === 'app_request' && isRecord(input.form) && typeof input.form.json === 'string' && isRecord(resolved.form))
+      resolved.form.json = mapJson(input.form.json, visit) ?? resolved.form.json;
+    return resolved;
   }
 }

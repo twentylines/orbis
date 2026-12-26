@@ -201,9 +201,9 @@ class DashboardRoutes {
   }
 
   @Post('app-lifecycle/:urn/:action')
-  control(@Req() request: Request, @Param() params: unknown) {
+  control(@Req() request: Request, @Param() params: { urn: string }) {
     received(request.user?.id, params);
-    return { requestId: 'task-1' };
+    return { requestId: params.urn === 'music:store' ? 'task-3' : 'task-1' };
   }
 
   @Delete('app-lifecycle/:urn/uninstall')
@@ -929,8 +929,6 @@ it('uses the single install approval for setup in the resumed answer, then asks 
   await enable();
   continuing = true;
   const urn = 'music:store';
-  const place = path.join(folder, 'apps/store/music');
-  await fs.mkdir(place, { recursive: true });
   vi.spyOn(app.get(MarketplaceService), 'getSourceDockerComposeYaml').mockResolvedValue(fromPartial({ content: { services: { web: {} } } }));
   received.mockImplementationOnce(() => {
     music = installed;
@@ -940,18 +938,20 @@ it('uses the single install approval for setup in the resumed answer, then asks 
   program = async ({ key }, say) => {
     if (call++) {
       if (call === 2) liveDecisions();
-      await use(key, 'write_app_file', { app: urn, path: 'settings', text: 'configured' });
+      await use(key, 'control_app', { app: urn, action: 'restart' });
     } else await use(key, 'install_app', { app: urn, repository, settings: {} });
     say({ done: true });
   };
   const { id } = await ask('Set up music');
   const [install] = actions(await ended(id));
-  expect(install?.approval?.changes).toContainEqual(expect.objectContaining({ label: 'First setup' }));
+  expect(install?.approval?.changes).toContainEqual(
+    expect.objectContaining({ label: 'Setup', after: 'Sets up Music once it is installed. Some steps may still ask first.', setup: true }),
+  );
   await decide(id, String(install?.id), true);
   await vi.waitFor(async () => expect(actions(await ended(id))).toMatchObject([{ state: 'done' }, { state: 'done', isAutomatic: true }]), {
     timeout: 3500,
   });
-  expect(await fs.readFile(path.join(place, 'settings'), 'utf8')).toBe('configured');
+  expect(received).toHaveBeenLastCalledWith(3, { urn, action: 'restart' });
   await ask('Edit it again', id);
   const next = await vi.waitFor(async () => {
     const [action] = actions((await read(id)).messages.at(-1) as AssistantMessage);
@@ -1493,6 +1493,27 @@ it('keeps a power receipt pending and never grants the program power itself', as
 
 const liveDecisions = () =>
   vi.mocked((app.get(AssistantService) as unknown as { waitForDecision: () => Promise<string> }).waitForDecision).mockRestore();
+it('releases the open tool when reading the conversation expires a decision', async () => {
+  await enable();
+  liveDecisions();
+  let answer = '';
+  program = async ({ key }, say) => {
+    answer = (await use(key, 'control_app', { app: 'photos:store', action: 'restart' })).text;
+    say({ done: true });
+  };
+  const { id } = await ask('Restart Photos');
+  const run = app.get(AssistantService)['runs'].get(id);
+  if (!run) throw Error('No active answer');
+  await vi.waitFor(() => expect(run.changed.observed).toBe(true));
+  const [action] = actions(run.message);
+  if (!action) throw Error('No decision');
+  action.at -= 61 * 60_000;
+  await read(id);
+  await vi.waitFor(() => expect(answer).toContain('expired'));
+  await ended(id);
+  expect(received).not.toHaveBeenCalled();
+});
+
 it('keeps the tool open through private input, a decision and the app task', async () => {
   await enable();
   liveDecisions();

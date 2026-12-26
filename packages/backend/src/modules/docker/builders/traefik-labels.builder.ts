@@ -1,7 +1,11 @@
 import validator from 'validator';
 
 export const supportsPublicCertificate = (domain?: string) =>
-  Boolean(domain && validator.isFQDN(domain) && !/^(?:example\.(?:com|org|net))$|\.(?:lan|local|invalid|test|localhost|home\.arpa)$/i.test(domain));
+  Boolean(
+    domain &&
+      validator.isFQDN(domain) &&
+      !/(?:^|\.)(?:example\.(?:com|org|net)|lan|local|localdomain|internal|invalid|test|example|localhost|home\.arpa)$/i.test(domain),
+  );
 
 interface TraefikLabelsArgs {
   internalPort: number | string;

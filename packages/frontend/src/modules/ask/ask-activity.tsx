@@ -13,10 +13,12 @@ import {
   type Icon,
 } from '@tabler/icons-react';
 import type { AssistantLook, AssistantMessage, AssistantPage, AssistantPart } from '@runtipi/common/schemas/assistant';
-import { useId, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { AskSpinner } from './ask-doing';
+import { AskMark } from './ask-mark';
 import {
   endings,
   type Kind,
@@ -179,6 +181,25 @@ export function Looks({
   );
 }
 
+const readable = 700;
+/** Keeps a sentence long enough to be read when the next one follows at once. */
+function useSteady(words: string) {
+  const [shown, setShown] = useState(words);
+  const since = useRef(0);
+  useEffect(() => {
+    if (words === shown) return;
+    const timer = window.setTimeout(
+      () => {
+        since.current = performance.now();
+        setShown(words);
+      },
+      Math.max(0, since.current + readable - performance.now()),
+    );
+    return () => window.clearTimeout(timer);
+  }, [words, shown]);
+  return shown;
+}
+
 /** The step that is worked on, or nothing while an answer is thought out. */
 export function currentStep({ parts, now }: AssistantMessage, nameOf?: NameOf) {
   const doing = [...parts].reverse().find((part) => part.type === 'action' && part.isAutomatic && part.state === 'running');
@@ -189,4 +210,44 @@ export function currentStep({ parts, now }: AssistantMessage, nameOf?: NameOf) {
   if (!now) return undefined;
   const words = wordsOf(now, nameOf);
   return `Reading ${now.subject ? words : words.charAt(0).toLowerCase() + words.slice(1)}`;
+}
+
+/** When a finished step takes its place, the line glides down with the growing panel instead of dropping below its edge at once. */
+function useGlide() {
+  const line = useRef<HTMLParagraphElement>(null);
+  useEffect(() => {
+    const element = line.current;
+    const answer = element?.parentElement;
+    if (!element?.animate || !answer) return;
+    let top = element.offsetTop;
+    const watch = new ResizeObserver(() => {
+      const moved = element.offsetTop - top;
+      top = element.offsetTop;
+      if (!moved || prefersReducedMotion() || document.documentElement.dataset.orbisTheme) return;
+      const style = getComputedStyle(element);
+      const rest = Number.parseFloat(style.translate.split(' ')[1] ?? '0') || 0;
+      const easing = style.getPropertyValue('--ask-bounce').trim() || 'ease-out';
+      element.animate({ translate: [`0 ${rest - moved}px`, '0 0'] }, { duration: 520, easing });
+    });
+    watch.observe(answer);
+    return () => watch.disconnect();
+  }, []);
+  return line;
+}
+
+/** What happens at this moment, in a small copy of the bar with the same light running round it. */
+export function Now({ step }: { step?: string }) {
+  const words = useSteady(step ?? 'Thinking');
+  const line = useGlide();
+  return (
+    <p ref={line} part="chat.note" className="ask-now">
+      <svg aria-hidden="true" focusable="false">
+        {['groove', 'glow', 'light', 'head'].map((layer) => (
+          <rect key={layer} data-layer={layer} width="100%" height="100%" pathLength={100} />
+        ))}
+      </svg>
+      <AskMark size={18} lit={false} />
+      <span key={words}>{words}</span>
+    </p>
+  );
 }

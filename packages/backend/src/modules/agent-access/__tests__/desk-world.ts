@@ -43,6 +43,8 @@ export async function deskWorld() {
     picture: undefined as string | undefined,
     installed: [app('jellyfin:orbis', 'Jellyfin', 1), app('immich:orbis', 'Immich', 2), app('vault:orbis', 'Vaultwarden', 3)],
     refuse: undefined as string | undefined,
+    /** What somebody else does just before a refusal. */
+    meanwhile: undefined as (() => Promise<unknown>) | undefined,
     writes: [] as string[],
     answers: {} as Record<string, unknown>,
     clean: () => fs.rm(dataDir, { recursive: true, force: true }),
@@ -102,7 +104,7 @@ export async function deskWorld() {
   const post = async (route: string, values: Values = {}, body: Values = {}) => {
     if (route === '/themes/:id/copy') {
       world.writes.push(route);
-      return copies.copy(String(values.id), body.scheme as string | null);
+      return copies.copy(String(values.id), body.scheme as string | null, body);
     }
     const answer = history[route.replace('/api', '').replace('/system-backups/history', '')];
     if (!answer) throw new Error(`No answer for ${route}`);
@@ -165,10 +167,16 @@ export async function deskWorld() {
     }
   };
   const put = async (route: string, values: Values, body: unknown, headers: Record<string, string> = {}) => {
-    if (world.refuse === route) throw new Error('Refused');
+    if (world.refuse === route) {
+      await world.meanwhile?.();
+      throw new Error('Refused');
+    }
     world.writes.push(route);
     if (route === '/themes/mine') return themes.choose(1, body);
-    if (route === '/themes/:id/colours') return copies.recolour(String(values.id), (body as { colours: object }).colours);
+    if (route === '/themes/:id/colours') {
+      const { colours, digest } = body as { colours: object; digest?: string };
+      return copies.recolour(String(values.id), colours, digest);
+    }
     if (route === '/desktop-preferences')
       return preferences.write(1, fromAny(body), {
         generation: 'none',
@@ -183,7 +191,7 @@ export async function deskWorld() {
     get,
     put,
     post,
-    remove: async (_route: string, values: Values = {}) => themes.remove(String(values.id)),
+    remove: async (_route: string, values: Values = {}, body: Values = {}) => themes.remove(String(values.id), body.digest as string),
     call: async (method: string, route: string, body?: unknown) =>
       Object.hasOwn(world.answers, `${method} ${route}`)
         ? world.answers[`${method} ${route}`]
@@ -212,7 +220,7 @@ export async function deskWorld() {
     use,
     /** Runs the call that an answer offers to take it back, as it came out of the text of the answer. */
     /** A small theme with one mode and one more colour scheme. */
-    installTheme: () =>
+    installTheme: (more: object = {}, files: Record<string, Uint8Array> = {}) =>
       themes.install(
         folder('orbis-xp', '1.0.0', {
           'theme.json': JSON.stringify({
@@ -230,8 +238,10 @@ export async function deskWorld() {
               line: '#aca899',
             },
             schemes: [{ id: 'olive', name: 'Olive green', tokens: { accent: '#667440' } }],
+            ...more,
           }),
           'theme.css': '[part="button"] { background: #316ac5 }',
+          ...files,
         }),
         'file',
       ),

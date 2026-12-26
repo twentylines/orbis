@@ -468,7 +468,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
         ) : (
           <Button
             type="submit"
-            intent={step === 'ready' || retry ? 'danger' : 'primary'}
+            intent="primary"
             disabled={
               step === 'what' ||
               step === 'checking' ||

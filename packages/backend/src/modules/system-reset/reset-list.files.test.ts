@@ -15,6 +15,7 @@ const kept = [
   'backup-staging-cleanup',
   'cluster-app-requests.json',
   'cluster-shared-apps.json',
+  'installations',
   'orbis-app-jobs',
   'orbis-app-migrations',
   'orbis-docker-apps',

@@ -1,4 +1,4 @@
-import { isHex, mixed } from './colour-maths.js';
+import { contrast, isHex, mixed } from './colour-maths.js';
 import {
   builtInPalettes,
   colourPresetLabels,
@@ -65,10 +65,67 @@ export function choosePreset<Appearance extends Chosen>(current: ColourChoice<Ap
   };
 }
 
-/** Colours from a backup come first. Presets made since then stay as well. */
+const samePreset = (first?: OwnPreset, second?: OwnPreset) =>
+  first === second ||
+  (first !== undefined &&
+    second !== undefined &&
+    (['id', 'name', 'base', 'wallpaper'] as const).every((key) => first[key] === second[key]) &&
+    samePalette(first.light, second.light) &&
+    samePalette(first.dark, second.dark));
+const withFreeName = (preset: OwnPreset, others: readonly OwnPreset[]): OwnPreset =>
+  others.some(({ name }) => name.toLowerCase() === preset.name.toLowerCase())
+    ? {
+        ...preset,
+        name: freeName(
+          preset.name,
+          others.map(({ name }) => name),
+        ),
+      }
+    : preset;
+function noRoomFor(presets: readonly OwnPreset[]) {
+  const names = presets.map(({ name }) => name).join(', ');
+  return new PresetProblem(
+    `There is no room for ${names}. You can keep up to ${maximumOwnPresets} own presets. Delete ${presets.length} first. Nothing was changed.`,
+  );
+}
+
+/** Colours from a file or a backup. A preset that it does not know stays, and when not all fit nothing is changed. */
 export function joinedOwnColours(current: OwnColours, saved: OwnColours = noOwnColours): OwnColours {
-  const isKnown = ({ id, name }: OwnPreset) => saved.presets.some((one) => one.id === id || one.name.toLowerCase() === name.toLowerCase());
-  return { chosen: saved.chosen, presets: [...saved.presets, ...current.presets.filter((one) => !isKnown(one))].slice(0, maximumOwnPresets) };
+  const presets = [...saved.presets];
+  for (const preset of current.presets) if (!presets.some(({ id }) => id === preset.id)) presets.push(withFreeName(preset, presets));
+  if (presets.length > maximumOwnPresets) throw noRoomFor(presets.slice(maximumOwnPresets));
+  return { chosen: saved.chosen, presets };
+}
+
+type Kept = { preset: ColourPreset; colours: OwnColours };
+/** Two changes of the same start as one. `clashes` names what both changed: it is as in `mine`, and somebody has to decide. */
+export function mergedChoice(start: Kept, mine: Kept, theirs: Kept): Kept & { clashes: string[] } {
+  const by = ({ colours }: Kept, id: string) => colours.presets.find((preset) => preset.id === id);
+  const clashes: string[] = [];
+  const ids = new Map<string, string>();
+  let presets = [...theirs.colours.presets];
+  for (const id of new Set([...mine.colours.presets, ...start.colours.presets].map((preset) => preset.id))) {
+    const [was, own, other] = [by(start, id), by(mine, id), by(theirs, id)];
+    if (samePreset(own, was) || samePreset(own, other)) continue;
+    const isNew = own && other && !was;
+    if (!isNew && !samePreset(other, was)) clashes.push((own ?? other ?? was)?.name ?? id);
+    if (isNew)
+      ids.set(
+        id,
+        freeId(
+          own.name,
+          presets.map((preset) => preset.id),
+        ),
+      );
+    const others = isNew ? presets : presets.filter((preset) => preset.id !== id);
+    const next = own && withFreeName({ ...own, id: ids.get(id) ?? id }, others);
+    presets = next && !isNew && other ? presets.map((preset) => (preset.id === id ? next : preset)) : [...others, ...(next ? [next] : [])];
+    if (next && presets.length > maximumOwnPresets) throw noRoomFor([next]);
+  }
+  const isMine = mine.preset !== start.preset || mine.colours.chosen !== start.colours.chosen;
+  const { preset, colours } = isMine ? mine : theirs;
+  const chosen = (isMine && colours.chosen !== null && ids.get(colours.chosen)) || colours.chosen;
+  return { preset, colours: { chosen: presets.some(({ id }) => id === chosen) ? chosen : null, presets }, clashes };
 }
 
 /** What the older two colour settings made of a preset, so that editing goes on from what is on the screen. */
@@ -94,13 +151,19 @@ function withEarlierColours(palettes: Record<PaletteMode, Palette>, appearance: 
   return next;
 }
 
-export function shownPalettes(current: ColourChoice): Record<PaletteMode, Palette> {
+/** The colours as somebody chose them. An editor goes on from these. */
+export function chosenPalettes(current: ColourChoice): Record<PaletteMode, Palette> {
   const own = shownPreset(current);
   return withEarlierColours(own ? { light: own.light, dark: own.dark } : builtInPalettes(current.preset), current.appearance);
 }
+/** The colours as they are on the screen, where everything can be read. */
+export function shownPalettes(current: ColourChoice): Record<PaletteMode, Palette> {
+  const { light, dark } = chosenPalettes(current);
+  return { light: readablePalette(light, 'light').palette, dark: readablePalette(dark, 'dark').palette };
+}
 
 function freeName(wanted: string, taken: readonly string[]) {
-  const used = new Set([...taken, ...colourPresets.map((preset) => colourPresetLabels[preset])].map((name) => name.toLowerCase()));
+  const used = new Set([...taken, ...colourPresets, ...Object.values(colourPresetLabels)].map((name) => name.toLowerCase()));
   const start = wanted.trim().slice(0, maximumPresetName).trim() || 'My colours';
   for (let number = 1; ; number += 1) {
     const end = number === 1 ? '' : ` ${number}`;
@@ -118,7 +181,7 @@ function freeId(name: string, taken: readonly string[]) {
       .replace(/-+$/, '') || 'colours';
   for (let number = 1; ; number += 1) {
     const id = number === 1 ? start : `${start}-${number}`;
-    if (!taken.includes(id)) return id;
+    if (!taken.includes(id) && !isPreset(id)) return id;
   }
 }
 
@@ -165,7 +228,8 @@ export function readableChange(before: Record<PaletteMode, Palette>, change: Pal
   const fixes: (PaletteFix & { mode: PaletteMode })[] = [];
   const one = (mode: PaletteMode) => {
     if (samePalette(wanted[mode], before[mode])) return before[mode];
-    const readable = readablePalette(wanted[mode], isTheme ? undefined : mode);
+    const { text, raised } = before[mode];
+    const readable = isTheme ? readablePalette(wanted[mode], undefined, contrast(text, raised) >= 4.5) : readablePalette(wanted[mode], mode);
     fixes.push(...readable.fixes.map((fix) => ({ ...fix, mode })));
     return readable.palette;
   };
@@ -178,7 +242,7 @@ export const automaticName = (preset: ColourPreset) => `${colourPresetLabels[pre
 /** Changes colours of what shows. A built-in preset stays as it is, and the change goes into a copy of it. */
 export function editShown<Appearance extends Chosen>(current: ColourChoice<Appearance>, change: PaletteChange) {
   const own = shownPreset(current);
-  const { light, dark } = merged(shownPalettes(current), change);
+  const { light, dark } = merged(chosenPalettes(current), change);
   if (own) {
     const next = { ...own, light, dark, wallpaper: wallpaperFor(own.base, light) };
     return choosePreset({ ...current, colours: replaced(current.colours ?? noOwnColours, next) }, next);
@@ -224,15 +288,19 @@ const plain = (name: string) =>
     .replace(/\b(?:the|my|colou?rs?|presets?|palettes?|themes?|looks?)\b/g, ' ')
     .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .trim();
-/** A preset by the name somebody uses for it. An own one comes first. */
+/** A preset by the name somebody uses for it. The exact name counts most, and the name of a built-in one always means that one. */
 export function findPreset(colours: OwnColours | undefined, name: string): ColourPreset | OwnPreset | null {
   const wanted = name.trim().toLowerCase();
   const own = colours?.presets ?? [];
   const loose = plain(name);
   return (
-    own.find((preset) => preset.id === wanted || preset.name.toLowerCase() === wanted) ??
     colourPresets.find((preset) => preset === wanted || colourPresetLabels[preset].toLowerCase() === wanted) ??
-    (loose ? (own.find((preset) => plain(preset.name) === loose) ?? colourPresets.find((preset) => plain(preset) === loose)) : undefined) ??
+    own.find((preset) => preset.name.toLowerCase() === wanted) ??
+    own.find((preset) => preset.id === wanted) ??
+    (loose
+      ? (colourPresets.find((preset) => plain(preset) === loose || plain(colourPresetLabels[preset]) === loose) ??
+        own.find((preset) => plain(preset.name) === loose))
+      : undefined) ??
     null
   );
 }

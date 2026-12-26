@@ -3,15 +3,16 @@ import {
   addPreset,
   automaticName,
   choosePreset,
+  chosenPalettes,
   deletePreset,
   editPreset,
   editShown,
+  maximumOwnPresets,
   noOwnColours,
   type OwnPreset,
   type PaletteChange,
   presetName,
   renamePreset,
-  shownPalettes,
   shownPreset,
 } from '@runtipi/common/schemas/colour-presets';
 import { useDesktopPreferences } from './preferences';
@@ -22,18 +23,26 @@ export function useColourPresets() {
   const { preset: base, colours, appearance } = preferences;
   const own = shownPreset(preferences);
   const isPlain = !appearance.wallpaperColours && !appearance.themeColour && !appearance.accent;
+  const isFull = colours.presets.length >= maximumOwnPresets;
+  const canEdit = Boolean(own) || !isFull;
   return {
     own,
+    isFull,
+    /** Changing a built-in preset makes a copy, which needs room. */
+    canEdit,
     presets: colours.presets,
     name: presetName(own ?? base),
-    palettes: shownPalettes(preferences),
+    palettes: chosenPalettes(preferences),
     usual: builtInPalettes(base),
     isShown: (choice: ColourPreset | OwnPreset) => isPlain && (typeof choice === 'string' ? !own && base === choice : own?.id === choice.id),
     choose: (choice: ColourPreset | OwnPreset) => update(choosePreset(preferences, choice)),
-    edit: (change: PaletteChange) => update(editShown({ ...preferences, appearance: { ...appearance, wallpaperColours: false } }, change)),
+    edit: (change: PaletteChange) => {
+      const manual = { ...preferences, appearance: { ...appearance, wallpaperColours: false } };
+      update(canEdit ? editShown(manual, change) : { appearance: manual.appearance });
+    },
     /** Copies what shows, and shows the copy. */
     add: (name: string, from?: Record<'light' | 'dark', Palette>) => {
-      const added = addPreset(colours, { name, base, ...(from ?? shownPalettes(preferences)) });
+      const added = addPreset(colours, { name, base, ...(from ?? chosenPalettes(preferences)) });
       update(choosePreset({ ...preferences, colours: added.colours }, added.preset));
     },
     rename: (preset: OwnPreset, name: string) => update({ colours: renamePreset(colours, preset.id, name).colours }),

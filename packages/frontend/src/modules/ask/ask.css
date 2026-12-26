@@ -52,6 +52,7 @@ button.ask-row[data-side] {
   background: var(--desktop-action);
   color: var(--desktop-action-ink);
 }
+.ask-now .orbis-logo,
 .ask-icon[data-fill] .orbis-logo {
   --orbis-logo-colour: currentColor;
   --orbis-logo-light: currentColor;
@@ -885,11 +886,48 @@ form.ask-view {
   color: var(--desktop-positive);
   text-decoration: none;
 }
+.ask-permission dd button.ask-counted {
+  display: block;
+  width: 100%;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  white-space: inherit;
+  overflow-wrap: inherit;
+}
+.ask-counted:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -2px;
+}
+.ask-counted-last {
+  white-space: nowrap;
+}
+.ask-counted-last > svg {
+  margin-inline-start: 4px;
+  vertical-align: -2px;
+  transition: rotate 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.ask-counted[aria-expanded="true"] .ask-counted-last > svg {
+  rotate: 180deg;
+}
+.ask-counted-names {
+  display: block;
+  padding-top: 2px;
+  color: var(--desktop-muted);
+}
 .ask-answers {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
   padding-top: 4px;
+}
+.ask-permission > .ask-answers {
+  padding-top: 0;
 }
 .ask-answers button,
 .ask-missing button {
@@ -949,6 +987,94 @@ form.ask-view {
 }
 .ask-plan > li[data-state="doing"] {
   font-weight: 650;
+}
+.ask-now {
+  --ask-now-light: color-mix(in oklab, var(--desktop-accent) 45%, var(--desktop-ink));
+  position: relative;
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  gap: 8px;
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 32px;
+  margin: 0;
+  padding: 4px 12px 4px 8px;
+  border-radius: 10px;
+  background: var(--ask-fill);
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  animation: ask-tile 480ms var(--ask-bounce) backwards;
+}
+.ask-now > span:last-child {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ask-now > svg {
+  position: absolute;
+  inset: 1px;
+  width: calc(100% - 2px);
+  height: calc(100% - 2px);
+  overflow: visible;
+  pointer-events: none;
+}
+.ask-now rect {
+  fill: none;
+  stroke: var(--ask-now-light);
+  stroke-width: 2;
+  rx: 9px;
+}
+.ask-now rect[data-layer="groove"] {
+  stroke: color-mix(in srgb, var(--desktop-ink) 20%, transparent);
+}
+.ask-now rect:not([data-layer="groove"]) {
+  stroke-linecap: round;
+  animation: ask-now-round 3.4s linear infinite;
+}
+.ask-now rect[data-layer="glow"] {
+  stroke-width: 7;
+  stroke-opacity: 0.2;
+  stroke-dasharray: 18 32;
+}
+.ask-now rect[data-layer="light"] {
+  stroke-dasharray: 18 32;
+}
+.ask-now rect[data-layer="head"] {
+  stroke: var(--desktop-ink);
+  stroke-width: 2.5;
+  stroke-dasharray: 7 43;
+  animation-delay: -306ms;
+}
+@keyframes ask-now-round {
+  from {
+    stroke-dashoffset: 100;
+  }
+}
+:root[data-orbis-motion="reduced"] .ask-now rect:not([data-layer="groove"]) {
+  animation: none;
+  stroke-dasharray: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-now rect:not([data-layer="groove"]) {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}
+:root[data-orbis-theme] .ask-now {
+  min-height: 0;
+  padding: 3px 9px 3px 6px;
+  border-radius: 0;
+  background: none;
+  font: inherit;
+}
+:root[data-orbis-theme] .ask-now rect {
+  stroke-width: 1;
+  rx: 0;
+}
+:root[data-orbis-theme] .ask-now rect[data-layer="glow"] {
+  display: none;
 }
 .ask-code {
   max-height: 12em;

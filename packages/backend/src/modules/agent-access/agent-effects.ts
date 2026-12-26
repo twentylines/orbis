@@ -33,8 +33,8 @@ import {
 } from './agent-tools';
 
 type Input = Record<string, unknown>;
-/** `drawn` is shown as a picture where pictures can be shown. */
-export type Effect = { label: string; value: string; drawn?: true };
+/** `drawn` is shown as a picture where pictures can be shown, and `names` say what the value counts. */
+export type Effect = { label: string; value: string; drawn?: true; names?: string[] };
 type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean; seen?: string })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
@@ -437,14 +437,12 @@ async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknow
 }
 
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
+export type Plan = { mainPort?: number; downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
   const [described, targets, initial] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
-  const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
-  const seen = Array.isArray(described) ? initial : (described.seen ?? initial);
-  const downtime = Array.isArray(described) ? undefined : described.downtime;
-  return { effects, targets, ...(downtime !== undefined && { downtime }), ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
+  const { seen = initial, ...plan } = Array.isArray(described) ? { effects: described, seen: undefined } : described;
+  return { ...plan, targets, ...(typeof seen === 'string' && { seen }) };
 }

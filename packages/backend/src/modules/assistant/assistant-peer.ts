@@ -188,7 +188,7 @@ export class AssistantPeer {
           }
           const names = Array.isArray(body.values) && body.values.map((v) => v?.name);
           if (item.ready !== binding || !sameJson(names, item.missing)) throw new ToolError('Review the private values again.');
-          secrets = new Secrets(secrets.serialize());
+          secrets = new Secrets(secrets);
           secrets.importValues(body.values);
         } else if (op === 'check' || body.values !== undefined || body.binding !== undefined) throw new ToolError('Unexpected private values.');
         card.state = 'running';

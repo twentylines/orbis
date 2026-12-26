@@ -5,6 +5,7 @@ import {
   IconApps,
   IconArchive,
   IconCheck,
+  IconChevronDown,
   IconDatabase,
   IconDownload,
   IconFileText,
@@ -29,10 +30,10 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { readErrorQuestion } from '@/components/error-details/error-question';
+import { useUnfold } from '@/components/error-details/use-unfold';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
-import { currentStep, Looks } from './ask-activity';
-import { Now } from './ask-now';
+import { currentStep, Looks, Now } from './ask-activity';
 import { Plan, Request, Secret, secretsIn, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
@@ -117,6 +118,24 @@ function Steps({ action }: { action: AssistantAction }) {
 }
 
 /** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
+/** What a row counts, folded away under its sentence. */
+function Counted({ text, names }: { text: string; names: string[] }) {
+  const { open, press } = useUnfold();
+  const last = text.lastIndexOf(' ') + 1;
+  return (
+    <button {...press} className="ask-counted">
+      <span className="ask-counted-text">
+        {text.slice(0, last)}
+        <span className="ask-counted-last">
+          {text.slice(last)}
+          <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
+        </span>
+      </span>
+      {open ? <span className="ask-counted-names">{names.join('\n')}</span> : null}
+    </button>
+  );
+}
+
 function Permission({
   action,
   isBare,
@@ -174,7 +193,7 @@ function Permission({
       {open && (!isDrawn || changes.length > 0 || access.length > 0 || effects.length > 0) ? (
         <dl part="facts chat.permission.facts">
           {changes.length || isDrawn
-            ? changes.map(({ label, before, after }) => (
+            ? changes.map(({ label, before, after, names }) => (
                 <div key={label}>
                   <dt part="facts.name">{label}</dt>
                   <dd part="facts.value">
@@ -183,7 +202,7 @@ function Permission({
                         <del>{before || 'Empty'}</del> to{' '}
                       </>
                     )}
-                    <ins>{after || 'Empty'}</ins>
+                    <ins>{names?.length ? <Counted text={after} names={names} /> : after || 'Empty'}</ins>
                   </dd>
                 </div>
               ))

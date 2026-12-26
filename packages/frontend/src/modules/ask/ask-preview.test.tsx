@@ -1,7 +1,7 @@
-import type { AssistantAction } from '@runtipi/common/schemas/assistant';
+import type { AssistantAction, AssistantApproval } from '@runtipi/common/schemas/assistant';
 import { builtInPalettes, palettesFrom } from '@runtipi/common/schemas/colour-palette';
 import type { LookChange, WallpaperView } from '@runtipi/common/schemas/look-change';
-import { cleanup, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
 
@@ -10,7 +10,7 @@ vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () =>
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 afterEach(cleanup);
 
-const colours: LookChange['colours'] = {
+const colours: NonNullable<LookChange['colours']> = {
   before: { name: 'Graphite', modes: builtInPalettes('graphite') },
   after: { name: 'Purple', modes: palettesFrom('#7c3aed') },
 };
@@ -18,7 +18,7 @@ const wallpaper = (picture: string): WallpaperView => ({ picture, fit: 'cover', 
 const show = (
   look: LookChange | undefined,
   over: Partial<AssistantAction> = {},
-  changes = [{ label: 'Colours', before: null, after: 'Purple', drawn: true }],
+  changes: AssistantApproval['changes'] = [{ label: 'Colours', before: null, after: 'Purple', drawn: true }],
 ) => {
   const action = {
     type: 'action',
@@ -70,6 +70,20 @@ it('shows both palettes before and after instead of their values', () => {
   expect(screen.getByRole('button', { name: 'Cancel: Change the look' })).toBeTruthy();
 });
 
+it('draws the wallpaper that comes with new colours, and the greeting only without one', async () => {
+  const [before, after] = [colours.before, colours.after];
+  const pictures = (card: HTMLElement) => Array.from(card.querySelectorAll('.look-tile image'), (one) => one.getAttribute('href'));
+  const card = show({ colours: { before, after: { ...after, wallpaper: { name: 'Pink', url: '/pink.webp' } } } });
+  expect(pictures(card)).toEqual([]);
+  await waitFor(() => expect(pictures(card)).toEqual(['/pink.webp', '/pink.webp']));
+  expect(card.textContent).not.toContain('Good evening');
+  cleanup();
+  const plain = show({ colours: { before: { ...before, wallpaper: { name: 'Standard', url: '/sky.webp' } }, after } });
+  expect(pictures(plain)).toEqual(['/sky.webp', '/sky.webp']);
+  await waitFor(() => expect(pictures(plain)).toEqual([]));
+  expect(plain.textContent).toContain('Good evening');
+});
+
 it('leaves out the mode that stays as it is', () => {
   const now = builtInPalettes('graphite');
   const card = show({
@@ -109,4 +123,17 @@ it('keeps words and its own answers when nothing can be drawn', () => {
   const card = show(undefined, {}, [{ label: 'Colours', before: null, after: 'Purple', drawn: true }]);
   expect(card.textContent).toContain('Purple');
   expect(screen.getByRole('button', { name: 'Decline: Change the look' })).toBeTruthy();
+});
+
+it('folds the names of what a clean-up removes under its sentence', () => {
+  const after = 'Removes 2 leftover parts of an earlier install. Your data stays.';
+  const names = ['music_store-player-1', 'music_store-config-1'];
+  const card = show(undefined, {}, [{ label: 'Clean-up', before: null, after, names }]);
+  expect(card.textContent).not.toContain('music_store');
+  const line = screen.getByRole('button', { name: after, expanded: false });
+  fireEvent.click(line);
+  expect(line.getAttribute('aria-expanded')).toBe('true');
+  for (const name of names) expect(card.textContent).toContain(name);
+  fireEvent.click(line);
+  expect(card.textContent).not.toContain('music_store');
 });

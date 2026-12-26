@@ -2,8 +2,7 @@ import type { AssistantAction, AssistantLook, AssistantMessage } from '@runtipi/
 import { act, cleanup, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { currentStep, Looks } from './ask-activity';
-import { Now } from './ask-now';
+import { currentStep, Looks, Now } from './ask-activity';
 
 vi.mock('@/components/app-logo/app-logo', () => ({ AppLogo: () => null }));
 afterEach(() => {
@@ -140,19 +139,37 @@ it('says what is done now in the words of the assistant, long enough to be read'
   expect(screen.getByText('Check the snapshots')).toBeVisible();
 });
 
-it('changes only the letters that differ and is read as one sentence', () => {
-  vi.useFakeTimers();
-  const { container, rerender } = render(<Now step="Reading disks" />);
-  const letters = () => [...container.querySelectorAll('[data-letter]:has(> span)')];
-  const before = letters();
-  rerender(<Now step="Reading Jellyfin log" />);
-  act(() => vi.advanceTimersByTime(700));
-  expect(screen.getByText('Reading Jellyfin log')).toBeVisible();
-  expect(letters().slice(0, 8)).toEqual(before.slice(0, 8));
-  expect(letters().every((letter, index) => index < 8 === (letter === before[index]))).toBe(true);
-  expect(
-    letters()
-      .map((letter) => letter.textContent)
-      .join(''),
-  ).toBe('Reading Jellyfin log');
+it('glides from where it stood when a finished step pushes the line down', () => {
+  let resized = () => {};
+  let top = 69;
+  const animate = vi.fn();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      constructor(callback: () => void) {
+        resized = callback;
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  vi.spyOn(HTMLElement.prototype, 'offsetTop', 'get').mockImplementation(() => top);
+  Element.prototype.animate = animate;
+  try {
+    render(<Now step="Reading disks" />);
+    resized();
+    expect(animate).not.toHaveBeenCalled();
+    top = 115;
+    resized();
+    expect(animate).toHaveBeenCalledExactlyOnceWith({ translate: ['0 -46px', '0 0'] }, expect.anything());
+    document.documentElement.dataset.orbisMotion = 'reduced';
+    top = 161;
+    resized();
+    expect(animate).toHaveBeenCalledOnce();
+  } finally {
+    delete document.documentElement.dataset.orbisMotion;
+    Reflect.deleteProperty(Element.prototype, 'animate');
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  }
 });

@@ -168,6 +168,7 @@ describe('install recovery review', () => {
       const actor = req.header('x-fixture-actor');
       if (actor) {
         req.authMethod = actor === 'cli' || actor === 'forward-auth' ? actor : 'session';
+        if (actor === 'assistant') req.agent = { name: 'Assistant', rights: [] };
         req.user = { id: 7, operator: actor !== 'member' } as Request['user'];
       }
       next();
@@ -200,9 +201,14 @@ describe('install recovery review', () => {
       const install = `/app-lifecycle/${encodeURIComponent(urn)}/install`;
       for (const url of [install, `${install}?requireNew=true`])
         await api.post(url).set({ 'x-fixture-actor': 'operator', Host: 'orbis.test', Origin: 'http://orbis.test' }).send({}).expect(201);
-      expect(lifecycle.installApp.mock.calls.map(([{ requireNew, userId }]) => [requireNew, userId])).toEqual([
-        [false, 7],
-        [true, 7],
+      const revision = 'a'.repeat(32);
+      for (const url of [install, `${install}?requireNew=true&previous=${revision}`])
+        await api.post(url).set({ 'x-fixture-actor': 'assistant', Host: 'orbis.test', Origin: 'http://orbis.test' }).send({}).expect(201);
+      expect(lifecycle.installApp.mock.calls.map(([{ requireNew, userId, previous }]) => [requireNew, userId, previous])).toEqual([
+        [false, 7, undefined],
+        [true, 7, undefined],
+        [false, 7, 'none'],
+        [true, 7, revision],
       ]);
     } finally {
       await server.close();

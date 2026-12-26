@@ -437,6 +437,11 @@ body:has(.theme-shell) .desktop-search-query {
   touch-action: pinch-zoom;
   -webkit-touch-callout: none;
 }
+[data-window="page:bin"] [data-removed] {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
 .theme-shell .shell-dragged {
   z-index: 105;
   box-sizing: border-box;

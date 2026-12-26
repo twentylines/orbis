@@ -66,6 +66,86 @@ describe('a theme that is copied', () => {
   });
 });
 
+describe('letters of a theme that is recoloured', () => {
+  const bars = `:root { --bar: linear-gradient(#0058e6, #004ac0); --bar-ink: #fff; }
+[part="button"] { background: #0058e6; color: #ffffff; }
+[part="bar"] { background: var(--bar); color: var(--bar-ink) }
+[part="bar.title"] { background: none; color: #fff !important }
+[part="bar.title"][selected]:hover { color: white }
+[part="note"] { background: #ffffe1; color: #000 }`;
+  const blue = { ...manifest, tokens: { ...manifest.tokens, chrome: '#0058e6' }, dark: undefined, schemes: [] };
+  const plain = { json: JSON.stringify(blue), css: bars };
+  const from = palettes(plain.json);
+  const recolour = (change: object) => recolourTheme(plain, from, { light: { ...from.light, ...change }, dark: { ...from.dark, ...change } }).css;
+  const lettersOf = (css: string, part: string) => /color: (#\w+)/.exec(css.slice(css.indexOf(`[part="${part}"]`)))?.[1] ?? '';
+  it('can still be read on a button, a bar and its parts that became pale', () => {
+    const css = recolour({ raised: '#ffffff' });
+    for (const part of ['button', 'bar', 'bar.title']) expect(contrast(lettersOf(css, part), '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(css).toMatch(/color: #\w{6} !important/);
+    expect(css).not.toContain('color: white');
+    expect(css).toContain('background: #ffffe1; color: #000');
+  });
+  it('stay as they are on a frame, and are not judged by the bright end of a gradient', () => {
+    const css = `[part="window"] { background: #7f95d6; color: #000 }
+[part="window.menubar"] { background: #ffffff }
+[part="title"] { background: linear-gradient(90deg, #0058e6, #a6caf0); color: #fff }`;
+    const shown = (accent: string) =>
+      recolourTheme({ ...plain, css }, from, { light: { ...from.light, accent, raised: accent }, dark: { ...from.dark, accent, raised: accent } })
+        .css;
+    expect(shown('#1d1030')).toContain('color: #000');
+    expect(shown('#1d1030')).toContain('color: #fff');
+    expect(lettersOf(shown('#c9b0ff'), 'title')).not.toMatch(/^#fff/);
+  });
+  describe('over the wallpaper', () => {
+    const icons = `:root { --name: #fff; --chosen: #0058e6 }
+[part="desktop"] { background: #4a72cf }
+[part="desktop.icon"] { background: none; color: var(--name) }
+[part="desktop.icon.label"] { text-shadow: 1px 1px 2px #000 }
+[part="desktop.icon"]:hover [part="desktop.icon.label"] { color: #fff }
+[part="desktop.icon"][selected] [part="desktop.icon.label"] { background: var(--chosen); text-shadow: none }`;
+    const shown = (change: object, wallpaper?: string) => {
+      const json = JSON.stringify({ ...blue, wallpaper });
+      return recolourTheme({ json, css: icons }, from, { light: { ...from.light, ...change }, dark: { ...from.dark, ...change } }).css;
+    };
+    const ruleOf = (css: string, part: string) => css.slice(css.indexOf(`\n${part} {`)).split('}')[0] ?? '';
+    const [name, label] = ['[part="desktop.icon"]', '[part="desktop.icon.label"]'];
+    const palettes = [{ background: '#e9ddff' }, { background: '#120a1f', text: '#f3ecff' }, { raised: '#ffffff', accent: '#ffe08a' }];
+    it('keep their colour and their shadow, and can be read on what is selected', () => {
+      for (const change of palettes) {
+        const css = shown(change, 'assets/sky.webp');
+        expect(ruleOf(css, name)).toMatch(/color: #fff\b/);
+        expect(ruleOf(css, `${name}:hover ${label}`)).toContain('color: #fff');
+        expect(ruleOf(css, label)).toContain('text-shadow: 1px 1px 2px #000');
+        const chosen = /--chosen: (#\w+)/.exec(css)?.[1] ?? '';
+        const letters = /color: (#\w+)/.exec(ruleOf(css, `${name}[selected] ${label}`))?.[1] ?? '#ffffff';
+        expect(contrast(letters, chosen)).toBeGreaterThanOrEqual(4.5);
+      }
+    });
+    it('follow the background of a theme without a picture', () => {
+      const letters = /color: (#\w+)/.exec(ruleOf(shown({ background: '#e9ddff' }), name))?.[1] ?? '';
+      expect(contrast(letters, '#e9ddff')).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+  it('stay white on a sign-in page, whose shades keep their depth and take the new hue', () => {
+    const css = `:root { --night: #4a72cf }
+[part="login"] { color: #fff; background: var(--night) }
+[part="login.form"] { color: #fff; background: none }`;
+    const next = recolourTheme({ ...plain, css }, from, {
+      light: { ...from.light, background: '#e9ddff' },
+      dark: { ...from.dark, background: '#e9ddff' },
+    }).css;
+    const night = /--night: (#\w+)/.exec(next)?.[1] ?? '';
+    expect(contrast('#ffffff', night)).toBeGreaterThanOrEqual(4.4);
+    expect(lchOf(rgbOf(night))[1]).toBeGreaterThan(0.08);
+    expect(next.match(/ color: #fff/g)).toHaveLength(2);
+  });
+  it('stay as they are while they can be read', () => {
+    const css = recolour({ raised: '#7c1fd0' });
+    expect(css).toContain('color: #ffffff');
+    expect(css).toContain('color: var(--bar-ink)');
+  });
+});
+
 describe('a theme that is recoloured', () => {
   const plain = copy(null);
   const from = palettes(plain.json);
