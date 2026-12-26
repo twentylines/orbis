@@ -46,3 +46,17 @@
 :root[data-orbis-mode-fade]::view-transition {
   pointer-events: none;
 }
+/* Two fades can drop out of step for a frame and flash. The old picture stays, and only the new one fades in over it. */
+:root[data-orbis-mode-fade]::view-transition-old(*) {
+  animation-name: none;
+  mix-blend-mode: normal;
+}
+:root[data-orbis-mode-fade]::view-transition-new(*) {
+  animation-name: orbis-mode-fade;
+  mix-blend-mode: normal;
+}
+@keyframes orbis-mode-fade {
+  from {
+    opacity: 0;
+  }
+}

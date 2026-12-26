@@ -4,6 +4,7 @@ import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, typ
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { Follow } from '@/desktop/ask-follow';
 import { usePageFrame } from '@/desktop/page-frame';
 import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
@@ -180,27 +181,20 @@ function Unready({ text, openSettings }: { text: string; openSettings: () => voi
 }
 
 function Conversation({ ask }: { ask: Ask }) {
-  const follow = useRef(true);
+  const [end] = useState(() => new Follow());
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scroller = content.current?.parentElement;
     if (!content.current || !scroller || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (follow.current) scroller.scrollTop = scroller.scrollHeight;
-    });
+    const observer = new ResizeObserver(() => end.toEnd(scroller));
     observer.observe(content.current);
     return () => observer.disconnect();
-  }, []);
+  }, [end]);
   // What somebody just asked is always in view.
-  if (ask.sent) follow.current = true;
+  if (ask.sent) end.on = true;
   const empty = !ask.messages.length && !ask.sent && !ask.problem;
   return (
-    <div
-      className="ask-room"
-      onScroll={({ currentTarget }) => {
-        follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
-      }}
-    >
+    <div className="ask-room" onScroll={({ currentTarget }) => end.moved(currentTarget)}>
       <div ref={content}>
         {empty ? (
           <p part="empty" className="ask-hint">

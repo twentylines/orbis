@@ -278,6 +278,8 @@ export function AskBarLayer({
     }
     const { activeElement } = document;
     const inside = !activeElement || activeElement === document.body || layer.current?.contains(activeElement);
+    // The small field is back already, and both at once would light up for a frame.
+    if (whole.current) whole.current.style.visibility = 'hidden';
     setShown(false);
     setPicking(false);
     setCounting(false);
