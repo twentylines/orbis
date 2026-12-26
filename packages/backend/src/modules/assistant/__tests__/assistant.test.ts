@@ -1182,3 +1182,54 @@ it('binds full access to an owner grant and revokes it even for an existing conv
   expect(actions(await ended(next.id))[0]).toMatchObject({ isAutomatic: true });
   expect(received).toHaveBeenCalledTimes(2);
 });
+
+it('requires the exact destination for a secret even in auto, hides it from files, stream, crash text and the CLI', async () => {
+  await enable();
+  liveDecisions();
+  const marker = 'private.Marker/+?=';
+  const target = path.join(folder, 'apps/store/photos');
+  await fs.mkdir(target, { recursive: true });
+  const replies: string[] = [];
+  program = async ({ key }, say) => {
+    replies.push(
+      (await use(key, 'ask_person', { title: 'Key', app: 'music:store', fields: [{ name: 'link', label: 'API key', isSecret: true }] })).text,
+    );
+    replies.push((await use(key, 'write_app_file', { app: 'photos:store', path: 'config.xml', text: '<ApiKey>{{secret:link}}</ApiKey>' })).text);
+    replies.push((await use(key, 'read_app_file', { app: 'photos:store', path: 'config.xml' })).text);
+    replies.push((await use(key, 'generate_secret', { app: 'photos:store', name: 'signin' })).text);
+    say({ text: Buffer.from(marker).toString('base64') });
+    say({ failed: 'crashed', said: encodeURIComponent(marker) });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Connect Music', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  const live = send('GET', `/conversations/${id}/live`).then((res) => res.text());
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  await vi.waitFor(async () => expect((await latest()).parts.some((p) => p.type === 'request')).toBe(true));
+  const request = (await latest()).parts.find((p) => p.type === 'request');
+  await send('POST', `/conversations/${id}/requests/${request?.id}`, { values: { link: marker } });
+  await vi.waitFor(async () => expect(actions(await latest())).toHaveLength(1));
+  const card = actions(await latest())[0] as AssistantAction;
+  expect(card.state).toBe('waiting');
+  expect(card.similar).toBeUndefined();
+  expect(card.code).toContain('{{secret:link}}');
+  expect(card.details).toContainEqual({ label: 'Private value', value: '{{secret:link}} → photos:store' });
+  expect(await fs.readdir(target)).toEqual([]);
+  await decide(id, card.id, true);
+  await ended(id);
+  expect(await fs.readFile(path.join(target, 'config.xml'), 'utf8')).toBe(`<ApiKey>${marker}</ApiKey>`);
+  expect(replies[2]).toContain('{{secret:');
+  const reveal = `/conversations/${id}/secrets/signin/reveal`;
+  const res = await send('POST', reveal);
+  expect(res.headers.get('cache-control')).toContain('no-store');
+  const { value } = (await res.json()) as { value: string };
+  expect(value).toHaveLength(32);
+  expect((await send('POST', reveal)).status).toBe(404);
+  const saved = await Promise.all(
+    (await fs.readdir(path.join(folder, 'state/assistant'))).map((file) => fs.readFile(path.join(folder, 'state/assistant', file), 'utf8')),
+  );
+  const visible = JSON.stringify([saved, replies, questions, await live, await read(id)]);
+  for (const secret of [marker, encodeURIComponent(marker), Buffer.from(marker).toString('base64'), value]) expect(visible).not.toContain(secret);
+  await send('DELETE', `/conversations/${id}`);
+  expect((await fs.readdir(path.join(folder, 'state/assistant'))).some((file) => file.startsWith(id))).toBe(false);
+});

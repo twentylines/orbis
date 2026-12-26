@@ -1,3 +1,4 @@
+import type { Secrets } from '../assistant/assistant-secrets';
 import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord, sameJson } from '@/common/values';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -9,9 +10,9 @@ import { fullTools } from './full-tools';
 import { AgentApi } from './agent-api';
 import { checkInput, objectSchema, ToolError } from './agent-input';
 import { type Plan, planOf } from './agent-effects';
-import { HIDDEN, hidePaths, hideSecretsDeep } from './agent-secrets';
+import { HIDDEN, hidesSetting, hidePaths, hideSecretsDeep } from './agent-secrets';
 import type { TicketAgent } from './agent-tickets';
-import { type AgentAccess, agentTools, allows, subjectOf } from './agent-tools';
+import { type AgentAccess, agentTools, allows, readApp, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
 const maximumAnswer = 60_000;
@@ -36,6 +37,7 @@ export type Agent = TicketAgent & {
   };
   /** Set when a person confirmed a suggestion: exactly what they saw that it would do, and to what. */
   confirmed?: Plan;
+  secrets?: Secrets;
 };
 type Reply = { jsonrpc: '2.0'; id: string | number | null; result?: unknown; error?: { code: number; message: string } };
 
@@ -136,6 +138,14 @@ export class McpService {
       const api = new AgentApi(agent.port, agent.userId, ticket, translate);
       if (tool.access !== 'view' && name !== 'set_app_overrides' && JSON.stringify(values).includes(HIDDEN))
         throw new ToolError(`${HIDDEN} is not a real value. Leave it out to keep what is saved, or ask the user for the full value.`);
+      if (agent.person && agent.secrets && isRecord(values.settings) && ['install_app', 'change_app_settings'].includes(name)) {
+        const { info } = await readApp(api, values.app);
+        for (const field of info.form_fields ?? []) {
+          const key = field.env_variable;
+          const value = values.settings[key];
+          if (hidesSetting(field) && typeof value === 'string') values.settings[key] = agent.secrets.setting(key, value, String(values.app));
+        }
+      }
       const prepares = typeof tool.prepares === 'function' ? tool.prepares(values) : tool.prepares;
       if (agent.confirmed || (agent.person && tool.access !== 'view' && !prepares)) {
         const plan = await planOf(name, values, api);
@@ -146,7 +156,10 @@ export class McpService {
         this.logger.info(
           `AI app "${agent.name}" runs ${name}${name === 'run_orbis_action' ? ` ${values.action}` : ''}${typeof values.app === 'string' ? ` for ${values.app}` : ''}`,
         );
-      const value = await tool.run(values, {
+      const app = typeof values.app === 'string' ? values.app : undefined;
+      const resolved = agent.confirmed && agent.secrets ? agent.secrets.resolve(name, values) : values;
+      const result = await tool.run(resolved, {
+        privateValue: agent.secrets ? (key, value) => agent.secrets?.setting(key, value, app) ?? HIDDEN : undefined,
         api,
         targets: agent.confirmed?.targets,
         seen: agent.confirmed?.seen,
@@ -154,12 +167,18 @@ export class McpService {
         logs: (lines: number, app?: AppUrn) => this.docker.getLogsSnapshot(lines, app),
         wait: (milliseconds) => delay(milliseconds),
       });
+      const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);
       agent.person?.used(name, values, value);
-      const text = JSON.stringify(hideSecretsDeep(value) ?? { done: true });
+      const text = JSON.stringify(value ?? { done: true });
       return answer(text.length > maximumAnswer ? `${text.slice(0, maximumAnswer)}\n[Cut off here. Ask for less at once.]` : text);
     } catch (error) {
-      if (!(error instanceof ToolError)) this.logger.error(`AI app "${agent.name}" could not run ${name}`, error);
-      return answer(error instanceof ToolError ? hidePaths(error.message) : 'Orbis could not finish this. The Orbis log has the reason.', true);
+      if (!agent.secrets && !(error instanceof ToolError)) this.logger.error(`AI app "${agent.name}" could not run ${name}`, error);
+      return answer(
+        error instanceof ToolError
+          ? hidePaths(agent.secrets?.capture(error.message) ?? error.message)
+          : 'Orbis could not finish this. The Orbis log has the reason.',
+        true,
+      );
     }
   }
 }

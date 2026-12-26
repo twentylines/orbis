@@ -1,3 +1,4 @@
+import { privateOutput } from '@/common/private-output';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pipeline } from 'node:stream/promises';
@@ -144,7 +145,7 @@ export class LoggerService {
       return m;
     });
 
-    this.winstonLogger.log(level, stringMessages.join(' '));
+    this.winstonLogger.log(level, privateOutput(stringMessages.join(' ')));
   };
 
   public error = (...message: unknown[]) => {

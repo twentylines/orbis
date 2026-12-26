@@ -3,7 +3,7 @@ import { stringify } from 'yaml';
 import type { AssistantAction, AssistantDraft, AssistantLook, AssistantProgram } from '@runtipi/common/schemas/assistant';
 import { isRecord } from '@/common/values';
 import { shown } from '../agent-access/agent-effects';
-import { hidePaths, hideSecretsDeep } from '../agent-access/agent-secrets';
+import { hidePaths } from '../agent-access/agent-secrets';
 import { agentTools } from '../agent-access/agent-tools';
 import type { SavedConversation } from './assistant-store';
 
@@ -108,7 +108,7 @@ export function draftOf(tool: string, value: unknown): AssistantDraft | undefine
 
 /** What the person sees of one thing that was looked at. */
 export function lookOf(tool: string, input: Record<string, unknown>, value: unknown): AssistantLook {
-  const safe = hideSecretsDeep(value);
+  const safe = value;
   const app = typeof input.app === 'string' ? input.app : undefined;
   const name = isRecord(safe) && typeof safe.name === 'string' ? safe.name : app?.split(':')[0];
   const log = isRecord(safe) && typeof safe.log === 'string' ? safe.log.trim() : undefined;

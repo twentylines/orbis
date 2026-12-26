@@ -1,3 +1,4 @@
+import { protectOutput } from '@/common/private-output';
 import { Inject } from '@nestjs/common';
 import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
@@ -537,9 +538,15 @@ export class AssistantService implements OnModuleDestroy {
     try {
       const conversation = await entry.conversation;
       if (conversation?.userId !== userId) throw new NotFoundException('This conversation is no longer there.');
+      conversation.secrets ??= new Secrets();
       await this.currentMode(conversation);
       this.settle(conversation, (await this.store.settings()).era);
-      return await work(conversation);
+      const release = protectOutput((text) => conversation.secrets?.mask(text, true) ?? text);
+      try {
+        return await work(conversation);
+      } finally {
+        release();
+      }
     } finally {
       entry.users -= 1;
       if (!entry.users && this.held.get(id) === entry) this.held.delete(id);
@@ -669,6 +676,8 @@ export class AssistantService implements OnModuleDestroy {
           if (Buffer.byteLength(JSON.stringify(conversation)) > maximumConversation)
             throw new ConflictException('This conversation is full. Start a new one.');
           if (mode !== undefined || fresh) await this.setMode(conversation, mode ?? (await this.store.preferences(userId)).mode ?? 'ask');
+          text = conversation.secrets?.capture(text) ?? text;
+          if (fresh) conversation.title = text.replace(/\s+/g, ' ').trim().slice(0, 80);
           const choice = { program, model, effort };
           await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
@@ -706,7 +715,14 @@ export class AssistantService implements OnModuleDestroy {
 
   private async answer(run: Run, kind: string, chosen: ChosenProgram, name: string, asked: string) {
     const { conversation, message, stop } = run;
-    const grant = conversationKeys.issue({ userId: conversation.userId, name: 'Assistant', access: 'full', rights: [], person: this.person(run) });
+    const grant = conversationKeys.issue({
+      userId: conversation.userId,
+      name: 'Assistant',
+      access: 'full',
+      rights: [],
+      secrets: conversation.secrets,
+      person: this.person(run),
+    });
     stop.signal.addEventListener('abort', grant.revoke);
     let saved = Date.now();
     let size = 0;
@@ -745,7 +761,7 @@ export class AssistantService implements OnModuleDestroy {
                 .change(({ chosen: all }) => (all[kind]?.id === chosen.id ? { chosen: { ...all, [kind]: { ...chosen, ready: false } } } : null))
                 .finally(release);
           }
-          message.problem = programProblem(event.failed, name, event.said);
+          message.problem = programProblem(event.failed, name, event.said ? conversation.secrets?.capture(event.said) : undefined);
           break;
         }
         finished ||= event.done === true;
@@ -757,8 +773,10 @@ export class AssistantService implements OnModuleDestroy {
             message.problem = 'This answer became too long and was stopped here.';
             break;
           }
-          if (last?.type === 'text') last.text += event.text;
-          else message.parts.push({ type: 'text', text: event.text });
+          const text = last?.type === 'text' ? last.text + event.text : event.text;
+          const safe = conversation.secrets?.mask(text) ?? text;
+          if (last?.type === 'text') last.text = safe;
+          else message.parts.push({ type: 'text', text: safe });
         }
         run.changed.next();
         if (Date.now() - saved > saveEvery) {
@@ -769,8 +787,8 @@ export class AssistantService implements OnModuleDestroy {
       if (!finished) message.problem ??= programProblem('crashed', name);
     } catch (error) {
       if (!stop.signal.aborted) {
-        if (!(error instanceof HostProblem)) this.logger.error('The assistant could not answer', error);
-        message.problem = error instanceof HostProblem ? error.message : programProblem('crashed', name);
+        if (!(error instanceof HostProblem)) this.logger.error('The assistant could not answer');
+        message.problem = error instanceof HostProblem ? conversation.secrets?.capture(error.message) : programProblem('crashed', name);
       }
     } finally {
       grant.revoke();
@@ -788,7 +806,6 @@ export class AssistantService implements OnModuleDestroy {
     }
   }
 
-  /** What the program is allowed to do with its key: read, and suggest. */
   private api(port: number, userId: number) {
     return new AgentApi(port, userId, { name: 'Assistant', rights: [] }, (message) => message);
   }
@@ -799,7 +816,7 @@ export class AssistantService implements OnModuleDestroy {
     while (!stop.signal.aborted && ['waiting', 'running'].includes(part.state) && Date.now() < deadline)
       await delay(150, undefined, { signal: stop.signal }).catch(() => undefined);
     if (stop.signal.aborted || ['waiting', 'running'].includes(part.state))
-      return 'The user now sees this suggestion in Orbis. Nothing has been changed yet. Do not suggest it again.';
+      return 'Still waiting for the person or task. End this answer. Orbis will resume from the result. Do not repeat this call.';
     if (conversation.suggestions[part.id]?.stage === 'resume') {
       delete conversation.suggestions[part.id];
       await this.save(conversation);
@@ -819,16 +836,27 @@ export class AssistantService implements OnModuleDestroy {
       interact: async (name: string, input: Record<string, unknown>): Promise<string> => {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
-        if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+        if (!isAppTool(name) && ++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
         if (isAppTool(name)) {
           const api = this.api(port, conversation.userId);
           const apps = this.apps();
           conversation.secrets ??= new Secrets();
-          if (!isRead(name, input)) {
+          if (name === 'app_request')
+            for (const key of ['json', 'form', 'headers', 'body']) {
+              if (input[key] !== undefined) input[key] = conversation.secrets.clean(input[key], String(input.app));
+            }
+          if (name === 'write_app_file') input.text = conversation.secrets.capture(String(input.text), String(input.app));
+          const { transfer } = conversation.secrets.references(name, input);
+          if (name === 'run_in_app' || name === 'run_on_server') {
+            const command = String(input.command);
+            if (conversation.secrets.capture(command) !== command) throw new ToolError('Supply secret references in stdin only.');
+          }
+          if (!isRead(name, input) || transfer) {
             const plan = await apps.plan(name, input, api, stop.signal);
             return person.suggest(name, input, plan, await subjectOf(input, api).catch(() => undefined));
           }
-          const value = await apps.run(name, input, api, conversation.secrets, stop.signal);
+          const result = await apps.run(name, conversation.secrets.resolve(name, input), api, conversation.secrets, stop.signal);
+          const value = conversation.secrets.clean(result, String(input.app));
           person.used(name, input, value);
           await this.save(conversation);
           return JSON.stringify(value);
@@ -900,7 +928,10 @@ export class AssistantService implements OnModuleDestroy {
         if (tool === 'control_all_apps' || tool === 'update_all_apps')
           throw new ToolError('Request each app separately so the person can decide and see its result.');
         const look = isReview(tool) ? await appearance(tool, String(input.id), this.api(port, conversation.userId)) : undefined;
-        const suggestion: Suggestion = { tool, input, plan: look?.plan ?? plan, era, review };
+        const transfer = conversation.secrets?.references(tool, input).transfer;
+        if (conversation.secrets && conversation.secrets.mask(JSON.stringify(input)) !== JSON.stringify(input))
+          throw new ToolError('Use secret references only.');
+        const suggestion: Suggestion = { tool, input, plan: look?.plan ?? plan, era, review, transfer };
         const card = await approval(id, suggestion, this.marketplace, this.api(port, conversation.userId), look?.subject ?? subject);
         if (look) card.appearance = look.appearance;
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
@@ -1096,7 +1127,7 @@ ${JSON.stringify({ requested, outcomes })}`,
         }
         if (task?.finishedAt || task?.status === 'interrupted' || task?.status === 'unconfirmed') {
           action.state = task.status === 'succeeded' ? 'done' : task.status === 'unconfirmed' ? 'unsure' : 'failed';
-          action.result = hideSecretLines(task.error || `Task ${taskId} ${task.status}.`);
+          action.result = hideSecretLines(conversation.secrets?.capture(task.error ?? '') || `Task ${taskId} ${task.status}.`);
           delete action.isTask;
           suggestion.stage = 'resume';
           await this.save(conversation);
@@ -1217,13 +1248,21 @@ ${JSON.stringify({ requested, outcomes })}`,
       if (isAppTool(tool)) {
         conversation.secrets ??= new Secrets();
         if (tool === 'run_on_server') this.logger.info(`Ask Orbis running as root: ${action.code}`);
-        const value = await this.apps().run(tool, input, api, conversation.secrets, signal, plan);
+        const value = await this.apps().run(tool, conversation.secrets.resolve(tool, input), api, conversation.secrets, signal, plan);
         action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
-        action.result = JSON.stringify(value);
+        action.result = JSON.stringify(conversation.secrets.clean(value, input.app ? String(input.app) : undefined));
       } else {
         const answer = isPower(tool)
           ? await sendPower(tool, input.plan, this.life.signal)
-          : await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
+          : await this.mcp.run(tool, input, {
+              userId,
+              name: 'Assistant',
+              access: 'full',
+              rights: [],
+              port,
+              confirmed: plan,
+              secrets: conversation.secrets,
+            });
         action.state = answer.isError ? 'failed' : 'done';
         action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
         const value = parsed(action.result);
@@ -1251,7 +1290,7 @@ ${JSON.stringify({ requested, outcomes })}`,
       action.state = suggestion.stage === 'dispatching' ? 'unsure' : 'failed';
       action.result =
         error instanceof ToolError || error instanceof HostProblem
-          ? hideSecretLines(error.message)
+          ? hideSecretLines(conversation.secrets?.capture(error.message) ?? error.message)
           : 'Orbis could not verify the result. Check the target before trying again.';
     } finally {
       if (this.watching.get(action.id) === stop) this.watching.delete(action.id);

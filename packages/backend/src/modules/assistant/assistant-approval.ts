@@ -192,6 +192,9 @@ export async function approval(
     return { label: words(label), value: safe };
   });
 
+  for (const name of new Set([...JSON.stringify(input).matchAll(/\{\{secret:([\w-]+)\}\}/g)].map((match) => match[1]))) {
+    details.push({ label: 'Private value', value: `{{secret:${name}}} → ${input.app ?? 'Server'}` });
+  }
   access.addresses = [...new Set(access.addresses)];
   access.network = [...new Set(access.network)];
   const changes = details
