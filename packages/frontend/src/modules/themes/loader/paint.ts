@@ -125,14 +125,17 @@ export function readColour(value: string): Rgba | null {
   return [red, green, blue, Math.round((alpha / 255) * 100) / 100];
 }
 
-/** The sheets of the theme have to be there already: its style may have changed the values of theme.json. */
-export function paint(root: HTMLElement, { id, glass, wallpaper }: { id: string; glass: boolean; wallpaper?: string | null }) {
+export function paletteNow(root: HTMLElement, glass: boolean, wallpaper?: string | null): Record<string, string> {
   const style = getComputedStyle(root);
-  const palette = {
+  return {
     ...paletteOf((name) => readColour(style.getPropertyValue(`--theme-${name}`).trim()), glass),
     // Glass shows the wallpaper once more, blurred.
     ...(wallpaper === undefined ? {} : { '--orbis-wallpaper-image': wallpaper ? `url("${wallpaper}")` : 'none' }),
   };
+}
+/** The sheets of the theme have to be there already: its style may have changed the values of theme.json. */
+export function paint(root: HTMLElement, { id, glass, wallpaper }: { id: string; glass: boolean; wallpaper?: string | null }) {
+  const palette = paletteNow(root, glass, wallpaper);
   for (const [name, value] of Object.entries(palette)) root.style.setProperty(name, value);
   root.dataset.orbisTheme = id;
   // On a picture the heading keeps its white with a shadow, which can be read on any of them.

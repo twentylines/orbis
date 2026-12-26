@@ -549,7 +549,7 @@ export class FreshAppStorage {
               runtime.Dead !== false ||
               !Number.isSafeInteger(runtime.Pid) ||
               Number(runtime.Pid) <= 0 ||
-              (isRecord(runtime.Health) && runtime.Health.Status !== 'healthy')
+              (isRecord(runtime.Health) && runtime.Health.Status !== 'healthy' && runtime.Health.Status !== 'starting')
             : !neverStarted(runtime)
         )
           throw fail();

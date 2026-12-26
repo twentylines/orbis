@@ -68,6 +68,11 @@ const opensBin = (node: unknown): boolean =>
       ((node.name === 'desktop.icon' && node.action === 'open-page' && Array.isArray(node.target) && node.target.join('') === 'bin') ||
         Object.values(node).some(opensBin));
 
+const showsWidgets = (node: unknown): boolean =>
+  Array.isArray(node)
+    ? node.some(showsWidgets)
+    : isRecord(node) && ((node.type === 'slot' && node.name === 'widgets') || Object.values(node).some(showsWidgets));
+
 /** The look, or one picture, font or sound, read out of its package. */
 export async function readPart(file: string, loaded: LoadedTheme, name: string): Promise<{ bytes: Buffer; type: string } | null> {
   if (name === lookName(loaded.lookHash)) return { bytes: loaded.look, type: 'application/json; charset=utf-8' };
@@ -456,11 +461,12 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     return decidedBy(manifest, { css, scheme, windows: manifest.presentation.pages === 'window' }).parts;
   }
 
-  /** Whether its desktop has a Recycle Bin, and with it icons that can be moved, removed and put back. */
-  async hasBin(who: number): Promise<boolean> {
+  /** What the desktop of its theme has: a Recycle Bin, and with it icons that can be moved, removed and put back, and widgets beside them. */
+  async desktopOf(who: number): Promise<{ bin: boolean; widgets: boolean }> {
     const { theme: id } = await this.current(who);
     const loaded = id === null ? null : await this.find(id, await this.installed());
-    return Boolean(loaded && !('reason' in loaded) && opensBin(JSON.parse(loaded.look.toString())));
+    const look = loaded && !('reason' in loaded) ? (JSON.parse(loaded.look.toString()) as unknown) : undefined;
+    return { bin: opensBin(look), widgets: showsWidgets(look) };
   }
 
   /** One file of a theme. Without a session, `reader` is the account that used this browser last, and only its theme exists. */

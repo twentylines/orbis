@@ -4,7 +4,7 @@ import { orbisAnswers } from '@/lib/orbis-answers';
 import { openSuspensionScreen } from '@/lib/suspension';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { sentinelReason, sentinelRequest } from '@/modules/settings/containers/sentinel-access';
-import { showOrbisOnce } from '../loader/saved-look';
+import { noteAsleep, showOrbisOnce } from '../loader/saved-look';
 import { openCover, rememberArrival } from './session-cover';
 
 const every = 1500;
@@ -17,6 +17,7 @@ export function showSuspended() {
   const { signal } = stop;
   let asked = 0;
   let overdue: number | undefined;
+  noteAsleep(true);
   const leave = () => {
     stop.abort();
     cover.end();

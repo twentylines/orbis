@@ -59,7 +59,7 @@ function ColourPreview({ colours, folded }: { colours: NonNullable<LookChange['c
     <div className="ask-palette" data-modes={modes.length}>
       {modes.map(({ mode, before, after }) => (
         <figure key={mode}>
-          <LookTile palette={arrived ? after : before} />
+          <LookTile palette={arrived ? after : before} wallpaper={(arrived ? colours.after : colours.before).wallpaper?.url} />
           <figcaption>
             <b>{modeNames[mode]}</b>
             <span>{paletteLabels.accent}</span>

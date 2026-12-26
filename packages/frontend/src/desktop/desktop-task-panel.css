@@ -535,6 +535,9 @@
   gap: 8px;
   margin-bottom: 20px;
 }
+:root[data-orbis-theme] .task-centre-detail-actions {
+  align-items: center;
+}
 .task-centre-detail-actions:empty {
   display: none;
 }

@@ -1,7 +1,7 @@
 import type { AssistantAction, AssistantApproval } from '@runtipi/common/schemas/assistant';
 import { builtInPalettes, palettesFrom } from '@runtipi/common/schemas/colour-palette';
 import type { LookChange, WallpaperView } from '@runtipi/common/schemas/look-change';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
 
@@ -10,7 +10,7 @@ vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () =>
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 afterEach(cleanup);
 
-const colours: LookChange['colours'] = {
+const colours: NonNullable<LookChange['colours']> = {
   before: { name: 'Graphite', modes: builtInPalettes('graphite') },
   after: { name: 'Purple', modes: palettesFrom('#7c3aed') },
 };
@@ -68,6 +68,20 @@ it('shows both palettes before and after instead of their values', () => {
   expect(card.textContent).not.toContain('#');
   expect(screen.getByRole('button', { name: 'Apply: Change the look' })).toBeTruthy();
   expect(screen.getByRole('button', { name: 'Cancel: Change the look' })).toBeTruthy();
+});
+
+it('draws the wallpaper that comes with new colours, and the greeting only without one', async () => {
+  const [before, after] = [colours.before, colours.after];
+  const pictures = (card: HTMLElement) => Array.from(card.querySelectorAll('.look-tile image'), (one) => one.getAttribute('href'));
+  const card = show({ colours: { before, after: { ...after, wallpaper: { name: 'Pink', url: '/pink.webp' } } } });
+  expect(pictures(card)).toEqual([]);
+  await waitFor(() => expect(pictures(card)).toEqual(['/pink.webp', '/pink.webp']));
+  expect(card.textContent).not.toContain('Good evening');
+  cleanup();
+  const plain = show({ colours: { before: { ...before, wallpaper: { name: 'Standard', url: '/sky.webp' } }, after } });
+  expect(pictures(plain)).toEqual(['/sky.webp', '/sky.webp']);
+  await waitFor(() => expect(pictures(plain)).toEqual([]));
+  expect(plain.textContent).toContain('Good evening');
 });
 
 it('leaves out the mode that stays as it is', () => {

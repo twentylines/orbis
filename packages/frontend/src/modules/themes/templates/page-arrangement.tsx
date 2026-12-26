@@ -128,9 +128,10 @@ export function createPageArrangement(
       elsewhere: liveNames,
     });
     const live = usePageReadings(names, base.lists.apps ?? noRows);
+    const thrown = listsBin ? (chosen.several?.bin ?? []).filter((id) => base.lists.bin?.some((row) => row.id === id)) : [];
     const scope: TemplateScope = {
       ...base,
-      values: { ...base.values, ...known(live.values) },
+      values: { ...base.values, ...known(live.values), ...(listsBin && { 'bin.selected': thrown.length }) },
       lists: { ...base.lists, ...live.lists },
       readings: live.readings,
       page: state,
@@ -143,6 +144,7 @@ export function createPageArrangement(
       const target = named ?? (app && actions[action as ActionName]?.target === 'app' ? `app:${app.urn}` : undefined);
       const category = target?.replace(/^category:/, '');
       if (action === 'open-page' && address && category?.startsWith(`${page}.`)) return () => void navigate(addressOf(category));
+      if (action === 'restore-icon' && target && thrown.length > 1 && thrown.includes(target)) return press({ action, target: thrown.join(' ') });
       if (action === 'set-view' && target) return () => controls.setView(target);
       if (action === 'toggle-part' && target) return () => controls.togglePart(target);
       return press({ action, ...(target && { target }) });

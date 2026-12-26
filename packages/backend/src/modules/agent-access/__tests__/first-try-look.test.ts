@@ -7,7 +7,7 @@ import { sameJson } from '@/common/values';
 import { hideSecretsDeep } from '../agent-secrets';
 import { readDesk, saveDesk } from '../desk';
 import { lookChanging } from '../look-tools';
-import { folder } from '../../themes/__tests__/theme-package.fixture';
+import { folder, png } from '../../themes/__tests__/theme-package.fixture';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.unmock('node:fs');
@@ -150,6 +150,29 @@ it('takes back the colours of a theme copy only while they are the ones it gave'
   expect((await desk.undo(green)).note).toContain('Their newer values were kept');
   expect(await accent()).toBe('#aa0000');
   expect((await look()).showing).toBe('Ocean');
+});
+
+it('says which wallpaper of a theme goes with new colours, before, while and after they show', async () => {
+  const pink = { id: 'pink', name: 'Pink', tokens: { accent: '#b93e75', background: '#a8557f' }, wallpaper: 'assets/pink.png' };
+  await desk.installTheme({ wallpaper: 'assets/hills.png', schemes: [pink] }, { 'assets/pink.png': png(), 'assets/hills.png': png(5, 5) });
+  await desk.use('choose_look', { look: 'xp' });
+  expect(await look()).toMatchObject({ wallpaper: 'Standard' });
+  const plan = (await desk.plan('change_colours', { colour: '#dc2626' })) as { effects: Values[]; look?: { colours?: { after: ColoursView } } };
+  expect(plan.effects).toContainEqual({ label: 'Wallpaper', value: 'Standard → Pink' });
+  expect(plan.look?.colours?.after.wallpaper?.url).toMatch(/^\/api\/themes\/files\/\w+\/assets\/pink\.png$/);
+  await desk.use('change_colours', { colour: '#dc2626' });
+  expect(await look()).toMatchObject({ showing: 'Orbis XP copy', wallpaper: 'Pink' });
+  const worn = async () => {
+    const copy = (await desk.themes.installed()).themes.find(({ id }) => id === 'orbis-xp-copy');
+    const loaded = copy && (await desk.themes.load(copy));
+    return loaded && 'manifest' in loaded ? loaded.manifest.wallpaper : undefined;
+  };
+  expect(await worn()).toBe('assets/pink.png');
+  const blue = await desk.use('change_colours', { colour: '#2563eb' });
+  expect(await look()).toMatchObject({ wallpaper: 'Standard' });
+  worked(await desk.undo(blue));
+  expect(await look()).toMatchObject({ wallpaper: 'Pink' });
+  expect(await worn()).toBe('assets/pink.png');
 });
 
 it.each(['default', 'normal', 'the original look', 'Orbis'])('back to normal: %s', async (words) => {

@@ -4,8 +4,9 @@ import { downloadLog } from './download-log';
 import { useLocalStorage } from '@uidotdev/usehooks';
 import clsx from 'clsx';
 import DOMPurify from 'dompurify';
-import { Fragment, memo, useEffect, useId, useRef } from 'react';
+import { Fragment, memo, useEffect, useId, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { Follow } from '@/desktop/ask-follow';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import './logs-terminal.css';
 
@@ -28,16 +29,15 @@ export const LogsTerminal = (props: Props) => {
   const id = useId();
   const [follow, setFollow] = useLocalStorage<boolean>('logs-follow', true);
   const [wrapLines, setWrapLines] = useLocalStorage<boolean>('logs-wraplines', false);
+  const [end] = useState(() => new Follow());
   const ref = useRef<HTMLPreElement>(null);
 
   const lastLogId = logs.length > 0 ? logs.at(-1)?.id : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: necessary to update the scroll when a new log is added
   useEffect(() => {
-    if (ref.current && follow) {
-      ref.current.scrollTop = ref.current.scrollHeight;
-    }
-  }, [lastLogId, follow]);
+    if (ref.current && follow) end.toEnd(ref.current);
+  }, [lastLogId, follow, end]);
 
   const updateMaxLines = (lines: number) => {
     const linesToKeep = Math.min(1000, Math.max(1, Number.isFinite(lines) ? Math.floor(lines) : 300));
@@ -54,7 +54,10 @@ export const LogsTerminal = (props: Props) => {
             className="form-check-input"
             type="checkbox"
             checked={follow}
-            onChange={() => setFollow(!follow)}
+            onChange={() => {
+              end.on = true;
+              setFollow(!follow);
+            }}
           />
           <span part="form.label" className="form-check-label">
             <WrapWords text={t('APP_LOGS_TAB_FOLLOW')} />
@@ -107,6 +110,7 @@ export const LogsTerminal = (props: Props) => {
           'wrap-lines': wrapLines,
         })}
         ref={ref}
+        onScroll={({ currentTarget }) => end.moved(currentTarget)}
         role="log"
         aria-label="Live log output"
         aria-live="off"

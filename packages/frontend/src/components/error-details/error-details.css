@@ -25,6 +25,10 @@
   border-radius: 10px;
   background: color-mix(in srgb, currentColor 7%, transparent);
 }
+:root[data-orbis-theme] .raw-error > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 32px;
+}
 .raw-error button.raw-error-text {
   display: block;
   box-sizing: border-box;

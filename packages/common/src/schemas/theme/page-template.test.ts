@@ -70,6 +70,21 @@ describe('page templates', () => {
     expect(check('{cpu.cores}', 'widget').messages).toHaveLength(1);
   });
 
+  it('knows the widgets of a desktop', () => {
+    const item = (action: string, more = '') => `<part name="menu.item" action="${action}" ${more}>Go</part>`;
+    const slot = '<slot name="widgets"/>';
+    expect(errors(slot, 'shell')).toEqual(errors('', 'shell'));
+    expect(errors(slot + slot, 'shell')).toContain('The slot "widgets" can only be there once, outside of lists and buttons.');
+    expect(errors(slot)).toHaveLength(1);
+    expect(
+      errors(`<if data="widget.sizes" above="1">${item('size-widget', 'target="large"')}</if>${item('refresh-widget')}{widget.title}`, 'menu.widget'),
+    ).toEqual([]);
+    expect(errors(item('size-widget', 'target="huge"'), 'menu.widget')).toHaveLength(1);
+    expect(errors(item('add-widget'), 'menu.desktop')).toEqual([]);
+    for (const action of ['remove-widget', 'refresh-widget']) expect(errors(item(action), 'menu.desktop')).toHaveLength(1);
+    expect(errors(item('remove-widget'))).toHaveLength(1);
+  });
+
   it('checks the actions that belong to one place', () => {
     const button = (action: string, more = '') => `<part name="button" action="${action}" ${more}>Go</part>`;
     expect(errors(button('check-updates'), 'page.updates')).toEqual([]);

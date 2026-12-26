@@ -60,6 +60,8 @@ export const ownPrefix = 'own.';
 /** The orders of sort-icons. */
 export const iconOrders = ['name', 'type', 'default'] as const;
 export type IconOrder = (typeof iconOrders)[number];
+/** The sizes of size-widget. */
+export const deskSizes = ['small', 'medium', 'large'] as const satisfies readonly WidgetSize[];
 
 export const limits = {
   files: 256,

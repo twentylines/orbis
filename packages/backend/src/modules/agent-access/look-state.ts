@@ -10,6 +10,7 @@ import {
 } from '@runtipi/common/schemas/colour-presets';
 import type { ColoursView } from '@runtipi/common/schemas/look-change';
 import { modeOfSurface } from '@runtipi/common/schemas/theme/decides';
+import { pictureFor } from '@runtipi/common/schemas/theme/pictures';
 import { isThemeCopy, type Palettes } from '@runtipi/common/schemas/theme/recolour';
 import { revisionOf } from '@/common/revision';
 import { isRecord, sameJson } from '@/common/values';
@@ -102,10 +103,14 @@ export function colourState(state: Seen, desk: LookDesk): ColoursView {
   }
   const palettes = state.recolour[theme] ?? info?.palettes;
   if (!palettes) return { name, theme, modes: {} };
-  if (info?.modes.length !== 1) return { name, theme, modes: palettes };
+  const { own = '', all = [] } = info?.wallpapers ?? {};
+  const chosen = info && pictureFor(all, own, info.usual.light, palettes.light);
+  const picture = all.find(({ wallpaper }) => wallpaper === chosen);
+  const wallpaper = picture && { wallpaper: { name: picture.name, ...(picture.url && { url: picture.url }) } };
+  if (info?.modes.length !== 1) return { name, theme, modes: palettes, ...wallpaper };
   // Its colours decide by themselves whether it is a light or a dark one.
   const mode = modeOfSurface(palettes.light.surface);
-  return { name, theme, modes: { [mode]: palettes[mode] } };
+  return { name, theme, modes: { [mode]: palettes[mode] }, ...wallpaper };
 }
 
 const modeWords = ({ theme, preferences }: Seen) =>
@@ -130,6 +135,7 @@ export function colourRows(before: Seen, after: Seen, desk: LookDesk, drawn: boo
     const [from, to] = [was.modes[turns ? wasOnly : mode], is.modes[mode]];
     if (from && to) for (const key of paletteKeys) add(`${paletteLabels[key]}, ${mode}`, from[key], to[key], drawn);
   }
+  if (was.wallpaper && is.wallpaper) add('Wallpaper', was.wallpaper.name, is.wallpaper.name);
   const own = ({ preferences }: Seen) => preferences.colours?.presets ?? [];
   const names = (state: Seen) =>
     own(state)

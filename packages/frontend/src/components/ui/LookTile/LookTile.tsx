@@ -5,12 +5,16 @@ import './LookTile.css';
 const paint = (palette: Palette) => Object.fromEntries(Object.entries(palette).map(([name, value]) => [`--look-${name}`, value])) as CSSProperties;
 
 /** A small desktop with a window: 320 by 200, in the colours of the palette. */
-export const LookTile = ({ palette }: { palette: Palette }) => (
+export const LookTile = ({ palette, wallpaper }: { palette: Palette; wallpaper?: string | undefined }) => (
   <svg className="look-tile" style={paint(palette)} viewBox="0 0 320 200" aria-hidden="true">
     <rect width="320" height="200" data-is="background" />
-    <text x="16" y="48" data-is="text" fontSize="14" fontWeight="700">
-      Good evening
-    </text>
+    {wallpaper ? (
+      <image href={wallpaper} width="320" height="200" preserveAspectRatio="xMidYMid slice" />
+    ) : (
+      <text x="16" y="48" data-is="text" fontSize="14" fontWeight="700">
+        Good evening
+      </text>
+    )}
     <rect x="16" y="62" width="112" height="98" rx="10" data-is="surface" />
     <rect x="28" y="76" width="46" height="6" rx="3" data-is="text" />
     <rect x="28" y="92" width="72" height="5" rx="2.5" data-is="muted" />

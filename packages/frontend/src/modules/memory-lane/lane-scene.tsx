@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { Spring, frameSeconds, smooth } from '@/desktop/spring';
-import { appsAround, flickTarget, keyTarget, wheelTravel, type Stop } from './lane-model';
+import { appsAround, flickTarget, keyTarget, passing, wheelTravel, type Stop } from './lane-model';
 import { MEMORY_LANE } from './memory-lane-name';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
@@ -55,7 +55,7 @@ function measure(vw: number, vh: number) {
   };
 }
 
-const BEHIND = 2;
+const BEHIND = 3;
 const AHEAD = 7;
 /** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
 const TRAVEL = 240;
@@ -233,6 +233,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const inside = useRef<HTMLDivElement>(null);
   const insideCam = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<number, HTMLDivElement>());
+  const past = useRef(new WeakMap<HTMLDivElement, number>());
   const laneRef = useRef(lane);
   laneRef.current = lane;
   const reducedRef = useRef(reduced);
@@ -240,6 +241,10 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const [trackHeight, setTrackHeight] = useState(0);
   const [hover, setHover] = useState<number | null>(null);
   const [menuHost, setMenuHost] = useState<HTMLDivElement | null>(null);
+  const host = useCallback((element: HTMLDivElement | null) => {
+    root.current = element;
+    setMenuHost(element);
+  }, []);
   const { stops, count, index, current, source } = lane;
   const motion = useRef({
     spread: new Spring(1, 170, 2 * 0.86 * Math.sqrt(170)),
@@ -251,6 +256,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     dragAt: 0,
     near: -1,
     snapTimer: 0,
+    glidedAt: Number.NEGATIVE_INFINITY,
+    steppedAt: Number.NEGATIVE_INFINITY,
     sky: null as LaneSky | null,
     leaving: false,
     entering: true,
@@ -317,55 +324,63 @@ export function LaneScene({ lane }: LaneSceneProps) {
   }, []);
 
   // ---------- one frame ----------
-  const render = useCallback(() => {
-    const geo = geometryRef.current;
-    const { travel } = laneRef.current;
-    const c = travel.value;
-    const e = motion.current.spread.value;
-    const d = motion.current.dive.value;
-    for (const [at, card] of cards.current) {
-      const depth = at - c;
-      if (depth <= -0.16 || depth > 6.5) {
-        if (card.style.visibility !== 'hidden') card.style.visibility = 'hidden';
-        continue;
+  const render = useCallback(
+    (seconds = 0) => {
+      const geo = geometryRef.current;
+      const { travel } = laneRef.current;
+      const c = travel.value;
+      const e = motion.current.spread.value;
+      const d = motion.current.dive.value;
+      let passes = false;
+      for (const [at, card] of cards.current) {
+        const pass = passing(at - c, reducedRef.current ? undefined : past.current.get(card), seconds, travel.velocity);
+        past.current.set(card, pass.past);
+        if (pass.late) passes = true;
+        const { depth } = pass;
+        if (pass.past >= 1 || depth > 6.5) {
+          if (card.style.visibility !== 'hidden') card.style.visibility = 'hidden';
+          continue;
+        }
+        if (card.style.visibility) card.style.visibility = '';
+        let opacity = 1;
+        if (pass.past > 0) opacity = (1 - pass.past) ** 2;
+        else if (depth > 4.9) opacity = Math.max(0, 1 - (depth - 4.9) / 1.6);
+        const z = (pass.late * geo.P * 2.2 - depth * (depth < 0 ? geo.P * 2.2 : geo.G)) * e;
+        card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
+        card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
+        const far = Math.max(0, depth) * e;
+        const dim = card.children[1] as HTMLElement | undefined;
+        const rim = card.children[2] as HTMLElement | undefined;
+        if (dim) dim.style.opacity = (far <= 0.001 ? 0 : Math.min(0.66, 0.05 + far * 0.12)).toFixed(3);
+        if (rim) rim.style.opacity = Math.max(0, 1 - Math.abs(depth) * 2.2).toFixed(3);
       }
-      if (card.style.visibility) card.style.visibility = '';
-      let opacity = 1;
-      if (depth < -0.02) opacity = Math.max(0, 1 + (depth + 0.02) / 0.14) ** 2;
-      else if (depth > 4.9) opacity = Math.max(0, 1 - (depth - 4.9) / 1.6);
-      const z = -depth * (depth < 0 ? geo.P * 2.2 : geo.G) * e;
-      card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
-      card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
-      const far = Math.max(0, depth) * e;
-      const dim = card.children[1] as HTMLElement | undefined;
-      const rim = card.children[2] as HTMLElement | undefined;
-      if (dim) dim.style.opacity = (far <= 0.001 ? 0 : Math.min(0.66, 0.05 + far * 0.12)).toFixed(3);
-      if (rim) rim.style.opacity = Math.max(0, 1 - Math.abs(depth) * 2.2).toFixed(3);
-    }
-    if (stage.current) stage.current.style.opacity = d > 0 ? (1 - smooth(0.25, 0.6, d)).toFixed(3) : '';
-    const chrome = d > 0 ? (1 - smooth(0, 0.35, d)).toFixed(3) : '';
-    for (const element of root.current?.querySelectorAll<HTMLElement>('.ml-chrome') ?? []) element.style.opacity = chrome;
-    renderDive(d);
-    motion.current.sky?.draw(
-      c,
-      travel.velocity + motion.current.dive.velocity * 4,
-      e,
-      { x: motion.current.pointer.cx, y: motion.current.pointer.cy },
-      reducedRef.current,
-    );
-    const vp = root.current?.querySelector<HTMLElement>('.ml-vp-in');
-    if (vp)
-      vp.style.transform = `translate(${(motion.current.pointer.cx * (geo.phone ? 2 : 5.5)).toFixed(2)}px, ${(motion.current.pointer.cy * (geo.phone ? 1.5 : 3.5)).toFixed(2)}px)`;
-    const near = Math.max(0, Math.min(laneRef.current.count - 1, Math.round(c)));
-    if (near !== motion.current.near) {
-      const was = motion.current.near;
-      motion.current.near = near;
-      cards.current.get(was)?.removeAttribute('data-front');
-      cards.current.get(near)?.setAttribute('data-front', '');
-      if (near !== laneRef.current.index) laneRef.current.setIndex(near);
-    }
-    renderRail(c);
-  }, [renderDive, renderRail]);
+      if (stage.current) stage.current.style.opacity = d > 0 ? (1 - smooth(0.25, 0.6, d)).toFixed(3) : '';
+      const chrome = d > 0 ? (1 - smooth(0, 0.35, d)).toFixed(3) : '';
+      for (const element of root.current?.querySelectorAll<HTMLElement>('.ml-chrome') ?? []) element.style.opacity = chrome;
+      renderDive(d);
+      motion.current.sky?.draw(
+        c,
+        travel.velocity + motion.current.dive.velocity * 4,
+        e,
+        { x: motion.current.pointer.cx, y: motion.current.pointer.cy },
+        reducedRef.current,
+      );
+      const vp = root.current?.querySelector<HTMLElement>('.ml-vp-in');
+      if (vp)
+        vp.style.transform = `translate(${(motion.current.pointer.cx * (geo.phone ? 2 : 5.5)).toFixed(2)}px, ${(motion.current.pointer.cy * (geo.phone ? 1.5 : 3.5)).toFixed(2)}px)`;
+      const near = Math.max(0, Math.min(laneRef.current.count - 1, Math.round(c)));
+      if (near !== motion.current.near) {
+        const was = motion.current.near;
+        motion.current.near = near;
+        cards.current.get(was)?.removeAttribute('data-front');
+        cards.current.get(near)?.setAttribute('data-front', '');
+        if (near !== laneRef.current.index) laneRef.current.setIndex(near);
+      }
+      renderRail(c);
+      return passes;
+    },
+    [renderDive, renderRail],
+  );
 
   // ---------- the loop: it only runs while something moves ----------
   const tick = useCallback(
@@ -387,7 +402,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         p.cy += (p.y - p.cy) * f;
         moving = true;
       }
-      render();
+      if (render(dt)) moving = true;
       if (root.current) root.current.dataset.moving = moving || motion.current.dragging ? '1' : '';
       // Leaving waits for the travel and the dive only; the pointer may still drift.
       if (!travelling && !motion.current.dragging && motion.current.onSettle) {
@@ -415,7 +430,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (reducedRef.current) {
         travel.snap();
         render();
-        if (was !== Math.round(travel.target)) stage.current?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        if (was === Math.round(travel.target)) return;
+        const now = performance.now();
+        // One soft change per movement. At every step of a scroll it would strobe.
+        if (now - motion.current.steppedAt > 400) stage.current?.animate([{ opacity: 0.35 }, { opacity: 1 }], { duration: 180, easing: 'ease-out' });
+        motion.current.steppedAt = now;
         return;
       }
       kick();
@@ -460,14 +479,28 @@ export function LaneScene({ lane }: LaneSceneProps) {
         { duration, easing, fill: 'forwards' },
       ),
     ];
-    element.querySelector('.ml-space')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' });
-    for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-strip'))
-      part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: duration * 0.55, easing: 'ease-out', fill: 'backwards' });
-    const spreadTimer = window.setTimeout(() => {
-      motion.current.spread.target = 1;
-      kick();
-    }, duration * 0.42);
+    const space = element.querySelector('.ml-space');
+    const starting = [
+      ...motion.current.held,
+      ...(space ? [space.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' })] : []),
+      ...[...element.querySelectorAll('.ml-head, .ml-rail, .ml-strip')].map((part) =>
+        part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: duration * 0.55, easing: 'ease-out', fill: 'backwards' }),
+      ),
+    ];
     let open = true;
+    let spreadTimer = 0;
+    // The first frame of the lane takes long. A shrink that already runs meanwhile would start with a jump.
+    for (const animation of starting) animation.pause();
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        if (!open || motion.current.leaving) return;
+        for (const animation of starting) animation.play();
+        spreadTimer = window.setTimeout(() => {
+          motion.current.spread.target = 1;
+          kick();
+        }, duration * 0.42);
+      }),
+    );
     const done = () => {
       if (!open) return;
       app.classList.remove('ml-lift');
@@ -543,7 +576,6 @@ export function LaneScene({ lane }: LaneSceneProps) {
         motion.current.held[0]?.finished.then(finish, finish);
       }, 140);
     };
-    if (travel.value > 4) travel.snap(3);
     travel.target = 0;
     travel.stiffness = TRAVEL;
     travel.damping = 2 * 0.8 * Math.sqrt(TRAVEL);
@@ -564,8 +596,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
     } else kick();
   }, [lane.view, kick, render]);
 
+  // Cards that were just added lie in front of everything until they are drawn, so this cannot wait for the next frame.
   // biome-ignore lint/correctness/useExhaustiveDependencies: New stops, a new front or a new rail height draw at once.
-  useEffect(() => {
+  useLayoutEffect(() => {
     lastRail.current = '';
     render();
     kick();
@@ -599,7 +632,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const { sheet, view, travel, count: total } = laneRef.current;
       if (sheet || view !== 'lane') return;
       event.preventDefault();
-      const { target, notch } = wheelTravel({ y: event.deltaY, x: event.deltaX, mode: event.deltaMode }, travel.target, total);
+      const gliding = event.timeStamp - motion.current.glidedAt < 200;
+      const { target, notch } = wheelTravel({ y: event.deltaY, x: event.deltaX, mode: event.deltaMode }, travel.target, total, gliding);
+      if (!notch) motion.current.glidedAt = event.timeStamp;
       window.clearTimeout(motion.current.snapTimer);
       if (notch || reducedRef.current) {
         goTo(Math.round(target));
@@ -783,10 +818,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       part="lane"
       className="ml"
       data-themed={theme ? '' : undefined}
-      ref={(element) => {
-        root.current = element;
-        setMenuHost(element);
-      }}
+      ref={host}
       role="dialog"
       aria-modal="true"
       aria-label={scopeName ? `${MEMORY_LANE}, ${scopeName}` : MEMORY_LANE}

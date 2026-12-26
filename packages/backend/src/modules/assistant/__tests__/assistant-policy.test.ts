@@ -109,6 +109,7 @@ it.each([
   ['change_bars', {}, true],
   ['set_wallpaper', {}, true],
   ['change_desktop_icons', {}, true],
+  ['change_desktop_widgets', {}, true],
   ['back_up_to_memory_lane', {}, false],
   ['save_desktop_preferences', { undo: true, preferences: { appearance: { wallpaperDim: 5 } }, clear: [['appLaunch', 'apps', 'a:b']] }, true],
   ['save_desktop_preferences', { preferences: { appearance: { textScale: 120 } } }, false],

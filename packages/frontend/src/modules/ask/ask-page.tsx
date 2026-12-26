@@ -4,11 +4,13 @@ import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, typ
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { Follow } from '@/desktop/ask-follow';
 import { usePageFrame } from '@/desktop/page-frame';
 import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
 import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
+import { rememberFirst } from '@/modules/themes/first-address';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
@@ -32,6 +34,7 @@ function ToTopBar() {
     // The bar listens once the whole page is there.
     const timer = window.setTimeout(() => {
       openAssistant();
+      rememberFirst();
       void navigate('/dashboard', { replace: true });
     });
     return () => window.clearTimeout(timer);
@@ -65,8 +68,8 @@ function AskWindow() {
 
   const fill = useRef<() => void>(undefined);
   fill.current = () => {
-    const { question, conversation, report } = takeWish();
-    if (report) {
+    const { question, conversation, now, report } = takeWish();
+    if (report || (now && question && ask.ai)) {
       ask.report(question, report);
       setListed(false);
     } else if (conversation) {
@@ -100,7 +103,12 @@ function AskWindow() {
     before.current = { waits, working: ask.working };
   }, [waits, ask.working, call]);
 
-  if (!ask.ai) return <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />;
+  if (!ask.ai)
+    return (
+      <Whole>
+        <Unready text="No AI tool is connected, so there is nobody to ask." openSettings={ask.openSettings} />
+      </Whole>
+    );
 
   const open = (id: string) => {
     ask.openConversation(id);
@@ -180,27 +188,20 @@ function Unready({ text, openSettings }: { text: string; openSettings: () => voi
 }
 
 function Conversation({ ask }: { ask: Ask }) {
-  const follow = useRef(true);
+  const [end] = useState(() => new Follow());
   const content = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const scroller = content.current?.parentElement;
     if (!content.current || !scroller || typeof ResizeObserver === 'undefined') return;
-    const observer = new ResizeObserver(() => {
-      if (follow.current) scroller.scrollTop = scroller.scrollHeight;
-    });
+    const observer = new ResizeObserver(() => end.toEnd(scroller));
     observer.observe(content.current);
     return () => observer.disconnect();
-  }, []);
+  }, [end]);
   // What somebody just asked is always in view.
-  if (ask.sent) follow.current = true;
+  if (ask.sent) end.on = true;
   const empty = !ask.messages.length && !ask.sent && !ask.problem;
   return (
-    <div
-      className="ask-room"
-      onScroll={({ currentTarget }) => {
-        follow.current = currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 48;
-      }}
-    >
+    <div className="ask-room" onScroll={({ currentTarget }) => end.moved(currentTarget)}>
       <div ref={content}>
         {empty ? (
           <p part="empty" className="ask-hint">

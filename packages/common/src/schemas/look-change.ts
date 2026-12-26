@@ -25,7 +25,13 @@ export type BarsView = { top: { id: string; name: string }[]; bottom: 'bar' | 'c
 /** An icon of a classic desktop. Without a place it flows behind the others. */
 export type IconView = { id: string; name: string; place?: [column: number, row: number]; binned?: true };
 /** The colours that show, by the name of the preset or theme. A theme can have one mode only. */
-export type ColoursView = { name: string; theme?: string; modes: Partial<Record<PaletteMode, Palette>> };
+export type ColoursView = {
+  name: string;
+  theme?: string;
+  modes: Partial<Record<PaletteMode, Palette>>;
+  /** The one that a theme brings for these colours. */
+  wallpaper?: { name: string; url?: string };
+};
 
 type Change<T> = { before: T; after: T };
 /** What a person would see differently. Only the parts that change are there. Pictures of it are drawn by the browser. */

@@ -256,6 +256,7 @@ export const localSettings = new Set([
   'change_bars',
   'set_wallpaper',
   'change_desktop_icons',
+  'change_desktop_widgets',
 ]);
 export const fullTools: Record<string, Tool> = Object.fromEntries(
   Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const, outside: !localSettings.has(name) }]),

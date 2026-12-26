@@ -4,6 +4,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { pageAddress } from '@/modules/widgets/template-actions';
 import { useLook } from '../active-look';
+import { combine, type Combine } from '../shell/icon-selection';
 
 /** What stays as somebody left it, per look and page of this browser. */
 type Kept = { view?: string; hidden?: string[]; folded?: string[] };
@@ -48,7 +49,8 @@ export type PageControls = {
   setView: (view: string) => void;
   togglePart: (name: string) => void;
   toggleFold: (name: string) => void;
-  choose: (items: string, id: string) => void;
+  /** `all` are the entries to choose at once. Only a list that takes several is asked for more than one. */
+  choose: (items: string, id: string, how?: Combine, all?: readonly string[]) => void;
   sort: (items: string, by: Sorting) => void;
   find: (items: string, what: { text?: string; category?: string }) => void;
   openTab: (id: number, tab: number) => void;
@@ -70,7 +72,7 @@ export function usePageState(
   const rows = useMemo(() => tabsIn(nodes), [nodes]);
   const [kept, setKept] = useState(() => readKept(place));
   const [picked, setPicked] = useState<Record<number, { tab: number; at: string }>>({});
-  const [chosen, setChosen] = useState<Record<string, string>>({});
+  const [chosen, setChosen] = useState<Record<string, readonly string[]>>({});
   const [sorted, setSorted] = useState<Record<string, Sorting>>({});
   const [found, setFound] = useState<Record<string, { text?: string; category?: string }>>({});
   const [asked, setAsked] = useState<string>();
@@ -98,15 +100,25 @@ export function usePageState(
       ),
     [rows, picked, current, page, key],
   );
+  const state = useMemo(
+    () => ({
+      tabs,
+      chosen: Object.fromEntries(Object.entries(chosen).map(([items, ids]) => [items, ids.at(-1) ?? ''])),
+      several: chosen,
+      sorted,
+      found,
+    }),
+    [tabs, chosen, sorted, found],
+  );
   return {
-    state: useMemo(() => ({ tabs, chosen, sorted, found }), [tabs, chosen, sorted, found]),
+    state,
     view: kept.view ?? 'default',
     hidden: kept.hidden ?? [],
     folded: kept.folded ?? [],
     setView: (view) => change((before) => ({ ...before, view })),
     togglePart: (part) => change((before) => ({ ...before, hidden: toggled(part, before.hidden) })),
     toggleFold: (part) => change((before) => ({ ...before, folded: toggled(part, before.folded) })),
-    choose: (items, id) => setChosen((before) => ({ ...before, [items]: id })),
+    choose: (items, id, how = 'only', all = [id]) => setChosen((before) => ({ ...before, [items]: [...combine(new Set(before[items]), all, how)] })),
     sort: (items, by) => setSorted((before) => ({ ...before, [items]: by })),
     find: (items, what) => setFound((before) => ({ ...before, [items]: { ...before[items], ...what } })),
     openTab: (id, tab) => {

@@ -81,6 +81,10 @@ test('follows the stylesheets of the document in their order and leaves nothing 
   await vi.waitFor(() =>
     expect(own()).toEqual(['/assets/limits.a-12345678.css?', '/assets/limits.b-12345678.css?', '/assets/limits.c-12345678.css?']),
   );
+  const waits = () => [...document.head.querySelectorAll('link[data-orbis-limits]')].map((link) => link.getAttribute('media'));
+  expect(waits()).toEqual(['not all', 'not all', 'not all']);
+  limits.apply();
+  expect(waits()).toEqual([null, null, null]);
   c.remove();
   await vi.waitFor(() => expect(own()).toHaveLength(2));
   limits.stop();

@@ -21,7 +21,7 @@ import { openAssistant } from '@/modules/assistant/assistant-access';
 import { copyText } from '@/lib/clipboard';
 import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-preferences';
 import { withoutPlaces } from '@/desktop/desktop-icons';
-import { iconAction, isIconAction, throwAway, type IconQuestion } from '@/modules/themes/shell/icon-actions';
+import { iconAction, isIconAction, takeOut, throwAway, type IconQuestion } from '@/modules/themes/shell/icon-actions';
 import { setIconOrder, useIconOrder } from '@/modules/themes/shell/icon-order';
 
 const pages: Record<string, string> = { home: '/dashboard', store: '/app-store' };
@@ -43,6 +43,7 @@ export type InstalledApp = MyAppsDto['installed'][number];
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
   | { kind: 'add-link'; app?: undefined }
+  | { kind: 'add-widget'; app?: undefined }
   | { kind: 'install'; urn: string; app?: undefined }
   | (IconQuestion & { app?: undefined })
   | { kind: 'update-all'; app?: undefined };
@@ -88,8 +89,10 @@ export function useTemplateActions(given?: ShellActions): {
   able: (action: string) => boolean;
   /** Whether a line that switches something is on now. Undefined for everything else. */
   ticked: (action: ViewAction) => boolean | undefined;
-  /** Puts an icon into the bin without asking, as dropping it there does. */
-  discard: (id: string) => void;
+  /** Puts icons into the bin without asking, as dropping them there does. */
+  discard: (ids: string[]) => void;
+  /** Puts icons from the bin where they were dropped. */
+  takeBack: (ids: string[], place: { x: number; y: number }) => void;
   question: ReactNode;
 } {
   const navigate = useNavigate();
@@ -98,12 +101,13 @@ export function useTemplateActions(given?: ShellActions): {
   const { apps: opened, openAs } = useOpenApps();
   const access = usePlatformAccess();
   const { user, userSettings, assistantReady } = useAppContext();
-  const asks = assistantReady === true && user.operator;
   const { preferences, update, resolvedMode } = useDesktopPreferences();
   const decided = useDecided();
   const around = useContext(ShellActionsContext);
   const shell = given ?? around;
   const outer = useContext(AskAppContext);
+  // Its window in a theme says what is missing and leads there.
+  const asks = user.operator && (assistantReady === true || Boolean(outer));
   const [asked, askHere] = useState<AppQuestion>();
   const { workspace } = preferences;
   const servers = useContext(ClusterContext)?.data?.servers;
@@ -265,7 +269,7 @@ export function useTemplateActions(given?: ShellActions): {
             if (workspace.desktopIcons?.places) icons.save(withoutPlaces(workspace.desktopIcons));
           };
         case 'open-assistant':
-          return asks ? () => openAssistant() : undefined;
+          return asks ? () => openAssistant(written, { now: Boolean(written) }) : undefined;
         case 'search':
           return () => openCommandSearch();
         case 'switch-mode':
@@ -310,7 +314,8 @@ export function useTemplateActions(given?: ShellActions): {
   return {
     press,
     able,
-    discard: (id) => throwAway(id, icons),
+    discard: (ids) => throwAway(ids, icons),
+    takeBack: (ids, place) => takeOut(ids, place, icons),
     ticked: ({ action, target }) => (action === 'toggle-sounds' ? sounds.enabled : action === 'sort-icons' ? target === order : undefined),
     question:
       asked?.app && (asked.kind === 'start' || asked.kind === 'stop' || asked.kind === 'restart') ? (

@@ -5,8 +5,7 @@
   "type": "module",
   "files": [
     "dist",
-    "package.json",
-    "README.md"
+    "package.json"
   ],
   "exports": {
     "./search": {

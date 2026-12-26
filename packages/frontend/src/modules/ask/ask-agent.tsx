@@ -225,6 +225,7 @@ export function Secret({ name, reveal }: { name: string; reveal: (name: string) 
       <button
         part="button"
         type="button"
+        data-wordless=""
         aria-label={value === undefined ? `Show ${label}` : `Copy ${label}`}
         onClick={() => {
           if (value === undefined)

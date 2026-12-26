@@ -247,6 +247,32 @@ it('sends an error once, in a conversation of its own, and keeps what was being 
   expect(sent('POST', '/messages')).toHaveLength(2);
 });
 
+it('sends a question that came from a search at once, with the usual mode, and starts anew for the next one', async () => {
+  status = { ...status, mode: 'auto' };
+  show();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+  const press = (words: string) => act(() => fillAskWindow(words, { now: true }));
+  press('Why is it slow?');
+  press('Why is it slow?');
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(1));
+  const body = JSON.parse(String(sent('POST', '/messages')[0]?.[1]?.body));
+  expect(body).toMatchObject({ text: 'Why is it slow?', mode: 'auto' });
+  expect(body.context).toBeUndefined();
+  expect(await question()).toHaveFocus();
+  await waitFor(() => expect(streams).toHaveLength(1));
+  press('And now?');
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(2));
+  expect(JSON.parse(String(sent('POST', '/messages')[1]?.[1]?.body)).conversation).toBeUndefined();
+});
+
+it('keeps a question from a search in the line while no AI tool is connected', async () => {
+  state.ready = false;
+  fillAskWindow('Why is it slow?', { now: true });
+  show();
+  expect(await screen.findByRole('button', { name: 'Open settings' })).toBeInTheDocument();
+  expect(sent('POST', '/messages')).toHaveLength(0);
+});
+
 it('asks about every change after an error, whatever was allowed before, and tells two tasks with the same error apart', async () => {
   status = { ...status, mode: 'full', allowsFull: true };
   show();

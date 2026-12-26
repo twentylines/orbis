@@ -132,7 +132,7 @@ export class ThemesController {
       ...(await this.store.current(account)),
       decides: await this.store.decides(account),
       manage: request.user?.operator === true,
-      ...(request.agent && { bin: await this.store.hasBin(account) }),
+      ...(request.agent && (await this.store.desktopOf(account))),
     };
   }
 

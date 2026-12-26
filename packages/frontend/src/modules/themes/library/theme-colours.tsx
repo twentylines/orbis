@@ -99,7 +99,11 @@ export function ThemeColourSetting({ theme, scheme }: { theme: InstalledTheme; s
     <section className="appearance-section" aria-labelledby={id}>
       <div>
         <h2 id={id}>Theme colours</h2>
-        <p>{isCopy ? 'Pictures of the theme keep their colours.' : `Make a copy of ${theme.name} to change its colours. The theme itself stays.`}</p>
+        <p>
+          {isCopy
+            ? 'The wallpaper follows when the theme has one that fits. Icons keep their colours.'
+            : `Make a copy of ${theme.name} to change its colours. The theme itself stays.`}
+        </p>
       </div>
       <div className="appearance-preset-controls">
         {isCopy ? (

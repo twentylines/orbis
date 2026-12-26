@@ -12,6 +12,7 @@ import { usePageFrame } from '@/desktop/page-frame';
 import { own, TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import type { MenuLine } from '../shell/menu-lines';
 import { drawBarPart, MenuRow } from '../shell/bar-parts';
+import { combineOf, type Combine } from '../shell/icon-selection';
 import { statusOf, type Part } from '../shell/shell-parts';
 import type { PageControls } from './page-state';
 import { categoryName } from './theme-scope';
@@ -51,20 +52,33 @@ export function neighbour(entries: readonly HTMLElement[], from: HTMLElement, ke
 
 /** One click chooses, two open. A finger opens with the second tap. */
 function entryProps(choice: Choice, first: boolean, choose: PageControls['choose'], open: (() => void) | undefined) {
-  const take = () => choose(choice.items, choice.id);
+  const take = (how?: Combine) => choose(choice.items, choice.id, how);
+  /** Icons in the Recycle Bin can go back together. */
+  const several = choice.items === 'bin';
   return {
     'data-choice': choice.id,
     tabIndex: choice.chosen || first ? 0 : -1,
     onClick: (event: MouseEvent<HTMLElement>) => {
       if ((event.target as Element).closest('button, a, input, select')) return;
       if (choice.chosen && (event.nativeEvent as PointerEvent).pointerType === 'touch') open?.();
-      take();
+      take(several ? combineOf(event) : undefined);
     },
-    onContextMenu: take,
+    onContextMenu: () => (several && choice.chosen ? undefined : take()),
     onDoubleClick: (event: MouseEvent<HTMLElement>) => {
       if (!(event.target as Element).closest('button, a, input, select')) open?.();
     },
     onKeyDown: (event: KeyboardEvent<HTMLElement>) => {
+      if (several && event.target === event.currentTarget && combineOf(event) === 'toggle' && event.key.toLowerCase() === 'a') {
+        const all = [...(event.currentTarget.closest('[data-choices]')?.querySelectorAll<HTMLElement>('[data-choice]') ?? [])];
+        choose(
+          choice.items,
+          choice.id,
+          'add',
+          all.flatMap(({ dataset }) => dataset.choice ?? []),
+        );
+        event.preventDefault();
+        return;
+      }
       if (event.target !== event.currentTarget || event.ctrlKey || event.metaKey || event.altKey) return;
       if (event.key === 'Enter' && open) open();
       else if (event.key === ' ') take();
@@ -73,7 +87,7 @@ function entryProps(choice: Choice, first: boolean, choose: PageControls['choose
         const next = neighbour(entries, event.currentTarget, event.key);
         if (!next) return;
         next.focus();
-        if (next.dataset.choice) choose(choice.items, next.dataset.choice);
+        if (next.dataset.choice) choose(choice.items, next.dataset.choice, several && event.shiftKey ? 'add' : 'only');
       }
       event.preventDefault();
     },

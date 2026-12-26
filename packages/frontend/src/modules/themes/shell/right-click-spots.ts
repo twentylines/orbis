@@ -1,7 +1,17 @@
 import type { menuTemplates } from '@runtipi/common/schemas/theme/registry';
 
 export type MenuName = (typeof menuTemplates)[number];
-export type Found = { name: MenuName; app?: string; window?: string; icon?: string; title?: string; removed?: boolean };
+export type Found = {
+  name: MenuName;
+  app?: string;
+  window?: string;
+  icon?: string;
+  /** All of them, when several are chosen. */
+  icons?: string[];
+  title?: string;
+  removed?: boolean;
+  widget?: string;
+};
 
 /** Somewhere the menu of the browser is the one that helps. An app in its frame never gets here. */
 const fields = 'input, textarea, select, [contenteditable="true"], [contenteditable=""], iframe';
@@ -15,6 +25,8 @@ export const barePlace = (target: Element) =>
 export function spotOf(target: Element): Found | null | undefined {
   if (target.closest(fields)) return undefined;
   const data = (name: string) => target.closest<HTMLElement>(`[data-${name}]`)?.dataset;
+  const widget = target.closest<HTMLElement>('[data-desk-widget]');
+  if (widget) return { name: 'menu.widget', widget: widget.dataset.deskWidget ?? '', title: widget.getAttribute('aria-label') || 'Widget' };
   const icon = data('icon')?.icon;
   const app = data('app')?.app;
   if (app) return { name: 'menu.app', app, ...(icon && { icon }) };

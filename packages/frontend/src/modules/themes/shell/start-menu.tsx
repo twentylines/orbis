@@ -33,6 +33,7 @@ export const defaultStart: readonly TemplateNode[] = [
     part('start.separator'),
     part('start.all', [part('start.all.label', [words('All apps')])]),
     entry([], words('Search'), { action: 'search' }),
+    entry([], words('Ask Orbis'), { action: 'open-assistant' }),
     part('start.separator'),
     entry([], words('Log out'), { action: 'log-out' }),
   ]),

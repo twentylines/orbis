@@ -2,7 +2,7 @@ import { resolveTemplate, type TemplateScope, type ViewNode } from '@runtipi/com
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { ApprovedWidget, WidgetContent } from '@runtipi/common/schemas/widgets';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { memo, type ReactNode, useMemo, useState } from 'react';
+import { createContext, memo, type ReactNode, useContext, useMemo, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
@@ -42,6 +42,8 @@ const foldedWidgets = (): string[] => {
     return [];
   }
 };
+/** Sets apart the places where the same widget can be folded. Home has none. */
+export const FoldContext = createContext('');
 /** Only a theme with a button for it folds widgets, so this stays with the browser like the theme itself. */
 function useFold(key: string) {
   const [folded, setFolded] = useState(() => foldedWidgets().includes(key));
@@ -62,7 +64,7 @@ type Stale = { at?: number | undefined; reason?: string | undefined };
 type TileProps = { id: string; name: string; size: WidgetSize; header: Header; stale?: Stale | undefined; children: ReactNode };
 /** The frame every widget stands in. Nothing reaches over its edge, whatever the styles of the widget say. */
 function Tile({ id, name, size, header: { icon, title, detail, tint, caption }, stale, children }: TileProps) {
-  const { folded, fold } = useFold(`${id}:${size}`);
+  const { folded, fold } = useFold(`${useContext(FoldContext)}${id}:${size}`);
   const [open, setOpen] = useState(false);
   const from = stale?.at ? when(stale.at) : 'Old';
   return (

@@ -3,6 +3,7 @@ import {
   actions,
   appActions,
   appLists,
+  deskSizes,
   iconOrders,
   belongsTo,
   contractVersion,
@@ -718,11 +719,13 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
                 ? `Use it inside <repeat items="${targetLists[kind]?.[0]}">.`
                 : kind === 'order'
                   ? `Write target="${iconOrders.join('", "')}".`
-                  : kind === 'view'
-                    ? 'Write a name of your own such as target="classic", or "default".'
-                    : kind === 'part'
-                      ? 'Write target="page.side".'
-                      : 'Write a page such as target="store".',
+                  : kind === 'size'
+                    ? `Write target="${deskSizes.join('", "')}".`
+                    : kind === 'view'
+                      ? 'Write a name of your own such as target="classic", or "default".'
+                      : kind === 'part'
+                        ? 'Write target="page.side".'
+                        : 'Write a page such as target="store".',
           );
           return null;
         }
@@ -745,6 +748,12 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
           } else if (kind === 'order') {
             if (!(iconOrders as readonly string[]).includes(to.value)) {
               report(to, `Icons cannot be ordered by "${to.value}".`, `Use ${iconOrders.join(', ')}.`);
+              return null;
+            }
+            target = [to.value];
+          } else if (kind === 'size') {
+            if (!(deskSizes as readonly string[]).includes(to.value)) {
+              report(to, `A widget of the desktop cannot be "${to.value}".`, `Use ${deskSizes.join(', ')}.`);
               return null;
             }
             target = [to.value];

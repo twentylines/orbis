@@ -19,8 +19,9 @@ export function limitValues({ control, shadow, letters, ...sizes }: OwnLimits, s
   return `:root{${own.join(';')}}${control === undefined ? '' : `@media ${pointed}{:root{--limit-control:${control}px}}`}`;
 }
 
-/** Loads the limits of every stylesheet in the document, also of those that come with a page later. Without the values above they change nothing. */
-export function followLimits(document: Document): { ready: Promise<unknown>; stop: () => void } {
+/** Loads the limits of every stylesheet in the document, also of those that come with a page later. Until `apply` they wait without effect, because the page before is still on the screen. */
+export function followLimits(document: Document): { ready: Promise<unknown>; apply: () => void; stop: () => void } {
+  let applies = false;
   const build = (globalThis as { __reactRouterManifest?: { version?: string } }).__reactRouterManifest?.version ?? '';
   const own = new Map<string, { link: HTMLLinkElement; loaded: Promise<unknown> }>();
   const follow = () => {
@@ -37,6 +38,7 @@ export function followLimits(document: Document): { ready: Promise<unknown>; sto
         link.rel = 'stylesheet';
         link.href = `${limits}?${build}`;
         link.setAttribute(limitMark, '');
+        if (!applies) link.media = 'not all';
         const loaded = new Promise((resolve) => {
           link.onload = resolve;
           link.onerror = resolve;
@@ -69,6 +71,10 @@ export function followLimits(document: Document): { ready: Promise<unknown>; sto
   watch.observe(document.head, { childList: true });
   return {
     ready: Promise.all([...own.values()].map(({ loaded }) => loaded)),
+    apply: () => {
+      applies = true;
+      for (const { link } of own.values()) link.removeAttribute('media');
+    },
     stop: () => {
       watch.disconnect();
       for (const { link } of own.values()) link.remove();

@@ -290,6 +290,7 @@ export async function loadTheme(
       chrome.source.asset = asset;
       session.source.asset = asset;
       limited ??= limit(document);
+      limited?.apply();
       if (!sheets.length) sheets.push(...dress(document));
     },
     hide() {

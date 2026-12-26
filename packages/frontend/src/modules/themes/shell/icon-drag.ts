@@ -1,31 +1,50 @@
-import { useEffect, useRef, type PointerEvent } from 'react';
+import { useEffect, useEffectEvent, useRef, useState, type PointerEvent } from 'react';
+import { canGo, iconsHere } from './icon-selection';
+import { followDrag, swallowClick } from './pointer-drag';
 import { barePlace } from './right-click-spots';
 
 export const binIcon = 'page:bin';
-export type DropOn = { bin: true } | { x: number; y: number } | null;
+export type Spot = { x: number; y: number };
+export type DropOn = { bin: true } | Spot | null;
 
-function dropAt(x: number, y: number, self: Element): DropOn {
+function dropAt(x: number, y: number, self?: Element): DropOn {
   const target = document.elementFromPoint(x, y);
   const icon = target?.closest('[data-icon]');
-  if (icon === self) return { x, y };
+  if (icon && icon === self) return { x, y };
   if (icon?.getAttribute('data-icon') === binIcon || target?.closest('[data-window="page:bin"]')) return { bin: true };
-  return target && (icon || barePlace(target)) ? { x, y } : null;
+  return target && (icon || target.closest('[data-desk-widget]') || barePlace(target)) ? { x, y } : null;
 }
 
-/** The icon itself stays while a pale copy follows the pointer. Escape gives up. */
+function copyOf(icon: HTMLElement) {
+  const { left, top, width, height } = icon.getBoundingClientRect();
+  const copy = icon.cloneNode(true) as HTMLElement;
+  for (const name of ['data-icon', 'data-pick', 'data-app', 'aria-pressed', 'style']) copy.removeAttribute(name);
+  copy.setAttribute('aria-hidden', 'true');
+  copy.tabIndex = -1;
+  copy.dataset.dragging = 'true';
+  copy.classList.add('shell-dragged');
+  Object.assign(copy.style, { position: 'fixed', left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` });
+  return copy;
+}
+
+/** The icons themselves stay while pale copies follow the pointer. Escape gives up. */
 export function useIconDrag({
   id,
   movable,
-  removable,
+  group,
+  hold,
   over,
   drop,
 }: {
   id: string | undefined;
   movable: boolean;
-  removable: boolean;
+  /** Everything that goes along with this icon, itself first. */
+  group: (id: string) => string[];
+  /** A finger scrolls here, so it has to rest before it carries the icon away. */
+  hold: boolean;
   /** Whether letting go now would throw it away. */
   over: (bin: boolean) => void;
-  drop: (id: string, place: NonNullable<DropOn>) => void;
+  drop: (ids: string[], place: NonNullable<DropOn>) => void;
 }) {
   const stop = useRef<(() => void) | undefined>(undefined);
   const moved = useRef(false);
@@ -34,82 +53,39 @@ export function useIconDrag({
     moved.current = false;
     if (!id || !movable || down.button !== 0 || !down.isPrimary) return;
     const icon = down.currentTarget;
-    const { pointerId, pointerType, clientX, clientY } = down;
+    const { clientX, clientY } = down;
     const box = icon.getBoundingClientRect();
-    const slack = pointerType === 'touch' ? 8 : 4;
-    let copy: HTMLElement | undefined;
+    let ids = [id];
+    let copies: HTMLElement[] = [];
     const place = (event: globalThis.PointerEvent): DropOn => {
       const found = dropAt(event.clientX, event.clientY, icon);
-      return found && 'bin' in found && !removable ? null : found;
-    };
-    const listening = new AbortController();
-    const end = () => {
-      stop.current = undefined;
-      listening.abort();
-      copy?.remove();
-      icon.style.cursor = '';
-      if (icon.hasPointerCapture(pointerId)) icon.releasePointerCapture(pointerId);
-      over(false);
+      return found && 'bin' in found && !ids.some(canGo) ? null : found;
     };
     stop.current?.();
-    stop.current = end;
-    const on = { signal: listening.signal, capture: true };
-    window.addEventListener(
-      'pointermove',
-      (event) => {
-        if (event.pointerId !== pointerId) return;
-        const [x, y] = [event.clientX - clientX, event.clientY - clientY];
-        if (!copy) {
-          if (Math.hypot(x, y) < slack) return;
-          moved.current = true;
-          icon.setPointerCapture(pointerId);
-          copy = icon.cloneNode(true) as HTMLElement;
-          for (const name of ['data-icon', 'data-app', 'style']) copy.removeAttribute(name);
-          copy.setAttribute('aria-hidden', 'true');
-          copy.tabIndex = -1;
-          copy.dataset.dragging = 'true';
-          copy.classList.add('shell-dragged');
-          Object.assign(copy.style, {
-            position: 'fixed',
-            left: `${box.left}px`,
-            top: `${box.top}px`,
-            width: `${box.width}px`,
-            height: `${box.height}px`,
-          });
-          icon.parentElement?.append(copy);
-        }
-        copy.style.translate = `${x}px ${y}px`;
+    stop.current = followDrag(icon, down, {
+      hold,
+      begin: () => {
+        moved.current = true;
+        const here = iconsHere();
+        ids = group(id).filter((one) => here.get(one)?.dataset.icon);
+        copies = ids.map((one) => copyOf(here.get(one) as HTMLElement));
+        icon.parentElement?.append(...copies);
+      },
+      move: (x, y, event) => {
+        for (const copy of copies) copy.style.translate = `${x}px ${y}px`;
         const found = place(event);
         icon.style.cursor = found ? 'default' : 'no-drop';
         over(Boolean(found && 'bin' in found));
       },
-      on,
-    );
-    window.addEventListener(
-      'pointerup',
-      (event) => {
-        if (event.pointerId !== pointerId) return;
-        const found = copy && place(event);
+      end: (event) => {
+        const found = event && place(event);
         const middle = found && 'x' in found ? { x: found.x - clientX + box.left + box.width / 2, y: found.y - clientY + box.top + 10 } : found;
-        end();
-        if (middle) drop(id, middle);
+        for (const copy of copies) copy.remove();
+        icon.style.cursor = '';
+        over(false);
+        if (middle) drop(ids, middle);
       },
-      on,
-    );
-    window.addEventListener('pointercancel', end, on);
-    // Otherwise the browser takes a quick drag for a flick and swallows the next tap.
-    window.addEventListener('touchmove', (event) => copy && event.cancelable && event.preventDefault(), { ...on, passive: false });
-    window.addEventListener('blur', end, { signal: listening.signal });
-    window.addEventListener(
-      'keydown',
-      (event) => {
-        if (event.key !== 'Escape' || !copy) return;
-        event.preventDefault();
-        event.stopPropagation();
-        end();
-      },
-      on,
-    );
+    });
   };
   /** Letting go of a dragged icon is no click on it. */
   const dragged = () => {
@@ -118,4 +94,57 @@ export function useIconDrag({
     return was;
   };
   return { start, dragged };
+}
+
+/** The entries of a list in the bin that are chosen together with this one. */
+export function chosenWith(entry: HTMLElement): string[] {
+  const id = entry.dataset.removed ?? '';
+  const chosen = [...(entry.closest('[data-window]')?.querySelectorAll<HTMLElement>('[data-removed]') ?? [])].filter((one) =>
+    one.matches('[aria-current="true"], [aria-selected="true"]'),
+  );
+  return chosen.includes(entry) ? [id, ...chosen.flatMap((one) => (one === entry ? [] : [one.dataset.removed ?? '']))] : [id];
+}
+
+export type Carried = Spot & { ids: string[] };
+/** Icons from the window of the Recycle Bin, on their way to the desktop. Only the desktop takes them, everywhere else they go back. */
+export function useBinDrag(on: boolean, drop: (ids: string[], place: Spot) => void) {
+  const [carried, setCarried] = useState<Carried>();
+  const copy = useRef<HTMLDivElement>(null);
+  const put = useEffectEvent(drop);
+  useEffect(() => {
+    if (!on) return;
+    let stop: (() => void) | undefined;
+    const start = (down: globalThis.PointerEvent) => {
+      const { target, button, isPrimary, clientX, clientY } = down;
+      const entry = target instanceof Element ? target.closest<HTMLElement>('[data-window="page:bin"] [data-removed]') : null;
+      if (!entry?.dataset.removed || button !== 0 || !isPrimary || (target as Element).closest('a, input, select')) return;
+      let ids: string[] = [];
+      stop = followDrag(entry, down, {
+        hold: true,
+        begin: () => {
+          ids = chosenWith(entry);
+          setCarried({ ids, x: clientX, y: clientY });
+        },
+        move: (x, y, { clientX, clientY }) => {
+          if (copy.current) copy.current.style.translate = `${x}px ${y}px`;
+          const found = dropAt(clientX, clientY);
+          entry.style.cursor = found && 'x' in found ? 'default' : 'no-drop';
+        },
+        end: (event) => {
+          entry.style.cursor = '';
+          setCarried(undefined);
+          if (!event) return;
+          swallowClick();
+          const found = dropAt(event.clientX, event.clientY);
+          if (found && 'x' in found) put(ids, found);
+        },
+      });
+    };
+    document.addEventListener('pointerdown', start);
+    return () => {
+      document.removeEventListener('pointerdown', start);
+      stop?.();
+    };
+  }, [on]);
+  return { carried, copy };
 }

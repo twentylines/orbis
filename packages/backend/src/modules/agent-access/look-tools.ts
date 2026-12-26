@@ -125,7 +125,7 @@ async function recolourTheme(desk: Desk, change: PaletteChange, colour: unknown,
   const seen = fixes.filter(({ mode }) => shown.modes.includes(mode));
   if (theme.isCopy) {
     next.recolour = { ...next.recolour, [id]: painted };
-    return { next, note: joined(mended(seen), 'Pictures inside of the theme keep their colours.') };
+    return { next, note: joined(mended(seen), 'The wallpaper follows when the theme has one that fits. Icons keep their colours.') };
   }
   const copy = nameOfCopy(
     theme,
@@ -138,7 +138,7 @@ async function recolourTheme(desk: Desk, change: PaletteChange, colour: unknown,
     next,
     note: joined(
       mended(seen),
-      `${theme.name} stays as it was. These colours are in ${copy.name}, which stays in your themes. Pictures inside of the theme keep their colours.`,
+      `${theme.name} stays as it was. These colours are in ${copy.name}, which stays in your themes. The wallpaper follows when the theme has one that fits. Icons keep their colours.`,
     ),
   };
 }
@@ -279,6 +279,7 @@ export const lookReading: Record<string, Omit<Tool, 'access'>> = {
         ...(worn
           ? { theme: { id: worn.id, name: worn.name, scheme: theme.scheme ?? 'standard' }, preset_without_theme: shownColours(preferences) }
           : { preset: presetName(shownPreset(preferences) ?? preferences.preset) }),
+        ...(shown.wallpaper && { wallpaper: shown.wallpaper.name }),
         ...(shown.theme && !worn?.isCopy && { changing_colours: 'makes a copy of the theme' }),
         can_choose: {
           default: 'The plain Orbis look',
