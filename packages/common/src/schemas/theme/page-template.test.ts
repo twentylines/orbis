@@ -128,6 +128,23 @@ describe('page templates', () => {
     expect(viewText(list ? [list] : [])).toContain('Çelik here');
   });
 
+  it('leaves out a tab with nothing but modules that are absent', () => {
+    const { nodes } = check(
+      '<tabs><tab label="Logs"> <div><module name="app.logs"/></div></tab><tab label="Mixed"><module name="app.files"/>and words</tab><tab label="About"><module name="app.about"/></tab></tabs>',
+      'page.app',
+    );
+    const at = (page: PageState) => {
+      const [view] = resolveTemplate(nodes, scope(page), createFormat({ hour12: false, locale: 'en-GB' }));
+      return view?.type === 'tabs' ? [view.open, view.tabs.map(({ absent }) => Boolean(absent))] : [];
+    };
+    const absent = new Set(['app.logs', 'app.files']);
+    expect(at({})).toEqual([0, [false, false, false]]);
+    expect(at({ absent })).toEqual([1, [true, false, false]]);
+    expect(at({ absent, tabs: { 0: 2 } })).toEqual([2, [true, false, false]]);
+    expect(JSON.stringify(openTabs(nodes, { absent }))).toContain('app.files');
+    expect(at({ absent: new Set(['app.logs', 'app.files', 'app.about']) })).toEqual([1, [true, false, true]]);
+  });
+
   it('reads nothing for a closed tab', () => {
     const { nodes } = check(
       `<tabs><tab label="One">${table}</tab><tab label="Two">{memory.used as kilobytes}, {uptime.seconds as clock}</tab></tabs>`,

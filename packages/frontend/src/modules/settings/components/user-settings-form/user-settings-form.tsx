@@ -261,7 +261,7 @@ export const UserSettingsForm = (props: IProps) => {
         {advancedSettings && (
           <div>
             <div className="d-flex mb-2">
-              <IconAdjustmentsCode className="me-2" />
+              <IconAdjustmentsCode part="section.icon" className="me-2" />
               <h2 className="text-2xl font-bold mb-0">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE')}</h2>
             </div>
             <p className="mb-4">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE')}</p>

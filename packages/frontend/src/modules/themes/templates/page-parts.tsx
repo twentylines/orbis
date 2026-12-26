@@ -147,7 +147,8 @@ function TabsView({ node, controls, host }: { node: TabRow; controls: PageContro
       onValueChange={(value) => controls.openTab(id, Number(value))}
     >
       <Tabs.List part="tab.list" data-side={side}>
-        {tabs.map(({ label, icon }, at) => {
+        {tabs.map(({ label, icon, absent }, at) => {
+          if (absent) return null;
           const address = icon && host.asset(icon);
           return (
             // biome-ignore lint/suspicious/noArrayIndexKey: The tabs of a template never change their places.
@@ -320,10 +321,27 @@ function SideGroup({ node, controls, children }: { node: Part; controls: PageCon
   );
 }
 
+/** An entry can grow when it is chosen. Only its own list may move for that, never the window or the desktop. */
+function reveal(entry: HTMLElement) {
+  for (let list = entry.parentElement; list; list = list.parentElement) {
+    if (!/auto|scroll/.test(getComputedStyle(list).overflowY)) continue;
+    const [here, there] = [entry.getBoundingClientRect(), list.getBoundingClientRect()];
+    const above = here.top - there.top;
+    list.scrollTop += above < 0 ? above : Math.min(above, Math.max(0, here.bottom - there.bottom));
+    return;
+  }
+}
+
 function ListEntry({ node, controls, line, children }: { node: Part; controls: PageControls; line: MenuLine | null; children: ReactNode }) {
   const place = useRef<HTMLDivElement>(null);
   const shared = { part: 'list.item', ...statusOf(node.row), ...own(node.classes) };
   const { choice } = node;
+  const chosen = choice?.chosen;
+  const before = useRef(chosen);
+  useLayoutEffect(() => {
+    if (chosen && !before.current && place.current) reveal(place.current);
+    before.current = chosen;
+  }, [chosen]);
   if (choice)
     return (
       // biome-ignore lint/a11y/useSemanticElements: An entry can hold buttons, which a list box or a button could not.

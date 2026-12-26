@@ -23,6 +23,8 @@ export type PageState = {
   chosen?: Record<string, string>;
   sorted?: Record<string, Sorting>;
   found?: Record<string, { text?: string; category?: string }>;
+  /** Modules this page does not have now. A tab that holds nothing else is left out. */
+  absent?: ReadonlySet<string>;
 };
 export type TemplateTypes = { values: Record<string, ValueType>; lists: Record<string, Record<string, ValueType>> };
 export type FormatValue = (value: WidgetValue, type: ValueType, as?: Writing) => string;
@@ -88,7 +90,7 @@ export type ViewNode = { key: string } & (
       id: number;
       side?: true;
       classes: string[];
-      tabs: { label: string; icon?: string; categories?: string[] }[];
+      tabs: { label: string; icon?: string; categories?: string[]; absent?: true }[];
       open: number;
       children: ViewNode[];
     }
@@ -183,11 +185,27 @@ function pageLists(nodes: readonly TemplateNode[], scope: TemplateScope) {
 }
 
 /** The tab of each row of tabs that is open now, without what the others hold, so that nothing is read for them. */
+/** Whether there would be nothing in a tab but modules that are absent. */
+function holdsNothing(nodes: readonly TemplateNode[], absent: ReadonlySet<string>): boolean {
+  let modules = 0;
+  const empty = (list: readonly TemplateNode[]): boolean =>
+    list.every((node) => {
+      if (node.type === 'text') return node.text.every((piece) => typeof piece === 'string' && !piece.trim());
+      if (node.type === 'module') return absent.has(node.name) && ++modules > 0;
+      return node.type === 'element' && node.tag !== 'img' && empty(node.children);
+    });
+  return empty(nodes) && modules > 0;
+}
+function tabsOf({ id, children }: Extract<TemplateNode, { type: 'tabs' }>, { tabs = {}, absent }: PageState = {}) {
+  const empty = children.map((tab) => Boolean(absent?.size) && 'children' in tab && holdsNothing(tab.children, absent as ReadonlySet<string>));
+  const wanted = Math.min(tabs[id] ?? 0, children.length - 1);
+  return { empty, open: empty[wanted] ? Math.max(0, empty.indexOf(false)) : wanted };
+}
 export function openTabs(nodes: readonly TemplateNode[], page: PageState = {}): TemplateNode[] {
   return nodes.map((node) => {
     if (!('children' in node)) return node;
     if (node.type !== 'tabs') return { ...node, children: openTabs(node.children, page) };
-    const open = Math.min(page.tabs?.[node.id] ?? 0, node.children.length - 1);
+    const { open } = tabsOf(node, page);
     return { ...node, children: node.children.map((tab, at) => (at === open || !('children' in tab) ? tab : { ...tab, children: [] })) };
   });
 }
@@ -254,7 +272,7 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
         }
         case 'tabs': {
           const tabs = node.children.filter((child) => child.type === 'tab');
-          const open = Math.min(scope.page?.tabs?.[node.id] ?? 0, tabs.length - 1);
+          const { open, empty } = tabsOf(node, scope.page);
           return [
             {
               key,
@@ -262,7 +280,12 @@ export function resolveTemplate(nodes: readonly TemplateNode[], scope: TemplateS
               id: node.id,
               ...(node.side && { side: true as const }),
               classes: node.classes ?? [],
-              tabs: tabs.map(({ label, icon, categories }) => ({ label: write(label), ...(icon && { icon }), ...(categories && { categories }) })),
+              tabs: tabs.map(({ label, icon, categories }, at) => ({
+                label: write(label),
+                ...(icon && { icon }),
+                ...(categories && { categories }),
+                ...(empty[at] && { absent: true as const }),
+              })),
               open,
               children: walk(tabs[open]?.children ?? [], row, `${key}.${open}.`),
             },

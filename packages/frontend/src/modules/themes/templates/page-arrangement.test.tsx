@@ -170,3 +170,26 @@ test('what a template opens with its own button is not listed again, and a place
   fireEvent.mouseDown(tabs.getByRole('tab', { name: 'Rest' }), { button: 0 });
   expect(tabs.container.querySelector('.page-more')).toBeTruthy();
 });
+
+test('a chosen entry that grows is moved into view in its own list, and nothing around the list moves', () => {
+  const arrangement = arrange(
+    '<repeat items="categories" selects="none"><part name="list.item">{title}<if data="selected"> and its buttons</if></part></repeat>',
+  );
+  const view = render(
+    <div data-testid="around" style={{ overflowY: 'hidden' }}>
+      <div data-testid="list" style={{ overflowY: 'auto' }}>
+        <Settings arrangement={arrangement} />
+      </div>
+    </div>,
+    { wrapper: MemoryRouter },
+  );
+  const [list, around] = [view.getByTestId('list'), view.getByTestId('around')];
+  const entry = view.container.querySelectorAll<HTMLElement>('[data-choice]')[2] as HTMLElement;
+  const box = (top: number, bottom: number) => () => ({ top, bottom }) as DOMRect;
+  list.getBoundingClientRect = box(0, 100);
+  entry.getBoundingClientRect = () => (entry.textContent?.includes('buttons') ? box(80, 140)() : box(80, 100)());
+  fireEvent.click(entry);
+  expect(entry.textContent).toContain('buttons');
+  expect(list.scrollTop).toBe(40);
+  expect(around.scrollTop).toBe(0);
+});

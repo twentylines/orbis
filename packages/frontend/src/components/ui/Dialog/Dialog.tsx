@@ -299,7 +299,8 @@ const DialogContent = ({
             <DialogCloseContext.Provider value={{ disabled: closeDisabled, inHeader: hasHeader, hidden: hideClose }}>
               {Template ? (
                 <Template danger={destructive} sign={destructive || type === 'warning' ? 'warning' : type === 'info' ? 'info' : 'question'}>
-                  {children}
+                  <DialogEndContext.Provider value={end}>{children}</DialogEndContext.Provider>
+                  <div ref={setEnd} className="orbis-dialog-end" />
                 </Template>
               ) : (
                 <>

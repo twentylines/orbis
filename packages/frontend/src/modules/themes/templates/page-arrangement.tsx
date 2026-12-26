@@ -101,7 +101,11 @@ export function createPageArrangement(
       addressOf,
       catalogue && current && current !== 'apps' && current !== 'themes' ? current : undefined,
     );
-    const { state, view: chosenView, hidden } = controls;
+    const { state: chosen, view: chosenView, hidden } = controls;
+    const state = useMemo(() => {
+      const absent = new Set(modules.flatMap((module) => (module.available ? [] : [`${page}.${module.id}`])));
+      return absent.size ? { ...chosen, absent } : chosen;
+    }, [chosen, modules]);
     const opened = useMemo(() => openTabs(nodes, state), [nodes, state]);
     const names = useMemo(() => new Set([...namesIn(opened), ...lively]), [opened]);
     const windowNames = useWindowNames();

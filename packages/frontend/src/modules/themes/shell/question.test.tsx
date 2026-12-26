@@ -99,6 +99,25 @@ test('question.html writes the heading and the explanation, and the answers keep
   expect(yes).toHaveBeenCalledOnce();
 });
 
+test('the answers come after everything else, wherever Orbis has them', () => {
+  function Update() {
+    return (
+      <Dialog open>
+        <DialogContent kind="question" aria-describedby={undefined}>
+          <DialogTitle>Update Paper</DialogTitle>
+          <ActionConfirmationChoices cancelLabel="Cancel" confirmLabel="Update" onCancel={() => undefined} onConfirm={yes} />
+          <p>The changes could not be loaded.</p>
+        </DialogContent>
+      </Dialog>
+    );
+  }
+  render(<QuestionFormContext.Provider value={form('dialog', template)}>{<Update />}</QuestionFormContext.Provider>);
+  const answer = screen.getByRole('button', { name: 'Update' });
+  expect(screen.getByText('The changes could not be loaded.').compareDocumentPosition(answer)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  fireEvent.click(answer);
+  expect(yes).toHaveBeenCalledOnce();
+});
+
 test('words that change or go away do so in the template too', () => {
   const shape = form('dialog', template);
   const view = ask(shape);

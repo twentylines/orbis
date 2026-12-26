@@ -68,13 +68,13 @@ export const pageCategories: Partial<Record<PageId, Categories>> = {
 
 /** An app whose window is its own. Its name takes the place of {app.title}. */
 export const appTitle = '{app.title}';
-const appAt = (pathname: string) => /^\/apps\/((?!servers\/)[^/]+(?:\/[^/]+)?)$/.exec(pathname)?.[1];
+const appAt = (pathname: string) => /^\/(?:apps\/((?!servers\/)[^/]+(?:\/[^/]+)?)|app-store\/([^/]+\/[^/]+))$/.exec(pathname)?.slice(1).find(Boolean);
 
 export function windowTarget(location: PageLocation, opensInWindows: (page: PageId) => boolean, names: WindowNames = {}): WindowTarget | null {
   const page = pageAt(location.pathname);
   if (!page) return null;
   const app = names.app && appAt(location.pathname);
-  if (app && app !== 'create') return { key: `app.${app}`, page, app, title: names.app?.title ?? appTitle };
+  if (app && app !== 'create') return { key: `app.${app}`, page: 'apps', app, title: names.app?.title ?? appTitle };
   const title = names[page]?.title ?? pageLabel(page);
   const categories = pageCategories[page];
   const current = categories && opensInWindows(page) ? categories.current(location) : null;

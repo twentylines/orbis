@@ -347,3 +347,26 @@ body:has(.theme-shell) .desktop-search-query {
 :root[data-orbis-theme]:not(#o#o#o) [part~="form.actions"]:empty {
   display: none;
 }
+/* However wide a theme makes the title and the tools of an app window, its close button stays inside. */
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-bar {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-heading {
+  min-width: 0;
+  flex-shrink: 1000;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls {
+  min-width: 0;
+  max-width: 100%;
+  flex-shrink: 1;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.tool"] {
+  min-width: 0;
+  flex-shrink: 1000;
+  overflow: hidden;
+}
+:root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.button.close"] {
+  flex-shrink: 0;
+}

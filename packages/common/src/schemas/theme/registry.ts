@@ -459,6 +459,11 @@ const named = {
   'window.icon': { about: 'The small icon in the title bar.', template: { in: frame } },
   'window.label': { about: 'The name in the title bar.', template: { in: frame } },
   'window.controls': { about: 'The group of window buttons.', template: { in: frame, once: true } },
+  'window.tool': {
+    about:
+      'A button of an app window beside those three: help, settings, layout, new tab. It is a button too. When it gets tight these shrink first.',
+    states: ['open', 'disabled'],
+  },
   'window.button.minimise': { about: 'Minimises the window.', states: ['active', 'disabled'] },
   'window.button.maximise': { about: 'Maximises the window or puts it back.', states: ['active', 'maximised', 'disabled'] },
   'window.button.close': { about: 'Closes the window.', states: ['active', 'disabled'], essential: true },
@@ -657,8 +662,8 @@ const named = {
   },
   category: { about: 'One category of a page as a card, line or icon.', states: ['selected', 'disabled'], pieces: item, essential: true },
   app: { about: 'One app as a card, line or icon.', states: ['selected', 'warning', ...status], pieces: item, essential: true },
-  section: { about: 'A titled part of a page.', pieces: ['title'] },
-  card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['title'], template: { in: anywhere } },
+  section: { about: 'A titled part of a page.', pieces: ['icon', 'title'] },
+  card: { about: 'A framed group of related things.', states: ['selected'], pieces: ['icon', 'title'], template: { in: anywhere } },
 
   widget: {
     about:

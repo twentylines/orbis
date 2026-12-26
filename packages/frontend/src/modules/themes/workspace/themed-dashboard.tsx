@@ -13,8 +13,8 @@ import {
 } from 'react';
 import { NavigationType, UNSAFE_DataRouterContext, UNSAFE_LocationContext } from 'react-router';
 import { IconLogout } from '@tabler/icons-react';
-import { useQuery } from '@tanstack/react-query';
-import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
+import { useQueries } from '@tanstack/react-query';
+import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RestartUpdateCover, useLogout } from '@/components/layouts/dashboard/session';
 import { useStartupComplete } from '@/components/startup/startup-boundary';
@@ -158,13 +158,16 @@ function usePageWorkspace(look: Look) {
 /** The window of one app carries its name as soon as it is known. */
 function useAppNames(workspace: PageWorkspace, windows: readonly PageWindowState[]) {
   const unnamed = windows.filter(({ app, title }) => app && title.includes(appTitle));
-  const installed = useQuery({ ...getInstalledAppsOptions(), enabled: unnamed.length > 0, staleTime: 15_000 }).data?.installed;
+  const found = useQueries({
+    queries: unnamed.map(({ app = '' }) => {
+      const parts = app.split('/').map(decodeURIComponent).reverse();
+      return { ...getAppOptions({ path: { urn: parts[1] ? parts.join(':') : `${parts[0]}:_user` } }), retry: false, staleTime: 15_000 };
+    }),
+  });
   useEffect(() => {
-    if (!installed) return;
-    for (const { key, app = '', title } of unnamed) {
-      const id = app.split('/').map(decodeURIComponent).reverse().join(':');
-      const name = installed.find(({ info }) => info.urn === id || info.urn === `${id}:_user`)?.info.name;
-      workspace.named(key, title.replace(appTitle, name ?? id.split(':')[0] ?? id));
+    for (const [at, { data, isError }] of found.entries()) {
+      const { key, app = '', title } = unnamed[at] as PageWindowState;
+      if (data || isError) workspace.named(key, title.replace(appTitle, data?.info.name ?? decodeURIComponent(app.split('/').at(-1) ?? app)));
     }
   });
 }
