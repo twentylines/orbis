@@ -126,7 +126,9 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
       <DialogHeader>
         <DialogTitle>Publish {name}?</DialogTitle>
       </DialogHeader>
-      <DialogDescription>{data?.by ? `${data.by} asks. Then everybody can install it.` : 'Then everybody can install it.'}</DialogDescription>
+      <DialogDescription>
+        {refused ? 'It cannot be published yet.' : data?.by ? `${data.by} asks. Then everybody can install it.` : 'Then everybody can install it.'}
+      </DialogDescription>
       <div part="dialog.body" className="orbis-dialog-section theme-publish-body" data-pictures={data?.pictures.length ? '' : undefined}>
         {data?.pictures.length ? <Pictures name={name} urls={data.pictures} /> : null}
         <div className="theme-publish-words" aria-busy={isFetching || undefined}>

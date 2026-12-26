@@ -1,6 +1,10 @@
 body .theme-publish.orbis-dialog-content :is(.modal-header, .modal-footer) {
   padding-inline: var(--orbis-dialog-gutter);
 }
+.theme-publish.orbis-dialog-content > p.modal-body,
+.theme-publish.orbis-dialog-content > .modal-body {
+  padding-block: 0 16px;
+}
 .theme-publish.orbis-dialog-content[data-size="xl"] {
   max-width: 1040px;
 }
@@ -60,7 +64,10 @@ body .theme-publish.orbis-dialog-content :is(.modal-header, .modal-footer) {
 .theme-publish-warning > p {
   display: grid;
   grid-template-columns: 20px minmax(0, 1fr);
-  gap: 10px;
+  gap: 8px;
+}
+.theme-publish-warning > p > span {
+  text-box: normal;
 }
 .theme-publish-warning > p > svg {
   height: 1lh;
