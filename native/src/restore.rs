@@ -202,6 +202,7 @@ pub enum Source<'a> {
     File(&'a Backup, &'a Key),
     /// A moment in the history.
     Moment(&'a str),
+    External(&'a str, &'a crate::history::recovery::Selection),
 }
 
 /// What was unpacked, and where.
@@ -359,7 +360,7 @@ impl Restorer<'_> {
         let state = &self.place.state;
         let mut record = self.claim(match source {
             Source::File(backup, _) => &backup.id,
-            Source::Moment(id) => id,
+            Source::Moment(id) | Source::External(id, _) => id,
         })?;
         let id = record.change.id.clone();
         if let (Source::Moment(moment), Some(app)) = (source, record.change.extra.get("app")) {
@@ -416,7 +417,14 @@ impl Restorer<'_> {
         record.step("open", Duration::from_secs(3600))?;
         let summary = match source {
             Source::File(backup, key) => self.open_file(record, backup, key, &near, &apps, &data)?,
-            Source::Moment(id) => self.open_moment(record, id, &near, &apps, &data)?,
+            Source::Moment(id) => self.open_moment(
+                record,
+                Moment::open(&self.root, &self.place.state, id)?,
+                &near,
+                &apps,
+                &data,
+            )?,
+            Source::External(id, selected) => self.open_moment(record, selected.open(id)?, &near, &apps, &data)?,
         };
         self.prepare(record, near, apps, data, summary)
     }
@@ -468,14 +476,21 @@ impl Restorer<'_> {
 
     /// Tells what going back would replace, or why it cannot be done. Nothing is changed.
     pub fn look(&self, moment: &str, app: Option<&str>) -> io::Result<Value> {
+        self.inspect(Moment::open(&self.root, &self.place.state, moment)?, app)
+    }
+
+    pub fn inspect(&self, moment: Moment, app: Option<&str>) -> io::Result<Value> {
         let data = backup::app_data(self.docker, &self.root)?;
         let worker = self.worker();
-        let moment = Moment::open(&self.root, &self.place.state, moment)?;
-        let (version, bytes) = match app {
-            Some(app) => (moment.version(app)?, self.fits_app(&worker, &moment, &data, app)?),
+        let (version, bytes, media) = match app {
+            Some(app) => (
+                moment.version(app)?,
+                self.fits_app(&worker, &moment, &data, app)?,
+                false,
+            ),
             None => {
                 let (summary, bytes) = self.fits(&moment, &data)?;
-                (summary.orbis, bytes)
+                (summary.orbis, bytes, summary.media)
             }
         };
         let mut now = worker.present(&data)?;
@@ -488,6 +503,7 @@ impl Restorer<'_> {
             "orbis": version,
             "installed": crate::cli::installed(&self.root),
             "bytes": bytes,
+            "media": media,
             "apps": Vec::from_iter(apps.into_iter().map(|(_, about)| about)),
             // They were added later, so they and their data would be gone.
             "gone": now,
@@ -503,8 +519,14 @@ impl Restorer<'_> {
         }
     }
 
-    fn open_moment(&self, record: &mut Record, id: &str, near: &Path, apps: &Path, data: &Path) -> io::Result<Summary> {
-        let moment = Moment::open(&self.root, &self.place.state, id)?;
+    fn open_moment(
+        &self,
+        record: &mut Record,
+        moment: Moment,
+        near: &Path,
+        apps: &Path,
+        data: &Path,
+    ) -> io::Result<Summary> {
         let (summary, total) = self.fits(&moment, data)?;
         self.make_room(record, &[near, apps])?;
         moment.unpack(near, apps, &mut |done| self.show(record, done, total))?;

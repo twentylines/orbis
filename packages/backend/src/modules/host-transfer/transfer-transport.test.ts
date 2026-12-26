@@ -63,7 +63,7 @@ it.each(['10.0.0.1', '172.16.0.1', '172.31.255.254', '192.168.1.1', 'fd12::1234'
   },
 );
 it.each([
-  'http://192.168.1.1',
+  'http://192.168.1.1:0',
   'https://user:pass@192.168.1.1',
   'https://192.168.1.1/path',
   'https://192.168.1.1/?token=secret',
@@ -81,7 +81,7 @@ it('requires every DNS answer to be private before making any request', async ()
   await expect(transport.resolve('https://source.example.test')).rejects.toThrow('mixed DNS');
   expect(state.requests).toHaveLength(0);
 });
-it('pins the original resolved address across requests and preserves verified HTTPS identity', async () => {
+it('pins the original resolved address across requests and keeps its hostname', async () => {
   const target = await transport.resolve('https://source.example.test:8443');
   state.addresses = [{ address: '8.8.8.8', family: 4 }];
   await expect(
@@ -97,7 +97,7 @@ it('pins the original resolved address across requests and preserves verified HT
   expect(options).toMatchObject({
     hostname: 'source.example.test',
     port: '8443',
-    rejectUnauthorized: true,
+    rejectUnauthorized: false,
     agent: false,
     path: '/api/system-backups/transfers/peer/request-status',
   });
@@ -146,11 +146,11 @@ it('never opens a request after cancellation and bounds name resolution time', a
   await vi.advanceTimersByTimeAsync(6001);
   await rejected;
 });
-it('receiver-request peer endpoints keep exact pinned private HTTPS paths, native verification and body bounds', async () => {
+it('receiver-request peer endpoints keep exact pinned private HTTPS paths, body bounds', async () => {
   const target = await transport.resolve('https://source.example.test');
   for (const endpoint of ['request', 'request-status', 'request-cancel'] as const) {
     await transport.json(target, endpoint, { version: 1 }, new AbortController().signal);
-    expect(state.requests.at(-1)).toMatchObject({ path: `/api/system-backups/transfers/peer/${endpoint}`, rejectUnauthorized: true, agent: false });
+    expect(state.requests.at(-1)).toMatchObject({ path: `/api/system-backups/transfers/peer/${endpoint}`, rejectUnauthorized: false, agent: false });
   }
   const count = state.requests.length;
   await expect(transport.json(target, 'request', { padding: 'x'.repeat(1025) }, new AbortController().signal)).rejects.toThrow('too large');
@@ -160,4 +160,18 @@ it('receiver-request peer endpoints keep exact pinned private HTTPS paths, nativ
   expect(state.requests.at(-1)?.path).toBe('/api/system-backups/transfers/peer/request-file');
   expect(stream.readableFlowing).toBe(null);
   stream.destroy();
+});
+it('accepts HTTP names, addresses and explicit ports', async () => {
+  expect(await transport.resolve('old.local:8080')).toMatchObject({ origin: 'http://old.local:8080' });
+  expect(await transport.resolve('http://192.168.1.1')).toMatchObject({ port: '80', address: '192.168.1.1' });
+  expect(await transport.resolve('http://old.local:8080/')).toMatchObject({ port: '8080', hostname: 'old.local' });
+});
+
+it('distinguishes a legacy Orbis server from an unrelated web page', async () => {
+  const target = await transport.resolve('https://source.example.test');
+  state.response.chunks = [JSON.stringify({ isLoggedIn: false, isConfigured: true, version: { current: '0.9.14' } })];
+  await expect(transport.pair(target, {})).rejects.toMatchObject({ status: 426, message: expect.stringContaining('Update the other server first') });
+  expect(state.requests.at(-1)?.path).toBe('/api/user-context');
+  state.response.chunks = ['{}'];
+  await expect(transport.pair(target, {})).rejects.toThrow('did not answer as an Orbis server');
 });

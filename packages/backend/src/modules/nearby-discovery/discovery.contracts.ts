@@ -16,7 +16,8 @@ const expiresAt = type('string <= 40').narrow((value) => Number.isFinite(Date.pa
 const origin = type('string').pipe.try((value) => {
   const url = transferOrigin(value);
   const host = url.hostname.replace(/^\[|\]$/g, '');
-  if (url.origin.length > 240 || url.port === '0' || (isIP(host) && !privateTransferAddress(host))) throw new Error('Invalid discovery origin');
+  if (url.protocol !== 'https:' || url.origin.length > 240 || url.port === '0' || (isIP(host) && !privateTransferAddress(host)))
+    throw new Error('Invalid discovery origin');
   return url.origin;
 });
 

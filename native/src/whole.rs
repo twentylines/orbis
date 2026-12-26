@@ -674,6 +674,54 @@ fn go_back(server: &Server) -> Work<'_> {
 }
 
 #[test]
+fn setup_restores_from_another_disk_or_stays_fresh_at_every_cut() {
+    fn setup(server: &Server) -> Work<'_> {
+        let old = Server::new("previous");
+        let disk = old.folder.join("external");
+        fs::create_dir(&disk).unwrap();
+        let folder = disk.to_str().unwrap();
+        old.write("state/desktop/1.json", r#"{"serverName":"Home"}"#);
+        old.backups().move_history(Some(folder)).unwrap();
+        let run = remember(&old, |id| old.worker().run("history", id));
+        let key = old.backups().history_key().unwrap()["key"].text().to_owned();
+        let found = crate::history::recovery::find(Some(folder)).unwrap();
+        let (mut session, list) = crate::history::recovery::Session::new(1, found["folders"][0].text(), &key).unwrap();
+        assert_eq!(list["moments"][0]["serverName"], "Home");
+        assert!(list["moments"][0]["bytes"].as_u64().unwrap() > 0);
+        assert!(session.select(&run.id, true).is_err());
+        server.inventory(json!([]));
+        for app in ["photos", "notes"] {
+            server.docker.force_remove(&server.fake.id(app).unwrap()).unwrap();
+        }
+        for folder in ["apps/store", "app-data/store", "user-config/store"] {
+            fs::remove_dir_all(server.root.join(folder)).unwrap();
+        }
+        server.write("state/marker", "fresh");
+        server.write("state/settings.json", r#"{"port":2}"#);
+        let source = session.select(&run.id, false).unwrap();
+        let review = server.restorer().inspect(source.open(&run.id).unwrap(), None).unwrap();
+        assert_eq!(review["apps"].each().count(), 2);
+        session.checked = Some(run.id.clone());
+        let source = session.select(&run.id, true).unwrap();
+        assert!(session.select(&run.id, true).is_err());
+        Box::new(move || {
+            let _disk = &old;
+            server.put(&run.id, None, &Source::External(&run.id, &source))
+        })
+    }
+    everywhere("setup", setup, |server| {
+        assert_eq!(server.read("state/marker"), "before");
+        assert_eq!(server.read("app-data/store/photos/picture"), "before");
+        assert_eq!(server.album(), "before");
+        assert!(server.root.join("state/accounts-replaced").exists());
+        assert!(!server.place.state.join("history.key").exists());
+        assert!(!server.root.join("backups/history-place.json").exists());
+        let apps: Value = serde_json::from_str(&server.read("state/restored-apps.json")).unwrap();
+        assert_eq!(apps, json!({"ready":true,"apps":["photos:store"]}));
+    });
+}
+
+#[test]
 fn going_back_in_the_history_works_or_never_happened_wherever_it_is_cut() {
     everywhere("back", go_back, Server::assert_restored);
 }
@@ -2266,4 +2314,40 @@ fn apps_are_handed_over_for_certain_or_the_restore_is_not_over() {
     assert!(over);
     let apps: Value = serde_json::from_slice(&fs::read(&list).unwrap()).unwrap();
     assert_eq!(apps, json!({ "ready": true, "apps": ["photos:store"] }));
+}
+
+#[test]
+fn setup_opens_only_the_chosen_history_until_the_disk_changes() {
+    use crate::history::recovery::{Session, find};
+    let old = Server::new("setup-disk");
+    let disk = old.folder.join("connected");
+    fs::create_dir(&disk).unwrap();
+    let folder = disk.to_str().unwrap();
+    assert!(find(Some(folder)).is_err());
+    assert!(!disk.join("orbis-history").exists());
+    old.backups().move_history(Some(folder)).unwrap();
+    let run = remember(&old, |id| old.worker().run("history", id));
+    let key = old.backups().history_key().unwrap()["key"].text().to_owned();
+    assert!(Session::new(1, folder, "wrong").is_err());
+    crate::fake::mount(&disk);
+    let found = find(None).unwrap();
+    assert!(
+        found["folders"]
+            .each()
+            .any(|entry| entry == &json!(disk.join("orbis-history")))
+    );
+    let (mut session, _) = Session::new(1, folder, &key).unwrap();
+    let selected = session.select(&run.id, false).unwrap();
+    let fresh = Server::new("setup-fresh");
+    let host = fresh.backups();
+    let opened = host.open_history(1, folder, &key).unwrap();
+    let token = opened["history"].text();
+    assert!(host.recover_history(2, token, &run.id, false).is_err());
+    assert!(host.recover_history(1, token, &run.id, true).is_err());
+    assert!(!fresh.place.state.join("history.key").exists());
+    assert!(!fresh.root.join("backups/history-place.json").exists());
+    fs::rename(disk.join("orbis-history"), disk.join("away")).unwrap();
+    assert!(selected.open(&run.id).is_err());
+    crate::history::Repository::create(&disk.join("orbis-history"), &key).unwrap();
+    assert!(selected.open(&run.id).is_err());
 }

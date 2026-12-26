@@ -228,7 +228,11 @@ fn is_whole(orbis: &Snapshot, all: &BTreeMap<String, Snapshot>) -> bool {
 pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
     let Some(at) = find(root)? else { return Ok(json!([])) };
     let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
-    let (snapshots, _) = Repository::enter(&at, &secret)?.snapshots()?;
+    list(&Repository::enter(&at, &secret)?)
+}
+
+pub fn list(repository: &Repository) -> io::Result<Value> {
+    let (snapshots, _) = repository.snapshots()?;
     let mut runs: BTreeMap<(i64, String), Vec<Value>> = BTreeMap::new();
     let mut starts: HashMap<&str, i64> = HashMap::new();
     for snapshot in snapshots.values() {
@@ -240,6 +244,8 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
     let mut reasons: HashMap<&str, &str> = HashMap::new();
     let mut added: HashMap<&str, u64> = HashMap::new();
     // The part about Orbis comes last and names all others, so a run without it was cut short.
+    let mut servers = HashMap::new();
+    let mut sizes = HashMap::<&str, u64>::new();
     let mut whole: HashMap<&str, bool> = HashMap::new();
     for (name, snapshot) in &snapshots {
         let run = snapshot.tag("run:").unwrap_or_default();
@@ -248,7 +254,12 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
             *added.entry(run).or_default() += bytes;
         }
         if snapshot.tag("app:").is_none() {
+            servers.insert(run, &snapshot.hostname);
             whole.insert(run, is_whole(snapshot, &snapshots));
+        }
+        if let Some(size) = snapshot.number("bytes:") {
+            let bytes = sizes.entry(run).or_default();
+            *bytes = bytes.saturating_add(size);
         }
         runs.entry((starts[run], run.to_owned())).or_default().push(json!({
             "id": name,
@@ -262,6 +273,8 @@ pub fn moments(root: &Path, state: &Path) -> io::Result<Value> {
         json!({
             "id": run,
             "at": at * 1000,
+            "serverName": servers.get(run.as_str()),
+            "bytes": sizes.get(run.as_str()),
             "why": reasons.get(run.as_str()),
             "whole": whole.get(run.as_str()).is_some_and(|whole| *whole),
             "added": added.get(run.as_str()),
@@ -394,13 +407,24 @@ impl Moment {
         let gone = || refuse("This moment is no longer in the history.");
         let at = find(root)?.ok_or_else(gone)?;
         let secret = secret(state)?.ok_or_else(|| refuse(NEEDS_KEY))?;
+        Self::from_repository(Repository::open(&at, &secret)?, run, None)
+    }
+
+    pub fn from_repository(repository: Repository, run: &str, expected: Option<&str>) -> io::Result<Self> {
+        let gone = || refuse("This moment is no longer in the history.");
         let mut moment = Self {
-            repository: Repository::open(&at, &secret)?,
+            repository,
             whole: false,
             orbis: None,
             apps: BTreeMap::new(),
         };
         let all = moment.repository.snapshots()?.0;
+        if let Some(expected) = expected {
+            let parts = all.iter().filter(|(_, snapshot)| snapshot.tag("run:") == Some(run));
+            if crate::history::recovery::seal(parts.map(|(id, _)| id.as_str())) != expected {
+                return Err(refuse("The selected moment changed. Check it again."));
+            }
+        }
         for snapshot in all.values() {
             if snapshot.tag("run:") == Some(run) {
                 let part = Part {
@@ -757,7 +781,21 @@ impl Run<'_> {
             time: moment::write(read.before.since, 0),
             tree: hex(read.before.tree),
             paths: paths.iter().map(|(name, _)| format!("/{name}")).collect(),
-            hostname: ORBIS.to_owned(),
+            hostname: if app.is_none() {
+                let desktop = self.worker.root.join("state/desktop");
+                let name = |id| -> Option<String> {
+                    let text = files::read_trusted(&desktop.join(format!("{id}.json")), 1 << 20).ok()?;
+                    let settings: Value = serde_json::from_slice(&text).ok()?;
+                    Some(settings["serverName"].as_str()?.chars().take(40).collect())
+                };
+                name(self.backup.owner)
+                    .or_else(|| name(1))
+                    .filter(|name| !name.is_empty())
+                    .or_else(|| fs::read_to_string("/etc/hostname").ok().map(|s| s.trim().to_owned()))
+                    .unwrap_or_else(|| ORBIS.to_owned())
+            } else {
+                ORBIS.to_owned()
+            },
             username: ORBIS.to_owned(),
             tags,
             parent: None,

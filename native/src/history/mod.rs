@@ -6,6 +6,7 @@ pub mod browse;
 pub mod chunks;
 pub mod keeper;
 pub mod moment;
+pub mod recovery;
 pub mod repository;
 pub mod schedule;
 pub mod tree;

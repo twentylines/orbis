@@ -83,3 +83,14 @@ it('never treats a CIDR or neighboring bridge container as a verified ingress id
   expect(() => assertPrivateTransferPeer(peer(), ['192.168.40.0/24'])).toThrow('configured trusted ingress');
   expect(() => assertPrivateTransferPeer(peer({ socket: { remoteAddress: '192.168.40.3' } }), proxyRules)).toThrow('configured trusted ingress');
 });
+it('allows HTTP only for paired transfers and rejects stripped or unverified forwarding', () => {
+  const forwarded = peer({
+    secure: false,
+    headers: { 'x-forwarded-for': '192.168.40.10', 'x-forwarded-proto': 'http' },
+    rawHeaders: ['X-Forwarded-For', '192.168.40.10', 'X-Forwarded-Proto', 'http'],
+  });
+  expect(() => assertPrivateTransferPeer(forwarded, proxyRules, true)).not.toThrow();
+  expect(() => assertPrivateTransferPeer(forwarded, proxyRules)).toThrow();
+  expect(() => assertPrivateTransferPeer(forwarded, [], true)).toThrow();
+  expect(() => assertPrivateTransferPeer(peer({ headers: {}, ip: '192.168.40.2', secure: false }), [], true)).toThrow();
+});

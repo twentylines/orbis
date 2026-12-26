@@ -28,9 +28,9 @@ const service = {
 const ingress = { addresses: vi.fn() };
 beforeEach(async () => {
   vi.resetAllMocks();
-  service.list.mockReturnValue({ version: 1, incoming: [], outgoing: [] });
-  service.create.mockResolvedValue({ version: 1, status: 'awaiting-source-approval' });
-  service.approve.mockResolvedValue({ version: 1, status: 'exporting' });
+  service.list.mockReturnValue({ version: 2, incoming: [], outgoing: [] });
+  service.create.mockResolvedValue({ version: 2, status: 'awaiting-source-approval' });
+  service.approve.mockResolvedValue({ version: 2, status: 'exporting' });
   ingress.addresses.mockResolvedValue(['172.20.0.2']);
   const module = await Test.createTestingModule({
     imports: [ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 1000 }])],
@@ -64,13 +64,13 @@ it('uses only the local operator-session identity for request listing and approv
   await request(app.getHttpServer()).get('/system-backups/transfers/requests').set('x-fixture-role', 'viewer').expect(403);
   await request(app.getHttpServer())
     .post(`/system-backups/transfers/requests/incoming/${incoming}/approve`)
-    .send({ password: 'example account password', destinationFingerprint: 'a'.repeat(64), encryption: 'source-account-password' })
+    .send({ password: 'example account password', digits: '123456', encryption: 'source-account-password' })
     .expect(202);
   expect(service.approve).toHaveBeenCalledWith(
     incoming,
     7,
     expect.objectContaining({ password: 'example account password' }),
-    'a'.repeat(64),
+    '123456',
     'source-account-password',
     undefined,
   );
@@ -84,16 +84,16 @@ it('rejects callback, owner, code, malformed MFA and extra selectors before invo
       confirmRequest: true,
       callbackUrl: 'https://other.example.test',
     },
-    { password: 'example account password', sourceOrigin: 'https://source.example.test', confirmRequest: true, code: 'a'.repeat(64) },
+    { password: 'example account password', sourceOrigin: 'https://source.example.test', confirmRequest: true, code: '123456' },
     { password: 'example account password', sourceOrigin: 'https://source.example.test', confirmRequest: true, totpCode: 'wrong' },
   ])
     await request(app.getHttpServer()).post('/system-backups/transfers/requests').send(body).expect(400);
   expect(service.create).not.toHaveBeenCalled();
 });
-it('keeps unauthenticated peer routes behind the strict private HTTPS gate and rate-limits rejected requests', async () => {
+it('keeps unauthenticated peer routes behind the strict private LAN gate and rate-limits rejected requests', async () => {
   for (let count = 0; count < 5; count++)
-    await request(app.getHttpServer()).post('/system-backups/transfers/peer/request').send({ version: 1 }).expect(403);
-  await request(app.getHttpServer()).post('/system-backups/transfers/peer/request').send({ version: 1 }).expect(429);
+    await request(app.getHttpServer()).post('/system-backups/transfers/peer/request').send({ version: 2 }).expect(403);
+  await request(app.getHttpServer()).post('/system-backups/transfers/peer/request').send({ version: 2 }).expect(429);
   expect(service.peerRequest).not.toHaveBeenCalled();
   await request(app.getHttpServer()).post('/system-backups/transfers/peer/request-file').send({}).expect(403);
   expect(service.peerFile).not.toHaveBeenCalled();
@@ -108,8 +108,8 @@ it('passes the verified original client IP to capability binding and refuses spo
     headers: { 'x-forwarded-for': '192.168.20.11', 'x-forwarded-proto': 'https' },
     rawHeaders: ['X-Forwarded-For', '192.168.20.11', 'X-Forwarded-Proto', 'https'],
   } as unknown as Request;
-  await controller.create(peer, { version: 1 }, response);
-  expect(service.peerRequest).toHaveBeenCalledWith({ version: 1 }, '192.168.20.11');
+  await controller.create(peer, { version: 2 }, response);
+  expect(service.peerRequest).toHaveBeenCalledWith({ version: 2 }, '192.168.20.11');
   service.peerRequest.mockClear();
   for (const forwarded of ['192.168.20.11, 203.0.113.10', '192.168.20.11, 192.168.20.99', 'malformed']) {
     const forged = {
@@ -117,7 +117,7 @@ it('passes the verified original client IP to capability binding and refuses spo
       headers: { ...peer.headers, 'x-forwarded-for': forwarded },
       rawHeaders: ['X-Forwarded-For', forwarded, 'X-Forwarded-Proto', 'https'],
     } as unknown as Request;
-    await expect(controller.create(forged, { version: 1 }, response)).rejects.toThrow('private LAN HTTPS');
+    await expect(controller.create(forged, { version: 2 }, response)).rejects.toThrow('private LAN');
   }
   expect(service.peerRequest).not.toHaveBeenCalled();
 });

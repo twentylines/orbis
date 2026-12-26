@@ -801,6 +801,7 @@ pub struct Backups {
     apart: bool,
     /// Keys of checked backups, so nobody has to type a password twice.
     keys: Mutex<HashMap<String, (Key, Instant)>>,
+    recovery: Mutex<HashMap<String, crate::history::recovery::Session>>,
     moments: Mutex<Option<(SystemTime, Value)>>,
     /// Moments that were checked, and for which app.
     looks: Mutex<HashMap<(String, Option<String>), Instant>>,
@@ -816,6 +817,7 @@ impl Backups {
             program,
             apart: false,
             keys: Mutex::default(),
+            recovery: Mutex::default(),
             moments: Mutex::default(),
             looks: Mutex::default(),
         }
@@ -858,6 +860,7 @@ impl Backups {
     }
 
     fn look(&self, apps: bool) {
+        files::locked(&self.recovery).retain(|_, session| session.valid());
         let last = self.store.last_run().map(|backup| backup.id);
         let expired = |backup: &Backup| {
             let old = match backup.origin {
@@ -1124,6 +1127,46 @@ impl Backups {
         })
     }
 
+    pub fn open_history(&self, owner: u64, folder: &str, key: &str) -> io::Result<Value> {
+        let (session, reply) = crate::history::recovery::Session::new(owner, folder, key)?;
+        let mut sessions = files::locked(&self.recovery);
+        sessions.retain(|_, session| session.valid() && session.owner != owner);
+        if sessions.len() >= MOST {
+            return Err(refuse("Too many histories are open. Try later."));
+        }
+        sessions.insert(reply["history"].text().to_owned(), session);
+        Ok(reply)
+    }
+
+    pub fn recover_history(&self, owner: u64, token: &str, id: &str, restore: bool) -> io::Result<Value> {
+        let unknown = || refuse("Open the history again with its recovery key.");
+        let selected = {
+            let mut sessions = files::locked(&self.recovery);
+            let session = sessions
+                .get_mut(token)
+                .filter(|s| s.owner == owner && s.valid())
+                .ok_or_else(unknown)?;
+            session.select(id, restore)?
+        };
+        if !restore {
+            let mut found = self.ask("inspect", &json!({"moment": id, "source": selected}))?;
+            let mut sessions = files::locked(&self.recovery);
+            let session = sessions.get_mut(token).filter(|s| s.valid()).ok_or_else(unknown)?;
+            session.checked = Some(id.to_owned());
+            found["until"] = json!(session.until);
+            return Ok(found);
+        }
+        self.free()?;
+        self.finish_tidying()?;
+        let place = Place {
+            state: self.state.clone(),
+            ..Place::default()
+        };
+        crate::restore::begin(&place, &self.docker, &*self.units, &self.store.root, id, None, |unit| {
+            self.send(unit, id, "go-back", &serde_json::to_vec(&selected)?)
+        })
+    }
+
     pub fn move_history(&self, folder: Option<&str>) -> io::Result<Value> {
         let data = app_data(&self.docker, &self.store.root)?;
         self.change_history(|root, state| keeper::settle_in(root, state, &data, folder.map(Path::new)))
@@ -1297,8 +1340,29 @@ impl Backups {
         Ok(backup)
     }
 
-    pub fn restore(&self, id: &str, seen: &str) -> io::Result<Value> {
-        self.free()?;
+    pub fn inspect_file(&self, id: &str, seen: &str) -> io::Result<Value> {
+        let (backup, _) = self.checked_file(id, seen)?;
+        if backup.origin != Origin::Brought {
+            return Err(refuse("Choose an uploaded backup file."));
+        }
+        let review = backup.review.ok_or_else(|| refuse("Check the backup file first."))?;
+        let data = app_data(&self.docker, &self.store.root)?;
+        let bytes = review["bytes"].as_u64().unwrap_or_default();
+        let apps = review["appBytes"].as_u64().unwrap_or_default().min(bytes);
+        crate::package::require_spaces(&[(&self.store.root, bytes - apps), (&data, apps)])?;
+        let worker = Worker {
+            root: self.store.root.clone(),
+            docker: &self.docker,
+            state: self.state.clone(),
+        };
+        let mut gone = worker.present(&data)?;
+        for app in review["summary"]["apps"].each() {
+            gone.remove(app["urn"].text());
+        }
+        Ok(json!({ "gone": gone }))
+    }
+
+    fn checked_file(&self, id: &str, seen: &str) -> io::Result<(Backup, Key)> {
         let backup = self.store.read(id)?;
         let review = backup.review.as_ref().filter(|_| backup.state == State::Ready);
         let review = review.ok_or_else(|| refuse("Check this backup again before restoring it."))?;
@@ -1310,6 +1374,12 @@ impl Backups {
         }
         let key = self.keys().get(id).map(|(key, _)| key.clone());
         let key = key.ok_or_else(|| refuse("Check this backup again before restoring it."))?;
+        Ok((backup, key))
+    }
+
+    pub fn restore(&self, id: &str, seen: &str) -> io::Result<Value> {
+        self.free()?;
+        let (_, key) = self.checked_file(id, seen)?;
         let place = Place {
             state: self.state.clone(),
             ..Place::default()

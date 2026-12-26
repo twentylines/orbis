@@ -39,7 +39,7 @@ export type HostHistory = {
 };
 
 /** What going back would replace. It has to be seen before anybody goes back, and counts until `until`. */
-type HostLook = {
+export type HostLook = {
   until: number;
   orbis: string;
   installed: string;

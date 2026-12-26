@@ -1,3 +1,4 @@
+import { SetupRestoreController } from './setup-restore.controller';
 import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { HostUpdatesModule } from '../host-updates/host-updates.module';
@@ -13,7 +14,7 @@ import { SystemBackupsService } from './system-backups.service';
 
 @Module({
   imports: [AuthModule, HostUpdatesModule],
-  controllers: [SystemBackupsController, BackupImportsController, BackupRestoresController, HistoryController],
+  controllers: [SetupRestoreController, SystemBackupsController, BackupImportsController, BackupRestoresController, HistoryController],
   providers: [HostBackups, SystemBackupsService, BackupImportsService, BackupRestoresService, HistoryService],
   exports: [SystemBackupsService, BackupImportsService],
 })
