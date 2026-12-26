@@ -16,7 +16,6 @@ import { type WidgetSource, writtenKey } from '@runtipi/common/schemas/theme/wid
 import { widgetTypes } from '@runtipi/common/schemas/widget-preview';
 import type { ApprovedWidget, WidgetApp, WidgetContent, WidgetEntry, WidgetReview, WidgetVersion } from '@runtipi/common/schemas/widgets';
 import { type } from 'arktype';
-import { readBuiltinWidgets } from './builtin-widgets';
 import { type Secret, shortestSecret } from './own-source';
 import { PlainFailure } from './shared-reading';
 import { widgetIdSchema } from './widget-places.schema';
@@ -111,14 +110,23 @@ export class WidgetLibraryService {
   ) {}
 
   private builtins() {
-    this.builtin ??= readBuiltinWidgets(path.join(this.config.get('directories').appDir, 'assets', 'widgets')).then(
-      (found) => new Map([...found].map(([id, files]) => [id, { files: pack(files), digest: digestOf(pack(files)) }])),
-      (error) => {
-        this.logger.error('The widgets of Orbis could not be read', error);
-        this.builtin = undefined;
-        return new Map();
-      },
-    );
+    this.builtin ??= (async () => {
+      const folder = path.join(this.config.get('directories').appDir, 'assets', 'widgets');
+      const found = new Map<string, Pick<Active, 'files' | 'digest'>>();
+      for (const entry of await fs.readdir(folder, { withFileTypes: true })) {
+        if (!entry.isDirectory()) continue;
+        const names = await fs.readdir(path.join(folder, entry.name));
+        const files = pack(
+          Object.fromEntries(await Promise.all(names.map(async (name) => [name, await fs.readFile(path.join(folder, entry.name, name))]))),
+        );
+        found.set(entry.name, { files, digest: digestOf(files) });
+      }
+      return found;
+    })().catch((error) => {
+      this.logger.error('The widgets of Orbis could not be read', error);
+      this.builtin = undefined;
+      return new Map();
+    });
     return this.builtin;
   }
 
