@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ComponentProps, ReactNode } from 'react';
+import { errorQuestion } from '@/components/error-details/error-question';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { AskChat } from './ask-chat';
 import { saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
@@ -185,6 +186,13 @@ it('offers to steer only while the answer takes something in, and moves the ques
   expect(screen.getByText('And Jellyfin?').dataset.moves).toBe('joins');
   expect(screen.getByText('And Immich?').dataset.moves).toBe('follows');
   expect(screen.queryByRole('button', { name: 'ASK_QUEUED_STEER: And Jellyfin?' })).toBeNull();
+});
+
+it('folds the raw text of an error that was handed over', () => {
+  chat([{ id: 'p1', role: 'person', at: 0, parts: [{ type: 'text', text: errorQuestion('exit code 1: port in use', 'Start Gitea') }] }]);
+  expect(screen.getByText('Start Gitea failed. Find out why and fix it.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Details' })).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.getByRole('log')).not.toHaveTextContent('```');
 });
 
 it('gives the reason of a failed change in one sentence, and steps back once it worked', async () => {

@@ -474,6 +474,13 @@ function Answer({
   );
 }
 
+const handed = /^([^\n]+)\n\n[^\n]+:\n(`{3,})text\n([\s\S]+)\n\2$/;
+/** An error that was handed over with one press keeps its raw text folded. */
+function Asked({ text }: { text: string }) {
+  const [, summary, , error] = handed.exec(text) ?? [];
+  return summary && error ? <ErrorDetails summary={summary} error={error} /> : text;
+}
+
 /** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
 function useJoining(messages: readonly AssistantMessage[], queued: readonly AssistantQueued[]) {
   const chat = useRef<HTMLDivElement>(null);
@@ -577,19 +584,23 @@ export function AskChat({
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: Messages are only ever added at the end.
           <Fragment key={`message-${index}`}>
-            <p
+            <div
               part="chat.question"
               className="ask-question"
               data-id={typeof message === 'string' ? undefined : message.id}
               data-new={index >= from || undefined}
               data-waits={isHeld ? '' : undefined}
             >
-              {typeof message === 'string'
-                ? message
-                : 'role' in message
-                  ? message.parts.map((part) => (part.type === 'text' ? part.text : ''))
-                  : message.text}
-            </p>
+              <Asked
+                text={
+                  typeof message === 'string'
+                    ? message
+                    : 'role' in message
+                      ? message.parts.map((part) => (part.type === 'text' ? part.text : '')).join('')
+                      : message.text
+                }
+              />
+            </div>
             {waits ? (
               <Waiting message={waits} runs={running} pending={deciding.has(waits.id)} onSend={onSend} onSteer={onSteer} onTakeBack={onTakeBack} />
             ) : null}
