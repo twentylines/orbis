@@ -424,6 +424,15 @@ function placedBack({ widgets }: WidgetPlaceContent, { keys, put = [], remove = 
 }
 
 /** What save_desktop_preferences was sent, over what is saved. */
+const partNames: [RegExp, string][] = [
+  [/^(?:appearance\.)?wallpaper/, 'wallpaper'],
+  [/^appearance\.dock/, 'bars'],
+  [/^toolbarOrder/, 'top bar'],
+  [/^mode$/, 'light or dark'],
+  [/^density$/, 'spacing'],
+];
+const partName = (path: readonly PropertyKey[]) => partNames.find(([known]) => known.test(path.join('.')))?.[1] ?? path.join('.');
+
 export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, unknown>): Promise<{ next: State; note?: string | undefined }> {
   if (JSON.stringify(input).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (input.undo !== true) {
@@ -456,11 +465,10 @@ export async function sentDesk(api: AgentApi, desk: Desk, input: Record<string, 
   const ignored = changedValues(withChanges(sent, start), preferences).filter(
     ({ path }) => path[0] !== 'colours' && !clear.some((one) => one.every((key, index) => path[index] === key)),
   );
-  const notes = [
-    ignored.length &&
-      `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with choose_look first.`,
-    back.note,
-  ].filter(Boolean);
+  const parts = [...new Set(ignored.map(({ path }) => partName(path)))].join(', ');
+  if (parts && same(preferences, desk.preferences) && input.undo !== true)
+    throw new ToolError(`The current theme decides this itself: ${parts}. Nothing can change until choose_look puts on another look.`);
+  const notes = [parts && `The current theme decides this itself, so it stays: ${parts}.`, back.note].filter(Boolean);
   return {
     next: { theme: back.theme, recolour: back.recolour, preferences, home: home ? placedBack(desk.home, home) : desk.home },
     ...(notes.length && { note: notes.join(' ') }),

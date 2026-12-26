@@ -113,7 +113,9 @@ export function colourRows(before: Seen, after: Seen, desk: LookDesk, drawn: boo
   const rows: Effect[] = [];
   const add = (label: string, from: string, to: string, isDrawn = false) =>
     from !== to && rows.push({ label, value: `${from} → ${to}`, ...(isDrawn && { drawn: true }) });
-  const isPainted = drawn && (['light', 'dark'] as const).some((mode) => is.modes[mode] && !sameJson(was.modes[mode], is.modes[mode]));
+  // A new copy of a theme is worth a word. For a preset the title says it.
+  const isPainted =
+    drawn && was.theme === is.theme && (['light', 'dark'] as const).some((mode) => is.modes[mode] && !sameJson(was.modes[mode], is.modes[mode]));
   add('Look', was.name, is.name, isPainted);
   add('Light and dark', modeWords(before), modeWords(after));
   for (const mode of ['light', 'dark'] as const) {

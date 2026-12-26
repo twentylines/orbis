@@ -146,3 +146,16 @@ it('leaves everything as it was when the last part cannot be saved', async () =>
   expect((await desk.preferences.read(1)).preset).toBe('graphite');
   expect((await look()).showing).toBe('Orbis XP');
 });
+
+it('says so at once when the theme decides all of a change, instead of asking about nothing', async () => {
+  await desk.installTheme();
+  await desk.use('choose_look', { look: 'xp' });
+  desk.world.decides = ['wallpaper'];
+  const { revision } = (await desk.use('get_desktop_preferences')) as { revision: string };
+  const change = { wallpaperMode: 'custom', wallpaperPreset: 'ocean' };
+  await expect(desk.plan('save_desktop_preferences', { revision, preferences: change })).rejects.toThrow(
+    'The current theme decides this itself: wallpaper.',
+  );
+  const both = await desk.plan('save_desktop_preferences', { revision, preferences: { ...change, serverName: 'Attic' } });
+  expect(both.effects).toContainEqual({ label: 'Used', value: 'The current theme decides this itself, so it stays: wallpaper.' });
+});

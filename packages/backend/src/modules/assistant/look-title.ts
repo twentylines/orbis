@@ -8,8 +8,8 @@ export function lookTitle(look: LookChange | undefined, input: Record<string, un
   if (look.colours) {
     const { before, after } = look.colours;
     const isTheme = before.theme !== after.theme && !after.name.startsWith(`${before.name} copy`);
-    const from = after.name.endsWith(' (edited)') && !isTheme && parts.length === 1 && !input.undo && after.name.slice(0, -9);
-    if (from) return { title: `Change the colours of ${from}` };
+    const isCopy = after.name === `${before.name} (edited)` || after.name.startsWith(`${before.name} copy`) || after.name === before.name;
+    if (isCopy && parts.length === 1 && !back) return { title: `Change the colours of ${before.name}` };
     return { title: isTheme || parts.length > 1 ? `Change the look${back} to ${after.name}` : `Change the colours${back} to ${after.name}` };
   }
   if (parts.length > 1) return { title: back ? 'Put the desktop back' : 'Change the desktop' };
