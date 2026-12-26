@@ -303,11 +303,12 @@ export class ThemeStoreService implements OnApplicationBootstrap {
     }
   }
 
-  async choose(who: number | 'sign-in', value: unknown) {
+  async choose(who: number | 'sign-in', value: unknown, expected?: Choice) {
     const given = choiceSchema(value);
     if (given instanceof type.errors) throw new BadRequestException('Choose one of the installed themes.');
     const choice: Choice = { ...noChoice, ...given };
     return this.writes.run('themes', async () => {
+      if (expected && JSON.stringify(await this.choice(who)) !== JSON.stringify(expected)) throw new ConflictException('Theme changed locally.');
       if (choice.theme === null) {
         if (choice.scheme !== null) throw new BadRequestException('Only a theme has colour schemes.');
       } else {

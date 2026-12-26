@@ -1,3 +1,4 @@
+import type { UpdatePreferences } from '../cluster/cluster-group.schema';
 import { isRecord } from '@/common/values';
 import { absent, isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-private-file';
 import { AppHeldException } from '@/common/app-changes';
@@ -660,6 +661,66 @@ export class AutomaticUpdatesService implements OnModuleInit, OnModuleDestroy {
       next.revision++;
     });
     return this.readApp(urn);
+  }
+
+  private groupSettings(state: AutomaticUpdateState): UpdatePreferences {
+    const rules = Object.keys(state.rules)
+      .filter((urn) => !urn.endsWith(':_user'))
+      .sort();
+    const values = this.syncProjection(rules, state);
+    return {
+      'orbis-updates': values['orbis-updates'],
+      'app-updates': { enabled: state.settings.apps?.enabled ?? false, rules: values['app-updates'] },
+      schedules: {
+        time: values.schedules.time,
+        orbis: this.effectiveCoreSchedule().time,
+        apps: values.schedules.apps.filter((rule) => rule.mode === 'custom'),
+      },
+    };
+  }
+
+  async equalSnapshot() {
+    await this.load();
+    await this.writes;
+    if (this.storageError) throw new ServiceUnavailableException('Automatic update settings are unavailable for sync.');
+    return this.groupSettings(this.state);
+  }
+
+  async applyEqual(changes: Partial<UpdatePreferences>, before: UpdatePreferences) {
+    if (this.config.get('demoMode')) throw new BadRequestException('Settings sync is unavailable in demo mode.');
+    const installed = changes['app-updates']?.enabled ? await this.storeAppUrns() : undefined;
+    await this.change(
+      (next) => {
+        if (syncHash(this.groupSettings(next)) !== syncHash(before)) throw new ConflictException('Update settings changed locally.');
+        const orbis = changes['orbis-updates'];
+        const apps = changes['app-updates'];
+        const schedules = changes.schedules;
+        if (orbis) {
+          if (next.orbis && ['applying', 'accepted'].includes(next.orbis.state)) throw new ConflictException('Wait for the current Orbis update.');
+          if (orbis.enabled && !next.settings.orbis.enabled) next.pauseReason = null;
+          next.settings.orbis = orbis;
+          next.orbis = null;
+        }
+        if (apps || schedules) {
+          if (Object.values(next.apps).some((attempt) => ['applying', 'accepted'].includes(attempt.state)))
+            throw new ConflictException('Wait for the current app update.');
+          if (installed && this.appCapacityExceeded(next, installed)) throw new ConflictException('Too many retained apps.');
+          if (schedules) next.settings.schedule.time = schedules.time;
+          if (apps) next.settings.apps = { enabled: apps.enabled };
+          const custom = new Map((schedules ?? before.schedules).apps.map((rule) => [rule.urn, rule.time]));
+          for (const urn of Object.keys(next.rules)) if (!urn.endsWith(':_user')) delete next.rules[urn];
+          for (const { urn, enabled } of (apps ?? before['app-updates']).rules) {
+            const time = custom.get(urn);
+            next.rules[urn] = enabled ? (time ? { mode: 'custom', time } : { mode: 'global' }) : { mode: 'disabled' };
+          }
+        }
+        next.revision++;
+        if (apps?.enabled) return 'clear-app-warning';
+      },
+      true,
+      changes.schedules?.orbis,
+    );
+    return this.groupSettings(this.state);
   }
 
   private syncProjection(installed: string[], state = this.state) {

@@ -1,3 +1,4 @@
+import { pairedTool } from './assistant-peer';
 import { dialogs, dialog, describeInside } from './assistant-dialog';
 import { isPower, powerActions, powerPlan } from './assistant-power';
 import { isRecord } from '@/common/values';
@@ -40,12 +41,26 @@ export class AssistantToolsController {
       const { name, arguments: args } = body.params;
       if (
         typeof name === 'string' &&
-        (Object.hasOwn(dialogs, name) || isReview(name) || name === 'save_theme_draft' || (isPower(name) && name !== 'restart_server'))
+        (name === 'list_servers' ||
+          (isRecord(args) && 'server' in args) ||
+          Object.hasOwn(dialogs, name) ||
+          isReview(name) ||
+          name === 'save_theme_draft' ||
+          (isPower(name) && name !== 'restart_server'))
       ) {
         const api = new AgentApi(port, agent.userId, { name: 'Assistant', rights: [] }, (message) => message);
         const send = (text: string, isError = false) =>
           response.status(200).json({ jsonrpc: '2.0', id: body.id, result: { content: [{ type: 'text', text }], isError } });
         try {
+          if (name === 'list_servers' || (isRecord(args) && 'server' in args)) {
+            if (!agent.person.paired) throw new ToolError('Paired servers are unavailable.');
+            if (name === 'list_servers') return send(await agent.person.paired(name, checkInput(args, {})));
+            const definition = pairedTool(name);
+            if (!definition || !isRecord(args) || typeof args.server !== 'string' || !args.server.trim())
+              throw new ToolError('Choose a paired server and supported tool.');
+            const { server, ...input } = args;
+            return send(await agent.person.paired(name, checkInput(input, definition.input ?? {}, definition.required), server));
+          }
           if (Object.hasOwn(dialogs, name) && agent.person.interact) return send(await agent.person.interact(name, dialog(name, args)));
           if (isPower(name)) return send(await agent.person.suggest(name, checkInput(args ?? {}, {}), powerPlan()));
           if (isReview(name)) {
@@ -93,6 +108,18 @@ export class AssistantToolsController {
           description: `Ask the person to ${title}. Use orbis to return to the built-in theme.`,
           inputSchema: objectSchema(target, ['id']),
         });
+      for (const tool of reply.result.tools)
+        if (pairedTool(tool.name)) {
+          tool.inputSchema.properties = {
+            ...tool.inputSchema.properties,
+            server: { type: 'string', maxLength: 64, description: 'Paired server name or id. Omit for this server.' },
+          };
+        }
+      reply.result.tools.push({
+        name: 'list_servers',
+        description: 'List paired servers, roles, online status, versions and incoming assistant permissions.',
+        inputSchema: objectSchema({}),
+      });
     }
     return reply ? response.status(200).json(reply) : response.status(202).end();
   }

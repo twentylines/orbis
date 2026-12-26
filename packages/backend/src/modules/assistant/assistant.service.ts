@@ -1,3 +1,8 @@
+import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
+import { ClusterStateService } from '../cluster/cluster-state.service';
+import { pairingId } from '../cluster/cluster-certificate';
+import { AssistantPeer, type PeerPlan, type PeerResult, servers } from './assistant-peer';
+import { AssistantRunner } from './assistant-runner';
 import { showView } from './assistant-view';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
@@ -10,7 +15,7 @@ import { automatic, similarity, backupRequired } from './assistant-policy';
 import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
 import { Secrets } from './assistant-secrets';
 import { ForbiddenException } from '@nestjs/common';
-import { isPower, powerPlan, sendPower } from './assistant-power';
+import { isPower, powerPlan } from './assistant-power';
 import { hostJob, jobStatus } from './assistant-jobs';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { appearance, applied, isReview } from './assistant-appearance';
@@ -24,7 +29,7 @@ import { approval } from './assistant-approval';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { enterBackupMutation } from '@/common/backup-maintenance';
-import { isRecord, sameJson } from '@/common/values';
+import { UUID_V4, isRecord, sameJson } from '@/common/values';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
@@ -42,7 +47,7 @@ import type {
 import { type Observable, Subject, auditTime, concat, defer, from, map, of, startWith } from 'rxjs';
 import { type Plan, planOf } from '../agent-access/agent-effects';
 import { ToolError } from '../agent-access/agent-input';
-import { startedAsTask, subjectOf } from '../agent-access/agent-tools';
+import { subjectOf } from '../agent-access/agent-tools';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService } from '../agent-access/mcp.service';
 import {
@@ -75,14 +80,6 @@ const maximumLooks = 320;
 const suggestionLife = 60 * 60_000;
 const saveEvery = 2_000;
 
-const parsed = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-};
-
 type Run = {
   port: number;
   program: string;
@@ -100,6 +97,8 @@ type Asked = { mode?: AssistantMode; model?: string; effort?: string; conversati
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
   private readonly store: AssistantStore;
+  private readonly runner: AssistantRunner;
+  private readonly rollout: AssistantRollout;
   private readonly runs = new Map<string, Run>();
   /** Everyone who works on a conversation shares one copy, so nobody saves over the change of another. */
   private readonly held = new Map<string, { conversation: Promise<SavedConversation | null>; users: number }>();
@@ -124,7 +123,10 @@ export class AssistantService implements OnModuleDestroy {
     private readonly http: HttpAdapterHost,
     @Inject(DOCKERODE) private readonly docker: Dockerode,
     encryption: EncryptionService,
+    private readonly cluster: ClusterStateService,
   ) {
+    this.rollout = new AssistantRollout(cluster);
+    this.runner = new AssistantRunner(mcp, logger, tasks, () => this.apps());
     this.store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'), encryption);
   }
 
@@ -340,7 +342,7 @@ export class AssistantService implements OnModuleDestroy {
             };
           })
           .finally(release);
-      const { fullAt, windows, ...prefs } = await this.store.preferences(userId);
+      const { fullAt, unattendedAt, windows, ...prefs } = await this.store.preferences(userId);
       for (const program of list)
         for (const model of program.models ?? []) {
           const observed = windows?.[`${program.id}/${model.id}`];
@@ -349,6 +351,7 @@ export class AssistantService implements OnModuleDestroy {
       return {
         enabled: true,
         ...prefs,
+        allowsUnattended: !!unattendedAt && (await this.owner(userId)),
         allowsFull: !!fullAt && (await this.owner(userId)),
         program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null,
         programs: list,
@@ -451,20 +454,21 @@ export class AssistantService implements OnModuleDestroy {
     return (await this.users.getFirstOperator())?.id === userId;
   }
 
-  async full(userId: number, allow: boolean) {
+  async full(userId: number, allow: boolean, mode: 'full' | 'unattended' = 'full') {
+    const flag = mode === 'full' ? 'fullAt' : 'unattendedAt';
     await this.requireEnabled();
     if (typeof allow !== 'boolean' || !(await this.owner(userId))) throw new ForbiddenException('Only the owner can allow full access.');
     await this.store.preferences(userId, (saved) => ({
       ...saved,
-      fullAt: allow ? (saved.fullAt ?? Date.now()) : undefined,
-      mode: !allow && saved.mode === 'full' ? 'ask' : saved.mode,
+      [flag]: allow ? (saved[flag] ?? Date.now()) : undefined,
+      mode: !allow && saved.mode === mode ? 'ask' : saved.mode,
     }));
     if (!allow)
       for (const entry of this.held.values()) {
         const current = await entry.conversation;
-        if (current?.userId === userId && current.mode === 'full') {
+        if (current?.userId === userId && current.mode === mode) {
           current.mode = 'ask';
-          delete current.fullAt;
+          delete current[flag];
           current.always = [];
           await this.save(current);
         }
@@ -474,14 +478,17 @@ export class AssistantService implements OnModuleDestroy {
 
   private async setMode(conversation: SavedConversation, mode: AssistantMode) {
     const { userId } = conversation;
-    if (!['ask', 'auto', 'full'].includes(mode)) throw new BadRequestException('Choose a permission mode.');
-    if (mode === 'full' && !(await this.owner(userId))) throw new ForbiddenException('Only the owner can use full access.');
+    if (!['ask', 'auto', 'full', 'unattended'].includes(mode)) throw new BadRequestException('Choose a permission mode.');
+    if ((mode === 'full' || mode === 'unattended') && !(await this.owner(userId)))
+      throw new ForbiddenException('Only the owner can use full access.');
     const prefs = await this.store.preferences(userId, (saved) => {
+      if (mode === 'unattended' && !saved.unattendedAt) throw new ForbiddenException('Allow unattended access first.');
       if (mode === 'full' && !saved.fullAt) throw new ForbiddenException('Allow full access first.');
       return { ...saved, mode };
     });
     if (mode === 'ask' && conversation.mode !== 'ask') conversation.always = [];
     conversation.mode = mode;
+    conversation.unattendedAt = mode === 'unattended' ? prefs.unattendedAt : undefined;
     conversation.fullAt = mode === 'full' ? prefs.fullAt : undefined;
   }
 
@@ -495,9 +502,10 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private async currentMode(current: SavedConversation) {
-    if (current.mode === 'full') {
-      const { fullAt } = await this.store.preferences(current.userId);
-      if (!fullAt || current.fullAt !== fullAt || !(await this.owner(current.userId))) {
+    if (current.mode === 'full' || current.mode === 'unattended') {
+      const flag = current.mode === 'full' ? 'fullAt' : 'unattendedAt';
+      const grant = (await this.store.preferences(current.userId))[flag];
+      if (!grant || current[flag] !== grant || !(await this.owner(current.userId))) {
         current.mode = 'ask';
         current.always = [];
       }
@@ -626,6 +634,7 @@ export class AssistantService implements OnModuleDestroy {
       this.runs.get(id)?.stop.abort();
       for (const [key, suggestion] of Object.entries(current.suggestions)) {
         suggestion.stop = true;
+        if (suggestion.remote) void this.remote(suggestion, key, 'stop').catch(() => undefined);
         this.watching.get(key)?.abort();
         for (const m of current.messages)
           for (const p of m.parts)
@@ -637,7 +646,7 @@ export class AssistantService implements OnModuleDestroy {
                 p.state = 'expired';
                 delete current.suggestions[key];
               }
-              if (suggestion.stage === 'review' || suggestion.stage === 'task') {
+              if (suggestion.stage === 'review' || suggestion.stage === 'task' || (suggestion.remote && suggestion.stage === 'dispatching')) {
                 p.state = 'unsure';
                 p.result = p.reviewing
                   ? 'Stopped waiting for the review.'
@@ -995,6 +1004,75 @@ export class AssistantService implements OnModuleDestroy {
     };
     const person = {
       countRead,
+      paired: async (tool: string, input: Record<string, unknown>, server?: string) => {
+        countRead();
+        const cluster = this.cluster;
+        if (tool === 'list_servers') return JSON.stringify(await servers(cluster));
+        const state = await cluster.read();
+        const peers = state.peers.filter((p) => p.id === server || p.name.toLowerCase() === server?.trim().toLowerCase());
+        const peer = peers[0];
+        if (peers.length !== 1 || !peer) throw new ToolError('Choose one paired server by id or unique name.');
+        conversation.secrets ??= new Secrets();
+        const secrets = conversation.secrets;
+        if (secrets.mask(JSON.stringify(input)) !== JSON.stringify(input)) throw new ToolError('Use secret references only.');
+        const values = secrets.forPeer(tool, input);
+        if (values.length) {
+          const info = await cluster.exchange<{ id: string; assistantFrom: string }>(peer, { action: 'group', op: 'info' });
+          if (info.id !== peer.id || !['ask', 'all'].includes(info.assistantFrom)) throw new ToolError('This server does not allow that assistant.');
+        }
+        const audit = `Operator ${conversation.userId} from ${state.serverName} requested ${tool} on ${peer.name}`;
+        const response = await cluster
+          .exchange<PeerPlan>(peer, {
+            action: 'assistant',
+            op: 'plan',
+            id: randomUUID(),
+            conversation: conversation.id,
+            actor: conversation.userId,
+            tool,
+            input,
+            values,
+          })
+          .catch(() => ({ error: 'The paired server could not be reached or needs an update.' }));
+        if ('error' in response) {
+          this.logger.info(`${audit} — refused.`);
+          throw new ToolError(secrets.mask(response.error, true));
+        }
+        if ('read' in response) {
+          this.logger.info(`${audit} — read.`);
+          const read = secrets.mask(response.read, true);
+          message.parts.push({ type: 'tool', tool, title: `On ${peer.name} · ${tool}`, read: read.slice(0, 4000) });
+          await this.save(conversation);
+          return read;
+        }
+        const { card, personal, access } = response;
+        if (
+          card.type !== 'action' ||
+          !['ask', 'all'].includes(access) ||
+          conversation.messages.some((m) => m.parts.some((p) => p.type === 'action' && p.id === card.id)) ||
+          card.approval?.tool !== tool ||
+          card.state !== 'waiting' ||
+          !UUID_V4.test(card.id) ||
+          conversation.suggestions[card.id]
+        )
+          throw new ToolError('Invalid paired plan.');
+        card.server = { id: peer.id, name: peer.name };
+        card.title = `On ${peer.name} · ${card.title}`;
+        delete card.similar;
+        delete card.appearance;
+        delete card.isAutomatic;
+        const { era } = await this.store.settings();
+        if (!era || stop.signal.aborted) throw new ToolError('This answer ended.');
+        const suggestion: Suggestion = {
+          tool,
+          input: {},
+          era,
+          plan: powerPlan(),
+          personal,
+          remote: { id: peer.id, pairing: pairingId(state.id, peer.id, peer.secret), access },
+        };
+        this.logger.info(`${audit} — planned.`);
+        return this.offer(run, card, suggestion);
+      },
       interact: async (name: string, input: Record<string, unknown>): Promise<string> => {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
@@ -1057,8 +1135,14 @@ export class AssistantService implements OnModuleDestroy {
         if (message.parts.some((p) => p.type === 'request' && p.state === 'waiting')) throw new ToolError('Wait for the previous answer.');
         const part = requestPart(input);
         conversation.suggestions[part.id] = { tool: name, input: {}, era, plan: { targets: [], effects: [] } };
+        if ((await this.currentMode(conversation)) === 'unattended' && !part.fields?.some((field) => field.isSecret)) {
+          delete conversation.suggestions[part.id];
+          return 'Choose a safe option yourself. Ask only for a missing private value.';
+        }
         message.parts.push(part);
         await this.save(conversation);
+        if (conversation.mode === 'unattended')
+          return 'Waiting for a private value. Continue independent work now. Orbis will resume when it arrives.';
         return this.waitForDecision(run, part);
       },
       ownsTheme: (digest: unknown) =>
@@ -1108,40 +1192,63 @@ export class AssistantService implements OnModuleDestroy {
         const suggestion: Suggestion = { tool, input, plan: look?.plan ?? plan, era, review, transfer };
         const card = await approval(id, suggestion, this.marketplace, this.api(port, conversation.userId), look?.subject ?? subject);
         if (look) card.appearance = look.appearance;
-        if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
-        if (
-          message.parts.some(
-            (p) => p.type === 'action' && p.approval?.revision === card.approval?.revision && ['waiting', 'running'].includes(p.state),
-          )
-        )
-          throw new ToolError('This request has already been shown. Do not repeat it.');
-        if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
-          throw new ToolError('The job reached its limit. Ask again to continue.');
-        if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
-          throw new ToolError('This conversation is full. Start a new one.');
-        if (automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
-          card.isAutomatic = true;
-          card.state = 'running';
-          suggestion.stage = 'approved';
-          suggestion.automatic = true;
-          suggestion.backup = backupRequired(tool);
-        }
-        if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
-        conversation.suggestions[id] = suggestion;
-        message.parts.push(card);
-        await this.save(conversation);
-        changed.next();
-        if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
-        return this.waitForDecision(run, card);
+        return this.offer(run, card, suggestion);
       },
     };
     return person;
+  }
+
+  private async offer(run: Run, card: AssistantAction, suggestion: Suggestion) {
+    const { message, conversation, stop, port, changed } = run;
+    const { id } = card;
+    if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
+    if (
+      message.parts.some(
+        (p) =>
+          p.type === 'action' &&
+          p.server?.id === card.server?.id &&
+          p.approval?.revision === card.approval?.revision &&
+          ['waiting', 'running'].includes(p.state),
+      )
+    )
+      throw new ToolError('This request has already been shown. Do not repeat it.');
+    if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
+      throw new ToolError('The job reached its limit. Ask again to continue.');
+    if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
+      throw new ToolError('This conversation is full. Start a new one.');
+    if (automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
+      card.isAutomatic = true;
+      card.state = 'running';
+      suggestion.stage = 'approved';
+      suggestion.automatic = true;
+    }
+    if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
+    conversation.suggestions[id] = suggestion;
+    message.parts.push(card);
+    await this.save(conversation);
+    changed.next();
+    if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
+    return this.waitForDecision(run, card);
   }
 
   onApplicationBootstrap() {
     const server = this.http.httpAdapter.getHttpServer() as import('node:http').Server;
     const start = () => {
       const address = server.address();
+      if (address && typeof address !== 'string') {
+        const peer = new AssistantPeer(
+          this.cluster,
+          this.users,
+          this.marketplace,
+          this.tasks,
+          this.mcp,
+          () => this.apps(),
+          this.runner,
+          this.logger,
+          address.port,
+        );
+        this.cluster.assistant = (from, pairing, body) => peer.receive(from, pairing, body);
+      }
       if (address && typeof address !== 'string')
         void this.recover(address.port).catch((error) => this.logger.error('Could not resume assistant decisions', error));
     };
@@ -1166,6 +1273,15 @@ export class AssistantService implements OnModuleDestroy {
             if (!message || action?.type !== 'action') continue;
             if (!Object.values(chosen).some((c) => c.id === conversation.choice?.program)) suggestion.stop = true;
             if (
+              suggestion.remote &&
+              suggestion.stage === 'dispatching' &&
+              !suggestion.stop &&
+              suggestion.era === era &&
+              (await this.users.getUserById(userId))?.operator
+            ) {
+              this.follow(conversation, message, action, suggestion, port);
+            } else if (
+              !suggestion.remote &&
               suggestion.stage === 'dispatching' &&
               hostJob(suggestion.tool) &&
               typeof suggestion.input.plan === 'string' &&
@@ -1289,6 +1405,13 @@ ${JSON.stringify({ requested, outcomes })}`;
           await this.save(conversation);
         }
         if (task?.finishedAt || task?.status === 'interrupted' || task?.status === 'unconfirmed') {
+          if (interrupts(suggestion.tool) && task.status !== 'unconfirmed') {
+            if (!(await healthy(port))) {
+              await delay(3000, undefined, { signal });
+              continue;
+            }
+            await this.rollout.finish(action.id);
+          }
           action.state = task.status === 'succeeded' ? 'done' : task.status === 'unconfirmed' ? 'unsure' : 'failed';
           action.result = hideSecretLines(conversation.secrets?.capture(task.error ?? '') || `Task ${taskId} ${task.status}.`);
           delete action.isTask;
@@ -1326,34 +1449,76 @@ ${JSON.stringify({ requested, outcomes })}`;
       .finally(() => this.watching.delete(action.id));
   }
 
-  private async backup(conversation: SavedConversation, action: AssistantAction, suggestion: Suggestion, port: number) {
-    const input = { app: suggestion.input.app };
-    const confirmed = await planOf('back_up_app', input, this.api(port, conversation.userId));
-    if (!sameJson(confirmed.targets, suggestion.plan.targets) || suggestion.stop)
-      throw new ToolError('The installation changed. Nothing was removed.');
-    const result = await this.mcp.run('back_up_app', input, {
-      userId: conversation.userId,
-      name: 'Assistant',
-      access: 'full',
-      rights: [],
-      port,
-      confirmed,
-    });
-    const value = parsed(result.content[0]?.text ?? '');
-    if (result.isError || !isRecord(value) || typeof value.task !== 'string')
-      throw new ToolError('The safety backup could not start. Nothing was removed.');
-    action.progress = { id: value.task, status: 'running', phase: 'backup' };
-    await this.save(conversation);
-    const end = Date.now() + 30 * 60_000;
-    while (!suggestion.stop && Date.now() < end && !this.life.signal.aborted) {
-      const task = (await this.tasks.read()).tasks.find((t) => t.id === value.task && t.appUrn === input.app);
-      if (task?.finishedAt) {
-        if (task.status === 'succeeded') return;
-        throw new ToolError(`The safety backup failed. ${task.error ?? task.status}`);
+  private async remote(suggestion: Suggestion, id: string, op: 'execute' | 'status' | 'stop', revision?: string) {
+    const { remote } = suggestion;
+    if (!remote) throw new ToolError('Pairing unavailable.');
+    const result = await this.cluster.ask(
+      remote.id,
+      { action: 'assistant', op, id, revision, confirmed: op === 'execute' ? !suggestion.automatic : undefined },
+      remote.pairing,
+    );
+    if (!result.signed || !isRecord(result.answer)) throw new ToolError('The paired answer could not be verified.');
+    if (typeof result.answer.error === 'string')
+      return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.answer.error };
+    const { state, result: text, progress } = result.answer as PeerResult;
+    if (!['running', 'failed', 'done', 'unsure', 'declined'].includes(state)) throw new ToolError('The paired result could not be checked.');
+    return { state, result: text, progress };
+  }
+
+  private follow(
+    conversation: SavedConversation,
+    message: AssistantMessage,
+    card: AssistantAction,
+    suggestion: Suggestion,
+    port: number,
+    first?: PeerResult,
+  ) {
+    if (this.watching.has(card.id)) return;
+    const stop = new AbortController();
+    this.watching.set(card.id, stop);
+    const signal = AbortSignal.any([this.life.signal, stop.signal]);
+    void this.hold(conversation.id, conversation.userId, async (current) => {
+      if (current !== conversation) return;
+      let answer = first;
+      let failures = 0;
+      while (!signal.aborted && !suggestion.stop) {
+        answer ??= await this.remote(suggestion, card.id, 'status').catch(() => undefined);
+        if (signal.aborted || suggestion.stop) return;
+        if (!answer && ++failures < 6) {
+          await delay(500 * 2 ** failures, undefined, { signal });
+          continue;
+        }
+        if (!answer || Date.now() - card.at > 3 * 3600000)
+          answer = { state: 'unsure', result: 'The paired server could not confirm the outcome. Check there before retrying.' };
+        failures = 0;
+        card.state = answer.state;
+        card.result = answer.result;
+        const changed = !sameJson(card.progress, answer.progress);
+        card.progress = answer.progress;
+        if (answer.state !== 'running') {
+          delete card.isTask;
+          this.logger.info(
+            `Operator ${conversation.userId} from ${(await this.cluster.read())?.serverName} requested ${suggestion.tool} on ${card.server?.name} — ${answer.state}.`,
+          );
+          if (interrupts(suggestion.tool) && ['done', 'failed'].includes(card.state)) await this.rollout.finish(card.id);
+          if (card.state === 'unsure') delete conversation.suggestions[card.id];
+          else suggestion.stage = 'resume';
+          await this.save(conversation);
+          await this.resume(conversation, message, port);
+          return;
+        }
+        if (changed) {
+          if (card.progress) card.isTask = true;
+          await this.save(conversation);
+        }
+        answer = undefined;
+        await delay(2000, undefined, { signal });
       }
-      await delay(1000, undefined, { signal: this.life.signal });
-    }
-    throw new ToolError('The safety backup did not finish. Nothing was removed.');
+    })
+      .catch(() => {
+        if (!signal.aborted) this.logger.warn('Could not follow a paired assistant action.');
+      })
+      .finally(() => this.watching.delete(card.id));
   }
 
   private async execute(conversation: SavedConversation, message: AssistantMessage, action: AssistantAction, suggestion: Suggestion, port: number) {
@@ -1366,6 +1531,27 @@ ${JSON.stringify({ requested, outcomes })}`;
     this.watching.set(action.id, stop);
     const signal = AbortSignal.any([stop.signal, this.life.signal, this.runs.get(conversation.id)?.stop.signal ?? stop.signal]);
     try {
+      const settings = await this.store.settings();
+      if (
+        suggestion.stop ||
+        suggestion.era !== settings.era ||
+        !Object.values(settings.chosen).some((c) => c.id === conversation.choice?.program) ||
+        !(await this.users.getUserById(userId))?.operator
+      )
+        throw new ToolError('This request was stopped or permissions changed.');
+      if (suggestion.remote) {
+        if (suggestion.automatic && !automatic(await this.currentMode(conversation), action, suggestion, []))
+          throw new ToolError('Permissions changed.');
+        suggestion.stage = 'dispatching';
+        await this.save(conversation);
+        await this.rollout.reserve(action.id, suggestion, this.api(port, userId), port);
+        signal.throwIfAborted();
+        dispatched = true;
+        const first = await this.remote(suggestion, action.id, 'execute', action.approval?.revision).catch(() => undefined);
+        this.watching.delete(action.id);
+        if (!suggestion.stop) this.follow(conversation, message, action, suggestion, port, first);
+        return;
+      }
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
       const current = isAppTool(tool)
@@ -1373,7 +1559,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         : isPower(tool) && tool !== 'restart_server'
           ? powerPlan()
           : (look?.plan ?? (await planOf(tool, input, api)));
-      const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined, backup: undefined };
+      const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined };
       const card = await approval(randomUUID(), next, this.marketplace, api, look?.subject ?? (await subjectOf(input, api).catch(() => undefined)));
       if (look) card.appearance = look.appearance;
       if (!sameJson(current, plan) || action.approval?.revision !== card.approval?.revision) {
@@ -1387,14 +1573,6 @@ ${JSON.stringify({ requested, outcomes })}`;
         await this.save(conversation);
         return;
       }
-      const settings = await this.store.settings();
-      if (
-        suggestion.stop ||
-        suggestion.era !== settings.era ||
-        !Object.values(settings.chosen).some((c) => c.id === conversation.choice?.program) ||
-        !(await this.users.getUserById(userId))?.operator
-      )
-        throw new ToolError('This request was stopped or permissions changed.');
       if (look && !suggestion.automatic) {
         suggestion.stage = 'review';
         action.reviewing = true;
@@ -1406,65 +1584,39 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (!(await permitted())) throw new ToolError('Permissions changed. Ask again to continue.');
       suggestion.stage = 'dispatching';
       await this.save(conversation);
-      if (suggestion.backup) {
+      if (backupRequired(tool)) {
         if (input.remove_backups) throw new ToolError('Keep the safety backup. Remove backups separately.');
-        await this.backup(conversation, action, suggestion, port);
+        await this.runner.backup(userId, action, suggestion, port, () => this.save(conversation), signal);
       }
       if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
         throw new ToolError('This request was stopped.');
+      await this.rollout.reserve(action.id, suggestion, api, port);
+      signal.throwIfAborted();
       dispatched = true;
-      if (look) {
-        const fullControl = async () => !suggestion.stop && !signal.aborted && (await this.currentMode(conversation)) === 'full';
-        if (!(await fullControl())) throw new ToolError('Full access has ended.');
-        const local = new AgentApi(port, userId, { name: 'Assistant', rights: [], fullControl }, (text) => text);
-        const id = input.id;
-        if (tool === 'activate_theme') await local.put('/themes/mine', {}, { theme: id === 'orbis' ? null : id });
-        else if (tool === 'install_theme') await local.post('/themes/drafts/:id/approve', { id }, look.appearance);
-        else await local.post('/widgets/drafts/:id/approve', { id }, { digest: look.appearance.digest });
-        action.state = (await applied(action, api)) ? 'done' : 'unsure';
-        action.result = action.state === 'done' ? 'Applied.' : 'Check the result in Orbis.';
-      } else if (isAppTool(tool)) {
-        conversation.secrets ??= new Secrets();
-        if (tool === 'run_on_server') this.logger.info(`Assistant running as root: ${input.command}`);
-        const value = await this.apps().run(tool, conversation.secrets.resolve(tool, input), api, conversation.secrets, signal, plan);
-        action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
-        action.result = JSON.stringify(conversation.secrets.clean(value, input.app ? String(input.app) : undefined));
-      } else {
-        const answer = isPower(tool)
-          ? await sendPower(tool, input.plan, this.life.signal)
-          : await this.mcp.run(tool, input, {
-              userId,
-              name: 'Assistant',
-              access: 'full',
-              rights: [],
-              port,
-              confirmed: plan,
-              secrets: conversation.secrets,
-            });
-        action.state = answer.isError ? 'failed' : 'done';
-        action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
-        const value = parsed(action.result);
-        const draft = answer.isError ? undefined : draftOf(tool, value);
-        if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
-        if (!answer.isError && (hostJob(tool) || action.result.includes(startedAsTask))) {
-          const taskId = isRecord(value) ? (hostJob(tool) ? value.jobId : value.task) : undefined;
-          if (typeof taskId !== 'string') throw new ToolError('Orbis did not return a task number. Check the task centre.');
-          action.state = 'running';
-          action.isTask = true;
-          suggestion.task = taskId;
-          if (isPower(tool)) {
-            action.progress = { id: taskId, status: 'accepted' };
-            action.result = 'The Host accepted the request. Waiting for confirmation.';
-          }
-          if (suggestion.stop) throw new ToolError('Stopped following this job. It may still be running.');
-          suggestion.stage = 'task';
-          await this.save(conversation);
-          this.watching.delete(action.id);
-          this.watch(conversation, message, action, suggestion, port);
-          return;
-        }
+      conversation.secrets ??= new Secrets();
+      const draft = await this.runner.start(
+        userId,
+        port,
+        action,
+        suggestion,
+        conversation.secrets,
+        signal,
+        async () => !suggestion.stop && !signal.aborted && ['full', 'unattended'].includes(await this.currentMode(conversation)),
+      );
+      if (draft) message.parts.splice(message.parts.indexOf(action) + 1, 0, draft);
+      if (interrupts(tool)) {
+        if (suggestion.task) await this.rollout.task(action.id, suggestion.task);
+        else await this.rollout.finish(action.id);
+      }
+      if (suggestion.task) {
+        suggestion.stage = 'task';
+        await this.save(conversation);
+        this.watching.delete(action.id);
+        this.watch(conversation, message, action, suggestion, port);
+        return;
       }
     } catch (error) {
+      if (!dispatched && interrupts(tool)) await this.rollout.finish(action.id);
       action.state = dispatched ? 'unsure' : 'failed';
       action.result =
         error instanceof ToolError || error instanceof HostProblem
@@ -1544,6 +1696,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         delete suggestion.stage;
         throw error;
       }
+      if (!confirm && suggestion.remote) void this.remote(suggestion, action.id, 'stop').catch(() => undefined);
       if (confirm) await this.execute(conversation, message, action, suggestion, port);
       else await this.resume(conversation, message, port);
       this.runs.get(id)?.changed.next();

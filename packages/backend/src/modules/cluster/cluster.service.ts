@@ -1,3 +1,4 @@
+import { ClusterGroupService } from './cluster-group.service';
 import { isRecord } from '@/common/values';
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
@@ -16,7 +17,7 @@ import { HostUpdatesService } from '../host-updates/host-updates.service';
 import { DockerAppsService } from '../docker-apps/docker-apps.service';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { castAppUrn } from '@/common/helpers/app-helpers';
-import { type ClusterState, ClusterStateService, clusterName } from './cluster-state.service';
+import { type ClusterState, ClusterStateService, clusterName, inCharge } from './cluster-state.service';
 import { pairingId } from './cluster-certificate';
 import { ANSWER_PROTOCOL, signAnswer } from './cluster-transport';
 import { ClusterInstallService } from './cluster-install.service';
@@ -55,6 +56,7 @@ export class ClusterService {
     private readonly appCommands: ClusterAppCommandsService,
     private readonly appTasks: ClusterAppTasksService,
     private readonly sharedApps: ClusterSharedAppsService,
+    private readonly group?: ClusterGroupService,
   ) {}
 
   async invite(body: Record<string, unknown>, userId: number) {
@@ -75,6 +77,8 @@ export class ClusterService {
     await this.state.transaction((state) => {
       if (state.role !== 'admin') throw new ForbiddenException('Only the admin server can remove members.');
       if (!state.peers.some((entry) => entry.id === id)) throw new NotFoundException('Paired server not found.');
+      if (state.rollout?.peer === id) delete state.rollout;
+      state.access = state.access?.filter((entry) => entry.id !== id);
       state.peers = state.peers.filter((entry) => entry.id !== id);
     });
     return { removed: true, remoteRevoked: !forget };
@@ -90,7 +94,7 @@ export class ClusterService {
     const state = await this.state.read();
     if (id !== state.id && resource === 'apps') return this.sharedApps.read(id, viewer);
     // A member has no way to ask its admin server. An app from the same store has the same icon here.
-    if (id !== state.id && state.role === 'member' && id === state.admin?.id && resource === 'icon') return this.localRead(resource, params);
+    if (id !== state.id && !inCharge(state) && id === state.admin?.id && resource === 'icon') return this.localRead(resource, params);
     if (id === state.id) return this.localRead(resource, params);
     const read = () => this.state.send(id, { action: 'read', resource, params });
     return liveReadings.has(resource) ? this.shared(state, id, JSON.stringify([resource, params]), read) : read();
@@ -114,7 +118,7 @@ export class ClusterService {
 
   async command(id: string, action: string, payload: Record<string, unknown> = {}) {
     const state = await this.state.read();
-    if (state.role === 'member') throw new ForbiddenException('Use the admin server for cluster commands.');
+    if (state.role === 'member' && !inCharge(state)) throw new ForbiddenException('Use the admin server for cluster commands.');
     if (id === state.id) return this.localCommand(action, payload);
     if (action === 'app') return this.appTasks.run(id, payload);
     if (action === 'install-app') return this.appTasks.install(id, payload);
@@ -131,12 +135,19 @@ export class ClusterService {
 
   async peer(headers: Record<string, unknown>, body: Record<string, unknown>) {
     const { pairing, context } = await this.state.authorize(headers, body);
-    const answer = await this.answer(body, pairing);
+    const from = context.adminId;
+    const answer =
+      body.action === 'group' && this.group
+        ? await this.group.receive(from, pairing, body)
+        : body.action === 'assistant' && this.state.assistant
+          ? await this.state.assistant(from, pairing, body)
+          : await this.answer(body, pairing, from);
     return body.signed === true ? signAnswer(ANSWER_PROTOCOL, context, body, answer) : answer;
   }
 
-  private async answer(body: Record<string, unknown>, pairing: string) {
+  private async answer(body: Record<string, unknown>, pairing: string, from: string) {
     await this.state.transaction((state) => {
+      if (state.admin?.id !== from) return;
       state.name = clusterName(body.clusterName, state.name);
       if (state.admin) state.admin.name = clusterName(body.adminName, state.admin.name);
     });

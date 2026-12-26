@@ -25,7 +25,7 @@ export type Suggestion = {
   personal?: boolean;
   transfer?: boolean;
   automatic?: boolean;
-  backup?: boolean;
+  remote?: { id: string; pairing: string; access: import('@runtipi/common/schemas/cluster').AssistantFrom };
   review?: Plan['effects'];
 };
 export type SavedConversation = AssistantConversation & {
@@ -35,6 +35,7 @@ export type SavedConversation = AssistantConversation & {
   queuedChoices?: Record<string, AssistantChoice>;
   always?: string[];
   fullAt?: number;
+  unattendedAt?: number;
   secrets?: Secrets;
   suggestions: Record<string, Suggestion>;
 };
@@ -46,6 +47,7 @@ type Preferences = {
   favourites: AssistantFavourite[];
   mode?: AssistantMode;
   fullAt?: number;
+  unattendedAt?: number;
 };
 type Settings = {
   version: 1;
@@ -146,10 +148,11 @@ export class AssistantStore {
           ? { program: data.choice.program, model: data.choice.model, effort: data.choice.effort }
           : undefined;
       const favourites = isRecord(data) && Array.isArray(data.favourites) ? data.favourites.filter(valid) : [];
-      const mode = isRecord(data) && (data.mode === 'auto' || data.mode === 'full') ? data.mode : 'ask';
+      const mode = isRecord(data) && (data.mode === 'auto' || data.mode === 'full' || data.mode === 'unattended') ? data.mode : 'ask';
+      const unattendedAt = isRecord(data) && typeof data.unattendedAt === 'number' ? data.unattendedAt : undefined;
       const fullAt = isRecord(data) && typeof data.fullAt === 'number' ? data.fullAt : undefined;
       const windows = isRecord(data) && isRecord(data.windows) ? (data.windows as Record<string, number>) : undefined;
-      const saved: Preferences = { windows, ...(choice && { choice }), favourites, mode, fullAt };
+      const saved: Preferences = { windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
       if (!edit) return saved;
       const next = edit(saved);
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });

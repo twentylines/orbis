@@ -1,7 +1,6 @@
 import type { AnswerView } from './theme/answer-view.js';
 
-/** How much the assistant does by itself. `ask`: a person allows every change. `auto`: only what deletes, opens something up or runs on the server itself. `full`: nothing. */
-export type AssistantMode = 'ask' | 'auto' | 'full';
+export type AssistantMode = 'ask' | 'auto' | 'full' | 'unattended';
 /** An action waits for the person, and only Orbis itself changes its state. */
 export type AssistantActionState = 'waiting' | 'running' | 'done' | 'failed' | 'declined' | 'expired' | 'unsure';
 export type AssistantApproval = {
@@ -13,6 +12,7 @@ export type AssistantApproval = {
   revision: string;
 };
 export type AssistantAction = {
+  server?: { id: string; name: string };
   approval?: AssistantApproval;
   reviewing?: boolean;
   appearance?: { digest: string; replace?: string };
@@ -138,6 +138,7 @@ export type AssistantStatus = {
   mode?: AssistantMode;
   /** The person accepted what full access means. Without it `full` is refused. */
   allowsFull?: boolean;
+  allowsUnattended?: boolean;
   favourites?: AssistantFavourite[];
 };
 export type AssistantLive = { running: boolean; message: AssistantMessage | null; context?: AssistantContext; queued?: AssistantQueued[] };
