@@ -155,12 +155,14 @@ it('shows only restores that come from the history', async () => {
   expect((await get()).body.restore).toMatchObject({
     app: 'photos:store',
     status: 'rolled-back',
+    updatedAt: 1000,
     message: 'The disk is full. Everything is as it was before.',
   });
-  answer.restore = { ...restore, state: 'changing', backup: moment };
+  answer.restore = { ...restore, state: 'changing', backup: moment, changed: 1720000000123 };
   expect((await get()).body.restore).toMatchObject({
     app: null,
     moment,
+    updatedAt: 1720000000123,
     percent: 3,
     canCancel: true,
     message: 'Reading the data from that time. The server keeps running.',

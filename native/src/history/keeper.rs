@@ -178,18 +178,16 @@ pub fn settle_in(
     };
     let at = folder.join(FOLDER);
     disk::require_mounts(&mounts, &at)?;
-    if !accept_same_disk
-        && !Repository::exists(&at)
-        && [Path::new("/"), root]
-            .into_iter()
-            .chain(data)
-            .any(|own| disk::same_disk(&mounts, &at, own))
-    {
+    let same_disk = [Path::new("/"), root]
+        .into_iter()
+        .chain(data)
+        .any(|own| disk::same_disk(&mounts, &at, own));
+    if same_disk && !accept_same_disk && !Repository::exists(&at) {
         return Err(refuse(
             "This folder is on the same disk as the system or app data. If that disk fails, the history will be lost too. Confirm that you want to use this disk.",
         ));
     }
-    if (!rest.as_os_str().is_empty() && !disk::on_disk(&mounts, &parent))
+    if (!same_disk && !rest.as_os_str().is_empty() && !disk::on_disk(&mounts, &parent))
         || (choice(root)?.is_some_and(|old| old.folder == folder) && !Repository::exists(&folder.join(FOLDER)))
     {
         return Err(refuse("Connect the backup disk before creating this folder."));

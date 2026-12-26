@@ -1952,6 +1952,29 @@ fn the_history_is_never_part_of_its_own_backup() {
 }
 
 #[test]
+fn history_reports_success_only_after_cleanup_releases_the_repository() {
+    use crate::history::keeper;
+    let server = Server::new("history-release");
+    history(&server);
+    let directory = fs::File::open(keeper::place(&server.root).unwrap()).unwrap();
+    directory.try_lock_shared().unwrap();
+    let run = server.backups().remember(1, "hand").unwrap();
+    let store = Store::new(&server.root);
+    std::thread::scope(|scope| {
+        let work = scope.spawn(|| server.worker().run("history", &run.id));
+        assert!(files::wait_for(Duration::from_secs(5), 1, || keeper::tidying(
+            &server.place.state
+        )
+        .is_some()));
+        assert_eq!(store.read(&run.id).unwrap().state, crate::backup::State::Working);
+        directory.unlock().unwrap();
+        work.join().unwrap().unwrap();
+    });
+    assert_eq!(store.read(&run.id).unwrap().state, crate::backup::State::Ready);
+    directory.try_lock().unwrap();
+}
+
+#[test]
 fn history_status_during_cleanup_keeps_the_moments_and_reports_outside_locks() {
     let server = Server::new("history-tidying");
     let run = remember(&server, |id| server.worker().run("history", id));
@@ -1972,7 +1995,7 @@ fn history_status_during_cleanup_keeps_the_moments_and_reports_outside_locks() {
 }
 
 #[test]
-fn only_a_mounted_disk_gets_new_private_history_directories() {
+fn creating_private_history_directories_on_the_system_disk_needs_consent() {
     let server = Server::new("history-create");
     let backups = server.backups();
     let disk = server.folder.join("usb");
@@ -1981,9 +2004,8 @@ fn only_a_mounted_disk_gets_new_private_history_directories() {
     let reason = backups.move_history(disk.to_str(), false).unwrap_err();
     assert!(reason.to_string().contains("same disk"), "{reason}");
     assert!(!disk.join("orbis-history").exists());
-    assert!(backups.move_history(wanted.to_str(), true).is_err());
+    assert!(backups.move_history(wanted.to_str(), false).is_err());
     assert!(!disk.join("new").exists());
-    crate::fake::mount(&disk);
     for inside in [server.root.clone(), server.folder.join("volumes/album/_data")] {
         crate::fake::mount(&inside);
         let wrong = inside.join("new/deeper");
@@ -1997,6 +2019,26 @@ fn only_a_mounted_disk_gets_new_private_history_directories() {
 }
 
 #[test]
+fn a_failed_history_run_belongs_to_the_folder_it_used() {
+    let server = Server::new("history-failure-place");
+    let backups = server.backups();
+    let disk = server.folder.join("usb");
+    backups.move_history(disk.to_str(), true).unwrap();
+    let away = server.folder.join("away");
+    fs::rename(&disk, &away).unwrap();
+    let failed = remember(&server, |id| server.worker().run("history", id));
+    assert_eq!(failed.state, crate::backup::State::Failed);
+    assert_eq!(backups.history()["run"]["id"], failed.id);
+    assert!(backups.move_history(None, false).unwrap()["run"].is_null());
+    assert!(server.backups().history()["run"].is_null());
+    fs::rename(&away, &disk).unwrap();
+    assert_eq!(
+        backups.move_history(disk.to_str(), false).unwrap()["run"]["id"],
+        failed.id
+    );
+}
+
+#[test]
 fn the_history_can_live_on_another_disk() {
     let server = Server::new("history-place");
     let run = |id: &str| server.worker().run("history", id);
@@ -2007,7 +2049,7 @@ fn the_history_can_live_on_another_disk() {
     let count = || backups.history()["moments"].each().count();
     let first = remember(&server, run);
     assert_eq!((first.state, count()), (crate::backup::State::Ready, 1));
-    for wrong in ["usb", "/nowhere", server.root.join("media").to_str().unwrap()] {
+    for wrong in ["usb", "/bad/../path", server.root.join("media").to_str().unwrap()] {
         assert!(backups.move_history(Some(wrong), true).is_err(), "{wrong}");
     }
     assert_eq!(count(), 1);
