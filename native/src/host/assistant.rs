@@ -327,6 +327,7 @@ struct Job {
 /// A program at work. Nothing of it is left once this is dropped.
 struct Running {
     child: Child,
+    _parent: Option<std::sync::mpsc::Sender<()>>,
     input: Option<UnixStream>,
     errors: Vec<u8>,
     errors_done: bool,
@@ -947,12 +948,24 @@ impl Assistant {
             });
         }
         let (mut line, theirs) = UnixStream::pair()?;
-        let child = crate::command::by_systemd(command.stdin(OwnedFd::from(theirs)), false)
-            .map_err(|error| refuse(format!("The program cannot be locked in on this server. {error}")))?;
-        // Our end of their side has to go, or nobody would notice when the program is gone.
-        drop(command);
+        let spawn = move || crate::command::by_systemd(command.stdin(OwnedFd::from(theirs)), false);
+        // Linux sends PDEATHSIG when the launching thread exits, even if the Host is still running.
+        let (child, parent) = if interactive {
+            let (send, result) = std::sync::mpsc::sync_channel(1);
+            let (parent, done) = std::sync::mpsc::channel();
+            std::thread::Builder::new().spawn(move || {
+                let _ = send.send(spawn());
+                let _ = done.recv();
+            })?;
+            (result.recv().map_err(|_| io::ErrorKind::BrokenPipe)?, Some(parent))
+        } else {
+            (spawn(), None)
+        };
+        let child =
+            child.map_err(|error| refuse(format!("The program cannot be locked in on this server. {error}")))?;
         let mut running = Running {
             child,
+            _parent: parent,
             input: None,
             errors: vec![],
             errors_done: false,
