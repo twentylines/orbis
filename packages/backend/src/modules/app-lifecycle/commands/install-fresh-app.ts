@@ -172,6 +172,7 @@ export async function installFreshApp(input: {
       undefined,
       undefined,
       process.env.ORBIS_HOST_SOCKET ? (await files.getUserEnv(input.appUrn))?.content : undefined,
+      compose,
     );
     await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);

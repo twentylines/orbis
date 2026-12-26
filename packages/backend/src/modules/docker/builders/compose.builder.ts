@@ -177,6 +177,11 @@ function readServices(compose: string | null | undefined): Record<string, unknow
   }
 }
 
+function publishesDns(source: DynamicComposeSchemaYaml) {
+  const groups = [source.services, ...(source['x-runtipi'].overrides ?? []).map(({ services }) => services)];
+  return groups.some((group) => Object.values(group).some((service) => service.ports?.some((port) => String(portBinding(port)?.published) === '53')));
+}
+
 export class DockerComposeBuilder {
   /** With SELinux, Docker keeps containers from files and devices of the server that carry other labels, even if the app names them. */
   private selinux?: { overrides: Record<string, unknown>; dataToo: boolean };
@@ -195,12 +200,13 @@ export class DockerComposeBuilder {
     userCompose?: string | null,
     network?: Network,
     userEnv?: string | null,
+    source?: DynamicComposeSchemaYaml,
   ) {
     const builder = await DockerComposeBuilder.forAddress(docker, form, address);
     builder.explicitInterface = Boolean(
       form.NETWORK_INTERFACE || process.env.NETWORK_INTERFACE || /^\s*(?:export\s+)?NETWORK_INTERFACE\s*=/m.test(userEnv ?? ''),
     );
-    builder.network = network ?? (process.env.ORBIS_HOST_SOCKET ? await listeners() : undefined);
+    builder.network = network ?? (process.env.ORBIS_HOST_SOCKET && (!source || publishesDns(source)) ? await listeners() : undefined);
     if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose), dataToo: await keptFromContainers(dataDir) };
     return builder;
   }
