@@ -58,6 +58,8 @@ export function sourcePeer(state: ClusterState, from: string, pairing: string) {
   return peer;
 }
 
+/** Requests sent at the same moment arrive in any order. What was used already is known by its nonce. */
+const inFlight = 256;
 export function groupOf(state: ClusterState): ClusterGroup {
   const mainId = state.admin?.id ?? state.id;
   return state.group ?? { arrangement: 'main', mainId, counter: 0, author: mainId };
@@ -193,13 +195,13 @@ export class ClusterStateService {
       this.check(state, identity, message.body);
       const last = state.received?.find((item) => item.pairing === pairing);
       state.nonces = state.nonces.filter((entry) => entry.expiresAt > Date.now());
-      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === message.nonce) || (last && message.seq <= last.seq))
+      if (state.nonces.length >= 512 || state.nonces.some((entry) => entry.value === message.nonce) || (last && message.seq <= last.seq - inFlight))
         throw new UnauthorizedException('Cluster request has already been used or rate limited.');
       state.nonces.push({ value: message.nonce, expiresAt: Date.now() + 120_000 });
       const active = new Set([...state.peers, ...(state.admin ? [state.admin] : [])].map((p) => pairingId(p.id, state.id, p.secret)));
       state.received = [
         ...(state.received ?? []).filter((item) => item.pairing !== pairing && active.has(item.pairing)),
-        { pairing, seq: message.seq },
+        { pairing, seq: Math.max(message.seq, last?.seq ?? 0) },
       ];
       let peer = state.peers.find((p) => p.id === from);
       if (!peer && state.admin && state.admin.id === from) {

@@ -35,7 +35,7 @@
   margin: 0 0 8px;
 }
 .cluster-settings-section p,
-.cluster-settings-nearby .nearby-servers {
+.cluster-pair .nearby-servers {
   margin: 0;
 }
 .cluster-settings-section > div:first-child > p {
@@ -57,29 +57,10 @@
   line-height: 1.6;
   margin-top: 4px;
 }
-.cluster-settings-control,
-.cluster-pair-form > label,
-.cluster-pair-form .cluster-settings-control,
-.cluster-pair-form > .w-100,
-.cluster-settings-control > input,
-.cluster-account-dialog .cluster-account-fields > .w-100,
-.cluster-account-dialog .cluster-account-fields > * {
-  width: 100%;
-  min-width: 0;
-}
-.cluster-settings-control .form-label {
-  display: block;
-  margin: 0 0 4px;
-  color: var(--desktop-ink);
-  font-size: 0.8125rem;
-  font-weight: 650;
-  line-height: 1.6;
-}
 :where(.cluster-settings-form label) > span {
   font-weight: 450;
 }
-.cluster-settings-form input:not([type="checkbox"]),
-.cluster-invitation-field > :is(textarea, .cluster-invitation-sizing) {
+.cluster-settings-form input:not([type="checkbox"]) {
   min-height: 44px;
   width: 100%;
   min-width: 0;
@@ -111,138 +92,14 @@
   flex: 0 1 auto;
   align-self: stretch;
 }
-.cluster-settings-nearby {
-  width: 100%;
-  margin: 0;
-  padding: 0;
-}
-.cluster-pair-certificate {
-  width: 100%;
-  min-width: 0;
-  padding: 12px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 6%, var(--desktop-surface));
-}
-.cluster-pair-certificate > label {
-  display: block;
-  margin-bottom: 5px;
-  font-size: 0.8125rem;
-  font-weight: 650;
-}
-.cluster-pair-certificate > p {
-  max-width: 62ch;
-  margin: 0 0 8px;
-}
-.cluster-pair-certificate > input[type="file"] {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-  font-size: 0.8125rem;
-}
-.cluster-pair-fingerprint {
-  display: grid;
-  gap: 8px;
-  margin-top: 10px;
-  min-width: 0;
-}
-.cluster-pair-fingerprint > span,
-.cluster-pair-fingerprint code,
-.cluster-server-certificate code {
-  overflow-wrap: anywhere;
-  word-break: break-word;
-  font-size: 0.75rem;
-  line-height: 1.6;
-}
-.cluster-pair-fingerprint > .orbis-checkbox {
-  justify-content: flex-start;
-  min-width: 0;
-  height: auto;
-  text-align: left;
-  font-size: 0.8125rem;
-  line-height: 1.55;
-}
-.cluster-pair-error {
-  width: 100%;
-  max-width: none;
-  margin: 0;
-  font-size: 0.8125rem;
-  line-height: 1.6;
-  overflow-wrap: anywhere;
-}
-.cluster-pair-actions {
-  justify-content: flex-end;
-}
 .cluster-pair-actions > button {
   flex: 1 1 150px;
 }
-.cluster-settings-servers .cluster-server-http {
-  color: var(--desktop-warning);
-  font-weight: 650;
-}
-.cluster-server-certificate code {
-  color: var(--desktop-ink);
-}
-.cluster-settings-paired,
-.cluster-invitation {
+.cluster-settings-paired {
   display: flex;
   flex-direction: column;
   align-items: start;
   gap: 12px;
-}
-.cluster-invitation {
-  width: 100%;
-  margin-top: 5px;
-  padding: 18px;
-  border-radius: 13px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 8%, var(--desktop-surface));
-}
-.cluster-invitation > span,
-.cluster-invitation > label {
-  font-size: 0.8125rem;
-  color: var(--desktop-muted);
-}
-.cluster-invitation-field {
-  display: grid;
-  width: 100%;
-  min-width: 0;
-}
-.cluster-invitation-field > :is(textarea, .cluster-invitation-sizing) {
-  grid-area: 1 / 1;
-  display: block;
-  overflow-wrap: anywhere;
-  word-break: break-all;
-  white-space: pre-wrap;
-  font-family: ui-monospace, monospace;
-  font-size: 1rem;
-  line-height: 1.6;
-  font-weight: 600;
-  letter-spacing: 0.03em;
-}
-.cluster-invitation-field textarea {
-  height: auto;
-  resize: none;
-  overflow: hidden;
-  border-radius: 10px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-}
-.cluster-invitation-field .cluster-invitation-sizing {
-  visibility: hidden;
-  pointer-events: none;
-}
-@supports (field-sizing: content) {
-  .cluster-invitation-field textarea {
-    field-sizing: content;
-  }
-  .cluster-invitation-field .cluster-invitation-sizing {
-    display: none;
-  }
-}
-.cluster-copy-message {
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  line-height: 1.6;
 }
 .cluster-settings-servers {
   width: 100%;
@@ -317,41 +174,13 @@
   scroll-margin: 16px;
 }
 
-.cluster-account-dialog .cluster-account-fields {
-  padding: 0 24px 20px;
-  gap: 16px;
-  align-items: stretch;
-}
-.cluster-pair-fingerprint .form-check-label,
-.cluster-account-dialog .modal-body strong,
-.cluster-account-dialog .modal-title,
-.cluster-account-dialog .cluster-account-fields .form-label {
-  overflow-wrap: anywhere;
-}
-
-.cluster-pair-access {
-  display: grid;
-  gap: 12px;
-  width: 100%;
-  padding: 14px 16px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 10px;
-}
-.cluster-pair-access > button {
-  justify-self: start;
-}
-
 .cluster-settings-section p,
-.cluster-remove-recovery,
-.cluster-pair-access > output {
+.cluster-remove-recovery {
   color: var(--desktop-muted);
   font-size: 0.8125rem;
   line-height: 1.65;
 }
 
-.cluster-invite-dialog .cluster-invite-error {
-  margin: 0 var(--orbis-dialog-gutter) 16px;
-}
 .cluster-settings .nearby-visibility > p {
   line-height: 1.65;
 }
@@ -395,4 +224,14 @@
 }
 .cluster-allowances .orbis-select-trigger {
   min-width: 10.5rem;
+}
+.cluster-pair {
+  display: grid;
+  gap: 16px;
+}
+.cluster-pair > .alert {
+  margin: 0;
+}
+.cluster-pair > p > strong {
+  color: var(--desktop-ink);
 }

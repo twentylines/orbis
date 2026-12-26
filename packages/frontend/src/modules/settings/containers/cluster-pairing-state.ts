@@ -1,8 +1,4 @@
-import { isSha256 } from '@/lib/identifiers';
-import type { SourceCertificate } from '@/modules/host-transfer/source-certificate';
-import type { ClusterPairRequest } from './cluster-pairing-api';
-
-export function certificateReadGate() {
+function requestGate() {
   let generation = 0;
   return {
     begin: () => ++generation,
@@ -15,7 +11,7 @@ export function certificateReadGate() {
 
 type PairingAuthority = { sessionIdentity: object; userId: number; username: string; operator: boolean; hostId?: string; role?: string };
 export function authorityRequestGate() {
-  const gate = certificateReadGate();
+  const gate = requestGate();
   let previous: PairingAuthority | undefined;
   return {
     ...gate,
@@ -27,7 +23,7 @@ export function authorityRequestGate() {
   };
 }
 
-export function requestScope(gate: ReturnType<typeof certificateReadGate>) {
+export function requestScope(gate: ReturnType<typeof requestGate>) {
   const token = gate.begin();
   const current = () => gate.current(token);
   const commit = (update: () => void) => {
@@ -43,43 +39,3 @@ export function requestScope(gate: ReturnType<typeof certificateReadGate>) {
   };
 }
 export type PairingRequestScope = ReturnType<typeof requestScope>;
-
-export type PairingDraft = {
-  url: string;
-  code: string;
-  name: string;
-  password: string;
-  totpCode: string;
-  certificateMode: 'system' | 'peer';
-  certificate: SourceCertificate | null;
-  confirmedCertificate: boolean;
-};
-
-export function pairingRequest(draft: PairingDraft): ClusterPairRequest {
-  let address: URL;
-  try {
-    address = new URL(draft.url.trim());
-  } catch {
-    throw new Error('Enter a complete server address.');
-  }
-  if (address.username || address.password || address.pathname !== '/' || address.search || address.hash)
-    throw new Error('Enter the server origin only, without a path, query or sign-in details.');
-  if (address.protocol !== 'https:' && address.protocol !== 'http:') throw new Error('Use the https:// address of the other server.');
-  if (address.protocol === 'http:') throw new Error('Use the https:// address of the other server.');
-  const certificate = draft.certificateMode === 'peer' ? draft.certificate : null;
-  if (draft.certificateMode === 'peer' && !certificate) throw new Error('Choose the other server’s public certificate, or use normal HTTPS trust.');
-  if (certificate && (!draft.confirmedCertificate || !isSha256(certificate.sha256)))
-    throw new Error('Compare the fingerprint on the other server, then confirm it before pairing.');
-  const code = draft.code.trim().toUpperCase();
-  if (!/^[A-F0-9]{24}$/.test(code)) throw new Error('Enter the 24-character pairing code from the other server.');
-  if (!draft.password) throw new Error('Enter your account password to approve pairing.');
-  if (draft.totpCode && !/^\d{6}$/.test(draft.totpCode)) throw new Error('Enter the six-digit authentication code.');
-  return {
-    url: address.origin,
-    code,
-    password: draft.password,
-    ...(draft.totpCode ? { totpCode: draft.totpCode } : {}),
-    ...(draft.name.trim() ? { name: draft.name.trim() } : {}),
-    ...(certificate ? { peerCertificatePem: certificate.pem, peerCertificateSha256: certificate.sha256, confirmPeerCertificate: true as const } : {}),
-  };
-}

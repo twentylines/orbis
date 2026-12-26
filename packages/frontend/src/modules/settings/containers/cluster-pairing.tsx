@@ -1,0 +1,225 @@
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import type { ClusterPairingRequest, ClusterPairingRequests } from '@runtipi/common/schemas/cluster';
+import { NearbyServers } from '@/components/nearby-servers/nearby-servers';
+import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
+import { InlineFeedback } from '@/components/ui/Alert/Alert';
+import { Button } from '@/components/ui/Button';
+import { Input } from '@/components/ui/Input';
+import { useAppContext } from '@/context/app-context';
+import { clusterRequest } from '@/desktop/cluster';
+import { useWindowVisible } from '@/desktop/window-visibility';
+import { sourceOrigin } from '@/modules/host-transfer/receiver-request-api';
+import { TransferDigits } from '@/modules/host-transfer/transfer-digits';
+import { BackupAccountFields } from '@/modules/system-backups/backup-account-fields';
+
+const path = '/pairing/requests';
+const running = ({ status }: ClusterPairingRequest) => status === 'awaiting-approval' || status === 'approved';
+const hostOf = ({ url }: ClusterPairingRequest) => new URL(url).host;
+const reasonOf = (error: unknown) => (error instanceof Error ? error.message : 'The request failed. Try again.');
+
+function usePairings() {
+  const { user } = useAppContext();
+  const visible = useWindowVisible();
+  const query = useQuery({
+    queryKey: ['cluster-pairing', user.id],
+    queryFn: () => clusterRequest<ClusterPairingRequests>(path),
+    enabled: visible && user.operator,
+    refetchInterval: 2000,
+    refetchIntervalInBackground: false,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  });
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const send = async (suffix: string, body: object) => {
+    setBusy(true);
+    setError('');
+    try {
+      const request = await clusterRequest<ClusterPairingRequest>(path + suffix, 'POST', body);
+      await query.refetch();
+      return request;
+    } catch (reason) {
+      setError(reasonOf(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return { data: query.data, unavailable: query.error?.message, busy, error, setError, send };
+}
+
+export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaired: (name: string) => void }) {
+  const { data, unavailable, busy, error, setError, send } = usePairings();
+  const [address, setAddress] = useState('');
+  const [name, setName] = useState('');
+  const [followed, setFollowed] = useState<ClusterPairingRequest | null>(null);
+  const job = data?.outgoing.find(({ id }) => id === followed?.id) ?? followed ?? data?.outgoing.find(running) ?? null;
+  const done = useRef(onPaired);
+  done.current = onPaired;
+  const paired = job?.status === 'complete' ? job.name : null;
+  useEffect(() => {
+    if (paired) done.current(paired);
+  }, [paired]);
+  useEffect(() => {
+    if (job) setFollowed(job);
+  }, [job]);
+
+  const connect = async (event: FormEvent) => {
+    event.preventDefault();
+    let url: string;
+    try {
+      url = sourceOrigin(address);
+    } catch (reason) {
+      return setError(reasonOf(reason));
+    }
+    const request = await send('', { url, confirmRequest: true, ...(name.trim() ? { name: name.trim() } : {}) });
+    if (request) setFollowed(request);
+  };
+
+  if (!job)
+    return (
+      <form className="cluster-pair" onSubmit={connect}>
+        <NearbyServers
+          onSelect={(url) => {
+            setAddress(url);
+            setError('');
+          }}
+        />
+        <Input
+          id="cluster-server-address"
+          label="Address of the other server"
+          placeholder="192.168.0.30"
+          inputMode="url"
+          autoCapitalize="none"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={2048}
+          disabled={busy}
+          value={address}
+          onChange={(event) => {
+            setAddress(event.target.value);
+            setError('');
+          }}
+        />
+        <Input
+          id="cluster-server-label"
+          label="Name (optional)"
+          placeholder="Atlas"
+          autoComplete="off"
+          maxLength={60}
+          disabled={busy}
+          value={name}
+          onChange={(event) => setName(event.target.value)}
+        />
+        {error || unavailable ? <InlineFeedback>{error || unavailable}</InlineFeedback> : null}
+        <div part="form.actions" className="cluster-pair-actions">
+          <Button type="button" disabled={busy} onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" intent="primary" loading={busy} disabled={!address.trim()}>
+            Connect
+          </Button>
+        </div>
+      </form>
+    );
+  if (!running(job))
+    return (
+      <div className="cluster-pair">
+        {job.status === 'complete' ? null : <InlineFeedback>{job.message}</InlineFeedback>}
+        <div part="form.actions" className="cluster-pair-actions">
+          <Button type="button" onClick={onClose}>
+            Close
+          </Button>
+          <Button type="button" intent="primary" onClick={() => setFollowed(null)}>
+            Try again
+          </Button>
+        </div>
+      </div>
+    );
+  const compared = job.status === 'approved';
+  return (
+    <div className="cluster-pair">
+      <p>
+        Open Orbis on {hostOf(job)}, then Settings and Cluster. It must show this number.
+        {compared ? ' Approve it there.' : ''}
+      </p>
+      <TransferDigits value={job.digits} />
+      {compared ? <RecoveryProgress label={job.message} /> : null}
+      {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+      <div part="form.actions" className="cluster-pair-actions">
+        <Button
+          type="button"
+          disabled={busy}
+          onClick={() =>
+            void send(`/outgoing/${job.id}/cancel`, {}).then((stopped) => {
+              if (stopped) onClose();
+            })
+          }
+        >
+          Cancel
+        </Button>
+        {compared ? null : (
+          <Button type="button" intent="primary" loading={busy} onClick={() => void send(`/outgoing/${job.id}/approve`, { digits: job.digits })}>
+            Numbers match
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function PairingRequests({ onPaired }: { onPaired: (name: string) => void }) {
+  const { data, unavailable, busy, error, setError, send } = usePairings();
+  const [followed, setFollowed] = useState('');
+  const { user } = useAppContext();
+  const job = data?.incoming.find(running) ?? data?.incoming.find(({ id }) => id === followed);
+  const done = useRef(onPaired);
+  done.current = onPaired;
+  const paired = job?.status === 'complete' ? job.name : null;
+  useEffect(() => {
+    if (paired) done.current(paired);
+  }, [paired]);
+  useEffect(() => {
+    if (job) setFollowed(job.id);
+  }, [job]);
+  if (unavailable) return <InlineFeedback>{unavailable}</InlineFeedback>;
+  if (!job) return <p className="cluster-pair-none">No request yet.</p>;
+  if (!running(job)) return job.status === 'complete' ? null : <InlineFeedback>{job.message}</InlineFeedback>;
+  const approve = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const values = new FormData(form);
+    const password = String(values.get('password') ?? '');
+    const totpCode = String(values.get('totpCode') ?? '');
+    form.reset();
+    if (!password || (user.totpEnabled && !/^\d{6}$/.test(totpCode)))
+      return setError(user.totpEnabled ? 'Type your password and authentication code.' : 'Type your password.');
+    void send(`/incoming/${job.id}/approve`, { digits: job.digits, password, ...(totpCode ? { totpCode } : {}) });
+  };
+  const approved = job.status === 'approved';
+  return (
+    <form className="cluster-pair" onSubmit={approve} noValidate>
+      <p>
+        <strong>{job.name}</strong> ({hostOf(job)}) wants to manage this server. {approved ? null : 'Approve only if it shows this number.'}
+      </p>
+      <TransferDigits value={job.digits} />
+      {approved ? (
+        <RecoveryProgress label={`Waiting for ${job.name}`} />
+      ) : (
+        <BackupAccountFields id="cluster-pair" label="Your password on this server" disabled={busy} />
+      )}
+      {error ? <InlineFeedback>{error}</InlineFeedback> : null}
+      <div part="form.actions" className="cluster-pair-actions">
+        <Button type="button" disabled={busy} onClick={() => void send(`/incoming/${job.id}/cancel`, {})}>
+          {approved ? 'Cancel' : 'Decline'}
+        </Button>
+        {approved ? null : (
+          <Button type="submit" intent="primary" loading={busy}>
+            Approve
+          </Button>
+        )}
+      </div>
+    </form>
+  );
+}

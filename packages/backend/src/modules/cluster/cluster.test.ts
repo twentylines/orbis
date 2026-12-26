@@ -45,7 +45,7 @@ describe('cluster pairing and authority', () => {
     expect((await state.describe()).name).toBe('Home');
   });
 
-  it('authenticates both directions, persists replay order and learns addresses only from verified requests', async () => {
+  it('authenticates both directions, takes requests in any order but never twice, and learns addresses only from verified requests', async () => {
     await joinCluster(state, admin);
     const local = (await state.read()).id;
     const endpoint = '/api/cluster/peer';
@@ -77,14 +77,16 @@ describe('cluster pairing and authority', () => {
     expect(() => second.read(reply)).toThrow();
     expect(() => first.read(reply)).toThrow();
     expect((await state.read()).peers[0]?.url).toBe(address);
-    for (const old of [packet, first.packet])
+    await state.receive(endpoint, first.packet, handle);
+    await state.receive(endpoint, send(1000).packet, handle);
+    for (const old of [packet, first.packet, send(3).packet])
       await expect(new ClusterStateService(config).receive(endpoint, old, handle)).rejects.toThrow('already been used');
-    await expect(state.receive(endpoint, send(3, 'http://203.0.113.4').packet, handle)).rejects.toThrow();
+    await expect(state.receive(endpoint, send(1001, 'http://203.0.113.4').packet, handle)).rejects.toThrow();
     expect((await state.read()).peers[0]?.url).toBe(address);
-    await state.receive(endpoint, send(4, 'http://192.168.1.50').packet, handle);
+    await state.receive(endpoint, send(1002, 'http://192.168.1.50').packet, handle);
     expect((await state.read()).peers[0]?.url).toBe('http://192.168.1.50');
     await state.leave();
-    await expect(state.receive(endpoint, send(5).packet, handle)).rejects.toThrow();
+    await expect(state.receive(endpoint, send(1003).packet, handle)).rejects.toThrow();
   });
 
   it('keeps admin authority separate from member authority and refuses an orphaning cluster delete', async () => {

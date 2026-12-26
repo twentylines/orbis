@@ -1,77 +1,9 @@
 import { expect, test } from 'bun:test';
-import { authorityRequestGate, certificateReadGate, pairingRequest, requestScope, type PairingDraft } from './cluster-pairing-state';
-const certificate = { pem: 'public-certificate-only', sha256: 'a'.repeat(64), confirmed: false };
-const draft = (overrides: Partial<PairingDraft> = {}): PairingDraft => ({
-  url: 'https://peer.home.arpa',
-  code: 'a'.repeat(24),
-  name: 'Peer',
-  password: 'unit-password',
-  totpCode: '123456',
-  certificateMode: 'peer',
-  certificate,
-  confirmedCertificate: true,
-  ...overrides,
-});
-test('reviewed certificate is carried only with exact origin and fresh credentials', () => {
-  expect(pairingRequest(draft())).toEqual({
-    url: 'https://peer.home.arpa',
-    code: 'A'.repeat(24),
-    name: 'Peer',
-    password: 'unit-password',
-    totpCode: '123456',
-    peerCertificatePem: certificate.pem,
-    peerCertificateSha256: certificate.sha256,
-    confirmPeerCertificate: true,
-  });
-});
-test('normal HTTPS mode cannot retain a previously uploaded trust anchor', () => {
-  expect(pairingRequest(draft({ certificateMode: 'system' }))).not.toHaveProperty('peerCertificatePem');
-  expect(pairingRequest(draft({ certificateMode: 'system' }))).not.toHaveProperty('peerCertificateSha256');
-  expect(pairingRequest(draft({ certificateMode: 'system' }))).not.toHaveProperty('confirmPeerCertificate');
-});
-test('each origin, mode, cancelled or unmounted selection invalidates late certificate reads', async () => {
-  const gate = certificateReadGate();
-  const first = gate.begin();
-  let release!: (value: typeof certificate) => void;
-  const pending = new Promise<typeof certificate>((resolve) => {
-    release = resolve;
-  });
-  gate.invalidate();
-  release(certificate);
-  await pending;
-  expect(gate.current(first)).toBe(false);
-  const second = gate.begin();
-  const third = gate.begin();
-  expect(gate.current(second)).toBe(false);
-  expect(gate.current(third)).toBe(true);
-  gate.invalidate();
-  expect(gate.current(third)).toBe(false);
-});
-for (const overrides of [
-  { confirmedCertificate: false },
-  { certificate: null },
-  { url: 'https://peer.home.arpa/path' },
-  { url: 'https://name:password@peer.home.arpa' },
-  { url: 'https://peer.home.arpa?code=secret' },
-  { url: 'https://peer.home.arpa#trust' },
-  { url: 'file:///private' },
-  { url: 'http://peer.home.arpa' },
-  { code: 'bad' },
-  { password: '' },
-  { totpCode: '123' },
-  { certificate: { ...certificate, sha256: 'wrong' } },
-] satisfies Partial<PairingDraft>[])
-  test(`unreviewed or malformed pairing details refuse before request: ${JSON.stringify(Object.keys(overrides))}`, () => {
-    expect(() => pairingRequest(draft(overrides))).toThrow();
-  });
-test('account pairing refuses HTTP', () => {
-  for (const certificateMode of ['system', 'peer'] as const)
-    expect(() => pairingRequest(draft({ url: 'http://peer.home.arpa', certificateMode }))).toThrow('https://');
-});
+import { authorityRequestGate, requestScope } from './cluster-pairing-state';
 
-test('deferred invitation and paired result cannot repopulate a changed authority or unmounted view', async () => {
+test('a late answer cannot repopulate a changed authority or unmounted view', async () => {
   for (const boundary of ['account', 'host', 'role', 'unmount']) {
-    const gate = certificateReadGate();
+    const gate = authorityRequestGate();
     const scope = requestScope(gate);
     const committed: string[] = [];
     let release!: (value: string) => void;
@@ -94,7 +26,7 @@ test('deferred invitation and paired result cannot repopulate a changed authorit
   }
 });
 test('late rejection and old finally cannot overwrite a new authority request state', async () => {
-  const gate = certificateReadGate();
+  const gate = authorityRequestGate();
   const old = requestScope(gate);
   const committed: string[] = [];
   let reject!: (error: Error) => void;
@@ -120,7 +52,7 @@ test('late rejection and old finally cannot overwrite a new authority request st
   expect(committed).toEqual(['new-pending']);
 });
 test('matching authority accepts its response and current completion once', async () => {
-  const scope = requestScope(certificateReadGate());
+  const scope = requestScope(authorityRequestGate());
   const values: string[] = [];
   await scope.accept(Promise.resolve('new-invitation'), (value) => {
     values.push(value);

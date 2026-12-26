@@ -93,7 +93,7 @@ export class NearbySearch {
       },
     );
   }
-  choose(id: string, plain = false, now = Date.now()) {
+  choose(id: string, now = Date.now()) {
     if (!this.visible || this.snapshot.busy) return;
     const candidate = this.snapshot.candidates.find((item) => item.id === id);
     if (!candidate) return;
@@ -101,7 +101,6 @@ export class NearbySearch {
       this.publish({ candidates: [], message: 'This list is old. Search again or type the address.' });
       return;
     }
-    if (candidate.kind !== 'address') return candidate.origin;
-    return plain ? new URL(`http://${candidate.address}:${candidate.port}`).origin : undefined;
+    return candidate.kind === 'address' ? new URL(`http://${candidate.address}:${candidate.port}`).origin : candidate.origin;
   }
 }
