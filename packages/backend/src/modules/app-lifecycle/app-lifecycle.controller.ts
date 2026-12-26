@@ -1,3 +1,4 @@
+import { AppPorts } from './services/app-ports';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import {
   BadRequestException,
@@ -41,6 +42,7 @@ export class AppLifecycleController {
     private readonly appLifecycleService: AppLifecycleService,
     private readonly installRecoveryReview: InstallRecoveryReviewService,
     private readonly jobs: AppJobService,
+    private readonly ports?: AppPorts,
   ) {}
 
   @Get(':urn/job')
@@ -83,6 +85,12 @@ export class AppLifecycleController {
       throw new BadRequestException('Invalid application identifier.');
     }
     return this.installRecoveryReview.review(appUrn);
+  }
+
+  @Post(':urn/ports')
+  @Header('Cache-Control', 'private, no-store')
+  async checkAppPorts(@Param('urn') urn: string, @Body() body: AppFormBody) {
+    return this.ports?.preview(castAppUrn(urn), body) ?? { notices: [] };
   }
 
   @Post(':urn/install')

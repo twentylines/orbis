@@ -1,3 +1,4 @@
+import { AppPorts } from '../services/app-ports';
 import { TranslatableError } from '@/common/error/translatable-error';
 import { requireRevision } from '@/common/revision';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -27,6 +28,7 @@ export class UpdateConfigHandler {
     private readonly appEventsQueue: AppEventsQueue,
     private readonly appFilesManager: AppFilesManager,
     private readonly validationService: AppValidationService,
+    private readonly ports?: AppPorts,
   ) {}
 
   async prepare(appUrn: AppUrn, params?: UpdateConfigParams) {
@@ -53,6 +55,7 @@ export class UpdateConfigHandler {
       throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
     }
 
+    await this.ports?.choose(appUrn, appInfo, parsedForm, 'settings');
     await this.validationService.validateUpdateConfigSettings(appUrn, appInfo, parsedForm, app.id);
 
     const requestId = randomUUID();

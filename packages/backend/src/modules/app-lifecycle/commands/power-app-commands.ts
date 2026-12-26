@@ -1,3 +1,5 @@
+import { AppsRepository } from '../../apps/apps.repository';
+import { AppPorts } from '../services/app-ports';
 import type { AppUrn } from '@runtipi/common/types';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -20,6 +22,16 @@ abstract class PowerAppCommand extends AppLifecycleCommand {
       if (!config && this.action !== 'stop')
         return { success: false, message: `The installed configuration of ${appUrn} is missing or unreadable, so it was not started.` };
 
+      if (config && this.action !== 'stop' && process.env.ORBIS_HOST_SOCKET) {
+        const repository = this.moduleRef.get(AppsRepository, { strict: false });
+        const app = await repository.getAppByUrn(appUrn);
+        const changed = await this.moduleRef.get(AppPorts, { strict: false }).choose(appUrn, config, form, 'start');
+        if (app && changed) {
+          const settings = { ...form };
+          delete settings.skipPull;
+          await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config: { ...app.config, ...settings } });
+        }
+      }
       const down = () => docker.composeApp(appUrn, 'down --remove-orphans');
       await this.ensureAppDir(appUrn, form);
       const compose = this.action !== 'stop' && config?.catalog_format === 'umbrel' ? await files.getSourceDockerComposeYaml(appUrn) : undefined;

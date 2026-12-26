@@ -1,0 +1,39 @@
+import { expect, it } from 'vitest';
+import type { AppUrn } from '@runtipi/common/types';
+import { nextPort, portConflict, publishedPorts, reason, type Listener } from '../published-ports';
+import { portInUse } from '../docker.service';
+const urn = 'demo:store' as AppUrn;
+const tcp = { protocol: 'tcp', address: '0.0.0.0', port: 8080 };
+const stub = { protocol: 'udp', port: 53, address: '127.0.0.53', stub: true };
+it('distinguishes family, address and protocol, including ranges and host services', () => {
+  const ports = publishedPorts({
+    services: {
+      web: { ports: ['127.0.0.1:8080-8085:80-85', '[::1]:9000:80/udp', 80, { target: 25, published: '2525' }] },
+      host: { network_mode: 'host', expose: ['53/udp'] },
+      off: { ports: ['82:82'] },
+    },
+    'x-orbis-fresh-active-services': ['web', 'host'],
+  });
+  expect(ports).toHaveLength(4);
+  const conflict = (change: Partial<Listener>) => portConflict(urn, ports, [{ ...tcp, ...change }]).holder;
+  expect(conflict({ port: 8084 })).toBeDefined();
+  expect(conflict({ port: 8084, address: '10.0.0.4' })).toBeUndefined();
+  expect(conflict({ port: 9000, protocol: 'udp' })).toBeUndefined();
+  expect(conflict({ port: 9000, protocol: 'udp', address: '::' })).toBeDefined();
+  expect(portConflict(urn, ports, [stub])).toEqual({ dns: true });
+  expect(portConflict(urn, ports, [stub, { ...tcp, port: 53 }]).dns).toBe(false);
+});
+it('excludes only the owning project and chooses a free ordinary port', async () => {
+  const owner = { app: urn, project: 'demo_store', program: 'demo' };
+  expect(portConflict(urn, [tcp], [{ ...tcp, owner }]).holder).toBeUndefined();
+  const other = { ...tcp, owner: { ...owner, app: 'jellyfin:other' } };
+  expect(portConflict(urn, [tcp], [other]).holder).toBe(other);
+  expect(await reason(other, async () => 'Jellyfin')).toBe('Port 8080 is used by Jellyfin.');
+  expect(nextPort(8080, [{ ...tcp, port: 8082 }], [{ ...tcp, port: 8081 }])).toBe(8083);
+  expect(nextPort(53, [], [])).toBeUndefined();
+});
+it.each([
+  'failed to bind host port 0.0.0.0:53/tcp: address already in use',
+  'listen udp6 [::]:53: bind: address already in use',
+  'Bind for 0.0.0.0:53 failed: port is already allocated',
+])('explains a late port refusal %s', (text) => expect(portInUse(text)).toBe('Port 53 is already in use.'));

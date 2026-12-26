@@ -1,3 +1,4 @@
+import { dnsPort, releasePorts } from '../docker/published-ports';
 import type { App } from '@/core/database/drizzle/types';
 import { isMissing } from '@/common/read-private-file';
 import fs from 'node:fs';
@@ -329,6 +330,12 @@ export class AppLifecycleService {
     }
     if (data.command === 'update' && !result.success && result.statePreserved !== true) result = (await this.reconcileUpdate(data)) ?? result;
     if (data.command === 'install') this.keepForm(data, result);
+    if (['install', 'start', 'restart', 'update', 'generate_env'].includes(data.command)) {
+      const changes = releasePorts(data.appUrn);
+      if (result.success && changes.length) await this.tasks.portChanges(data, changes).catch(() => undefined);
+      if (!result.success && changes.some((n) => 'dns' in n)) await dnsPort('release', data.appUrn);
+    }
+    if (data.command === 'uninstall' && result.success) await dnsPort('release', data.appUrn);
     if (install && result.cancelled && result.statePreserved) await this.tasks.cancelled(data);
     else if (!job) await this.tasks.finish(data, result.success, result.success ? undefined : this.failure(data, result.message));
     return result;

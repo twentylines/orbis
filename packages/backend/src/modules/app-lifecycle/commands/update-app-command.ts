@@ -1,3 +1,4 @@
+import { AppPorts } from '../services/app-ports';
 import path from 'node:path';
 import { ArchiveService } from '@/core/archive/archive.service';
 import { AppUpdateMigrations } from '@/modules/docker/app-update-migrations';
@@ -105,6 +106,8 @@ export class UpdateAppCommand extends AppLifecycleCommand {
 
       const targetForm = appFormSchema.assert(structuredClone(form));
       await keepSavedPasswords(targetInfo, targetForm, () => appFilesManager.getAppEnv(appUrn));
+      if (process.env.ORBIS_HOST_SOCKET)
+        await this.moduleRef.get(AppPorts, { strict: false }).choose(appUrn, targetInfo, targetForm, 'update', update.targetDirectory);
       await this.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(appUrn, targetInfo, targetForm, installed.id);
       const settings = appUpdateSettings(targetInfo, form, targetForm);
       const environment = await appHelpers.renderAppEnv(appUrn, targetInfo, targetForm);

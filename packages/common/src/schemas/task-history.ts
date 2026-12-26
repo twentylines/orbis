@@ -49,6 +49,7 @@ export const taskRecordSchema = type({
   cancellable: 'boolean?',
   /** Only while it is known. It is never written to the disk. */
   percent: type('0 <= number <= 100').optional(),
+  portChanges: type({ from: 'number', to: 'number' }).or({ dns: 'true' }).array().atMostLength(16).optional(),
   error: type('string').atMostLength(taskErrorLimit).optional(),
   log: type('string').atMostLength(taskLogLimit).optional(),
   server: type({ id: shortText, name: shortText, pairing: shortText }).optional(),
