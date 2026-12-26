@@ -1,5 +1,5 @@
 import { checkCss, type CheckedCss } from './css.js';
-import { checkManifest, folderFile, isId, placeOfStart, type FolderKind, type ThemeManifest, type WidgetManifest } from './manifest.js';
+import { checkManifest, folderFile, isId, mergeTokens, placeOfStart, type FolderKind, type ThemeManifest, type WidgetManifest } from './manifest.js';
 import { assetPath, createReport, type Message } from './messages.js';
 import {
   assetTypes,
@@ -13,6 +13,7 @@ import {
   templatesToCome,
   type Engine,
   type TemplateName,
+  type TokenName,
   type ValueType,
 } from './registry.js';
 import { checkTemplate, type TemplateNode, type TemplateOptions } from './template.js';
@@ -42,6 +43,23 @@ export type CheckedFolder = {
 export type FolderOptions = Pick<TemplateOptions, 'data' | 'lists'> & { here?: Engine };
 
 /** Checks a whole theme or widget. Plain data in, plain data out: the installer, the live preview, tests and agents all call this. */
+/** Where a scheme looks like the standard colours. A rule for dark mode wins over the rules of a scheme before it. */
+function sameColours(manifest: ThemeManifest, id: string, css: string): 'both' | 'dark' | null {
+  const [standard, own] = [mergeTokens(manifest, null), mergeTokens(manifest, id)];
+  const differs = (mode: 'light' | 'dark', names: readonly string[]) =>
+    names.some((name) => {
+      const [before, after] = [standard, own].map(({ light, dark }) => (mode === 'dark' ? { ...light, ...dark } : light)[name as TokenName]);
+      return before !== after;
+    });
+  const names = [...new Set([standard, own].flatMap(({ light, dark }) => [...Object.keys(light), ...Object.keys(dark)]))];
+  const picture = manifest.schemes.some((scheme) => scheme.id === id && scheme.wallpaper && scheme.wallpaper !== manifest.wallpaper);
+  if (picture) return null;
+  if (!differs('light', names) && !differs('dark', names) && !css.includes(`[scheme="${id}"]`)) return 'both';
+  const large = ['background', 'chrome', 'ink', 'surface'];
+  const named = css.includes(`[dark][scheme="${id}"]`) || css.includes(`[scheme="${id}"][dark]`);
+  return differs('light', large) && css.includes(':root[dark]') && !differs('dark', large) && !named ? 'dark' : null;
+}
+
 export function checkFolder(files: Files, options: FolderOptions = {}): CheckedFolder {
   const messages: Message[] = [];
   const kind: FolderKind = files.has('widget.json') && !files.has('theme.json') ? 'widget' : 'theme';
@@ -236,6 +254,17 @@ export function checkFolder(files: Files, options: FolderOptions = {}): CheckedF
     add(css.messages);
     for (const entry of css.assets) used.add(entry);
   }
+  if (manifest && 'schemes' in manifest)
+    for (const { id, name } of manifest.schemes) {
+      const same = sameColours(manifest, id, styles ?? '');
+      if (same)
+        note(
+          'theme.json',
+          same === 'both' ? `The colour scheme "${name}" changes nothing.` : `The colour scheme "${name}" changes nothing in dark mode.`,
+          same === 'both' ? 'Give it colours in "tokens", or remove it.' : `Give it colours in "dark", or a rule for :root[dark][scheme="${id}"].`,
+          'warning',
+        );
+    }
   for (const path of assets) if (!used.has(path)) note(path, 'Nothing uses this file.', 'Remove it to keep the folder small.', 'warning');
   return result({ manifest, css: css?.css ?? '', templates, assets: [...used].sort() });
 }

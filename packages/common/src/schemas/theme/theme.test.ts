@@ -652,6 +652,30 @@ describe('the contract', () => {
   });
 });
 
+it('says when a colour scheme changes nothing', () => {
+  const theme = (scheme: object, css = '') =>
+    checkFolder(
+      new Map(
+        Object.entries({
+          'theme.json': JSON.stringify({
+            ...JSON.parse(minimal),
+            tokens: { accent: '#0a246a', ink: '#000000', surface: '#d4d0c8' },
+            dark: { accent: '#4a86c8', ink: '#ececec', surface: '#34383f' },
+            schemes: [{ id: 'sage', name: 'Sage', ...scheme }],
+          }),
+          'theme.css': css,
+        }).map(([path, text]) => [path, bytes(text)]),
+      ),
+    ).messages.map(({ message }) => message);
+  const night = ':root[scheme="sage"] { --bar: #060 }\n:root[dark] { --bar: #000 }';
+  expect(theme({})).toEqual(['The colour scheme "Sage" changes nothing.']);
+  expect(theme({}, ':root[scheme="sage"] { --bar: #060 }')).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } })).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } }, night)).toEqual(['The colour scheme "Sage" changes nothing in dark mode.']);
+  expect(theme({ tokens: { surface: '#d0d8c0' }, dark: { surface: '#303a30' } }, night)).toEqual([]);
+  expect(theme({ tokens: { surface: '#d0d8c0' } }, `${night}\n:root[dark][scheme="sage"] { --bar: #020 }`)).toEqual([]);
+});
+
 it('blocks broken manifests, required widget templates and unsafe rules even on a newer engine', () => {
   const here = { main: 2, minor: 0 };
   const base = JSON.parse(minimal);

@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import { useQuery } from '@tanstack/react-query';
 import { IconBrandDocker, IconExternalLink, IconServer } from '@tabler/icons-react';
 import { useMemo } from 'react';
@@ -22,6 +23,7 @@ export function useAskWorld(open: boolean) {
   const { user, userSettings } = useAppContext();
   const { t } = useTranslation();
   const access = usePlatformAccess();
+  const decided = useDecided();
   const operator = user.operator === true;
   const advanced = userSettings.advancedSettings === true;
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: open, staleTime: 15_000 });
@@ -30,8 +32,8 @@ export function useAskWorld(open: boolean) {
   const servers = usePairedServers();
   const paired = useClusterApps(servers, { needed: open, health: false });
   const { places, settings, sections } = useMemo(
-    () => askPlaces({ operator, advanced, http: window.location.protocol === 'http:', tailscale: access.detected }),
-    [operator, advanced, access.detected],
+    () => askPlaces({ operator, advanced, http: window.location.protocol === 'http:', tailscale: access.detected, decided }),
+    [operator, advanced, access.detected, decided],
   );
 
   const apps: AskApp[] = [];

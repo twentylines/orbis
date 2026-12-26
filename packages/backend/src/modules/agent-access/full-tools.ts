@@ -2,6 +2,7 @@ import { revisionOf } from '@/common/revision';
 import { HIDDEN } from './agent-secrets';
 
 import { isRecord } from '@/common/values';
+import { lookParts, type LookPart, withoutDecided, withSaved } from '@runtipi/common/schemas/theme/decides';
 import { placeSizes, widgetPlaces } from '@runtipi/common/schemas/widgets';
 import { type AgentApi, apiPath } from './agent-api';
 import { ToolError, type ToolInput } from './agent-input';
@@ -11,7 +12,6 @@ type ExternalTool = Omit<Tool, 'access'>;
 const id = { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } as const;
 const digest = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Exact digest from the draft review' } as const;
 const revision = { type: 'string', pattern: '^[a-f0-9]{32}$' } as const;
-const target = { type: 'string', enum: ['mine', 'sign-in'], description: 'Your account or the shared sign-in screen' } as const;
 
 function power(action: 'suspend' | 'restart' | 'shutdown' | 'poweroff', title: string, effect: string, resume: string): ExternalTool {
   const warning = `${effect} MCP will disconnect. ${resume}`;
@@ -62,6 +62,13 @@ const settings: ToolInput = {
   trustedProxyIps: { type: 'string', maxLength: 2048 },
 };
 
+/** What the theme of the account decides. Settings for it change nothing, so nobody is offered them. */
+export async function decidedParts(api: AgentApi): Promise<LookPart[]> {
+  const chosen = await api.get('/themes/mine').catch(() => null);
+  const named = isRecord(chosen) && Array.isArray(chosen.decides) ? chosen.decides : [];
+  return named.filter((part): part is LookPart => typeof part === 'string' && Object.hasOwn(lookParts, part));
+}
+
 async function desktop(api: AgentApi) {
   const [onboarding, preferences] = await Promise.all([api.get('/desktop-preferences/onboarding'), api.get('/desktop-preferences')]);
   if (!isRecord(onboarding) || !isRecord(preferences)) throw new ToolError('Desktop preferences are unavailable.');
@@ -94,10 +101,11 @@ const tools: Record<string, ExternalTool> = {
   get_desktop_preferences: {
     prepares: true,
     title: 'Read desktop preferences',
-    description: 'Read the account desktop, workspace, toolbar, wallpaper, launch and window preferences before editing them.',
+    description:
+      'Read the account desktop, workspace, toolbar, wallpaper, launch and window preferences before editing them. Settings that the current theme decides itself are left out, because they would change nothing.',
     run: async (_input, { api }) => {
       const { preferences, revision } = await desktop(api);
-      return { preferences, revision };
+      return { preferences: withoutDecided(preferences, await decidedParts(api)), revision };
     },
   },
   save_desktop_preferences: {
@@ -111,8 +119,9 @@ const tools: Record<string, ExternalTool> = {
       const { preferences, generation, revision } = await desktop(api);
       if (revision !== input.revision) throw new ToolError('The desktop changed. Read the preferences again.');
       if (JSON.stringify(input.preferences).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
+      const next = withSaved(input.preferences as Record<string, unknown>, preferences, await decidedParts(api));
       const selection = isRecord(preferences.appearance) ? preferences.appearance.wallpaperUnsplash : null;
-      return api.call('PUT', '/api/desktop-preferences', input.preferences, {
+      return api.call('PUT', '/api/desktop-preferences', next, {
         'x-orbis-reset-generation': String(generation),
         'x-orbis-unsplash-selection': String(selection ?? 'none'),
       });
@@ -182,23 +191,20 @@ const tools: Record<string, ExternalTool> = {
   },
   get_current_theme: {
     title: 'Read the current theme',
-    description: 'Show the theme, mode and colour scheme on the selected screen.',
-    input: { target },
-    required: ['target'],
-    run: (input, { api }) => api.get('/themes/:target', input),
+    description: 'Show the theme, mode and colour scheme of your account. The sign-in page of its browsers looks the same.',
+    run: (_input, { api }) => api.get('/themes/mine'),
   },
   set_theme: {
     title: 'Choose an installed theme',
     description:
-      'Set the complete theme choice. Use an installed id, or an empty string for the original Orbis look. The sign-in choice affects everyone.',
+      'Set the complete theme choice of your account. Use an installed id, or an empty string for the original Orbis look. scheme is a colour scheme of the theme; leave it out for the standard colours.',
     input: {
-      target,
       theme: { type: 'string', maxLength: 60 },
       mode: { type: 'string', enum: ['light', 'dark', 'system'] },
       scheme: { type: 'string', maxLength: 60 },
     },
-    required: ['target', 'theme'],
-    run: ({ target, theme, ...rest }, { api }) => api.put('/themes/:target', { target }, { theme: theme || null, ...rest }),
+    required: ['theme'],
+    run: ({ theme, ...rest }, { api }) => api.put('/themes/mine', {}, { theme: theme || null, ...rest }),
   },
   remove_theme: remove('Remove an installed theme', '/themes/:id'),
   discard_theme_draft: remove('Discard an AI theme draft', '/themes/drafts/:id'),

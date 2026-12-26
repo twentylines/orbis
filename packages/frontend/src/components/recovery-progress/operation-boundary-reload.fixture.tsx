@@ -25,6 +25,7 @@ const doc = {
     return undefined;
   },
   documentElement: { dataset: {}, getAttribute: () => null },
+  querySelector: (): object | null => null,
 };
 let refocus: (() => void) | undefined;
 const win = {
@@ -251,6 +252,41 @@ const poll = async () => {
   await act(async () => tab.unmount());
   shared = { state: 'idle' };
   feedJob = null;
+}
+// A page that opens while the server is still starting keeps the first screen of a theme until there is something to show.
+{
+  const { settleFirstScreen } = await import('@/modules/themes/first-screen/first-screen');
+  let isUp = true;
+  const none = doc.querySelector;
+  const screen = {
+    remove: () => {
+      isUp = false;
+    },
+    querySelectorAll: () => [],
+  };
+  doc.querySelector = () => (isUp ? screen : null);
+  values.clear();
+  shared = 503;
+  await loadOperationStatus(true);
+  scenes.length = 0;
+  const tab = createRoot(container() as unknown as HTMLElement);
+  await act(async () =>
+    tab.render(
+      <OperationBoundary>
+        <Draft />
+      </OperationBoundary>,
+    ),
+  );
+  settleFirstScreen();
+  await settle();
+  expect(scenes.at(-1)?.open).toBe(true);
+  expect(isUp).toBe(true);
+  shared = { state: 'idle' };
+  await poll();
+  expect(scenes.at(-1)?.open).toBe(false);
+  expect(isUp).toBe(false);
+  await act(async () => tab.unmount());
+  doc.querySelector = none;
 }
 // A session check that never answers is given up and tried again without anyone touching the tab.
 {

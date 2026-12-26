@@ -42,10 +42,10 @@ export const currentCover = read;
 const none = () => null;
 export const useCover = () => useSyncExternalStore(subscribe, read, none);
 
-/** Whether the look on the screen draws this itself. A look that changed in between does not finish the goodbye of another one. */
+/** Whether the look on the screen draws this itself. A look that changed in between does not finish the goodbye of another one; one that was not there yet joins. */
 export const drawsCover = ({ template, look }: Pick<Cover, 'template' | 'look'>) => {
   const now = currentLook();
-  return Boolean(now?.theme?.screens?.[template]) && (template === 'startup' || now?.id === look);
+  return Boolean(now?.theme?.screens?.[template]) && (template === 'startup' || look === undefined || now?.id === look);
 };
 
 function changed() {
@@ -135,6 +135,12 @@ export function useSessionCover(state: CoverState | null) {
 
 let session: CoverHandle | undefined;
 let starting = false;
+let greeted = false;
+/** A page that starts by itself, after a reload, greets once as well, but only with the look it started in. */
+export function greet(dressed: boolean) {
+  if (!greeted && dressed) publishThemeSound('session.startup');
+  greeted = true;
+}
 /** The person signs in or out. */
 export function coverSession(state: CoverState) {
   session?.end();
@@ -149,7 +155,10 @@ export function endSessionCover() {
   session = undefined;
 }
 export function sessionReady() {
-  if (starting) publishThemeSound('session.startup');
+  if (starting) {
+    greeted = true;
+    publishThemeSound('session.startup');
+  }
   starting = false;
   session?.update({ ready: true });
   session = undefined;

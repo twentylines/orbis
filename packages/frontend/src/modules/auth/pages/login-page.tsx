@@ -13,6 +13,8 @@ import { routeSession } from '@/lib/route-session';
 import { getInstalledAppsOptions, loginMutation, verifyTotpMutation } from '@/api-client/@tanstack/react-query.gen';
 import { preloadAppLogos } from '@/components/app-logo/app-logo';
 import { rememberArrival, rememberCoverPerson } from '@/modules/themes/session/session-cover';
+import { useLook } from '@/modules/themes/active-look';
+import { primeSound } from '@/modules/interface-theme/sound-permission';
 import { readCachedDesktopPreferences } from '@/desktop/preferences';
 import { homeApps } from '@/desktop/workspace-apps';
 import { isTailscaleAddress, isTailscaleHostname } from '@/desktop/platform-access';
@@ -105,6 +107,8 @@ export default () => {
   const boot = useSignInBoot();
   const [totpSessionId, setTotpSessionId] = useState<string | null>(null);
   const [passkeyPending, setPasskeyPending] = useState(false);
+  const sounds = useLook()?.theme?.sounds;
+  useEffect(() => (sounds ? primeSound(sounds['session.startup']) : undefined), [sounds]);
   const [authError, setAuthError] = useState<{ stage: AuthStage; message: string } | null>(null);
   const passkeyActive = useRef(false);
   const passkeyAttempt = useRef(0);

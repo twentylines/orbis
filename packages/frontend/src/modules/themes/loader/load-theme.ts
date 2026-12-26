@@ -1,10 +1,12 @@
 import { mergeTokens, type ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
+import { decidedBy } from '@runtipi/common/schemas/theme/decides';
 import { menuTemplates, type TemplateName } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { PageArrangement } from '@/desktop/page-modules';
 import type { Look, ThemeOfLook } from '../active-look';
 import type { LookAddress, ThemeChoice } from '../theme-choice';
+import type { FirstScreenSource } from '../first-screen/make-first-screen';
 import { followLimits } from './own-limits';
 import { paint, valueSheet } from './paint';
 
@@ -33,8 +35,6 @@ export type LoadedTheme = {
   look: Look;
   address: LookAddress;
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
-  /** It has a button of its own that goes back to Orbis. */
-  placesWayBack: boolean;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
   /** Puts its styles into a document, after what is there. */
@@ -44,6 +44,8 @@ export type LoadedTheme = {
   show: () => void;
   hide: () => void;
   dispose: () => void;
+  /** What the first screen of the next page is made of. */
+  first: FirstScreenSource;
 };
 
 const sessionTemplates = ['startup', 'shutdown'] as const;
@@ -213,6 +215,8 @@ export async function loadTheme(
     signal.throwIfAborted();
   }
   const { theme, mode, scheme } = choice;
+  const decided = decidedBy(manifest, { css: files.css, scheme, windows });
+  const decides = new Set(decided.parts);
   const dress = (target: Document) => {
     if (scheme) target.documentElement.dataset.themeScheme = scheme;
     else delete target.documentElement.dataset.themeScheme;
@@ -229,10 +233,10 @@ export async function loadTheme(
     limit,
     address: choice.look,
     choice: { theme, mode, scheme },
+    first: { mode: decided.mode ?? mode, scheme, tokens, css: files.css, startup: templates.startup ?? null, asset, wallpaper },
     arrangement,
     chrome,
     session,
-    placesWayBack: Boolean(shell && windows) && JSON.stringify([shell, start]).includes('"action":"orbis-look"'),
     shape: JSON.stringify([windows, windows && manifest.windows, presentation.categories ?? null, text, templates.login ?? null]),
     look: {
       id: manifest.id,
@@ -242,14 +246,13 @@ export async function loadTheme(
         name: manifest.name,
         identity: `${choice.look.url} ${scheme ?? ''}`,
         mode,
+        decides,
+        only: decided.mode,
         scheme,
         paint: (root) => paint(root, { id: manifest.id, glass, wallpaper }),
         appearance: (personal) => ({
           ...personal,
-          themeColour: null,
-          accent: null,
-          oledDark: false,
-          materialMode: 'default',
+          ...(decides.has('palette') && { themeColour: null, accent: null, oledDark: false, materialMode: 'default' as const }),
           ...(glass ? {} : { transparency: 'solid' as const }),
         }),
         ...(wallpaper === undefined ? {} : { wallpaper }),

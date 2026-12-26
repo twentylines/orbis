@@ -144,6 +144,11 @@ class DashboardRoutes {
     return { requestId: 'task-1' };
   }
 
+  @Get('themes/mine')
+  chosenTheme() {
+    return { theme: 'hills', decides: decided };
+  }
+
   @Post('themes/publishing/:id/request')
   publish(@Req() request: Request, @Param('id') id: string, @Body() body: unknown) {
     received(request.agent, id, body);
@@ -167,6 +172,7 @@ class DashboardRoutes {
   }
 }
 
+const decided: string[] = [];
 const user = { id: 3, username: 'me', password: 'hash-1', operator: true };
 let folder: string;
 let app: NestExpressApplication;
@@ -543,6 +549,21 @@ it('keeps desktop changes tied to the loaded preferences and reset generation', 
   expect(received).not.toHaveBeenCalled();
   expect((await call(key, 'save_desktop_preferences', { preferences, revision })).error).toBe(false);
   expect(received).toHaveBeenCalledExactlyOnceWith('first', preferences);
+});
+
+it('leaves out what the theme decides, and keeps it as it was saved', async () => {
+  const key = await connect('full');
+  decided.push('spacing', 'nonsense');
+  try {
+    const { preferences, revision } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
+    expect(preferences).toEqual({ serverName: 'Office' });
+    expect((await call(key, 'save_desktop_preferences', { preferences: { serverName: 'Hall', density: 'comfortable' }, revision })).error).toBe(
+      false,
+    );
+    expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Hall', density: 'compact' });
+  } finally {
+    decided.length = 0;
+  }
 });
 
 it('rechecks the connection when a store download ends', async () => {

@@ -1,3 +1,4 @@
+import { useDecided } from '@/modules/themes/active-look';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { useAppContext } from '@/context/app-context';
@@ -155,14 +156,16 @@ export function CommandSearchDialog({
   const access = usePlatformAccess();
   const tailscale = access.detected;
   const http = typeof window !== 'undefined' && window.location.protocol === 'http:';
+  const decided = useDecided();
   const settingsAccess = useMemo(
     () => ({
       operator: user.operator === true,
       advanced: userSettings.advancedSettings === true,
       http,
       tailscale,
+      decided,
     }),
-    [user.operator, userSettings.advancedSettings, http, tailscale],
+    [user.operator, userSettings.advancedSettings, http, tailscale, decided],
   );
   const [suggestion, setSuggestion] = useState<string | null>(null);
   const open = suggestion !== null;
@@ -468,7 +471,7 @@ export function CommandSearchDialog({
   const match = createSearchMatcher(query);
   const intent = appSearchIntent(query);
   const appMatch = createSearchMatcher(intent?.query ?? query);
-  const presets = scope === 'all' || scope === 'settings' ? searchPalettePresets(query) : [];
+  const presets = !decided.has('palette') && (scope === 'all' || scope === 'settings') ? searchPalettePresets(query) : [];
   const sections: SearchResult[] = desktopSearchSections
     .filter(
       ({ path }) =>
