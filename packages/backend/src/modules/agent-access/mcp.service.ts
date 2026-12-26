@@ -29,6 +29,7 @@ export type Agent = TicketAgent & {
   port: number;
   /** Set for the assistant in Orbis: it only suggests changes, and a person decides about each one. */
   person?: {
+    interact?: (name: string, input: Record<string, unknown>) => Promise<string>;
     suggest: (name: string, input: Record<string, unknown>, plan: Plan, subject?: { name: string; app?: string }) => Promise<string>;
     /** Told about everything it reads, and about plans that a later suggestion may refer to. */
     used: (name: string, input: Record<string, unknown>, value: unknown) => void;
@@ -101,11 +102,11 @@ export class McpService {
         return {
           name,
           title,
-          description: suggests ? `Suggests this to the user, who confirms or declines it in Orbis: ${description}` : description,
+          description: suggests ? `Orbis checks permission and waits for a decision when needed. ${description}` : description,
           inputSchema: objectSchema(input ?? {}, required),
           annotations: {
             title,
-            readOnlyHint: needed === 'view' || person !== undefined,
+            readOnlyHint: needed === 'view',
             destructiveHint: destructive === true && !suggests,
             openWorldHint: false,
           },

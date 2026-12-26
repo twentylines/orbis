@@ -1,3 +1,8 @@
+import { EncryptionService } from '@/core/encryption/encryption.service';
+import { automatic, similarity, backupRequired } from './assistant-policy';
+import { answerRequest, requestPart, stepsPart } from './assistant-dialog';
+import { Secrets } from './assistant-secrets';
+import { ForbiddenException } from '@nestjs/common';
 import { isPower, powerPlan, sendPower } from './assistant-power';
 import { hostJob, jobStatus } from './assistant-jobs';
 import { MarketplaceService } from '../marketplace/marketplace.service';
@@ -19,6 +24,8 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import type {
   AssistantAction,
   AssistantFavourite,
+  AssistantRequest,
+  AssistantMode,
   AssistantConversation,
   AssistantLive,
   AssistantMessage,
@@ -56,8 +63,8 @@ import { describeReview, draftOf, lookOf, planName, programHint, programProblem,
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
-const maximumSuggestions = 5;
-const maximumLooks = 24;
+const maximumSuggestions = 128;
+const maximumLooks = 320;
 const suggestionLife = 60 * 60_000;
 const saveEvery = 2_000;
 
@@ -78,11 +85,11 @@ type Run = {
   stop: AbortController;
   over: Promise<void>;
 };
-type Asked = { model?: string; effort?: string; conversation?: string; program: string; text: string };
+type Asked = { mode?: AssistantMode; model?: string; effort?: string; conversation?: string; program: string; text: string };
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
-  private readonly store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'));
+  private readonly store: AssistantStore;
   private readonly runs = new Map<string, Run>();
   /** Everyone who works on a conversation shares one copy, so nobody saves over the change of another. */
   private readonly held = new Map<string, { conversation: Promise<SavedConversation | null>; users: number }>();
@@ -102,7 +109,10 @@ export class AssistantService implements OnModuleDestroy {
     private readonly marketplace: MarketplaceService,
     private readonly users: UserRepository,
     private readonly http: HttpAdapterHost,
-  ) {}
+    encryption: EncryptionService,
+  ) {
+    this.store = new AssistantStore(() => path.join(this.config.get('directories').dataDir, 'state'), encryption);
+  }
 
   async onModuleDestroy() {
     await this.end();
@@ -314,8 +324,14 @@ export class AssistantService implements OnModuleDestroy {
             };
           })
           .finally(release);
-      const prefs = await this.store.preferences(userId);
-      return { enabled: true, ...prefs, program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null, programs: list };
+      const { fullAt, ...prefs } = await this.store.preferences(userId);
+      return {
+        enabled: true,
+        ...prefs,
+        allowsFull: !!fullAt && (await this.owner(userId)),
+        program: prefs.choice && ready(prefs.choice.program) ? prefs.choice.program : null,
+        programs: list,
+      };
     } catch (error) {
       if (signal.aborted) return off;
       return { enabled: true, program: null, programs: [], unavailable: this.words(error) };
@@ -410,6 +426,101 @@ export class AssistantService implements OnModuleDestroy {
     if (!(await this.isEnabled())) throw new ConflictException('The assistant is off. Switch it on in Settings, Integrations, Orbis.');
   }
 
+  private async owner(userId: number) {
+    return (await this.users.getFirstOperator())?.id === userId;
+  }
+
+  async full(userId: number, allow: boolean) {
+    await this.requireEnabled();
+    if (typeof allow !== 'boolean' || !(await this.owner(userId))) throw new ForbiddenException('Only the owner can allow full access.');
+    await this.store.preferences(userId, (saved) => ({
+      ...saved,
+      fullAt: allow ? (saved.fullAt ?? Date.now()) : undefined,
+      mode: !allow && saved.mode === 'full' ? 'ask' : saved.mode,
+    }));
+    if (!allow)
+      for (const entry of this.held.values()) {
+        const current = await entry.conversation;
+        if (current?.userId === userId && current.mode === 'full') {
+          current.mode = 'ask';
+          delete current.fullAt;
+          current.always = [];
+          await this.save(current);
+        }
+      }
+    return this.status(userId);
+  }
+
+  private async setMode(conversation: SavedConversation, mode: AssistantMode) {
+    const { userId } = conversation;
+    if (!['ask', 'auto', 'full'].includes(mode)) throw new BadRequestException('Choose a permission mode.');
+    if (mode === 'full' && !(await this.owner(userId))) throw new ForbiddenException('Only the owner can use full access.');
+    const prefs = await this.store.preferences(userId, (saved) => {
+      if (mode === 'full' && !saved.fullAt) throw new ForbiddenException('Allow full access first.');
+      return { ...saved, mode };
+    });
+    if (mode === 'ask' && conversation.mode !== 'ask') conversation.always = [];
+    conversation.mode = mode;
+    conversation.fullAt = mode === 'full' ? prefs.fullAt : undefined;
+  }
+
+  async mode(userId: number, id: string, mode: AssistantMode) {
+    await this.requireEnabled();
+    return this.hold(id, userId, async (current) => {
+      await this.setMode(current, mode);
+      await this.save(current);
+      return this.visible(current);
+    });
+  }
+
+  private async currentMode(current: SavedConversation) {
+    if (current.mode === 'full') {
+      const { fullAt } = await this.store.preferences(current.userId);
+      if (!fullAt || current.fullAt !== fullAt || !(await this.owner(current.userId))) {
+        current.mode = 'ask';
+        current.always = [];
+      }
+    }
+    return current.mode ?? 'ask';
+  }
+
+  async reveal(userId: number, id: string, name: string) {
+    await this.requireEnabled();
+    return this.hold(id, userId, async (current) => {
+      const value = current.secrets?.reveal(name);
+      if (!value) throw new NotFoundException('This password is not available.');
+      await this.save(current);
+      return { value };
+    });
+  }
+
+  async respond(userId: number, port: number, id: string, key: string, body: unknown) {
+    await this.requireEnabled();
+    if (
+      !isRecord(body) ||
+      Object.keys(body).some((k) => !['options', 'values', 'decline'].includes(k)) ||
+      (body.decline !== undefined && body.decline !== true) ||
+      (body.values !== undefined && !isRecord(body.values))
+    )
+      throw new BadRequestException('Answer the question shown.');
+    return this.hold(id, userId, async (current) => {
+      const message = current.messages.find((m) => m.parts.some((p) => p.type === 'request' && p.id === key));
+      const request = message?.parts.find((p) => p.type === 'request' && p.id === key);
+      const pending = current.suggestions[key];
+      if (!message || request?.type !== 'request' || request.state !== 'waiting' || pending?.tool !== 'ask_person' || pending.stage)
+        throw new ConflictException('This question is no longer open.');
+      const secrets = current.secrets ?? new Secrets();
+      current.secrets = secrets;
+      request.answer = answerRequest(request, body, (name, value) => secrets.put(name, value, request.subject?.app));
+      request.state = body.decline ? 'declined' : 'answered';
+      pending.stage = 'resume';
+      current.updatedAt = Date.now();
+      await this.save(current);
+      await this.resume(current, message, port);
+      return this.visible(current);
+    });
+  }
+
   list(userId: number) {
     return this.store.list(userId);
   }
@@ -421,6 +532,7 @@ export class AssistantService implements OnModuleDestroy {
     try {
       const conversation = await entry.conversation;
       if (conversation?.userId !== userId) throw new NotFoundException('This conversation is no longer there.');
+      await this.currentMode(conversation);
       this.settle(conversation, (await this.store.settings()).era);
       return await work(conversation);
     } finally {
@@ -437,10 +549,14 @@ export class AssistantService implements OnModuleDestroy {
         message.problem = 'Orbis restarted before this answer was finished. Ask again to continue.';
       }
       for (const part of message.parts) {
-        if (part.type !== 'action') continue;
+        if (part.type !== 'action' && part.type !== 'request') continue;
         if (part.state === 'waiting' && (part.at + suggestionLife <= Date.now() || conversation.suggestions[part.id]?.era !== era || !era))
           part.state = 'expired';
         const pending = conversation.suggestions[part.id];
+        if (part.type === 'request') {
+          if (part.state === 'expired' || pending?.era !== era) delete conversation.suggestions[part.id];
+          continue;
+        }
         if (pending?.stage && pending.era !== era) {
           part.state = 'unsure';
           part.result = 'Ask was switched off. Check the target before continuing.';
@@ -458,8 +574,8 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, (conversation) => this.visible(conversation));
   }
 
-  private visible({ id, title, createdAt, updatedAt, messages, choice }: SavedConversation): AssistantConversation {
-    return { id, title, createdAt, updatedAt, messages, ...(choice && { choice }) };
+  private visible({ id, title, createdAt, updatedAt, messages, choice, mode = 'ask' }: SavedConversation): AssistantConversation {
+    return { id, title, createdAt, updatedAt, messages, mode, ...(choice && { choice }) };
   }
 
   remove(id: string, userId: number) {
@@ -478,7 +594,10 @@ export class AssistantService implements OnModuleDestroy {
         this.watching.get(key)?.abort();
         for (const m of current.messages)
           for (const p of m.parts)
-            if (p.type === 'action' && p.id === key) {
+            if (p.type === 'request' && p.id === key) {
+              if (p.state === 'waiting') p.state = 'expired';
+              delete current.suggestions[key];
+            } else if (p.type === 'action' && p.id === key) {
               if (p.state === 'waiting') {
                 p.state = 'expired';
                 delete current.suggestions[key];
@@ -516,7 +635,7 @@ export class AssistantService implements OnModuleDestroy {
 
   async ask(
     userId: number,
-    { conversation: id, program, text, model = 'default', effort = 'default' }: Asked,
+    { conversation: id, program, text, mode, model = 'default', effort = 'default' }: Asked,
     port = 3000,
   ): Promise<AssistantConversation> {
     const era = this.era;
@@ -544,6 +663,7 @@ export class AssistantService implements OnModuleDestroy {
             throw new ConflictException('Wait for the task or stop following it.');
           if (Buffer.byteLength(JSON.stringify(conversation)) > maximumConversation)
             throw new ConflictException('This conversation is full. Start a new one.');
+          if (mode !== undefined || fresh) await this.setMode(conversation, mode ?? (await this.store.preferences(userId)).mode ?? 'ask');
           const choice = { program, model, effort };
           await this.store.preferences(userId, (saved) => ({ ...saved, choice }));
           if (era !== this.era || this.runs.has(conversation.id)) throw new ConflictException('This changed meanwhile. Try again.');
@@ -568,7 +688,10 @@ export class AssistantService implements OnModuleDestroy {
   /** A conversation that was deleted meanwhile stays deleted. */
   private async save(conversation: SavedConversation) {
     const entry = this.held.get(conversation.id);
-    if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) await this.store.save(conversation);
+    if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) {
+      await this.store.save(conversation);
+      this.runs.get(conversation.id)?.changed.next();
+    }
   }
 
   private async forgetOldest(userId: number) {
@@ -665,12 +788,61 @@ export class AssistantService implements OnModuleDestroy {
     return new AgentApi(port, userId, { name: 'Assistant', rights: [] }, (message) => message);
   }
 
-  private person({ conversation, message, changed, stop, port }: Run) {
+  private async waitForDecision(run: Run, part: AssistantAction | AssistantRequest) {
+    const { conversation, stop } = run;
+    const deadline = Date.now() + 15 * 60_000;
+    while (!stop.signal.aborted && ['waiting', 'running'].includes(part.state) && Date.now() < deadline)
+      await delay(150, undefined, { signal: stop.signal }).catch(() => undefined);
+    if (stop.signal.aborted || ['waiting', 'running'].includes(part.state))
+      return 'The user now sees this suggestion in Orbis. Nothing has been changed yet. Do not suggest it again.';
+    if (conversation.suggestions[part.id]?.stage === 'resume') {
+      delete conversation.suggestions[part.id];
+      await this.save(conversation);
+    }
+    return JSON.stringify({ state: part.state, result: part.type === 'action' ? part.result : part.answer });
+  }
+
+  private person(run: Run) {
+    const { conversation, message, changed, stop, port } = run;
+    let looks = 0;
     const reviews = new Map<string, AssistantAction['details']>();
     return {
+      interact: async (name: string, input: Record<string, unknown>) => {
+        const { era } = await this.store.settings();
+        if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
+        if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+        if (name === 'show_steps') {
+          const steps = stepsPart(input);
+          const old = message.parts.findIndex((p) => p.type === 'steps');
+          if (old >= 0) message.parts[old] = steps;
+          else message.parts.push(steps);
+          await this.save(conversation);
+          return 'Plan shown.';
+        }
+        if (name === 'generate_secret') {
+          conversation.secrets ??= new Secrets();
+          const secret = conversation.secrets.generate(String(input.name), String(input.app));
+          message.parts.push({
+            type: 'tool',
+            title: 'Generated password',
+            tool: name,
+            read: secret,
+            subject: { name: String(input.app), app: String(input.app) },
+          });
+          await this.save(conversation);
+          return secret;
+        }
+        if (message.parts.some((p) => p.type === 'request' && p.state === 'waiting')) throw new ToolError('Wait for the previous answer.');
+        const part = requestPart(input);
+        conversation.suggestions[part.id] = { tool: name, input: {}, era, plan: { targets: [], effects: [] } };
+        message.parts.push(part);
+        await this.save(conversation);
+        return this.waitForDecision(run, part);
+      },
       ownsTheme: (digest: unknown) =>
         conversation.messages.some((m) => m.parts.some((p) => p.type === 'draft' && p.kind === 'theme' && p.digest === digest)),
       used: (tool: string, input: Record<string, unknown>, value: unknown) => {
+        if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
         if (tool === 'save_widget_draft' || tool === 'save_theme_draft') {
           const draft = draftOf(tool, value);
           if (!draft) return;
@@ -706,20 +878,33 @@ export class AssistantService implements OnModuleDestroy {
         if (tool === 'control_all_apps' || tool === 'update_all_apps')
           throw new ToolError('Request each app separately so the person can decide and see its result.');
         const look = isReview(tool) ? await appearance(tool, String(input.id), this.api(port, conversation.userId)) : undefined;
-        const suggestion = { tool, input, plan: look?.plan ?? plan, era, review };
+        const suggestion: Suggestion = { tool, input, plan: look?.plan ?? plan, era, review };
         const card = await approval(id, suggestion, this.marketplace, this.api(port, conversation.userId), look?.subject ?? subject);
         if (look) card.appearance = look.appearance;
         if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
-        if (message.parts.some((p) => p.type === 'action' && p.approval?.revision === card.approval?.revision))
+        if (
+          message.parts.some(
+            (p) => p.type === 'action' && p.approval?.revision === card.approval?.revision && ['waiting', 'running'].includes(p.state),
+          )
+        )
           throw new ToolError('This request has already been shown. Do not repeat it.');
         if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions) throw new ToolError('The job reached its limit.');
         if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
           throw new ToolError('This conversation is full. Start a new one.');
+        if (automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
+          card.isAutomatic = true;
+          card.state = 'running';
+          suggestion.stage = 'approved';
+          suggestion.automatic = true;
+          suggestion.backup = backupRequired(tool);
+        }
+        if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
         conversation.suggestions[id] = suggestion;
         message.parts.push(card);
         await this.save(conversation);
         changed.next();
-        return 'The user now sees this suggestion in Orbis. Nothing has been changed yet. Do not suggest it again.';
+        if (suggestion.automatic) await this.execute(conversation, message, card, suggestion, port);
+        return this.waitForDecision(run, card);
       },
     };
   }
@@ -743,7 +928,11 @@ export class AssistantService implements OnModuleDestroy {
         await this.hold(id, userId, async (conversation) => {
           for (const [key, suggestion] of Object.entries(conversation.suggestions)) {
             if (!suggestion.stage || this.deciding.has(key)) continue;
-            const message = conversation.messages.find((m) => m.parts.some((p) => p.type === 'action' && p.id === key));
+            const message = conversation.messages.find((m) => m.parts.some((p) => (p.type === 'action' || p.type === 'request') && p.id === key));
+            if (message && suggestion.tool === 'ask_person') {
+              await this.resume(conversation, message, port);
+              continue;
+            }
             const action = message?.parts.find((p) => p.type === 'action' && p.id === key);
             if (!message || action?.type !== 'action') continue;
             if (!Object.values(chosen).some((c) => c.id === conversation.choice?.program)) suggestion.stop = true;
@@ -786,9 +975,15 @@ export class AssistantService implements OnModuleDestroy {
   private async resume(conversation: SavedConversation, message: AssistantMessage, port: number) {
     const { id, userId, choice } = conversation;
     const finished = message.parts.filter(
-      (part): part is AssistantAction => part.type === 'action' && conversation.suggestions[part.id]?.stage === 'resume',
+      (part): part is AssistantAction | AssistantRequest =>
+        (part.type === 'action' || part.type === 'request') && conversation.suggestions[part.id]?.stage === 'resume',
     );
-    if (!finished.length || this.runs.has(id) || message.parts.some((p) => p.type === 'action' && ['running', 'waiting'].includes(p.state))) return;
+    if (
+      !finished.length ||
+      this.runs.has(id) ||
+      message.parts.some((p) => (p.type === 'action' || p.type === 'request') && ['running', 'waiting'].includes(p.state))
+    )
+      return;
     const settings = await this.store.settings();
     const kind = choice?.program.split(':')[0] ?? '';
     const chosen = settings.chosen[kind];
@@ -798,7 +993,7 @@ export class AssistantService implements OnModuleDestroy {
       chosen.id === choice.program &&
       chosen.ready !== false &&
       conversation.messages.at(-1) === message &&
-      message.state !== 'stopped' &&
+      (message.state !== 'stopped' || message.problem?.includes('restarted')) &&
       finished.every((p) => !conversation.suggestions[p.id]?.stop && conversation.suggestions[p.id]?.era === settings.era) &&
       settings.era &&
       (await this.users.getUserById(userId))?.operator;
@@ -816,7 +1011,7 @@ export class AssistantService implements OnModuleDestroy {
       await this.save(conversation);
       return;
     }
-    const outcomes = finished.map((p) => [p.title, p.state, p.result?.slice(0, 1500)]);
+    const outcomes = finished.map((p) => [p.title, p.state, (p.type === 'action' ? p.result : p.answer)?.slice(0, 1500)]);
     const requested = conversation.messages
       .at(-2)
       ?.parts.filter((p) => p.type === 'text')
@@ -911,6 +1106,36 @@ ${JSON.stringify({ requested, outcomes })}`,
       .finally(() => this.watching.delete(action.id));
   }
 
+  private async backup(conversation: SavedConversation, action: AssistantAction, suggestion: Suggestion, port: number) {
+    const input = { app: suggestion.input.app };
+    const confirmed = await planOf('back_up_app', input, this.api(port, conversation.userId));
+    if (!sameJson(confirmed.targets, suggestion.plan.targets) || suggestion.stop)
+      throw new ToolError('The installation changed. Nothing was removed.');
+    const result = await this.mcp.run('back_up_app', input, {
+      userId: conversation.userId,
+      name: 'Assistant',
+      access: 'full',
+      rights: [],
+      port,
+      confirmed,
+    });
+    const value = parsed(result.content[0]?.text ?? '');
+    if (result.isError || !isRecord(value) || typeof value.task !== 'string')
+      throw new ToolError('The safety backup could not start. Nothing was removed.');
+    action.progress = { id: value.task, status: 'running', phase: 'backup' };
+    await this.save(conversation);
+    const end = Date.now() + 30 * 60_000;
+    while (!suggestion.stop && Date.now() < end && !this.life.signal.aborted) {
+      const task = (await this.tasks.read()).tasks.find((t) => t.id === value.task && t.appUrn === input.app);
+      if (task?.finishedAt) {
+        if (task.status === 'succeeded') return;
+        throw new ToolError('The safety backup failed. ' + (task.error ?? task.status));
+      }
+      await delay(1000, undefined, { signal: this.life.signal });
+    }
+    throw new ToolError('The safety backup did not finish. Nothing was removed.');
+  }
+
   private async execute(conversation: SavedConversation, message: AssistantMessage, action: AssistantAction, suggestion: Suggestion, port: number) {
     const { userId } = conversation;
     const { input, tool, plan } = suggestion;
@@ -920,7 +1145,7 @@ ${JSON.stringify({ requested, outcomes })}`,
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
       const current = isPower(tool) && tool !== 'restart_server' ? powerPlan() : (look?.plan ?? (await planOf(tool, input, api)));
-      const next = { ...suggestion, plan: current, stage: undefined };
+      const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined, backup: undefined };
       const card = await approval(randomUUID(), next, this.marketplace, api, look?.subject ?? (await subjectOf(input, api).catch(() => undefined)));
       if (look) card.appearance = look.appearance;
       if (!sameJson(current, plan) || action.approval?.revision !== card.approval?.revision) {
@@ -948,9 +1173,17 @@ ${JSON.stringify({ requested, outcomes })}`,
         await this.save(conversation);
         return;
       }
+      const permitted = async () =>
+        !suggestion.automatic || automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? []);
+      if (!(await permitted())) throw new ToolError('Permissions changed. Ask again to continue.');
       suggestion.stage = 'dispatching';
       await this.save(conversation);
-      if (suggestion.stop) throw new ToolError('This request was stopped.');
+      if (suggestion.backup) {
+        if (input.remove_backups) throw new ToolError('Keep the safety backup. Remove backups separately.');
+        await this.backup(conversation, action, suggestion, port);
+      }
+      if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
+        throw new ToolError('This request was stopped.');
       const answer = isPower(tool)
         ? await sendPower(tool, input.plan, this.life.signal)
         : await this.mcp.run(tool, input, { userId, name: 'Assistant', access: 'full', rights: [], port, confirmed: plan });
@@ -1017,7 +1250,15 @@ ${JSON.stringify({ requested, outcomes })}`,
     }
   }
 
-  async decide(userId: number, port: number, id: string, actionId: string, confirm: boolean, reviewed = false): Promise<AssistantConversation> {
+  async decide(
+    userId: number,
+    port: number,
+    id: string,
+    actionId: string,
+    confirm: boolean,
+    reviewed = false,
+    always = false,
+  ): Promise<AssistantConversation> {
     await this.requireEnabled();
     return this.hold(id, userId, async (conversation) => {
       const message = conversation.messages.find((m) => m.parts.some((p) => p.type === 'action' && p.id === actionId));
@@ -1031,6 +1272,11 @@ ${JSON.stringify({ requested, outcomes })}`,
       }
       if (action.state === 'expired') throw new ConflictException('This suggestion is too old. Ask for it again.');
       if (action.state !== 'waiting' || !suggestion || suggestion.stage) throw new ConflictException('This was already decided.');
+      if (confirm && always && action.similar) {
+        const key = similarity(suggestion);
+        conversation.always ??= [];
+        if (!conversation.always.includes(key)) conversation.always.push(key);
+      }
       action.state = confirm ? 'running' : 'declined';
       suggestion.stage = confirm ? 'approved' : 'resume';
       conversation.updatedAt = Date.now();

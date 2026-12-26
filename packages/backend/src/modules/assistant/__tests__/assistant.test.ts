@@ -240,9 +240,16 @@ beforeEach(async () => {
 
   const config = mock<ConfigurationService>();
   config.get.mockImplementation((key) =>
-    fromAny(key === 'directories' ? { dataDir: folder, appDir: path.resolve(import.meta.dirname, '../../../..') } : undefined),
+    fromAny(
+      key === 'jwtSecret'
+        ? 'secret-for-tests'
+        : key === 'directories'
+          ? { dataDir: folder, appDataDir: path.join(folder, 'apps'), appDir: path.resolve(import.meta.dirname, '../../../..') }
+          : undefined,
+    ),
   );
   const users = mock<UserRepository>();
+  users.getFirstOperator.mockResolvedValue(fromPartial(user));
   users.getUserById.mockImplementation(async () => fromPartial({ ...user, operator }));
   users.getUserDtoById.mockResolvedValue(fromPartial(user));
   const cache = mock<CacheService>();
@@ -293,6 +300,9 @@ beforeEach(async () => {
     ],
   }).compile();
   app = module.createNestApplication();
+  vi.spyOn(app.get(AssistantService) as unknown as { waitForDecision: () => Promise<string> }, 'waitForDecision').mockResolvedValue(
+    'Nothing has been changed yet',
+  );
   app.setGlobalPrefix('/api');
   app.use(cookieParser());
   app.use(backupMaintenanceMiddleware);
@@ -1108,4 +1118,67 @@ it('keeps a power receipt pending and never grants the program power itself', as
   phase = 'succeeded';
   await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
   expect(actions(await ended(id))[0]?.state).toBe('done');
+});
+
+const liveDecisions = () => vi.mocked(app.get(AssistantService)['waitForDecision']).mockRestore();
+it('keeps the tool open through private input, a decision and the app task', async () => {
+  await enable();
+  liveDecisions();
+  const answers: string[] = [];
+  program = async ({ key }, say) => {
+    for (const state of ['open', 'doing']) await use(key, 'show_steps', { steps: [{ text: 'Set up Photos', state }] });
+    answers.push(
+      (await use(key, 'ask_person', { title: 'Sign in', app: 'photos:store', fields: [{ name: 'login', label: 'Password', isSecret: true }] })).text,
+    );
+    answers.push((await use(key, 'control_app', { app: 'photos:store', action: 'restart' })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Set up Photos');
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  const request = await vi.waitFor(async () => {
+    const part = (await latest()).parts.find((p) => p.type === 'request');
+    if (!part) throw Error('pending');
+    return part;
+  });
+  const route = `/conversations/${id}/requests/${request.id}`;
+  expect(answers).toEqual([]);
+  expect((await send('POST', route, { values: { login: 'private-marker' } })).status).toBe(201);
+  expect((await send('POST', route, { decline: true })).status).toBe(409);
+  await vi.waitFor(async () => expect(actions(await latest())).toHaveLength(1));
+  const action = actions(await latest())[0] as AssistantAction;
+  expect(answers[0]).toContain('{{secret:login}}');
+  expect((await send('POST', `/conversations/${id}/actions/${action.id}`, { confirm: true, always: true })).status).toBe(201);
+  expect((await ended(id)).parts.filter((p) => p.type === 'steps')).toEqual([{ type: 'steps', steps: [{ text: 'Set up Photos', state: 'doing' }] }]);
+  expect(questions).toHaveLength(1);
+  expect(answers[1]).toContain('succeeded');
+  expect(JSON.stringify([answers, questions, await read(id)])).not.toContain('private-marker');
+  for (const file of await fs.readdir(path.join(folder, 'state/assistant')))
+    expect(await fs.readFile(path.join(folder, 'state/assistant', file), 'utf8')).not.toContain('private-marker');
+  expect((await send('POST', `/conversations/${id}/secrets/login/reveal`)).status).toBe(404);
+  await ask('Do it again', id);
+  await vi.waitFor(async () => expect((await latest()).parts.some((p) => p.type === 'request')).toBe(true));
+  await send('POST', `/conversations/${id}/stop`);
+  expect((await latest()).parts.find((p) => p.type === 'request')?.state).toBe('expired');
+});
+it('binds full access to an owner grant and revokes it even for an existing conversation', async () => {
+  await enable();
+  const begin = (mode?: string) => send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode });
+  expect((await begin('full')).status).toBe(403);
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    say({ done: true });
+  };
+  liveDecisions();
+  const { id } = (await (await begin('full')).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'done', isAutomatic: true });
+  expect((await read(id)).mode).toBe('full');
+  await send('POST', '/full', { allow: false });
+  expect((await read(id)).mode).toBe('ask');
+  expect((await send('PUT', `/conversations/${id}/mode`, { mode: 'full' })).status).toBe(403);
+  await send('PUT', `/conversations/${id}/mode`, { mode: 'auto' });
+  const next = (await (await begin()).json()) as AssistantConversation;
+  expect(next.mode).toBe('auto');
+  expect(actions(await ended(next.id))[0]).toMatchObject({ isAutomatic: true });
+  expect(received).toHaveBeenCalledTimes(2);
 });

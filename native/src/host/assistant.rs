@@ -38,9 +38,8 @@ mod models;
 const UNITS: &str = "orbis-assistant-";
 const HOST: &str = "orbis-host.service";
 const AT_ONCE: usize = 2;
-const LONGEST: Duration = Duration::from_secs(600);
-/// A tool of Orbis may wait 45 seconds, and a model may think for a while before it says anything.
-const SILENCE: Duration = Duration::from_secs(150);
+const LONGEST: Duration = Duration::from_secs(7200);
+const SILENCE: Duration = Duration::from_secs(1100);
 const LINE: usize = 8 << 20;
 /// The programs have about 300 MB.
 const LARGEST: u64 = 2 << 30;
@@ -118,7 +117,7 @@ impl Program {
         settings.extend([
             format!(
                 "mcp_servers.orbis={{url={},required=true,\
-                 default_tools_approval_mode=\"approve\",tool_timeout_sec=120}}",
+                 default_tools_approval_mode=\"approve\",tool_timeout_sec=1000}}",
                 json!(server)
             ),
             "features.code_mode={direct_only_tool_namespaces=[\"mcp__orbis\"]}".to_owned(),
@@ -1127,6 +1126,7 @@ pub fn work() -> io::Error {
             .env("DISABLE_AUTOUPDATER", "1")
             .env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1")
             .env("CLAUDE_CODE_MAX_RETRIES", "3")
+            .env("MCP_TOOL_TIMEOUT", "1000000")
             .stdin(question);
         Ok(command.exec())
     };

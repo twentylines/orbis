@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import type { Agent } from './mcp.service';
 
-const longest = 11 * 60_000;
+const longest = 121 * 60_000;
 const grants = new Map<string, { agent: Omit<Agent, 'port'>; expires: number }>();
 
 /** Keys that exist only in memory, for as long as one answer is being written. */

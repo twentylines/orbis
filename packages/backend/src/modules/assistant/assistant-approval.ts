@@ -120,6 +120,7 @@ export async function approval(
       access.complete = false;
     }
     if (tool === 'install_app') {
+      if (info.catalog_format === 'umbrel') suggestion.personal = true;
       access.complete = false;
       const source = await marketplace.getSourceDockerComposeYaml(castAppUrn(input.app)).catch(() => null);
       if (source?.content) {
