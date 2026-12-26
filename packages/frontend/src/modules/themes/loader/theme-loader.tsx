@@ -56,7 +56,7 @@ function guard() {
       else if (probation && probation.theme === shown) probation.goBack();
       else offer(false);
     }),
-    ...(shown.look.theme?.leaves ? [] : [watchEscape(() => offer(true))]),
+    ...(shown.look.theme?.leaves && whose === 'mine' ? [] : [watchEscape(() => offer(true))]),
   ];
   unguard = () => {
     for (const stop of stops) stop();

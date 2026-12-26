@@ -436,3 +436,11 @@ test('three times Esc offers nothing when the desktop menu of the theme goes bac
   window.dispatchEvent(new Event(lookBroke));
   expect(showWayBack).toHaveBeenCalledWith(expect.objectContaining({ name: 'Theme classic' }), false);
 });
+
+test('the sign-in page has no such menu, so Esc three times still leads out of the look there', async () => {
+  const menu = [{ kind: 'part', name: 'menu.item', action: 'orbis-look', children: [] }];
+  const choice = offerTheme('classic', { presentation: { pages: 'window' }, templates: { shell: [], 'menu.desktop': menu } });
+  await loader.startTheme(choice, { who: 'sign-in', signal: new AbortController().signal, late: () => false });
+  for (let i = 0; i < 3; i++) window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+  expect(showWayBack).toHaveBeenCalledWith(expect.objectContaining({ name: 'Theme classic' }), true);
+});
