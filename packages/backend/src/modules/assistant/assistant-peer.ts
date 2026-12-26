@@ -78,7 +78,7 @@ export function pairedTool(name: string): { input?: import('../agent-access/agen
   if (isPower(name) && name !== 'restart_server') return { input: {} };
   if (isAppTool(name)) return appTools[name];
   const tool = Object.hasOwn(agentTools, name) ? agentTools[name] : undefined;
-  if (localSettings.has(name) && tool?.access !== 'view' && tool?.prepares !== true) return;
+  if (localSettings.has(name) && name !== 'save_desktop_preferences' && tool?.access !== 'view' && tool?.prepares !== true) return;
   if (!tool || tool.right || (tool.outside && name !== 'save_theme_draft')) return;
   return tool;
 }

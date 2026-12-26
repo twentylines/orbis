@@ -1,4 +1,3 @@
-import { isThemeCopy } from '@runtipi/common/schemas/theme/recolour';
 import { actionFor } from '../agent-access/orbis-actions';
 import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
@@ -34,7 +33,6 @@ export function onlyReads(command: string) {
 }
 
 export function requiresConfirmation({ tool, input, transfer, remote, plan }: Suggestion) {
-  if (tool === 'install_theme' && isThemeCopy({ id: String(input.id), source: 'file' })) return true;
   if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
   if (remote) return remote.requiresConfirmation !== false;
   if (tool === 'install_app' && plan.seen) return true;
@@ -124,6 +122,9 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   action.similar = tool === 'run_in_app' ? 'this exact command' : action.title;
   return (mode === 'auto' && (tool !== 'run_in_app' || onlyReads(String(input.command)))) || always.includes(similarity(suggestion));
 }
+
+/** What Auto would not do alone is confirmed outside of a theme that nobody has reviewed. */
+export const isSerious = (action: AssistantAction, suggestion: Suggestion) => !automatic('auto', { ...action }, suggestion, []);
 
 export function similarity({ tool, input, plan }: Suggestion) {
   if (tool === 'run_on_server') return JSON.stringify([tool, input.access, input.command, input.timeout ?? 30, input.stdin]);

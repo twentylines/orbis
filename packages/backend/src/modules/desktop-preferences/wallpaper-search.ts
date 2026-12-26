@@ -135,7 +135,16 @@ const plain = (value: unknown) =>
         .trimEnd()
     : '';
 type Result = Omit<WallpaperPhoto, 'image'> & { width: number; height: number };
-type Entry = { user: number; result: Result; url: URL; ready?: Promise<Decoded>; data?: Buffer; hash?: string; timer: NodeJS.Timeout };
+type Entry = {
+  user: number;
+  result: Result;
+  url: URL;
+  ready?: Promise<Decoded>;
+  onlySample?: boolean;
+  data?: Buffer;
+  hash?: string;
+  timer: NodeJS.Timeout;
+};
 let downloading = 0;
 const entries = new Map<string, Entry>();
 
@@ -228,12 +237,16 @@ export async function searchWallpapers(user: number, words: string) {
   return results;
 }
 
-export async function preparePicture(user: number, id: string): Promise<WallpaperPhoto & { colours: WallpaperColours }> {
+export async function preparePicture(user: number, id: string, sample = false): Promise<WallpaperPhoto & { colours: WallpaperColours }> {
   const entry = entries.get(id);
   if (!entry || entry.user !== user) throw new ToolError(expired);
   if (!entry.ready) {
-    if ([...entries.values()].filter((one) => one.ready).length >= 12)
-      throw new ToolError('Too many pictures are waiting for review. Finish a review first.');
+    const kept = [...entries.values()].filter((one) => one.ready);
+    if (kept.length >= 12) {
+      const seen = kept.find((one) => one.onlySample && one.data);
+      if (!seen) throw new ToolError('Too many pictures are waiting for review. Finish a review first.');
+      Object.assign(seen, { ready: undefined, data: undefined, hash: undefined, onlySample: undefined });
+    }
     if (downloading >= 2) throw new ToolError('Orbis is already reading two pictures. Try again shortly.');
     downloading++;
     entry.ready = readCommons(entry.url, true)
@@ -242,6 +255,7 @@ export async function preparePicture(user: number, id: string): Promise<Wallpape
         downloading--;
       });
   }
+  entry.onlySample = sample && entry.onlySample !== false;
   clearTimeout(entry.timer);
   entry.timer = setTimeout(() => releasePicture(user, id), lifetime).unref();
   try {

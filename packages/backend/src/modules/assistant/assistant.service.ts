@@ -23,7 +23,7 @@ import { EncryptionService } from '@/core/encryption/encryption.service';
 import { CommandDecisions, commandDigest, decisionDigest, unknownCommand, suggestionLife } from './assistant-peer-command';
 import { ClusterNotCarriedOutException } from '../cluster/cluster-transport';
 import { commandPlan, isFull, rootMode } from './assistant-command';
-import { automatic, similarity, backupRequired } from './assistant-policy';
+import { automatic, similarity, backupRequired, isSerious } from './assistant-policy';
 import { chooseYourself } from '../agent-access/look-name';
 import { releasePicture } from '../desktop-preferences/wallpaper-search';
 import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
@@ -1682,6 +1682,8 @@ export class AssistantService implements OnModuleDestroy {
       suggestion.automatic = true;
     }
     if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
+    if (isSerious(card, suggestion)) card.isSerious = true;
+    else delete card.isSerious;
     conversation.suggestions[id] = suggestion;
     message.parts.push(card);
     await this.save(conversation);
@@ -2154,6 +2156,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         action.result = 'What this would do has changed meanwhile. Review the new request.';
         delete conversation.suggestions[action.id];
         if (message.parts.filter((p) => p.type === 'action').length < maximumSuggestions) {
+          if (isSerious(card, next)) card.isSerious = true;
           conversation.suggestions[card.id] = next;
           message.parts.push(card);
         }

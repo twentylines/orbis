@@ -212,6 +212,30 @@ it.each(['Orbis XP', 'Orbis 2000'])('puts the photo and colours inside a separat
   releasePicture(1, wallpaper);
 });
 
+it('recolours a file clone that wears one of its schemes in a new copy, and takes that back', async () => {
+  await desk.installTheme({ schemes: [{ id: 'olive', name: 'Olive', tokens: { accent: '#6b7a2f' } }] });
+  const { id, digest } = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Quiet' });
+  await desk.drafts.approve(String(id), String(digest));
+  await desk.use('choose_look', { look: 'Quiet', scheme: 'Olive' });
+  const changed = await desk.use('change_colours', { colour: '#7a1f3d' });
+  expect(changed).toMatchObject({ verified: true, changed: true });
+  expect((await desk.themes.current(1)).theme).not.toBe(id);
+  await desk.undo(changed);
+  expect(await desk.themes.current(1)).toMatchObject({ theme: id, scheme: 'olive' });
+});
+
+it('gives up looked-at samples before it refuses another picture', async () => {
+  for (let count = 0; count < 13; count++) await preparePicture(1, await find(), true);
+  const kept = [];
+  for (let count = 0; count < 12; count++) {
+    const id = await find();
+    await preparePicture(1, id);
+    kept.push(id);
+  }
+  await expect(preparePicture(1, await find())).rejects.toThrow('waiting for review');
+  for (const id of kept) releasePicture(1, id);
+});
+
 it('clones files into a separately reviewed draft and refuses to write over an installed theme', async () => {
   const original = await desk.installTheme({ author: 'Artist', licence: 'MIT' });
   const { id, digest } = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Quiet' });

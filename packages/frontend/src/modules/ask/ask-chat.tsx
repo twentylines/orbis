@@ -175,7 +175,7 @@ function Permission({
       disabled={pending}
       aria-label={`${verb}: ${heading}`}
       onClick={async () => {
-        const isSerious = action.destructive || Boolean(action.code);
+        const isSerious = action.isSerious || action.destructive || Boolean(action.code);
         const facts = (changes.length ? changes.map(({ label, after }) => ({ label, value: after || 'Empty' })) : details).slice(0, 12);
         if (isSerious && !(await sureInAnyTheme({ title: heading, facts, code: action.code, warnings: effects, yes: verb }))) return;
         onDecide(action, true, always);

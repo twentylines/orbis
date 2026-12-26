@@ -4,7 +4,7 @@ import { it, expect, vi } from 'vitest';
 import type { AgentApi } from '../../agent-access/agent-api';
 import { hostJob, jobStatus, jobTool } from '../assistant-jobs';
 import { isRead } from '../assistant-apps';
-import { automatic, similarity } from '../assistant-policy';
+import { automatic, isSerious, similarity } from '../assistant-policy';
 import type { Suggestion } from '../assistant-store';
 import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 
@@ -280,4 +280,27 @@ it('always allows only what was shown', () => {
   expect(automatic('ask', action, post({ add: 2 }), [similarity(post({ add: 1 }))])).toBe(false);
   expect(automatic('ask', action, run('www-data'), [similarity(run('www-data'))])).toBe(true);
   expect(automatic('auto', action, run('root'), [similarity(run('www-data'))])).toBe(false);
+});
+
+it('marks what Auto would not do alone, without changing the card', () => {
+  const plan = { effects: [], targets: [] };
+  const action = { title: 'Do this' } as AssistantAction;
+  const serious = (tool: string, input: Record<string, unknown> = {}) => isSerious(action, { tool, input, plan, era: 'test' });
+  expect(serious('change_colours')).toBe(false);
+  expect(serious('control_app')).toBe(false);
+  for (const name of ['change_ai_right', 'cluster_assistant_access']) expect(serious('run_orbis_action', { action: name, body: {} })).toBe(true);
+  expect(serious('install_theme', { id: 'orbis-xp-copy' })).toBe(true);
+  expect(serious('change_app_settings', { settings: { exposed: true } })).toBe(true);
+  expect(action).toEqual({ title: 'Do this' });
+});
+
+it('installs a changed copy of a theme without waiting in Full access and Unattended', () => {
+  const suggestion: Suggestion = { tool: 'install_theme', input: { id: 'orbis-xp-copy' }, plan: { effects: [], targets: [] }, era: 'test' };
+  for (const [mode, alone] of [
+    ['ask', false],
+    ['auto', false],
+    ['full', true],
+    ['unattended', true],
+  ] as const)
+    expect(automatic(mode, {} as AssistantAction, suggestion, [])).toBe(alone);
 });

@@ -407,6 +407,7 @@ it('covers every local read and review, including conditional reads, with explic
     .map(([name]) => name);
   expect(local.sort()).toEqual([...Object.keys(reads), 'open_app', 'clone_theme', 'search_wallpapers'].sort());
   for (const name of [...Object.keys(localOnly), 'clone_theme', 'search_wallpapers']) expect(pairedTool(name)).toBeUndefined();
+  for (const name of ['change_colours', 'save_desktop_preferences']) expect(pairedTool(name), name).toBeDefined();
   const appReads = Object.keys(appTools).filter((name) => isRead(name, {}));
   expect(appReads.sort()).toEqual(['app_places', 'app_request', 'list_app_files', 'read_app_file']);
   for (const name of [...appReads, 'current_work', 'list_servers', 'run_on_server', 'read_view']) expect(pairedTool(name), name).toBeDefined();

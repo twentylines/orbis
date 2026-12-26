@@ -30,6 +30,8 @@ export type AssistantAction = {
   subject?: { name: string; app?: string };
   details: { label: string; value: string; names?: string[] }[];
   destructive: boolean;
+  /** Auto would not do this alone. */
+  isSerious?: boolean;
   state: AssistantActionState;
   at: number;
   /** What Orbis answered, in the words of its tool. */

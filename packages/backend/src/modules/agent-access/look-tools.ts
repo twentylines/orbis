@@ -203,6 +203,7 @@ async function recolourTheme(
   const seen = fixes.filter(({ mode }) => shown.modes.includes(mode));
   if (
     theme.isCopy &&
+    !desk.theme.scheme &&
     !(web(wallpaper) && desk.decided.includes('wallpaper')) &&
     (name === undefined ? suggestion === undefined : String(name).trim().toLowerCase() === theme.name.toLowerCase())
   ) {
@@ -378,7 +379,7 @@ export const lookReading: Record<string, Omit<Tool, 'access'>> = {
       },
     },
     run: async ({ wallpaper }, { api }) => {
-      const sample = typeof wallpaper === 'string' ? await preparePicture(api.userId, wallpaper) : undefined;
+      const sample = typeof wallpaper === 'string' ? await preparePicture(api.userId, wallpaper, true) : undefined;
       const desk = await readDesk(api);
       const { preferences, theme, themes } = desk;
       const { modes, ...shown } = colourState(desk, desk);

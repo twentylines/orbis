@@ -8,6 +8,8 @@
     "theme-packs/{id}",
     "wallpapers/{id}.image",
     "wallpapers/{id}.image.saved",
+    "wallpapers/{id}.image.web",
+    "wallpapers/{id}.image.web.saved",
     "widgets/places/{id}.json"
   ],
   "withAccounts": ["password-change-request", "agent-keys.json", "assistant.json", "assistant", "widgets"]
