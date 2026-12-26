@@ -132,3 +132,18 @@ test('without a list Settings still offers Default and says what is wrong', asyn
   expect(await screen.findByText('The installed themes could not be read.')).toBeTruthy();
   expect(screen.getByRole('button', { name: /Theme/ }).textContent).toContain('Default');
 });
+
+test('refresh checks the store again and shows the download requirements', async () => {
+  installed();
+  answers.set('GET /api/themes/catalogue', () => Response.json({ available: true, themes: [] }));
+  answers.set('GET /api/themes/catalogue?refresh=1', () =>
+    Response.json({
+      available: true,
+      themes: [{ id: 'hills', name: 'Hills', newest: { version: '1.0.0', engine: '1.2', orbis: '1.0.1', bytes: 2048 } }],
+    }),
+  );
+  show(<ThemeStore />);
+  await screen.findByText('No themes in the store yet.');
+  press('Refresh');
+  expect(await screen.findByText('2.0 KB · Needs theme engine 1.2 · Orbis 1.0.1')).toBeTruthy();
+});

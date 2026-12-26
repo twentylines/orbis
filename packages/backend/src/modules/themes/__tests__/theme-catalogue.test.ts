@@ -81,7 +81,27 @@ afterEach(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
-it('is not there unless one is configured', async () => {
+it.each([404, 200])('waits for the first visit and treats an unpublished default list as empty (%i)', async (status) => {
+  const { store } = start();
+  vi.stubEnv('ORBIS_THEME_CATALOGUE', undefined);
+  vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', undefined);
+  const fetch = vi.fn(async () => Response.json({ themes: [] }, { status }));
+  vi.stubGlobal('fetch', fetch);
+  const service = new ThemeCatalogueService(config, store, logger);
+  try {
+    service.onApplicationBootstrap();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(fetch).not.toHaveBeenCalled();
+    expect(service.source?.keyText).toBe('GVFUg6wShycTDKSML583/oSGNEqhEqgGAgikVFS63S4=');
+    expect(await service.list()).toMatchObject({ available: true, problem: null, themes: [] });
+    expect(fetch).toHaveBeenCalledWith(new URL('https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json'), expect.anything());
+  } finally {
+    service.onModuleDestroy();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('can be switched off with empty settings', async () => {
   const { store } = start('');
   vi.stubEnv('ORBIS_THEME_CATALOGUE_KEY', '');
   const service = new ThemeCatalogueService(config, store, logger);
@@ -200,7 +220,7 @@ it('uses nothing of a store that is forged, older than before or damaged', async
   await expect(start().service.install('hills', wanted())).rejects.toThrow('could not prove');
 
   await fs.writeFile(path.join(shop, 'catalogue.json'), '<html>');
-  expect(await start().service.list()).toMatchObject({ problem: 'The theme store cannot be reached. Try again later.' });
+  expect(await start().service.list()).toMatchObject({ problem: 'Orbis cannot read this theme list.' });
 });
 
 it('asks again right away after a store could not be reached', async () => {

@@ -32,8 +32,9 @@ export type StoreTheme = {
   author?: string;
   licence?: string;
   description?: string;
+  screenshots: string[];
   installed: string | null;
-  newest: (Offer & { date: string; notes: string; bytes: number }) | null;
+  newest: (Offer & { date: string; notes: string; bytes: number; engine: string; orbis?: string }) | null;
   problem: string | null;
 };
 type Installed = { manage: boolean; problem: string | null; themes: InstalledTheme[] };
@@ -73,12 +74,27 @@ export function useInstalledThemes() {
 export function useStoreThemes() {
   const { user } = useAppContext();
   const enabled = useWindowVisible() && user.operator;
-  return useQuery({
+  const client = useQueryClient();
+  const refresh = useRef(false);
+  const query = useQuery({
     queryKey: [...all, 'store', user.id],
-    queryFn: ({ signal }) => ask<Store>('/catalogue', { signal }),
+    queryFn: async ({ signal }) => {
+      const path = refresh.current ? '/catalogue?refresh=1' : '/catalogue';
+      refresh.current = false;
+      const result = await ask<Store>(path, { signal });
+      void client.invalidateQueries({ queryKey: [...all, 'installed', user.id] });
+      return result;
+    },
     enabled,
     staleTime: 60_000,
   });
+  return {
+    ...query,
+    refresh: () => {
+      refresh.current = true;
+      return query.refetch();
+    },
+  };
 }
 export function useSignInTheme(enabled: boolean) {
   const { user } = useAppContext();

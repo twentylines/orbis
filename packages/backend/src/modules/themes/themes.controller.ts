@@ -166,8 +166,8 @@ export class ThemesController {
   @Get('catalogue')
   @UseGuards(AuthGuard, ThemeLocalGuard)
   @Header('Cache-Control', 'private, no-store')
-  readCatalogue(@Query('search') search?: string, @Query('category') category?: string) {
-    return this.catalogue.list({ search: String(search ?? ''), ...(category ? { category: String(category) } : {}) });
+  readCatalogue(@Query('search') search?: string, @Query('category') category?: string, @Query('refresh') refresh?: string) {
+    return this.catalogue.list({ search: String(search ?? ''), afresh: refresh === '1', ...(category ? { category: String(category) } : {}) });
   }
 
   @Get('catalogue/:id')
