@@ -2,13 +2,14 @@ import { useId, type ReactNode } from 'react';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { useCovered } from '@/modules/themes/session/session-cover';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RecoveryProgressBar } from './recovery-progress';
 import { formationProgress } from '@/components/startup/dot-formation';
 import '@/components/startup/orbit-sky.css';
 import './recovery-scene.css';
 
-function RecoverySpace() {
+export function RecoverySpace() {
   const clouds = useId();
   return (
     <div className="orbit-sky" aria-hidden="true">
@@ -44,6 +45,7 @@ export function RecoveryScene({
   departing = false,
   variant = 'restore',
   indicator = 'progress',
+  mark,
   actions,
 }: {
   open?: boolean;
@@ -57,9 +59,12 @@ export function RecoveryScene({
   departing?: boolean;
   variant?: 'restore' | 'update' | 'downgrade' | 'restart';
   indicator?: 'progress' | 'restart';
+  /** Stands in place of the logo. */
+  mark?: ReactNode;
   actions?: ReactNode;
 }) {
   const visible = useWindowVisible();
+  const covered = useCovered();
   const solid = useReducedTransparency();
   const reduced = useReducedMotion();
   const updating = variant === 'update' || variant === 'downgrade';
@@ -84,7 +89,7 @@ export function RecoveryScene({
     </>
   );
   return (
-    <Dialog open={open} onOpenChange={() => undefined}>
+    <Dialog open={open && !covered} onOpenChange={() => undefined}>
       <DialogContent
         presentation="scene"
         kind="shutdown"
@@ -98,12 +103,13 @@ export function RecoveryScene({
         data-footer={Boolean(stages) || undefined}
         closeDisabled
         hideClose
+        onOpenAutoFocus={mark ? (event) => event.preventDefault() : undefined}
         onEscapeKeyDown={(event) => event.preventDefault()}
         onInteractOutside={(event) => event.preventDefault()}
       >
         <RecoverySpace />
-        <div className="recovery-scene-content">
-          <OrbisLogo part="shutdown.icon" size={84} plain />
+        <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>
+          {mark ?? <OrbisLogo part="shutdown.icon" size={84} plain />}
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription part={undefined} className="visually-hidden">
             Recovery status

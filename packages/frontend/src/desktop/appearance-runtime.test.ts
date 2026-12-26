@@ -32,10 +32,15 @@ const darkPalette = {
   info: '#9cc3d3',
 };
 const themeCss = readFileSync(new URL('./theme.css', import.meta.url), 'utf8');
+const tintsCss = readFileSync(new URL('./preset-tints.css', import.meta.url), 'utf8');
+const ruleOf = (css: string, selector: string) => {
+  const start = css.indexOf(`${selector} {`);
+  return start < 0 ? '' : css.slice(start, css.indexOf('}', start));
+};
 const declarations = (selector: string): Record<string, string> => {
-  const start = themeCss.indexOf(`${selector} {`);
-  if (start < 0) throw new Error(`Missing palette: ${selector}`);
-  const block = themeCss.slice(start, themeCss.indexOf('}', start));
+  const rule = ruleOf(themeCss, selector);
+  if (!rule) throw new Error(`Missing palette: ${selector}`);
+  const block = ruleOf(tintsCss, selector) + rule;
   return Object.fromEntries([...block.matchAll(/(--[a-z-]+):\s*([^;]+);/g)].map((match) => [match[1], match[2]?.trim() ?? '']));
 };
 const actualPalette = (preset: string, dark: boolean) => {

@@ -824,6 +824,18 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         }
       : null,
   );
+  useSessionCover(
+    sceneOpen && reconnecting && !resetting && !core && !pendingPreparation && !activeKind && !job && !newAddress
+      ? {
+          template: 'shutdown',
+          reason: 'restart',
+          target: 'orbis',
+          step: 'Reconnecting to Orbis',
+          problem: overdue ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
+        }
+      : null,
+    { played: true },
+  );
   if (resetting)
     return (
       <>

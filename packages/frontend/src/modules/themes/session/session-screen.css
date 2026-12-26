@@ -8,6 +8,7 @@
   margin: 0;
   padding: 0;
   border: 0;
+  border-radius: 0;
   overflow: hidden;
   color: var(--workspace-heading-ink, #fff);
   background: var(--desktop-wallpaper-base, #05080e);
@@ -35,6 +36,31 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
+}
+.session-screen-wake {
+  position: absolute;
+  inset: auto 0 max(12vh, env(safe-area-inset-bottom));
+  display: grid;
+  justify-items: center;
+  pointer-events: none;
+}
+.session-screen-wake > button {
+  pointer-events: auto;
+}
+.session-screen-problem {
+  position: absolute;
+  inset-inline: 16px;
+  inset-block-end: calc(max(16px, env(safe-area-inset-bottom)) + 72px);
+  inline-size: fit-content;
+  max-inline-size: min(30rem, 100% - 32px);
+  margin: 0 auto;
+  padding: 10px 14px;
+  border: 1px solid var(--desktop-line, transparent);
+  border-radius: var(--orbis-control-radius, 10px);
+  color: var(--desktop-base-ink, #f5f8f2);
+  background: var(--desktop-base-surface, #16211f);
+  text-align: center;
+  text-wrap: balance;
 }
 .session-screen-ways {
   position: absolute;

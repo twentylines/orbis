@@ -1,0 +1,60 @@
+html[data-desktop-preset="frost"] {
+  --desktop-base-preset-tint: #17a58b;
+}
+html[data-desktop-preset="graphite"] {
+  --desktop-base-preset-tint: #777a82;
+}
+html[data-desktop-preset="forest"] {
+  --desktop-base-preset-tint: #38a65f;
+}
+html[data-desktop-preset="stone"] {
+  --desktop-base-preset-tint: #db942f;
+}
+html[data-desktop-preset="ocean"] {
+  --desktop-base-preset-tint: #2889dd;
+}
+html[data-desktop-preset="blush"] {
+  --desktop-base-preset-tint: #ec62a2;
+}
+html[data-desktop-preset="frost"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #88aaa0;
+}
+html[data-desktop-preset="graphite"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #85878e;
+}
+html[data-desktop-preset="forest"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #819e86;
+}
+html[data-desktop-preset="stone"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #b0997e;
+}
+html[data-desktop-preset="ocean"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #7a91b6;
+}
+html[data-desktop-preset="blush"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #b18b9f;
+}
+html[data-desktop-preset="burgundy"] {
+  --desktop-base-preset-tint: #b43852;
+}
+html[data-desktop-preset="burgundy"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #c84560;
+}
+html[data-desktop-preset="amber"] {
+  --desktop-base-preset-tint: #e2bc25;
+}
+html[data-desktop-preset="amber"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #daba39;
+}
+html[data-desktop-preset="rose"] {
+  --desktop-base-preset-tint: #e988b3;
+}
+html[data-desktop-preset="rose"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #c7a0b7;
+}
+html[data-desktop-preset="orange"] {
+  --desktop-base-preset-tint: #f97329;
+}
+html[data-desktop-preset="orange"][data-desktop-mode="dark"] {
+  --desktop-base-preset-tint: #ff833b;
+}

@@ -5,6 +5,7 @@ import { currentLook, lookSession, maySentinel, setLook, stayPlain, type Look, t
 import { orbisLook, sendChoice, type LookAddress, type SentChoice, type ThemeChoice } from '../theme-choice';
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
+import { saveLook } from './saved-look';
 import { askToKeep, hideWayBack, showWayBack } from './way-back';
 
 const notice = 'orbis-theme';
@@ -58,6 +59,14 @@ const forget = (theme: LoadedTheme | undefined) => {
   // Pictures of the look before are still on the screen until React has drawn the next one.
   if (theme && theme !== shown) window.setTimeout(() => theme.dispose(), 1000);
 };
+
+/** For the page Sentinel shows while Orbis is suspended. */
+function keepForSuspension() {
+  if (!shown || trial) return;
+  const { address, choice, keep } = shown;
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--theme-background').trim();
+  void saveLook(whose, JSON.stringify([address.url, choice.scheme, choice.mode]), background, keep);
+}
 
 export function hideTheme() {
   trial?.abort();
@@ -149,6 +158,7 @@ export function finishStart() {
   const done = finish;
   finish = undefined;
   if (done) window.setTimeout(() => requestAnimationFrame(done), 2000);
+  window.setTimeout(keepForSuspension, 1000);
 }
 
 export function reportFailedStart(error: unknown) {
@@ -272,6 +282,7 @@ export async function tryLook(choice: Named | (SentChoice & { look: null }), pre
     return true;
   } finally {
     trial = undefined;
+    if (shown && !session.aborted) window.setTimeout(keepForSuspension, 1000);
   }
 }
 
