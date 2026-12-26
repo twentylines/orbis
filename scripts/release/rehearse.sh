@@ -24,14 +24,12 @@ started=$(docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' bystander)
 
 if [[ "$case" == update ]]; then
   step 'Orbis 0.9.15-beta.1, the last release from before packages'
-  for name in install-orbis.py orbis-installer-manifest.json orbis-installer.tar.gz; do
-    curl -fsSL --retry 5 -o "$work/$name" "https://github.com/twentylines/orbis/releases/download/v0.9.15-beta.1/$name"
-  done
+  download="$here/scripts/release/download.sh"
+  bash "$download" curl -fsSL --max-time 30 -o "$work/install-orbis.py" \
+    https://github.com/twentylines/orbis/releases/download/v0.9.15-beta.1/install-orbis.py
   # Test servers of GitHub let everyone write here, which this version refuses.
   chmod go-w /opt
-  old() { python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color; }
-  # It gives up on its first failed download, before it changes anything.
-  old || { sleep 20; old; } || { sleep 60; old; }
+  bash "$download" python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color
   up
 fi
 if [[ "$case" == update ]]; then sql 'create table rehearsal (word text); insert into rehearsal values ($$kept$$)' > /dev/null; fi

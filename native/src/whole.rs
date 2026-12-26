@@ -15,7 +15,7 @@ use serde_json::{Value, json};
 use crate::backup::{Backups, Order, Store, Worker};
 use crate::change::{self, Change, State, Turn};
 use crate::docker::Docker;
-use crate::fake::{Fake, FakeUnits, Fault, Folder, faulty, release};
+use crate::fake::{Fake, FakeUnits, Fault, Folder, cuts, faulty, release};
 use crate::files;
 use crate::fresh::Wanted;
 use crate::history::browse::Spot;
@@ -42,7 +42,7 @@ pub struct Server {
 
 impl Drop for Server {
     fn drop(&mut self) {
-        self.fake.close(self.port);
+        self.fake.close();
     }
 }
 
@@ -482,7 +482,7 @@ fn same(before: &Sight, now: &Sight, told: &str) {
 type Work<'a> = Box<dyn Fn() -> io::Result<()> + 'a>;
 
 /// Runs the same thing with a fault at every place it passes, always on a new server.
-fn everywhere(name: &str, run: fn(&Server) -> Work<'_>, new: fn(&Server)) {
+fn everywhere(name: &str, run: impl Fn(&Server) -> Work<'_> + Sync, new: fn(&Server)) {
     let once = |fault: Option<(usize, Fault)>| {
         let server = Server::new(name);
         let work = run(&server);
@@ -527,24 +527,8 @@ fn everywhere(name: &str, run: fn(&Server) -> Work<'_>, new: fn(&Server)) {
     };
     let places = once(None);
     assert!(places > 40, "{places}");
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..8 {
-            scope.spawn(|| {
-                loop {
-                    let number = next.fetch_add(1, Ordering::SeqCst);
-                    let fault = if number.is_multiple_of(2) {
-                        Fault::Cut
-                    } else {
-                        Fault::Fail(1)
-                    };
-                    if number / 2 >= places {
-                        return;
-                    }
-                    once(Some((number / 2, fault)));
-                }
-            });
-        }
+    cuts(name, places, &[Fault::Cut, Fault::Fail(1)], |at, &fault| {
+        once(Some((at, fault)));
     });
 }
 
@@ -553,11 +537,46 @@ fn update(server: &Server) -> Work<'_> {
     Box::new(move || server.install(&package))
 }
 
-fn restore(server: &Server) -> Work<'_> {
-    let (id, key) = server.back_up();
+fn copy_tree(from: &Path, to: &Path) {
+    files::directory(to, fs::metadata(from).unwrap().mode() & 0o777).unwrap();
+    for item in fs::read_dir(from).unwrap() {
+        let item = item.unwrap();
+        let target = to.join(item.file_name());
+        if item.file_type().unwrap().is_dir() {
+            copy_tree(&item.path(), &target);
+        } else {
+            fs::copy(item.path(), target).unwrap();
+        }
+    }
+}
+
+fn prepared<T: Clone + Sync>(
+    make: fn(&Server) -> T,
+    run: fn(&Server, T) -> Work<'_>,
+) -> impl Fn(&Server) -> Work<'_> + Sync {
+    let original = Server::new("original");
+    let backup = make(&original);
+    move |server| {
+        copy_tree(&original.root.join("backups"), &server.root.join("backups"));
+        copy_tree(&original.place.state, &server.place.state);
+        run(server, backup.clone())
+    }
+}
+
+fn history(server: &Server) -> String {
+    let run = remember(server, |id| server.worker().run("history", id));
+    assert_eq!((run.state, run.reason), (crate::backup::State::Ready, None));
+    run.id
+}
+
+fn after_backup(server: &Server) {
     server.fill("after");
     server.write("app-data/store/later/file", "after");
     server.write("state/settings.json", r#"{"port":2}"#);
+}
+
+fn restore(server: &Server, (id, key): (String, Key)) -> Work<'_> {
+    after_backup(server);
     Box::new(move || server.restore(&id, &key))
 }
 
@@ -662,45 +681,45 @@ fn an_update_that_does_not_work_goes_back_wherever_that_is_cut() {
 
 #[test]
 fn a_restore_works_or_never_happened_wherever_it_is_cut() {
-    everywhere("restore", restore, Server::assert_restored);
+    everywhere("restore", prepared(Server::back_up, restore), Server::assert_restored);
 }
 
 #[test]
 fn a_restore_that_does_not_work_goes_back_wherever_that_is_cut() {
-    fn broken(server: &Server) -> Work<'_> {
-        let work = restore(server);
+    fn broken(server: &Server, backup: (String, Key)) -> Work<'_> {
+        let work = restore(server, backup);
         server.fake.refuse("pg_restore", "unexpected end of file");
         work
     }
-    everywhere("unrestored", broken, |_| panic!("it cannot work"));
+    everywhere("unrestored", prepared(Server::back_up, broken), |_| {
+        panic!("it cannot work")
+    });
 }
 
 /// The same as `restore`, but from the history.
-fn go_back(server: &Server) -> Work<'_> {
-    let run = remember(server, |id| server.worker().run("history", id));
-    assert_eq!((run.state, run.reason), (crate::backup::State::Ready, None));
-    server.fill("after");
-    server.write("app-data/store/later/file", "after");
-    server.write("state/settings.json", r#"{"port":2}"#);
-    Box::new(move || server.put(&run.id, None, &Source::Moment(&run.id)))
+fn go_back(server: &Server, id: String) -> Work<'_> {
+    after_backup(server);
+    Box::new(move || server.put(&id, None, &Source::Moment(&id)))
 }
 
 #[test]
 fn setup_restores_from_another_disk_or_stays_fresh_at_every_cut() {
-    fn setup(server: &Server) -> Work<'_> {
-        let old = Server::new("previous");
-        let disk = old.folder.join("external");
-        fs::create_dir(&disk).unwrap();
-        let folder = disk.to_str().unwrap();
-        old.write("state/desktop/1.json", r#"{"serverName":"Home"}"#);
-        old.backups().move_history(Some(folder)).unwrap();
-        let run = remember(&old, |id| old.worker().run("history", id));
-        let key = old.backups().history_key().unwrap()["key"].text().to_owned();
+    let old = Server::new("previous");
+    let disk = old.folder.join("external");
+    fs::create_dir(&disk).unwrap();
+    old.write("state/desktop/1.json", r#"{"serverName":"Home"}"#);
+    old.backups().move_history(disk.to_str()).unwrap();
+    let id = history(&old);
+    let key = old.backups().history_key().unwrap()["key"].text().to_owned();
+    fn setup<'a>(server: &'a Server, disk: &Path, id: String, key: &str) -> Work<'a> {
+        let copy = server.folder.join("external");
+        copy_tree(disk, &copy);
+        let folder = copy.to_str().unwrap();
         let found = crate::history::recovery::find(Some(folder)).unwrap();
-        let (mut session, list) = crate::history::recovery::Session::new(1, found["folders"][0].text(), &key).unwrap();
+        let (mut session, list) = crate::history::recovery::Session::new(1, found["folders"][0].text(), key).unwrap();
         assert_eq!(list["moments"][0]["serverName"], "Home");
         assert!(list["moments"][0]["bytes"].as_u64().unwrap() > 0);
-        assert!(session.select(&run.id, true).is_err());
+        assert!(session.select(&id, true).is_err());
         server.inventory(json!([]));
         for app in ["photos", "notes"] {
             server.docker.force_remove(&server.fake.id(app).unwrap()).unwrap();
@@ -710,49 +729,50 @@ fn setup_restores_from_another_disk_or_stays_fresh_at_every_cut() {
         }
         server.write("state/marker", "fresh");
         server.write("state/settings.json", r#"{"port":2}"#);
-        let source = session.select(&run.id, false).unwrap();
-        let review = server.restorer().inspect(&source.open(&run.id).unwrap(), None).unwrap();
+        let source = session.select(&id, false).unwrap();
+        let review = server.restorer().inspect(&source.open(&id).unwrap(), None).unwrap();
         assert_eq!(review["apps"].each().count(), 2);
-        session.checked = Some(run.id.clone());
-        let source = session.select(&run.id, true).unwrap();
-        assert!(session.select(&run.id, true).is_err());
-        Box::new(move || {
-            let _disk = &old;
-            server.put(&run.id, None, &Source::External(&run.id, &source))
-        })
+        session.checked = Some(id.clone());
+        let source = session.select(&id, true).unwrap();
+        assert!(session.select(&id, true).is_err());
+        Box::new(move || server.put(&id, None, &Source::External(&id, &source)))
     }
-    everywhere("setup", setup, |server| {
-        assert_eq!(server.read("state/marker"), "before");
-        assert_eq!(server.read("app-data/store/photos/picture"), "before");
-        assert_eq!(server.album(), "before");
-        assert!(server.root.join("state/accounts-replaced").exists());
-        assert!(!server.place.state.join("history.key").exists());
-        assert!(!server.root.join("backups/history-place.json").exists());
-        let apps: Value = serde_json::from_str(&server.read("state/restored-apps.json")).unwrap();
-        assert_eq!(apps, json!({"ready":true,"apps":["photos:store"]}));
-    });
+    everywhere(
+        "setup",
+        |server| setup(server, &disk, id.clone(), &key),
+        |server| {
+            assert_eq!(server.read("state/marker"), "before");
+            assert_eq!(server.read("app-data/store/photos/picture"), "before");
+            assert_eq!(server.album(), "before");
+            assert!(server.root.join("state/accounts-replaced").exists());
+            assert!(!server.place.state.join("history.key").exists());
+            assert!(!server.root.join("backups/history-place.json").exists());
+            let apps: Value = serde_json::from_str(&server.read("state/restored-apps.json")).unwrap();
+            assert_eq!(apps, json!({"ready":true,"apps":["photos:store"]}));
+        },
+    );
 }
 
 #[test]
 fn going_back_in_the_history_works_or_never_happened_wherever_it_is_cut() {
-    everywhere("back", go_back, Server::assert_restored);
+    everywhere("back", prepared(history, go_back), Server::assert_restored);
 }
 
 #[test]
 fn going_back_that_does_not_work_goes_back_itself_wherever_that_is_cut() {
-    fn broken(server: &Server) -> Work<'_> {
-        let work = go_back(server);
+    fn broken(server: &Server, id: String) -> Work<'_> {
+        let work = go_back(server, id);
         server.fake.refuse("pg_restore", "unexpected end of file");
         work
     }
-    everywhere("unback", broken, |_| panic!("it cannot work"));
+    everywhere("unback", prepared(history, broken), |_| panic!("it cannot work"));
 }
 
 #[test]
 fn going_back_keeps_data_on_other_disks_where_it_is() {
     let server = Server::new("back-spread");
     spread(&server);
-    let work = go_back(&server);
+    let work = go_back(&server, history(&server));
     for path in SPREAD {
         server.write(path, "after");
     }
@@ -772,22 +792,20 @@ fn spot(moment: &str, app: Option<&str>, path: &str) -> Spot {
     }
 }
 
-fn put_back(server: &Server) -> Work<'_> {
-    let run = remember(server, |id| server.worker().run("history", id));
+fn put_back(server: &Server, id: String) -> Work<'_> {
     server.fill("after");
     server.write("app-data/store/photos/later", "after");
-    Box::new(move || server.put(&run.id, Some("photos:store"), &Source::Moment(&run.id)))
+    Box::new(move || server.put(&id, Some("photos:store"), &Source::Moment(&id)))
 }
 
 #[test]
 fn one_file_returns_or_is_undone_at_every_cut() {
-    fn restore(server: &Server) -> Work<'_> {
-        let run = remember(server, |id| server.worker().run("history", id));
+    fn restore(server: &Server, id: String) -> Work<'_> {
         server.fill("after");
         server.write("app-data/store/photos/later", "mine");
-        Box::new(move || server.restore_item(&spot(&run.id, Some("photos:store"), "data/picture")))
+        Box::new(move || server.restore_item(&spot(&id, Some("photos:store"), "data/picture")))
     }
-    everywhere("back-one", restore, |server| {
+    everywhere("back-one", prepared(history, restore), |server| {
         server.assert_no_leftovers(&server.see());
         let notice = crate::restore::notice(&server.place.state);
         assert_eq!(notice["app"], "photos:store");
@@ -926,7 +944,7 @@ fn restoring_one_app_protects_disks_inside_its_data_and_volumes() {
         let server = Server::new("back-disk");
         let disk = server.folder.join(folder).join("disk");
         fs::create_dir(&disk).unwrap();
-        let restore = put_back(&server);
+        let restore = put_back(&server, history(&server));
         crate::fake::mount(&disk);
         fs::write(disk.join("only"), "mine").unwrap();
         let error = restore().unwrap_err().to_string();
@@ -940,7 +958,7 @@ fn restoring_one_app_protects_disks_inside_its_data_and_volumes() {
 
 #[test]
 fn one_app_goes_back_alone_or_not_at_all_wherever_that_is_cut() {
-    everywhere("back-app", put_back, |server| {
+    everywhere("back-app", prepared(history, put_back), |server| {
         server.assert_no_leftovers(&server.see());
         assert_eq!(server.read("app-data/store/photos/picture"), "before");
         assert!(!server.root.join("app-data/store/photos/later").exists());
@@ -1241,7 +1259,7 @@ fn data_behind_a_link_is_changed_and_written_where_it_really_is() {
     fs::create_dir_all(disk.parent().unwrap()).unwrap();
     fs::rename(server.root.join("app-data"), &disk).unwrap();
     std::os::unix::fs::symlink(&disk, server.root.join("app-data")).unwrap();
-    let work = restore(&server);
+    let work = restore(&server, server.back_up());
     server.fake.refuse("pg_restore", "damaged");
     work().unwrap_err();
     assert_eq!(server.read("app-data/store/photos/picture"), "after");
@@ -1281,14 +1299,23 @@ fn spread(server: &Server) {
     crate::fake::mount(&mnt.join("far"));
 }
 
-fn restore_spread(server: &Server) -> Work<'_> {
+fn before_spread(server: &Server) {
     spread(server);
     crate::fake::mount(&server.root.join("state"));
     server.write(
         "state/auth/recovery.json",
         r#"{"version":1,"operators":[{"id":2,"password":"backup"}]}"#,
     );
-    let work = restore(server);
+}
+
+fn spread_backup(server: &Server) -> (String, Key) {
+    before_spread(server);
+    server.back_up()
+}
+
+fn restore_spread(server: &Server, backup: (String, Key)) -> Work<'_> {
+    before_spread(server);
+    let work = restore(server, backup);
     server.write(
         "state/auth/recovery.json",
         include_str!("../tests/fixtures/recovery.json"),
@@ -1336,17 +1363,19 @@ fn assert_spread(server: &Server) {
 
 #[test]
 fn data_on_other_disks_is_restored_where_it_is_wherever_that_is_cut() {
-    everywhere("spread", restore_spread, assert_spread);
+    everywhere("spread", prepared(spread_backup, restore_spread), assert_spread);
 }
 
 #[test]
 fn data_on_other_disks_goes_back_wherever_that_is_cut() {
-    fn broken(server: &Server) -> Work<'_> {
-        let work = restore_spread(server);
+    fn broken(server: &Server, backup: (String, Key)) -> Work<'_> {
+        let work = restore_spread(server, backup);
         server.fake.refuse("pg_restore", "unexpected end of file");
         work
     }
-    everywhere("unspread", broken, |_| panic!("it cannot work"));
+    everywhere("unspread", prepared(spread_backup, broken), |_| {
+        panic!("it cannot work")
+    });
 }
 
 /// The same backup as an earlier version made it: a link instead of what it leads to.
@@ -2101,48 +2130,31 @@ fn a_history_run_can_be_cut_anywhere() {
         places
     };
     assert!(places > 40, "{places}");
-    let next = AtomicUsize::new(0);
-    std::thread::scope(|scope| {
-        for _ in 0..4 {
-            scope.spawn(|| {
-                loop {
-                    let number = next.fetch_add(1, Ordering::SeqCst);
-                    if number >= places * 2 {
-                        return;
-                    }
-                    let fault = if number.is_multiple_of(2) {
-                        Fault::Cut
-                    } else {
-                        Fault::Fail(1)
-                    };
-                    let server = Server::new("history");
-                    let see = || {
-                        let mut seen = server.see();
-                        let own = server.root.join("backups");
-                        // The next one that writes the same file removes these.
-                        seen.0.retain(|path, _| {
-                            !path.starts_with(&own) && path.extension().is_none_or(|end| end != "tmp")
-                        });
-                        seen
-                    };
-                    let before = see();
-                    remember(&server, |id| {
-                        faulty(Some((number / 2, fault)), || server.worker().run("history", id));
-                        Ok(())
-                    });
-                    server.backups().tidy();
-                    same(&before, &see(), &format!("{fault:?} at {}", number / 2));
-                    let again = remember(&server, |id| server.worker().run("history", id));
-                    assert_eq!(
-                        (again.state, again.reason),
-                        (crate::backup::State::Ready, None),
-                        "{number}"
-                    );
-                    let (_, repository, _) = kept(&server, Some("photos:store"));
-                    assert!(repository.check(0, 1).unwrap().is_empty());
-                }
-            });
-        }
+    cuts("history", places, &[Fault::Cut, Fault::Fail(1)], |at, &fault| {
+        let server = Server::new("history");
+        let see = || {
+            let mut seen = server.see();
+            let own = server.root.join("backups");
+            // The next one that writes the same file removes these.
+            seen.0
+                .retain(|path, _| !path.starts_with(&own) && path.extension().is_none_or(|end| end != "tmp"));
+            seen
+        };
+        let before = see();
+        remember(&server, |id| {
+            faulty(Some((at, fault)), || server.worker().run("history", id));
+            Ok(())
+        });
+        server.backups().tidy();
+        same(&before, &see(), &format!("{fault:?} at {at}"));
+        let again = remember(&server, |id| server.worker().run("history", id));
+        assert_eq!(
+            (again.state, again.reason),
+            (crate::backup::State::Ready, None),
+            "{fault:?} at {at}"
+        );
+        let (_, repository, _) = kept(&server, Some("photos:store"));
+        assert!(repository.check(0, 1).unwrap().is_empty());
     });
 }
 
@@ -2179,7 +2191,7 @@ fn what_was_taken_back_is_never_cleaned_up_like_a_success() {
 #[test]
 fn an_app_that_does_not_start_again_waits_for_host_and_orbis_for_the_next_start() {
     let server = Server::new("waits");
-    let work = restore(&server);
+    let work = restore(&server, server.back_up());
     let photos = server.fake.id("photos").unwrap();
     server.fake.refuse("pg_restore", "damaged");
     server.fake.refuse(&photos, "port is taken");
@@ -2596,6 +2608,7 @@ fn apps_are_handed_over_for_certain_or_the_restore_is_not_over() {
         });
         let pending = change::read(&server.place.state).unwrap();
         if pending.is_none() {
+            println!("finish: {} repeated failures", at + 1);
             over = true;
             break;
         }
@@ -2665,7 +2678,7 @@ fn a_removed_apps_old_volume_is_left_alone() {
 #[test]
 fn a_whole_restore_keeps_what_it_replaces() {
     let server = Server::new("whole-before");
-    go_back(&server)().unwrap();
+    go_back(&server, history(&server))().unwrap();
     let notice = crate::restore::notice(&server.place.state);
     assert_eq!(notice["state"], "complete");
     assert!(notice["app"].is_null());
@@ -2780,11 +2793,8 @@ fn continuing_without_space_requires_a_warning_in_the_review() {
     assert_eq!(server.backups().history()["moments"].each().count(), 2);
 }
 
-fn failed_safety(server: &Server, problem: &str) -> String {
-    let run = remember(server, |id| server.worker().run("history", id));
-    server.fill("after");
-    server.write("app-data/store/later/file", "after");
-    server.write("state/settings.json", r#"{"port":2}"#);
+fn failed_safety(server: &Server, problem: &str, id: &str) {
+    after_backup(server);
     match problem {
         "notes" => fs::remove_dir_all(server.root.join("app-data/store/notes")).unwrap(),
         "dump unavailable" => server.fake.refuse("pg_dump", problem),
@@ -2807,7 +2817,7 @@ fn failed_safety(server: &Server, problem: &str) -> String {
     }
     let before = server.see();
     let reason = server
-        .attempt("first", &run.id, None, &Source::Moment(&run.id))
+        .attempt("first", id, None, &Source::Moment(id))
         .unwrap_err()
         .to_string();
     assert!(reason.contains(problem), "{reason}");
@@ -2815,20 +2825,20 @@ fn failed_safety(server: &Server, problem: &str) -> String {
     assert_eq!(notice["state"], "undone");
     assert_eq!(notice["reason"], reason);
     same(&before, &server.see(), &reason);
-    let review = server.restorer().look(&run.id, None).unwrap();
+    let review = server.restorer().look(id, None).unwrap();
     assert_eq!(review["withoutSafety"], true, "{review}");
     assert!(
         review["notes"].each().any(|note| note.text().contains(&reason)),
         "{review}"
     );
-    run.id
 }
 
 #[test]
 fn a_failed_safety_copy_allows_a_reviewed_second_try() {
     for problem in ["notes", "dump unavailable", "cannot start", "File exists"] {
         let server = Server::new("history-retry");
-        let id = failed_safety(&server, problem);
+        let id = history(&server);
+        failed_safety(&server, problem, &id);
         server.put(&id, None, &Source::WithoutSafety(&id)).unwrap();
         server.assert_restored();
         assert_ne!(server.restorer().look(&id, None).unwrap()["withoutSafety"], true);
@@ -2847,9 +2857,9 @@ fn a_failed_safety_copy_allows_a_reviewed_second_try() {
 
 #[test]
 fn a_reviewed_retry_can_be_cut_anywhere() {
-    fn retry(server: &Server) -> Work<'_> {
-        let id = failed_safety(server, "dump unavailable");
+    fn retry(server: &Server, id: String) -> Work<'_> {
+        failed_safety(server, "dump unavailable", &id);
         Box::new(move || server.put(&id, None, &Source::WithoutSafety(&id)))
     }
-    everywhere("retry", retry, Server::assert_restored);
+    everywhere("retry", prepared(history, retry), Server::assert_restored);
 }

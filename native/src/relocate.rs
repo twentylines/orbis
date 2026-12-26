@@ -52,7 +52,7 @@ const PROBE: &str = ".orbis-check";
 /// How long something may work without news.
 const PATIENCE: Duration = Duration::from_secs(3600);
 /// Whatever runs this long without a restart has started.
-const STEADY: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 5000 });
+const STEADY: Duration = Duration::from_millis(if cfg!(test) { 2 } else { 5000 });
 
 const SYSTEM: [&str; 16] = [
     "/bin",
