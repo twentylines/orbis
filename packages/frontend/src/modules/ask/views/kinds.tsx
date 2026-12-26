@@ -43,7 +43,7 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
       share: share(row.used),
       figure: size(row.used),
       ...(row.inside && {
-        inner: { share: row.used ? (row.insideUsed / row.used) * 100 : 0, words: `${row.inside.split('/').at(-1)} ${written(row.insideUsed)}` },
+        inner: { share: row.used ? (row.insideUsed / row.used) * 100 : 0, words: `${written(row.insideUsed)} in “${row.inside.split('/').at(-1)}”` },
       }),
     })),
     ...(restUsed ? [{ key: 'rest', title: `${rest.length} others`, icon: '', share: share(restUsed), figure: size(restUsed) }] : []),
@@ -61,7 +61,7 @@ export function Storage({ title, data: { number, text, rows } }: KindProps) {
         </Ring>
         <p>
           <b>{title}</b>
-          <span>
+          <span className="view-free">
             <Amount figure={size(free)} /> free
           </span>
           <small>of {written(total)}</small>
@@ -146,7 +146,7 @@ export function Apps({ data: { rows, number }, press }: KindProps) {
                     part="button"
                     type="button"
                     className="view-button"
-                    data-yes={action === 'start' || undefined}
+                    data-yes={(action === 'start' && row.level === 'error') || undefined}
                     aria-label={`${label} ${textOf(row.title)}`}
                     onClick={run}
                   >
@@ -207,7 +207,7 @@ export function Addresses({ data: { rows, text } }: KindProps) {
             <li key={url}>
               <Picture name={textOf(row.icon)} title={title} />
               <span className="view-name">
-                <a href={url} target="_blank" rel="noopener noreferrer">
+                <a className="view-address" href={url} target="_blank" rel="noopener noreferrer">
                   {url.replace(/^http:\/\//, '').replace(/\/$/, '')}
                 </a>
                 <small>{textOf(row.line) || title}</small>
@@ -229,8 +229,9 @@ export function Backups({ data: { number, text, rows } }: KindProps) {
   const days = daysOf(rows('moments'), now, next, shownDays);
   const level = text('level');
   const missed = days.filter(({ state }) => state === 'none').length;
+  const partly = days.filter(({ state }) => state === 'warning').length;
   const label = (at: number) => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-  const facts: [string, ReactNode][] = [
+  const facts: [string, ReactNode, string?][] = [
     ...(next === undefined
       ? []
       : [
@@ -242,6 +243,7 @@ export function Backups({ data: { number, text, rows } }: KindProps) {
     ...(used === undefined ? [] : [['Size', <Amount key="size" figure={sizesIn([used])(used)} />] as [string, ReactNode]]),
     ['Kept', String(number('kept') ?? 0)],
     ...(free === undefined ? [] : [['Free', <Amount key="free" figure={sizesIn([free])(free)} />] as [string, ReactNode]]),
+    ...(partly ? [['Incomplete', String(partly), 'warning'] as [string, ReactNode, string]] : []),
   ];
   return (
     <div className="view-card">
@@ -261,9 +263,9 @@ export function Backups({ data: { number, text, rows } }: KindProps) {
         {next === undefined ? null : <small>Next</small>}
       </div>
       <dl className="view-facts">
-        {facts.map(([name, value]) => (
+        {facts.map(([name, value, state]) => (
           <div key={name}>
-            <dt>{name}</dt>
+            <dt data-state={state}>{name}</dt>
             <dd>{value}</dd>
           </div>
         ))}
@@ -324,7 +326,7 @@ const Specs = ({ rows }: { rows: readonly WidgetRow[] }) => (
     {rows.map((row) => {
       const [title, share, unit] = [textOf(row.title), numberOf(row.share), textOf(row.unit)];
       return (
-        <li key={title}>
+        <li key={title} data-long={textOf(row.value).length > 16 || undefined}>
           {share === undefined ? (
             <Spec name={textOf(row.icon)} title={title} />
           ) : (
@@ -366,7 +368,7 @@ export function Server({ data: { rows, text, number }, press }: KindProps) {
             </span>
           </b>
           <small>
-            {[text('model'), text('address'), latency === undefined ? '' : `answers in ${latency} ms`].filter(Boolean).map((one) => (
+            {[text('model'), text('address'), latency === undefined ? '' : `${latency} ms`].filter(Boolean).map((one) => (
               <span key={one}>{one}</span>
             ))}
           </small>

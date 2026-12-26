@@ -20,6 +20,13 @@ function refusePrivate(title: string, inputs: unknown) {
   }
 }
 
+/** A disk without folders, categories or reasons still has a view, so its empty lists say what they would hold. */
+function measuredDisk(measured: unknown, mount: string): AnswerViewSource {
+  const { types, ...source } = storageView(measured, mount);
+  const texts = { 'rows.title': 'text', 'rows.inside': 'text', 'kinds.title': 'text', 'reasons.text': 'text' };
+  return { ...source, kind: 'storage', types: { ...texts, ...types } };
+}
+
 /** Takes the room of a view at once, while Orbis reads its numbers. */
 export function pendingView(message: AssistantMessage, { title, kind }: { title: string; kind: AnswerKind }) {
   if (message.parts.filter((part) => part.type === 'view').length >= 8) return undefined;
@@ -42,7 +49,7 @@ export function showView(message: AssistantMessage, input: Record<string, unknow
   const known =
     filled ??
     (input.storage !== undefined
-      ? { ...storageView(measured, String(input.storage)), kind: 'storage' as const }
+      ? measuredDisk(measured, String(input.storage))
       : input.kind === undefined
         ? undefined
         : writtenView(input.kind, input.rows, input.unit));

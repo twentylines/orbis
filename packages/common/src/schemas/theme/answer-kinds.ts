@@ -122,8 +122,9 @@ const fields: { [Kind in keyof AnswerData]: { own?: Plain; rows: Plain } } = {
   facts: { rows: { line: '', unit: '' } },
   server: { own: { model: '', address: '', url: '', latency: null, cpu: null, memory: null, disk: null }, rows: {} },
 };
+const said = (values: object) => Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
 function withFields(kind: keyof AnswerData, data: object) {
   const { own, rows } = fields[kind];
-  const known = data as { rows?: object[] };
-  return { ...own, ...known, ...(known.rows && { rows: known.rows.map((row) => ({ ...rows, ...row })) }) };
+  const known = said(data) as { rows?: object[] };
+  return { ...own, ...known, ...(known.rows && { rows: known.rows.map((row) => ({ ...rows, ...said(row) })) }) };
 }

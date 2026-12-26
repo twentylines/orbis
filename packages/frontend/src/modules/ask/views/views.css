@@ -86,14 +86,17 @@
 .view-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 12px;
   min-height: 28px;
 }
 .view-head > small {
   margin-inline-start: auto;
 }
 .view-mark {
+  flex: none;
   display: grid;
+  place-items: center;
+  width: 28px;
 }
 .view-mark > * {
   width: 20px;
@@ -213,6 +216,9 @@
   border-inline-end: 2px solid color-mix(in srgb, var(--desktop-surface) 90%, transparent);
   background: var(--view-fill);
 }
+.view-track > [data-rest] {
+  background: color-mix(in srgb, var(--desktop-muted) 60%, transparent);
+}
 .view-track > [data-missing] {
   background: repeating-linear-gradient(-45deg, var(--desktop-muted) 0 2px, transparent 2px 5px);
 }
@@ -277,6 +283,15 @@
   gap: 14px;
   min-width: 0;
 }
+.view-icon .orbis-logo {
+  --orbis-logo-accent: currentcolor;
+  --orbis-logo-light: currentcolor;
+}
+.view-apps .view-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
 .view-apps .app-logo {
   --app-logo-size: 40px;
 }
@@ -332,6 +347,11 @@
   flex: none;
   color: var(--desktop-positive);
 }
+.view-apps + .view-strip > svg {
+  box-sizing: content-box;
+  margin-inline-end: 4px;
+  padding-inline: 10px;
+}
 .view-strip > b {
   flex: none;
 }
@@ -344,6 +364,13 @@
   margin-inline-start: auto;
 }
 
+.view-head:has(+ .view-addresses) {
+  --app-logo-size: 40px;
+  gap: 14px;
+}
+.view-head:has(+ .view-addresses) > .view-mark {
+  width: 40px;
+}
 .view-addresses {
   display: grid;
   gap: 14px;
@@ -357,14 +384,14 @@
   width: 21px;
   height: 21px;
 }
-.view-addresses a {
+.view-address {
+  justify-self: start;
+  max-width: 100%;
   color: inherit;
   font-weight: 600;
-  text-decoration: none;
 }
-.view-addresses a:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.view-address:hover {
+  color: var(--desktop-accent);
 }
 .view-copy {
   flex: none;
@@ -433,7 +460,7 @@
   background: var(--view-groove);
 }
 .view-days > [data-state="warning"] {
-  background: var(--desktop-warning);
+  background: linear-gradient(to top, var(--desktop-warning) 50%, var(--view-groove) 50%);
 }
 .view-days > [data-state="error"] {
   background: var(--desktop-negative);
@@ -472,6 +499,15 @@
   display: grid;
 }
 
+.view-facts dt[data-state]::before {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: 6px;
+  border-radius: 3px;
+  background: var(--desktop-warning);
+  content: "";
+}
 .view-changes {
   display: grid;
   gap: 12px;
@@ -551,23 +587,37 @@
 }
 
 /* The same view with nothing in it yet. */
-.answer-view[data-pending] :is(b, small, a, dt, dd, .view-amount, .view-state, .view-button) {
+.answer-view[data-pending]
+:where(b, small, a, dt, dd, del, ins, .view-free, .view-uses li > span:last-child, .view-amount, .view-state, .view-button) {
   border-radius: 6px;
   background: var(--view-groove);
   box-decoration-break: clone;
   color: transparent;
 }
-.answer-view[data-pending] :is(b, a, .view-amount, dd) :is(small, .view-state),
+.answer-view[data-pending] :is(b, a, .view-amount, .view-free, .view-ring, dd) :is(span, small, .view-state),
 .answer-view[data-pending] .view-state::before {
   background: none;
 }
-.answer-view[data-pending] .view-name > * {
+.answer-view[data-pending] :is(.view-name, .view-facts > div) > * {
   justify-self: start;
   max-width: 100%;
   line-height: 1.05;
   margin-block: 0.125em;
 }
-.answer-view[data-pending] :is(.view-icon, .view-round, .view-mark, .view-strip, .view-copy) > *,
+.answer-view[data-pending] .view-days > small {
+  justify-self: start;
+}
+.answer-view[data-pending] .view-mark {
+  height: 28px;
+  border-radius: 8px;
+  background: var(--view-groove);
+}
+.answer-view[data-pending] .view-disk > p {
+  gap: 4px;
+  line-height: 1.1;
+}
+.answer-view[data-pending] :is(.view-icon, .view-round, .view-mark, .view-copy) > *,
+.answer-view[data-pending] :is(.view-strip, .view-changes span) > svg,
 .answer-view[data-pending] .view-health > span > * {
   visibility: hidden;
 }
@@ -635,6 +685,17 @@
   .view-specs > li {
     gap: 10px;
   }
+  .view-specs {
+    grid-auto-flow: dense;
+  }
+  .view-specs > [data-long] {
+    grid-column: 1 / -1;
+  }
+  .view-specs .view-name > b,
+  .view-addresses .view-address {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
   .view-uses {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
@@ -653,6 +714,9 @@
   }
   .view-days {
     column-gap: 3px;
+  }
+  .view-days > small:nth-of-type(3) {
+    display: none;
   }
   .view-facts {
     column-gap: 22px;

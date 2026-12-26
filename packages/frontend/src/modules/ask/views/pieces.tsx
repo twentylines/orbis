@@ -61,7 +61,9 @@ const specs: [RegExp, string][] = [
   [/memory|\bram\b/i, 'memory'],
   [/graphic|gpu/i, 'game'],
   [/ssd|nvme|hdd|disk|drive|storage/i, 'disk'],
-  [/network|ethernet|wi-?fi/i, 'network'],
+  [/network|ethernet|wi-?fi|address|port\b/i, 'network'],
+  [/^world$/i, 'world'],
+  [/version|release/i, 'updates'],
   [/docker|container/i, 'container'],
   [/orbis/i, 'mark:orbis'],
   [/temperature/i, 'temperature'],
@@ -72,7 +74,7 @@ const specs: [RegExp, string][] = [
 ];
 export const Spec = ({ name, title }: { name: string; title: string }) => (
   <span className="view-icon" aria-hidden="true">
-    <WidgetPicture name={name || (specs.find(([about]) => about.test(title))?.[1] ?? 'chart')} />
+    <WidgetPicture name={name || (specs.find(([about]) => about.test(title))?.[1] ?? 'tasks')} />
   </span>
 );
 
@@ -114,7 +116,7 @@ export function Bars({ bars }: { bars: readonly Bar[] }) {
             {inner ? <small>{inner.words}</small> : null}
           </span>
           <span className="view-track" aria-hidden="true">
-            <i data-missing={isMissing || undefined} style={vars({ '--share': share })}>
+            <i data-missing={isMissing || undefined} data-rest={/^\d+ others$/.test(title) || undefined} style={vars({ '--share': share })}>
               {inner ? <i style={vars({ '--share': inner.share })} /> : null}
             </i>
           </span>

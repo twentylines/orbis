@@ -9,12 +9,12 @@ const rows = (count: number, row: WidgetRow): WidgetRow[] => lengths.slice(0, co
 const usual: Record<AnswerKind, { values?: Record<string, WidgetValue>; rows: WidgetRow[]; types?: Record<string, 'percent'> }> = {
   storage: { values: { used: 0, total: 512 * 1024 ** 3, free: 100 * 1024 ** 3 }, rows: rows(5, { used: 0 }) },
   bars: { rows: rows(5, { icon: 'chart', value: 0, share: 0 }), types: { value: 'percent' } },
-  apps: { values: { running: 10 }, rows: rows(2, { icon: 'apps', level: 'success', state: 'Running', line: 'A short line' }) },
+  apps: { values: { running: 10 }, rows: rows(2, { icon: 'apps', level: 'success', state: 'Running', line: 'A short line', action: 'start' }) },
   addresses: {
     values: { name: 'Orbis' },
     rows: rows(3, { icon: 'network', url: 'https://an.address.example' }).map((row, at) => ({ ...row, url: `${row.url}${at}` })),
   },
-  backups: { values: { level: 'success', kept: 10 }, rows: [] },
+  backups: { values: { level: 'success', kept: 10, next: 1 }, rows: [] },
   changes: { rows: rows(3, { before: 'Before', after: 'After' }) },
   facts: { rows: rows(6, { value: 'Value', icon: 'chart' }) },
   server: {
