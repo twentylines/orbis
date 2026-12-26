@@ -33,7 +33,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   position: fixed;
   inset: 0;
   z-index: 2147483000;
-  overflow: hidden;
+  overflow: clip;
   color: var(--ml-ink);
   font-size: 14px;
   line-height: 20px;
@@ -1510,6 +1510,9 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   width: 64px;
   font-size: 15px;
   font-weight: 600;
+}
+.ml-step h3:last-child {
+  width: auto;
 }
 .ml-step-sum {
   display: inline-flex;
