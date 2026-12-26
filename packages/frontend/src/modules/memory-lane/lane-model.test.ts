@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { HistoryCheck, HistoryMoment } from '../history/history-api';
-import { serverClock, utcLabel } from './lane-words';
+import { recoveryKeyText, serverClock, utcLabel } from './lane-words';
 import {
   CHECK_AGAIN,
   appsAround,
@@ -345,5 +345,14 @@ describe('schedule clock', () => {
     expect(utcLabel(0)).toBe('UTC');
     expect(utcLabel(330)).toBe('UTC+5:30');
     expect(utcLabel(-300)).toBe('UTC−5');
+  });
+});
+
+describe('recovery key', () => {
+  test('gets its dashes back when it was typed or copied without them', () => {
+    expect(recoveryKeyText(' fwajuc45gehgk96ake3sp6hnqgdf ')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText('FWAJ UC45 GEHG K96A KE3S P6HN QGDF')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF')).toBe('FWAJ-UC45-GEHG-K96A-KE3S-P6HN-QGDF');
+    expect(recoveryKeyText(' something else ')).toBe('something else');
   });
 });

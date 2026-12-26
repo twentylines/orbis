@@ -281,10 +281,7 @@
   font-size: 0.875rem;
 }
 .mls-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: center;
+  display: block;
   min-height: 40px;
   box-sizing: border-box;
   padding: 8px 12px;
@@ -292,8 +289,25 @@
   background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
   font-family: var(--tblr-font-monospace, ui-monospace, monospace);
   font-size: 1rem;
+  line-height: 24px;
   letter-spacing: 0.04em;
   user-select: all;
+}
+.mls-key > span {
+  position: relative;
+  display: inline-block;
+  margin-inline-end: 12px;
+}
+.mls-key > span:last-child {
+  margin-inline-end: 0;
+}
+.mls-key-dash {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .mls-key-row .mls-key {
   flex: 1;

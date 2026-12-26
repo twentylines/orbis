@@ -1,6 +1,6 @@
 import './memory-lane-settings.css';
 import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer, IconX } from '@tabler/icons-react';
-import { useId, useReducer, useState, type FormEvent, type ReactNode } from 'react';
+import { useId, useReducer, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
@@ -11,13 +11,14 @@ import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { copyText } from '@/lib/clipboard';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, BackupAccountFields, type AccountProblem } from '../system-backups/backup-account-fields';
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
 import { acceptsSameDisk, sameDisk, shapeOf, type SameDisk, type SameDiskEvent } from './lane-model';
-import { ago, dayLabel, nextLabel, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
+import { ago, dayLabel, nextLabel, recoveryKeyText, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
@@ -642,6 +643,8 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
   const refusal = useRefusal();
   const { problem } = refusal;
   const [copied, setCopied] = useState(false);
+  const [byHand, setByHand] = useState(false);
+  const shownKey = useRef<HTMLOutputElement>(null);
   const [fresh, setFresh] = useState(false);
   const id = useId();
   const form = `${id}-form`;
@@ -659,7 +662,7 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
       if (fresh) beginNew.mutate(credentialsOf(data), { onSuccess: onDone, onError: refusal.fail });
       else
         unlock.mutate(
-          { recoveryKey: String(new FormData(data).get('recoveryKey') ?? '').trim(), credentials: credentialsOf(data) },
+          { recoveryKey: recoveryKeyText(String(new FormData(data).get('recoveryKey') ?? '')), credentials: credentialsOf(data) },
           { onSuccess: onDone, onError: refusal.fail },
         );
     };
@@ -731,12 +734,12 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
   };
   const copy = async () => {
     if (!key) return;
-    try {
-      await navigator.clipboard.writeText(key);
-      setCopied(true);
-    } catch {
-      refusal.say('Copying is not allowed here. Select the key and copy it by hand.');
-    }
+    const done = await copyText(key);
+    setCopied(done);
+    setByHand(!done);
+    if (done) return;
+    const selection = window.getSelection();
+    if (shownKey.current && selection) selection.selectAllChildren(shownKey.current);
   };
   const groups = key?.replace(/[^0-9a-z]/gi, '').match(/.{1,4}/g) ?? [];
   const busy = reading || keySaved.isPending;
@@ -756,9 +759,12 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
             {key ? (
               <div className="mls-form">
                 <div className="mls-key-row">
-                  <output className="mls-key" aria-label="Recovery key">
+                  <output ref={shownKey} className="mls-key" aria-label="Recovery key">
                     {groups.map((group, at) => (
-                      <span key={`${at}-${group}`}>{group}</span>
+                      <span key={`${at}-${group}`}>
+                        {group}
+                        {at < groups.length - 1 ? <span className="mls-key-dash">-</span> : null}
+                      </span>
                     ))}
                   </output>
                   <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
@@ -783,6 +789,11 @@ function KeyDialog({ history, onDone }: { history: History; onDone: () => void }
               <BackupAccountFields id={`${id}-show`} label="Account password" disabled={busy} problem={refusal.account} />
             )}
           </Grow>
+          {key && byHand ? (
+            <output className="mls-quiet mls-note">
+              This browser does not allow copying here. The key is selected, so copy it by hand or write it down.
+            </output>
+          ) : null}
           {alert}
         </form>
       </DialogDescription>

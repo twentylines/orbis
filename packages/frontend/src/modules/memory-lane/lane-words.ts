@@ -87,3 +87,9 @@ export function nextLabel(next: number, now = Date.now()) {
   if (ahead === 1) return new Date(next).getHours() < 6 ? `tonight ${time(next)}` : `tomorrow ${time(next)}`;
   return `${weekdayDate(next)} ${time(next)}`;
 }
+
+/** A recovery key as Orbis writes it, seven groups of four, also when it was typed or copied without the dashes. */
+export function recoveryKeyText(typed: string) {
+  const letters = typed.replace(/[^0-9a-z]/gi, '').toUpperCase();
+  return letters.length === 28 ? (letters.match(/.{4}/g) ?? []).join('-') : typed.trim();
+}
