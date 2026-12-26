@@ -182,6 +182,7 @@ function settings() {
     if (path === '/api/app-context') return { userSettings: { maxBackups: count } };
     if (method === 'PATCH' && path === '/api/user-settings') {
       run(body);
+      count = (body as { maxBackups: number }).maxBackups;
       return {};
     }
     throw new Error('unexpected request');
