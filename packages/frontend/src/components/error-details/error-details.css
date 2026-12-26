@@ -7,37 +7,45 @@
 }
 .error-details-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  margin-inline: -8px;
+  gap: 0 16px;
+}
+.error-details-row:empty {
+  display: none;
+}
+.error-details-row > .error-details-copy {
+  margin-inline-start: auto;
 }
 .error-details-row > button {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   min-height: 28px;
-  padding: 0 8px;
+  padding: 0;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   color: inherit;
   background: none;
   font: inherit;
   font-weight: 600;
+  text-underline-offset: 3px;
   cursor: pointer;
 }
 .error-details-row > button:hover {
-  background: color-mix(in srgb, currentColor 9%, transparent);
+  text-decoration: underline;
 }
 .error-details-row > button:focus-visible {
   outline: 2px solid var(--desktop-focus);
-  outline-offset: -2px;
+  outline-offset: 0;
 }
 .error-details-fold {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 0fr;
-  transition: grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .error-details-fold[data-open] {
   grid-template-rows: 1fr;
@@ -45,7 +53,7 @@
 .error-details-fold > pre {
   box-sizing: border-box;
   min-height: 0;
-  max-height: 12em;
+  max-height: calc(10lh + 16px);
   margin: 0;
   padding: 0 10px;
   overflow: hidden auto;

@@ -154,9 +154,11 @@ test('a failed task shows its reason and the matching part of the app log', () =
   const [record] = groupTaskCentreAttempts(taskCentreRecords({ tasks: [failed] }));
   if (!record) throw Error('Missing fixture');
   const markup = renderToStaticMarkup(
-    <MemoryRouter>
-      <TaskDetails record={record} close={mock()} />
-    </MemoryRouter>,
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        <TaskDetails record={record} close={mock()} />
+      </MemoryRouter>
+    </QueryClientProvider>,
   );
   expect(markup).toContain('<p>Port 8080 is already in use.</p>');
   expect(markup).toContain('App log</h4><pre tabindex="0">web  | listening\nweb  | &lt;exit&gt;</pre>');

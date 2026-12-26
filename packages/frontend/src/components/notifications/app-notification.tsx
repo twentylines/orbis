@@ -4,6 +4,8 @@ import { appDestinations } from '@/desktop/app-destinations';
 import { requestAppLaunch } from '@/desktop/app-launch-event';
 import { primaryAppAddress } from '@/desktop/app-opening';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
+import { taskLabels } from '@runtipi/common/schemas/task-labels';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 
@@ -21,6 +23,7 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   const failed = event.endsWith('_error');
   const openable = ['install_success', 'start_success', 'restart_success', 'update_success', 'reset_success', 'restore_success'].includes(event);
   const app = useQuery({ ...getAppOptions({ path: { urn } }), enabled: failed || openable, retry: false, staleTime: 0 });
+  const tried = taskLabels[event.replace(/_error$/, '') as TaskRecord['action']];
   const navigate = useNavigate();
   const access = usePlatformAccess();
   const entry = app.data?.app && app.data.info && app.data.metadata ? app.data : undefined;
@@ -31,7 +34,14 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   return (
     <>
       <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message}</p>
-      {reason ? <ErrorDetails error={reason} part="notification.text" /> : null}
+      {reason ? (
+        <ErrorDetails
+          error={reason}
+          part="notification.text"
+          context={failed ? { action: `${tried} ${app.data?.info?.name ?? urn.split(':')[0]}`, app: urn, page: path } : undefined}
+          onAsk={onDismiss}
+        />
+      ) : null}
       {event !== 'uninstall_success' ? (
         <div part="notification.actions" className="orbis-notification-actions">
           {openable && url && entry ? (

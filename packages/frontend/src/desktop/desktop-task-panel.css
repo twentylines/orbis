@@ -522,6 +522,13 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
+.task-centre-view .error-details-row {
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-centre-view .error-details-fold[data-open] {
+  margin-top: 8px;
+}
 .task-centre-detail-actions {
   display: flex;
   flex-wrap: wrap;
