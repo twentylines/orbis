@@ -18,6 +18,7 @@ export const PasswordInput = (props: ComponentProps<typeof InputGroup>) => {
       groupSuffix={
         <button
           part="button"
+          data-wordless=""
           type="button"
           disabled={props.disabled}
           onClick={() => setPasswordVisible((visible) => !visible)}
