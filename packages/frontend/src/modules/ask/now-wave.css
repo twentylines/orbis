@@ -99,3 +99,13 @@
     translate: 0 -10px;
   }
 }
+:root:not([data-orbis-theme]) .ask-now[data-idea="wave"] {
+  justify-self: stretch;
+}
+:root:not([data-orbis-theme]) [data-idea="wave"] > .ask-now-words {
+  flex: 1;
+  mask: linear-gradient(to right, #000 calc(100% - 32px), transparent);
+}
+:root:not([data-orbis-theme]) [data-idea="wave"] > .ask-now-words > * {
+  text-overflow: clip;
+}
