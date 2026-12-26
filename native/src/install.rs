@@ -21,7 +21,7 @@ use crate::hold;
 use crate::http::{invalid, refuse};
 use crate::json::Json;
 use crate::launch::at_work;
-use crate::network::answers_securely;
+use crate::network::{answers_securely, holder};
 use crate::package::{self, Package, require_space, require_spaces};
 use crate::place::{Place, find_root, link};
 use crate::power::{CORE, DATABASE, OWN_UNITS, Orbis, PROXY, QUEUE};
@@ -299,6 +299,26 @@ pub fn sentinel_answers(docker: &Docker, units: &dyn Units, ports: &Ports, patie
     Err(refuse(problem))
 }
 
+/// A port that somebody chose is never changed.
+fn free_port(
+    chosen: Option<u16>,
+    usual: u16,
+    others: u16,
+    taken: impl Fn(u16) -> Option<String>,
+) -> (u16, Option<String>) {
+    if let Some(chosen) = chosen {
+        return (chosen, None);
+    }
+    let Some(by) = taken(usual) else { return (usual, None) };
+    let free = (others..others + 20).find(|port| taken(*port).is_none());
+    free.map_or((usual, None), |free| {
+        (
+            free,
+            Some(format!("Port {usual} is used by {by}, so Orbis uses port {free}.")),
+        )
+    })
+}
+
 /// Where the proxy listens, taken from the proxy itself so a private address stays private.
 pub fn ports(root: &Path, proxy: Option<&Value>) -> Ports {
     let setting = |key: &str, usual: u16| {
@@ -479,11 +499,11 @@ impl Installer<'_> {
         let queue = found(self.docker.inspect(QUEUE))?.filter(|queue| ours(queue, QUEUE, &root));
         let proxy = find(PROXY)?;
         let ports = if fresh {
-            Ports {
-                http: wanted.http,
-                https: wanted.https,
-                listen: vec![wanted.http.to_string(), wanted.https.to_string()],
-            }
+            self.free_ports(
+                record,
+                proxy.as_ref().map(|proxy| ports(&root, Some(proxy))).as_ref(),
+                wanted,
+            )
         } else {
             ports(&root, proxy.as_ref())
         };
@@ -565,6 +585,24 @@ impl Installer<'_> {
             ports,
             product,
         })
+    }
+
+    /// A new Orbis moves aside for whatever has its usual ports, and says so.
+    fn free_ports(&self, record: &mut Record, own: Option<&Ports>, wanted: &Wanted) -> Ports {
+        let taken = |port: u16| {
+            let is_own = own.is_some_and(|own| [own.http, own.https].contains(&port));
+            (!is_own).then(|| holder(self.docker, None, port)).flatten()
+        };
+        let mut port = |chosen, usual, others| {
+            let (port, note) = free_port(chosen, usual, others, taken);
+            record.change.notes.extend(note);
+            port
+        };
+        Ports::on(
+            port(wanted.http, 80, 8080),
+            port(wanted.https, 443, 8443),
+            IpAddr::from([0, 0, 0, 0]),
+        )
     }
 
     /// Existing data only opens in the PostgreSQL that wrote it, of the same kind, because their text sorting differs.
@@ -724,7 +762,7 @@ impl Installer<'_> {
         record.step("save", Duration::from_secs(1800))?;
         if plan.fresh {
             record.keep(&plan.root)?;
-            fresh::create_root(&plan.root, &plan.product.runtipi, wanted)?;
+            fresh::create_root(&plan.root, &plan.product.runtipi, &wanted.address, &plan.ports)?;
         } else {
             let data = real(&plan.root.join("data/postgres"));
             let saved = data.with_file_name(format!(".postgres-before-{}", record.change.id));
@@ -1413,6 +1451,16 @@ mod tests {
             None
         );
         assert_eq!(service_security(&json!({}), true), Some(json!(["label=disable"])));
+    }
+
+    #[test]
+    fn a_new_orbis_moves_aside_unless_the_port_was_chosen() {
+        let taken = |port: u16| [443, 8443].contains(&port).then(|| "nginx".to_owned());
+        assert_eq!(free_port(None, 80, 8080, taken), (80, None));
+        assert_eq!(free_port(Some(443), 443, 8443, taken), (443, None));
+        let note = "Port 443 is used by nginx, so Orbis uses port 8444.".to_owned();
+        assert_eq!(free_port(None, 443, 8443, taken), (8444, Some(note)));
+        assert_eq!(free_port(None, 443, 8443, |_| Some("nginx".into())), (443, None));
     }
 
     #[test]

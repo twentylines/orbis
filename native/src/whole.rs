@@ -290,8 +290,8 @@ impl Server {
         };
         let wanted = Wanted {
             address: "127.0.0.1".into(),
-            http: self.port,
-            https: 1,
+            http: Some(self.port),
+            https: Some(1),
         };
         installer.install(&mut record, root, &wanted)
     }

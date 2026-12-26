@@ -230,8 +230,8 @@ impl Lab {
         let mut record = turn.begin(describe_change(&self.place, package, id))?;
         let wanted = Wanted {
             address: "127.0.0.1".into(),
-            http: PORT,
-            https: 18443,
+            http: Some(PORT),
+            https: Some(18443),
         };
         installer.install(&mut record, root, &wanted)
     }

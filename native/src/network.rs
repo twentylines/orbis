@@ -175,6 +175,19 @@ fn is_range(text: &str) -> bool {
     size.is_none_or(|size| size.parse::<u8>().is_ok_and(|size| size <= most))
 }
 
+/// What already listens on a port, at one address or at any.
+pub fn holder(docker: &Docker, place: Option<IpAddr>, port: u16) -> Option<String> {
+    let address = place.unwrap_or(IpAddr::from([0, 0, 0, 0]));
+    let taken = |address: IpAddr| {
+        TcpListener::bind((address, port)).is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
+    };
+    let everywhere = || place.is_none() && taken(IpAddr::from([0; 16]));
+    docker.publisher(port, Some(address)).or_else(|| {
+        (taken(address) || everywhere())
+            .then(|| crate::ports::holder(port).unwrap_or_else(|| "another program".to_owned()))
+    })
+}
+
 /// Whoever has something that Orbis would need. Another entrance of Orbis itself is no obstacle.
 fn check_free(docker: &Docker, old: &Ports, new: &Ports) -> io::Result<()> {
     for one in new.listen.iter().filter(|one| !old.listen.contains(one)) {
@@ -191,16 +204,7 @@ fn check_free(docker: &Docker, old: &Ports, new: &Ports) -> io::Result<()> {
         if [old.http, old.https].contains(&port) {
             continue;
         }
-        let address = place.map_or(IpAddr::from([0, 0, 0, 0]), |place| place.ip());
-        let taken = |address: IpAddr| {
-            TcpListener::bind((address, port)).is_err_and(|error| error.kind() == io::ErrorKind::AddrInUse)
-        };
-        let everywhere = || place.is_none() && taken(IpAddr::from([0; 16]));
-        let holder = docker.publisher(port, Some(address)).or_else(|| {
-            (taken(address) || everywhere())
-                .then(|| crate::ports::holder(port).unwrap_or_else(|| "another program".to_owned()))
-        });
-        if let Some(holder) = holder {
+        if let Some(holder) = holder(docker, place.map(|place| place.ip()), port) {
             return Err(refuse(format!(
                 "Port {port} is already used by {holder}. Choose another port, or stop that first."
             )));

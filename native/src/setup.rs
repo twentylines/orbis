@@ -392,8 +392,8 @@ fn work(
     };
     let wanted = Wanted {
         address: options.address.clone().unwrap_or_else(address),
-        http: options.http.unwrap_or(80),
-        https: options.https.unwrap_or(443),
+        http: options.http,
+        https: options.https,
     };
     let root = options.data.clone().or_else(|| config.root.clone());
     installer.install(&mut record, root, &wanted)

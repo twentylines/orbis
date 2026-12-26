@@ -17,6 +17,7 @@ use crate::install::{self, FORWARD_AUTH, LISTEN};
 use crate::json::Json;
 use crate::package::hex;
 use crate::power::{DATABASE, PROXY};
+use crate::units::Ports;
 
 pub const NETWORK: &str = "runtipi_tipi_main_network";
 pub const PRIVATE_NETWORK: &str = "runtipi_tipi_core_network";
@@ -34,8 +35,9 @@ const FOLDERS: [&str; 9] = [
 
 pub struct Wanted {
     pub address: String,
-    pub http: u16,
-    pub https: u16,
+    /// Absent for the usual one, or the next free one if something else has that.
+    pub http: Option<u16>,
+    pub https: Option<u16>,
 }
 
 /// Outside the installation, so erasing Orbis cannot erase the record of it.
@@ -44,7 +46,7 @@ fn reset_directory(state: &Path, root: &Path) -> std::path::PathBuf {
     state.join("reset-authority").join(name).join("data")
 }
 
-pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()> {
+pub fn create_root(root: &Path, runtipi: &str, address: &str, ports: &Ports) -> io::Result<()> {
     let folder = |path: &Path| {
         // Apps run as other users and mount the media folder itself.
         let mode = if path == root.join("media") { 0o755 } else { 0o700 };
@@ -71,12 +73,12 @@ pub fn create_root(root: &Path, runtipi: &str, wanted: &Wanted) -> io::Result<()
     }
     let values = [
         ("ROOT_FOLDER_HOST", root.display().to_string()),
-        ("INTERNAL_IP", wanted.address.clone()),
+        ("INTERNAL_IP", address.to_owned()),
         ("TIPI_VERSION", runtipi.to_owned()),
         ("JWT_SECRET", hex(random::<64>()?)),
         ("POSTGRES_PASSWORD", hex(random::<32>()?)),
-        ("NGINX_PORT", wanted.http.to_string()),
-        ("NGINX_PORT_SSL", wanted.https.to_string()),
+        ("NGINX_PORT", ports.http.to_string()),
+        ("NGINX_PORT_SSL", ports.https.to_string()),
         (LISTEN, "0.0.0.0".to_owned()),
         ("RUNTIPI_FORWARD_AUTH_URL", FORWARD_AUTH.to_owned()),
         ("TZ", time_zone().unwrap_or_else(|| "UTC".to_owned())),
@@ -277,12 +279,8 @@ mod tests {
     fn only_the_media_folder_is_open_to_other_users() {
         let base = std::env::temp_dir().join(format!("orbis-fresh-{}", std::process::id()));
         let place = base.join("media");
-        let wanted = Wanted {
-            address: "192.0.2.1".to_owned(),
-            http: 80,
-            https: 443,
-        };
-        create_root(&place, "v1", &wanted).unwrap();
+        let ports = Ports::on(80, 443, std::net::Ipv4Addr::UNSPECIFIED.into());
+        create_root(&place, "v1", "192.0.2.1", &ports).unwrap();
         let mode = |name: &str| fs::metadata(place.join(name)).unwrap().permissions().mode() & 0o777;
         assert_eq!((mode("media"), mode("data"), mode("")), (0o755, 0o700, 0o700));
         fs::remove_dir_all(&base).unwrap();
