@@ -546,7 +546,7 @@ export function DriveHealthView() {
               ) : null}
             </DialogDescription>
             <DialogFooter>
-              <button part="button" type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
+              <button data-cancel part="button" type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
                 Cancel
               </button>
               <button

@@ -189,7 +189,7 @@ export function SmartToolsInstaller({
             ) : null}
           </DialogDescription>
           <DialogFooter>
-            <button part="button" className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
+            <button data-cancel part="button" className="btn" type="button" disabled={waiting} onClick={() => setOpen(false)}>
               Cancel
             </button>
             {requested ? (

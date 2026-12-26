@@ -289,7 +289,7 @@ export function ReleaseChannelSettings() {
           </DialogDescription>
           {error ? <DialogFeedback>{error}</DialogFeedback> : null}
           <DialogFooter className="release-channel-dialog-actions">
-            <Button variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
+            <Button data-cancel variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
               Keep Stable
             </Button>
             <Button intent="primary" onClick={() => void enroll('nightly')} loading={busy}>
@@ -373,7 +373,7 @@ export function ReleaseChannelSettings() {
           ) : null}
           {error ? <DialogFeedback>{error}</DialogFeedback> : null}
           <DialogFooter className="release-channel-dialog-actions">
-            <Button variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
+            <Button data-cancel variant="outline" onClick={() => closeDialog(false)} disabled={busy}>
               Cancel
             </Button>
             {canForce && !plan ? (

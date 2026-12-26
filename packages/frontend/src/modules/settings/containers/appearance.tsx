@@ -77,7 +77,7 @@ export function AppearanceReset({ open, onOpenChange, onReset }: { open: boolean
             <p>Your selected theme pack and uploaded images are kept. Accounts, installed apps and their data are unchanged.</p>
           </DialogDescription>
           <DialogFooter className="appearance-reset-actions">
-            <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
+            <Button data-cancel type="button" variant="outline" onClick={() => onOpenChange(false)}>
               Cancel
             </Button>
             <Button

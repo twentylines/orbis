@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
@@ -32,6 +32,7 @@ export function ConnectGithub({ open, onClose }: { open: boolean; onClose: () =>
 function Code({ onClose }: { onClose: () => void }) {
   const client = useQueryClient();
   const { user } = useAppContext();
+  const [copied, setCopied] = useState('Copy');
   const code = useQuery({
     queryKey: ['github-code', user.id],
     queryFn: githubRequests.connect,
@@ -60,7 +61,13 @@ function Code({ onClose }: { onClose: () => void }) {
   const failure = code.error ?? wait.error;
   return (
     <>
-      <DialogDescription>Enter this code on GitHub. Orbis can then send your themes to the theme store in your name.</DialogDescription>
+      <DialogDescription>
+        Enter this code{' '}
+        <a className="theme-github-link" href={code.data?.address ?? 'https://github.com/login/device'} target="_blank" rel="noreferrer">
+          on GitHub
+        </a>
+        . Orbis can then send your themes to the theme store in your name.
+      </DialogDescription>
       <DialogSection className="theme-github">
         {failure ? (
           <InlineFeedback>{wordsOf(failure)}</InlineFeedback>
@@ -86,13 +93,9 @@ function Code({ onClose }: { onClose: () => void }) {
             type="button"
             intent="primary"
             disabled={!code.data}
-            onClick={() => {
-              if (!code.data) return;
-              void copyText(code.data.code);
-              window.open(code.data.address, '_blank', 'noopener,noreferrer');
-            }}
+            onClick={async () => code.data && setCopied((await copyText(code.data.code)) ? 'Copied' : 'Select it to copy')}
           >
-            Copy and open
+            {copied}
           </Button>
         )}
       </DialogFooter>

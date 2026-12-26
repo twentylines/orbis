@@ -240,7 +240,13 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={busy} onClick={isAsked && data ? () => void decline() : () => onClose()}>
+        <Button
+          data-cancel={!isAsked || undefined}
+          type="button"
+          variant="outline"
+          disabled={busy}
+          onClick={isAsked && data ? () => void decline() : () => onClose()}
+        >
           {isAsked && data ? 'Decline' : refused || error ? 'Close' : 'Not now'}
         </Button>
         {error && publishing?.damagedKey ? (
@@ -332,7 +338,7 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" disabled={busy} onClick={() => onClose()}>
+        <Button data-cancel type="button" variant="outline" disabled={busy} onClick={() => onClose()}>
           Not now
         </Button>
         {isAlone ? (
@@ -377,7 +383,7 @@ function Hand({ submission, version, next, problem, id, name, way, onClose }: Ha
         </div>
       </div>
       <DialogFooter>
-        <Button type="button" variant="outline" onClick={() => onClose()}>
+        <Button data-cancel type="button" variant="outline" onClick={() => onClose()}>
           {isOpened ? 'Done' : 'Later'}
         </Button>
         {file.error ? (

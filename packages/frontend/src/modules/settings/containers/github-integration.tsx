@@ -37,7 +37,7 @@ export function GithubIntegration() {
       {!login && disconnect.data ? (
         <p>
           The account was removed from this server. You can also{' '}
-          <a href={disconnect.data.revoke} target="_blank" rel="noreferrer">
+          <a className="theme-github-link" href={disconnect.data.revoke} target="_blank" rel="noreferrer">
             take back the permission on GitHub
           </a>
           .

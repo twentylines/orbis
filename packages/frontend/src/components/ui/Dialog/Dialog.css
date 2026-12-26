@@ -634,3 +634,8 @@ body:has(.orbis-theme) .orbis-dialog-content > .orbis-action-choices > .btn-prim
   min-width: 0;
   white-space: normal;
 }
+
+/* The windows of a theme keep the button in their title bar. */
+:root:not([data-orbis-theme]) .orbis-dialog-content:has(> .modal-footer :is([data-cancel], [data-confirmation-cancel])) .orbis-dialog-close {
+  display: none;
+}

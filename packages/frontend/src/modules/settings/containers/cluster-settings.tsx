@@ -304,7 +304,7 @@ export function ClusterSettings() {
             </div>
           ) : null}
           <DialogFooter>
-            <Button variant="outline" disabled={busy} onClick={() => setRemoval(null)}>
+            <Button data-cancel variant="outline" disabled={busy} onClick={() => setRemoval(null)}>
               Cancel
             </Button>
             <Button

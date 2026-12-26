@@ -53,7 +53,7 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
         </DialogDescription>
         {error ? <p role="alert">{t(error.message, error.intlParams)}</p> : null}
         <DialogFooter>
-          <Button intent="secondary" disabled={mutation.isPending} onClick={onClose}>
+          <Button data-cancel intent="secondary" disabled={mutation.isPending} onClick={onClose}>
             Cancel
           </Button>
           <Button intent={request.action === 'start' ? 'primary' : 'danger'} loading={mutation.isPending} onClick={() => mutation.mutate()}>

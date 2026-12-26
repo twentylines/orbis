@@ -54,6 +54,13 @@ body .theme-publish.orbis-dialog-content :is(.modal-header, .modal-footer) {
 .theme-publish-notes > textarea {
   resize: vertical;
 }
+body a.theme-github-link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  color: var(--desktop-accent);
+  font-weight: 650;
+}
 .theme-github-code {
   user-select: all;
 }

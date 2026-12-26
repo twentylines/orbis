@@ -292,7 +292,7 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
             </form>
           </DialogDescription>
           <DialogFooter>
-            <Button type="button" disabled={pending && dialog !== 'add'} onClick={close}>
+            <Button data-cancel type="button" disabled={pending && dialog !== 'add'} onClick={close}>
               Cancel
             </Button>
             <Button
