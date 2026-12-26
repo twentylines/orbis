@@ -12,6 +12,11 @@ const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
   ...appTools,
+  current_work: {
+    description: 'Recover the current mode and steps after context compaction.',
+    input: {},
+    required: [],
+  },
   setup_guide: {
     description: 'First-run API examples for AdGuard Home, Sonarr, Prowlarr and qBittorrent. Check installed versions and paths first.',
     input: {},

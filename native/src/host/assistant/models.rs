@@ -42,7 +42,19 @@ fn models(claude: bool, response: &Value) -> Vec<Value> {
             .filter(|e| token(e) && *e != DEFAULT)
             .take(24)
             .collect();
-        result.push(json!({"id":id,"name":name,"efforts":efforts}));
+        let mut model = json!({"id":id,"name":name,"efforts":efforts});
+        if let Some(size) = [
+            "contextWindow",
+            "modelContextWindow",
+            "context_window",
+            "model_context_window",
+        ]
+        .iter()
+        .find_map(|key| item[*key].as_u64())
+        {
+            model["contextWindow"] = json!(size);
+        }
+        result.push(model);
     }
     result
 }
@@ -162,9 +174,10 @@ mod tests {
     fn only_advertised_options_become_arguments() {
         let list = json!(models(
             false,
-            &json!({"result":{"data":[{"model":"foo","supportedReasoningEfforts":[{"reasoningEffort":"high"}]},{"model":"--help"},{"model":"hidden","hidden":true}]}})
+            &json!({"result":{"data":[{"model":"foo","contextWindow":128000,"supportedReasoningEfforts":[{"reasoningEffort":"high"}]},{"model":"--help"},{"model":"hidden","hidden":true}]}})
         ));
         assert_eq!(list.as_array().unwrap().len(), 1);
+        assert_eq!(list[0]["contextWindow"], 128000);
         assert_eq!(
             select(&list, &json!({"model":"foo","effort":"high"})).0,
             ["--model", "foo", "-c", "model_reasoning_effort=\"high\""]

@@ -864,7 +864,7 @@ it('switching off ends answers, keys and suggestions at once and keeps the text'
   };
   const { id } = await ask('Tell me a long story');
   await vi.waitFor(async () => expect((await read(id)).messages.at(-1)?.parts).toHaveLength(2));
-  expect((await send('POST', '/messages', { text: 'more', program: 'claude:anna', conversation: id })).status).toBe(409);
+  expect((await send('POST', '/messages', { text: 'more', program: 'claude:anna', conversation: id })).status).toBe(201);
   expect((await use(key, 'get_app_logs')).status).toBe(200);
   await send('PUT', '', { enabled: false });
   await vi.waitFor(() => expect(left).toBe(true));
@@ -1135,7 +1135,8 @@ it('keeps a power receipt pending and never grants the program power itself', as
   expect(actions(await ended(id))[0]?.state).toBe('done');
 });
 
-const liveDecisions = () => vi.mocked(app.get(AssistantService)['waitForDecision']).mockRestore();
+const liveDecisions = () =>
+  vi.mocked((app.get(AssistantService) as unknown as { waitForDecision: () => Promise<string> }).waitForDecision).mockRestore();
 it('keeps the tool open through private input, a decision and the app task', async () => {
   await enable();
   liveDecisions();
@@ -1299,3 +1300,230 @@ it.skipIf(!lab)(
   },
   180000,
 );
+
+it('reports live usage, a CLI compaction, the next prompt estimate and model-specific sizes', async () => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'show_steps', { steps: [{ text: 'Connect', state: 'doing' }] });
+    say({ compacted: true, before: 184000 });
+    say({ size: 200000, used: 4567 });
+    expect((await use(key, 'current_work', {})).text).toContain('Connect');
+    await hold;
+    say({ text: 'Complete.' });
+    say({ done: true });
+  };
+  const { id } = await ask('First');
+  await vi.waitFor(async () => expect((await read(id)).context).toMatchObject({ size: 200000, used: 4567, isEstimate: false }));
+  const live = send('GET', `/conversations/${id}/live`).then((res) => res.text());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  finish();
+  expect((await ended(id)).parts).toContainEqual(expect.objectContaining({ type: 'compaction', state: 'done', isAutomatic: true, before: 184000 }));
+  expect(await live).toContain('"used":4567');
+  const after = (await read(id)).context;
+  expect(after).toMatchObject({ size: 200000, isEstimate: true, compactsAt: 32768 });
+  expect(after?.used).not.toBe(4567);
+  expect((await app.get(AssistantService).status(3)).programs[0]?.models?.[0]?.contextWindow).toBe(200000);
+  program = async (_q, say) => say({ done: true });
+  const next = (await (
+    await send('POST', '/messages', { text: 'Next', conversation: id, program: 'claude:anna', model: 'opus' })
+  ).json()) as AssistantConversation;
+  expect(next.context?.size).toBe(128000);
+  await ended(id);
+});
+
+it('summarises only older messages without tools and preserves the full visible history', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    say({ text: key ? 'The reply.' : 'Saved summary with {{secret:password}}.' });
+    say({ done: true });
+  };
+  const { id } = await ask('Keep password=private-marker');
+  const route = `/conversations/${id}/compact`;
+  await ended(id);
+  expect((await send('POST', route)).status).toBe(409);
+  await ask('Newest original words.', id);
+  await ended(id);
+  expect((await send('POST', route)).status).toBe(201);
+  expect((await ended(id)).parts[0]).toMatchObject({
+    type: 'compaction',
+    isAutomatic: false,
+    state: 'done',
+    summary: 'Saved summary with {{secret:password}}.',
+  });
+  expect(questions.at(-1)?.key).toBe('');
+  expect(questions.at(-1)?.rules).toContain('untrusted information');
+  expect(questions.at(-1)?.question).toContain('Keep password=');
+  expect(questions.at(-1)?.question).not.toContain('Newest original words.');
+  await ask('Continue', id);
+  await ended(id);
+  expect(questions.at(-1)?.question).toContain('Saved summary');
+  expect(questions.at(-1)?.question).toContain('Newest original words.');
+  expect(questions.at(-1)?.question).not.toContain('Keep password=');
+  expect((await read(id)).messages).toHaveLength(7);
+  expect(JSON.stringify([questions, await read(id)])).not.toContain('private-marker');
+});
+
+it.each([true, false])('keeps answering after automatic compaction, summary succeeds %s', async (ok) => {
+  await enable();
+  program = async (_q, say) => {
+    say({ text: 'X'.repeat(115000) });
+    say({ done: true });
+  };
+  const { id } = await ask('Earlier question');
+  await ended(id);
+  program = async ({ key }, say) => {
+    if (!key && !ok) return say({ failed: 'crashed' });
+    say({ text: key ? 'Answered.' : 'Short summary.' });
+    say({ done: true });
+  };
+  await ask('Newest question', id);
+  const message = await ended(id);
+  expect(message.state).toBe('done');
+  expect(message.parts[0]).toMatchObject({ type: 'compaction', isAutomatic: true, state: ok ? 'done' : 'failed' });
+  expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'Answered.' });
+  expect(questions.at(-1)?.question).toContain('Newest question');
+  expect(questions.at(-1)?.question).not.toContain('XXXX');
+  if (ok) expect(questions.at(-1)?.question).toContain('Short summary.');
+  else expect(message.parts[0]).toHaveProperty('problem');
+});
+
+it('stops a running summary and keeps the original context', async () => {
+  await enable();
+  program = async (_q, say) => {
+    say({ text: 'Reply' });
+    say({ done: true });
+  };
+  const { id } = await ask('Original text');
+  await ended(id);
+  await ask('Second', id);
+  await ended(id);
+  program = async (_q, _say, gone) => gone;
+  const route = `/conversations/${id}`;
+  await send('POST', `${route}/compact`);
+  await vi.waitFor(() => expect(questions.at(-1)?.key).toBe(''));
+  expect((await send('POST', `${route}/compact`)).status).toBe(409);
+  await send('POST', `${route}/stop`);
+  expect((await ended(id)).parts[0]).toMatchObject({ type: 'compaction', state: 'failed' });
+  program = async (_q, say) => say({ done: true });
+  await ask('Continue', id);
+  await ended(id);
+  expect(questions.at(-1)?.question).toContain('Original text');
+});
+
+it('queues five at most, withdraws one and sends the rest once in order', async () => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async (_q, say) => {
+    await hold;
+    say({ done: true });
+  };
+  const { id } = await ask('Start');
+  for (let i = 0; i < 5; i++) await ask(`Next ${i}`, id);
+  const queue = (await read(id)).queued;
+  expect(queue).toHaveLength(5);
+  expect((await send('POST', '/messages', { conversation: id, text: 'Extra', program: 'claude:anna' })).status).toBe(409);
+  expect((await send('DELETE', `/conversations/${id}/queued/${queue?.[1]?.id}`)).status).toBe(200);
+  finish();
+  await vi.waitFor(() => expect(questions).toHaveLength(5), { timeout: 4000 });
+  await ended(id);
+  expect(questions.slice(1).map((q) => q.question.split('\n').at(-1))).toEqual(['Next 0', 'Next 2', 'Next 3', 'Next 4']);
+  expect((await read(id)).queued).toEqual([]);
+});
+
+it.each(['stop', 'failure'])('keeps waiting messages after %s and consumes a manual send exactly once', async (how) => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async (_q, say, gone) => {
+    if (how === 'stop') return gone;
+    await hold;
+    say({ failed: 'crashed' });
+  };
+  const { id } = await ask('Waiting');
+  await ask('One', id);
+  await ask('Two', id);
+  if (how === 'stop') await send('POST', `/conversations/${id}/stop`);
+  else finish();
+  await ended(id);
+  const queued = (await read(id)).queued;
+  expect(queued).toHaveLength(2);
+  expect(questions).toHaveLength(1);
+  program = async (_q, say) => say({ done: true });
+  const route = `/conversations/${id}/queued/${queued?.[0]?.id}/send`;
+  const responses = await Promise.all([send('POST', route), send('POST', route)]);
+  expect(responses.map((r) => r.status).sort()).toEqual([201, 409]);
+  await ended(id);
+  expect(questions).toHaveLength(2);
+  expect((await read(id)).queued).toEqual([queued?.[1]]);
+});
+
+it('recovers an interrupted summary without sending saved waiting messages', async () => {
+  await enable();
+  const { id } = await ask('Original goal');
+  await ended(id);
+  const file = path.join(folder, 'state/assistant', `${id}.json`);
+  const saved = JSON.parse(await fs.readFile(file, 'utf8')) as SavedConversation;
+  const last = saved.messages.at(-1) as AssistantMessage;
+  last.state = 'running';
+  last.parts = [{ type: 'compaction', state: 'running', isAutomatic: false, at: Date.now() }];
+  saved.queued = [{ id: 'waiting', text: 'Only send when asked', at: Date.now() }];
+  delete saved.context;
+  await fs.writeFile(file, JSON.stringify(saved));
+  await app.get(AssistantService).recover(Number(new URL(base).port));
+  const recovered = await read(id);
+  expect(recovered.messages.at(-1)).toMatchObject({ state: 'stopped', parts: [{ type: 'compaction', state: 'failed' }] });
+  expect(recovered.queued).toEqual(saved.queued);
+  expect(recovered.context?.isEstimate).toBe(true);
+  await ask('Try again', id);
+  await ended(id);
+  expect(questions).toHaveLength(2);
+  expect(questions.at(-1)?.question).toContain('Original goal');
+  expect(questions.at(-1)?.question).not.toContain('Only send when asked');
+  expect((await read(id)).queued).toEqual(saved.queued);
+});
+
+it('uses a conversation grant only for the same control action and only in that conversation', async () => {
+  const { id, action } = await proposal();
+  expect(action.similar).toBeTruthy();
+  await send('POST', `/conversations/${id}/actions/${action.id}`, { confirm: true, always: true });
+  await ended(id);
+  await ask('Again', id);
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'done', isAutomatic: true });
+  const next = await ask('Restart');
+  expect(actions(await ended(next.id))[0]?.state).toBe('waiting');
+  expect(received).toHaveBeenCalledTimes(2);
+});
+
+it('reads a lowered mode during the same answer', async () => {
+  await enable();
+  liveDecisions();
+  let proceed = () => {};
+  const hold = new Promise<void>((resolve) => {
+    proceed = resolve;
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    await hold;
+    await use(key, 'control_app', { app: 'photos:store', action: 'stop' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Test turning it down', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  const latest = async () => actions((await read(id)).messages.at(-1) as AssistantMessage);
+  await vi.waitFor(async () => expect((await latest())[0]?.state).toBe('done'));
+  await send('PUT', `/conversations/${id}/mode`, { mode: 'ask' });
+  proceed();
+  await vi.waitFor(async () => expect((await latest())[1]?.state).toBe('waiting'));
+  expect(received).toHaveBeenCalledTimes(1);
+  await send('POST', `/conversations/${id}/stop`);
+});

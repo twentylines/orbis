@@ -95,7 +95,7 @@ export type AssistantMessage = {
   state?: 'running' | 'done' | 'stopped' | 'failed';
   problem?: string;
 };
-export type AssistantModel = { id: string; name: string; efforts: string[] };
+export type AssistantModel = { id: string; name: string; efforts: string[]; contextWindow?: number };
 export type AssistantChoice = { program: string; model: string; effort: string };
 export type AssistantFavourite = Pick<AssistantChoice, 'program' | 'model'>;
 export type AssistantConversationSummary = { id: string; title: string; updatedAt: number };

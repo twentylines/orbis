@@ -132,7 +132,7 @@ impl Ways {
             "user-agent",
         ];
         let request = Request::read(stream, QUESTION, deadline)?;
-        if request.path != TOOLS || !request.query.is_empty() {
+        if self.key.is_empty() || request.path != TOOLS || !request.query.is_empty() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let mut head = format!(

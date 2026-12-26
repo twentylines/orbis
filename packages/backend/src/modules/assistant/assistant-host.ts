@@ -8,7 +8,19 @@ const maximumLine = 256 * 1024;
 
 /** One that is installed for an account, or why there is none. */
 type HostProgram = { id: string; program: string; managed?: boolean; signedIn?: boolean; account?: string; reason?: string };
-export type HostEvent = { fallback?: boolean; text?: string; paragraph?: true; done?: true; failed?: string; said?: string };
+export type HostEvent = {
+  used?: number;
+  size?: number;
+  compacted?: boolean;
+  before?: number;
+  after?: number;
+  fallback?: boolean;
+  text?: string;
+  paragraph?: true;
+  done?: true;
+  failed?: string;
+  said?: string;
+};
 export type HostQuestion = AssistantChoice & { sha256: string; key: string; rules: string; question: string };
 
 export class HostProblem extends Error {}

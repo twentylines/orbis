@@ -73,7 +73,7 @@ const CODEX: Program = Program {
 const PROGRAMS: [&Program; 2] = [&CLAUDE, &CODEX];
 
 impl Program {
-    fn arguments(&self) -> Vec<String> {
+    fn arguments(&self, summary: bool) -> Vec<String> {
         let server = format!("http://{}/api/mcp", gate::INSIDE);
         if self.id == CLAUDE.id {
             let servers = json!({ "mcpServers": { "orbis": {
@@ -87,8 +87,9 @@ impl Program {
             ]
             .iter()
             .flat_map(|part| part.split(' '))
+            .filter(|arg| !summary || !arg.starts_with("--allowedTools="))
             .map(str::to_owned)
-            .chain([format!("--mcp-config={servers}")])
+            .chain((!summary).then(|| format!("--mcp-config={servers}")))
             .collect();
         }
         const OFF: &[&str] = &[
@@ -130,6 +131,9 @@ impl Program {
             "log_dir=\"/tmp\"".to_owned(),
             format!("model_instructions_file=\"{RULES}\""),
         ]);
+        if summary {
+            settings.retain(|arg| !arg.starts_with("mcp_servers.") && !arg.starts_with("features.code_mode="));
+        }
         let fixed = "exec --ephemeral --ignore-user-config --ignore-rules --skip-git-repo-check --json -s read-only";
         fixed
             .split(' ')
@@ -349,6 +353,8 @@ fn failure(words: &str) -> &'static str {
 #[derive(Default)]
 struct Reader {
     checked: bool,
+    summary: bool,
+    model: String,
     last: Option<(&'static str, String)>,
 }
 
@@ -357,16 +363,60 @@ impl Reader {
         Step::Failed("unlocked", what.to_owned())
     }
 
+    fn context(&mut self, line: &Value, claude: bool) -> Option<Value> {
+        if self.summary || !claude || !self.checked {
+            return None;
+        }
+        match line["type"].text() {
+            "assistant" => {
+                let message = &line["message"];
+                let usage = &message["usage"];
+                usage["input_tokens"].as_u64()?;
+                self.model = message["model"].text().to_owned();
+                let used = [
+                    "input_tokens",
+                    "cache_read_input_tokens",
+                    "cache_creation_input_tokens",
+                    "output_tokens",
+                ]
+                .into_iter()
+                .try_fold(0u64, |sum, field| sum.checked_add(usage[field].as_u64().unwrap_or(0)))?;
+                Some(json!({"used":used}))
+            }
+            "result" => {
+                let models = line["modelUsage"].as_object()?;
+                let model = models.get(&self.model).or_else(|| {
+                    if models.len() == 1 {
+                        models.values().next()
+                    } else {
+                        None
+                    }
+                })?;
+                let size = model["contextWindow"].as_u64()?;
+                Some(json!({"size":size}))
+            }
+            "system" if line["subtype"] == "compact_boundary" => Some(
+                json!({"compacted":true,"before":line["compact_metadata"]["pre_tokens"].as_u64(),"after":line["compact_metadata"]["post_tokens"].as_u64()}),
+            ),
+            _ => None,
+        }
+    }
+
     fn claude(&mut self, line: &Value) -> Step {
         let event = &line["event"];
         match line["type"].text() {
             "system" if line["subtype"] == "init" => {
                 let other = line["tools"].texts().find(|name| !name.starts_with(TOOLS));
                 let foreign = line["mcp_servers"].each().find(|server| server["name"] != "orbis");
-                if !line["tools"].is_array() || other.is_some() || foreign.is_some() {
+                if !line["tools"].is_array()
+                    || other.is_some()
+                    || foreign.is_some()
+                    || (self.summary
+                        && (line["tools"].each().next().is_some() || line["mcp_servers"].each().next().is_some()))
+                {
                     return Self::unlocked(other.unwrap_or("other tools"));
                 }
-                if line["tools"].each().next().is_none() {
+                if !self.summary && line["tools"].each().next().is_none() {
                     return Step::Failed("unreachable", String::new());
                 }
                 self.checked = true;
@@ -387,7 +437,7 @@ impl Reader {
                 match block["type"].text() {
                     "text" => Step::Paragraph,
                     "thinking" | "redacted_thinking" => Step::Nothing,
-                    "tool_use" if block["name"].text().starts_with(TOOLS) => Step::Nothing,
+                    "tool_use" if !self.summary && block["name"].text().starts_with(TOOLS) => Step::Nothing,
                     _ => Self::unlocked(block["name"].text()),
                 }
             }
@@ -428,8 +478,9 @@ impl Reader {
             "item.started" | "item.updated" | "item.completed" => match item["type"].text() {
                 "agent_message" if line["type"] == "item.completed" => Step::Text(item["text"].text().to_owned()),
                 // Without its host a plain tool call only returns an error.
-                "agent_message" | "reasoning" | "error" | "todo_list" | "tool_call" => Step::Nothing,
-                "mcp_tool_call" if item["server"] == "orbis" => Step::Nothing,
+                "tool_call" if !self.summary => Step::Nothing,
+                "agent_message" | "reasoning" | "error" | "todo_list" => Step::Nothing,
+                "mcp_tool_call" if !self.summary && item["server"] == "orbis" => Step::Nothing,
                 other => Self::unlocked(other),
             },
             _ => Step::Nothing,
@@ -888,7 +939,8 @@ impl Assistant {
             stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
         );
         let (extra, fallback) = self.selection(body, program, &account);
-        let mut arguments = program.arguments();
+        let summary = body["key"].text().is_empty();
+        let mut arguments = program.arguments(summary);
         arguments.splice(1..1, extra);
         let job = Job {
             login: false,
@@ -905,7 +957,7 @@ impl Assistant {
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
         // An empty line shows early whether the other side is still there.
         say(if fallback { json!({"fallback":true}) } else { json!({}) })?;
-        let end = match self.follow(program, &mut running, stream) {
+        let end = match self.follow(program, &mut running, stream, summary) {
             Ok(end) => end,
             Err(error) => Some(("crashed", error.to_string())),
         };
@@ -929,13 +981,22 @@ impl Assistant {
         program: &Program,
         running: &mut Running,
         stream: &mut UnixStream,
+        summary: bool,
     ) -> io::Result<Option<(&'static str, String)>> {
         let mut out = running.child.stdout.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut errors = running.child.stderr.take().ok_or(io::ErrorKind::BrokenPipe)?;
         let mut open = [out.as_raw_fd(), errors.as_raw_fd(), stream.as_raw_fd()];
         let started = Instant::now();
         let mut heard = Instant::now();
-        let (mut rest, mut said, mut locked, mut reader) = (Vec::new(), Vec::new(), false, Reader::default());
+        let (mut rest, mut said, mut locked, mut reader) = (
+            Vec::new(),
+            Vec::new(),
+            false,
+            Reader {
+                summary,
+                ..Reader::default()
+            },
+        );
         loop {
             let left = SILENCE
                 .saturating_sub(heard.elapsed())
@@ -966,6 +1027,9 @@ impl Assistant {
                 let Ok(line) = serde_json::from_str::<Value>(&line) else {
                     continue;
                 };
+                if let Some(event) = reader.context(&line, program.id == CLAUDE.id) {
+                    stream.write_all(format!("{event}\n").as_bytes())?;
+                }
                 let step = if program.id == CLAUDE.id {
                     reader.claude(&line)
                 } else {
@@ -1611,6 +1675,54 @@ pub mod tests {
         ));
         let own = item(json!({ "type": "mcp_tool_call", "server": "orbis" }));
         assert_eq!(Reader::default().codex(&own), Step::Nothing);
+    }
+
+    #[test]
+    fn context_uses_one_message_and_summaries_have_no_tools() {
+        let mut reader = Reader {
+            checked: true,
+            ..Reader::default()
+        };
+        let usage = json!({"type":"assistant","message":{"model":"opus","usage":{"input_tokens":100,"cache_read_input_tokens":10,"cache_creation_input_tokens":20,"output_tokens":4}}});
+        for _ in 0..2 {
+            assert_eq!(reader.context(&usage, true), Some(json!({"used":134})));
+        }
+        assert_eq!(
+            reader.context(
+                &json!({"type":"result","modelUsage":{"other":{"contextWindow":1},"opus":{"contextWindow":200000}}}),
+                true
+            ),
+            Some(json!({"size":200000}))
+        );
+        assert_eq!(
+            reader.context(
+                &json!({"type":"system","subtype":"compact_boundary","compact_metadata":{"pre_tokens":500,"post_tokens":70}}),
+                true
+            ),
+            Some(json!({"compacted":true,"before":500,"after":70}))
+        );
+        assert_eq!(
+            reader.context(&json!({"type":"turn.completed","usage":{"input_tokens":90000}}), false),
+            None
+        );
+        for program in PROGRAMS {
+            let args = program.arguments(true).join(" ");
+            assert!(!args.contains("mcp_servers.") && !args.contains("--mcp-config="));
+            assert!(!args.contains(TOOLS));
+        }
+        reader.summary = true;
+        assert_eq!(
+            reader.claude(&json!({"type":"system","subtype":"init","tools":[],"mcp_servers":[]})),
+            Step::Nothing
+        );
+        assert!(matches!(
+            reader.claude(&json!({"type":"system","subtype":"init","tools":["mcp__orbis__list_apps"]})),
+            Step::Failed("unlocked", _)
+        ));
+        assert!(matches!(
+            reader.codex(&json!({"type":"item.started","item":{"type":"mcp_tool_call","server":"orbis"}})),
+            Step::Failed("unlocked", _)
+        ));
     }
 
     #[test]

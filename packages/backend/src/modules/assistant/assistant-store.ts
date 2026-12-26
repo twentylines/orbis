@@ -31,6 +31,8 @@ export type Suggestion = {
 export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
+  memory?: { through: string; text: string };
+  queuedChoices?: Record<string, AssistantChoice>;
   always?: string[];
   fullAt?: number;
   secrets?: Secrets;
@@ -38,7 +40,13 @@ export type SavedConversation = AssistantConversation & {
 };
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
-type Preferences = { choice?: AssistantChoice; favourites: AssistantFavourite[]; mode?: AssistantMode; fullAt?: number };
+type Preferences = {
+  windows?: Record<string, number>;
+  choice?: AssistantChoice;
+  favourites: AssistantFavourite[];
+  mode?: AssistantMode;
+  fullAt?: number;
+};
 type Settings = {
   version: 1;
   /** New each time it is switched on, and gone when it is off. A suggestion counts only in its own era. */
@@ -140,7 +148,8 @@ export class AssistantStore {
       const favourites = isRecord(data) && Array.isArray(data.favourites) ? data.favourites.filter(valid) : [];
       const mode = isRecord(data) && (data.mode === 'auto' || data.mode === 'full') ? data.mode : 'ask';
       const fullAt = isRecord(data) && typeof data.fullAt === 'number' ? data.fullAt : undefined;
-      const saved: Preferences = { ...(choice && { choice }), favourites, mode, fullAt };
+      const windows = isRecord(data) && isRecord(data.windows) ? (data.windows as Record<string, number>) : undefined;
+      const saved: Preferences = { windows, ...(choice && { choice }), favourites, mode, fullAt };
       if (!edit) return saved;
       const next = edit(saved);
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });

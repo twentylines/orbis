@@ -148,6 +148,21 @@ export class AssistantController {
     return this.assistant.reveal(person(request), id, name);
   }
 
+  @Post('conversations/:id/compact')
+  compact(@Req() request: Request, @Param('id') id: string) {
+    return this.assistant.compact(person(request), id, request.socket.localPort ?? 3000);
+  }
+
+  @Delete('conversations/:id/queued/:queued')
+  cancelQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
+    return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, false);
+  }
+
+  @Post('conversations/:id/queued/:queued/send')
+  sendQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
+    return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, true);
+  }
+
   @Post('messages')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
