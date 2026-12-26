@@ -210,7 +210,6 @@ impl Node {
     fn same(&self, new: &Self) -> bool {
         self.kind == new.kind
             && self.content.is_some()
-            && self.device_id == new.device_id
             && (self.size, self.inode, &self.mtime, &self.ctime) == (new.size, new.inode, &new.mtime, &new.ctime)
     }
 }
