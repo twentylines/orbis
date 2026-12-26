@@ -4,6 +4,7 @@ import { RootCommands } from '../assistant/root-commands';
 import {
   IconActivity,
   IconAlertTriangle,
+  IconArrowNarrowRight,
   IconApps,
   IconArchive,
   IconCheck,
@@ -14,13 +15,13 @@ import {
   IconLink,
   IconListCheck,
   IconPalette,
-  IconPointFilled,
   IconServer,
   IconShoppingBag,
   type Icon,
 } from '@tabler/icons-react';
 import type {
   AssistantAction,
+  AssistantApproval,
   AssistantLook,
   AssistantMessage,
   AssistantPage,
@@ -28,11 +29,12 @@ import type {
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
-import { Fragment, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { readErrorQuestion } from '@/components/error-details/error-question';
 import { useUnfold } from '@/components/error-details/use-unfold';
+import { Grow } from '@/components/ui/Grow/Grow';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { currentStep, Looks, Now } from './ask-activity';
@@ -41,8 +43,10 @@ import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
 import { ApprovalPreview, hasPreview } from './ask-preview';
 import { AskView } from './ask-view';
+import { Written } from './views/pieces';
+import './ask-conversation.css';
 import { waitingIn } from './ask-waiting';
-import { endings, type NameOf, phaseWords, type Seen, wasRepeated, wentWrong, withoutEmoji } from './ask-words';
+import { type NameOf, phaseWords, type Seen, wasRepeated, wentWrong, withoutEmoji } from './ask-words';
 
 export type { NameOf };
 
@@ -77,49 +81,51 @@ const verbs: Record<string, string> = {
   run_in_app: 'Run',
 };
 
-/** The steps Orbis reported so far. The last one is still going on. */
-function Steps({ action }: { action: AssistantAction }) {
-  const { state, progress } = action;
+/** How it goes or went, at the end of the first line of the card. */
+function Outcome({ action: { state, progress } }: { action: AssistantAction }) {
+  if (state === 'waiting') return null;
   const phase = progress?.phase ?? '';
-  const [passed, setPassed] = useState<string[]>([]);
-  useEffect(() => {
-    if (phase) setPassed((before) => (before.at(-1) === phase ? before : [...before, phase]));
-  }, [phase]);
-  const running = state === 'running';
-  const steps = running ? passed.slice(0, -1) : [];
+  const words =
+    state === 'running'
+      ? progress?.status === 'queued'
+        ? 'Waiting'
+        : phase
+          ? phaseWords(phase)
+          : 'Working'
+      : { done: 'Done', declined: 'Declined', failed: 'Failed', expired: 'Too old', unsure: 'Not sure' }[state];
   return (
-    <output className="ask-steps">
-      {steps.map((step) => (
-        <span key={step}>
-          <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
-          {phaseWords(step)}
-        </span>
-      ))}
-      <span>
-        {running ? (
-          <AskSpinner size={18} />
-        ) : state === 'done' ? (
-          <IconCheck size={18} stroke={2.8} data-good="" aria-hidden="true" />
-        ) : state === 'declined' || state === 'expired' ? (
-          <IconPointFilled size={18} aria-hidden="true" />
-        ) : (
-          <IconAlertTriangle size={18} data-bad="" aria-hidden="true" />
-        )}
-        {running
-          ? progress?.status === 'queued'
-            ? 'Waits for another operation'
-            : phase
-              ? phaseWords(phase)
-              : 'Orbis is doing this now'
-          : state === 'waiting'
-            ? ''
-            : endings[state]}
-      </span>
+    <output className="ask-outcome" data-state={state}>
+      {state === 'running' ? (
+        <AskSpinner size={18} />
+      ) : state === 'done' ? (
+        <IconCheck size={18} stroke={2.8} aria-hidden="true" />
+      ) : state === 'declined' || state === 'expired' ? null : (
+        <IconAlertTriangle size={18} aria-hidden="true" />
+      )}
+      <span key={words}>{words}</span>
     </output>
   );
 }
 
-/** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
+const deletes = ['uninstall_app', 'reset_app', 'delete_app_backup', 'remove_docker_app'];
+/** Every warning of Orbis, the usual ones in fewer words. */
+const effectWords = ({ tool, effects: { restart, warnings } }: AssistantApproval) =>
+  warnings.map((warning) => {
+    const away = restart ? /^(.+) is not available for a moment\.$/.exec(warning)?.[1] : undefined;
+    if (away) return `Restarts ${away}.`;
+    if (warning === 'Data will be deleted or replaced.') return deletes.includes(tool) ? 'Deletes data.' : 'Deletes or replaces data.';
+    if (warning === 'Orbis cannot undo this automatically.') return 'Cannot be undone.';
+    return warning.replace(/\.?$/, '.');
+  });
+
+/** What to do about an end that needs somebody. */
+const adviceOf = ({ state, subject }: AssistantAction) =>
+  state === 'unsure'
+    ? `Orbis cannot tell how this ended. Check ${subject?.name ?? 'it'} before you try again.`
+    : state === 'expired'
+      ? 'Nothing was changed. Ask for it again.'
+      : undefined;
+
 /** What a row counts, folded away under its sentence. */
 function Counted({ text, names }: { text: string; names: string[] }) {
   const { open, press } = useUnfold();
@@ -138,6 +144,39 @@ function Counted({ text, names }: { text: string; names: string[] }) {
   );
 }
 
+function Changes({ changes, children }: { changes: AssistantApproval['changes']; children?: ReactNode }) {
+  return (
+    <dl part="facts chat.permission.facts" className="ask-diff" data-plain={changes.every(({ before }) => before === null) || undefined}>
+      {changes.map(({ label, before, after, names }) => {
+        const value = names?.length ? <Counted text={after} names={names} /> : <Written value={after || 'Empty'} />;
+        return (
+          <div key={label}>
+            <dt part="facts.name">{label}</dt>
+            {before === null ? null : (
+              <>
+                <dd part="facts.value" data-side="before">
+                  <del>
+                    <Written value={before || 'Empty'} />
+                  </del>
+                </dd>
+                <dd data-side="to">
+                  <IconArrowNarrowRight size={18} aria-hidden="true" />
+                  <span className="visually-hidden"> to </span>
+                </dd>
+              </>
+            )}
+            <dd part="facts.value" data-side="after">
+              {before === null ? value : <ins>{value}</ins>}
+            </dd>
+          </div>
+        );
+      })}
+      {children}
+    </dl>
+  );
+}
+
+/** Facts from Orbis about one change, and the two answers. Nothing in here was written by the AI except the title. */
 function Permission({
   action,
   isBare,
@@ -161,11 +200,24 @@ function Permission({
   const [always, setAlways] = useState(false);
   const access = approval ? accessRows(approval.access) : [];
   const effects = approval?.effects.warnings ?? [];
+  const isGrave = approval && (approval.effects.dataLoss || approval.effects.irreversible || !approval.access.complete || action.rootCommand);
+  const effect =
+    approval && effects.length ? (
+      <p part="chat.permission.facts" className="ask-effect" data-grave={isGrave || undefined}>
+        {isGrave ? <IconAlertTriangle size={18} aria-hidden="true" /> : null}
+        <span>{effectWords(approval).join(' ')}</span>
+      </p>
+    ) : null;
+  const advice = action.reviewing ? undefined : adviceOf(action);
+  const [shown, setShown] = useState(false);
+  const id = useId();
   const open = state === 'waiting' || action.reviewing;
   const isDrawn = hasPreview(approval?.look);
   const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
   const no = isDrawn ? 'Cancel' : 'Decline';
   const changes = approval?.tool === 'run_on_server' ? [] : (approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? []);
+  const made = !open && (state === 'done' || state === 'unsure') && approval?.tool !== 'run_on_server' ? (approval?.changes ?? []) : [];
+  const rows = isDrawn || changes.length ? [] : details;
   const ran = approval?.tool === 'run_on_server' && action.result && !open && state !== 'running';
   const allow = (
     <button
@@ -192,98 +244,100 @@ function Permission({
       data-asks={open || undefined}
       aria-label={heading}
     >
-      <div className="ask-permission-top">
-        <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
-        <b part="chat.permission.title">{heading}</b>
-      </div>
-      {approval?.look && isDrawn ? <ApprovalPreview look={approval.look} state={state} /> : null}
-      {open && (!isDrawn || changes.length > 0 || access.length > 0 || effects.length > 0) ? (
-        <dl part="facts chat.permission.facts">
-          {changes.length || isDrawn
-            ? changes.map(({ label, before, after, names }) => (
-                <div key={label}>
-                  <dt part="facts.name">{label}</dt>
-                  <dd part="facts.value">
-                    {before === null ? null : (
-                      <>
-                        <del>{before || 'Empty'}</del> to{' '}
-                      </>
-                    )}
-                    <ins>{names?.length ? <Counted text={after} names={names} /> : after || 'Empty'}</ins>
-                  </dd>
-                </div>
-              ))
-            : details.map(({ label, value }, index) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
-                <div key={index}>
-                  <dt part="facts.name">{label}</dt>
-                  <dd part="facts.value" tabIndex={value.length > 400 ? 0 : undefined}>
-                    {value}
-                  </dd>
-                </div>
-              ))}
-          {access.length ? (
-            <div>
-              <dt part="facts.name">Access</dt>
-              <dd part="facts.value" className="ask-access">
-                {access.map(({ text, names, warning }) =>
-                  warning ? (
-                    <strong key={text}>{text}</strong>
-                  ) : names.length ? (
-                    <Counted key={text} text={text} names={names} />
-                  ) : (
-                    <span key={text}>{text}</span>
-                  ),
-                )}
-              </dd>
-            </div>
-          ) : null}
-          {effects.length ? (
-            <div>
-              <dt part="facts.name">Effect</dt>
-              <dd part="facts.value">{effects.map((effect) => effect.replace(/\.$/, '')).join('. ')}.</dd>
-            </div>
-          ) : null}
-        </dl>
-      ) : null}
-      {open && action.code ? (
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Long commands need keyboard scrolling.
-        <pre part="code" className="ask-code" tabIndex={0}>
-          {action.code}
-        </pre>
-      ) : null}
-      {action.reviewing ? (
-        <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
-      ) : state === 'waiting' ? (
-        <div part="chat.permission.actions" className="ask-answers">
-          {action.rootCommand && !action.server ? <RootCommands>{allow}</RootCommands> : allow}
-          <button part="button" type="button" disabled={pending} aria-label={`${no}: ${heading}`} onClick={() => onDecide(action, false)}>
-            {no}
-          </button>
-          {action.similar ? (
-            <label>
-              <input part="checkbox" type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
-              Always allow {action.similar} here
-            </label>
+      <Grow step="" className="ask-permission-grow">
+        <div className="ask-permission-top">
+          <span className="ask-icon">{app ? <AppLogo urn={app} size={36} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
+          <b part="chat.permission.title">{heading}</b>
+          <Outcome action={action} />
+          {made.length ? (
+            <button
+              type="button"
+              className="ask-made"
+              aria-label={`What changed: ${heading}`}
+              aria-expanded={shown}
+              aria-controls={shown ? id : undefined}
+              onClick={() => setShown(!shown)}
+            >
+              <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
+            </button>
           ) : null}
         </div>
-      ) : ran ? (
-        <Looks looks={[action]} isOpen={wentWrong(state)} />
-      ) : (
-        <Steps action={action} />
-      )}
-      {action.result && !ran && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
-        <div className="ask-reason">
-          <ErrorDetails error={action.result} />
-        </div>
-      ) : null}
-      {onOpen ? (
-        <div part="chat.permission.actions" className="ask-answers">
-          <button part="button" type="button" data-yes="" aria-label={`Open ${subject?.name}`} onClick={onOpen}>
-            Open
-          </button>
-        </div>
-      ) : null}
+        {approval?.look && isDrawn ? <ApprovalPreview look={approval.look} state={state} /> : null}
+        {made.length && shown ? (
+          <div id={id} className="ask-made-rows">
+            <Changes changes={made} />
+          </div>
+        ) : null}
+        {open && (changes.length > 0 || access.length > 0 || rows.length > 0) ? (
+          <Changes changes={changes}>
+            {rows.map(({ label, value }, index) => (
+              // biome-ignore lint/suspicious/noArrayIndexKey: The rows of a suggestion never change, and two can have the same label.
+              <div key={index}>
+                <dt part="facts.name">{label}</dt>
+                <dd part="facts.value" data-side="after" tabIndex={value.length > 400 ? 0 : undefined}>
+                  {value}
+                </dd>
+              </div>
+            ))}
+            {access.length ? (
+              <div data-wide="">
+                <dt part="facts.name">Can use</dt>
+                <dd part="facts.value" data-side="after" className="ask-access">
+                  {access.map(({ text, names, warning }) =>
+                    warning ? (
+                      <strong key={text}>{text}</strong>
+                    ) : names.length ? (
+                      <Counted key={text} text={text} names={names} />
+                    ) : (
+                      <span key={text}>{text}</span>
+                    ),
+                  )}
+                </dd>
+              </div>
+            ) : null}
+          </Changes>
+        ) : null}
+        {open && action.code ? (
+          // biome-ignore lint/a11y/noNoninteractiveTabindex: Long commands need keyboard scrolling.
+          <pre part="code" className="ask-code" tabIndex={0}>
+            {action.code}
+          </pre>
+        ) : null}
+        {open && (action.reviewing || action.similar) ? effect : null}
+        {action.reviewing ? (
+          <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
+        ) : state === 'waiting' ? (
+          <div part="chat.permission.actions" className="ask-answers">
+            {action.similar ? (
+              <label>
+                <input part="checkbox" type="checkbox" checked={always} disabled={pending} onChange={(event) => setAlways(event.target.checked)} />
+                Always allow {action.similar} here
+              </label>
+            ) : (
+              effect
+            )}
+            <button part="button" type="button" disabled={pending} aria-label={`${no}: ${heading}`} onClick={() => onDecide(action, false)}>
+              {no}
+            </button>
+            {action.rootCommand && !action.server ? <RootCommands>{allow}</RootCommands> : allow}
+          </div>
+        ) : ran ? (
+          <Looks looks={[action]} isOpen={wentWrong(state)} />
+        ) : null}
+        {action.result && !ran && (state === 'failed' || state === 'unsure') && !action.reviewing ? (
+          <div className="ask-reason">
+            <ErrorDetails error={action.result} />
+          </div>
+        ) : null}
+        {advice ? <p className="ask-advice">{advice}</p> : null}
+        {onOpen ? (
+          <div part="chat.permission.actions" className="ask-answers">
+            <button part="button" type="button" data-yes="" aria-label={`Open ${subject?.name}`} onClick={onOpen}>
+              Open
+            </button>
+          </div>
+        ) : null}
+      </Grow>
     </section>
   );
 }
@@ -354,6 +408,7 @@ function Answer({
   const blocks = blocksOf(parts);
   const isElsewhere =
     parts.at(-1)?.type === 'text' ||
+    parts.at(-1)?.type === 'view' ||
     stepOf(message) !== undefined ||
     waitingIn(message).length > 0 ||
     parts.some((part) => (part.type === 'compaction' || part.type === 'action') && part.state === 'running');
@@ -439,11 +494,30 @@ function Answer({
   );
 }
 
+function Handed({ summary, error }: { summary: string; error: string }) {
+  const { open, press } = useUnfold();
+  return (
+    <button {...press} className="ask-handed">
+      <span>
+        <IconAlertTriangle size={18} aria-hidden="true" />
+        <b>{summary}</b>
+        <IconChevronDown size={14} stroke={2.6} aria-hidden="true" />
+      </span>
+      {open ? <code>{error}</code> : null}
+    </button>
+  );
+}
+
 /** An error that was handed over with one press keeps its raw text folded. */
 function Asked({ text }: { text: string }) {
   const handed = readErrorQuestion(text);
-  return handed ? <ErrorDetails {...handed} /> : text;
+  return handed ? <Handed {...handed} /> : text;
 }
+
+const isHanded = (message: AssistantMessage | AssistantQueued | string) =>
+  typeof message !== 'string' &&
+  'role' in message &&
+  message.parts.some((part) => part.type === 'text' && readErrorQuestion(part.text) !== undefined);
 
 /** A question that waited goes to its place in the conversation once it was read, and the ones behind it close up. */
 function useJoining(messages: readonly AssistantMessage[], queued: readonly AssistantQueued[]) {
@@ -554,6 +628,7 @@ export function AskChat({
             <div
               part="chat.question"
               className="ask-question"
+              data-error={isHanded(message) || undefined}
               data-id={typeof message === 'string' ? undefined : message.id}
               data-new={index >= from || undefined}
               data-waits={isHeld ? '' : undefined}

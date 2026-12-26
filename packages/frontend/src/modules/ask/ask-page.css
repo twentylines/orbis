@@ -162,6 +162,3 @@
   font-size: inherit;
   line-height: inherit;
 }
-:root[data-orbis-theme] .ask-permission ins:only-child {
-  color: inherit;
-}

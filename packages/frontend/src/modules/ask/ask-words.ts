@@ -66,13 +66,20 @@ export function wordsOf(one: Seen | NonNullable<AssistantMessage['now']>, nameOf
   return `${/log/i.test(title) ? `${about} log` : `${about}: ${title.charAt(0).toLowerCase()}${title.slice(1)}`}${place}`;
 }
 
+/** How many steps went wrong, in words for the end of a line. */
+const wrongOf = (steps: readonly Seen[]) => {
+  const wrong = steps.flatMap((one) => (one.type === 'action' && wentWrong(one.state) ? [outcomes[one.state]] : []));
+  return [...new Set(wrong)].map((word) => `${wrong.filter((one) => one === word).length} ${word}`);
+};
+export const stepsLine = (steps: readonly Seen[]) => [`${steps.length} steps`, ...wrongOf(steps)].join(', ');
+
 /** One line for steps of the same kind. */
 export function lineOf(kind: Kind, steps: readonly Seen[], nameOf?: NameOf) {
   const names = [...new Set(steps.map((one) => wordsOf(one, nameOf)))];
-  const wrong = steps.flatMap((one) => (one.type === 'action' && wentWrong(one.state) ? [outcomes[one.state]] : []));
+  const wrong = wrongOf(steps);
   if (steps.length === 1) return names[0] ?? '';
   if (kind === 'read' && names.length < 3 && !wrong.length) return names.join(', ');
-  return [`${steps.length} ${nouns[kind]}`, ...[...new Set(wrong)].map((word) => `${wrong.filter((one) => one === word).length} ${word}`)].join(', ');
+  return [`${steps.length} ${nouns[kind]}`, ...wrong].join(', ');
 }
 
 export const tookWords = (took: number | undefined) => {

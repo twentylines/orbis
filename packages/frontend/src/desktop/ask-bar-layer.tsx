@@ -349,7 +349,7 @@ export function AskBarLayer({
     const least = chat ? (now.loading ? motion.height.target : reached.current) : 0;
     const height = wanted && at ? Math.min(at.room, Math.max(least, inner.offsetHeight)) : 0;
     // What waits for an answer stays where it can be pressed, whatever is still written below it.
-    const asks = [...inner.querySelectorAll<HTMLElement>('.ask-permission:is([data-asks], :has(> .ask-request))')].find(
+    const asks = [...inner.querySelectorAll<HTMLElement>('.ask-permission[data-asks], .ask-asks:has(> .ask-request)')].find(
       ({ offsetTop }) => !question || offsetTop > question.offsetTop,
     );
     if (!asks) end.isMoved = false;

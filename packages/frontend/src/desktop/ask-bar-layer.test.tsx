@@ -218,9 +218,12 @@ it('never moves the conversation while somebody scrolls, and follows its end aga
   vi.useRealTimers();
 });
 
-it('keeps a card that waits for an answer where it can be pressed while more is written below', () => {
-  const { room } = scrolls('<section class="ask-permission" data-asks="true"><div class="ask-answers"><button>Allow</button></div></section>');
-  const card = document.querySelector('.ask-permission') as HTMLElement;
+it.each([
+  ['an approval', '<section class="ask-permission" data-asks="true"><div class="ask-answers"><button>Allow</button></div></section>'],
+  ['a question', '<section class="ask-asks"><form class="ask-request"><button>Skip</button></form></section>'],
+])('keeps %s that waits for an answer where it can be pressed while more is written below', (_kind, html) => {
+  const { room } = scrolls(html);
+  const card = document.querySelector('.ask-permission, .ask-asks') as HTMLElement;
   Object.defineProperties(card, { offsetTop: { value: 1500 }, offsetHeight: { value: 200 } });
   say(1720);
   const { scrollTop } = room;

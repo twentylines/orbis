@@ -1,3 +1,4 @@
+import { IconArrowNarrowRight } from '@tabler/icons-react';
 import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import { type ColourPreset, colourPresets, type PaletteKey, type PaletteMode, paletteKeys } from '@runtipi/common/schemas/colour-palette';
 import { paletteLabels } from '@runtipi/common/schemas/colour-presets';
@@ -84,7 +85,8 @@ const Changed = ({ before, after }: { before?: string | undefined; after: string
     <b>{after}</b>
   ) : (
     <>
-      {before} to <b>{after}</b>
+      <del>{before}</del> <IconArrowNarrowRight size={18} className="ask-to" aria-hidden="true" />
+      <span className="visually-hidden">to</span> <ins>{after}</ins>
     </>
   );
 
@@ -154,36 +156,48 @@ const laid = ({ fit, x, y, blur }: WallpaperView): CSSProperties => ({
   objectPosition: `${x}% ${y}%`,
   ...(blur && { filter: `blur(${blur / 5}px)` }),
 });
-const Thumb = ({ name, url, tint }: Picture) => (
-  <span className="ask-thumb">
-    <span>
-      <img src={url} alt="" />
-      {tint ? <i style={{ background: tint }} /> : null}
-    </span>
-    <b>{name}</b>
-  </span>
+const Screen = ({ name, url, tint, view, label, credit }: Picture & { view?: WallpaperView | undefined; label: string; credit?: ReactNode }) => (
+  <figure className="ask-screen" data-side={label.toLowerCase()}>
+    <div className="ask-map" data-picture="" aria-hidden="true">
+      <img src={url} alt="" style={view && laid(view)} />
+      {tint ? <i data-tint="" style={{ background: tint }} /> : null}
+      {view?.dim ? <i data-dim="" style={{ opacity: view.dim / 100 }} /> : null}
+      <i data-bar="top" />
+      <i data-bar="bottom" />
+    </div>
+    <figcaption>
+      <small>{label}</small>
+      <b>{name}</b>
+      {credit ? <small>{credit}</small> : null}
+    </figcaption>
+  </figure>
 );
-function WallpaperPreview({ before, after }: NonNullable<LookChange['wallpaper']>) {
-  const arrived = useArrival();
+const Screens = ({ children }: { children: ReactNode }) => <div className="ask-screens">{children}</div>;
+function WallpaperPreview({
+  change: { before, after },
+  photo,
+}: {
+  change: NonNullable<LookChange['wallpaper']>;
+  photo?: LookChange['photo'] | undefined;
+}) {
   const saved = useContext(DesktopPreferencesContext)?.preferences;
-  const [was, is] = [pictureOf(before, saved), pictureOf(after, saved)];
+  const is = photo ? { name: photo.title, url: wallpaperUrl(photo.image) } : pictureOf(after, saved);
   return (
-    <Beside
-      picture={
-        <div className="ask-map" data-picture="" aria-hidden="true">
-          <img src={was.url} alt="" style={laid(before)} />
-          <img src={is.url} alt="" style={laid(after)} data-shown={arrived || undefined} />
-          <i data-tint="" style={{ background: is.tint ?? was.tint, opacity: (arrived ? is : was).tint ? 1 : 0 }} />
-          <i data-dim="" style={{ opacity: (arrived ? after : before).dim / 100 }} />
-          <i data-bar="top" />
-          <i data-bar="bottom" />
-        </div>
-      }
-      rows={[
-        { label: 'Now', value: <Thumb {...was} /> },
-        { label: 'New', value: <Thumb {...is} /> },
-      ]}
-    />
+    <Screens>
+      <Screen {...pictureOf(before, saved)} view={before} label="Now" />
+      <Screen
+        {...is}
+        view={after}
+        label="New"
+        credit={
+          photo ? (
+            <a href={photo.source} target="_blank" rel="noopener noreferrer">
+              {photo.author}, {photo.licence}
+            </a>
+          ) : undefined
+        }
+      />
+    </Screens>
   );
 }
 
@@ -200,11 +214,13 @@ export function ApprovalPreview({ look, state }: { look: LookChange; state: Assi
     <>
       {colours ? <ColourPreview colours={colours} folded={false} /> : null}
       {window ? <WindowPreview window={window} /> : null}
-      {photo ? (
+      {wallpaper ? (
+        <WallpaperPreview change={wallpaper} photo={photo} />
+      ) : photo ? (
         <Beside
           picture={
             <div className="ask-map">
-              <img src={wallpaperUrl(photo.image)} alt={photo.title} style={wallpaper && laid(wallpaper.after)} />
+              <img src={wallpaperUrl(photo.image)} alt={photo.title} />
             </div>
           }
           rows={[
@@ -220,8 +236,6 @@ export function ApprovalPreview({ look, state }: { look: LookChange; state: Assi
             },
           ]}
         />
-      ) : wallpaper ? (
-        <WallpaperPreview {...wallpaper} />
       ) : null}
     </>
   );

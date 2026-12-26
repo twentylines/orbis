@@ -1,0 +1,933 @@
+/* biome-ignore-all lint/style/noDescendingSpecificity: Shared element selectors target separate parts of the conversation. */
+/* biome-ignore-all lint/complexity/noImportantStyles: The photo credit sits inside a card whose links are buttons, and a choice has two lines whatever height a theme gives its buttons. */
+:root:not([data-orbis-theme]) {
+  /* One gap between everything, one column for marks, one column for words. */
+  :is(.ask-chat, .ask-call, .ask-call-note) {
+    --chat-gap: 18px;
+    --chat-pad: 18px;
+    --chat-step: 12px;
+    --chat-round: 16px;
+    --chat-tile: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
+    --chat-tile-line: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+    --chat-said: color-mix(in srgb, var(--desktop-action) 62%, transparent);
+  }
+  &[data-desktop-mode="light"] :is(.ask-chat, .ask-call, .ask-call-note) {
+    --chat-said: color-mix(in srgb, var(--desktop-action) 20%, transparent);
+    --chat-tile: rgb(255 255 255 / 42%);
+    /* The positive green of light looks is almost as dark as the text. */
+    --chat-good: oklch(from var(--desktop-positive) calc(l + 0.1) calc(c + 0.05) h);
+  }
+  .ask-chat,
+  .ask-chat > article {
+    gap: var(--chat-gap);
+  }
+  .ask-mark-room {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 20px;
+    height: 24px;
+  }
+
+  /* What the person says is green and on the right. Everything of Orbis stands on the left without a box. */
+  .ask-question,
+  .ask-chat .ask-said {
+    padding: 9px 14px;
+    border-radius: 16px 16px 5px 16px;
+    background: var(--chat-said);
+    color: var(--desktop-ink);
+    font-size: 0.9375rem;
+    font-weight: 550;
+    line-height: 22px;
+  }
+  .ask-text.markdown {
+    gap: 12px;
+    line-height: 24px;
+    letter-spacing: -0.003em;
+  }
+  .ask-note {
+    gap: var(--chat-step, 12px);
+    color: var(--desktop-ink);
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+  .ask-note > svg {
+    width: 20px;
+    color: var(--desktop-warning);
+  }
+
+  /* Steps are quieter than the answer. */
+  .ask-trail {
+    display: grid;
+    gap: 8px;
+  }
+  .ask-trail-line {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: var(--chat-step);
+    max-width: 100%;
+    min-height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--desktop-muted);
+    font: inherit;
+    font-size: 0.9375rem;
+    font-weight: 550;
+    line-height: 24px;
+    text-align: start;
+    animation: ask-rise 420ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .ask-trail-line:enabled:hover,
+  .ask-trail-line[aria-expanded="true"] {
+    color: var(--desktop-ink);
+  }
+  .ask-trail-line > svg:last-child {
+    flex: none;
+    margin-inline-start: -4px;
+    transition: rotate 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ask-trail-line[aria-expanded="true"] > svg:last-child {
+    rotate: 180deg;
+  }
+  .ask-trail-words {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ask-trail-line > small {
+    flex: none;
+    font-size: 0.8125rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .ask-trail-apps {
+    display: flex;
+    gap: 5px;
+    flex: none;
+  }
+  .ask-trail :is([data-bad]) {
+    color: var(--desktop-warning);
+  }
+  .ask-trail section {
+    animation: ask-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .ask-trail ul {
+    display: grid;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .ask-trail li {
+    position: relative;
+  }
+  /* The line that joins the steps runs through the middle of their marks. */
+  .ask-trail li:not(:last-child)::before {
+    position: absolute;
+    top: 27px;
+    bottom: -5px;
+    left: 9.5px;
+    width: 1px;
+    background: var(--desktop-line);
+    content: "";
+  }
+  .ask-trail .ask-step {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--chat-step);
+    width: 100%;
+    min-height: 32px;
+    padding: 4px 0;
+    border: 0;
+    border-radius: 8px;
+    background: none;
+    color: var(--desktop-ink);
+    font: inherit;
+    font-size: 0.875rem;
+    line-height: 24px;
+    text-align: start;
+  }
+  .ask-trail .ask-step-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+  }
+  .ask-trail .ask-step-text > b {
+    font-weight: 500;
+  }
+  .ask-trail .ask-step > small {
+    flex: none;
+    color: var(--desktop-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .ask-trail .ask-step > svg:last-child {
+    margin: 5px 0;
+  }
+  .ask-trail .ask-step svg[data-good] {
+    color: var(--desktop-positive);
+  }
+  .ask-trail .ask-step-more {
+    grid-template-columns: 20px minmax(0, 1fr);
+    gap: 8px 12px;
+    padding: 0 0 8px;
+  }
+  .ask-thinks {
+    gap: var(--chat-step);
+    height: 24px;
+    line-height: 24px;
+  }
+  .ask-thinks-icon {
+    width: 20px;
+    height: 24px;
+  }
+  .ask-thinks-icon > svg {
+    margin: 0 -2px;
+  }
+
+  /* Cards. */
+  .ask-chat .ask-permission,
+  .ask-chat .assistant-action,
+  .ask-chat .view-card,
+  .ask-plan {
+    gap: var(--chat-pad);
+    padding: var(--chat-pad);
+    border-radius: var(--chat-round);
+    background: var(--chat-tile);
+    box-shadow: var(--chat-tile-line);
+  }
+  .ask-plan {
+    display: grid;
+    gap: 0;
+    margin: 0;
+    list-style: none;
+  }
+  .ask-plan > li {
+    position: relative;
+    display: flex;
+    align-items: flex-start;
+    gap: var(--chat-step);
+    min-height: 38px;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    line-height: 22px;
+    transition: color 240ms;
+  }
+  .ask-plan > li:last-child {
+    min-height: 22px;
+  }
+  .ask-plan > li > span:nth-child(2) {
+    flex: 1;
+    min-width: 0;
+  }
+  .ask-plan > li > small {
+    flex: none;
+    color: var(--desktop-muted);
+    font-size: 0.8125rem;
+    font-weight: 500;
+    font-variant-numeric: tabular-nums;
+  }
+  .ask-plan-mark {
+    flex: none;
+    display: grid;
+    place-items: center;
+    box-sizing: border-box;
+    width: 22px;
+    height: 22px;
+    border-radius: 50%;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--desktop-ink) 26%, transparent);
+  }
+  .ask-plan > li:not(:last-child)::before {
+    position: absolute;
+    top: 22px;
+    bottom: 0;
+    left: 10px;
+    width: 2px;
+    background: color-mix(in srgb, var(--desktop-ink) 14%, transparent);
+    content: "";
+    transition: background-color 300ms;
+  }
+  .ask-plan > li[data-state="done"]::before {
+    background: color-mix(in srgb, var(--desktop-accent) 55%, transparent);
+  }
+  .ask-plan > [data-state="done"] > .ask-plan-mark {
+    background: var(--desktop-action);
+    box-shadow: none;
+    color: var(--desktop-action-ink);
+  }
+  .ask-plan > [data-state="done"] > .ask-plan-mark > svg {
+    animation: ask-pop 480ms var(--ask-bounce);
+  }
+  .ask-plan > [data-state="doing"] {
+    font-weight: 650;
+  }
+  .ask-plan > [data-state="doing"] > .ask-plan-mark {
+    box-shadow: none;
+  }
+  .ask-plan > [data-state="failed"] > .ask-plan-mark {
+    box-shadow: none;
+    color: var(--desktop-warning);
+  }
+  .ask-plan > :is([data-state="open"], [data-state="done"], [data-state="left"]) {
+    color: var(--desktop-muted);
+  }
+
+  /* An approval: what it is, what changes, one main button. */
+  .ask-permission-top {
+    gap: 12px;
+    min-height: 36px;
+    font-size: 1.0625rem;
+    font-weight: 650;
+    line-height: 24px;
+    letter-spacing: -0.01em;
+  }
+  .ask-permission-top > b {
+    flex: 1;
+  }
+  .ask-permission .ask-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+  }
+  .ask-permission .ask-icon:has(> .app-logo) {
+    width: 36px;
+  }
+  .ask-outcome {
+    flex: none;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--desktop-muted);
+    font-size: 0.875rem;
+    font-weight: 600;
+    letter-spacing: 0;
+  }
+  .ask-outcome > span {
+    animation: ask-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ask-outcome[data-state="done"] > svg {
+    animation: ask-pop 480ms var(--ask-bounce);
+  }
+  :is(.ask-outcome[data-state="done"], .ask-permission ins) {
+    color: var(--chat-good, var(--desktop-positive));
+  }
+  .ask-outcome[data-state="failed"] {
+    color: var(--desktop-negative);
+  }
+  .ask-outcome[data-state="unsure"] {
+    color: var(--desktop-warning);
+  }
+  .ask-permission-top:has(> .ask-made) {
+    position: relative;
+  }
+  .ask-made {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 14px;
+    height: 24px;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--desktop-muted);
+  }
+  /* The whole line can be pressed. */
+  .ask-made::after {
+    position: absolute;
+    inset: -6px;
+    border-radius: 12px;
+    content: "";
+  }
+  .ask-made:focus-visible {
+    outline: none;
+  }
+  .ask-made:focus-visible::after {
+    outline: 2px solid var(--desktop-focus);
+  }
+  .ask-made > svg {
+    transition: rotate 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ask-made[aria-expanded="true"] > svg {
+    rotate: 180deg;
+  }
+  .ask-made-rows {
+    animation: ask-rise 320ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards;
+  }
+  .ask-made-rows > dl.ask-diff {
+    margin: 0;
+  }
+  .ask-permission .ask-made-rows > dl.ask-diff > div:last-child {
+    padding-block-end: 0;
+    border-bottom: 0;
+  }
+  .ask-advice {
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+  .ask-permission dl.ask-diff {
+    display: grid;
+    grid-template-columns: fit-content(38%) fit-content(34%) 18px minmax(0, 1fr);
+    column-gap: 14px;
+    row-gap: 0;
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+  .ask-permission dl.ask-diff[data-plain] {
+    grid-template-columns: fit-content(38%) minmax(0, 1fr);
+  }
+  .ask-permission dl.ask-diff > div {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: subgrid;
+    align-items: start;
+    padding-block: 9px;
+    border-top: 1px solid var(--desktop-line);
+  }
+  .ask-permission dl.ask-diff > div:last-child {
+    border-bottom: 1px solid var(--desktop-line);
+  }
+  .ask-permission .ask-diff dt {
+    min-width: 88px;
+    color: var(--desktop-muted);
+    font-weight: 500;
+  }
+  .ask-permission .ask-diff dd {
+    max-height: 12em;
+    overflow: auto;
+  }
+  .ask-permission .ask-diff dd[data-side="to"] {
+    display: grid;
+    place-items: center;
+    height: 22px;
+    overflow: visible;
+    color: var(--desktop-muted);
+  }
+  .ask-permission .ask-diff dd[data-side="after"] {
+    grid-column-end: -1;
+    font-weight: 600;
+  }
+  .ask-permission .ask-diff > [data-wide] > dd[data-side="after"] {
+    grid-column: 2 / -1;
+  }
+  .ask-permission dd.ask-access {
+    gap: 2px;
+  }
+  .ask-access > strong {
+    font-weight: 600;
+  }
+  .ask-answers {
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    padding: 0;
+  }
+  .ask-answers > :is(.ask-effect, label) {
+    flex: 1 1 220px;
+    margin: 0;
+  }
+  .ask-effect {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    color: var(--desktop-muted);
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+  .ask-effect > svg {
+    flex: none;
+    align-self: start;
+    margin-block: 1px;
+  }
+  .ask-effect[data-grave] {
+    color: var(--desktop-ink);
+  }
+  .ask-effect[data-grave] > svg {
+    color: var(--desktop-warning);
+  }
+  .ask-answers button {
+    min-width: 88px;
+    height: 40px;
+    padding: 0 18px;
+    font-size: 0.9375rem;
+  }
+  .ask-answers button[data-yes] {
+    order: 1;
+  }
+  .ask-asks .ask-answers button:only-child {
+    margin-inline-end: -14px;
+  }
+  .ask-answers button:not([data-yes]) {
+    min-width: 0;
+    padding: 0 14px;
+    background: none;
+  }
+  .ask-answers button:not([data-yes]):enabled:hover {
+    background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  }
+  .ask-reason {
+    padding: 0;
+    color: var(--desktop-ink);
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+  .ask-code {
+    border-radius: 12px;
+    background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+  }
+
+  .ask-permission-grow > div > div {
+    display: grid;
+    gap: var(--chat-pad, 18px);
+  }
+  .ask-permission-grow > div > div > * {
+    min-width: 0;
+    margin: 0;
+  }
+
+  /* Now and new, the same size beside each other. */
+  .ask-layer .ask-permission[data-preview] > .ask-screens {
+    max-width: none;
+  }
+  .ask-screens {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 18px;
+  }
+  .ask-screen {
+    display: grid;
+    align-content: start;
+    gap: 12px;
+    min-width: 0;
+    margin: 0;
+  }
+  .ask-screen > .ask-map {
+    border-radius: 14px;
+  }
+  .ask-screen[data-side="new"] > .ask-map {
+    outline: none;
+  }
+  .ask-screen[data-side="new"] > .ask-map::after {
+    position: absolute;
+    inset: 0;
+    z-index: 2;
+    border: 2px solid var(--desktop-accent);
+    border-radius: inherit;
+    content: "";
+  }
+  .ask-screen > figcaption {
+    display: grid;
+    min-width: 0;
+    font-size: 0.9375rem;
+    line-height: 22px;
+  }
+  .ask-screen b {
+    font-weight: 600;
+  }
+  .ask-screen small {
+    color: var(--desktop-muted);
+    font-size: 0.8125rem;
+    line-height: 20px;
+  }
+  .ask-screen a {
+    display: inline !important;
+    min-height: 0;
+    margin: 0 !important;
+    padding: 0 !important;
+    color: inherit;
+    text-underline-offset: 3px;
+  }
+
+  /* A question of Orbis is a sentence of the conversation with things to press under it. */
+  .ask-asks {
+    display: grid;
+    gap: 14px;
+  }
+  .ask-asks-top {
+    display: flex;
+    gap: var(--chat-step, 12px);
+  }
+  .ask-asks-top > span:last-child {
+    display: grid;
+    min-width: 0;
+  }
+  .ask-asks-top b {
+    font-size: 1rem;
+    font-weight: 600;
+    line-height: 24px;
+  }
+  .ask-asks-top small {
+    color: var(--desktop-muted);
+    font-size: 0.875rem;
+    line-height: 20px;
+  }
+  .ask-asks > .ask-request {
+    gap: 14px;
+    padding-inline-start: 32px;
+  }
+  .ask-asks .ask-options {
+    gap: 8px;
+  }
+  .ask-asks .ask-options > button {
+    gap: 14px;
+    min-height: 56px;
+    padding: 8px 18px;
+    border-radius: 14px;
+    background: var(--chat-tile, var(--ask-fill));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  }
+  .ask-asks .ask-options > button:enabled:hover {
+    background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
+  }
+  .ask-asks .ask-options > button[aria-pressed="true"] {
+    background: color-mix(in srgb, var(--desktop-action) 34%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 48%, transparent);
+  }
+  .ask-asks .ask-row-text {
+    line-height: 20px;
+  }
+  .ask-asks .ask-row-text > b {
+    font-weight: 600;
+  }
+  .ask-tick-box {
+    flex: none;
+    display: grid;
+    place-items: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--desktop-ink) 30%, transparent);
+  }
+  .ask-tick-box[data-on] {
+    background: var(--desktop-action);
+    box-shadow: none;
+    color: var(--desktop-action-ink);
+  }
+  .ask-asks .ask-entry {
+    max-width: none;
+  }
+  .ask-asks .ask-entry > label {
+    line-height: 20px;
+  }
+  .ask-asks .ask-private {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 20px;
+  }
+  .ask-chat .ask-asks:has(> .ask-said) {
+    gap: var(--chat-gap);
+  }
+  .ask-chat .ask-said {
+    justify-self: end;
+  }
+  .ask-chat .ask-said:not([data-state="answered"]) {
+    background: var(--chat-tile);
+    color: var(--desktop-muted);
+  }
+
+  /* An error that was handed over. */
+  .ask-question[data-error] {
+    padding: 0;
+  }
+  .ask-handed {
+    display: grid;
+    width: 100%;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+  .ask-handed > span {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 9px 14px;
+  }
+  .ask-handed svg:first-child {
+    flex: none;
+    color: var(--desktop-warning);
+  }
+  .ask-handed b {
+    font-weight: 600;
+  }
+  .ask-handed svg:last-child {
+    flex: none;
+    transition: rotate 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .ask-handed[aria-expanded="true"] svg:last-child {
+    rotate: 180deg;
+  }
+  .ask-handed > code {
+    padding: 0 14px 12px 42px;
+    background: none;
+    color: inherit;
+    font-size: 0.8125rem;
+    line-height: 20px;
+    white-space: pre-wrap;
+  }
+
+  /* A state is a word. Only one that needs somebody has a colour. */
+  .ask-chat .view-state::before {
+    content: none;
+  }
+  .ask-chat .view-state:is([data-level="warning"], [data-level="error"]) {
+    color: var(--state);
+    font-weight: 600;
+  }
+
+  /* Answers with numbers use the same card. */
+  .ask-chat .answer-view,
+  .ask-chat > article > :is(.ask-permission, .ask-plan, .ask-trail, .ask-asks) {
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 760px;
+  }
+  .ask-chat .view-card {
+    border-radius: var(--chat-round);
+  }
+  .ask-chat .ask-text .orbis-markdown-table,
+  .ask-chat .ask-text .orbis-markdown-code {
+    border-radius: var(--chat-round);
+    background: var(--chat-tile);
+    box-shadow: var(--chat-tile-line);
+  }
+  @media (max-width: 640px) {
+    :is(.ask-chat, .ask-call, .ask-call-note) {
+      --chat-gap: 16px;
+      --chat-pad: 16px;
+    }
+    .ask-asks > .ask-request {
+      padding-inline-start: 0;
+    }
+    .ask-asks .ask-answers button:only-child {
+      margin: 0;
+      background: none;
+    }
+    .ask-screens {
+      gap: 12px;
+    }
+    .ask-permission dl.ask-diff:not([data-plain]) {
+      grid-template-columns: fit-content(46%) 18px minmax(0, 1fr);
+      column-gap: 10px;
+    }
+    .ask-permission dl.ask-diff:not([data-plain]) dt {
+      grid-column: 1 / -1;
+      font-size: 0.8125rem;
+      line-height: 20px;
+    }
+    .ask-permission dl.ask-diff:not([data-plain]) > [data-wide] > dd[data-side="after"] {
+      grid-column: 1 / -1;
+    }
+    .ask-answers > :is(.ask-effect, label) {
+      flex: 1 0 100%;
+      padding-block-end: 6px;
+    }
+    .ask-answers button {
+      flex: 1;
+      height: 44px;
+    }
+  }
+}
+/* Themes draw the parts themselves. This only puts them in their places. */
+:root[data-orbis-theme] {
+  .ask-made-rows > dl {
+    margin: 0;
+  }
+  .ask-trail,
+  .ask-asks,
+  .ask-permission-grow > div > div {
+    display: grid;
+    gap: 8px;
+    min-width: 0;
+  }
+  .ask-permission-grow > div > div > * {
+    min-width: 0;
+    margin: 0;
+  }
+  .ask-trail-line {
+    display: flex;
+    align-items: center;
+    justify-self: start;
+    gap: 8px;
+    max-width: 100%;
+    color: var(--desktop-ink);
+    text-align: start;
+  }
+  .ask-trail-words {
+    min-width: 0;
+    overflow: hidden;
+    line-height: 1.4;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ask-trail-apps {
+    display: flex;
+    flex: none;
+    gap: 4px;
+  }
+  .ask-trail ul {
+    margin: 0;
+    padding: 4px 0;
+    list-style: none;
+  }
+  .ask-trail .ask-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    box-sizing: border-box;
+    width: 100%;
+    height: auto;
+    min-height: 0;
+    padding: 4px 8px;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+  .ask-step-text {
+    display: grid;
+    flex: 1;
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .ask-mark-room {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 20px;
+  }
+  .ask-trail :is(svg, small) {
+    flex: none;
+  }
+  .ask-trail svg[data-good] {
+    color: var(--desktop-positive);
+  }
+  .ask-trail svg[data-bad] {
+    color: var(--desktop-warning);
+  }
+  .ask-plan {
+    display: grid;
+    gap: 6px;
+    margin: 0;
+  }
+  .ask-plan > li {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ask-plan-mark {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 22px;
+  }
+  .ask-plan > li > span:nth-child(2),
+  .ask-permission-top > b {
+    flex: 1;
+  }
+  .ask-outcome,
+  .ask-effect,
+  .ask-handed > span,
+  .ask-asks-top,
+  .ask-asks .ask-private {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ask-asks:not([data-bare]) {
+    padding: 10px;
+  }
+  .ask-asks-top > span:last-child {
+    display: grid;
+    min-width: 0;
+  }
+  .ask-effect > svg {
+    flex: none;
+    color: var(--desktop-warning);
+  }
+  .ask-answers > .ask-effect {
+    flex: 1 0 100%;
+    order: -2;
+    margin: 0;
+  }
+  .ask-answers > [data-yes] {
+    order: -1;
+  }
+  .ask-diff dd[data-side="after"] {
+    grid-column-end: -1;
+  }
+  .ask-permission dl.ask-diff:not([data-plain]) {
+    grid-template-columns: fit-content(40%) fit-content(30%) 18px minmax(0, 1fr);
+  }
+  .ask-made {
+    flex: none;
+    min-width: 0;
+  }
+  .ask-options > button {
+    height: auto !important;
+    padding-block: 5px;
+  }
+  .ask-screens {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+  }
+  .ask-screen {
+    display: grid;
+    align-content: start;
+    gap: 6px;
+    min-width: 0;
+    margin: 0;
+  }
+  .ask-screen > figcaption {
+    display: grid;
+  }
+  .ask-handed {
+    display: grid;
+    width: 100%;
+    height: auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: start;
+  }
+  .ask-handed > code {
+    white-space: pre-wrap;
+  }
+  .ask-said {
+    justify-self: end;
+  }
+  .ask-tick-box {
+    display: grid;
+    flex: none;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border: 1px solid currentColor;
+  }
+}
+.ask-permission dd[data-side="to"],
+.ask-to {
+  color: var(--desktop-muted);
+}
+.ask-to {
+  vertical-align: -4px;
+}
+.ask-beside ins {
+  font-weight: 650;
+}
+@keyframes ask-rise {
+  from {
+    opacity: 0;
+    translate: 0 6px;
+  }
+}
