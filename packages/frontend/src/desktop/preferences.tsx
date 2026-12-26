@@ -368,6 +368,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const completingSetup = useRef(false);
   const [syncState, setSyncState] = useState<PreferenceContext['syncState']>('local');
   const appearancePainted = useRef(false);
+  const paintedTheme = useRef<string | undefined>(undefined);
   const remoteRefresh = useRef<(() => void) | null>(null);
   const revision = useRef(0);
   const fieldEdits = useRef(new Map<keyof DesktopPreferences, number>());
@@ -462,8 +463,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     };
     transitionAppearance(
       apply,
-      // A mode switch blends the whole workspace, including wallpaper-derived colours.
-      appearancePainted.current && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
+      // A mode switch blends the whole workspace, including wallpaper-derived colours. Two looks never blend.
+      appearancePainted.current && paintedTheme.current === theme?.name && (root.dataset.desktopMode !== effectiveMode || !automaticColours),
       JSON.stringify([
         effectiveMode,
         displayed.preset,
@@ -477,6 +478,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       automaticColours?.preset ?? displayed.preset,
     );
     appearancePainted.current = true;
+    paintedTheme.current = theme?.name;
     const queries = ['(prefers-reduced-motion: reduce)', '(prefers-reduced-transparency: reduce)'].flatMap((query) => {
       try {
         return [window.matchMedia(query)];

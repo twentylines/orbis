@@ -7,6 +7,7 @@ import { dropOtherFirstScreen, firstScreenIs, forgetFirstScreen, keepFirstScreen
 import { loadTheme, type LoadedTheme } from './load-theme';
 import { hasTrouble, watchEscape, watchTrouble } from './look-trouble';
 import { forgiveStarts, keepsFailing, recordStart } from './start-record';
+import { saveLook } from './saved-look';
 import { hideWayBack, showPreview, showWayBack } from './way-back';
 
 const notice = 'orbis-theme';
@@ -83,6 +84,14 @@ const forget = (theme: LoadedTheme | undefined) => {
   // Pictures of the look before are still on the screen until React has drawn the next one.
   if (theme && theme !== shown) window.setTimeout(() => theme.dispose(), 1000);
 };
+
+/** For the page Sentinel shows while Orbis is suspended. */
+function keepForSuspension() {
+  if (!shown || previewing) return;
+  const { address, choice, keep } = shown;
+  const background = getComputedStyle(document.documentElement).getPropertyValue('--theme-background').trim();
+  void saveLook(whose, JSON.stringify([address.url, choice.scheme, choice.mode]), background, keep);
+}
 
 let renewal: number | undefined;
 /** The next page of this browser starts with what is on the screen now, before it has loaded anything. */
@@ -200,6 +209,7 @@ export function finishStart() {
   finish = undefined;
   if (done) window.setTimeout(() => requestAnimationFrame(done), 2000);
   renewFirstScreen(1500);
+  window.setTimeout(keepForSuspension, 1000);
 }
 
 export function reportFailedStart(error: unknown) {
@@ -361,6 +371,7 @@ export async function wearLook(choice: Named | (SentChoice & { look: null })): P
     throw error;
   } finally {
     if (wearing === running) wearing = undefined;
+    if (shown && !session.aborted) window.setTimeout(keepForSuspension, 1000);
   }
 }
 

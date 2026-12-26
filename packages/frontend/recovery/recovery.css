@@ -140,10 +140,10 @@ button,
   border-color: transparent;
   transition: background-color 0.14s;
 }
-button:not(:disabled):hover {
+:where(:root:not([data-orbis-theme])) button:not(:disabled):hover {
   background: #e4e4e7;
 }
-button:active:not(:disabled) {
+:where(:root:not([data-orbis-theme])) button:active:not(:disabled) {
   filter: brightness(0.88);
 }
 button:disabled {
@@ -894,4 +894,89 @@ select.visually-hidden,
   inset: 0;
   z-index: 100;
   overflow: hidden;
+}
+
+/* Away from /recovery/ this page only stands in for the dashboard, and shows nothing before it knows what. */
+[data-standby] {
+  body {
+    background: none;
+  }
+  .topbar,
+  .skip,
+  .unlock-stage {
+    display: none;
+  }
+}
+
+/* A theme is written for the base styles of the dashboard, so its screens stand on the same ones here. */
+:where([data-orbis-theme]) {
+  *,
+  *::before,
+  *::after {
+    scrollbar-width: none;
+  }
+  body {
+    font: 400 0.875rem / 1.4285714286 var(--orbis-font-ui, system-ui, sans-serif);
+    text-rendering: optimizeLegibility;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-size-adjust: 100%;
+    -webkit-tap-highlight-color: transparent;
+  }
+  p {
+    margin-block: 0 8px;
+    color: inherit;
+  }
+  :is(h1, h2, h3) {
+    margin-block: 0 0.5rem;
+    font-weight: 600;
+    letter-spacing: normal;
+  }
+  h2 {
+    font-size: 1.25rem;
+    line-height: 1.75rem;
+  }
+  h3 {
+    font-size: 1rem;
+    line-height: 1.5rem;
+  }
+  :is(img, svg) {
+    vertical-align: middle;
+  }
+  button {
+    display: inline-block;
+    min-width: auto;
+    max-width: none;
+    min-height: 0;
+    margin: 0;
+    padding: 1px 6px;
+    border-radius: 0;
+    font-weight: inherit;
+    line-height: inherit;
+    appearance: button;
+    transition: none;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    min-width: 0;
+    max-width: 100%;
+    min-height: var(--orbis-control-height, 40px);
+    padding: 0.5625rem 1rem;
+    border: 1px solid var(--desktop-line, transparent);
+    border-radius: var(--orbis-control-radius, 12px);
+    color: var(--desktop-base-ink, #f5f8f2);
+    background: var(--desktop-base-surface, #16211f);
+    font-size: 0.875rem;
+    font-weight: 500;
+    line-height: 1.25rem;
+    vertical-align: middle;
+    user-select: none;
+    position: relative;
+  }
+  :is(button, .btn) > span:not([class]) {
+    text-box: trim-both cap alphabetic;
+  }
 }

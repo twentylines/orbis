@@ -824,9 +824,21 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           problem: (undone && core?.message) || (overdue ? 'This is taking longer than usual.' : undefined),
         }
       : null;
+  const outage: CoverState | null =
+    sceneOpen && reconnecting && !resetting && !core && !pendingPreparation && !activeKind && !job && !newAddress
+      ? {
+          template: 'shutdown',
+          reason: 'restart',
+          target: 'orbis',
+          step: 'Reconnecting to Orbis',
+          problem: overdue ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
+        }
+      : null;
   useSessionCover(cover);
-  const covered = cover !== null;
-  const coverStep = cover?.problem ?? cover?.step;
+  useSessionCover(outage, { played: true });
+  const covering = cover ?? outage;
+  const covered = covering !== null;
+  const coverStep = covering?.problem ?? covering?.step;
   const onlyWaits = sceneOpen && waiting && !core && !overdue && !newAddress && !resetting && !refused;
   const holds = covered || onlyWaits;
   useLayoutEffect(() => (holds ? holdFirstScreen() : undefined), [holds]);

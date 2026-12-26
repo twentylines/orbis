@@ -89,7 +89,7 @@ test('remembers a theme for the next start, and the safe address asks nothing at
   show();
   await pass();
   expect(loader.startTheme).toHaveBeenCalledOnce();
-  expect(localStorage.getItem('orbis-theme-expected')).toBe('{"mine":true,"sign-in":true}');
+  expect(localStorage.getItem('orbis-theme-expected')).toBe('{"mine":true,"sign-in":true,"last":"mine"}');
   cleanup();
   state.asked = [];
   stayPlain(true);

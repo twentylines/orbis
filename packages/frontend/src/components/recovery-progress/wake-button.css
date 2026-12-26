@@ -1,0 +1,339 @@
+.wake-button.wake-button.wake-button {
+  --wake-light: color-mix(in srgb, var(--desktop-preset-tint, #8ba6ce) 42%, white);
+  --wake-spring: linear(0, 0.21 7%, 0.68 18%, 0.97 27%, 1.09 35%, 1.11 41%, 1.06 52%, 1 64%, 0.985 74%, 1);
+  position: relative;
+  isolation: isolate;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--wake-size, 152px);
+  height: var(--wake-size, 152px);
+  max-width: none;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--wake-light);
+  filter: none;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.wake-button.wake-button.wake-button:not([data-state="asleep"]) {
+  cursor: default;
+}
+.wake-button.wake-button.wake-button:is(:focus-visible, [data-keys]:focus) {
+  outline: 2px solid var(--wake-light);
+  outline-offset: 0;
+}
+.wake-button > span,
+.wake-button-glow,
+.wake-button-cap::after,
+.wake-button-symbol {
+  position: absolute;
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+/* The ring: a faint track, a light that sleeps on it, and the one that runs round it. */
+.wake-button-breath,
+.wake-button-orbit,
+.wake-button-closed {
+  inset: 8px;
+}
+.wake-button-breath {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wake-track, #edf0f3) 13%, transparent);
+}
+.wake-button-glow,
+.wake-button-closed {
+  box-shadow:
+    inset 0 0 0 1.5px var(--wake-light),
+    0 0 14px color-mix(in srgb, var(--wake-light) 34%, transparent),
+    inset 0 0 12px color-mix(in srgb, var(--wake-light) 20%, transparent);
+}
+.wake-button-glow {
+  inset: 0;
+  opacity: 0.42;
+  transition: opacity 420ms ease;
+}
+.wake-button-closed {
+  opacity: 0;
+}
+.wake-button-halo {
+  inset: -56px;
+  background: radial-gradient(
+    closest-side,
+    color-mix(in srgb, var(--wake-light) 24%, transparent) 30%,
+    color-mix(in srgb, var(--wake-light) 9%, transparent) 62%,
+    transparent
+  );
+  opacity: 0.28;
+  transition: opacity 600ms ease;
+}
+.wake-button-orbit {
+  opacity: 0;
+  transition: opacity 320ms ease;
+  animation: wake-orbit 2.6s linear infinite paused;
+}
+.wake-button-orbit::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(
+    transparent 22%,
+    color-mix(in srgb, var(--wake-light) 30%, transparent) 62%,
+    var(--wake-light) 92%,
+    var(--wake-spark, white)
+  );
+  mask: radial-gradient(closest-side, transparent calc(100% - 3px), black calc(100% - 2px) calc(100% - 1px), transparent);
+}
+.wake-button-orbit::after {
+  content: "";
+  position: absolute;
+  top: -9.5px;
+  left: calc(50% - 11px);
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, var(--wake-spark, white) 14%, color-mix(in srgb, var(--wake-light) 62%, transparent) 28%, transparent);
+}
+.wake-button-spread {
+  inset: 8px;
+  background: radial-gradient(closest-side, transparent 58%, color-mix(in srgb, var(--wake-light) 34%, transparent) 92%, transparent);
+  opacity: 0;
+}
+
+/* The cap: a disc of dark glass. The sun of the scene stands below on its right. */
+.wake-button-cap {
+  inset: 20px;
+  display: grid;
+  place-items: center;
+  background:
+    radial-gradient(circle at 80% 86%, color-mix(in srgb, var(--wake-light) 26%, transparent), transparent 58%),
+    linear-gradient(165deg, rgb(255 255 255 / 11%), rgb(255 255 255 / 2%) 44%, transparent), var(--wake-glass, rgb(8 11 16 / 60%));
+  box-shadow:
+    inset -1px -1.5px 1.5px color-mix(in srgb, var(--wake-light) 78%, transparent),
+    inset -5px -7px 14px color-mix(in srgb, var(--wake-light) 16%, transparent),
+    inset 0 1px 0.5px rgb(255 255 255 / 24%),
+    inset 0 0 0 1px rgb(255 255 255 / 6%),
+    0 1px 2px rgb(0 0 0 / 70%),
+    0 14px 30px rgb(0 0 0 / 60%);
+  transition: transform 560ms var(--wake-spring);
+}
+.wake-button-cap::after {
+  content: "";
+  inset: 0;
+  background: radial-gradient(closest-side, transparent 60%, rgb(0 0 0 / 46%));
+  box-shadow: inset 0 5px 12px rgb(0 0 0 / 65%);
+  opacity: 0;
+  transition: opacity 360ms ease;
+}
+.wake-button-symbol {
+  width: 48px;
+  height: 48px;
+  border-radius: 0;
+  overflow: visible;
+  fill: none;
+  stroke: var(--wake-ink, color-mix(in srgb, var(--wake-light) 45%, #cfd6de));
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  opacity: 0.82;
+  transition: opacity 420ms ease;
+}
+.wake-button-symbol[data-lit] {
+  z-index: 1;
+  stroke: var(--wake-lit, color-mix(in srgb, var(--wake-light) 26%, white));
+  filter: drop-shadow(0 0 7px color-mix(in srgb, var(--wake-light) 72%, transparent));
+  opacity: 0;
+}
+
+.wake-button:is(:hover, :focus-visible)[data-state="asleep"] {
+  .wake-button-glow {
+    opacity: 0.95;
+  }
+  .wake-button-halo {
+    opacity: 0.6;
+  }
+  .wake-button-symbol[data-lit] {
+    opacity: 0.6;
+  }
+}
+.wake-button[data-state="asleep"]:active .wake-button-cap {
+  transform: scale(0.925);
+  transition: transform 90ms ease-out;
+}
+.wake-button[data-state="asleep"]:active .wake-button-cap::after {
+  opacity: 1;
+  transition-duration: 90ms;
+}
+.wake-button:is([data-state="waking"], [data-state="ending"]) {
+  .wake-button-glow {
+    opacity: 0;
+  }
+  .wake-button-halo {
+    opacity: 0.8;
+  }
+  .wake-button-orbit {
+    opacity: 1;
+    animation-play-state: running;
+  }
+  .wake-button-symbol[data-lit] {
+    opacity: 1;
+  }
+}
+.wake-button[data-state="ending"] {
+  .wake-button-closed {
+    animation: wake-close 120ms ease-out both;
+  }
+  .wake-button-spread {
+    animation: wake-spread 400ms 50ms cubic-bezier(0.2, 0.6, 0.3, 1) both;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .recovery-scene[data-departing="true"]:has([data-wake]) .orbit-sky:has(.orbit-passage) .orbit-limb {
+    transition:
+      translate 1s cubic-bezier(0.54, 0, 0.32, 1),
+      scale 1s ease-in,
+      opacity 240ms ease-in;
+  }
+  .recovery-scene[data-departing="true"] [data-wake] {
+    opacity: 0;
+    transition: opacity 200ms 140ms ease-in;
+  }
+}
+.wake-button-breath {
+  animation: wake-breath 7s ease-in-out infinite;
+}
+.recovery-scene[data-visible="false"] :is(.wake-button-breath, .wake-button-orbit) {
+  animation-play-state: paused;
+}
+:is(:root[data-orbis-effects="low"], :root[data-orbis-motion="reduced"], .recovery-scene[data-reduced="true"]) .wake-button {
+  :is(span, svg) {
+    animation: none;
+    transition: none;
+  }
+  &[data-state="asleep"]:active .wake-button-cap {
+    transform: none;
+  }
+  /* Without movement the whole ring is lit while Orbis wakes. */
+  &:not([data-state="asleep"]) .wake-button-orbit {
+    opacity: 0;
+  }
+  &:not([data-state="asleep"]) .wake-button-closed {
+    opacity: 1;
+  }
+}
+.recovery-scene[data-solid="true"] .wake-button-cap {
+  background-color: #0c1016;
+}
+@media (forced-colors: active) {
+  .wake-button.wake-button.wake-button {
+    --wake-light: ButtonText;
+    background: ButtonFace;
+    border: 2px solid ButtonText;
+    forced-color-adjust: none;
+    &:is(:hover, :focus-visible) {
+      border-color: Highlight;
+    }
+    &:focus-visible {
+      outline: 2px solid Highlight;
+      outline-offset: 4px;
+    }
+    &:not([data-state="asleep"]) {
+      --wake-light: Highlight;
+    }
+    :is(.wake-button-halo, .wake-button-spread) {
+      display: none;
+    }
+    .wake-button-cap {
+      background: none;
+      box-shadow: none;
+    }
+    .wake-button-symbol {
+      stroke: ButtonText;
+      filter: none;
+      opacity: 1;
+    }
+    .wake-button-breath {
+      animation: none;
+    }
+    .wake-button-orbit::before {
+      background: conic-gradient(transparent 40%, Highlight 60%);
+    }
+    .wake-button-orbit::after {
+      display: none;
+    }
+  }
+}
+@keyframes wake-orbit {
+  to {
+    transform: rotate(1turn);
+  }
+}
+@keyframes wake-breath {
+  0%,
+  100% {
+    opacity: 0.55;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+@keyframes wake-close {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@keyframes wake-spread {
+  0% {
+    opacity: 0;
+    transform: scale(1);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(11);
+  }
+}
+/* A theme gives the button its own colours, and the scene its ground instead of the space of Orbis. */
+:root[data-orbis-theme] .wake-button.wake-button.wake-button {
+  --wake-light: color-mix(in srgb, var(--theme-accent, var(--desktop-preset-tint, #8ba6ce)) 76%, var(--workspace-heading-ink, white));
+  --wake-glass: color-mix(in srgb, var(--theme-surface, #0c1016) 82%, transparent);
+  --wake-ink: var(--theme-ink, var(--desktop-base-ink, #cfd6de));
+  --wake-lit: color-mix(in srgb, var(--theme-accent, white) 88%, var(--theme-ink, white));
+  --wake-spark: var(--wake-light);
+  --wake-track: var(--workspace-heading-ink, #edf0f3);
+}
+:root[data-orbis-theme] .recovery-scene:has(> [data-wake]) {
+  background: var(--desktop-wallpaper-base, #06090e);
+  > .orbit-sky,
+  &::before {
+    display: none;
+  }
+  .modal-title,
+  .recovery-scene-detail {
+    color: var(--workspace-heading-ink, #edf0f3);
+  }
+}
+
+/* Everything below the button has its room from the start, so a reason or a second way moves nothing. */
+.orbis-dialog-content.recovery-scene[data-variant]:has([data-wake]) {
+  justify-content: safe center;
+}
+.recovery-scene[data-variant] .recovery-scene-content[data-wake] {
+  --wake-size: 152px;
+  align-content: start;
+  max-height: none;
+  height: calc(var(--wake-size) + 1.2 * var(--recovery-title-size) + 3 * var(--recovery-content-gap) + 2.85rem + 44px + 3rem);
+  padding-block: 1.5rem;
+  overflow: visible;
+}
