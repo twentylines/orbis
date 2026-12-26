@@ -267,6 +267,6 @@ export class AssistantController {
     const userId = person(request);
     const session = request.dashboardSessionId ?? request.cookies?.[SESSION_COOKIE_NAME];
     const current = () => typeof session === 'string' && this.cache.get(`session:${session}`) === String(userId);
-    return requestStream(this.assistant.live(id, userId), request, response, current, this.events.shutdownEvents());
+    return requestStream(this.assistant.live(id, userId, request.query.delta === '1'), request, response, current, this.events.shutdownEvents());
   }
 }

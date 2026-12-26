@@ -2,13 +2,13 @@ import { AssistantRunner } from '../assistant-runner';
 import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { of } from 'rxjs';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { AssistantOverview } from '../assistant-overview';
 
 it('projects a bounded, account-specific summary from existing dashboard reads', () => {
   const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
-  const record = (path: string, value: unknown, method = 'GET') => {
-    const request = { method, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
+  const record = (path: string, value: unknown, method = 'GET', agent?: object) => {
+    const request = { method, agent, path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
     overview
       .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => of(value) })
       .subscribe();
@@ -30,6 +30,29 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
       { status: 'failed', createdAt: 12 },
     ],
   });
+  record('system/load', { diskStatus: 'current', diskSize: 40, percentUsed: 18, memoryTotal: 8, percentUsedMemory: 34, private: 'raw' });
+  record('system/platform-access', { state: 'connected', dashboard: 'ready', dashboardUrl: 'https://me:raw@node.test/?key=raw' });
+  record('apps/installed', { installed: [] }, 'GET', { name: 'Assistant' });
+  const snapshot = overview.snapshot(1) ?? '';
+  expect(Buffer.byteLength(snapshot)).toBeLessThanOrEqual(1800);
+  expect(snapshot).not.toMatch(/raw|demo12|observedAt/);
+  expect(JSON.parse(snapshot)).toMatchObject({
+    moreApps: true,
+    load: { diskGiB: 40, memoryGiB: 8 },
+    tailscale: 'connected',
+    warnings: [['demo:store', 'backup', 'failed']],
+  });
+  expect(snapshot).toContain('http://10.0.0.7:9000/');
+  expect(overview.snapshot(2)).not.toMatch(/demo0|warnings|diskGiB/);
+  record('system/load', { diskStatus: 'refreshing', diskSize: 40 });
+  expect(overview.snapshot(1)).not.toContain('diskGiB');
+  const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 31000);
+  try {
+    expect(overview.snapshot(1)).not.toMatch(/demo0|warnings|diskGiB|connected/);
+    expect(overview.read(1)).toHaveProperty('apps');
+  } finally {
+    clock.mockRestore();
+  }
   const result = JSON.stringify(overview.read(1));
   expect(result).toContain('http://10.0.0.7:9000/');
   expect(result).toContain('graphite');

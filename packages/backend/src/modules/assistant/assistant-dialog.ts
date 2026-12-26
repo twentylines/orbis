@@ -24,7 +24,7 @@ export const dialogs: Record<string, InsideTool> = {
   },
   show_view: {
     description:
-      'Use source alone to read and draw in one call. For a disk use source "storage", optionally with folder or mount (storage). For custom bars or facts send title, kind and rows. Otherwise read get_widget_guide topic "answer" for templates. Reuse id to replace.',
+      'Use source alone to read and draw in one call. For a disk use source "storage", optionally with folder or mount (storage). For custom bars or facts send title, kind and rows. Otherwise read tool.get_widget_guide topic "answer" for templates. Reuse id to replace.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
       source: { type: 'string', enum: viewSources },
@@ -158,7 +158,7 @@ export function setupGuide(app: unknown) {
       ? guides[key as keyof typeof guides]
       : 'Check the first-run page and installed version. Do not guess write paths.'
     : Object.values(guides).join('\n');
-  return `Use get_app for repository and fields. Use app_request {app,method,path,json} on the internal port. Use app_places for ports. Replace ref with a generate_secret result for that app. Verify before writing and skip completed steps.\n${selected}`;
+  return `Use the returned repository and fields or read get_app. Use app_request {app,method,path,json} on the internal port. Use app_places for ports. Replace ref with a generate_secret result for that app. Verify before writing and skip completed steps.\n${selected}`;
 }
 export const describeInside = ([name, { description, input, required }]: [string, InsideTool]) => ({
   name,

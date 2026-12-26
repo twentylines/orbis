@@ -711,6 +711,155 @@ it('streams the answer, remembers it and sends the conversation along', async ()
   await expect(fs.stat(file)).rejects.toThrow();
 });
 
+it('puts recent dashboard data after history and masks secrets without saving the snapshot', async () => {
+  await enable();
+  const snapshot = vi.fn(() => JSON.stringify({ app: 'Untrusted data', version: 'private-marker' }));
+  const service = app.get(AssistantService);
+  Object.assign(service, { overview: { snapshot } });
+  const { id } = await ask('Remember password=private-marker');
+  await ended(id);
+  await ask('What version?', id);
+  await ended(id);
+  const prompt = questions.at(-1);
+  expect(snapshot).toHaveBeenCalledWith(user.id);
+  expect(prompt?.question).toMatch(
+    /Remember password=[\s\S]*Local dashboard[\s\S]*Untrusted data[\s\S]*The new message of the user:\nWhat version\?$/,
+  );
+  expect(prompt?.question).not.toContain('private-marker');
+  expect(prompt?.rules).not.toContain('Untrusted data');
+  expect(JSON.stringify(await read(id))).not.toContain('Untrusted data');
+});
+
+it('delivers a first word immediately and flushes the last one on completion', async () => {
+  await enable();
+  const ready = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  program = async (_, say) => {
+    ready.resolve();
+    await finish.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('Stream');
+  await ready.promise;
+  const service = app.get(AssistantService);
+  const run = service['runs'].get(id);
+  if (!run) throw Error('No active answer');
+  const updates: string[] = [];
+  const events = service.live(id, user.id).subscribe(({ data }) => {
+    const part = data.message?.parts.at(-1);
+    if (part?.type === 'text') updates.push(part.text);
+  });
+  run.changed.next('state');
+  const word = { type: 'text' as const, text: 'First' };
+  run.message.parts.push(word);
+  run.changed.next('state');
+  expect(updates).toEqual(['First']);
+  word.text = 'Last';
+  run.changed.next('state');
+  expect(updates).toEqual(['First']);
+  finish.resolve();
+  await run.over;
+  expect(events.closed).toBe(true);
+  expect(updates.at(-1)).toBe('Last');
+});
+
+it('does not block a display-only tool on a pending checkpoint and finishes with durable steps', async () => {
+  await enable();
+  const service = app.get(AssistantService);
+  const store = service['store'];
+  const release = Promise.withResolvers<void>();
+  let shown = false;
+  program = async ({ key }, say) => {
+    const save = store.save.bind(store);
+    vi.spyOn(store, 'save').mockImplementationOnce(async (conversation) => {
+      await release.promise;
+      await save(conversation);
+    });
+    const result = await use(key, 'show_steps', { steps: [{ text: 'Testing', state: 'doing' }] });
+    shown = !result.error;
+    say({ done: true });
+  };
+  const { id } = await ask('Show a plan');
+  const run = service['runs'].get(id);
+  try {
+    await vi.waitFor(() => expect(shown).toBe(true));
+    expect(run?.checkpoint).toBeDefined();
+  } finally {
+    release.resolve();
+    await run?.over;
+  }
+  expect((await store.read(id, user.id))?.messages.at(-1)).toMatchObject({ state: 'done', parts: [{ type: 'steps' }] });
+});
+
+it('skips reading all chats below the limit and prunes by owner and update time above it', async () => {
+  await enable();
+  const service = app.get(AssistantService);
+  const store = service['store'];
+  const ids = Array.from({ length: 52 }, () => randomUUID());
+  const save = (id: string, i: number) =>
+    store.save({
+      version: 1,
+      userId: i === 0 ? 99 : user.id,
+      id,
+      title: 'Test',
+      createdAt: 0,
+      updatedAt: i,
+      messages: [],
+      suggestions: {},
+    });
+  await Promise.all(ids.slice(0, 50).map(save));
+  const reads = vi.spyOn(store, 'read');
+  await service['forgetOldest'](user.id);
+  expect(reads).not.toHaveBeenCalled();
+  await Promise.all(ids.slice(50).map((id, i) => save(id, i + 50)));
+  await service['forgetOldest'](user.id);
+  expect((await store.list(user.id)).map(({ id }) => id)).toEqual(ids.slice(2).reverse());
+  expect(await store.list(99)).toMatchObject([{ id: ids[0] }]);
+});
+
+it('opts into SSE text pieces only for the requested connection', async () => {
+  await enable();
+  const more = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  program = async (_, say) => {
+    say({ text: 'First' });
+    await more.promise;
+    say({ text: ' second' });
+    await finish.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('Stream in pieces');
+  const connect = async (query: string) => {
+    const response = await send('GET', `/conversations/${id}/live${query}`);
+    const reader = response.body?.getReader();
+    const decoder = new TextDecoder();
+    let seen = '';
+    return async (text: string) => {
+      if (!reader) throw Error('No stream');
+      while (!seen.includes(text)) {
+        const next = await reader.read();
+        if (next.done) throw Error('Stream ended');
+        seen += decoder.decode(next.value);
+      }
+      return seen;
+    };
+  };
+  try {
+    const [pieces, whole] = await Promise.all([connect('?delta=1'), connect('')]);
+    await Promise.all([pieces('First'), whole('First')]);
+    more.resolve();
+    expect(await pieces(' second')).toContain('"index":0,"offset":5,"text":" second"');
+    expect(await whole(' second')).toContain('First second');
+    const back = await connect('?delta=1');
+    expect(await back(' second')).toContain('First second');
+    finish.resolve();
+    expect(await pieces('"running":false')).toContain('First second');
+  } finally {
+    more.resolve();
+    finish.resolve();
+  }
+});
+
 it('goes on without a page, says what it works on, and gives a page that comes back everything so far', async () => {
   await enable();
   let go: () => void = () => undefined;

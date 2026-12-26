@@ -165,8 +165,10 @@ export class AssistantStore {
       const saved: Preferences = { rootAt, windows, ...(choice && { choice }), favourites, mode, fullAt, unattendedAt };
       if (!edit) return saved;
       const next = edit(saved);
+      const text = JSON.stringify(next);
+      if (text === file?.bytes.toString()) return next;
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
-      await writePrivateFile(this.file(id), JSON.stringify(next));
+      await writePrivateFile(this.file(id), text);
       return next;
     });
   }
@@ -204,9 +206,10 @@ export class AssistantStore {
   waiting = async () =>
     (await this.saved()).filter(({ suggestions }) => Object.values(suggestions).some((one) => !one.stage || one.stage === 'review'));
 
-  async list(userId: number) {
+  async list(userId: number, skipUpTo = 0) {
     const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
-    const ids = names.flatMap((name) => (name.endsWith('.json') ? [name.slice(0, -5)] : []));
+    const ids = names.flatMap((name) => (name.endsWith('.json') && UUID_V4.test(name.slice(0, -5)) ? [name.slice(0, -5)] : []));
+    if (ids.length <= skipUpTo) return [];
     const found = await Promise.all(ids.map((id) => this.read(id, userId, false).catch(() => null)));
     return found
       .filter((item) => item !== null)

@@ -27,6 +27,7 @@ function explained(status: number, message: string) {
 
 export class AgentApi {
   historyReviewId?: string;
+  private pendingApp?: { path: string; read: Promise<unknown> };
   constructor(
     private readonly port: number,
     readonly userId: number,
@@ -39,7 +40,10 @@ export class AgentApi {
 
   /** Uses the same route as the dashboard, so its checks, locks and maintenance gate all apply. */
   async call(method: Method, path: string, body?: unknown, extra: Headers = {}): Promise<unknown> {
-    if (method !== 'GET') await this.beforeWrite?.();
+    if (method !== 'GET') {
+      this.pendingApp = undefined;
+      await this.beforeWrite?.();
+    }
     const origin = `http://127.0.0.1:${this.port}`;
     const multipart = body instanceof FormData;
     const timeout = AbortSignal.timeout(path === '/api/system/platform-access/apps' ? 1500 : 5 * 60_000);
@@ -69,7 +73,14 @@ export class AgentApi {
   }
 
   get(route: string, values?: Record<string, unknown>, query?: Query) {
-    return this.call('GET', apiPath(route, values, query));
+    const path = apiPath(route, values, query);
+    if (!this.inside || route !== '/apps/:urn') return this.call('GET', path);
+    if (this.pendingApp?.path === path) return this.pendingApp.read;
+    const read = this.call('GET', path).finally(() => {
+      if (this.pendingApp?.read === read) this.pendingApp = undefined;
+    });
+    this.pendingApp = { path, read };
+    return read;
   }
   post(route: string, values?: Record<string, unknown>, body: unknown = {}, headers?: Headers, query?: Query) {
     return this.call('POST', apiPath(route, values, query), body, headers);

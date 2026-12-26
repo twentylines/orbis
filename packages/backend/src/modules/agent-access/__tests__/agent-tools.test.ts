@@ -1,6 +1,6 @@
 import { fromPartial } from '@total-typescript/shoehorn';
 import { expect, it, vi } from 'vitest';
-import type { AgentApi } from '../agent-api';
+import { AgentApi } from '../agent-api';
 import { checkInput } from '../agent-input';
 import { ToolError } from '../agent-input';
 import { agentEffects, planOf } from '../agent-effects';
@@ -30,6 +30,22 @@ const run = async (name: string, input: Record<string, unknown>, targets?: Targe
   await tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api, targets, logs: vi.fn() }));
   return sent;
 };
+
+it('shares concurrent app reads within one plan and refreshes the installation for each new check', async () => {
+  const api = new AgentApi(1, 3, { name: 'Assistant', rights: [] }, (key) => key);
+  const read = vi.spyOn(api, 'call');
+  const plan = () => planOf('control_app', { app, action: 'stop' }, api);
+  for (const id of [1, 2]) {
+    read.mockResolvedValueOnce({ app: { id, createdAt: id }, info: { urn: app }, metadata: {} });
+    expect((await plan()).targets).toEqual([{ app, id, createdAt: id }]);
+    expect(read).toHaveBeenCalledTimes(id);
+  }
+  read.mockRejectedValueOnce(new Error('unavailable'));
+  await expect(plan()).rejects.toThrow('unavailable');
+  read.mockResolvedValueOnce({ app: null, info: { urn: app }, metadata: {} });
+  await expect(plan()).rejects.toThrow('not installed');
+  expect(read).toHaveBeenCalledTimes(4);
+});
 
 it.each([
   ['cancel_task', { app, task }, ['POST', '/app-lifecycle/:urn/jobs/:task/cancel', { urn: app, task }]],

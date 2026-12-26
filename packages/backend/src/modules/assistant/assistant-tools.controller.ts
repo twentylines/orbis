@@ -1,29 +1,21 @@
 import { isAppTool } from './assistant-apps';
 import { pairedTool } from './assistant-peer';
-import { dialogs, dialog, describeInside } from './assistant-dialog';
-import { isPower, powerActions, powerPlan } from './assistant-power';
+import { dialogs, dialog } from './assistant-dialog';
+import { isPower, powerPlan } from './assistant-power';
 import { isRecord } from '@/common/values';
 import { BadRequestException, Body, Controller, Post, Req, Res, UnauthorizedException } from '@nestjs/common';
 import { ApiExcludeEndpoint } from '@nestjs/swagger';
 import type { Request, Response } from 'express';
 import { AgentApi } from '../agent-access/agent-api';
-import { checkInput, objectSchema, ToolError } from '../agent-access/agent-input';
+import { checkInput, ToolError } from '../agent-access/agent-input';
 import { resultText } from '../agent-access/result-text';
 import { hidePaths, hideSecretLines, hideSecretsDeep } from '../agent-access/agent-secrets';
 import { conversationKeys } from '../agent-access/conversation-keys';
 import { McpService, MCP_VERSIONS } from '../agent-access/mcp.service';
-import { themeTools } from '../agent-access/theme-tools';
+import { catalogue, publication, target, save } from './assistant-catalogue';
 import { UserRepository } from '../user/user.repository';
-import { isReview, reviews } from './assistant-appearance';
+import { isReview } from './assistant-appearance';
 
-const target = { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } } as const;
-const publication = { ...target, version: { type: 'string', enum: ['draft', 'installed'] }, notes: { type: 'string', maxLength: 2000 } } as const;
-const save = themeTools.save_theme_draft;
-const diagnostics: Record<string, string> = {
-  disk_use: 'Raw disk diagnostics, categories and scan progress. For disk or folder questions use show_view source storage directly.',
-  disk_overview: 'Devices, partitions, filesystem types, labels, UUIDs and mounts. For space use show_view source storage.',
-  get_server: 'IP, HTTPS and diagnostics. For status, hardware or reachability use show_view source server directly.',
-};
 @Controller('assistant/tools')
 export class AssistantToolsController {
   constructor(
@@ -145,52 +137,7 @@ export class AssistantToolsController {
       isRecord(reply.result) &&
       Array.isArray(reply.result.tools)
     ) {
-      reply.result.tools.push(...Object.entries(dialogs).map(describeInside));
-      reply.result.tools.push({
-        name: 'save_theme_draft',
-        description:
-          'Save a new theme for review. To edit an installed theme, first clone_theme, then send new rules as addCss with onto for that draft and its digest as replaces. Keep its id, author and licence.',
-        inputSchema: objectSchema(save?.input ?? {}),
-      });
-      if ((await this.users.getFirstOperator())?.id === agent.userId)
-        reply.result.tools.push({
-          name: 'publish_theme',
-          description:
-            'Only when asked, request approval to publish a theme saved in this conversation. Use draft by default. Without GitHub, prepare a ZIP for the owner.',
-          inputSchema: objectSchema(publication, ['id']),
-        });
-      for (const [name, power] of Object.entries(powerActions))
-        if (name !== 'restart_server')
-          reply.result.tools.push({
-            name,
-            title: power.title,
-            description: `Ask for a separate confirmation. ${power.effect} ${power.resume} Wait for Orbis to report the outcome.`,
-            inputSchema: objectSchema({}),
-          });
-      for (const [name, title] of Object.entries(reviews))
-        if (name !== 'activate_theme')
-          reply.result.tools.push({
-            name,
-            description: `Ask the person to ${title}.${name === 'install_theme' ? ' Then choose_look puts it on.' : ''}`,
-            inputSchema: objectSchema(target, ['id']),
-          });
-      for (const tool of reply.result.tools)
-        if (pairedTool(tool.name)) {
-          tool.inputSchema.properties = {
-            ...tool.inputSchema.properties,
-            server: { type: 'string', maxLength: 64, description: 'Paired server name or id. Omit for this server.' },
-          };
-        }
-      reply.result.tools.push({
-        name: 'list_servers',
-        description: 'List paired servers, addresses, roles, online status, versions and incoming assistant permissions.',
-        inputSchema: objectSchema({ server: { type: 'string', maxLength: 64 } }),
-      });
-      reply.result.tools = reply.result.tools.map(({ name, description, inputSchema }) => ({
-        name,
-        description: diagnostics[name] ?? description,
-        inputSchema,
-      }));
+      reply.result.tools = catalogue(reply.result.tools, (await this.users.getFirstOperator())?.id === agent.userId);
     }
     return reply ? response.status(200).json(reply) : response.status(202).end();
   }
