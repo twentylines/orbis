@@ -31,6 +31,15 @@
   min-width: 0;
   max-width: 100%;
 }
+body:has(.theme-shell) .orbis-app-launcher {
+  --window-edge: 4px;
+  max-width: none;
+}
+@media (pointer: coarse) {
+  body:has(.theme-shell) .orbis-app-launcher {
+    --window-edge: 7px;
+  }
+}
 .shell-control {
   appearance: none;
   min-width: 0;

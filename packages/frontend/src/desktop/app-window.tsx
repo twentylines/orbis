@@ -367,7 +367,8 @@ export function AppWindow({
     flightAnimation.current?.cancel();
     placementAnimation.current?.cancel();
     if (from.x === next.x && from.y === next.y && from.width === next.width && from.height === next.height) return;
-    placementAnimation.current = panel.current.animate(
+    const element = panel.current;
+    const animation = element.animate(
       [
         {
           transform: `translate(${from.x - next.x}px, ${from.y - next.y}px) scale(${from.width / next.width}, ${from.height / next.height})`,
@@ -376,6 +377,13 @@ export function AppWindow({
       ],
       { duration: 300, easing: 'cubic-bezier(.2,.76,.22,1)' },
     );
+    placementAnimation.current = animation;
+    // The browser keeps the cursor of whatever passes under a resting pointer, so no edge may fly past it.
+    element.dataset.placing = '';
+    const landed = () => {
+      if (placementAnimation.current === animation) delete element.dataset.placing;
+    };
+    animation.finished.then(landed, landed);
   }, [mode, area, hidden, geometry.bounds, geometry.gestureKind, status]);
 
   const discard = (action: () => void) => discardThen([request], action);

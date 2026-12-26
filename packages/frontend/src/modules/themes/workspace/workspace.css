@@ -1,5 +1,11 @@
-.desktop.page-workspace {
+/* The windows of apps stand outside of this element. Were it a layer of its own, every page window would stay behind them. */
+.desktop.page-workspace[data-desktop-wallpaper]:has(*) {
   isolation: auto;
+}
+.page-workspace > .desktop-wallpaper-layer {
+  z-index: 0;
+}
+.desktop.page-workspace {
   display: grid;
   grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
   box-sizing: border-box;
@@ -119,6 +125,12 @@
 .page-window-resize:is([data-edge="ne"], [data-edge="nw"], [data-edge="se"], [data-edge="sw"]) {
   width: 14px;
   height: 14px;
+}
+.page-window-resize[data-edge="ne"] {
+  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 50%, 0 50%);
+}
+.page-window-resize[data-edge="nw"] {
+  clip-path: polygon(0 0, 100% 0, 100% 50%, 50% 50%, 50% 100%, 0 100%);
 }
 .page-window-resize[data-edge^="n"] {
   top: -4px;
