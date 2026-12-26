@@ -2,6 +2,24 @@ import { useContext } from 'react';
 import { ClusterContext } from './cluster-context';
 import type { Cluster, ClusterServer } from './cluster';
 
+/** Equal servers all manage each other, so each of them sees itself as the one in charge. A managed one sees only itself. */
+export function seenFromHere(cluster: Cluster): Cluster {
+  const { role, admin, servers } = cluster;
+  const isMain = role === 'admin';
+  const paired = servers.filter(({ local }) => !local);
+  if (role !== 'member') return { ...cluster, isMain, others: paired };
+  if (cluster.arrangement === 'equal' && paired.length)
+    return {
+      ...cluster,
+      isMain,
+      others: paired,
+      role: 'admin',
+      servers: servers.map((server) => ({ ...server, role: server.local ? 'admin' : 'member' })),
+    };
+  const others: ClusterServer[] = paired.length || !admin ? paired : [{ ...admin, url: '', role: 'admin', local: false }];
+  return { ...cluster, isMain, others, servers: servers.filter(({ local }) => local) };
+}
+
 /** The servers whose apps can be opened from this one. A member knows only its admin server, and only by what that one sent. */
 export function pairedServers(cluster: Cluster | undefined): ClusterServer[] {
   if (cluster?.role === 'admin') return cluster.servers.filter((server) => !server.local);

@@ -544,6 +544,13 @@ output.ask-compaction::after,
   font-weight: inherit;
   overflow-wrap: anywhere;
 }
+.ask-permission-top > span:last-child:not(.ask-icon) {
+  flex: none;
+  margin-inline-start: auto;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  font-weight: 500;
+}
 .ask-permission dl {
   display: grid;
   grid-template-columns: fit-content(40%) minmax(0, 1fr);
@@ -949,6 +956,9 @@ output.ask-compaction::after,
 .ask-mode {
   flex-wrap: wrap;
 }
+.ask-mode > .ask-efforts.orbis-selection-group {
+  grid-auto-columns: auto;
+}
 .ask-mode > p {
   flex-basis: 100%;
   min-height: 2.6em;
@@ -957,6 +967,16 @@ output.ask-compaction::after,
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.3;
+}
+.ask-mode > form {
+  display: grid;
+  flex-basis: 100%;
+  gap: 10px;
+}
+.ask-mode > form > p {
+  margin: 0;
+  color: var(--desktop-negative);
+  font-size: 0.8125rem;
 }
 :is(.ask-layer, .ask-models) :is(button, [tabindex]):focus-visible {
   outline: 2px solid var(--desktop-focus);

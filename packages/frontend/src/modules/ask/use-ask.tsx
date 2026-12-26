@@ -189,6 +189,10 @@ export function useAsk({
     onError: (_error, _next, before) => setWishedMode(before),
     onSettled: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
   });
+  const allowUnattended = async (credentials: { password: string; totpCode?: string }) => {
+    await requestJson('/api/assistant/unattended', { body: { allow: true, ...credentials }, timeout: 20_000, refused });
+    changeMode.mutate('unattended');
+  };
   /** Outside of the query cache, so that a private value is gone as soon as it was sent. */
   const answer = async (request: AssistantRequest, given: RequestAnswer) => {
     setBusy(request.id, true);
@@ -465,6 +469,9 @@ export function useAsk({
     reveal,
     mode,
     allowsFull: status.data?.allowsFull === true,
+    allowsUnattended: status.data?.allowsUnattended === true,
+    allowUnattended,
+    paired: Boolean(cluster?.data?.others?.length),
     chooseMode: changeMode.mutate,
     stop: () => stop.mutate(),
     stopping: stop.isPending,

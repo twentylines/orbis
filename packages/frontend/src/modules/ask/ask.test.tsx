@@ -209,11 +209,12 @@ it('keeps what was written when an answer breaks off, and says why', () => {
   expect(screen.getByRole('alert').textContent).toContain('reached the limit');
 });
 
-const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', model: 'opus', effort: 'high' }])) => {
+const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', model: 'opus', effort: 'high' }]), paired = false) => {
   const choose = vi.fn();
   const favour = vi.fn();
   const close = vi.fn();
   const mode = vi.fn();
+  const allow = vi.fn(async () => undefined);
   if (!choice) throw new Error('No model');
   render(
     <AskModels
@@ -221,6 +222,9 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       choice={choice}
       mode="ask"
       allowsFull={false}
+      allowsUnattended={false}
+      paired={paired}
+      onUnattended={allow}
       onMode={mode}
       favourites={[{ program: 'codex:1', model: 'astra' }]}
       open
@@ -232,7 +236,7 @@ const picker = (choice = usableChoice([claude, codex], [{ program: 'claude:1', m
       onGone={vi.fn()}
     />,
   );
-  return { choose, favour, close, mode };
+  return { choose, favour, close, mode, allow };
 };
 
 it('picks a model with the keyboard and drops an effort that it does not have', async () => {
@@ -275,6 +279,28 @@ it('gives full access only after a second press that says what it means', async 
   expect(mode).toHaveBeenCalledWith('full');
   await user.click(screen.getByRole('radio', { name: 'Auto' }));
   expect(mode).toHaveBeenLastCalledWith('auto');
+});
+
+it('offers unattended only with a paired server and asks for the password first', async () => {
+  const user = userEvent.setup();
+  picker();
+  expect(screen.queryByRole('radio', { name: 'Unattended' })).toBeNull();
+  cleanup();
+  const { mode, allow } = picker(undefined, true);
+  await user.click(screen.getByRole('radio', { name: 'Unattended' }));
+  expect(mode).not.toHaveBeenCalled();
+  allow.mockRejectedValueOnce(new Error('The password is wrong.'));
+  await user.type(screen.getByLabelText('Your password'), 'lab-password');
+  await user.click(screen.getByRole('button', { name: 'Allow unattended' }));
+  expect((await screen.findByRole('alert')).textContent).toBe('The password is wrong.');
+  await user.click(screen.getByRole('button', { name: 'Allow unattended' }));
+  expect(allow).toHaveBeenLastCalledWith({ password: 'lab-password' });
+  await waitFor(() => expect(screen.queryByLabelText('Your password')).toBeNull());
+});
+
+it('names the paired server on which something will happen', () => {
+  chat([message([action({ title: 'Restart Jellyfin', server: { id: 's2', name: 'Hades' } })])]);
+  expect(screen.getByRole('region', { name: 'Restart Jellyfin on Hades' }).textContent).toContain('On Hades');
 });
 
 it('shows the plan, what ran without a question, and what the next step is', async () => {

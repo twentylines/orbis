@@ -39,7 +39,7 @@ export function AssistantSettings() {
   });
   const full = useMutation({
     meta: { invalidates: false },
-    mutationFn: () => requestJson('/api/assistant/full', { body: { allow: false }, timeout: 20_000, refused }),
+    mutationFn: (kind: 'full' | 'unattended') => requestJson(`/api/assistant/${kind}`, { body: { allow: false }, timeout: 20_000, refused }),
     onSuccess: () => client.invalidateQueries({ queryKey: assistantStatus.queryKey }),
   });
   const choose = useMutation({
@@ -108,7 +108,10 @@ export function AssistantSettings() {
         disabled={!data || change.isPending}
         onCheckedChange={(enabled) => change.mutate(enabled)}
       />
-      {data?.allowsFull ? <Switch label="Allow full access" checked disabled={full.isPending} onCheckedChange={() => full.mutate()} /> : null}
+      {data?.allowsFull ? <Switch label="Allow full access" checked disabled={full.isPending} onCheckedChange={() => full.mutate('full')} /> : null}
+      {data?.allowsUnattended ? (
+        <Switch label="Allow unattended" checked disabled={full.isPending} onCheckedChange={() => full.mutate('unattended')} />
+      ) : null}
       {full.error ? <InlineFeedback>{full.error.message}</InlineFeedback> : null}
       {change.error ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
       {choose.error ? <InlineFeedback>{choose.error.message}</InlineFeedback> : null}

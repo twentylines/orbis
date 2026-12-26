@@ -181,7 +181,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
   color: var(--tblr-btn-hover-color, var(--desktop-ink));
   border-color: var(--desktop-accent);
 }
-body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger):is(:hover, :focus-visible) {
+body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-danger, .btn-warning):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, var(--desktop-surface));
 }
 .orbis-dialog-content .orbis-dialog-close:focus-visible {

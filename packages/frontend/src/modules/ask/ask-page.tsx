@@ -11,7 +11,7 @@ import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
-import { effortName, modelsOf, modes } from './ask-models';
+import { effortName, modelsOf, modesFor } from './ask-models';
 import { askSections } from './ask-sections';
 import { onQuestion, takeQuestion } from './ask-window';
 import { Whole } from './ask-whole';
@@ -286,7 +286,7 @@ function Context({ ask: { context, working, compact } }: { ask: Ask }) {
 }
 
 /** Full access is only given in the settings or in the top bar, where it is explained. */
-function Mode({ ask: { mode, allowsFull, chooseMode, choice } }: { ask: Ask }) {
+function Mode({ ask: { mode, allowsFull, allowsUnattended, paired, chooseMode, choice } }: { ask: Ask }) {
   if (!choice) return null;
   return (
     <Select value={mode} onValueChange={(next) => chooseMode(next as typeof mode)}>
@@ -294,7 +294,7 @@ function Mode({ ask: { mode, allowsFull, chooseMode, choice } }: { ask: Ask }) {
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {modes
+        {modesFor(paired && allowsUnattended, mode)
           .filter(({ id }) => id !== 'full' || allowsFull || mode === 'full')
           .map(({ id, name }) => (
             <SelectItem key={id} value={id}>
