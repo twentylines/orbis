@@ -579,10 +579,8 @@ export function AskBarLayer({
               open={counting}
               busy={ask.working}
               onOpen={setCounting}
-              onCompact={() => {
-                setCounting(false);
-                ask.compact();
-              }}
+              compacting={ask.compacting}
+              onCompact={ask.compact}
             />
           ) : null}
           {ask.ai && ask.choice ? (

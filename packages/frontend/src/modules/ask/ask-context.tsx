@@ -1,7 +1,9 @@
 import { IconAlertTriangle, IconChevronDown, IconFold, IconX } from '@tabler/icons-react';
 import type { AssistantCompaction, AssistantContext, AssistantQueued } from '@runtipi/common/schemas/assistant';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Markdown } from '@/components/markdown/markdown';
+import { prefersReducedMotion } from '@/desktop/motion-setting';
+import { frameSeconds, Spring } from '@/desktop/spring';
 import { withoutSecrets } from './ask-agent';
 import { AskSpinner } from './ask-doing';
 
@@ -15,11 +17,34 @@ const shareOf = ({ used, size }: AssistantContext) => Math.min(1, size > 0 ? use
 export const contextShare = (context: AssistantContext) => `${Math.round(shareOf(context) * 100)}%`;
 export const contextWords = (context: AssistantContext) => `${context.isEstimate ? '~' : ''}${tokens(context.used)} of ${tokens(context.size)}`;
 
+/** Runs from the number before to the new one, and rests while `held`. */
+function useCount(target: number, held: boolean) {
+  const [value, setValue] = useState(target);
+  const shown = useRef(target);
+  useLayoutEffect(() => {
+    if (held || shown.current === target) return;
+    const start = shown.current;
+    const spring = new Spring(0, 60, 15);
+    spring.target = 1;
+    let last = performance.now();
+    let frame = requestAnimationFrame(function step(now) {
+      const goes = spring.step(frameSeconds(now, last), prefersReducedMotion());
+      last = now;
+      shown.current = goes ? start + (target - start) * spring.value : target;
+      setValue(shown.current);
+      if (goes) frame = requestAnimationFrame(step);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [target, held]);
+  return value;
+}
+
 /** How full the context window is. A press unfolds the numbers and the button beside it. */
 export function AskContext({
   context,
   open,
   busy,
+  compacting,
   onOpen,
   onCompact,
 }: {
@@ -27,11 +52,33 @@ export function AskContext({
   open: boolean;
   /** An answer is being written, so nothing can be summarised now. */
   busy: boolean;
+  compacting: boolean;
   onOpen: (open: boolean) => void;
   onCompact: () => void;
 }) {
+  // The ring finishes its turn, then the number runs down, and the button only comes back once the box is closed.
+  const [stage, setStage] = useState<'rest' | 'turn' | 'count'>(compacting ? 'turn' : 'rest');
+  if (compacting && stage !== 'turn') setStage('turn');
+  const turning = stage === 'turn';
+  const used = useCount(context.used, turning);
+  const now = { ...context, used };
+  const close = useRef(onOpen);
+  close.current = onOpen;
+  useEffect(() => {
+    if (compacting || stage === 'rest') return;
+    if (stage === 'turn') {
+      const timer = window.setTimeout(() => setStage('count'), prefersReducedMotion() ? 0 : 1000);
+      return () => window.clearTimeout(timer);
+    }
+    const closes = window.setTimeout(() => close.current(false), 1500);
+    const rests = window.setTimeout(() => setStage('rest'), 2000);
+    return () => {
+      window.clearTimeout(closes);
+      window.clearTimeout(rests);
+    };
+  }, [compacting, stage]);
   return (
-    <span className="ask-context" data-open={open || undefined}>
+    <span className="ask-context" data-open={open || undefined} data-compacting={turning || undefined} data-folded={stage !== 'rest' || undefined}>
       <button
         type="button"
         aria-expanded={open}
@@ -39,18 +86,35 @@ export function AskContext({
         onMouseDown={(event) => event.preventDefault()}
         onClick={() => onOpen(!open)}
       >
-        <svg width="20" height="20" viewBox="0 0 20 20" fill="none" strokeWidth="3" aria-hidden="true">
+        <svg
+          width="20"
+          height="20"
+          viewBox="0 0 20 20"
+          fill="none"
+          strokeWidth="3"
+          aria-hidden="true"
+          onAnimationIteration={() => !compacting && setStage('count')}
+        >
           <circle cx="10" cy="10" r="7.5" />
-          <circle cx="10" cy="10" r="7.5" pathLength="1" strokeDasharray={`${Math.max(0.02, shareOf(context))} 1`} transform="rotate(-90 10 10)" />
+          <circle
+            cx="10"
+            cy="10"
+            r="7.5"
+            pathLength="1"
+            strokeDasharray={`${turning ? 0.3 : Math.max(0.02, shareOf(context))} 1`}
+            transform="rotate(-90 10 10)"
+          />
         </svg>
       </button>
       <span className="ask-context-more" inert={!open}>
         <span>
-          <span>{contextWords(context)}</span>
-          <small>{contextShare(context)}</small>
-          <button type="button" disabled={busy} onMouseDown={(event) => event.preventDefault()} onClick={onCompact}>
-            Compact
-          </button>
+          <span>{contextWords(now)}</span>
+          <small>{contextShare(now)}</small>
+          <span className="ask-context-press" inert={stage !== 'rest'}>
+            <button type="button" disabled={busy && !turning} onMouseDown={(event) => event.preventDefault()} onClick={onCompact}>
+              Compact
+            </button>
+          </span>
         </span>
       </span>
     </span>

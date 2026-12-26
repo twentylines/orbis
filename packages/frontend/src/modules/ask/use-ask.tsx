@@ -456,6 +456,7 @@ export function useAsk({
     queued,
     context: view === 'chat' ? data?.context : undefined,
     compact: () => compact.mutate(),
+    compacting: compact.isPending || (data?.messages.at(-1)?.parts.some((part) => part.type === 'compaction' && part.state === 'running') ?? false),
     sendNow: (message: AssistantQueued) => release.mutate({ message, back: false }),
     takeBack: (message: AssistantQueued) => release.mutate({ message, back: true }),
     deciding,
