@@ -1,0 +1,41 @@
+/* Three tiles and one empty place: each slides into it in turn, so the place wanders round. */
+[data-icon="tiles"] > .ask-thinks-icon > i {
+  --step: 330ms;
+  top: 1px;
+  left: 0;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  animation: thinks-slide calc(var(--step) * 12) calc(var(--turn) * var(--step) * 4 - var(--step) * 12) infinite backwards;
+}
+[data-icon="tiles"] > .ask-thinks-icon > i:nth-child(2) {
+  translate: 11px 11px;
+}
+[data-icon="tiles"] > .ask-thinks-icon > i:nth-child(3) {
+  translate: 0 11px;
+}
+@keyframes thinks-slide {
+  0% {
+    translate: 0 0;
+    animation-timing-function: var(--ask-bounce);
+  }
+  16%,
+  25% {
+    translate: 11px 0;
+    animation-timing-function: var(--ask-bounce);
+  }
+  41%,
+  50% {
+    translate: 11px 11px;
+    animation-timing-function: var(--ask-bounce);
+  }
+  66%,
+  75% {
+    translate: 0 11px;
+    animation-timing-function: var(--ask-bounce);
+  }
+  91%,
+  100% {
+    translate: 0 0;
+  }
+}

@@ -1,0 +1,50 @@
+.ask-thinks {
+  display: flex;
+  justify-self: start;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  height: 32px;
+  margin: 0;
+  color: var(--desktop-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 32px;
+  transform-origin: 0 50%;
+  animation: ask-tile 480ms var(--ask-bounce) backwards;
+}
+.ask-thinks > span:last-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  animation: thinks-words 360ms ease-out;
+}
+.ask-thinks-icon {
+  position: relative;
+  flex: none;
+  width: 22px;
+  height: 22px;
+  transform-origin: 50% 100%;
+}
+.ask-thinks-icon > i {
+  position: absolute;
+  background: currentColor;
+}
+@keyframes thinks-words {
+  from {
+    opacity: 0.7;
+    translate: 0 3px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ask-thinks,
+  .ask-thinks * {
+    /* biome-ignore lint/complexity/noImportantStyles: Every sign stands still with reduced motion. */
+    animation: none !important;
+  }
+}
+:root[data-orbis-motion="reduced"] :is(.ask-thinks, .ask-thinks *) {
+  /* biome-ignore lint/complexity/noImportantStyles: Every sign stands still with reduced motion. */
+  animation: none !important;
+}

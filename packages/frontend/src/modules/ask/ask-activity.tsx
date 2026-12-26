@@ -19,6 +19,7 @@ import { ErrorDetails } from '@/components/error-details/error-details';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { AskSpinner } from './ask-doing';
 import { AskMark } from './ask-mark';
+import { AskThinks } from './ask-thinks';
 import {
   endings,
   type Kind,
@@ -235,10 +236,11 @@ function useGlide() {
   return line;
 }
 
-/** What happens at this moment, in a small copy of the bar with the same light running round it. */
+/** What happens at this moment. Themes keep the small copy of the bar with the light running round it. */
 export function Now({ step }: { step?: string }) {
   const words = useSteady(step ?? 'Thinking');
   const line = useGlide();
+  if (!document.documentElement.dataset.orbisTheme) return <AskThinks line={line} words={words} />;
   return (
     <p ref={line} part="chat.note" className="ask-now">
       <svg aria-hidden="true" focusable="false">

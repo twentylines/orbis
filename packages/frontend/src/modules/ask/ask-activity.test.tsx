@@ -173,3 +173,14 @@ it('glides from where it stood when a finished step pushes the line down', () =>
     vi.unstubAllGlobals();
   }
 });
+
+it('has a sign of its own instead of the mark, and themes keep theirs', () => {
+  const { container, unmount } = render(<Now step="Reading disks" />);
+  expect(container.querySelector('[part="chat.note"]')).toHaveTextContent('Reading disks');
+  expect(container.querySelector('.ask-mark')).toBeNull();
+  unmount();
+  document.documentElement.dataset.orbisTheme = 'orbis-xp';
+  const themed = render(<Now step="Reading disks" />);
+  expect(themed.container.querySelector('[part="chat.note"] .ask-mark')).not.toBeNull();
+  delete document.documentElement.dataset.orbisTheme;
+});
