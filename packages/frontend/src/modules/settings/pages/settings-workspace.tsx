@@ -110,6 +110,10 @@ export function SettingsSearch({ access, onSetting }: { access: SettingsAccess; 
     <search
       className="settings-search settings-header-search"
       onPointerDownCapture={() => setPointerFocus(true)}
+      onMouseDown={(event) => {
+        // Safari does not focus a pressed button, so the field would lose focus and take the results away before the click.
+        if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
+      }}
       onKeyDownCapture={(event) => {
         if (['Tab', 'ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) setPointerFocus(false);
       }}

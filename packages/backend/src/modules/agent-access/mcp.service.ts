@@ -47,7 +47,7 @@ const appOperations = new Set([
   'add_app_store',
   'change_app_store',
 ]);
-const appPermission = 'Allow app operations for this connection in Settings > Integrations > Permissions.';
+const appPermission = 'A person has to turn on "Work inside apps" for this connection in Orbis, under Settings, Integrations, Permissions.';
 const instructions =
   'Find other tools with list_orbis_actions. For tool.* results send arguments as body to run_orbis_action. Repeat the action in confirmation for changes. ' +
   'Orbis runs apps on the home server of the user. Apps are named name:store. Changes to apps run as tasks: follow them with get_task and report how they ended. ' +

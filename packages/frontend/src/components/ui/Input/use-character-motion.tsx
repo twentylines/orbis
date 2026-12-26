@@ -17,7 +17,11 @@ export function characterEntry(input: Field, inserted?: string) {
 
 type Model = NonNullable<ReturnType<typeof characterEntry>> & { sequence: number; clip: CSSProperties; run: CSSProperties };
 const pixels = (value: number) => `${Math.round(value * 1000) / 1000}px`;
-const supportsCharacterMotion = () => typeof ResizeObserver === 'function' && globalThis.CSS?.supports?.('-webkit-text-fill-color', 'transparent');
+// Firefox hides a password behind wider dots of its own, so ours would not end at the caret.
+const supportsCharacterMotion = ({ type }: Pick<Field, 'type'>) =>
+  typeof ResizeObserver === 'function' &&
+  globalThis.CSS?.supports?.('-webkit-text-fill-color', 'transparent') &&
+  !(type === 'password' && CSS.supports('-moz-appearance', 'none'));
 type InputProps = InputHTMLAttributes<HTMLInputElement>;
 
 export function useCharacterMotion(enabled: boolean, props: InputProps) {
@@ -28,7 +32,7 @@ export function useCharacterMotion(enabled: boolean, props: InputProps) {
   const composing = useRef(false);
   const sync = useCallback(
     (input: HTMLInputElement, event?: Event) => {
-      if (composing.current || !enabled || !supportsCharacterMotion() || prefersReducedMotion()) {
+      if (composing.current || !enabled || !supportsCharacterMotion(input) || prefersReducedMotion()) {
         if (previous.current) {
           previous.current = null;
           setModel(null);
@@ -99,7 +103,7 @@ export function useCharacterMotion(enabled: boolean, props: InputProps) {
   });
   useLayoutEffect(() => {
     const input = root.current?.querySelector('input');
-    if (!input || !enabled || !supportsCharacterMotion()) return;
+    if (!input || !enabled || !supportsCharacterMotion(input)) return;
     const resize = new ResizeObserver(() => sync(input));
     resize.observe(input);
     const reset = () => queueMicrotask(() => sync(input));

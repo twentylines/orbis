@@ -2,7 +2,7 @@
 import { describe, expect, test } from 'bun:test';
 import { copyText } from './clipboard';
 
-function page({ copied = true, commandThrows = false, appendThrows = false, focusThrows = false, connected = true } = {}) {
+function page({ copied = true, commandThrows = false, appendThrows = false, focusThrows = false, connected = true, dialog = false } = {}) {
   const events: string[] = [];
   const children = new Set<unknown>();
   const originalRange = { cloneRange: () => savedRange };
@@ -16,7 +16,15 @@ function page({ copied = true, commandThrows = false, appendThrows = false, focu
       events.push('restore-range');
     },
   };
+  const append = (place: string) => ({
+    appendChild: (node: unknown) => {
+      if (appendThrows) throw new Error('DOM blocked');
+      children.add(node);
+      events.push(place);
+    },
+  });
   const opener = {
+    closest: () => (dialog ? append('append-in-dialog') : null),
     isConnected: connected,
     selectionStart: 2,
     selectionEnd: 5,
@@ -51,13 +59,7 @@ function page({ copied = true, commandThrows = false, appendThrows = false, focu
   const doc = {
     activeElement: opener,
     getSelection: () => selection,
-    body: {
-      appendChild: (node: unknown) => {
-        if (appendThrows) throw new Error('DOM blocked');
-        children.add(node);
-        events.push('append');
-      },
-    },
+    body: append('append'),
     createElement: (tag: string) => {
       expect(tag).toBe('textarea');
       return field;
@@ -108,6 +110,13 @@ describe('copy without requiring a secure-context Clipboard API', () => {
       'restore-range',
       'restore-input-selection',
     ]);
+    expect(fixture.children.size).toBe(0);
+  });
+  test('inside a dialog the temporary field stays within its focus trap', async () => {
+    const fixture = page({ dialog: true });
+    expect(await copyText('sample text', { document: fixture.document, clipboard: null })).toBe(true);
+    expect(fixture.events[0]).toBe('append-in-dialog');
+    expect(fixture.events).not.toContain('append');
     expect(fixture.children.size).toBe(0);
   });
   test('denied native permission can use the legacy fallback', async () => {

@@ -1,4 +1,4 @@
-import { cleanup, render, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, within } from '@testing-library/react';
 import { useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { useRef } from 'react';
@@ -7,7 +7,7 @@ import { PageArrangementsContext } from '@/desktop/page-modules';
 import { useDockBackHost } from '@/desktop/dock-back';
 import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
-import { SettingsWorkspace } from './settings-workspace';
+import { SettingsSearch, SettingsWorkspace } from './settings-workspace';
 
 beforeEach(() => {
   vi.stubGlobal(
@@ -114,4 +114,17 @@ test('a theme draws one category in its own window, and its overview is not ther
   view.rerender(drawn(true));
   expect(view.queryByTestId('security')).toBeNull();
   expect(view.getByLabelText('Draft security')).toBeTruthy();
+});
+
+test('pressing a result keeps the search until the click in a browser that does not focus buttons', () => {
+  const chosen = vi.fn();
+  const view = render(<SettingsSearch access={{ operator: true }} onSetting={chosen} />);
+  const field = view.getByRole('searchbox', { name: 'Find a setting' });
+  field.focus();
+  fireEvent.change(field, { target: { value: 'server name' } });
+  const result = view.getByRole('button', { name: /^Server name/ });
+  expect(fireEvent.mouseDown(field)).toBe(true);
+  expect(fireEvent.mouseDown(result.querySelector('strong') as HTMLElement)).toBe(false);
+  fireEvent.click(result);
+  expect(chosen).toHaveBeenCalledOnce();
 });

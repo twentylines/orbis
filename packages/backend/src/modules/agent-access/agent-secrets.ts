@@ -9,7 +9,12 @@ export const hidesSetting = (field: { env_variable: string; type: string }) =>
 /** Hides the values of an app's secret settings, by the type the app declares and by name. */
 export function hideSecretSettings(config: Record<string, unknown>, fields: { env_variable: string; type: string }[]) {
   const declared = new Set(fields.filter(hidesSetting).map((field) => field.env_variable));
-  return Object.fromEntries(Object.entries(config).map(([key, value]) => [key, declared.has(key) || privateName(key) ? HIDDEN : value]));
+  return Object.fromEntries(
+    Object.entries(config).map(([key, value]) => [
+      key,
+      value !== undefined && value !== null && value !== '' && (declared.has(key) || privateName(key)) ? HIDDEN : value,
+    ]),
+  );
 }
 
 const address = /((?:\b[a-z][a-z0-9+.-]*:)?\/\/)([^\s"'<>`\\]+)/gi;

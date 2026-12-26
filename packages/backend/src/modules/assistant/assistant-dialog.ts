@@ -22,13 +22,15 @@ export const dialogs: Record<string, InsideTool> = {
   },
   show_view: {
     description:
-      'Draw a comparison, trend, choice or overview. Read get_widget_guide topic "answer". Supply the returned id to replace it in this answer.',
+      'Draw a comparison, trend, choice, overview or controls to set values. Read get_widget_guide topic "answer". Supply the returned id to replace it in this answer.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
       icon: { type: 'string' },
       template: { type: 'string', maxLength: answerViewLimits.template },
       data: { type: 'object' },
       types: { type: 'object', additionalProperties: { type: 'string' } },
+      inputs: { type: 'object' },
+      computed: { type: 'object', additionalProperties: { type: 'string' } },
       id: { type: 'string', maxLength: 36 },
     },
     required: ['title', 'template'],

@@ -715,7 +715,7 @@ it('checks live app operations permission for every way to replace container con
   const catalogue = JSON.parse((await call(key, 'list_orbis_actions')).text).map((item: { action: string }) => item.action);
   for (const name of names) {
     expect(catalogue).not.toContain(name);
-    expect((await route(name)).text).toContain('Settings > Integrations > Permissions');
+    expect((await route(name)).text).toContain('Settings, Integrations, Permissions');
   }
   expect(catalogue).toContain('tool.get_app_overrides');
   expect((await call(key, 'set_app_overrides', args)).error).toBe(true);
@@ -725,13 +725,13 @@ it('checks live app operations permission for every way to replace container con
   await keys.allow(user.id, id, 'app-operations', false);
   if (!held) throw new Error();
   const stale = await app.get(McpService).run('set_app_overrides', args, { ...held, port: Number(new URL(base).port) });
-  expect(stale.content[0]?.text).toContain('Settings > Integrations > Permissions');
+  expect(stale.content[0]?.text).toContain('Settings, Integrations, Permissions');
   expect(received).toHaveBeenCalledExactlyOnceWith(args.app);
   const live = vi.fn().mockResolvedValueOnce(true).mockResolvedValue(false);
   const changed = await app
     .get(McpService)
     .run('set_app_overrides', { ...args, env: 'A=1' }, { ...held, fullControl: live, port: Number(new URL(base).port) });
-  expect(changed.content[0]?.text).toContain('Settings > Integrations > Permissions');
+  expect(changed.content[0]?.text).toContain('Settings, Integrations, Permissions');
   expect(received.mock.calls).toEqual([[args.app], ['saved']]);
   expect(live.mock.calls).toEqual([['app-operations'], ['app-operations']]);
 });
