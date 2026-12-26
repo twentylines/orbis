@@ -63,8 +63,8 @@ test('an approval carries the digits that were compared and a fresh sign-in', as
 });
 test('a server without HTTPS can be asked by its bare address', async () => {
   await withFetch(Response.json(outgoing), async (calls) => {
-    await createRestoreRequest('192.168.0.30', { password: 'local-only' });
-    expect(JSON.parse(String(calls[0]?.init?.body)).sourceOrigin).toBe('http://192.168.0.30');
+    await createRestoreRequest('192.168.1.30', { password: 'local-only' });
+    expect(JSON.parse(String(calls[0]?.init?.body)).sourceOrigin).toBe('http://192.168.1.30');
   });
 });
 test('strict payloads reject secret fields, fake completion and invalid action paths', () => {
@@ -136,5 +136,5 @@ test('an address is only a server, never a sign-in, a path or another scheme', (
     expect(() => sourceOrigin(value)).toThrow();
   expect(sourceOrigin(' https://source.example.test:8443/ ')).toBe('https://source.example.test:8443');
   expect(sourceOrigin('orbis.local')).toBe('http://orbis.local');
-  expect(sourceOrigin('192.168.0.30:8080')).toBe('http://192.168.0.30:8080');
+  expect(sourceOrigin('192.168.1.30:8080')).toBe('http://192.168.1.30:8080');
 });

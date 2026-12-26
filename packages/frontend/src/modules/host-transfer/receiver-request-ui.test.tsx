@@ -61,7 +61,7 @@ const outgoing = (status: OutgoingRestoreRequest['status'], values: Partial<Outg
   version: 2,
   id,
   importId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-  sourceOrigin: 'http://192.168.0.30',
+  sourceOrigin: 'http://192.168.1.30',
   digits: '482913',
   status,
   expiresAt: Date.now() + 60_000,
@@ -87,13 +87,13 @@ test('a move starts with an address and a password, without certificates or code
 test('a move that is still running is taken up again and shows the number to compare', () => {
   const markup = wizard(outgoing('awaiting-source-approval'));
   expect(markup).toContain('aria-label="Number 4 8 2 9 1 3"');
-  expect(markup).toContain('Open Orbis on 192.168.0.30.');
+  expect(markup).toContain('Open Orbis on 192.168.1.30.');
   expect(markup).not.toContain('name="password"');
   expect(markup).toContain('>Cancel</button>');
 });
 test('what already arrived can be continued until it expires', () => {
   const done = { totalBytes: 52, completedBytes: 52, encryption: 'source-account-password' as const };
-  expect(wizard(outgoing('complete', done))).toContain('Already copied from 192.168.0.30');
+  expect(wizard(outgoing('complete', done))).toContain('Already copied from 192.168.1.30');
   expect(wizard(outgoing('complete', { ...done, expiresAt: 1 }))).not.toContain('Already copied');
 });
 test('one pending request is one normal task badge and real review row, never a duplicate unread alert', () => {

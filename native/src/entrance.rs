@@ -255,8 +255,8 @@ mod tests {
         for host in [
             "example.com",
             "home.lan",
-            "192.168.0.10",
-            "192.168.0.10:8091",
+            "192.168.1.10",
+            "192.168.1.10:8091",
             "server",
             "a.home.arpa",
         ] {

@@ -103,7 +103,7 @@ describe('cluster pairing and authority', () => {
 });
 
 describe('cluster network target restrictions', () => {
-  it.each(['10.0.0.2', '172.16.0.2', '172.31.255.1', '192.168.0.10', '100.64.0.1', '100.127.255.254', 'fd12::2'])(
+  it.each(['10.0.0.2', '172.16.0.2', '172.31.255.1', '192.168.1.10', '100.64.0.1', '100.127.255.254', 'fd12::2'])(
     'permits private LAN or VPN address %s',
     (address) => expect(privateAddress(address)).toBe(true),
   );
@@ -115,7 +115,7 @@ describe('cluster network target restrictions', () => {
     '172.32.0.1',
     '::1',
     '::ffff:127.0.0.1',
-    '::ffff:192.168.0.10',
+    '::ffff:192.168.1.10',
     'fe80::1',
     '0.0.0.0',
     'example.org',

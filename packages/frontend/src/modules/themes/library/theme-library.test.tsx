@@ -400,13 +400,13 @@ test('a theme is published as a file for the page of the store, exactly as it wa
 test('what looks private needs a yes of its own, and a problem leaves nothing to press', async () => {
   installed(hills);
   share();
-  const found = [{ file: 'home.html', line: 3, text: '192.168.0.10', what: 'an address at home' }];
+  const found = [{ file: 'home.html', line: 3, text: '192.168.1.10', what: 'an address at home' }];
   answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json({ ...toPublish, found }));
   show(<ThemeStore />);
   await screen.findByText('Hills');
   await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
   await choose('Hills', 'Publish');
-  await screen.findByText(/192\.168\.0\.10/);
+  await screen.findByText(/192\.168\.1\.10/);
   const publish = screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
   expect(publish.disabled).toBe(true);
   fireEvent.click(screen.getByLabelText('Publish it anyway'));

@@ -196,12 +196,12 @@ describe('before a theme goes public', () => {
 
   it('finds names and addresses of the person, who has to confirm them', async () => {
     const { store, publishing } = server('one');
-    const readme = 'Made by Anna.\nSee http://192.168.0.30 or olivia.example.org, or write to anna@example.org.';
+    const readme = 'Made by Anna.\nSee http://192.168.1.30 or olivia.example.org, or write to anna@example.org.';
     await store.install(theme('1.0.0', {}, { 'README.md': readme }), 'file');
     const { digest, found } = await publishing.prepare('hills', { version: 'installed' }, 'anna');
     expect(found.map(({ file, line, what, text }) => `${file} ${line} ${what}: ${text}`)).toEqual([
       'README.md 1 the name of your account: Anna',
-      'README.md 2 an address at home: 192.168.0.30',
+      'README.md 2 an address at home: 192.168.1.30',
       'README.md 2 an e-mail address: anna@example.org',
       'README.md 2 the name of your account: anna',
       'README.md 2 the address of your server: olivia.example.org',

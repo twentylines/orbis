@@ -91,7 +91,7 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
           <Input
             id="cluster-server-address"
             label="Address of the other server"
-            placeholder="192.168.0.30"
+            placeholder="192.168.1.30"
             inputMode="url"
             autoCapitalize="none"
             autoComplete="off"

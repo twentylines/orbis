@@ -193,7 +193,7 @@ export function ReceiverRequestWizard({ onActivityChange, onDismiss, recoverySce
                   name="sourceOrigin"
                   id={`${id}-address`}
                   label="Address of the old server"
-                  placeholder="192.168.0.30"
+                  placeholder="192.168.1.30"
                   inputMode="url"
                   autoCapitalize="none"
                   autoComplete="off"

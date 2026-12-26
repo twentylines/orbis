@@ -20,7 +20,7 @@ vi.mock('@/desktop/cluster', () => ({
 }));
 const request: ClusterPairingRequest = {
   id: 'one',
-  url: 'http://192.168.0.30',
+  url: 'http://192.168.1.30',
   name: 'Atlas',
   clusterName: 'Home',
   digits: '482913',
@@ -41,13 +41,13 @@ afterEach(() => {
 test('asks a server by its plain address, compares the number and tells when both agreed', async () => {
   const onPaired = vi.fn();
   show(<PairServer onClose={() => undefined} onPaired={onPaired} />);
-  fireEvent.change(screen.getByLabelText('Address of the other server'), { target: { value: '192.168.0.30' } });
+  fireEvent.change(screen.getByLabelText('Address of the other server'), { target: { value: '192.168.1.30' } });
   press('Connect');
   expect(await screen.findByRole('img', { name: 'Number 4 8 2 9 1 3' })).toBeTruthy();
   press('Numbers match');
   expect(await screen.findByText(/Approve it there/)).toBeTruthy();
   expect(asked).toEqual([
-    ['/pairing/requests', { url: 'http://192.168.0.30', confirmRequest: true }],
+    ['/pairing/requests', { url: 'http://192.168.1.30', confirmRequest: true }],
     ['/pairing/requests/outgoing/one/approve', { digits: '482913' }],
   ]);
   expect(onPaired).not.toHaveBeenCalled();
