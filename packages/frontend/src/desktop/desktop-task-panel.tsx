@@ -194,7 +194,15 @@ export function TaskDetails({
       <h3 part="section.title" tabIndex={-1} className="task-centre-detail-title">
         {record.title}
       </h3>
-      <ErrorDetails error={explanation} />
+      <ErrorDetails
+        error={explanation}
+        context={
+          record.message && record.bucket === 'review'
+            ? { action: record.title, app: record.task?.appUrn, taskId: record.task?.id, page: '/tasks' }
+            : undefined
+        }
+        onAsk={close}
+      />
       {record.log ? (
         <section className="task-centre-log" aria-label="App log">
           <h4>App log</h4>

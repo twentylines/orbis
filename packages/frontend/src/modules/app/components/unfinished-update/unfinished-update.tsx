@@ -86,7 +86,12 @@ export function UnfinishedUpdate(props: Props) {
     <section className="app-job-progress" aria-label="Unfinished update">
       <div className="app-job-copy">
         <strong>This update did not finish</strong>
-        {unfinished.error ? <ErrorDetails error={unfinished.error} /> : null}
+        {unfinished.error ? (
+          <ErrorDetails
+            error={unfinished.error}
+            context={{ action: `Update ${props.name}`, app: props.appUrn, taskId: unfinished.requestId ?? undefined }}
+          />
+        ) : null}
         <span>
           {unfinished.keep ? (
             <>

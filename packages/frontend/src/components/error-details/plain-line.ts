@@ -2,7 +2,19 @@ const longest = 240;
 const longestPlain = 600;
 const technical = /[0-9a-f]{12,}|\S{60,}|[{}]|\bexit (code|status)\b|: [^:]+: /i;
 
-const sentences = (text: string) => text.split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs)\.)\s+/);
+const abbreviation = /(?:^|\s)(?:e\.g|i\.e|etc|vs)\.$/;
+
+function sentences(text: string) {
+  const found: string[] = [];
+  let from = 0;
+  for (const { index } of text.matchAll(/[.!?]\s/g)) {
+    const sentence = text.slice(from, index + 1);
+    if (abbreviation.test(sentence)) continue;
+    found.push(sentence.trim());
+    from = index + 1;
+  }
+  return [...found, text.slice(from).trim()].filter(Boolean);
+}
 
 const cut = (text: string) => {
   if (text.length <= longest / 2) return text;
