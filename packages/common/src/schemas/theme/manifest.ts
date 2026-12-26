@@ -159,10 +159,17 @@ export const placeOfStart: Place = { line: 1, column: 1 };
 export const isId = (id: string) => id.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
 export const folderFile = (kind: FolderKind) => `${kind}.json`;
 
+const minimumEngine = (own: Engine, uses: boolean) => {
+  const reading = uses && readEngine(usesEngine);
+  return reading && isNewer(reading, own) ? reading : own;
+};
+
 /** The oldest engine a store may offer a theme to. */
 export function engineNeeded({ engine, uses }: Pick<ThemeManifest, 'engine' | 'uses'>) {
-  const [own, reading] = [readEngine(engine), readEngine(usesEngine)];
-  return uses && own && reading && isNewer(reading, own) ? usesEngine : engine;
+  const own = readEngine(engine);
+  if (!own) return engine;
+  const needed = minimumEngine(own, Boolean(uses));
+  return isNewer(needed, own) ? usesEngine : engine;
 }
 
 type CheckedManifest<Manifest> = {
@@ -213,12 +220,13 @@ function readManifest(
   const current = here.minor ? `"${here.main}.${here.minor}"` : `${here.main}`;
   const written = apiNode?.type === 'string' || (apiNode?.type === 'number' && Number.isInteger(apiNode.value)) ? apiNode.value : '';
   const engine = readEngine(written);
+  const needed = engine && minimumEngine(engine, kind === 'theme' && Boolean(node('uses')));
   if (!apiNode) report(root, '"api" is missing.', `Add "api": ${current}. It is the Daymoon Engine the folder was made for.`);
   else if (!engine) report(apiNode, '"api" is the number of the Daymoon Engine.', `Write ${current}, or a version such as "1.2" in quotes.`);
-  else if (isNewer(engine, here)) {
+  else if (needed && isNewer(needed, here)) {
     report(
       apiNode,
-      `This was made for Daymoon Engine ${engine.main}.${engine.minor}. This Orbis has ${here.main}.${here.minor}.`,
+      `This was made for Daymoon Engine ${needed.main}.${needed.minor}. This Orbis has ${here.main}.${here.minor}.`,
       'Update Orbis first.',
     );
     return { ...nothing, newer: true };

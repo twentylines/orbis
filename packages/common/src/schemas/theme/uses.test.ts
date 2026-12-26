@@ -211,6 +211,12 @@ describe('the block itself', () => {
     expect(errors(folder({}, manifest({ uses, tokens: { wobble: 1 } })))).toEqual(['There is no colour or size called "wobble".']);
   });
 
+  it('requires the same minimum engine for a folder as for its store page', () => {
+    const older = { main: 1, minor: 2 };
+    expect(errors(folder({}, manifest(), older))).toEqual(['This was made for Daymoon Engine 1.3. This Orbis has 1.2.']);
+    expect(errors(folder({}, manifest({ uses: undefined }), older))).toEqual([]);
+  });
+
   it('tells a store which engine can read it', () => {
     expect(engineNeeded({ engine: '1.2' })).toBe('1.2');
     expect(engineNeeded({ engine: '1.2', uses: { '1.4': ['lane.map'] } })).toBe('1.3');
