@@ -20,6 +20,8 @@ import { expectsTheme, firstChoice, knowsTheme, readChoice } from './theme-choic
 /** A start waits this long for a theme. Then the look of Orbis is there. */
 const patience = 2500;
 const readAgain = 30_000;
+/** Themes are updated shortly after Orbis itself, when this page is already open again. */
+const followsUpdate = 2 * 60_000;
 const none = {};
 /** Somebody is signing in already. Another look would take away what they wrote. */
 const begun = () =>
@@ -121,8 +123,12 @@ export function ThemeHost({ children }: PropsWithChildren) {
     };
     window.addEventListener('focus', follow);
     document.addEventListener('visibilitychange', follow);
+    const once = window.setTimeout(() => {
+      if (currentLook()?.theme) void follow();
+    }, followsUpdate);
     return () => {
       controller.abort();
+      window.clearTimeout(once);
       window.removeEventListener('focus', follow);
       document.removeEventListener('visibilitychange', follow);
     };
