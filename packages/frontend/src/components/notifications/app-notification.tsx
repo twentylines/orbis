@@ -1,3 +1,5 @@
+import { lastPortChange } from '@/desktop/port-changes';
+import { useTasks } from '@/desktop/tasks';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
 import { appDestinations } from '@/desktop/app-destinations';
 import { requestAppLaunch } from '@/desktop/app-launch-event';
@@ -23,6 +25,8 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   const navigate = useNavigate();
   const access = usePlatformAccess();
   const entry = app.data?.app && app.data.info && app.data.metadata ? app.data : undefined;
+  const tasks = useTasks(openable);
+  reason ??= entry ? lastPortChange(tasks.data?.tasks, urn, entry.info.name, entry.app?.port, event) : undefined;
   const url = entry ? primaryAppAddress(appDestinations(entry, addresses, window.location.hostname, access), window.location.origin) : undefined;
   const installed = entry?.app && entry.app.status !== 'missing';
   const destination = failed ? (installed ? `${path}?tab=logs` : '/tasks') : event === 'backup_success' ? `${path}?tab=backups` : path;

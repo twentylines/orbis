@@ -1,3 +1,4 @@
+import { portChanges } from '@/desktop/port-changes';
 import { resolveTemplate, type ViewAction } from '@runtipi/common/schemas/template-view';
 import { appActions, type PartName, type taskStateNames } from '@runtipi/common/schemas/theme/registry';
 import { taskIsActive } from '@runtipi/common/schemas/task-labels';
@@ -40,7 +41,7 @@ export function progressResult(task: TaskRecord, name: string): string | undefin
   const [done, noun] = words[task.action] ?? ['is done', 'operation'];
   switch (progressState(task)) {
     case 'done':
-      return `${name} ${done}.`;
+      return portChanges(task.portChanges, name) ?? `${name} ${done}.`;
     case 'cancelled':
       return `The ${noun} was cancelled.`;
     case 'failed':

@@ -1,3 +1,4 @@
+import { portChanges } from '@/desktop/port-changes';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { IncomingRestoreRequest, OutgoingRestoreRequest, RestoreRequests } from '@/modules/host-transfer/receiver-request-api';
 import { restoreExportStage } from '@/modules/host-transfer/restore-export-stage';
@@ -82,7 +83,7 @@ export function taskCentreRecords({
       time: timestamp(task.finishedAt) ?? timestamp(task.updatedAt),
       startedAt: timestamp(task.startedAt),
       finishedAt: timestamp(task.finishedAt),
-      message: task.error,
+      message: task.error ?? (task.status === 'succeeded' ? portChanges(task.portChanges, source) : undefined),
       log: task.log,
       retry: isLatestFailure(task, tasks),
       task,
