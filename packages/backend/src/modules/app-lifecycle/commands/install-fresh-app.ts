@@ -157,8 +157,10 @@ export async function installFreshApp(input: {
     if ((await selected.read()).retainedPinsSha256 !== null) throw fail();
     stage = selected;
     await input.moduleRef.get(MarketplaceService, { strict: false }).stageAppUpdate(input.appUrn, stage.targetDirectory, input.form.umbrelRevision);
-    const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
-    const source = await files.getSourceDockerComposeYaml(input.appUrn, stage.targetDirectory);
+    const [info, source] = await Promise.all([
+      files.getInstalledAppInfo(input.appUrn, stage.targetDirectory, { includeDescription: false }),
+      files.getSourceDockerComposeYaml(input.appUrn, stage.targetDirectory),
+    ]);
     const compose = dynamicComposeSchemaYaml(source.content);
     if (!info || info.tipi_version !== app.version || compose instanceof type.errors) throw fail();
     const environment = await input.moduleRef.get(AppHelpers, { strict: false }).renderAppEnv(input.appUrn, info, input.form);
@@ -168,10 +170,11 @@ export async function installFreshApp(input: {
       input.docker,
       input.form,
       config.get('internalIp'),
-      files.getAppPaths(input.appUrn).appDataDir,
+      paths.appDataDir,
       undefined,
       undefined,
       process.env.ORBIS_HOST_SOCKET ? (await files.getUserEnv(input.appUrn))?.content : undefined,
+      compose,
     );
     await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);
@@ -282,7 +285,7 @@ export async function installFreshApp(input: {
     };
   } catch (error) {
     if (error instanceof PortBusy && stage && !input.retried && !(await stage.read()).context) {
-      const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
+      const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory, { includeDescription: false });
       const app = await owned();
       const form = { ...input.form };
       if (

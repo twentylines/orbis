@@ -113,6 +113,14 @@ it('redacts Umbrel credentials from app log output without changing native logs'
   expect(redact?.('read generated-value in configuration')).toBe('read [hidden] in configuration');
 });
 
+it('reads the installed row for image pins without hydrating catalogue details', async () => {
+  apps.getApp.mockClear();
+  apps.getInstalledApp.mockClear();
+  expect(await service.getAppImagePinSource(urn)).toEqual(source);
+  expect(apps.getInstalledApp).toHaveBeenCalledExactlyOnceWith(urn);
+  expect(apps.getApp).not.toHaveBeenCalled();
+});
+
 describe('an app whose images are not on this server', () => {
   const answers = (...failures: string[]) =>
     spawn.mockImplementation(() => {

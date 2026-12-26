@@ -85,8 +85,8 @@ export class AppPorts {
     return { notices: [], unknown: true };
   }
 
-  private async review(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, wait: boolean, stage?: string) {
-    const attempt = () => bounded(this.plan(urn, info, form, action, wait, stage));
+  private async review(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, wait: boolean, stage?: string, choosing = false) {
+    const attempt = () => bounded(this.plan(urn, info, form, action, wait, stage, choosing));
     return (await attempt()) ?? (await attempt());
   }
 
@@ -96,7 +96,7 @@ export class AppPorts {
     for (;;) {
       const unlock = await selection.acquire('ports');
       try {
-        const choice = await this.review(urn, info, form, action, wait, stage);
+        const choice = await this.review(urn, info, form, action, wait, stage, true);
         if (!choice?.retry) {
           if (choice?.error) throw new ConflictException(choice.error);
           if (!choice?.bindings) return;
@@ -113,7 +113,15 @@ export class AppPorts {
     }
   }
 
-  private async plan(urn: AppUrn, info: AppInfo, form: AppEventFormInput, action: Action, wait: boolean, stage?: string): Promise<Plan | undefined> {
+  private async plan(
+    urn: AppUrn,
+    info: AppInfo,
+    form: AppEventFormInput,
+    action: Action,
+    wait: boolean,
+    stage: string | undefined,
+    choosing: boolean,
+  ): Promise<Plan | undefined> {
     const empty = { notices: [] };
     if (!process.env.ORBIS_HOST_SOCKET || form.skipEnv) return empty;
     const app = await this.apps.getAppByUrn(urn);
@@ -122,6 +130,18 @@ export class AppPorts {
     const compose = dynamicComposeSchemaYaml.assert(source.content);
     const custom = app?.userConfigEnabled !== false;
     const override = custom ? await this.files.getUserComposeFile(urn) : undefined;
+    if (
+      choosing &&
+      (action === 'install' || action === 'update') &&
+      form.openPort === false &&
+      !override?.content &&
+      compose.include === undefined &&
+      !compose['x-runtipi'].overrides?.length &&
+      Object.values(compose.services).every(
+        (service) => !service.ports?.length && service.network_mode === undefined && service.extends === undefined && service.provider === undefined,
+      )
+    )
+      return empty;
     const env = custom ? await this.files.getUserEnv(urn) : undefined;
     const live = await listeners();
     if (!live) return;

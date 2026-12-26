@@ -577,6 +577,26 @@ describe('staged app update', () => {
     expect(f.current()).toMatchObject({ version: 1, subnet: null });
   });
 
+  it('inspects in bounded groups and uses the final runtime proof for readiness', async () => {
+    const f = fixture({ states: Array.from({ length: 6 }, () => ({ Running: true })) });
+    let active = 0;
+    let peak = 0;
+    for (const { container } of f.containers) {
+      const inspect = container.inspect.getMockImplementation();
+      if (!inspect) throw new Error('Missing container inspection');
+      container.inspect.mockImplementation(async () => {
+        peak = Math.max(peak, ++active);
+        await Promise.resolve();
+        active--;
+        return inspect();
+      });
+    }
+    expect(await f.command.execute(appUrn, {})).toMatchObject({ success: true });
+    expect(peak).toBe(4);
+    expect(f.docker.listContainers).toHaveBeenCalledTimes(4);
+    for (const { container } of f.containers) expect(container.inspect).toHaveBeenCalledOnce();
+  });
+
   it('refuses a foreign container claiming the Compose project', async () => {
     const f = fixture();
     if (f.containers[0]) f.containers[0].labels['runtipi.appurn'] = 'foreign:test' as AppUrn;

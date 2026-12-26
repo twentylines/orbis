@@ -385,8 +385,8 @@ export class ThemeStoreService implements OnApplicationBootstrap {
   }
 
   /** Checks a package again, because this version of Orbis may know other names than the one that installed it. */
-  private async open(bytes: Buffer) {
-    const files = await readPackage(bytes);
+  private async open(bytes: Buffer, storedOnly = false) {
+    const files = await readPackage(bytes, storedOnly);
     const checked = checkTheme(files);
     const manifest = themeOf(checked);
     if (!manifest) throw new Error(checked.messages.slice(0, 5).map(formatMessage).join('\n'));
@@ -409,14 +409,18 @@ export class ThemeStoreService implements OnApplicationBootstrap {
 
   /** What a browser gets of a package that is kept under this digest. */
   async assemble(digest: string, bytes: Buffer): Promise<LoadedTheme> {
-    const { files, checked, manifest } = await this.open(bytes);
+    const { files, checked, manifest } = await this.open(bytes, true);
     if (!checked.ok) throw new RefusedTheme(checked.messages);
-    const { places } = writePackage(files);
     const assets = new Map<string, Asset>();
     for (const name of checked.assets) {
-      const place = places.get(name);
+      const contents = files.get(name);
       const kind = name.split('.').at(-1)?.toLowerCase() ?? '';
-      if (place && Object.hasOwn(assetTypes, kind)) assets.set(name, { ...place, type: assetTypes[kind as keyof typeof assetTypes] });
+      if (contents && Object.hasOwn(assetTypes, kind))
+        assets.set(name, {
+          at: contents.byteOffset - bytes.byteOffset,
+          bytes: contents.byteLength,
+          type: assetTypes[kind as keyof typeof assetTypes],
+        });
     }
     const look = Buffer.from(
       JSON.stringify({

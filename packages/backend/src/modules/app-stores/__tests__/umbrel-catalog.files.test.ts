@@ -649,6 +649,30 @@ describe('Umbrel catalog integration', () => {
     expect(await store.getAppInfoFromAppStore(urn, { includeDescription: false })).toEqual({ ...captured.info, description: '' });
   });
 
+  it('reuses a large ordered catalogue without reopening every manifest on the next scan', async () => {
+    const { store, repository } = managers();
+    const root = path.dirname(repository);
+    await write(path.join(root, '.git', 'HEAD'), 'a'.repeat(40));
+    for (let index = 0; index < 270; index++) {
+      const id = `recipe-${index}`;
+      await write(path.join(root, id, 'umbrel-app.yml'), stringify({ ...manifest, id }));
+      await write(path.join(root, id, 'docker-compose.yml'), stringify(proxied({ APP_HOST: `${id}_web_1` })));
+    }
+    const urns = await store.getAvailableAppUrns();
+    expect(urns).toHaveLength(270);
+    const scan = async () => {
+      for (const app of urns) expect((await store.getAppInfoFromAppStore(app, { includeDescription: false }))?.available).toBe(true);
+    };
+    await scan();
+    const open = vi.spyOn(fs.promises, 'open');
+    try {
+      await scan();
+      expect(open.mock.calls.filter(([file]) => String(file).endsWith('umbrel-app.yml'))).toHaveLength(0);
+    } finally {
+      open.mockRestore();
+    }
+  }, 20_000);
+
   it('reuses verified bytes for a catalogue preview and still captures fresh assets for installs and changed revisions', async () => {
     const { store, installed, repository } = managers();
     await packageFiles(repository);

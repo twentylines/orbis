@@ -12,7 +12,7 @@ import { AppsRepository } from './apps.repository';
 
 type AppList = Awaited<ReturnType<AppsRepository['getApps']>>;
 const summaryMetadataLimit = 256;
-const summaryMetadataFreshnessMs = 1000;
+const summaryMetadataFreshnessMs = 60_000;
 type SummaryMetadata = {
   revision: string;
   expiresAt: number;

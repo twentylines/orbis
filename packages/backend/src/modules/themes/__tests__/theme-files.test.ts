@@ -24,6 +24,24 @@ describe('theme packages', () => {
     expect(bytes.subarray(place?.at, (place?.at ?? 0) + (place?.bytes ?? 0))).toEqual(png());
   });
 
+  it('reads stored files in place and checks their contents before returning them', async () => {
+    const { bytes, places } = writePackage(folder());
+    const padded = Buffer.concat([Buffer.alloc(17), bytes]).subarray(17);
+    const files = await readPackage(padded, true);
+    for (const [name, contents] of files) {
+      expect(contents.buffer).toBe(padded.buffer);
+      expect(contents.byteOffset - padded.byteOffset).toBe(places.get(name)?.at);
+    }
+    padded.writeUInt8(0, places.get('assets/hills.png')?.at);
+    await expect(readPackage(padded, true)).rejects.toThrow('damaged');
+    await expect(readPackage(asZip(folder()), true)).rejects.toThrow('Orbis did not pack');
+    const changed = zip([
+      { name: 'files.json', data: JSON.stringify({ version: 1, files: { 'theme.json': { bytes: 2, sha256: '0'.repeat(64) } } }) },
+      { name: 'theme.json', data: '{}' },
+    ]);
+    await expect(readPackage(changed, true)).rejects.toThrow('changed after');
+  });
+
   it('writes a zip that other programs accept', () => {
     const { bytes } = writePackage(folder());
     const script = 'import sys,io,zipfile; z=zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())); assert z.testzip() is None; print(*z.namelist())';

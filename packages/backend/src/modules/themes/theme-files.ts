@@ -86,10 +86,17 @@ export async function readPackage(bytes: Buffer, storedOnly = false): Promise<Ma
           `The folder is larger than ${limits.folderBytes / 1024 / 1024} MB.`,
           'Save pictures smaller, for example as webp.',
         );
-      const contents = Buffer.alloc(entry.uncompressedSize);
-      let length = 0;
-      for await (const chunk of (await archive.openReadStreamPromise(entry)) as AsyncIterable<Buffer>) length += chunk.copy(contents, length);
-      if (length !== contents.length || crc32(contents) !== entry.crc32) throw broken();
+      let contents: Buffer;
+      if (storedOnly) {
+        const { fileDataStart } = await archive.readLocalFileHeaderPromise(entry, { minimal: true });
+        contents = bytes.subarray(fileDataStart, fileDataStart + entry.uncompressedSize);
+      } else {
+        contents = Buffer.alloc(entry.uncompressedSize);
+        let length = 0;
+        for await (const chunk of (await archive.openReadStreamPromise(entry)) as AsyncIterable<Buffer>) length += chunk.copy(contents, length);
+        if (length !== contents.length) throw broken();
+      }
+      if (contents.length !== entry.uncompressedSize || crc32(contents) !== entry.crc32) throw broken();
       sent.push([name, contents]);
     }
   } catch (error) {

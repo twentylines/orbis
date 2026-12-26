@@ -11,11 +11,11 @@ import * as ports from '../../docker/published-ports';
 const urn = 'demo:store' as AppUrn;
 const info = { name: 'Demo', port: 8080, form_fields: [{ env_variable: 'API_PORT' }] } as AppInfo;
 const local = { port: 8080, address: '127.0.0.1', protocol: 'tcp', program: 'nginx' };
-function service(app?: { port: number }) {
+function service(app?: { port: number }, fields = {}) {
   const files = {
     getSourceDockerComposeYaml: async () => ({
       path: '/test/compose.yml',
-      content: { services: { web: { image: 'demo' } }, 'x-runtipi': { schema_version: 2 } },
+      content: { services: { web: { image: 'demo', ...fields } }, 'x-runtipi': { schema_version: 2 } },
     }),
     getUserComposeFile: async () => undefined,
     getUserEnv: async () => undefined,
@@ -82,4 +82,16 @@ it('rechecks a restarting service before changing anything', async () => {
   await service({ port: 8080 }).choose(urn, info, form, 'start', 'start');
   expect(listen).toHaveBeenCalledTimes(2);
   expect(form.port).toBe(8080);
+});
+
+it.each(['install', 'update'] as const)('skips a separate port plan for a proxy-only %s', async (action) => {
+  const listen = vi.spyOn(ports, 'listeners').mockResolvedValue({ listeners: [], addresses: [] });
+  await service().choose(urn, info, appFormSchema.assert({ openPort: false }), action, 'one');
+  expect(listen).not.toHaveBeenCalled();
+  expect(effective.readEffectiveAppCompose).not.toHaveBeenCalled();
+  for (const fields of [{ ports: ['8000:80'] }, { network_mode: 'host' }, { extends: { service: 'another' } }]) {
+    await service(undefined, fields).choose(urn, info, appFormSchema.assert({ openPort: false }), action, 'one');
+  }
+  expect(listen).toHaveBeenCalledTimes(3);
+  expect(effective.readEffectiveAppCompose).toHaveBeenCalledTimes(3);
 });

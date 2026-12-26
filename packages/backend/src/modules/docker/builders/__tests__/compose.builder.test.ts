@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
 import type Dockerode from 'dockerode';
+import * as published from '../../published-ports';
 import { portConflict, publishedPorts } from '../../published-ports';
 import { DockerComposeBuilder } from '../compose.builder';
 import { createAppUrn } from '@/common/helpers/app-helpers';
@@ -621,6 +622,29 @@ volumes:
 `);
       expect(result).not.toContain('nginx_logs: null');
     });
+  });
+
+  it('only requests host addresses for DNS bindings, including architecture overrides', async () => {
+    vi.stubEnv('ORBIS_HOST_SOCKET', '/fixture');
+    const listen = vi.spyOn(published, 'listeners').mockResolvedValue({ addresses: ['10.0.0.1'], listeners: [] });
+    try {
+      const build = (source: DynamicComposeSchemaYaml) =>
+        DockerComposeBuilder.forApp({} as Dockerode, {}, '', '/data', undefined, undefined, undefined, source);
+      const web = { image: 'web', ports: ['8888:80'] };
+      await build({ services: { web }, 'x-runtipi': { schema_version: 2 } });
+      expect(listen).not.toHaveBeenCalled();
+      await build({ services: { web: { ...web, ports: ['53:53/udp'] } }, 'x-runtipi': { schema_version: 2 } });
+      await build({
+        services: { web },
+        'x-runtipi': {
+          schema_version: 2,
+          overrides: [{ architecture: 'arm64', services: { web: { ...web, ports: [{ published: 53, target: 53 }] } } }],
+        },
+      });
+      expect(listen).toHaveBeenCalledTimes(2);
+    } finally {
+      listen.mockRestore();
+    }
   });
 
   it('keeps the DNS stub and libvirt working, and detects a conflict on the LAN', async () => {

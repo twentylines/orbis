@@ -63,7 +63,13 @@ export class MarketplaceController {
       'X-Content-Type-Options': 'nosniff',
       'Content-Security-Policy': "default-src 'none'; sandbox",
     });
-    if (etag) res.set('ETag', etag);
+    if (etag) {
+      res.set('ETag', etag);
+      if (res.req.fresh) {
+        res.removeHeader('Content-Type');
+        return res.status(304).end();
+      }
+    }
     return res.send(image);
   }
 
