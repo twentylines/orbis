@@ -72,7 +72,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (restore?.status === 'rolled-back')
       return {
         tone: 'warning',
-        text: `Went back to how it was before: ${restore.message}`,
+        text: `${restore.app ? source.appName(restore.app) : 'The server'} was not put back. ${restore.message}`,
         action: { label: 'Choose another', run: () => open(restore.app, null, restore.moment) },
       };
     if (history.locked)
@@ -98,11 +98,17 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         action: { label: 'Try again', run: backUp },
       };
     }
+    if (place.state === 'away')
+      return {
+        tone: 'warning',
+        text: history.problem ?? 'The backup disk is away. New moments wait until it is back.',
+        action: { label: 'Choose folder', run: () => setFold('place') },
+      };
     if (history.problem) return { tone: 'warning', text: history.problem };
     if (run?.status === 'running')
       return {
         tone: undefined,
-        text: `Backing up · ${run.message} · apps keep running`,
+        text: run.message ? `Backing up · ${run.message.replace(/\.$/, '')}` : 'Backing up · apps keep running',
         value: run.percent === null ? undefined : `${Math.min(99, Math.round(run.percent))}%`,
         action: { label: 'Cancel', run: () => cancel(run.id) },
       };
@@ -113,7 +119,11 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         value: restore.percent === null ? undefined : `${Math.min(99, Math.round(restore.percent))}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => cancel(restore.id) } : undefined,
       };
-    if (restore?.status === 'succeeded' && Date.now() - restore.updatedAt * 1000 < 30 * 60_000) {
+    if (
+      restore?.status === 'succeeded' &&
+      Date.now() - restore.updatedAt * 1000 < 30 * 60_000 &&
+      !(moments[0] && moments[0].at > restore.updatedAt * 1000)
+    ) {
       const back = moments.find(({ id }) => id === restore.moment);
       return {
         tone: undefined,
@@ -121,10 +131,9 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         tail: ` · ${ago(restore.updatedAt * 1000)}`,
       };
     }
-    if (place.state === 'away') return { tone: undefined, text: 'The backup disk is away. New moments wait until it is back.' };
     if (history.keySaved === false) return { tone: undefined, text: 'The recovery key is not saved yet.' };
     const last = moments[0];
-    if (!last) return { tone: undefined, text: 'Nothing saved yet' };
+    if (!last) return { tone: undefined, text: place.folder ? 'Nothing saved on this disk yet' : 'Nothing saved yet' };
     return { tone: undefined, text: `Safe · last moment ${ago(last.at)}`, tail: history.next ? ` · next ${nextLabel(history.next)}` : undefined };
   })();
 
@@ -285,7 +294,13 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
               })}
             </ul>
           ) : (
-            <p className="mls-empty">Your first moment appears here. Back up now, or choose a schedule.</p>
+            <p className="mls-empty">
+              {history.place.state === 'away'
+                ? 'The moments on the backup disk show again when it is connected.'
+                : history.place.folder
+                  ? 'Moments from before stay where they were and come back when you choose that place again.'
+                  : 'Your first moment appears here. Back up now, or choose a schedule.'}
+            </p>
           )}
         </section>
       ) : null}
