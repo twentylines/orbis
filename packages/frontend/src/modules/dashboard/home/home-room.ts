@@ -108,13 +108,17 @@ export function forgetPlaces(grid: HTMLElement) {
   }
 }
 
-/** A Home nobody has arranged, as tiles in the places where they stand on the screen. */
-export function tilesOnScreen(grid: HTMLElement, columns: number, shape: (id: string) => Shape): Tile[] {
-  const { left, widths } = roomOf(grid, columns, shape);
+/** The tiles in the places where they stand on the screen. `placed` are those that the layout put there. */
+export function tilesOnScreen(grid: HTMLElement, columns: number, shape: (id: string) => Shape, placed: readonly Tile[] | undefined): Tile[] {
+  const room = roomOf(grid, columns, shape);
+  if (placed) return pack(room, placed);
+  const { left, widths } = room;
   const origin = grid.getBoundingClientRect();
   const nearest = (values: number[], wanted: number) =>
     values.reduce((best, value, at) => (Math.abs(value - wanted) < Math.abs((values[best] ?? 0) - wanted) ? at : best), 0);
   return [...tilesOf(grid)].map(([id, element]) => {
+    // A tile that still comes in is not where it will be.
+    for (const animation of element.getAnimations?.() ?? []) animation.finish();
     const box = element.getBoundingClientRect();
     const x = nearest(left, box.left - origin.left);
     const spans = widths.slice(x).map((_, more) => across({ left, widths }, x, more + 1));

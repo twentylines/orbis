@@ -39,7 +39,7 @@ import { useIdlePreload } from '@/lib/idle-preload';
 import { homeItem, isHomeCard } from '@/modules/widgets/home-cards';
 import { useWidgetPlace } from '@/modules/widgets/widget-data';
 import { Widget } from '@/modules/widgets/widget-view';
-import { columnsFor, type HomeDraft, homeItems, shapeIn, viewTiles } from '../home/home-content';
+import { columnsFor, type HomeDraft, homeItems, shapeIn, viewTiles, plainTiles } from '../home/home-content';
 import { readingOrder } from '../home/home-layout';
 import { forgetPlaces, tilesOnScreen, useHomePlaces, useHomeView } from '../home/home-room';
 import type { SavedHome } from '../home/editor/home-save';
@@ -99,9 +99,14 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const roomy = view === 'wide';
   const items = editor ? readingOrder(editor.draft.tiles) : homeItems(workspace, home.content);
   const arrangedView = editor ? undefined : workspace.grid?.[view];
-  const columns = editor?.columns ?? (roomy ? (arrangedView?.columns ?? 6) : columnsFor(live.width));
-  const tiles = arrangedView && viewTiles(arrangedView, columns, items);
+  const beside = roomy && items.includes('activity') && items.length > 1;
+  const columns = editor?.columns ?? (roomy ? (arrangedView?.columns ?? (beside ? 6 : 4)) : columnsFor(live.width));
   const shape = shapeIn({ workspace, widgets: widgetsHere }, columns);
+  const tiles = arrangedView
+    ? viewTiles(arrangedView, columns, items)
+    : !editor && widgetsHere.length
+      ? plainTiles(items, columns, roomy, shape)
+      : undefined;
   useHomePlaces(grid, columns, tiles, shape);
   const isGrid = Boolean(editor || tiles);
   const order = tiles ? tiles.map(({ id }) => id) : items;
@@ -159,12 +164,11 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     const element = grid.current;
     if (!element || !stored) return;
     if (editor) return setEditor({ ...editor, active: true });
-    const count = roomy && !arrangedView ? (element.dataset.sideStatus === 'true' ? 6 : 4) : columns;
     const { widgets } = home.content;
     const start: HomeDraft = {
       workspace,
       widgets,
-      tiles: tiles ?? tilesOnScreen(element, count, shapeIn({ workspace, widgets }, count)),
+      tiles: tilesOnScreen(element, columns, shape, tiles),
       toolbar: preferences.toolbarOrder,
     };
     const saved = { workspace, places: home.content };
@@ -172,9 +176,9 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     setEditor({
       start,
       saved,
-      draft: stored.keptDraft(userId, view, count, saved) ?? start,
+      draft: stored.keptDraft(userId, view, columns, saved) ?? start,
       view,
-      columns: count,
+      columns,
       active: true,
       ...(begin && { begin }),
     });
@@ -466,21 +470,10 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
         </div>
       </div>
 
-      <div
-        className="workspace-grid"
-        id="workspace-grid"
-        ref={grid}
-        data-grid={isGrid || undefined}
-        data-widgets={(!isGrid && !roomy && home.placed.length > 0) || undefined}
-        data-side-status={isGrid ? undefined : roomy && statusVisible && mainItems.length > 0}
-      >
+      <div className="workspace-grid" id="workspace-grid" ref={grid} data-grid={isGrid || undefined} data-side-status={isGrid ? undefined : beside}>
         {roomy ? (
           <>
-            {mainItems.length ? (
-              <div className="workspace-main-stack" data-widgets={(!isGrid && home.placed.length > 0) || undefined}>
-                {mainItems.map(renderWidget)}
-              </div>
-            ) : null}
+            {mainItems.length ? <div className="workspace-main-stack">{mainItems.map(renderWidget)}</div> : null}
             {statusVisible ? renderWidget('activity') : null}
           </>
         ) : (

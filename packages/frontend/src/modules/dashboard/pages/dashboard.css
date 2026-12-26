@@ -775,53 +775,6 @@
 .workspace-main-stack > .workspace-widget-applications {
   flex-basis: 100%;
 }
-/* With widgets the column is a grid of square tiles. Their edge follows its width, so tiles end where the cards end. */
-.workspace-main-stack[data-widgets],
-.workspace-grid[data-widgets] {
-  container: orbis-tiles / inline-size;
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-}
-[data-widgets] > .workspace-widget {
-  grid-column: 1 / -1;
-  max-width: none;
-}
-[data-widgets] > .workspace-widget-placed {
-  --tiles: 2;
-  --tile-gap: 18px;
-  --orbis-tile: calc((100cqi - (var(--tiles) - 1) * var(--tile-gap)) / var(--tiles));
-  align-self: stretch;
-}
-[data-widgets] > .workspace-widget-placed .workspace-widget-content {
-  height: 100%;
-}
-[data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-  grid-column: span 6;
-}
-[data-widgets] > .workspace-widget-placed[data-widget-size="large"] {
-  grid-row: span 2;
-}
-@container orbis-tiles (width >= 600px) {
-  [data-widgets] > .workspace-widget-placed {
-    --tiles: 3;
-    grid-column: span 8;
-  }
-  [data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-    grid-column: span 4;
-  }
-}
-@container orbis-tiles (width >= 860px) {
-  .workspace-main-stack[data-widgets] > .workspace-widget:not(.workspace-widget-applications, .workspace-widget-placed) {
-    grid-column: span 6;
-  }
-  [data-widgets] > .workspace-widget-placed {
-    --tiles: 4;
-    grid-column: span 6;
-  }
-  [data-widgets] > .workspace-widget-placed[data-widget-size="small"] {
-    grid-column: span 3;
-  }
-}
 .workspace-network-interface {
   gap: 4px 12px;
   font-size: 0.8125rem;

@@ -39,6 +39,13 @@ export function viewTiles({ columns, tiles }: SavedView, now: number, ids: reado
   return arranged(columns === now ? tiles : tiles.map(({ id }) => ({ id, x: -1 })), ids);
 }
 
+/** A Home with widgets that nobody has arranged: its own order, and the widths its cards always had. */
+export const plainTiles = (items: readonly string[], columns: number, wide: boolean, shape: (id: string) => Shape): Tile[] =>
+  items.map((id, y) => {
+    if (wide || !isHomeCard(id)) return { id, x: id === 'activity' && columns === 6 ? 4 : -1, y };
+    return { id, x: 0, y, ...(spanOf(shape(id), columns) !== columns && { w: columns }) };
+  });
+
 /** What is stored of it. An older Orbis finds the order it knows, and the views nobody touched stay as they are. */
 export function savedHome({ workspace, widgets, tiles }: HomeDraft, view: HomeView, columns: number, order: string[] | undefined) {
   const ids = readingOrder(tiles);

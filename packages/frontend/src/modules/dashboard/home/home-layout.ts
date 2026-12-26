@@ -27,14 +27,18 @@ export const across = ({ left, widths }: Pick<Room, 'left' | 'widths'>, x: numbe
 const bounded = (value: number, high: number) => Math.max(0, Math.min(high, value));
 const read = (a: Tile, b: Tile) => a.y - b.y || a.x - b.x;
 
-/** Everything falls up until it meets something, so there is never a gap above a tile. One without a column takes the highest place. */
+/** Everything falls up until it meets something, so there is never a gap above a tile. One without a column takes the highest place of the page that leaves the least empty. */
 export function pack(room: Room, tiles: readonly Tile[]): Tile[] {
   const sky: number[] = Array(room.columns).fill(0);
+  const page = room.columns === 6 ? 4 : room.columns;
   return [...tiles].sort(read).map((tile) => {
     const w = room.span(tile);
     const top = (at: number) => Math.max(...sky.slice(at, at + w));
     let x = bounded(tile.x, room.columns - w);
-    if (tile.x < 0) for (let at = 1; at <= room.columns - w; at++) if (top(at) < top(x)) x = at;
+    if (tile.x < 0) {
+      const lost = (at: number) => sky.slice(at, at + w).reduce((sum, low) => sum + top(at) - low, 0);
+      for (let at = 1; at <= page - w; at++) if ((top(at) - top(x) || lost(at) - lost(x)) < 0) x = at;
+    }
     const y = top(x);
     const placed = { ...tile, x, y };
     sky.fill(y + room.high(placed) + room.gap, x, x + w);

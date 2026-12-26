@@ -1,6 +1,6 @@
-import { expect, it } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import { defaultDesktopPreferences } from '@/desktop/preferences';
-import { homeItems, savedHome, shapeIn, viewTiles } from './home-content';
+import { homeItems, plainTiles, savedHome, shapeIn, spanOf, viewTiles } from './home-content';
 import { closeRow, columnsOf, nearestTop, pack, readingOrder, type Room, resized, settle, type Tile } from './home-layout';
 
 type Sizes = Record<string, [w: number, h: number]>;
@@ -144,4 +144,45 @@ it('shows apps as names on a phone, also when they are small on the desktop', ()
   expect(shapeIn(small, 2)('applications').size).toBe('large');
   expect(shapeIn(small, 2)('storage').size).toBe('medium');
   expect(shapeIn(small, 6)('w:bbbbbbbb')).toEqual({ size: 'large', card: undefined });
+});
+
+describe('a Home with widgets that nobody has arranged', () => {
+  const ai = { key: 'cccccccc', widget: 'ai-usage', size: 'medium' as const };
+  const home = { workspace, widgets: [ai, ...widgets] };
+  const items = ['applications', 'w:cccccccc', 'storage', 'w:aaaaaaaa', 'w:bbbbbbbb', 'attention', 'activity'];
+  const high: Record<string, number> = { applications: 300, storage: 450, activity: 900, attention: 300, 'w:cccccccc': 230, 'w:bbbbbbbb': 478 };
+  const lay = (columns: number, wide: boolean) => {
+    const shape = shapeIn(home, columns);
+    const room: Room = {
+      ...columnsOf(1380, columns, 18, 432),
+      span: ({ id, w }) => Math.min(columns, w ?? spanOf(shape(id), columns)),
+      high: ({ id }) => high[id] ?? 230,
+    };
+    const tiles = pack(room, plainTiles(items, columns, wide, shape));
+    return { room, tiles, spans: Object.fromEntries(tiles.map((one) => [one.id, room.span(one)])) };
+  };
+
+  it('fills the space below a widget beside a taller card', () => {
+    const { tiles, spans } = lay(6, true);
+    expect(at(tiles)).toEqual({
+      applications: [0, 0],
+      activity: [4, 0],
+      'w:cccccccc': [0, 318],
+      storage: [2, 318],
+      'w:aaaaaaaa': [0, 566],
+      'w:bbbbbbbb': [2, 786],
+      attention: [0, 814],
+    });
+    expect(spans).toMatchObject({ applications: 4, storage: 2, attention: 2, activity: 2, 'w:cccccccc': 2, 'w:aaaaaaaa': 1 });
+  });
+
+  it.each([4, 3, 2])('keeps the order and the full width of cards on %i columns', (columns) => {
+    const { tiles, spans } = lay(columns, false);
+    expect(readingOrder(tiles).filter((id) => !id.startsWith('w:'))).toEqual(['applications', 'storage', 'attention', 'activity']);
+    expect(readingOrder(tiles)).toHaveLength(items.length);
+    for (const card of ['applications', 'storage', 'attention', 'activity']) expect(spans[card]).toBe(columns);
+    expect(spans['w:cccccccc']).toBe(2);
+    const [below] = tiles.filter(({ id }) => id === 'storage');
+    expect(below?.y).toBe(300 + 18 + 230 + 18);
+  });
 });
