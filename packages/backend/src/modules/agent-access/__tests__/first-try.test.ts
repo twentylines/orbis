@@ -158,3 +158,32 @@ it.each(['address', 'ip', 'url', 'link'])('finds the real address tools by %s wi
   expect(text).toContain('tool.get_app');
   expect(text).not.toContain('set_server_settings');
 });
+
+it("tell me what's taking up space", async () => {
+  const socket = await import('../../system/host-socket');
+  const report = {
+    partial: true,
+    disks: [
+      {
+        mount: '/',
+        filesystem: 'btrfs',
+        usedBytes: 844000000000,
+        accountedBytes: 44000000000,
+        unaccounted: 800000000000,
+        folders: [{ folder: '/var/lib/docker', depth: 3, bytes: 41000000000 }],
+        categories: [{ name: 'Docker volumes', bytes: 39000000000 }],
+        reasons: ['Btrfs snapshots may retain blocks.'],
+      },
+    ],
+  };
+  const host = vi.spyOn(socket, 'readHostSocket').mockImplementation(async (_socket, _endpoint, parse) => parse(report) as never);
+  const { ask, action } = conversation();
+  const text = await action('disk use', 'tool.disk_use');
+  expect(JSON.parse(text)).toEqual(report);
+  expect(host).toHaveBeenCalledWith(process.env.ORBIS_HOST_SOCKET, '/v1/disk-use', expect.any(Function), expect.any(Function), {});
+  await ask('disk_use', { folder: '/var/lib/docker', depth: 2 });
+  expect(host.mock.calls[1]?.[4]).toEqual({ folder: '/var/lib/docker', depth: 2 });
+  const denied = await conversation().mcp.run('disk_use', { folder: '/var/../etc' }, agent);
+  expect(denied.isError).toBe(true);
+  expect(host).toHaveBeenCalledTimes(2);
+});

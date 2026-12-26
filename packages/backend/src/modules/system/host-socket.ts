@@ -8,6 +8,7 @@ type Endpoint =
   | '/v1/processes'
   | '/v1/sensors'
   | '/v1/drives'
+  | '/v1/disk-use'
   | '/v1/tailscale/status'
   | '/v1/tailscale/apps'
   | '/v1/ai-usage'
@@ -19,6 +20,7 @@ const patience: Partial<Record<Endpoint, number>> = {
   '/v1/tailscale/status': 6000,
   '/v1/tailscale/apps': 20_000,
   '/v1/ai-usage': 45_000,
+  '/v1/disk-use': 10500,
 };
 
 export const sentinelSocket = () => {

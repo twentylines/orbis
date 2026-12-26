@@ -20,7 +20,7 @@ const PSEUDO: &str = " proc sysfs devtmpfs devpts tmpfs ramfs cgroup cgroup2 sec
 type Previous = HashMap<Vec<String>, (Instant, [u64; 3])>;
 
 pub struct Counters {
-    proc: PathBuf,
+    pub(super) proc: PathBuf,
     sys: PathBuf,
     boot: Option<String>,
     previous: Mutex<[Previous; 2]>,
@@ -46,7 +46,7 @@ fn round(value: f64, digits: i32) -> f64 {
     (value * scale).round() / scale
 }
 
-fn space(path: &Path) -> io::Result<(u64, u64, u64)> {
+pub(super) fn space(path: &Path) -> io::Result<(u64, u64, u64)> {
     let path = CString::new(path.as_os_str().as_bytes())?;
     let mut usage: libc::statvfs = unsafe { std::mem::zeroed() };
     if unsafe { libc::statvfs(path.as_ptr(), &mut usage) } != 0 {
@@ -68,6 +68,13 @@ fn space(path: &Path) -> io::Result<(u64, u64, u64)> {
         (Some(all), Some(free), Some(available)) if available <= free && free <= all => Ok((all, free, available)),
         _ => Err(io::ErrorKind::InvalidData.into()),
     }
+}
+
+pub(super) struct Mount {
+    pub kind: String,
+    pub source: String,
+    pub root: String,
+    read_only: bool,
 }
 
 impl Counters {
@@ -205,7 +212,7 @@ impl Counters {
         }))
     }
 
-    fn filesystems(&self) -> io::Result<(Vec<Value>, usize, bool)> {
+    pub(super) fn mounts(&self) -> io::Result<BTreeMap<Vec<u8>, Mount>> {
         let mut mounts = BTreeMap::new();
         for line in sample::read(&self.proc.join("self/mountinfo"), 1 << 20)?.lines() {
             let Some((left, right)) = line.split_once(" - ") else {
@@ -223,12 +230,25 @@ impl Counters {
             if mount.starts_with(b"/") && mount.len() <= 4096 {
                 let read_only = fields[5].split(',').any(|option| option == "ro");
                 // The root sorts first, and a later mount hides an earlier one at the same place.
-                mounts.insert(mount, (kind.chars().take(128).collect::<String>(), read_only));
+                mounts.insert(
+                    mount,
+                    Mount {
+                        kind: kind.chars().take(128).collect(),
+                        read_only,
+                        source: right.split_whitespace().nth(1).unwrap_or(fields[2]).to_owned(),
+                        root: fields[3].to_owned(),
+                    },
+                );
             }
         }
+        Ok(mounts)
+    }
+
+    fn filesystems(&self) -> io::Result<(Vec<Value>, usize, bool)> {
+        let mounts = self.mounts()?;
         let omitted = mounts.len().saturating_sub(SHOWN);
         let (mut rows, mut failed) = (Vec::new(), false);
-        for (mount, (kind, read_only)) in mounts.into_iter().take(SHOWN) {
+        for (mount, Mount { kind, read_only, .. }) in mounts.into_iter().take(SHOWN) {
             match space(Path::new(std::ffi::OsStr::from_bytes(&mount))) {
                 Ok((0, ..)) => {}
                 Ok((all, free, available)) => {

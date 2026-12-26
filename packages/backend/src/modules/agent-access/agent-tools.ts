@@ -1,3 +1,4 @@
+import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
 import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
@@ -358,6 +359,17 @@ function withLooks({ looks, ...found }: Input): Input {
 }
 
 export const agentTools: Record<string, Tool> = {
+  disk_use: {
+    access: 'view',
+    title: 'Disk use',
+    description:
+      'What is taking up space. Filesystem size, used and free bytes, largest folders and Docker, app data, backups, history, journal and package cache totals. Pass a returned folder to look deeper. Reports partial scans and unaccounted bytes. Parent and child totals overlap.',
+    input: {
+      folder: { type: 'string', maxLength: 512, description: 'An absolute directory from a previous result. Leave out for all local disks.' },
+      depth: { type: 'integer', minimum: 1, maximum: 4 },
+    },
+    run: (input, { api }) => diskUse(input, api),
+  },
   get_server: {
     access: 'view',
     title: 'Server status',
