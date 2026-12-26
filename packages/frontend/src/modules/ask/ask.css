@@ -1002,26 +1002,19 @@ form.ask-view {
   stroke-width: 7;
   stroke-opacity: 0.2;
   stroke-dasharray: 18 32;
-  stroke-dashoffset: var(--ask-now-at);
 }
 .ask-now rect[data-layer="light"] {
   stroke-dasharray: 18 32;
-  stroke-dashoffset: var(--ask-now-at);
 }
 .ask-now rect[data-layer="head"] {
   stroke: var(--desktop-ink);
   stroke-width: 2.5;
   stroke-dasharray: 7 43;
-  stroke-dashoffset: calc(var(--ask-now-at) - 9);
-}
-@property --ask-now-at {
-  syntax: "<number>";
-  inherits: false;
-  initial-value: 0;
+  animation-delay: -306ms;
 }
 @keyframes ask-now-round {
   from {
-    --ask-now-at: 100;
+    stroke-dashoffset: 100;
   }
 }
 :root[data-orbis-motion="reduced"] .ask-now rect:not([data-layer="groove"]) {
