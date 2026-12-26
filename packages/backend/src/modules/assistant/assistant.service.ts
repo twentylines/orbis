@@ -2154,6 +2154,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       const api = this.api(port, userId);
       const look = isReview(tool) ? await appearance(tool, String(input.id), api) : undefined;
       const publication = tool === 'publish_theme' ? await publicationFor(this.publishing, this.users, conversation, input) : undefined;
+      const subject = publication?.subject ?? look?.subject ?? subjectOf(input, api).catch(() => undefined);
       const current =
         publication?.plan ??
         (isAppTool(tool)
@@ -2162,13 +2163,7 @@ ${JSON.stringify({ requested, outcomes })}`;
             ? powerPlan()
             : (look?.plan ?? (await planOf(tool, input, api))));
       const next = { ...suggestion, plan: current, stage: undefined, automatic: undefined };
-      const card = await approval(
-        randomUUID(),
-        next,
-        this.marketplace,
-        api,
-        publication?.subject ?? look?.subject ?? (await subjectOf(input, api).catch(() => undefined)),
-      );
+      const card = await approval(randomUUID(), next, this.marketplace, api, await subject);
       if (look) card.appearance = look.appearance;
       if (
         !sameJson(current, plan) ||

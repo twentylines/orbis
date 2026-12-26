@@ -253,6 +253,7 @@ export class McpService {
         values = { ...values, name: choice.name };
       }
       if (agent.confirmed || (agent.person && tool.access !== 'view' && !prepares)) {
+        const subject = agent.person && subjectOf(values, api).catch(() => undefined);
         let plan = await planOf(name, values, api);
         if (agent.person && plan.newLook) {
           const choice = await askLookName(agent.person, plan.newLook);
@@ -263,7 +264,7 @@ export class McpService {
           values = { ...values, name: choice.name };
           plan = await planOf(name, values, api);
         }
-        if (agent.person) return answer(await agent.person.suggest(name, values, plan, await subjectOf(values, api).catch(() => undefined)));
+        if (agent.person) return answer(await agent.person.suggest(name, values, plan, await subject));
         if (!sameJson(plan, agent.confirmed)) throw new ToolError('What this would do has changed meanwhile. Ask for it again.');
       }
       if (tool.access !== 'view')
