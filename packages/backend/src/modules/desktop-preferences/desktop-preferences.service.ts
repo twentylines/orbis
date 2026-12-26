@@ -13,9 +13,20 @@ import { patchSelectedPreferences, selectedPreferences, UnsupportedDesktopPrefer
 import { notifyClientStatusChanged } from '@/common/restoration-status';
 import { record, unsplashLibrarySchema } from './desktop-unsplash-state';
 import { writePrivateFile } from '@/common/write-private-file';
+import { requireRevision, revisionOf } from '@/common/revision';
 import { holdsExtras, joinExtras, readExtras, splitExtras } from './desktop-preferences-extras';
+import { withFields } from './desktop-preferences-fields';
 
 export type DesktopPreferences = typeof desktopPreferencesSchema.infer;
+/** What a client says about its change. Without any of it, everything that was sent counts, as older clients expect. */
+export type ClientWrite = {
+  generation: string | null;
+  expectedSelection?: string;
+  /** The names of what changed. The rest stays as it is saved. */
+  fields?: string;
+  /** The revision of the preferences the change was made from. */
+  loaded?: string;
+};
 export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences & { workspace: NonNullable<DesktopPreferences['workspace']> } = {
   serverName: 'Server',
   preset: 'frost',
@@ -206,10 +217,10 @@ export class DesktopPreferencesService {
     });
   }
 
-  async write(userId: number, preferences: DesktopPreferences, generation?: string | null, expectedSelection?: string): Promise<DesktopPreferences> {
+  async write(userId: number, preferences: DesktopPreferences, client?: ClientWrite): Promise<DesktopPreferences> {
     return this.writes.run(userId, async () => {
-      await this.assertClientGeneration(generation);
-      return this.writePreferences(userId, preferences, generation !== undefined, expectedSelection);
+      await this.assertClientGeneration(client?.generation);
+      return this.writePreferences(userId, preferences, client);
     });
   }
 
@@ -257,15 +268,13 @@ export class DesktopPreferencesService {
     }
   }
 
-  private async writePreferences(
-    userId: number,
-    preferences: DesktopPreferences,
-    clientWrite: boolean,
-    expectedSelection?: string,
-  ): Promise<DesktopPreferences> {
+  private async writePreferences(userId: number, sent: DesktopPreferences, client?: ClientWrite): Promise<DesktopPreferences> {
     const stored = await this.readStored(userId);
     const library = record(stored)?.unsplashLibrary;
     const previous = this.clientPreferences(stored);
+    requireRevision(client?.loaded, revisionOf(previous));
+    const preferences = client?.fields === undefined ? sent : withFields(previous, sent, client.fields);
+    const expectedSelection = client?.expectedSelection;
     const showLogicalProcessors = preferences.showLogicalProcessors ?? previous.showLogicalProcessors ?? true;
     const powerControl = preferences.powerControl ?? previous.powerControl;
     const previousSelection = previous.appearance?.wallpaperUnsplash ?? null;
@@ -274,7 +283,7 @@ export class DesktopPreferencesService {
       throw new BadRequestException('Choose an Unsplash wallpaper using the wallpaper picker.');
     }
     if (
-      clientWrite &&
+      client &&
       requestedSelection === null &&
       (previousSelection !== null || expectedSelection !== undefined) &&
       expectedSelection !== (previousSelection ?? 'none')
