@@ -222,7 +222,7 @@ fn for_everyone(path: &Path) -> bool {
 }
 
 /// The parts of the system that a program needs to start and to recognise its company.
-fn needed() -> Vec<String> {
+fn needed() -> impl Iterator<Item = String> {
     const LIBRARIES: [&str; 12] = [
         "ld-linux-x86-64.so.2",
         "ld-linux-aarch64.so.1",
@@ -250,8 +250,8 @@ fn needed() -> Vec<String> {
     FOLDERS
         .iter()
         .flat_map(|folder| LIBRARIES.iter().map(move |name| format!("{folder}/{name}")))
+        .chain(PUBLIC.map(str::to_owned))
         .filter(|path| Path::new(path).exists())
-        .collect()
 }
 
 const PUBLIC: [&str; 4] = [
@@ -260,6 +260,35 @@ const PUBLIC: [&str; 4] = [
     "/etc/pki/ca-trust/extracted",
     "/etc/ca-certificates",
 ];
+
+/// The empty root folder of the closed-off space, with a place for everything that is mounted there.
+/// SELinux does not let systemd make these places itself.
+fn places(root: &Path, mounts: &[(String, String)]) -> io::Result<()> {
+    let folder = |inside: &Path| -> io::Result<()> {
+        let mut path = root.to_owned();
+        for part in std::iter::once(Path::new("")).chain(inside.iter().map(Path::new)) {
+            path.push(part);
+            files::directory(&path, 0o755)?;
+        }
+        Ok(())
+    };
+    for inside in ["tmp", "proc", "sys", "dev", "run", "root"] {
+        folder(Path::new(inside))?;
+    }
+    for (outside, inside) in mounts {
+        let inside = Path::new(inside.trim_start_matches('/'));
+        if Path::new(outside).is_dir() {
+            folder(inside)?;
+        } else {
+            folder(inside.parent().unwrap_or(inside))?;
+            fs::OpenOptions::new()
+                .append(true)
+                .create(true)
+                .open(root.join(inside))?;
+        }
+    }
+    Ok(())
+}
 
 /// Counts how many answer at the same time.
 struct Turn<'a>(&'a AtomicUsize);
@@ -775,20 +804,29 @@ impl Assistant {
         };
         let unit = format!("{UNITS}{}.service", crate::guard::identifier());
         let own = &self.work[0];
-        let inside = format!("/{}", program.id);
-        const OPEN: &str = "mode=1777,noexec,size=64M";
+        let inside = format!("/opt/{}", program.id);
+        let mounts: Vec<(String, String)> = [
+            (own.clone(), own.clone()),
+            (job.file.display().to_string(), inside.clone()),
+        ]
+        .into_iter()
+        .chain(needed().map(|path| (path.clone(), path)))
+        .collect();
+        let root = self.copies.with_file_name("assistant-root");
+        places(&root, &mounts)?;
+        let mounts: Vec<String> = mounts
+            .iter()
+            .map(|(outside, inside)| format!("{outside}:{inside}"))
+            .collect();
         let properties = [
-            format!("TemporaryFileSystem=/:ro,noexec /tmp:{OPEN}"),
-            format!(
-                "BindReadOnlyPaths={own} {}:{inside} {} -{}",
-                job.file.display(),
-                needed().join(" "),
-                PUBLIC.join(" -")
-            ),
+            format!("RootDirectory={}", root.display()),
+            "ReadOnlyPaths=+/".to_owned(),
+            "TemporaryFileSystem=/tmp:mode=1777,noexec,size=64M".to_owned(),
+            format!("BindReadOnlyPaths={}", mounts.join(" ")),
             "PrivateNetwork=yes".to_owned(),
             "RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK".to_owned(),
             "PrivateDevices=yes".to_owned(),
-            "InaccessiblePaths=/dev/shm".to_owned(),
+            "InaccessiblePaths=+/dev/shm -+/run/systemd/journal".to_owned(),
             "ProtectProc=invisible".to_owned(),
             "ProtectKernelTunables=yes".to_owned(),
             "ProtectKernelModules=yes".to_owned(),
@@ -839,11 +877,7 @@ impl Assistant {
             });
         }
         let (mut line, theirs) = UnixStream::pair()?;
-        let child = command
-            .stdin(OwnedFd::from(theirs))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
+        let child = crate::command::by_systemd(command.stdin(OwnedFd::from(theirs)), false)
             .map_err(|error| refuse(format!("The program cannot be locked in on this server. {error}")))?;
         // Our end of their side has to go, or nobody would notice when the program is gone.
         drop(command);
@@ -1157,7 +1191,10 @@ fn holds(file: &Path, outside: &str) -> Result<(), String> {
     if unsafe { libc::geteuid() } == 0 {
         return Err("It would run as root.".to_owned());
     }
-    if let Some(path) = HIDDEN.into_iter().find(|path| fs::symlink_metadata(path).is_ok()) {
+    // systemd completes a root folder with empty ones of its own.
+    let empty = |path: &str| fs::read_dir(path).is_ok_and(|mut inside| inside.next().is_none());
+    let seen = |path: &&str| fs::symlink_metadata(path).is_ok() && !empty(path);
+    if let Some(path) = HIDDEN.into_iter().find(seen) {
         return Err(format!("It could still see {path}."));
     }
     if fs::write("/orbis-assistant", b"").is_ok() {

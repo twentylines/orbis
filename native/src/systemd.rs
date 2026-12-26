@@ -43,6 +43,10 @@ fn told(unit: &str, journal: &str) -> Option<String> {
     Some(words.trim_end_matches('.').to_owned())
 }
 
+pub fn enforced() -> bool {
+    std::fs::read("/sys/fs/selinux/enforce").is_ok_and(|value| value == b"1")
+}
+
 pub trait Units: Send + Sync {
     fn active(&self, pattern: &str) -> io::Result<Vec<String>>;
     fn active_within(&self, pattern: &str, _limit: Duration) -> io::Result<Vec<String>> {
@@ -130,7 +134,6 @@ impl Systemd {
         let Some(mut said) = said else {
             return error;
         };
-        let enforced = || std::fs::read("/sys/fs/selinux/enforce").is_ok_and(|value| value == b"1");
         if said.contains("Permission denied") && enforced() {
             said.push_str(". SELinux is on and may have refused it");
         }

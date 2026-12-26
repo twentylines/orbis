@@ -51,12 +51,18 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
         u128::from_ne_bytes(crate::auth::random()?)
     );
     let args = arguments(config, body, &unit)?;
-    let mut child = Command::new("systemd-run")
-        .args(args)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut command = Command::new("systemd-run");
+    command.args(args);
+    // A command may open /dev/stdout by its name, which works with a pipe only.
+    let mut child = if crate::systemd::enforced() {
+        crate::command::by_systemd(&mut command, true)?
+    } else {
+        command
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()?
+    };
     let input = body["stdin"].text().as_bytes().to_vec();
     let mut pipe = child.stdin.take().unwrap();
     std::thread::spawn(move || {

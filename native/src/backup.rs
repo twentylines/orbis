@@ -1304,12 +1304,16 @@ impl Backups {
                 .args(["--quiet", "--collect", "--pipe", "--wait", "--"])
                 .arg(&self.program);
         }
-        let mut child = command
-            .args(["backup-work", action, "-"])
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()?;
+        command.args(["backup-work", action, "-"]);
+        let mut child = if self.apart {
+            crate::command::by_systemd(&mut command, true)?
+        } else {
+            command
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .spawn()?
+        };
         child
             .stdin
             .take()
