@@ -75,7 +75,7 @@ it('puts the apps that need somebody first and says why they stopped', async () 
 
 it('adds up the containers of an app and keeps the small ones in one row', async () => {
   expect((await show('cpu')).rows).toEqual([{ title: 'Photos', icon: 'photos:store', value: 3, share: 100 }]);
-  expect((await show('memory')).shown).toContain('3 GB');
+  expect((await show('memory')).shown).toContain('3.0 GB');
   const rows = ranked(Array.from({ length: 10 }, (_, index) => ({ title: `App ${index}`, value: index + 1 })));
   expect(rows).toHaveLength(7);
   expect(rows.at(-1)).toMatchObject({ title: '4 others', value: 10, share: 100 });
@@ -95,9 +95,12 @@ it('tells a fine backup from one that needs somebody', async () => {
       },
     },
   });
-  const fine = await show('backups', lane({ next: 2e12, place: { state: 'ready', freeBytes: GB } }));
-  expect(fine.view.values).toMatchObject({ 'own.level': 'success', 'own.last': 1e12, 'own.kept': 2 });
-  expect(fine.view.lists['own.moments']).toMatchObject([{ level: 'success' }, { level: 'warning' }]);
+  const partial = await show('backups', lane({ next: 2e12, place: { state: 'ready', freeBytes: GB } }));
+  expect(partial.view.values).toMatchObject({ 'own.level': 'warning', 'own.last': 1e12, 'own.kept': 2 });
+  expect(partial.shown).toContain('incomplete');
+  expect(partial.shown).toContain('1 GB');
+  expect((await show('backups', lane({ moments: [{ at: Date.now(), whole: true, apps: [] }] }))).view.values['own.level']).toBe('success');
+  expect(partial.view.lists['own.moments']).toMatchObject([{ level: 'success' }, { level: 'warning' }]);
   expect((await show('backups', lane({ place: { state: 'away' } }))).shown).toContain('The disk is not connected');
   expect((await show('backups', lane({ moments: [] }))).shown).toContain('No backup yet');
 });
@@ -160,4 +163,21 @@ it('draws the rows of the AI, and refuses bars without numbers', () => {
   expect(() => writtenView('bars', [{ title: 'Photos', value: '3 GB' }], 'bytes')).toThrow('number');
   expect(() => writtenView('bars', [{ value: 3 }], 'bytes')).toThrow('title');
   expect(() => writtenView('facts', [], undefined)).toThrow('Send rows');
+});
+
+it('uses a source directly and leaves the figures and rows to the view', async () => {
+  const { rules } = await import('../assistant-text');
+  expect(rules).toContain('show_view with source directly');
+  expect(rules).toContain('at most two short sentences');
+  expect(rules).not.toContain('After disk_use');
+  const { shown } = await show('server');
+  expect(shown.match(/57%/g)).toHaveLength(1);
+  expect(shown).not.toMatch(/\[bar|\[status/);
+});
+
+it('does not lose stopped apps after the first page', async () => {
+  const installed = Array.from({ length: 51 }, (_, n) => app(`app${n}`, `App ${n}`, n === 50 ? 'stopped' : 'running'));
+  const { rows, view } = await show('apps', { routes: { '/apps/installed': { installed } } });
+  expect(rows[0]?.title).toBe('App 50');
+  expect(view.values['own.running']).toBe(50);
 });

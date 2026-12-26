@@ -19,6 +19,11 @@ import { isReview, reviews } from './assistant-appearance';
 const target = { id: { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } } as const;
 const publication = { ...target, version: { type: 'string', enum: ['draft', 'installed'] }, notes: { type: 'string', maxLength: 2000 } } as const;
 const save = themeTools.save_theme_draft;
+const diagnostics: Record<string, string> = {
+  disk_use: 'Raw disk diagnostics, categories and scan progress. For disk or folder questions use show_view source storage directly.',
+  disk_overview: 'Devices, partitions, filesystem types, labels, UUIDs and mounts. For space use show_view source storage.',
+  get_server: 'IP, HTTPS and diagnostics. For status, hardware or reachability use show_view source server directly.',
+};
 @Controller('assistant/tools')
 export class AssistantToolsController {
   constructor(
@@ -180,7 +185,11 @@ export class AssistantToolsController {
         description: 'List paired servers, addresses, roles, online status, versions and incoming assistant permissions.',
         inputSchema: objectSchema({}),
       });
-      reply.result.tools = reply.result.tools.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+      reply.result.tools = reply.result.tools.map(({ name, description, inputSchema }) => ({
+        name,
+        description: diagnostics[name] ?? description,
+        inputSchema,
+      }));
     }
     return reply ? response.status(200).json(reply) : response.status(202).end();
   }
