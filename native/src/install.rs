@@ -245,8 +245,8 @@ pub fn said(mut stream: impl Read + Write, host: &str, page: Page) -> io::Result
 
 /// Docker may restart even now, and then the proxy needs its new socket.
 pub fn dashboard_answers(docker: &Docker, ports: &Ports) -> bool {
-    let limit = Duration::from_secs(if cfg!(test) { 1 } else { 60 });
-    files::wait_for(limit, 250, || {
+    let (limit, pause) = if cfg!(test) { (20, 5) } else { (60_000, 250) };
+    files::wait_for(Duration::from_millis(limit), pause, || {
         answers(ports, Page::Dashboard) || {
             let _ = docker.reconnect(PROXY, 30);
             false

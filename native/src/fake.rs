@@ -67,7 +67,10 @@ pub fn mounted() -> Vec<PathBuf> {
 
 /// A place where something is mounted cannot be moved.
 pub fn hold_mounts(paths: &[&Path]) -> io::Result<()> {
-    if mounted().iter().any(|mount| paths.contains(&mount.as_path())) {
+    if crate::files::locked(&MOUNTS)
+        .iter()
+        .any(|mount| paths.contains(&mount.as_path()))
+    {
         return Err(io::ErrorKind::ResourceBusy.into());
     }
     Ok(())
@@ -84,6 +87,32 @@ pub fn faulty<T>(fault: Option<(usize, Fault)>, work: impl FnOnce() -> T) -> (us
         Err(panic) if panic.is::<Cut>() => (passed, None),
         Err(panic) => std::panic::resume_unwind(panic),
     }
+}
+
+pub fn cuts<T: Sync>(name: &str, places: usize, cases: &[T], run: impl Fn(usize, &T) + Sync) {
+    let next = AtomicUsize::new(0);
+    let mut args = std::env::args();
+    let threads = args
+        .find(|arg| arg == "--test-threads" || arg.starts_with("--test-threads="))
+        .and_then(|arg| arg.split_once('=').map(|(_, n)| n.to_owned()).or_else(|| args.next()))
+        .or_else(|| std::env::var("RUST_TEST_THREADS").ok())
+        .and_then(|n| n.parse::<usize>().ok())
+        .unwrap_or_else(|| std::thread::available_parallelism().map_or(1, usize::from));
+    let count = places * cases.len();
+    let worker = || loop {
+        let index = next.fetch_add(1, Ordering::Relaxed);
+        if index >= count {
+            return;
+        }
+        run(index / cases.len(), &cases[index % cases.len()]);
+    };
+    std::thread::scope(|scope| {
+        for _ in 1..threads.min(4).min(count) {
+            scope.spawn(worker);
+        }
+        worker();
+    });
+    println!("{name}: {places} steps, {count} fault runs");
 }
 
 /// A socket that knows which containers run and notes what is asked of it.
@@ -109,6 +138,7 @@ pub struct Fake {
     whole: bool,
     made: Arc<AtomicUsize>,
     closed: Arc<AtomicBool>,
+    ports: Arc<Mutex<Vec<u16>>>,
     /// Told about every call before it counts.
     pub hook: Arc<Mutex<Option<Hook>>>,
 }
@@ -140,6 +170,7 @@ impl Fake {
             whole,
             made: Arc::default(),
             closed: Arc::default(),
+            ports: Arc::default(),
             hook: Arc::default(),
         };
         let listener = std::os::unix::net::UnixListener::bind(&fake.socket).unwrap();
@@ -160,10 +191,12 @@ impl Fake {
     }
 
     /// Ends what answers here, or a test with many servers would keep all of them.
-    pub fn close(&self, port: u16) {
+    pub fn close(&self) {
         self.closed.store(true, Ordering::SeqCst);
         let _ = std::os::unix::net::UnixStream::connect(&self.socket);
-        let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        for port in self.ports.lock().unwrap().drain(..) {
+            let _ = std::net::TcpStream::connect(("127.0.0.1", port));
+        }
     }
 
     pub fn docker(&self) -> Docker {
@@ -233,6 +266,7 @@ impl Fake {
     pub fn web(&self) -> u16 {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = listener.local_addr().unwrap().port();
+        self.ports.lock().unwrap().push(port);
         let own = self.clone();
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
@@ -565,6 +599,7 @@ where
 
 impl Drop for Folder {
     fn drop(&mut self) {
+        crate::files::locked(&MOUNTS).retain(|path| !path.starts_with(&self.0));
         let _ = fs::remove_dir_all(&self.0);
     }
 }

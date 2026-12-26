@@ -53,6 +53,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          cleanup: false
       - run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$GH_TOKEN"
       - run: bash scripts/release/core.sh "$TAG" "$GITHUB_SHA" core
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -121,7 +123,7 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release
+      - run: bash scripts/release/download.sh gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir release --clobber
       - run: sudo ORBIS_DISPOSABLE=1 bash scripts/release/rehearse.sh ${{ matrix.case }} release
 
   publish:
