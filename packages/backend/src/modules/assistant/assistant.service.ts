@@ -73,7 +73,6 @@ import {
   clearPrograms,
   identifyProgram,
   readHostPrograms,
-  diskOverview,
 } from './assistant-host';
 import { requireOrigin } from './assistant-origin';
 import {
@@ -1326,13 +1325,6 @@ export class AssistantService implements OnModuleDestroy {
           }
           const result = await apps.run(name, conversation.secrets.resolve(name, input), api, conversation.secrets, stop.signal);
           const value = conversation.secrets.clean(result, String(input.app));
-          person.used(name, input, value);
-          await this.save(conversation);
-          return JSON.stringify(value);
-        }
-        if (name === 'disk_overview') {
-          conversation.secrets ??= new Secrets();
-          const value = conversation.secrets.clean(await diskOverview(stop.signal));
           person.used(name, input, value);
           await this.save(conversation);
           return JSON.stringify(value);

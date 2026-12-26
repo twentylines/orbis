@@ -1,4 +1,5 @@
 const aliases: Record<string, string> = {
+  disk_overview: 'disks partitions drives devices inventory UUID filesystem labels mount points',
   disk_use: "disk storage space usage use used free folders largest docker cache btrfs snapshots what's what is taking up my tell me",
   get_server:
     'server ip address url link hostname network lan https ssl certificate setup turn on dns diagnostics processes disk storage cpu memory services',

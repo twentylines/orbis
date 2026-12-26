@@ -94,7 +94,6 @@ export const appTitles: Record<string, string> = {
   write_app_file: 'Write app file',
   run_in_app: 'Run in app',
   run_on_server: 'Run a server command',
-  disk_overview: 'Disks and partitions',
 };
 export function commandCode(input: Input) {
   if (input.command) return String(input.command) + (input.stdin === undefined ? '' : `\n\nStandard input:\n${input.stdin}`);

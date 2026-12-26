@@ -2364,7 +2364,7 @@ it('accepts only the inline private answer for the selected action and never put
   expect(JSON.stringify([replies, await read(id)])).not.toContain(password);
 });
 
-it('binds an AdGuard approval to a checked action, refusing free-standing permission and protected commands', async () => {
+it('binds an AdGuard approval to a checked action, refusing free-standing permission and incomplete commands', async () => {
   await enable();
   const answers: string[] = [];
   program = async ({ key }, say) => {
@@ -2381,7 +2381,7 @@ it('binds an AdGuard approval to a checked action, refusing free-standing permis
   const message = await ended(id);
   expect(message.parts.some((p) => p.type === 'request')).toBe(false);
   expect(answers[0]).toContain('checked action');
-  expect(answers[1]).toContain('protected');
+  expect(answers[1]).toContain('access');
   const cards = actions(message);
   expect(cards).toHaveLength(1);
   expect(cards[0]?.approval?.tool).toBe('control_app');

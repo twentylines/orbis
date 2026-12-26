@@ -5,6 +5,7 @@ import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
 import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
+import { diskOverview, HostProblem } from '../assistant/assistant-host';
 import { installedResult } from './app-ports';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { stripVTControlCharacters } from 'node:util';
@@ -392,11 +393,21 @@ function withLooks({ looks, ...found }: Input): Input {
 
 export const agentTools: Record<string, Tool> = {
   ...diagnosisTools,
+  disk_overview: {
+    access: 'view',
+    title: 'Disks and partitions',
+    description:
+      'Read local disks, partitions, sizes, filesystem types, labels, UUIDs and mount points. Missing metadata means unknown. For space used by folders call disk_use.',
+    run: async (_input, { signal }) =>
+      diskOverview(signal ?? AbortSignal.timeout(10000)).catch((error) => {
+        throw new ToolError(error instanceof HostProblem ? error.message : 'Orbis could not read the disk inventory. Try get_server with drives.');
+      }),
+  },
   disk_use: {
     access: 'view',
     title: 'Disk use',
     description:
-      'What is taking up space. Filesystem size, used and free bytes, largest folders and Docker, app data, backups, history, journal and package cache totals. Pass a returned folder to look deeper. Reports partial scans and unaccounted bytes. Parent and child totals overlap.',
+      'What is taking up space on mounted filesystems. For devices and partitions use disk_overview. Used and free bytes, largest folders and Docker, app data, backups, history, journal and package cache totals. Pass a returned folder to look deeper. Reports partial scans and unaccounted bytes. Parent and child totals overlap.',
     input: {
       folder: { type: 'string', maxLength: 512, description: 'An absolute directory from a previous result. Leave out for all local disks.' },
       depth: { type: 'integer', minimum: 1, maximum: 4 },
