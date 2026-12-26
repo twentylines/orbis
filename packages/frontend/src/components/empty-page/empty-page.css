@@ -32,7 +32,7 @@
   background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
 }
 @media (max-width: 480px) {
-  body:has(.orbis-theme) .orbis-empty-page {
+  body[data-has-orbis-theme] .orbis-empty-page {
     padding-inline: 0;
     border: 0;
     background: transparent;

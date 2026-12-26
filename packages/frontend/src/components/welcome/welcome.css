@@ -113,11 +113,11 @@
   min-height: 44px;
   margin: 0;
 }
-body:has(.orbis-theme) .orbis-setup :is(button, summary, h2):focus-visible {
+body[data-has-orbis-theme] .orbis-setup :is(button, summary, h2):focus-visible {
   outline: none;
   box-shadow: none;
 }
-body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
+body[data-has-orbis-theme] .orbis-setup :is(button, summary):focus-visible {
   background-color: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   border-color: var(--desktop-accent);
 }
@@ -413,7 +413,7 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
   }
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .orbis-setup :is(button, summary, h2):focus-visible {
+  body[data-has-orbis-theme] .orbis-setup :is(button, summary, h2):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -3px;
   }

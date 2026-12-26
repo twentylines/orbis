@@ -31,7 +31,7 @@
 .orbis-checkbox:has(.form-check-input:focus-visible) {
   background-color: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-surface));
 }
-body:has(.orbis-theme) .orbis-checkbox .form-check-input:focus-visible {
+body[data-has-orbis-theme] .orbis-checkbox .form-check-input:focus-visible {
   outline: none;
   box-shadow: none;
 }
@@ -44,7 +44,7 @@ body:has(.orbis-theme) .orbis-checkbox .form-check-input:focus-visible {
   }
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .orbis-checkbox .form-check-input:focus-visible {
+  body[data-has-orbis-theme] .orbis-checkbox .form-check-input:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

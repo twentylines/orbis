@@ -616,12 +616,12 @@
   font-size: 0.8125rem;
   color: var(--desktop-muted);
 }
-body:has(.orbis-theme) .app-split-picker button:focus-visible {
+body[data-has-orbis-theme] .app-split-picker button:focus-visible {
   outline: 2px solid var(--desktop-accent);
   outline-offset: -3px;
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .app-split-picker button:focus-visible {
+  body[data-has-orbis-theme] .app-split-picker button:focus-visible {
     outline-color: Highlight;
   }
 }

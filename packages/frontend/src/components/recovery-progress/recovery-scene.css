@@ -1,5 +1,5 @@
 .orbis-dialog-content.recovery-scene,
-body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
+body[data-has-orbis-theme] .orbis-dialog-content.recovery-scene {
   --desktop-ink: #edf0f3;
   --desktop-accent: #b7c2cf;
   --recovery-light: #c2d0dc;
@@ -106,7 +106,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
 }
 @media (forced-colors: active) {
   .orbis-dialog-content.recovery-scene,
-  body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
+  body[data-has-orbis-theme] .orbis-dialog-content.recovery-scene {
     background: Canvas;
     color: CanvasText;
   }

@@ -6,7 +6,7 @@
   background: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
   scroll-margin-top: 110px;
 }
-body:has(.orbis-theme) .container-resources[tabindex="-1"]:focus {
+body[data-has-orbis-theme] .container-resources[tabindex="-1"]:focus {
   outline: none;
 }
 .container-resources-heading {
@@ -62,7 +62,7 @@ body:has(.orbis-theme) .container-resources[tabindex="-1"]:focus {
   font-size: 0.75rem;
   font-weight: 650;
 }
-body:has(.orbis-theme) .container-resources-sort .orbis-selection-group > button:focus-visible {
+body[data-has-orbis-theme] .container-resources-sort .orbis-selection-group > button:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: -3px;
   text-decoration: none;
@@ -250,13 +250,13 @@ body:has(.orbis-theme) .container-resources-sort .orbis-selection-group > button
 .container-resource-toggle:hover {
   background: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
 }
-body:has(.orbis-theme) .container-resource-toggle:focus-visible {
+body[data-has-orbis-theme] .container-resource-toggle:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-surface));
 }
 .container-resource-toggle:focus-visible .container-resource-name > strong,
-body:has(.orbis-theme) .container-resource-action:focus-visible,
-body:has(.orbis-theme) .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
+body[data-has-orbis-theme] .container-resource-action:focus-visible,
+body[data-has-orbis-theme] .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
@@ -350,15 +350,15 @@ body:has(.orbis-theme) .container-resources :is(.container-health-overview butto
 .container-resource-retry {
   min-width: min(100%, 7rem);
 }
-body:has(.orbis-theme) .container-resource-action:focus-visible,
-body:has(.orbis-theme) .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
+body[data-has-orbis-theme] .container-resource-action:focus-visible,
+body[data-has-orbis-theme] .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
 }
-body:has(.orbis-theme) .container-resource-action:focus-visible {
+body[data-has-orbis-theme] .container-resource-action:focus-visible {
   border-color: var(--desktop-accent);
 }
-body:has(.orbis-theme) .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
+body[data-has-orbis-theme] .container-resources :is(.container-health-overview button, .container-resources-note > summary):focus-visible {
   box-shadow: none;
 }
 .container-retry {
@@ -478,7 +478,7 @@ body:has(.orbis-theme) .container-resources :is(.container-health-overview butto
 .container-resources:not(.is-compact) .container-resource-bar {
   display: none;
 }
-body:has(.orbis-theme) .container-resource-filters > .container-health-select {
+body[data-has-orbis-theme] .container-resource-filters > .container-health-select {
   flex: 1 1 180px;
   width: auto;
 }
@@ -529,7 +529,7 @@ body:has(.orbis-theme) .container-resource-filters > .container-health-select {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
-  body:has(.orbis-theme)
+  body[data-has-orbis-theme]
     :is(
       .container-resource-toggle,
       .container-resource-action,

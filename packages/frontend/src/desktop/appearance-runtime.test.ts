@@ -506,7 +506,7 @@ describe('saved appearance applied before hydration and to live materials', () =
     expect(oled.dataset.orbisEffects).toBe('full');
     expect(oled.dataset.orbisMotion).toBe('full');
     expect(oled.dataset.orbisOled).toBe('true');
-    expect(themeCss).toContain(':root[data-orbis-oled="true"] body:has(.orbis-theme) :is(.alert, .workspace-message)');
+    expect(themeCss).toContain(':root[data-orbis-oled="true"] body[data-has-orbis-theme] :is(.alert, .workspace-message)');
     for (const preset of themePresets) {
       const ink = actualPalette(preset, true)['--desktop-ink'] ?? '';
       expect(contrast(rgb(ink), [0, 0, 0])).toBeGreaterThan(4.5);

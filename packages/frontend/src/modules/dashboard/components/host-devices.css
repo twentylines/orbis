@@ -193,7 +193,7 @@
 .host-devices-notice .btn {
   flex: none;
 }
-body:has(.orbis-theme) .host-device-history-action:focus-visible {
+body[data-has-orbis-theme] .host-device-history-action:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
   text-decoration: underline;
@@ -231,7 +231,7 @@ body:has(.orbis-theme) .host-device-history-action:focus-visible {
 }
 @media (forced-colors: active) {
   .host-devices-heading h2:focus-visible,
-  body:has(.orbis-theme) .host-device-history-action:focus-visible {
+  body[data-has-orbis-theme] .host-device-history-action:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

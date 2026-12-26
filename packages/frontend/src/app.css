@@ -207,7 +207,7 @@ body:has(.desktop[data-desktop-mode="dark"]) {
 .desktop-auth .card-body {
   padding: 28px var(--auth-gutter) var(--auth-gutter);
 }
-body:has(.orbis-theme) .desktop-auth :is(.btn, .form-control) {
+body[data-has-orbis-theme] .desktop-auth :is(.btn, .form-control) {
   min-height: 44px;
 }
 .desktop-auth .btn-icon {

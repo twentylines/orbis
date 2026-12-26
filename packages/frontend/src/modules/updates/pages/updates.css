@@ -952,7 +952,7 @@
   opacity: 0.6;
   cursor: not-allowed;
 }
-body:has(.orbis-theme) .desktop-host-package-selection button:focus-visible {
+body[data-has-orbis-theme] .desktop-host-package-selection button:focus-visible {
   outline: none;
   box-shadow: none;
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
@@ -961,12 +961,12 @@ body:has(.orbis-theme) .desktop-host-package-selection button:focus-visible {
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-body:has(.orbis-theme) .desktop-host-package-selection button:last-child:focus-visible {
+body[data-has-orbis-theme] .desktop-host-package-selection button:last-child:focus-visible {
   background: color-mix(in srgb, var(--desktop-action-ink) 14%, var(--desktop-action));
   color: var(--desktop-action-ink);
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .desktop-host-package-selection button:focus-visible {
+  body[data-has-orbis-theme] .desktop-host-package-selection button:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

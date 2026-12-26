@@ -19,7 +19,7 @@
   min-height: 180px;
   padding: 24px;
 }
-body:has(.orbis-theme) .metric-chart-plot:focus-visible {
+body[data-has-orbis-theme] .metric-chart-plot:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
 }
@@ -145,7 +145,7 @@ body:has(.orbis-theme) .metric-chart-plot:focus-visible {
   }
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .metric-chart-plot:focus-visible {
+  body[data-has-orbis-theme] .metric-chart-plot:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }

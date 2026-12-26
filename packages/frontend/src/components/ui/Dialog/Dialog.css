@@ -50,7 +50,7 @@
   scroll-margin-block: 12px;
 }
 .orbis-dialog-content .orbis-dialog-header,
-body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
+body[data-has-orbis-theme] .orbis-dialog-content .orbis-dialog-header {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
@@ -69,7 +69,7 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
 }
 @media (max-width: 480px) {
   .orbis-dialog-content .orbis-dialog-header[data-header-actions="true"],
-  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header[data-header-actions="true"] {
+  body[data-has-orbis-theme] .orbis-dialog-content .orbis-dialog-header[data-header-actions="true"] {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
@@ -79,7 +79,7 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
   .modal-content.orbis-dialog-content {
     --orbis-dialog-gutter: 16px;
   }
-  body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
+  body[data-has-orbis-theme] .orbis-dialog-content .orbis-dialog-header {
     padding-inline: var(--orbis-dialog-gutter);
     gap: 12px;
   }
@@ -172,7 +172,7 @@ body:has(.orbis-theme) .orbis-dialog-content .orbis-dialog-header {
   outline: none;
   box-shadow: none;
 }
-body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
+body[data-has-orbis-theme] .orbis-dialog-content .btn:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
   box-shadow: none;
@@ -181,7 +181,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
   color: var(--tblr-btn-hover-color, var(--desktop-ink));
   border-color: var(--desktop-accent);
 }
-body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-success, .btn-danger, .btn-warning):is(:hover, :focus-visible) {
+body[data-has-orbis-theme] .orbis-dialog-content .btn:not(.btn-primary, .btn-success, .btn-danger, .btn-warning):is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, var(--desktop-surface));
 }
 .orbis-dialog-content .orbis-dialog-close:focus-visible {
@@ -245,7 +245,7 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-success
   animation-duration: 0.01ms;
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .orbis-dialog-content .btn:focus-visible {
+  body[data-has-orbis-theme] .orbis-dialog-content .btn:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -3px;
     forced-color-adjust: auto;
@@ -300,14 +300,15 @@ body:has(.orbis-theme) .orbis-dialog-content .btn:not(.btn-primary, .btn-success
 :root[data-orbis-header-glass="true"] .orbis-dialog-overlay {
   backdrop-filter: var(--orbis-glass-filter, blur(12px));
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content:not([data-confirmation-morph]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
+body[data-has-orbis-theme]
+  .modal-content.orbis-dialog-content:not([data-confirmation-morph]):is([data-action-tint], :has(> .modal-status:not(.d-none))) {
   --orbis-dialog-action-color: var(--desktop-accent);
   background: color-mix(in srgb, var(--orbis-dialog-action-color) 12%, var(--desktop-pane-surface));
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content:is([data-action-tint="warning"], :has(> .modal-status.bg-warning)) {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content:is([data-action-tint="warning"], :has(> .modal-status.bg-warning)) {
   --orbis-dialog-action-color: var(--desktop-warning, #cc861c);
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content:has(> .modal-status.bg-danger) {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content:has(> .modal-status.bg-danger) {
   --orbis-dialog-action-color: var(--desktop-negative, #c94a52);
 }
 .orbis-dialog-content[data-presentation="scene"][data-state="closed"] {
@@ -318,11 +319,11 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content:has(> .modal-status.b
   animation-duration: 90ms;
 }
 
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-tint="success"] {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content[data-action-tint="success"] {
   --orbis-dialog-action-color: var(--desktop-positive, #358753);
 }
 
-body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-footer) {
+body[data-has-orbis-theme] .orbis-dialog-content :is(.orbis-dialog-header, .modal-footer) {
   border-block-color: transparent;
 }
 
@@ -356,7 +357,7 @@ body:has(.orbis-theme) .orbis-dialog-content :is(.orbis-dialog-header, .modal-fo
   animation-name: orbis-anchored-confirmation-out;
 }
 .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header,
-body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
+body[data-has-orbis-theme] .orbis-dialog-content[data-presentation="anchored"] .orbis-dialog-header {
   min-height: auto;
   gap: 12px;
   padding: var(--orbis-dialog-gutter);
@@ -378,7 +379,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-presentation="anchored"] .orbi
 }
 
 .modal-content.orbis-dialog-content[data-confirmation-morph],
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-confirmation-morph] {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content[data-confirmation-morph] {
   background: var(--desktop-menu-surface, var(--tblr-bg-surface));
   border-color: var(--desktop-line, var(--tblr-border-color));
   -webkit-backdrop-filter: var(--desktop-menu-filter, none);
@@ -386,7 +387,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-confirmation-mor
 }
 
 .modal-content.orbis-dialog-content[data-action-pill],
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content[data-action-pill] {
   --orbis-dialog-gutter: 0px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
@@ -429,7 +430,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
 
 /* The flying surface only owns the background between the opener and the
    panel. Once open, the panel paints at its actual size on every frame. */
-body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-travel],
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-travel],
 .modal-content.orbis-dialog-content[data-painted-confirmation][data-confirmation-travel] {
   background: transparent;
   border-color: transparent;
@@ -438,7 +439,7 @@ body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-painted-confirma
   backdrop-filter: none;
 }
 
-body:has(.orbis-theme) .orbis-dialog-content > .modal-status,
+body[data-has-orbis-theme] .orbis-dialog-content > .modal-status,
 .orbis-dialog-content:not([data-confirmation-travel]) > .orbis-confirmation-paint {
   display: none;
 }
@@ -466,7 +467,7 @@ body:has(.orbis-theme) .orbis-dialog-content > .modal-status,
 }
 
 .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body),
-body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body) {
+body[data-has-orbis-theme] .orbis-dialog-content[data-action-pill] > :is(.orbis-dialog-header, .modal-body) {
   grid-column: 1;
   min-width: 0;
   min-height: 0;
@@ -488,7 +489,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > :is(.orbis-dial
 }
 
 .orbis-dialog-content[data-action-pill] > .orbis-action-choices,
-body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
+body[data-has-orbis-theme] .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
   grid-column: 2;
   grid-row: 1 / -1;
   display: flex;
@@ -512,7 +513,7 @@ body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-c
   margin: 0;
 }
 
-body:has(.orbis-theme) .orbis-dialog-content > .orbis-action-choices > .btn-primary {
+body[data-has-orbis-theme] .orbis-dialog-content > .orbis-action-choices > .btn-primary {
   --tblr-btn-bg: color-mix(in srgb, var(--desktop-accent) 18%, transparent);
   --tblr-btn-border-color: color-mix(in srgb, var(--desktop-accent) 48%, var(--desktop-line));
   --tblr-btn-color: var(--desktop-ink);
@@ -530,14 +531,14 @@ body:has(.orbis-theme) .orbis-dialog-content > .orbis-action-choices > .btn-prim
 
 @media (max-width: 279px) {
   .modal-content.orbis-dialog-content[data-action-pill],
-  body:has(.orbis-theme) .modal-content.orbis-dialog-content[data-action-pill] {
+  body[data-has-orbis-theme] .modal-content.orbis-dialog-content[data-action-pill] {
     grid-template-columns: minmax(0, 1fr);
     padding-inline: 12px;
     row-gap: 8px;
   }
 
   .orbis-dialog-content[data-action-pill] > .orbis-action-choices,
-  body:has(.orbis-theme) .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
+  body[data-has-orbis-theme] .orbis-dialog-content[data-action-pill] > .orbis-action-choices {
     grid-column: 1;
     grid-row: auto;
     justify-self: end;

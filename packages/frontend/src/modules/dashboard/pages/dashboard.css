@@ -968,7 +968,7 @@ html[data-orbis-theme] .page-window .workspace-heading .workspace-greeting :is(h
   padding: 0;
   box-shadow: none;
 }
-body:has(.orbis-theme) .workspace-actions .workspace-edit-toggle:focus-visible {
+body[data-has-orbis-theme] .workspace-actions .workspace-edit-toggle:focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
 }

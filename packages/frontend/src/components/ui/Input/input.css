@@ -77,7 +77,7 @@ html[data-orbis-motion="reduced"] .orbis-input-character-motion[data-character-r
   overflow-wrap: anywhere;
   line-height: 1.45;
 }
-body:has(.orbis-theme) .orbis-input-group > :is(.form-control, .input-group-text, .btn) {
+body[data-has-orbis-theme] .orbis-input-group > :is(.form-control, .input-group-text, .btn) {
   margin-left: 0;
   /* biome-ignore lint/complexity/noImportantStyles: Tabler's joined-field selectors override corners on these separately wrapped controls. */
   border-radius: 12px !important;

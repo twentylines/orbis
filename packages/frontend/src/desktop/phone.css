@@ -101,7 +101,7 @@
     inline-size: auto;
     min-width: 0;
   }
-  body:has(.orbis-theme) .desktop .desktop-route-page .app-library-controls .app-library-select button {
+  body[data-has-orbis-theme] .desktop .desktop-route-page .app-library-controls .app-library-select button {
     gap: 6px;
     padding-inline: 10px;
   }

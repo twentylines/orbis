@@ -1,9 +1,9 @@
-body:has(.orbis-theme) :is(.form-control, .form-select) {
+body[data-has-orbis-theme] :is(.form-control, .form-select) {
   border-width: 2px;
   border-style: solid;
 }
 /* A fallback for keyboard controls. Component focus styles keep priority. */
-:where(body:has(.orbis-theme))
+:where(body[data-has-orbis-theme])
   :where(button, a:is([href], [data-orbis-href]), input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
     :not(:disabled, [tabindex^="-"], h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])
   ):focus-visible {
@@ -11,36 +11,36 @@ body:has(.orbis-theme) :is(.form-control, .form-select) {
   outline-offset: 3px;
 }
 /* Programmatic title and dialog targets do not need a new frame. */
-:where(body:has(.orbis-theme)) :where([tabindex^="-"]:is(h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])):focus {
+:where(body[data-has-orbis-theme]) :where([tabindex^="-"]:is(h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])):focus {
   outline: none;
 }
 /* The surrounding surface owns focus for compound search fields. */
-body:has(.orbis-theme) :is(input, textarea)[data-focus-surface="parent"]:is(:focus, :focus-visible),
-body:has(.orbis-theme) .settings-search-field input:is(:focus, :focus-visible) {
+body[data-has-orbis-theme] :is(input, textarea)[data-focus-surface="parent"]:is(:focus, :focus-visible),
+body[data-has-orbis-theme] .settings-search-field input:is(:focus, :focus-visible) {
   outline: none;
   box-shadow: none;
 }
-body:has(.orbis-theme) :is(.form-control, .form-select:not([aria-haspopup="menu"])):is(:focus, :focus-visible),
-body:has(.orbis-theme) .form-select[aria-haspopup="menu"]:is(:focus-visible, [aria-expanded="true"]) {
+body[data-has-orbis-theme] :is(.form-control, .form-select:not([aria-haspopup="menu"])):is(:focus, :focus-visible),
+body[data-has-orbis-theme] .form-select[aria-haspopup="menu"]:is(:focus-visible, [aria-expanded="true"]) {
   background-color: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   border-color: var(--desktop-focus);
   box-shadow: none;
 }
-body:has(.orbis-theme) .desktop-auth .desktop-auth-stage input[aria-invalid="true"],
-body:has(.orbis-theme) input.form-control[type="password"][aria-invalid="true"]:not([data-focus-surface="parent"]) {
+body[data-has-orbis-theme] .desktop-auth .desktop-auth-stage input[aria-invalid="true"],
+body[data-has-orbis-theme] input.form-control[type="password"][aria-invalid="true"]:not([data-focus-surface="parent"]) {
   border-color: var(--desktop-negative);
   box-shadow: none;
   background: color-mix(in srgb, var(--desktop-negative) 5%, var(--desktop-surface));
   padding-right: 1rem;
 }
-body:has(.orbis-theme) .btn:is(:focus-visible, [aria-haspopup="menu"][aria-expanded="true"]) {
+body[data-has-orbis-theme] .btn:is(:focus-visible, [aria-haspopup="menu"][aria-expanded="true"]) {
   background-color: var(--tblr-btn-hover-bg, color-mix(in srgb, var(--desktop-accent) 12%, var(--desktop-surface)));
   border-color: var(--tblr-btn-hover-border-color, var(--desktop-line));
   color: var(--tblr-btn-hover-color, currentColor);
   box-shadow: none;
 }
 @media (forced-colors: active) {
-  :where(body:has(.orbis-theme))
+  :where(body[data-has-orbis-theme])
     :where(button, a:is([href], [data-orbis-href]), input:not([type="hidden"]), select, textarea, summary, [tabindex]):where(
       :not(:disabled, [tabindex^="-"], h1, h2, h3, h4, h5, h6, [role="heading"], [role="dialog"], [role="alertdialog"])
     ):focus-visible {

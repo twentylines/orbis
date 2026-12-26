@@ -2,11 +2,11 @@
   opacity: 0;
   pointer-events: none;
 }
-body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
+body[data-has-orbis-theme] .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
   background-color: Canvas;
 }
 @supports (color: rgb(from black r g b / 1)) {
-  body:has(.orbis-theme) .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
+  body[data-has-orbis-theme] .modal-content.orbis-dialog-content.system-reset-dialog[data-presentation="anchored"]:not([data-confirmation-travel]) {
     background-color: rgb(from var(--desktop-menu-surface, Canvas) r g b / 1);
   }
 }

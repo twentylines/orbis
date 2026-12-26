@@ -141,7 +141,7 @@
   overflow: hidden;
 }
 .orbis-dialog-content.docker-app-removal[data-presentation="anchored"] .orbis-dialog-header,
-body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentation="anchored"] .orbis-dialog-header {
+body[data-has-orbis-theme] .orbis-dialog-content.docker-app-removal[data-presentation="anchored"] .orbis-dialog-header {
   grid-template-columns: minmax(0, 1fr);
   min-height: 0;
   padding: 18px var(--orbis-dialog-gutter) 10px;
@@ -245,7 +245,7 @@ body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentatio
   border-top: 0;
 }
 
-body:has(.orbis-theme) .docker-app-actions > .btn {
+body[data-has-orbis-theme] .docker-app-actions > .btn {
   min-height: max(44px, var(--orbis-control-height, 40px));
   touch-action: manipulation;
   flex: 1 1 auto;
@@ -253,21 +253,21 @@ body:has(.orbis-theme) .docker-app-actions > .btn {
 }
 
 /* Keep the opener in place and neutral while the danger confirmation fades out. */
-body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall) {
+body[data-has-orbis-theme] .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall) {
   background: transparent;
   color: var(--desktop-ink);
   border-color: color-mix(in srgb, currentColor 19%, transparent);
   box-shadow: none;
   transition: background-color 90ms ease;
 }
-body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):hover {
+body[data-has-orbis-theme] .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):hover {
   background: color-mix(in srgb, currentColor 6%, transparent);
 }
-body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):enabled:active {
+body[data-has-orbis-theme] .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):enabled:active {
   background: color-mix(in srgb, currentColor 12%, transparent);
   transition-duration: 0s;
 }
-body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):focus-visible {
+body[data-has-orbis-theme] .docker-apps-section :is(.docker-app-actions > .btn, .btn.docker-uninstall):focus-visible {
   outline-color: currentColor;
 }
 
@@ -382,7 +382,7 @@ body:has(.orbis-theme) .docker-apps-section :is(.docker-app-actions > .btn, .btn
   .docker-app-actions {
     gap: 0.4rem;
   }
-  body:has(.orbis-theme) .docker-app-actions > .btn {
+  body[data-has-orbis-theme] .docker-app-actions > .btn {
     padding-inline: 0.45rem;
   }
   .docker-app-actions .docker-uninstall svg {

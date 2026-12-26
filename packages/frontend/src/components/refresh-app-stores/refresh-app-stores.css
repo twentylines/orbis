@@ -35,7 +35,7 @@
   }
 }
 
-body:has(.orbis-theme) .store-source-warning {
+body[data-has-orbis-theme] .store-source-warning {
   padding: 18px 20px;
   column-gap: 16px;
 }

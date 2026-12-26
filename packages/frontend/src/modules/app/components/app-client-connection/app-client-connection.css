@@ -63,7 +63,7 @@
   flex: 1;
   min-width: 0;
 }
-body:has(.orbis-theme) .modal-content.app-client-connection {
+body[data-has-orbis-theme] .modal-content.app-client-connection {
   background:
     linear-gradient(0deg, var(--desktop-surface), var(--desktop-surface)), linear-gradient(0deg, var(--desktop-surface), var(--desktop-surface)),
     var(--desktop-surface);

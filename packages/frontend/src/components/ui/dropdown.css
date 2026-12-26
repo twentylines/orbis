@@ -119,14 +119,14 @@
 .orbis-select-item {
   gap: 12px;
 }
-body:has(.orbis-theme) :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
+body[data-has-orbis-theme] :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
   outline: none;
   box-shadow: none;
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   color: var(--desktop-ink);
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
+  body[data-has-orbis-theme] :is(.orbis-menu-item, .orbis-select-content .orbis-select-item):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

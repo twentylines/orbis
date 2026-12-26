@@ -81,7 +81,7 @@
   margin-block: 0 4px;
 }
 
-body:has(.orbis-theme)
+body[data-has-orbis-theme]
   .app-form-fields
   :is(.form-control[aria-invalid="true"]:not([data-focus-surface="parent"]), .orbis-password-field:has(input[aria-invalid="true"])) {
   border-color: var(--desktop-negative);

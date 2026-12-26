@@ -22,7 +22,7 @@
   line-height: 1.5;
   letter-spacing: -0.035em;
 }
-body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
+body[data-has-orbis-theme] .host-sensors-heading h2:focus-visible {
   outline: none;
   box-shadow: none;
   filter: none;
@@ -168,7 +168,7 @@ body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
 .host-sensors-about summary:hover {
   background: color-mix(in srgb, var(--desktop-preset-tint) 12%, transparent);
 }
-body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
+body[data-has-orbis-theme] .host-sensors-about summary:focus-visible {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   text-decoration: underline;
@@ -244,11 +244,11 @@ body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
   }
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .host-sensors-heading h2:focus-visible {
+  body[data-has-orbis-theme] .host-sensors-heading h2:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
-  body:has(.orbis-theme) .host-sensors-about summary:focus-visible {
+  body[data-has-orbis-theme] .host-sensors-about summary:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }

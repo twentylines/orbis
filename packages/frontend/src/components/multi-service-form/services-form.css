@@ -222,7 +222,7 @@
   flex: 0 1 auto;
   min-width: min(100%, 8em);
 }
-body:has(.orbis-theme) .service-form-footer > .btn {
+body[data-has-orbis-theme] .service-form-footer > .btn {
   min-height: 44px;
 }
 @media (max-width: 450px) {

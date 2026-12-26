@@ -8,6 +8,7 @@ import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { useLook } from '@/modules/themes/active-look';
 import { ThemeBox, useThemed } from '@/modules/themes/theme-box';
 import { useStartupReady } from '../startup/startup-boundary';
+import { useBodyMark } from '@/lib/body-mark';
 
 type ErrorPageProps = {
   onReset: () => void;
@@ -34,6 +35,7 @@ type Problem = {
 /** Stands in place of the whole workspace, in the box of the theme or in the panel of Orbis. */
 export const FallbackSurface = ({ title, text, details, children }: Problem) => {
   useStartupReady(true);
+  useBodyMark('orbis-theme');
   useEffect(() => publishThemeSound('dialog.error'), []);
   const preferences = readCachedDesktopPreferences();
   const resolvedMode = useResolvedColourMode(preferences.mode);

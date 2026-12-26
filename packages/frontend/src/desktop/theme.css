@@ -137,7 +137,7 @@
 
 @media (max-width: 1099px), (max-height: 639px) {
   .orbis-theme,
-  body:has(.orbis-theme),
+  body[data-has-orbis-theme],
   html:has(.orbis-startup) {
     --orbis-compact-title: 2rem;
     --orbis-compact-section: 1.125rem;
@@ -149,7 +149,7 @@
 }
 @media (max-width: 760px) {
   .orbis-theme,
-  body:has(.orbis-theme),
+  body[data-has-orbis-theme],
   html:has(.orbis-startup) {
     --orbis-compact-title: 1.625rem;
     --orbis-compact-section: 1.0625rem;
@@ -161,17 +161,17 @@
 }
 @media (max-width: 380px) {
   .orbis-theme,
-  body:has(.orbis-theme),
+  body[data-has-orbis-theme],
   html:has(.orbis-startup) {
     --orbis-compact-title: 1.5rem;
     --orbis-compact-section: 1rem;
     --orbis-compact-reading: 1.375rem;
   }
 }
-body:has(.orbis-theme) .form-select {
+body[data-has-orbis-theme] .form-select {
   min-height: var(--orbis-control-height, 40px);
 }
-body:has(.orbis-theme) :is(.btn-outline-primary, .btn-ghost-primary) {
+body[data-has-orbis-theme] :is(.btn-outline-primary, .btn-ghost-primary) {
   --tblr-btn-color: var(--desktop-ink);
   --tblr-btn-hover-color: var(--desktop-ink);
   --tblr-btn-hover-bg: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
@@ -179,7 +179,7 @@ body:has(.orbis-theme) :is(.btn-outline-primary, .btn-ghost-primary) {
   --tblr-btn-active-bg: color-mix(in srgb, var(--desktop-preset-tint) 20%, transparent);
   --tblr-btn-disabled-color: var(--desktop-muted);
 }
-body:has(.orbis-theme) .btn-outline-primary {
+body[data-has-orbis-theme] .btn-outline-primary {
   --tblr-btn-border-color: var(--desktop-line);
   --tblr-btn-hover-border-color: var(--desktop-accent);
 }
@@ -390,8 +390,8 @@ html[data-desktop-preset="blush"][data-desktop-mode="dark"] {
   --desktop-base-action-rgb: 134, 81, 110;
 }
 
-body:has(.orbis-theme) .modal-content,
-body:has(.orbis-theme) .orbis-dropdown-menu {
+body[data-has-orbis-theme] .modal-content,
+body[data-has-orbis-theme] .orbis-dropdown-menu {
   --tblr-bg-surface: var(--desktop-surface);
   --tblr-bg-surface-secondary: color-mix(in srgb, var(--desktop-preset-tint) 6%, transparent);
   --tblr-body-color: var(--desktop-ink);
@@ -404,7 +404,7 @@ body:has(.orbis-theme) .orbis-dropdown-menu {
   box-shadow: 0 24px 64px rgba(5, 22, 17, 0.3);
   backdrop-filter: var(--orbis-glass-filter, blur(24px));
 }
-body:has(.orbis-theme) :is(.orbis-dropdown-menu, .orbis-popup-surface) {
+body[data-has-orbis-theme] :is(.orbis-dropdown-menu, .orbis-popup-surface) {
   --tblr-bg-surface: var(--desktop-menu-surface);
   --tblr-secondary-color: var(--desktop-menu-muted);
   --desktop-context-muted: var(--desktop-menu-muted);
@@ -413,68 +413,68 @@ body:has(.orbis-theme) :is(.orbis-dropdown-menu, .orbis-popup-surface) {
   border-radius: var(--orbis-control-radius, 12px);
   backdrop-filter: var(--desktop-menu-filter);
 }
-body:has(.orbis-theme) .modal-header,
-body:has(.orbis-theme) .modal-footer {
+body[data-has-orbis-theme] .modal-header,
+body[data-has-orbis-theme] .modal-footer {
   background: transparent;
   border-color: var(--desktop-line);
 }
-body:has(.orbis-theme) .modal-header {
+body[data-has-orbis-theme] .modal-header {
   padding-block: 16px;
 }
-body:has(.orbis-theme) .text-muted:where(:not([data-orbis-theme] [part])) {
+body[data-has-orbis-theme] .text-muted:where(:not([data-orbis-theme] [part])) {
   /* biome-ignore lint/complexity/noImportantStyles: Tabler marks this muted utility important. */
   color: var(--desktop-context-muted, var(--desktop-muted)) !important;
 }
 :where([data-orbis-theme]) :where(.text-muted, .text-secondary):where([part]) {
   color: var(--desktop-context-muted, var(--desktop-muted));
 }
-body:has(.orbis-theme) .dropdown-item {
+body[data-has-orbis-theme] .dropdown-item {
   color: var(--desktop-ink);
   border-radius: 6px;
 }
-body:has(.orbis-theme) .dropdown-item:is(:hover, :focus, [data-highlighted]) {
+body[data-has-orbis-theme] .dropdown-item:is(:hover, :focus, [data-highlighted]) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, transparent);
   color: var(--desktop-ink);
 }
-body:has(.orbis-theme) .modal-content .form-control,
-body:has(.orbis-theme) .modal-content .form-select,
-body:has(.orbis-theme) :is(.form-control, .form-select, .input-group-text) {
+body[data-has-orbis-theme] .modal-content .form-control,
+body[data-has-orbis-theme] .modal-content .form-select,
+body[data-has-orbis-theme] :is(.form-control, .form-select, .input-group-text) {
   color: var(--desktop-ink);
   background-color: var(--desktop-surface);
   border-color: var(--desktop-line);
 }
-body:has(.orbis-theme) :is(.modal-content, .orbis-dropdown-menu) :focus-visible {
+body[data-has-orbis-theme] :is(.modal-content, .orbis-dropdown-menu) :focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
 }
-body:has(.orbis-theme) .form-check-input:checked,
-body:has(.orbis-theme) .switch-root[data-state="checked"] {
+body[data-has-orbis-theme] .form-check-input:checked,
+body[data-has-orbis-theme] .switch-root[data-state="checked"] {
   background-color: var(--desktop-action);
   border-color: var(--desktop-action);
 }
-body:has(.orbis-theme) .switch-root[data-state="unchecked"],
-body:has(.orbis-theme) .switch-root[data-state="unchecked"]:is(:focus, :hover) {
+body[data-has-orbis-theme] .switch-root[data-state="unchecked"],
+body[data-has-orbis-theme] .switch-root[data-state="unchecked"]:is(:focus, :hover) {
   --tblr-form-switch-bg: radial-gradient(circle closest-side, var(--desktop-muted) 70%, transparent 75%);
 }
-body:has(.orbis-theme) .form-check-input:focus {
+body[data-has-orbis-theme] .form-check-input:focus {
   border-color: var(--desktop-accent);
   box-shadow: none;
 }
 
-body:has(.orbis-theme) :is(.form-control, .form-select, .input-group-text) {
+body[data-has-orbis-theme] :is(.form-control, .form-select, .input-group-text) {
   border-radius: var(--orbis-control-radius, 12px);
 }
-body:has(.orbis-theme) .form-control::placeholder {
+body[data-has-orbis-theme] .form-control::placeholder {
   color: var(--desktop-muted);
 }
-body:has(.orbis-theme) :is(.form-control, .form-select):focus {
+body[data-has-orbis-theme] :is(.form-control, .form-select):focus {
   border-color: var(--desktop-line);
   box-shadow: none;
 }
-body:has(.orbis-theme) :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), textarea, select) {
+body[data-has-orbis-theme] :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), textarea, select) {
   transition: background-color 160ms ease;
 }
-body:has(.orbis-theme)
+body[data-has-orbis-theme]
   :is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="file"], [type="color"]), textarea, select):not(
     [data-focus-surface="parent"]
   ):is(:focus, :focus-visible) {
@@ -483,12 +483,12 @@ body:has(.orbis-theme)
   background-color: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) :is(input, textarea, select):focus-visible {
+  body[data-has-orbis-theme] :is(input, textarea, select):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 2px;
   }
 }
-body:has(.orbis-theme) .btn {
+body[data-has-orbis-theme] .btn {
   --tblr-btn-box-shadow: none;
   --tblr-btn-active-shadow: none;
   /* Enabling an action changes only its fill and text. Do not interpolate a focus halo. */
@@ -501,17 +501,17 @@ body:has(.orbis-theme) .btn {
   gap: 8px;
   box-shadow: none;
 }
-body:has(.orbis-theme) :is(.card-header, .card-footer) {
+body[data-has-orbis-theme] :is(.card-header, .card-footer) {
   background: transparent;
   box-shadow: none;
 }
-body:has(.orbis-theme) .btn:not(.btn-icon) {
+body[data-has-orbis-theme] .btn:not(.btn-icon) {
   min-width: 0;
 }
-body:has(.orbis-theme) .btn-icon {
+body[data-has-orbis-theme] .btn-icon {
   flex-shrink: 0;
 }
-body:has(.orbis-theme) .btn-secondary:not(.btn-outline-primary, .btn-ghost-primary) {
+body[data-has-orbis-theme] .btn-secondary:not(.btn-outline-primary, .btn-ghost-primary) {
   --tblr-btn-bg: color-mix(in srgb, var(--desktop-ink) 8%, var(--desktop-surface));
   --tblr-btn-border-color: var(--desktop-line);
   --tblr-btn-color: var(--desktop-ink);
@@ -525,7 +525,7 @@ body:has(.orbis-theme) .btn-secondary:not(.btn-outline-primary, .btn-ghost-prima
   --tblr-btn-disabled-border-color: var(--desktop-line);
   --tblr-btn-disabled-color: var(--desktop-ink);
 }
-body:has(.orbis-theme) :is(.btn-primary, .btn-success) {
+body[data-has-orbis-theme] :is(.btn-primary, .btn-success) {
   --tblr-btn-bg: var(--desktop-action);
   --tblr-btn-border-color: var(--desktop-action);
   --tblr-btn-color: var(--desktop-action-ink);
@@ -539,7 +539,7 @@ body:has(.orbis-theme) :is(.btn-primary, .btn-success) {
   --tblr-btn-disabled-border-color: var(--desktop-action);
   --tblr-btn-disabled-color: var(--desktop-action-ink);
 }
-body:has(.orbis-theme) .btn-warning {
+body[data-has-orbis-theme] .btn-warning {
   --tblr-btn-bg: var(--desktop-warning-fill);
   --tblr-btn-border-color: var(--desktop-warning-fill);
   --tblr-btn-color: var(--desktop-warning-ink);
@@ -547,7 +547,7 @@ body:has(.orbis-theme) .btn-warning {
   --tblr-btn-hover-border-color: var(--desktop-warning-fill);
   --tblr-btn-hover-color: var(--desktop-warning-ink);
 }
-body:has(.orbis-theme) .btn-danger {
+body[data-has-orbis-theme] .btn-danger {
   --tblr-btn-bg: var(--desktop-danger-fill);
   --tblr-btn-border-color: var(--desktop-danger-fill);
   --tblr-btn-color: var(--desktop-danger-ink);
@@ -561,18 +561,18 @@ body:has(.orbis-theme) .btn-danger {
   --tblr-btn-disabled-border-color: var(--desktop-danger-fill);
   --tblr-btn-disabled-color: var(--desktop-danger-ink);
 }
-body:has(.orbis-theme) :is(.btn-outline-danger, .btn-ghost-danger) {
+body[data-has-orbis-theme] :is(.btn-outline-danger, .btn-ghost-danger) {
   --tblr-btn-bg: transparent;
   --tblr-btn-color: var(--desktop-negative);
   --tblr-btn-disabled-bg: transparent;
   --tblr-btn-disabled-color: var(--desktop-negative);
   --tblr-btn-box-shadow: none;
 }
-body:has(.orbis-theme) .btn-outline-danger {
+body[data-has-orbis-theme] .btn-outline-danger {
   --tblr-btn-border-color: var(--desktop-negative);
   --tblr-btn-disabled-border-color: var(--desktop-negative);
 }
-body:has(.orbis-theme) .btn-ghost-danger {
+body[data-has-orbis-theme] .btn-ghost-danger {
   --tblr-btn-border-color: transparent;
   --tblr-btn-hover-bg: color-mix(in srgb, var(--desktop-negative) 12%, transparent);
   --tblr-btn-hover-border-color: transparent;
@@ -584,7 +584,7 @@ body:has(.orbis-theme) .btn-ghost-danger {
   transition-property: background-color, color, opacity, transform;
   --tblr-btn-disabled-border-color: transparent;
 }
-body:has(.orbis-theme) .alert {
+body[data-has-orbis-theme] .alert {
   --orbis-alert-color: var(--desktop-muted);
   color: var(--desktop-ink);
   border: 1px solid color-mix(in srgb, var(--orbis-alert-color) 46%, var(--desktop-line));
@@ -595,64 +595,64 @@ body:has(.orbis-theme) .alert {
   line-height: 1.5;
   text-align: start;
 }
-body:has(.orbis-theme) .alert:has(> .alert-icon) {
+body[data-has-orbis-theme] .alert:has(> .alert-icon) {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 8px 12px;
 }
-body:has(.orbis-theme) .alert:has(> .alert-icon) > :not(.alert-icon) {
+body[data-has-orbis-theme] .alert:has(> .alert-icon) > :not(.alert-icon) {
   grid-column: 2;
   min-width: 0;
   margin: 0;
 }
-body:has(.orbis-theme) .alert .alert-icon {
+body[data-has-orbis-theme] .alert .alert-icon {
   color: var(--orbis-alert-color);
   display: grid;
   place-items: center;
   grid-area: 1 / 1;
   margin: 0;
 }
-body:has(.orbis-theme) .alert:has(> .alert-heading) > .alert-icon {
+body[data-has-orbis-theme] .alert:has(> .alert-heading) > .alert-icon {
   grid-row: 1 / span 2;
 }
-body:has(.orbis-theme) .alert-icon > svg {
+body[data-has-orbis-theme] .alert-icon > svg {
   display: block;
 }
-body:has(.orbis-theme) .alert-description > p {
+body[data-has-orbis-theme] .alert-description > p {
   margin: 0;
 }
-body:has(.orbis-theme) .alert-description > p + p {
+body[data-has-orbis-theme] .alert-description > p + p {
   margin-top: 8px;
 }
-body:has(.orbis-theme) .alert-description:has(> .btn) {
+body[data-has-orbis-theme] .alert-description:has(> .btn) {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
 }
-body:has(.orbis-theme) .alert-description:has(> .btn) > p {
+body[data-has-orbis-theme] .alert-description:has(> .btn) > p {
   flex: 1 1 12rem;
 }
-body:has(.orbis-theme) .alert-description > .btn {
+body[data-has-orbis-theme] .alert-description > .btn {
   flex: none;
   margin: 0;
 }
-body:has(.orbis-theme) .alert-success {
+body[data-has-orbis-theme] .alert-success {
   --orbis-alert-color: var(--desktop-positive);
 }
-body:has(.orbis-theme) .alert-danger {
+body[data-has-orbis-theme] .alert-danger {
   --orbis-alert-color: var(--desktop-negative);
   color: var(--desktop-negative);
 }
-body:has(.orbis-theme) .alert-warning {
+body[data-has-orbis-theme] .alert-warning {
   --orbis-alert-color: var(--desktop-warning);
 }
-body:has(.orbis-theme) .alert-info {
+body[data-has-orbis-theme] .alert-info {
   --orbis-alert-color: var(--desktop-info);
 }
 @media (prefers-reduced-motion: no-preference) {
-  html:not([data-orbis-motion="reduced"]) body:has(.orbis-theme) .alert {
+  html:not([data-orbis-motion="reduced"]) body[data-has-orbis-theme] .alert {
     animation: orbis-feedback-enter 180ms cubic-bezier(0.22, 0.8, 0.24, 1) both;
   }
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.orbis-skeleton, .rt-Skeleton) {
@@ -678,7 +678,7 @@ body:has(.orbis-theme) .alert-info {
     transform: none;
   }
 }
-body:has(.orbis-theme) .btn {
+body[data-has-orbis-theme] .btn {
   align-items: center;
   justify-content: center;
   column-gap: 8px;
@@ -749,27 +749,27 @@ svg.tabler-icon:has(+ :is(span, strong, h2, .orbis-control-label)),
 .tabler-icon-edit {
   --glyph-offset: -2.0833% 2.0833%;
 }
-body:has(.orbis-theme) .btn > svg {
+body[data-has-orbis-theme] .btn > svg {
   margin-block: 0;
   display: block;
   flex: none;
 }
-body:has(.orbis-theme) :is(.btn, button:focus):not(:focus-visible) {
+body[data-has-orbis-theme] :is(.btn, button:focus):not(:focus-visible) {
   outline: none;
   box-shadow: none;
 }
-body:has(.orbis-theme) .btn:focus-visible,
-html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]):focus-visible {
+body[data-has-orbis-theme] .btn:focus-visible,
+html:root body[data-has-orbis-theme] a:is([href], [data-orbis-href]):focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 3px;
 }
-body:has(.orbis-theme) .btn-icon:focus-visible {
+body[data-has-orbis-theme] .btn-icon:focus-visible {
   background-color: color-mix(in srgb, var(--desktop-focus) 14%, var(--desktop-surface));
 }
-body:has(.orbis-theme) :is(button, .btn):is(:hover, :focus, :focus-visible, [aria-expanded="true"]) {
+body[data-has-orbis-theme] :is(button, .btn):is(:hover, :focus, :focus-visible, [aria-expanded="true"]) {
   text-decoration: none;
 }
-body:has(.orbis-theme) .react-tooltip {
+body[data-has-orbis-theme] .react-tooltip {
   --rt-color-dark: var(--desktop-panel-dark);
   --rt-color-white: var(--desktop-chrome-ink);
   --rt-opacity: 1;
@@ -780,18 +780,18 @@ body:has(.orbis-theme) .react-tooltip {
   line-height: 1.5;
   box-shadow: 0 12px 30px rgba(5, 22, 17, 0.24);
 }
-body:has(.orbis-theme) .rt-Skeleton {
+body[data-has-orbis-theme] .rt-Skeleton {
   background-color: color-mix(in srgb, var(--desktop-muted) 16%, var(--desktop-surface));
   border-radius: 12px;
 }
 
-body:has(.orbis-theme) .form-text {
+body[data-has-orbis-theme] .form-text {
   display: block;
   margin-block: 8px 0;
   line-height: 1.5;
 }
 
-body:has(.orbis-theme) .form-help {
+body[data-has-orbis-theme] .form-help {
   background: color-mix(in srgb, var(--desktop-accent) 10%, var(--desktop-surface));
   color: var(--desktop-ink);
   border: 1px solid var(--desktop-line);
@@ -836,14 +836,14 @@ body:has(.orbis-theme) .form-help {
   border-radius: 99px;
 }
 
-body:has(.orbis-theme) a:not([class]),
-body:has(.orbis-theme) .form-text a {
+body[data-has-orbis-theme] a:not([class]),
+body[data-has-orbis-theme] .form-text a {
   color: var(--desktop-accent);
 }
-html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]) {
+html:root body[data-has-orbis-theme] a:is([href], [data-orbis-href]) {
   text-decoration-line: none;
 }
-html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn) {
+html:root body[data-has-orbis-theme] a:where(:not([class]), [class*="-link"], .form-text a):not(.btn) {
   min-height: 36px;
   padding: 6px 10px;
   border-radius: 8px;
@@ -851,17 +851,17 @@ html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-
     background-color 150ms ease,
     color 150ms ease;
 }
-html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn):is(:hover, :active) {
+html:root body[data-has-orbis-theme] a:where(:not([class]), [class*="-link"], .form-text a):not(.btn):is(:hover, :active) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 16%, transparent);
   color: var(--desktop-ink);
 }
 @media (prefers-reduced-motion: reduce) {
-  html:root body:has(.orbis-theme) a:is([href], [data-orbis-href]) {
+  html:root body[data-has-orbis-theme] a:is([href], [data-orbis-href]) {
     transition: none;
   }
 }
 
-:where(.orbis-theme, body:has(.orbis-theme)) .workspace-message {
+:where(.orbis-theme, body[data-has-orbis-theme]) .workspace-message {
   display: block;
   margin: 0;
   padding: 16px 20px;
@@ -871,11 +871,11 @@ html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-
   color: var(--desktop-ink);
   line-height: 1.6;
 }
-:where(.orbis-theme, body:has(.orbis-theme)) .workspace-message[role="alert"] {
+:where(.orbis-theme, body[data-has-orbis-theme]) .workspace-message[role="alert"] {
   border-color: color-mix(in srgb, var(--desktop-negative) 45%, var(--desktop-line));
   background: color-mix(in srgb, var(--desktop-negative) 8%, var(--desktop-surface));
 }
-:where(.orbis-theme, body:has(.orbis-theme)) .workspace-message button {
+:where(.orbis-theme, body[data-has-orbis-theme]) .workspace-message button {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -891,7 +891,7 @@ html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-
   vertical-align: middle;
 }
 
-:root[data-orbis-oled="true"] body:has(.orbis-theme) :is(.alert, .workspace-message) {
+:root[data-orbis-oled="true"] body[data-has-orbis-theme] :is(.alert, .workspace-message) {
   background: var(--orbis-oled-panel, #000);
 }
 
@@ -919,7 +919,7 @@ html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-
 
 /* Tabler body presets otherwise shadow the palette inherited from :root. */
 :root,
-:root[data-desktop-mode] body:has(.orbis-theme) {
+:root[data-desktop-mode] body[data-has-orbis-theme] {
   --tblr-body-color: var(--desktop-ink);
   --tblr-secondary: var(--desktop-muted);
   --tblr-secondary-color: var(--desktop-muted);
@@ -973,20 +973,20 @@ body:has(.orbis-theme[data-desktop-wallpaper="theme-blush"]) {
   --desktop-wallpaper: url("/wallpapers/blush-v4.webp");
 }
 
-body:has(.orbis-theme) .orbis-remove-icon {
+body[data-has-orbis-theme] .orbis-remove-icon {
   color: var(--desktop-negative);
   display: inline-block;
   flex: none;
 }
-html:root body:has(.orbis-theme) a:where(:not([class]), [class*="-link"], .form-text a):not(.btn),
-body:has(.orbis-theme) button:has(> .orbis-remove-icon) {
+html:root body[data-has-orbis-theme] a:where(:not([class]), [class*="-link"], .form-text a):not(.btn),
+body[data-has-orbis-theme] button:has(> .orbis-remove-icon) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 8px;
 }
 
-body:has(.orbis-theme) .orbis-dropdown-menu {
+body[data-has-orbis-theme] .orbis-dropdown-menu {
   box-shadow: none;
 }
 
@@ -1120,7 +1120,7 @@ body:has(.orbis-theme[data-desktop-wallpaper="theme-orange"]) {
   --desktop-wallpaper: url("/wallpapers/orange-v2.webp");
 }
 
-body:has(.orbis-theme) .dropdown-item.app-uninstall-item:is(:hover, :focus, [data-highlighted]) {
+body[data-has-orbis-theme] .dropdown-item.app-uninstall-item:is(:hover, :focus, [data-highlighted]) {
   background: color-mix(in srgb, currentColor 7%, transparent);
   color: var(--desktop-ink);
   box-shadow: none;

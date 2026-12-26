@@ -7,6 +7,7 @@ import './orbit-sky.css';
 import { InterstellarBackdrop } from './interstellar-backdrop';
 import { useSessionWallpaperInk } from './session-wallpaper-ink';
 import { formationProgress } from './dot-formation';
+import { useBodyMark } from '@/lib/body-mark';
 import {
   useId,
   useImperativeHandle,
@@ -156,6 +157,7 @@ export function StartupSurface({
     ? null
     : (captured?.choice ?? appearance ?? (fresh || setupSpace || setupSigningIn ? (serverAppearance ?? cached) : cached));
   const mode = useResolvedColourMode(current?.mode ?? 'system');
+  useBodyMark('orbis-theme', Boolean(current));
   useSessionWallpaperInk(surface, Boolean(morph || signingIn || setupSigningIn || loggingOff || resumingLogout));
   useLayoutEffect(() => {
     if (!morph || !surface.current || !galaxy.current || morph.cancelled) return;

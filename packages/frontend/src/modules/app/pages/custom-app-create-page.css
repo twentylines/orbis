@@ -90,7 +90,7 @@
   line-height: 1.4;
 }
 
-body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
+body[data-has-orbis-theme] .custom-app-create-page .form-control:focus-visible {
   outline: none;
   background-color: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
   box-shadow: none;
@@ -248,7 +248,7 @@ body:has(.orbis-theme) .custom-app-create-page .form-control:focus-visible {
   line-height: 1.35;
 }
 
-body:has(.orbis-theme) .custom-app-create-page :is(button, .nav-link):focus-visible {
+body[data-has-orbis-theme] .custom-app-create-page :is(button, .nav-link):focus-visible {
   outline: none;
   box-shadow: none;
   background-color: color-mix(in srgb, var(--desktop-accent) 18%, var(--desktop-surface));
@@ -256,7 +256,7 @@ body:has(.orbis-theme) .custom-app-create-page :is(button, .nav-link):focus-visi
   text-underline-offset: 4px;
 }
 
-body:has(.orbis-theme) .custom-app-create-page .btn {
+body[data-has-orbis-theme] .custom-app-create-page .btn {
   min-height: 44px;
 }
 
@@ -295,13 +295,13 @@ body:has(.orbis-theme) .custom-app-create-page .btn {
     transition: none;
   }
 }
-body:has(.orbis-theme) .custom-app-create-page .custom-app-create-close.btn:focus-visible {
+body[data-has-orbis-theme] .custom-app-create-page .custom-app-create-close.btn:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 2px;
 }
 
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .custom-app-create-page :is(button, input, .nav-link):focus-visible {
+  body[data-has-orbis-theme] .custom-app-create-page :is(button, input, .nav-link):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -4px;
   }

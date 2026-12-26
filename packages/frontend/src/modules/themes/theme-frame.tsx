@@ -34,7 +34,7 @@ function copyRoot(target: Document) {
     [document.documentElement, target.documentElement],
     [document.body, target.body],
   ] as const)
-    for (const { name, value } of from.attributes) if (name !== 'style') to.setAttribute(name, value);
+    for (const { name, value } of from.attributes) if (name !== 'style' && !name.startsWith('data-has-')) to.setAttribute(name, value);
   const root = target.documentElement;
   root.dataset.orbisFrame = '';
   for (const name of ['orbisTheme', 'orbisThemeHeading', 'themeScheme']) delete root.dataset[name];

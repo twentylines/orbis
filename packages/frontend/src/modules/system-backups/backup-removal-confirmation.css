@@ -12,7 +12,7 @@
   transform-origin: bottom right;
 }
 .orbis-dialog-content.backup-removal-dialog .orbis-dialog-header,
-body:has(.orbis-theme) .orbis-dialog-content.backup-removal-dialog .orbis-dialog-header {
+body[data-has-orbis-theme] .orbis-dialog-content.backup-removal-dialog .orbis-dialog-header {
   min-height: 0;
   gap: 12px;
   padding: 14px 18px;

@@ -133,7 +133,7 @@
   color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
   opacity: 1;
 }
-body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-command-query {
+body[data-has-orbis-theme] .desktop-search-surface .desktop-search-input #orbis-command-query {
   /* biome-ignore lint/complexity/noImportantStyles: Shared keyboard styles must not frame this composite search control. */
   outline: none !important;
   /* biome-ignore lint/complexity/noImportantStyles: Older shared focus styles paint an inset fill on inputs. */
@@ -150,7 +150,7 @@ body:has(.orbis-theme) .desktop-search-surface .desktop-search-input #orbis-comm
   color: inherit;
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .desktop-search-input:has(input:focus-visible) {
+  body[data-has-orbis-theme] .desktop-search-input:has(input:focus-visible) {
     outline: 2px solid Highlight;
     outline-offset: -3px;
   }

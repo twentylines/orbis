@@ -45,7 +45,7 @@
   max-inline-size: calc(100vw - 2rem);
 }
 
-body:has(.orbis-theme) .orbis-dropdown-menu.tailscale-access-menu {
+body[data-has-orbis-theme] .orbis-dropdown-menu.tailscale-access-menu {
   background:
     linear-gradient(0deg, var(--desktop-menu-surface), var(--desktop-menu-surface)),
     linear-gradient(0deg, var(--desktop-menu-surface), var(--desktop-menu-surface)), var(--desktop-menu-surface);

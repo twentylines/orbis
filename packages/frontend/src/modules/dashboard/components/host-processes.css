@@ -73,14 +73,14 @@
 .host-processes .host-processes-sort button {
   min-height: 44px;
 }
-body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):focus-visible,
-body:has(.orbis-theme) .host-processes-about summary:focus-visible {
+body[data-has-orbis-theme] .host-processes button:not(.host-processes-sort button):focus-visible,
+body[data-has-orbis-theme] .host-processes-about summary:focus-visible {
   outline: none;
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;
 }
-body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):focus-visible {
+body[data-has-orbis-theme] .host-processes button:not(.host-processes-sort button):focus-visible {
   box-shadow: none;
   background: color-mix(in srgb, var(--desktop-ink) 14%, var(--desktop-surface));
 }
@@ -167,7 +167,7 @@ body:has(.orbis-theme) .host-processes button:not(.host-processes-sort button):f
   line-height: 1.6;
   cursor: pointer;
 }
-body:has(.orbis-theme) .host-processes-about summary:focus-visible {
+body[data-has-orbis-theme] .host-processes-about summary:focus-visible {
   background: color-mix(in srgb, var(--desktop-ink) 12%, var(--desktop-surface));
 }
 .host-processes .host-processes-about p {
@@ -211,8 +211,8 @@ body:has(.orbis-theme) .host-processes-about summary:focus-visible {
 }
 @media (forced-colors: active) {
   .host-processes-heading h2:focus-visible,
-  body:has(.orbis-theme) .host-processes button:focus-visible,
-  body:has(.orbis-theme) .host-processes-about summary:focus-visible {
+  body[data-has-orbis-theme] .host-processes button:focus-visible,
+  body[data-has-orbis-theme] .host-processes-about summary:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: 3px;
   }

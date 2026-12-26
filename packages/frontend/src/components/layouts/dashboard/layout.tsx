@@ -46,6 +46,7 @@ import '@/desktop/category-styles.css';
 import './layout.css';
 import '@/desktop/density.css';
 import '@/desktop/phone.css';
+import { useBodyMark } from '@/lib/body-mark';
 
 const ThemedDashboard = lazy(() => import('@/modules/themes/workspace/themed-dashboard'));
 const LiveThemeSound = lazy(() => import('@/modules/interface-theme/live-theme-sound'));
@@ -123,6 +124,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const { loggingOff, handleLogout } = useLogout();
   const [setupPrompt, setSetupPrompt] = useState<{ epoch: object; content: ReactNode } | null>(null);
   const desktop = useRef<HTMLDivElement>(null);
+  useBodyMark('orbis-theme');
   useEscapeBack(!requiresOnboarding && !loggingOff);
   useTabFocus();
   const dock = useRef<HTMLElement>(null);

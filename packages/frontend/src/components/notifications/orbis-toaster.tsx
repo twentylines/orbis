@@ -22,6 +22,7 @@ import { useIdlePreload } from '@/lib/idle-preload';
 import type { PromptItem, SystemPromptData } from './orbis-toaster-tray';
 import { noticeText } from './notice-text';
 import './orbis-toaster.css';
+import { useBodyMark } from '@/lib/body-mark';
 
 type Prompt = SystemPromptData;
 
@@ -181,6 +182,7 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
     setFocused(true);
   };
 
+  useBodyMark('orbis-theme');
   if (typeof document === 'undefined') return null;
   return createPortal(
     <aside

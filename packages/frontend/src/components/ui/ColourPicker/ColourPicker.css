@@ -1,4 +1,4 @@
-body:has(.orbis-theme) .colour-picker-trigger {
+body[data-has-orbis-theme] .colour-picker-trigger {
   gap: 10px;
   min-height: 44px;
 }
@@ -145,7 +145,7 @@ body:has(.orbis-theme) .colour-picker-trigger {
   border: 3px solid var(--desktop-ink);
   background: var(--colour-thumb);
 }
-body:has(.orbis-theme) .colour-picker-popover :is(input, button):focus-visible {
+body[data-has-orbis-theme] .colour-picker-popover :is(input, button):focus-visible {
   outline: none;
   box-shadow: none;
   background-color: color-mix(in srgb, var(--desktop-accent) 15%, var(--desktop-surface));
@@ -187,7 +187,7 @@ body:has(.orbis-theme) .colour-picker-popover :is(input, button):focus-visible {
   animation: none;
 }
 @media (forced-colors: active) {
-  body:has(.orbis-theme) .colour-picker-popover :is(input, button):focus-visible {
+  body[data-has-orbis-theme] .colour-picker-popover :is(input, button):focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
   }
@@ -213,7 +213,7 @@ body:has(.orbis-theme) .colour-picker-popover :is(input, button):focus-visible {
   grid-column: 1 / -1;
   grid-row: 2;
 }
-body:has(.orbis-theme) .colour-picker-inline :is(input, button):focus-visible {
+body[data-has-orbis-theme] .colour-picker-inline :is(input, button):focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 2px;
 }
@@ -221,7 +221,7 @@ body:has(.orbis-theme) .colour-picker-inline :is(input, button):focus-visible {
   .colour-picker-inline .colour-picker-channel input {
     appearance: auto;
   }
-  body:has(.orbis-theme) .colour-picker-inline :is(input, button):focus-visible {
+  body[data-has-orbis-theme] .colour-picker-inline :is(input, button):focus-visible {
     outline-color: Highlight;
   }
 }
