@@ -1,6 +1,6 @@
 import { schedules, skipVersion, updateRule } from './update-schedules';
 import type Dockerode from 'dockerode';
-import { diagnosisTools } from './diagnosis-tools';
+import { diagnosisTools, installationConflict } from './diagnosis-tools';
 import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
@@ -248,7 +248,7 @@ const readableTask = ({ error, log, ...task }: Task) => ({
   ...(log && { log: hidePaths(log) }),
 });
 
-async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
+async function followTask(api: AgentApi, wait: Context['wait'], input: Input, docker?: Dockerode, signal?: AbortSignal) {
   const until = Date.now() + Number(input.wait_seconds ?? 0) * 1000;
   for (;;) {
     const { tasks } = (await api.get('/tasks')) as { tasks: Task[] };
@@ -256,7 +256,10 @@ async function followTask(api: AgentApi, wait: Context['wait'], input: Input) {
     if (!task) throw new ToolError('Orbis has no task with this id.');
     if (task.status === 'succeeded' && (task.action === 'install' || task.portChanges?.length))
       return { ...readableTask(task), result: await installedResult(api, task).catch(() => undefined) };
-    if (task.finishedAt || Date.now() >= until) return readableTask(task);
+    if (task.finishedAt || Date.now() >= until) {
+      const conflict = await installationConflict(docker, task, signal);
+      return { ...readableTask(task), ...(conflict && { conflict }) };
+    }
     await wait(1000);
   }
 }
@@ -546,7 +549,7 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Search the app stores',
     description:
-      'Find apps to install. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
+      'Find apps to install by name or purpose like adblock dns. An app that several stores offer is one result with its sources. What is already installed says so. Pass next as cursor for more results.',
     input: {
       search: { type: 'string', maxLength: 100 },
       category: { type: 'string', maxLength: 40 },
@@ -586,7 +589,7 @@ export const agentTools: Record<string, Tool> = {
     description: 'The state of one started task. With wait_seconds it answers as soon as the task ends.',
     input: { task: { type: 'string', pattern: '^[a-f0-9-]{36}$' }, wait_seconds: { type: 'integer', maximum: 45 } },
     required: ['task'],
-    run: (input, { api, wait }) => followTask(api, wait, input),
+    run: (input, { api, wait, docker, signal }) => followTask(api, wait, input, docker, signal),
   },
   list_tasks: {
     access: 'view',
@@ -810,12 +813,12 @@ export const agentTools: Record<string, Tool> = {
     access: 'manage',
     title: 'Install an app',
     description:
-      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. It never changes an installed app.',
+      'Install an app that is not installed yet from a store. Read get_app first for the fields it needs and pass on the repository it names. For a failed install it offers to remove only verified empty stopped containers, keeping app data and volumes. It never changes an installed app.',
     input: { app, repository: { type: 'string', description: 'The repository from get_app' }, settings },
     required: ['app', 'repository'],
-    run: async (input, { api, inside, wait }) => {
+    run: async (input, { api, inside, wait, seen }) => {
       const { info } = await readApp(api, input.app);
-      const query = { requireNew: 'true', repository: input.repository as string };
+      const query = { requireNew: 'true', repository: input.repository as string, ...(seen && { previous: seen }) };
       const begun = started(await api.post('/app-lifecycle/:urn/install', { urn: input.app }, requireKnownSettings(input.settings, info), {}, query));
       if (inside || typeof begun.task !== 'string' || !wait) return begun;
       const progress = await followTask(api, wait, { task: begun.task, wait_seconds: 45 }).catch(() => undefined);

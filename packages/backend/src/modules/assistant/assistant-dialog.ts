@@ -10,6 +10,7 @@ import { checkInput, objectSchema, ToolError, type ToolInput } from '../agent-ac
 const label = { type: 'string', pattern: '\\S', maxLength: 240 } as const;
 const name = { type: 'string', pattern: '^[a-zA-Z][a-zA-Z0-9_-]{0,47}$' } as const;
 const app = { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' } as const;
+const forServer = { type: 'string', maxLength: 64, description: 'Paired server id for this app. Omit for this server.' } as const;
 const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
@@ -49,8 +50,8 @@ export const dialogs: Record<string, InsideTool> = {
     required: [],
   },
   setup_guide: {
-    description: 'First-run API examples for AdGuard Home, Sonarr, Prowlarr and qBittorrent. Check installed versions and paths first.',
-    input: {},
+    description: 'First-run settings, app_request calls and verification for a named app. Use before installing. Omit app for all examples.',
+    input: { app: label },
     required: [],
   },
   show_steps: {
@@ -81,6 +82,7 @@ export const dialogs: Record<string, InsideTool> = {
         description: 'For privateFields returned by list_orbis_actions, supply the action name and fields with exactly those names.',
       },
       app,
+      forServer,
       isMultiple: flag,
       fields: {
         type: 'array',
@@ -101,19 +103,51 @@ export const dialogs: Record<string, InsideTool> = {
   },
   generate_secret: {
     description: 'Make a strong password for this app. Returns its reference. The person may reveal it once.',
-    input: { app, name },
+    input: { app, name, forServer },
     required: ['app', 'name'],
   },
 };
-export const setupGuide = `Use app_places for internal names and ports. Generate passwords with generate_secret.
-AdGuard Home: POST /control/install/configure JSON {web:{ip:"0.0.0.0",port:3000},dns:{ip:"0.0.0.0",port:53},username:"admin",password:ref}. Keep the mapped web port.
-POST /control/login JSON {name:"admin",password:ref}. Verify DNS separately.
-qBittorrent: get_app_logs for temporary password. POST /api/v2/auth/login form username=admin and password=ref.
+const guides = {
+  adguard: `AdGuard Home. For DNS ad blocking install with settings {openPort:false} unless the person needs web access on the LAN. This closes only the web port. Orbis handles DNS port 53 conflicts at install. Leave NETWORK_INTERFACE out. Do not change the host resolver.
+GET /control/status on the main port first. If running, protection_enabled and dns_port:53, it is already configured. Skip the wizard. Report the server LAN IP as the DNS address. Do not claim clients are using it.
+Only for a redirect to install.html, verify GET /control/install/get_addresses. On the installer port (usually 3000), POST /control/install/configure json {web:{ip:"0.0.0.0",port:3000},dns:{ip:"0.0.0.0",port:53},username:"admin",password:ref}. Keep the mapped internal web port. POST /control/login json {name:"admin",password:ref} then GET /control/status.`,
+  pihole:
+    'Pi-hole v6. Install with settings {APP_PASSWORD:ref}. Verify with POST /api/auth json {password:ref}. Look for session.valid true. DNS uses port 53. Leave the host resolver alone.',
+  jellyfin: `Jellyfin. GET /System/Info/Public. Only if StartupWizardCompleted is false, GET /Startup/Configuration and POST there with json {UICulture:"en-US",MetadataCountryCode:"US",PreferredMetadataLanguage:"en"} adjusted to the user's locale. GET /Startup/User then POST there with json {Name:"admin",Password:ref}. POST /Startup/RemoteAccess json {EnableRemoteAccess:false,EnableAutomaticPortMapping:false}. POST /Startup/Complete json {}. Expect 204 and verify StartupWizardCompleted true. Use headers {Authorization:'MediaBrowser Client="Orbis", Device="Orbis", DeviceId="Orbis", Version="1.0"'} for Startup requests.`,
+  immich:
+    'Immich. GET /api/server/config. Only when isInitialized is false, POST /api/auth/admin-sign-up json {email:theirEmail,name:theirName,password:ref}. Expect 201. Verify isInitialized true. Ask for a missing email.',
+  nextcloud: `Nextcloud. Install with settings {NEXTCLOUD_ADMIN_USER:"admin",NEXTCLOUD_ADMIN_PASSWORD:ref} if the catalogue offers those fields. GET /status.php and verify installed true and maintenance false. Never reinstall over an existing account.`,
+  vaultwarden:
+    'Vaultwarden. VAULTWARDEN_ADMIN_PASSWORD, if offered, is for the administrative panel. Use a generated reference. Verify GET /alive and GET /api/config. Have the person create the vault in the HTTPS web client so the master password and encryption keys stay on their device.',
+  homeassistant: `Home Assistant. GET /api/onboarding. Only if step user has done:false, POST /api/onboarding/users json {client_id:clientOrigin,name:"Admin",username:"admin",password:ref,language:"en"} using the user's own client origin ending in / and chosen name. Verify step user done:true. Finish any remaining home location, analytics and integration choices in the app.`,
+  media: `qBittorrent: get_app_logs for temporary password. POST /api/v2/auth/login form username=admin and password=ref.
 POST /api/v2/app/setPreferences form json=JSON.stringify({web_ui_password:newRef}). Log in again.
 Sonarr and Prowlarr: read ApiKey from each config.xml. Send its reference as X-Api-Key.
 Sonarr: /api/v3/downloadclient, implementation QBittorrent, configContract QBittorrentSettings, fields for host, port, useSsl, username, password, tvCategory.
 Prowlarr: /api/v1/applications, implementation Sonarr, configContract SonarrSettings, syncLevel fullSync, fields for prowlarrUrl, baseUrl, apiKey (Sonarr), syncCategories.
-Use fields as [{name,value}]. POST to path/test before saving with POST to path. Verify the returned id.`;
+Use fields as [{name,value}]. POST to path/test before saving with POST to path. Verify the returned id.`,
+};
+export function setupGuide(app: unknown) {
+  const name =
+    String(app ?? '')
+      .split(':')[0]
+      ?.toLowerCase()
+      .replace(/[^a-z0-9]/g, '') ?? '';
+  const key =
+    name === 'adguardhome'
+      ? 'adguard'
+      : name === 'homeassistant1'
+        ? 'homeassistant'
+        : ['sonarr', 'prowlarr', 'qbittorrent'].includes(name)
+          ? 'media'
+          : name;
+  const selected = name
+    ? Object.hasOwn(guides, key)
+      ? guides[key as keyof typeof guides]
+      : 'Check the first-run page and installed version. Do not guess write paths.'
+    : Object.values(guides).join('\n');
+  return `Use get_app for repository and fields. Use app_request {app,method,path,json} on the internal port. Use app_places for ports. Replace ref with a generate_secret result for that app. Verify before writing and skip completed steps.\n${selected}`;
+}
 export const describeInside = ([name, { description, input, required }]: [string, InsideTool]) => ({
   name,
   description,
@@ -125,7 +159,7 @@ export function dialog(name: string, args: unknown) {
   return checkInput(args, tool.input, tool.required);
 }
 export function requestPart(input: Record<string, unknown>): AssistantRequest {
-  const { app, forAction, ...form } = input;
+  const { app, forAction, forServer: _server, ...form } = input;
   if (
     input.tool !== undefined ||
     input.arguments !== undefined ||

@@ -4,7 +4,8 @@ import { appLifecycleGetUnfinishedUpdateOptions } from '@/api-client/@tanstack/r
 import { appLifecycleFinishUpdate } from '@/api-client/sdk.gen';
 import type { UnfinishedUpdateDto } from '@/api-client/types.gen';
 import { AskError } from '@/components/error-details/ask-error';
-import { ErrorDetails } from '@/components/error-details/error-details';
+import { plainLine } from '@/components/error-details/plain-line';
+import { RawError } from '@/components/error-details/raw-error';
 import { Button } from '@/components/ui/Button';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
@@ -83,11 +84,12 @@ export function UnfinishedUpdateActions({ requestId, ...props }: Props & { reque
 export function UnfinishedUpdate(props: Props) {
   const unfinished = useUnfinishedUpdate(props.appUrn);
   if (!unfinished) return null;
+  const { line, more } = plainLine(unfinished.error ?? '');
   return (
     <section className="app-job-progress" aria-label="Unfinished update">
       <div className="app-job-copy">
         <strong>This update did not finish</strong>
-        {unfinished.error ? <ErrorDetails error={unfinished.error} /> : null}
+        {line ? <span>{line}</span> : null}
         <span>
           {unfinished.keep ? (
             <>
@@ -112,6 +114,7 @@ export function UnfinishedUpdate(props: Props) {
           />
         ) : null}
       </div>
+      {unfinished.error && more ? <RawError error={unfinished.error} /> : null}
     </section>
   );
 }

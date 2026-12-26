@@ -43,9 +43,12 @@ const plain = (text: string) =>
     .replace(/\x1b\[[0-9;?]*[ -/]*[@-~]|\r(?=\n)|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/g, '')
     .trim();
 
+/** The cause is often the last thing an error says. The limit stays, because an older Orbis refuses a history with longer texts. */
 export function failureReason(message: string | undefined, ...settings: Settings[]) {
   const reason = hideSecrets(plain(message ?? ''), ...settings).replace(/^(?:\w*Error: )+/, '');
-  return reason.length > taskErrorLimit ? `${wellFormed(reason.slice(0, taskErrorLimit - 1))}…` : reason || undefined;
+  if (reason.length <= taskErrorLimit) return reason || undefined;
+  const start = taskErrorLimit / 3;
+  return `${wellFormed(reason.slice(0, start))}…${wellFormed(reason.slice(start + 1 - taskErrorLimit))}`;
 }
 
 /** The newest whole lines that fit. */

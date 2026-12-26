@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type Dockerode from 'dockerode';
-import { cleanPreviousInstall } from '../app-containers';
+import { cleanPreviousInstall, reviewPreviousInstall } from '../app-containers';
 import { expect, it, vi } from 'vitest';
 import type { AppUrn } from '@runtipi/common/types';
 import { nextPort, overlaps, portConflict, publishedPorts, reason, type Listener } from '../published-ports';
@@ -62,7 +62,15 @@ it('removes only a previous Orbis install, never its volumes or a matching forei
         { ...labels, 'runtipi.appurn': 'other:store' },
         { ...labels, 'io.orbis.app-update.stage': '' },
         { 'com.docker.compose.project': 'demo_store' },
-      ].map((Labels, Id) => ({ Labels, Id: String(Id) })),
+        { ...labels, case: 'running' },
+        { ...labels, case: 'written' },
+      ].map((Labels, Id) => ({
+        Labels,
+        Id: String(Id).repeat(64),
+        Names: ['/demo_store-app-1'],
+        State: Id === 4 ? 'running' : 'created',
+        SizeRw: Id === 5 ? 9 : 0,
+      })),
     getContainer: vi.fn(() => ({ remove })),
   };
   const verify = vi.fn().mockRejectedValueOnce(new Error('ownership lost')).mockResolvedValue(undefined);
@@ -70,8 +78,12 @@ it('removes only a previous Orbis install, never its volumes or a matching forei
   await expect(clear()).rejects.toThrow('ownership lost');
   expect(remove).not.toHaveBeenCalled();
   await clear();
-  expect(docker.getContainer.mock.calls).toEqual([['0']]);
-  expect(remove.mock.calls).toEqual([[{ force: true }]]);
+  expect(docker.getContainer.mock.calls).toEqual([['0'.repeat(64)]]);
+  expect(remove.mock.calls).toEqual([[{ force: false, v: false }]]);
+  const reviewed = await reviewPreviousInstall(docker as unknown as Dockerode, urn);
+  expect(reviewed?.names).toEqual(['demo_store-app-1']);
+  await expect(cleanPreviousInstall(docker as unknown as Dockerode, urn, verify, 'wrong')).rejects.toThrow();
+  expect(remove).toHaveBeenCalledOnce();
 });
 
 it('handles dual stack and canonical addresses without inventing host sidecar ports', () => {

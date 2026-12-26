@@ -1,6 +1,4 @@
 import { AskError } from '@/components/error-details/ask-error';
-import { ErrorDetails } from '@/components/error-details/error-details';
-import { briefly } from '@/components/error-details/plain-line';
 import { lastPortChange } from '@/desktop/port-changes';
 import { useTasks } from '@/desktop/tasks';
 import { getAppOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -13,6 +11,7 @@ import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router';
 import { NoticeAction } from './notice-action';
+import { NoticeReason } from './notice-reason';
 
 type Props = {
   /** The name is known as soon as the app was read. */
@@ -33,7 +32,8 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   const navigate = useNavigate();
   const access = usePlatformAccess();
   const entry = app.data?.app && app.data.info && app.data.metadata ? app.data : undefined;
-  const tasks = useTasks(openable);
+  const tasks = useTasks(failed || openable);
+  const recorded = tasks.data?.tasks.some((task) => task.appUrn === urn && event === `${task.action}_error` && task.error);
   reason ??= entry ? lastPortChange(tasks.data?.tasks, urn, entry.info.name, entry.app?.port, event) : undefined;
   const url = entry ? primaryAppAddress(appDestinations(entry, addresses, window.location.hostname, access), window.location.origin) : undefined;
   const installed = entry?.app && entry.app.status !== 'missing';
@@ -42,11 +42,7 @@ export function AppNotification({ message, reason, event, urn, path, addresses, 
   return (
     <>
       <p {...(reason ? { part: 'notification.title' } : { part: 'notification.text' })}>{message(app.data?.info?.name)}</p>
-      {reason && failed ? (
-        <ErrorDetails error={reason} room={briefly} part="notification.text" />
-      ) : reason ? (
-        <p part="notification.text">{reason}</p>
-      ) : null}
+      {reason && failed ? <NoticeReason error={reason} recorded={recorded} /> : reason ? <p part="notification.text">{reason}</p> : null}
       {event === 'uninstall_success' ? null : openable && url && entry ? (
         <NoticeAction
           onClick={() => {

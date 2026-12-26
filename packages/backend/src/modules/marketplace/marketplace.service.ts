@@ -292,7 +292,14 @@ export class MarketplaceService {
       results = results
         .map((result) => ({
           result,
-          score: Math.max(...result.members.map(({ app }) => match(app.name, `${app.short_desc} ${app.categories.join(' ')} ${app.urn}`))),
+          score: Math.max(
+            ...result.members.map(({ app }) => {
+              const dns = ['adguard', 'adguard-home', 'pihole', 'pi-hole'].includes(app.id);
+              const terms = dns ? 'adblock dns ad blocker filtering' : '';
+              const details = `${terms} ${app.short_desc} ${app.categories.join(' ')} ${app.urn} ${app.description ?? ''}`;
+              return Math.max(match(app.name, details), dns && app.id.startsWith('adguard') ? match('AdGuard Home', details) : 0);
+            }),
+          ),
         }))
         .filter(({ score }) => score > 0)
         .sort((a, b) => Number(b.result.runs) - Number(a.result.runs) || b.score - a.score || sortApps(a.result.place, b.result.place))

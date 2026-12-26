@@ -141,7 +141,8 @@ it.each(Object.entries(surfaces))('%s has what the list says', (file, surface) =
 });
 
 it('gives the words of every notification to the theme', () => {
-  expect(read('components/notifications/notice-text.tsx').match(/part(?:=|: )['"]notification\.text['"]/g)).toHaveLength(2);
+  for (const file of ['notice-text', 'notice-reason'])
+    expect(read(`components/notifications/${file}.tsx`).match(/part(?:=|: )['"]notification\.text['"]/g)).toHaveLength(1);
 });
 
 it('every address is a page a theme has a template for, or one of the surfaces above', () => {

@@ -43,6 +43,7 @@ export type InstallAppParams = RequestOrigin & {
   form: unknown;
   skipRun?: boolean;
   requireNew?: boolean;
+  previous?: string;
   /** The store repository that the person reviewed. A new installation from any other one is refused. */
   repository?: string;
 };
@@ -103,7 +104,14 @@ export class InstallAppHandler {
       if (!createdApp) return await this.appState.start(appUrn, { requestId, ...origin });
 
       const finished = this.appEventsQueue
-        .publish({ appUrn, command: 'install', requestId, form: { ...parsedForm, skipRun }, ...origin })
+        .publish({
+          appUrn,
+          command: 'install',
+          requestId,
+          form: { ...parsedForm, skipRun },
+          ...(params?.previous && { previous: params.previous }),
+          ...origin,
+        })
         .catch(() => ({ success: false, message: 'The app install outcome could not be confirmed.' }))
         .then(async (result) => {
           const { success, message } = result;

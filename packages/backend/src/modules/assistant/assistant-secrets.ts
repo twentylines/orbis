@@ -14,6 +14,7 @@ export function privateName(name: string) {
     )
   )
     return false;
+  if (/^(?:sid|csrf|authcode)$/.test(compact)) return true;
   if (/(?:seedratio|seedcriteria)$/.test(compact)) return false;
   return (
     /password|passwd|passphrase|secret|token|credential|privatekey|apikey|accesskey|authkey|authorization|cookie|vapid/.test(compact) ||
@@ -91,7 +92,7 @@ const destinations: Record<string, string[]> = {
   run_in_app: ['stdin'],
   run_on_server: ['stdin'],
 };
-type Secret = { action?: string; field?: string; value: string; app?: string; reveal?: boolean; captured?: boolean };
+type Secret = { setup?: string; action?: string; field?: string; value: string; app?: string; reveal?: boolean; captured?: boolean };
 export class Secrets {
   private readonly entries = new Map<string, Secret>();
   private readonly jars = new Map<string, Map<string, string>>();
@@ -116,7 +117,7 @@ export class Secrets {
   serialize() {
     return JSON.stringify({ entries: [...this.entries], jars: [...this.jars].map(([key, jar]) => [key, [...jar]]) });
   }
-  put(name: string, value: string, app?: string, reveal = false, captured = false, action?: string) {
+  put(name: string, value: string, app?: string, reveal = false, captured = false, action?: string, setup?: string) {
     if (!value || Buffer.byteLength(value) > 16384) throw new ToolError('Private value too large.');
     const full = this.entries.size >= 256;
     if (full) {
@@ -130,12 +131,16 @@ export class Secrets {
     const base = name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'key';
     let key = full ? `${base}_${randomBytes(8).toString('hex')}` : base;
     for (let n = 2; this.entries.has(key); n++) key = `${base}_${n}`;
-    this.entries.set(key, { value, app, reveal, captured, ...(action && { action, field: name }) });
+    this.entries.set(key, { value, app, reveal, captured, setup, ...(action && { action, field: name }) });
     this.dirty = true;
     return `{{secret:${key}}}`;
   }
-  generate(name: string, app: string) {
-    return this.put(name, randomBytes(24).toString('base64url'), app, true);
+  forSetup(tool: string, input: Record<string, unknown>, scope: string) {
+    const { names, missing, transfer } = this.references(tool, input, true);
+    return !transfer && !missing.length && names.every((name) => this.entries.get(name)?.setup === scope);
+  }
+  generate(name: string, app: string, setup?: string) {
+    return this.put(name, randomBytes(24).toString('base64url'), app, true, false, undefined, setup);
   }
   reveal(name: string) {
     const entry = this.entries.get(name);

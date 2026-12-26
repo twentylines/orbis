@@ -1,4 +1,5 @@
 import http from 'node:http';
+import timers from 'node:timers/promises';
 import { isIPv4 } from 'node:net';
 import type Dockerode from 'dockerode';
 import { isRecord } from '@/common/values';
@@ -32,7 +33,7 @@ export async function endpoints(docker: Dockerode, app: string, web: number, sig
         name: one.Names[0]?.replace(/^\//, '') ?? '',
         running: one.State === 'running',
         ip: ip && isIPv4(ip) && !ip.startsWith('127.') && ip !== '0.0.0.0' && mode !== 'host' && !mode.startsWith('container:') ? ip : undefined,
-        ports: [...new Set([...tcp.map((p) => p.PrivatePort), ...(main ? [main] : [])])],
+        ports: [...new Set([...tcp.map((p) => p.PrivatePort), ...(main ? [main] : [])])].sort((a, b) => a - b),
         main,
         wide: mode === 'host' || one.Mounts?.some((m) => m.Source.endsWith('.sock')),
       },
@@ -56,7 +57,23 @@ function strings(input: unknown) {
   return input as Record<string, string>;
 }
 export type Cookies = Map<string, string>;
-export async function appRequest(place: Endpoint, input: Input, cookies: Cookies, signal: AbortSignal) {
+export async function whenReady<T extends { status?: number }>(request: () => Promise<T>, signal: AbortSignal, read: boolean) {
+  const waits = [150, 300, 600, 1200, 2000, 2000, 2000, 2000, 2000];
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    const wait = waits[attempt];
+    try {
+      const response = await request();
+      if (!read || ![425, 502, 503, 504].includes(response.status ?? 0) || !wait) return response;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException)?.code;
+      if (!wait || (code !== 'ECONNREFUSED' && !(read && code === 'ECONNRESET'))) throw error;
+    }
+    await timers.setTimeout(wait, undefined, { signal });
+  }
+}
+
+export function requestData(place: Endpoint, input: Input, cookies: Cookies) {
   const { ip } = place;
   const port = Number(input.port ?? place.main ?? (place.ports.length === 1 ? place.ports[0] : undefined));
   if (!ip || !Number.isInteger(port) || port < 1 || port > 65535) throw new ToolError('Choose a port on a service on the shared Orbis network.');
@@ -89,6 +106,10 @@ export async function appRequest(place: Endpoint, input: Input, cookies: Cookies
   if (cookies.size) headers.cookie = [...cookies].map(([name, value]) => `${name}=${value}`).join('; ');
   if (payload !== undefined) headers['content-length'] = String(Buffer.byteLength(payload));
   headers['accept-encoding'] = 'identity';
+  return { ip, port, method, path, headers, payload };
+}
+export async function appRequest(place: Endpoint, input: Input, cookies: Cookies, signal: AbortSignal) {
+  const { ip, port, method, path, headers, payload } = requestData(place, input, cookies);
   const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
     const req = http.request({ host: ip, port, method, path, headers, agent: false, signal }, resolve);
     req.on('error', reject);

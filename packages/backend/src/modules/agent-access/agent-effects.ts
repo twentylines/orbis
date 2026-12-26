@@ -35,7 +35,7 @@ import {
 type Input = Record<string, unknown>;
 /** `drawn` is shown as a picture where pictures can be shown. */
 export type Effect = { label: string; value: string; drawn?: true };
-type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean })> | Effect[];
+type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean; seen?: string })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
 export const shown = (value: unknown): string => {
@@ -154,7 +154,7 @@ export const agentEffects: Record<string, Effects> = {
     const form = requireKnownSettings(input.settings, info);
     if (form.exposed && !form.domain) throw new ToolError('An internet address needs a domain.');
     const review = await installPorts(api, input.app, form, String(info.name));
-    return [
+    const effects = [
       row('App', input.app),
       row('Version', info.version),
       ...review.rows,
@@ -163,6 +163,7 @@ export const agentEffects: Record<string, Effects> = {
         value: field && hidesSetting(field) && value !== 'Made by Orbis' ? '[hidden]' : value,
       })),
     ];
+    return review.previous ? { effects, seen: review.previous } : effects;
   },
   control_app: async (input, api) => {
     await installed(input, api);
@@ -441,8 +442,9 @@ export type Plan = { downtime?: boolean; effects: Effect[]; targets: Target[]; s
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
-  const [described, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
+  const [described, targets, initial] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
   const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
+  const seen = Array.isArray(described) ? initial : (described.seen ?? initial);
   const downtime = Array.isArray(described) ? undefined : described.downtime;
   return { effects, targets, ...(downtime !== undefined && { downtime }), ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
 }

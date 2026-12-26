@@ -30,6 +30,7 @@ const commonAppCommandSchema = type({
   requestId: 'string.uuid',
   jobVersion: type.unit(1).optional(),
   wasRunning: 'boolean?',
+  'previous?': /^(?:none|[a-f0-9]{32})$/,
   pairing,
 });
 
