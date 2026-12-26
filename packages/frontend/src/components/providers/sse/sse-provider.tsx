@@ -11,6 +11,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { useConnectionStore } from '@/stores/connection-store';
 import { preferenceChangeEvent } from '@/desktop/appearance-cache';
 import { openPages } from '@/desktop/open-pages';
+import { knownAppName } from '@/desktop/app-name';
 import { appEventAffectsQuery, eventChangesCatalogue } from '@/desktop/app-event-cache';
 import { useBrowserPresence } from '@/desktop/browser-presence';
 import { useAppContext } from '@/context/app-context';
@@ -123,8 +124,8 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
         toast[kind](
           (item) => (
             <AppNotification
-              message={t(key, { id: appName })}
-              reason={kind === 'error' ? error?.slice(0, 300) : undefined}
+              message={t(key, { id: knownAppName(queryClient, appUrn) ?? appName })}
+              reason={kind === 'error' ? error?.slice(0, 2000) : undefined}
               event={event}
               urn={appUrn}
               path={path}
@@ -132,7 +133,11 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
               onDismiss={() => toast.dismiss(item.id)}
             />
           ),
-          { duration: kind === 'error' ? 10_000 : 7000, icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined },
+          {
+            id: `app:${appUrn}`,
+            duration: kind === 'error' ? Number.POSITIVE_INFINITY : 7000,
+            icon: kind === 'success' ? <AppLogo urn={appUrn} size={36} alt="" /> : undefined,
+          },
         );
       };
 

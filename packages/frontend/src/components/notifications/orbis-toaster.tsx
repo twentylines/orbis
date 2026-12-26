@@ -24,6 +24,20 @@ import './orbis-toaster.css';
 
 type Prompt = SystemPromptData;
 
+const mostShown = 3;
+const saysSame = (left: Toast, right: Toast) =>
+  left.id === right.id || (typeof left.message === 'string' && left.message === right.message && left.type === right.type);
+
+/** The latest few, and what is said twice only once. Older errors come back as soon as there is room. */
+function shownToasts(toasts: readonly Toast[]) {
+  const open = toasts.filter((item) => item.visible);
+  const latest = open
+    .filter((item, at) => open.findIndex((other) => saysSame(other, item)) === at)
+    .sort((left, right) => right.createdAt - left.createdAt)
+    .slice(0, mostShown);
+  return open.filter((item) => latest.includes(item));
+}
+
 // A pending decision belongs to the workspace, outside the timed toast queue.
 const promptId = 'system-prompt';
 const animatedCards = createLazy(
@@ -66,7 +80,7 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
   const { preferences, resolvedMode } = useDesktopDisplay();
   const { toasts, handlers } = useToaster({
     duration: 5000,
-    error: { duration: 8000 },
+    error: { duration: Number.POSITIVE_INFINITY },
     loading: { duration: Number.POSITIVE_INFINITY },
     removeDelay: 280,
   });
@@ -76,7 +90,7 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
   const hoveredIds = useRef(new Set<string>());
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const visibleToasts = toasts.filter((item) => item.visible);
+  const visibleToasts = shownToasts(toasts);
   const hasVisibleNotifications = Boolean(prompt) || visibleToasts.length > 0;
   const AnimatedCards = useSyncExternalStore(
     animatedCards.subscribe,
@@ -148,7 +162,8 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
     hoveredIds.current.delete(id);
     if (hoveredIds.current.size === 0) setHovered(false);
     restoreFocus(id);
-    toast.dismiss(id);
+    const closed = toasts.find((item) => item.id === id);
+    for (const item of toasts) if (item.visible && closed && saysSame(item, closed)) toast.dismiss(item.id);
   };
   const dismissPrompt = () => {
     hoveredIds.current.delete(promptId);
@@ -262,7 +277,12 @@ function StaticNotificationCard({
       onPointerMove={() => onHoverStart(item.id)}
       onPointerLeave={() => onHoverEnd(item.id)}
     >
-      <span part="notification.icon" className="orbis-notification-icon" aria-hidden="true">
+      <span
+        part="notification.icon"
+        data-source={item.type !== 'prompt' && item.icon ? 'app' : undefined}
+        className="orbis-notification-icon"
+        aria-hidden="true"
+      >
         {(!alert && item.type !== 'prompt' && item.icon) || <Icon size={alert || kind === 'loading' ? 24 : 34} />}
         {kind === 'success' && !alert && (
           <span className="orbis-notification-check">

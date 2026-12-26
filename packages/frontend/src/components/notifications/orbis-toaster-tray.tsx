@@ -129,7 +129,13 @@ function NotificationCard({
       exit={reducedMotion ? { opacity: 0, transition: { duration: 0 } } : retract}
       transition={reducedMotion ? { duration: 0 } : { layout: spring, y: spring, scale: spring, opacity: { duration: 0.13 } }}
     >
-      <motion.span {...contentMotion} part="notification.icon" className="orbis-notification-icon" aria-hidden="true">
+      <motion.span
+        {...contentMotion}
+        part="notification.icon"
+        data-source={item.type !== 'prompt' && item.icon ? 'app' : undefined}
+        className="orbis-notification-icon"
+        aria-hidden="true"
+      >
         {(!alert && item.type !== 'prompt' && item.icon) || <Icon size={alert || kind === 'loading' ? 24 : 34} />}
         {kind === 'success' && !alert && (
           <span className="orbis-notification-check">
