@@ -365,7 +365,7 @@ it('offers unattended only with a paired server and warns before the first use',
 
 it('names the paired server on which something will happen', () => {
   chat([message([action({ title: 'Restart Jellyfin', server: { id: 's2', name: 'Hades' } })])]);
-  expect(screen.getByRole('region', { name: 'Restart Jellyfin on Hades' }).textContent).toContain('On Hades');
+  expect(screen.getByRole('region', { name: 'On Hades · Restart Jellyfin' }).textContent).toContain('On Hades');
 });
 
 it('shows the plan, what ran without a question, and what the next step is', async () => {
@@ -728,4 +728,26 @@ it('shows at once why an approved command failed, with its real reason first', (
   expect(screen.getByRole('button', { name: 'Restart the time service, failed' })).toHaveAttribute('aria-expanded', 'true');
   expect(screen.getAllByText('Unit nope.service not found.')).toHaveLength(1);
   expect(screen.queryByText(/"exit"/)).toBeNull();
+});
+
+it('names the target first and never offers to enable local root for a paired command', async () => {
+  const onDecide = vi.fn();
+  const card = action({
+    title: 'On Blue · Run as root',
+    server: { id: 'blue', name: 'Blue' },
+    rootCommand: true,
+    code: 'date',
+    details: [
+      { label: 'Why', value: 'Check time' },
+      { label: 'Changes', value: 'None' },
+    ],
+  });
+  if (card.approval) card.approval.tool = 'run_on_server';
+  chat([message([card])], onDecide);
+  expect(screen.getByText('On Blue · Run as root')).toBeVisible();
+  expect(screen.getByText('Check time')).toBeVisible();
+  expect(screen.getByText('date')).toBeVisible();
+  expect(screen.queryByLabelText('Your password')).toBeNull();
+  await userEvent.click(screen.getByRole('button', { name: 'Run: On Blue · Run as root' }));
+  expect(onDecide).toHaveBeenCalledExactlyOnceWith(card, true, false);
 });

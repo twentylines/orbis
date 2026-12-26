@@ -153,6 +153,7 @@ function Permission({
   onOpen?: () => void;
 }) {
   const { title, subject, details, approval, state } = action;
+  const heading = action.server && !title.startsWith(`On ${action.server.name} · `) ? `On ${action.server.name} · ${title}` : title;
   const target = approval?.target;
   const app = subject?.app;
   const Glyph = glyphOf(`${approval?.tool ?? ''} ${target?.kind ?? ''}`);
@@ -163,7 +164,7 @@ function Permission({
   const isDrawn = hasPreview(approval?.look);
   const verb = isDrawn ? 'Apply' : (verbs[approval?.tool ?? ''] ?? 'Allow');
   const no = isDrawn ? 'Cancel' : 'Decline';
-  const changes = approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? [];
+  const changes = approval?.tool === 'run_on_server' ? [] : (approval?.changes.filter(({ drawn }) => !isDrawn || !drawn) ?? []);
   const ran = approval?.tool === 'run_on_server' && action.result && !open && state !== 'running';
   const allow = (
     <button
@@ -171,7 +172,7 @@ function Permission({
       type="button"
       data-yes=""
       disabled={pending}
-      aria-label={`${verb}: ${title}`}
+      aria-label={`${verb}: ${heading}`}
       onClick={() => onDecide(action, true, always)}
     >
       {verb}
@@ -183,12 +184,11 @@ function Permission({
       className="ask-permission"
       data-preview={isDrawn || undefined}
       data-asks={open || undefined}
-      aria-label={action.server ? `${title} on ${action.server.name}` : title}
+      aria-label={heading}
     >
       <div className="ask-permission-top">
         <span className="ask-icon">{app ? <AppLogo urn={app} size={32} alt="" /> : <Glyph size={20} aria-hidden="true" />}</span>
-        <b part="chat.permission.title">{title}</b>
-        {action.server ? <span>On {action.server.name}</span> : null}
+        <b part="chat.permission.title">{heading}</b>
       </div>
       {approval?.look && isDrawn ? <ApprovalPreview look={approval.look} state={state} /> : null}
       {open && (!isDrawn || changes.length > 0 || access.length > 0 || effects.length > 0) ? (
@@ -250,8 +250,8 @@ function Permission({
         <AppearanceReview action={action} pending={pending} onClaim={() => onClaim(action)} onDone={(confirm) => onDecide(action, confirm)} />
       ) : state === 'waiting' ? (
         <div part="chat.permission.actions" className="ask-answers">
-          {action.rootCommand ? <RootCommands>{allow}</RootCommands> : allow}
-          <button part="button" type="button" disabled={pending} aria-label={`${no}: ${title}`} onClick={() => onDecide(action, false)}>
+          {action.rootCommand && !action.server ? <RootCommands>{allow}</RootCommands> : allow}
+          <button part="button" type="button" disabled={pending} aria-label={`${no}: ${heading}`} onClick={() => onDecide(action, false)}>
             {no}
           </button>
           {action.similar ? (

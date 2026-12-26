@@ -109,7 +109,7 @@ export class AssistantToolsController {
         try {
           if (name === 'list_servers' || (name !== 'show_view' && isRecord(args) && 'server' in args)) {
             if (!agent.person.paired) throw new ToolError('Paired servers are unavailable.');
-            if (name === 'list_servers') return send(await agent.person.paired(name, checkInput(args, {})));
+            if (name === 'list_servers' && !(isRecord(args) && 'server' in args)) return send(await agent.person.paired(name, checkInput(args, {})));
             const definition = pairedTool(name);
             if (!definition || !isRecord(args) || typeof args.server !== 'string' || !args.server.trim())
               throw new ToolError('Choose a paired server and supported tool.');
@@ -175,16 +175,16 @@ export class AssistantToolsController {
             inputSchema: objectSchema(target, ['id']),
           });
       for (const tool of reply.result.tools)
-        if (pairedTool(tool.name) || tool.name === 'run_orbis_action') {
+        if (pairedTool(tool.name)) {
           tool.inputSchema.properties = {
             ...tool.inputSchema.properties,
-            server: { type: 'string', maxLength: 64 },
+            server: { type: 'string', maxLength: 64, description: 'Paired server name or id. Omit for this server.' },
           };
         }
       reply.result.tools.push({
         name: 'list_servers',
         description: 'List paired servers, addresses, roles, online status, versions and incoming assistant permissions.',
-        inputSchema: objectSchema({}),
+        inputSchema: objectSchema({ server: { type: 'string', maxLength: 64 } }),
       });
       reply.result.tools = reply.result.tools.map(({ name, description, inputSchema }) => ({
         name,

@@ -1,5 +1,5 @@
 import type { AssistantMessage } from '@runtipi/common/schemas/assistant';
-import type { AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow, SpecRow } from '@runtipi/common/schemas/theme/answer-kinds';
+import type { AnswerData, AnswerKind, AnswerLevel, AppRow, BarRow, ChangeRow, FactRow, SpecRow } from '@runtipi/common/schemas/theme/answer-kinds';
 import { daysOf } from '@runtipi/common/schemas/theme/answer-format';
 import { answerSource } from '@runtipi/common/schemas/theme/answer-kinds';
 import type { AnswerViewSource } from '@runtipi/common/schemas/theme/answer-view';
@@ -18,7 +18,9 @@ export type Peer = { name: string; url: string; latency?: number; read?: unknown
 type Wanted = {
   app?: string;
   api: AgentApi;
-  message: AssistantMessage;
+  message?: AssistantMessage;
+  remoteView?: (args: Input) => Promise<unknown>;
+  target?: string;
   folder?: string;
   storage?: string;
   remoteDisk?: (args: Input) => Promise<unknown>;
@@ -185,9 +187,9 @@ async function updates({ api }: Wanted) {
 }
 
 /** What was changed in this answer, out of the approvals and not out of the words of the AI. */
-async function changes({ message }: Wanted) {
-  const rows = message.parts.flatMap((part): ChangeRow[] =>
-    part.type === 'action' && part.state === 'done'
+async function changes({ message, target }: Wanted) {
+  const rows = (message?.parts ?? []).flatMap((part): ChangeRow[] =>
+    part.type === 'action' && part.state === 'done' && (!target || part.server?.id === target)
       ? (part.approval?.changes ?? []).map(({ label, before, after }) => ({
           title: label,
           ...(part.subject?.app && { icon: part.subject.app }),
@@ -197,7 +199,7 @@ async function changes({ message }: Wanted) {
       : [],
   );
   if (!rows.length) throw new ToolError('Nothing was changed in this answer yet.');
-  return answerSource('changes', { rows: rows.slice(0, 100), button: 'Undo', reply: 'Take these changes back' });
+  return answerSource('changes', { rows: rows.slice(0, 100), ...(!target && { button: 'Undo', reply: 'Take these changes back' }) });
 }
 
 const written = (value: unknown) => (typeof value === 'string' || typeof value === 'number' ? String(value) : '');
@@ -287,11 +289,44 @@ const sources: Record<string, Source> = {
 export const viewSources = Object.keys(sources);
 export const sourceOf = (name: unknown) => (typeof name === 'string' && Object.hasOwn(sources, name) ? sources[name] : undefined);
 
+const remoteSources = viewSources.filter((name) => !['changes', 'storage', 'server'].includes(name));
+export const peerViewInput = {
+  input: {
+    source: { type: 'string', enum: remoteSources },
+    app: { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' },
+  },
+  required: ['source'],
+} as const;
+
+export async function peerViewData(input: Input, api: AgentApi) {
+  const { source } = await fillView(input.source, { api, app: input.app as string | undefined });
+  return source.data;
+}
+
 /** Orbis reads the numbers itself, so none of them passes through the answer of the AI. */
 export async function fillView(name: unknown, wanted: Wanted): Promise<Filled> {
   const source = sourceOf(name);
   if (!source) throw new ToolError(`There is no such source. Use ${viewSources.join(', ')}.`);
-  if (wanted.peer && name !== 'server' && name !== 'storage') throw new ToolError('Only server and storage views can read a paired server.');
+  if (wanted.peer && remoteSources.includes(String(name))) {
+    const data = await wanted.remoteView?.({ source: name, ...(wanted.app && { app: wanted.app }) });
+    if (!isRecord(data)) throw new ToolError('The paired server returned an invalid view.');
+    if (source.kind === 'apps') for (const row of recordsOf(data.rows)) delete row.action;
+    if (source.kind === 'changes') {
+      delete data.action;
+      delete data.button;
+      delete data.reply;
+    }
+    const unit = name === 'cpu' ? 'percent' : 'bytes';
+    return {
+      title: source.title,
+      source: answerSource(
+        source.kind as keyof AnswerData,
+        data as AnswerData[keyof AnswerData],
+        source.kind === 'bars' ? { 'rows.value': unit } : {},
+        name === 'updates' ? 'updates' : undefined,
+      ),
+    };
+  }
   const filled = await source.read(wanted);
   return { title: filled.title ?? source.title, source: filled };
 }

@@ -84,6 +84,7 @@ export class AssistantRunner {
     signal: AbortSignal,
     fullControl: () => Promise<boolean>,
     dashboard?: import('../agent-access/agent-tickets').DashboardSession,
+    client = 'Assistant',
   ) {
     if (signal.aborted || currentUpdate()) throw new ToolError('The server is changing or the request stopped.');
     const { tool, input, plan } = suggestion;
@@ -103,7 +104,7 @@ export class AssistantRunner {
       action.state = 'done';
     } else if (isAppTool(tool)) {
       const run = () => this.apps().run(tool, secrets.resolve(tool, input), api, secrets, signal, plan);
-      const value = tool === 'run_on_server' ? await auditCommand(this.logger, userId, 'Assistant', input, run) : await run();
+      const value = tool === 'run_on_server' ? await auditCommand(this.logger, userId, client, input, run) : await run();
       action.state =
         isRecord(value) && 'uncertain' in value && value.uncertain
           ? 'unsure'

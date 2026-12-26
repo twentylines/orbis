@@ -1,3 +1,7 @@
+import { CommandDecisions, decisionDigest } from '../assistant/assistant-peer-command';
+import { pairingId } from './cluster-certificate';
+import { agentTools } from '../agent-access/agent-tools';
+import { type AppTools, appTools, isRead } from '../assistant/assistant-apps';
 import { AutomaticUpdatesService } from '../host-updates/automatic-updates.service';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
@@ -10,7 +14,7 @@ import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { AgentApi } from '../agent-access/agent-api';
 import { McpService } from '../agent-access/mcp.service';
-import { AssistantPeer, type PeerPlan, type PeerResult, servers } from '../assistant/assistant-peer';
+import { AssistantPeer, pairedTool, type PeerPlan, type PeerResult, servers } from '../assistant/assistant-peer';
 import { AssistantRunner } from '../assistant/assistant-runner';
 import { automatic } from '../assistant/assistant-policy';
 import { Secrets } from '../assistant/assistant-secrets';
@@ -65,10 +69,11 @@ async function server(name: string) {
   deps[19] = group;
   const api = new ClusterService(...(deps as ConstructorParameters<typeof ClusterService>));
   const mcp = new McpService(mock(), fromAny({ getTranslation: async () => ({}) }), logger);
-  const runner = new AssistantRunner(mcp, logger, mock(), () => mock());
-  const assistant = new AssistantPeer(state, users, mock(), mock(), mcp, () => mock(), runner, logger, 3000);
+  const operations = mock<AppTools>();
+  const runner = new AssistantRunner(mcp, logger, mock(), () => operations);
+  const assistant = new AssistantPeer(state, users, mock(), mock(), mcp, () => operations, runner, logger, 3000);
   state.assistant = (from, pairing, body) => assistant.receive(from, pairing, body);
-  return { id, name, url, state, api, prefs, group, updates };
+  return { id, name, url, state, api, prefs, group, updates, operations };
 }
 let a: Awaited<ReturnType<typeof server>>;
 let b: typeof a;
@@ -341,4 +346,131 @@ it('requires confirmation on the receiving server for updates that add access', 
   expect.soft(JSON.stringify(changes)).not.toContain('/same');
   expect.soft(plan).toMatchObject({ requiresConfirmation: true });
   expect(await send({ op: 'execute', id: card.id, revision: card.approval?.revision, confirmed: false })).toHaveProperty('error');
+});
+
+const photos = { app: 'photos:store' };
+const container = { id: 'a'.repeat(64) };
+const reads = {
+  get_server: { show: ['load', 'usage', 'hardware', 'processes', 'sensors', 'drives', 'containers', 'software'] },
+  disk_use: {},
+  disk_overview: {},
+  diagnose_app: photos,
+  list_apps: {},
+  get_app: photos,
+  get_app_logs: photos,
+  search_apps: {},
+  list_app_stores: {},
+  get_task: { task: randomUUID() },
+  list_tasks: {},
+  list_app_backups: photos,
+  get_app_overrides: photos,
+  get_updates: {},
+  list_system_updates: {},
+  list_docker_apps: {},
+  get_docker_app_logs: container,
+  list_links: {},
+  get_settings: {},
+  get_app_automatic_updates: photos,
+  list_widgets: {},
+  get_widget_guide: {},
+  get_widget: { id: 'clock' },
+  check_widget: { files: { 'widget.json': '{}', 'template.html': '' } },
+  list_themes: {},
+  get_theme_guide: {},
+  get_theme: { id: 'night' },
+  check_theme: { files: {} },
+  get_look: {},
+  get_server_settings: {},
+  get_desktop_preferences: {},
+  get_widget_layout: {},
+  get_home: {},
+  get_desktop: {},
+  get_memory_lane: {},
+  browse_memory_lane: {},
+  search_memory_lane: { name: 'report' },
+  search_orbis: { text: 'photos' },
+  list_orbis_actions: {},
+  run_orbis_action: { action: 'system_backups' },
+  review_docker_app_removal: container,
+  review_system_updates: { packages: ['example'] },
+  review_server_restart: {},
+  review_orbis_update: { tag: 'v1' },
+};
+const localOnly = {
+  open_app: 'Opens a window in the current browser.',
+  setup_guide: 'Static instructions bundled with the assistant need no server data.',
+};
+
+it('covers every local read and review, including conditional reads, with explicit exceptions', () => {
+  const local = Object.entries(agentTools)
+    .filter(([name, tool]) => !tool.outside && (tool.access === 'view' || tool.prepares === true || name === 'run_orbis_action'))
+    .map(([name]) => name);
+  expect(local.sort()).toEqual([...Object.keys(reads), 'open_app', 'clone_theme', 'search_wallpapers'].sort());
+  for (const name of [...Object.keys(localOnly), 'clone_theme', 'search_wallpapers']) expect(pairedTool(name)).toBeUndefined();
+  const appReads = Object.keys(appTools).filter((name) => isRead(name, {}));
+  expect(appReads.sort()).toEqual(['app_places', 'app_request', 'list_app_files', 'read_app_file']);
+  for (const name of [...appReads, 'current_work', 'list_servers', 'run_on_server', 'read_view']) expect(pairedTool(name), name).toBeDefined();
+});
+
+it('routes every read through the receiving server’s local tool and hides private output before replying', async () => {
+  for (const [tool, input] of Object.entries(reads)) {
+    const definition = agentTools[tool];
+    if (!definition) throw Error(tool);
+    const run = vi.spyOn(definition, 'run').mockResolvedValue({ tool, password: 'peer-private-marker' });
+    const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input });
+    expect(result, tool).toMatchObject({ read: expect.stringContaining(tool) });
+    expect(run, tool).toHaveBeenCalledExactlyOnceWith(input, expect.objectContaining({ inside: true }));
+    expect(JSON.stringify(result)).not.toContain('peer-private-marker');
+    run.mockRestore();
+  }
+  for (const [tool, input] of Object.entries({
+    app_places: photos,
+    app_request: { ...photos, path: '/' },
+    list_app_files: photos,
+    read_app_file: { ...photos, path: 'file' },
+  })) {
+    b.operations.run.mockResolvedValueOnce(fromAny({ tool, password: 'peer-private-marker' }));
+    const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input });
+    expect(result, tool).toMatchObject({ read: expect.stringContaining(tool) });
+    expect(JSON.stringify(result)).not.toContain('peer-private-marker');
+  }
+  for (const tool of ['list_servers', 'current_work']) {
+    const result = await send<PeerPlan>({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool, input: {} });
+    expect(result, tool).toMatchObject({ read: expect.any(String) });
+  }
+});
+
+it('does not allow a named read to forward to another server, borrow a dashboard or make changes', async () => {
+  const call = vi.spyOn(AgentApi.prototype, 'call');
+  for (const action of [
+    'paired_status',
+    'paired_access',
+    'pairing_requests',
+    'assistant_status',
+    'ai_connections',
+    'assistant_enabled',
+    'change_channel',
+    'tool.control_app',
+  ]) {
+    const result = await send({ op: 'plan', id: randomUUID(), conversation, actor: 7, tool: 'run_orbis_action', input: { action } });
+    expect(result, action).toHaveProperty('error');
+  }
+  expect(call).not.toHaveBeenCalled();
+});
+
+it('allows only the intended paired server to claim the exact pending command once', async () => {
+  const decisions = new CommandDecisions();
+  const id = randomUUID();
+  const digest = decisionDigest('approved command', true, [{ name: 'stdin', value: 'approved value' }]);
+  const peer = (await a.state.read()).peers.find((item) => item.id === b.id);
+  if (!peer) throw Error();
+  const pairing = pairingId(b.id, a.id, peer.secret);
+  a.state.assistant = async (_from, pairing, body) => decisions.take(String(body.id), pairing, body.digest);
+  const claim = (server: typeof a, proof = digest) => server.state.send(a.id, { action: 'assistant', op: 'decision', id, digest: proof });
+  await decisions.dispatch(id, pairing, digest, Date.now() + 5000, new AbortController().signal, async () => {
+    expect(await claim(c)).toHaveProperty('error');
+    expect(await claim(b, decisionDigest('approved command', true, [{ name: 'stdin', value: 'changed' }]))).toHaveProperty('error');
+    expect(await claim(b)).toEqual({ approved: digest });
+    expect(await claim(b)).toHaveProperty('error');
+  });
 });

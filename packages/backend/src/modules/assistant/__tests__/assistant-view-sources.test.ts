@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 import type { AgentApi } from '../../agent-access/agent-api';
 import { Secrets } from '../assistant-secrets';
 import { showView } from '../assistant-view';
-import { fillView, type Peer, ranked, writtenView } from '../assistant-view-sources';
+import { fillView, type Peer, ranked, writtenView, peerViewData, viewSources } from '../assistant-view-sources';
 
 const GB = 1024 ** 3;
 const app = (id: string, name: string, status = 'running', version = 1) => ({
@@ -180,4 +180,41 @@ it('does not lose stopped apps after the first page', async () => {
   const { rows, view } = await show('apps', { routes: { '/apps/installed': { installed } } });
   expect(rows[0]?.title).toBe('App 50');
   expect(view.values['own.running']).toBe(50);
+});
+
+it('draws every other paired source from target data without buttons that could change local apps', async () => {
+  const remote = fromPartial<AgentApi>({
+    get: async (path: string) => (path === '/system-backups/history' ? { available: true, moments: [{ at: 1e12 }] } : (read[path] ?? {})),
+    call: async () => ({ userSettings: settings, user: {} }),
+  });
+  const sources = viewSources.filter((name) => !['storage', 'server', 'changes'].includes(name));
+  const expected: Record<string, string> = {
+    apps: 'Films',
+    addresses: '10.0.0.2',
+    backups: 'Kept',
+    updates: 'Films',
+    cpu: 'Photos',
+    memory: 'Photos',
+    network: 'Photos',
+  };
+  for (const source of sources) {
+    const answer = message();
+    const filled = await fillView(source, {
+      api: fromPartial({}),
+      message: answer,
+      peer: async () => ({ name: 'Blue', url: 'http://blue' }),
+      remoteView: (input) => peerViewData(input, remote),
+    });
+    const result = showView(answer, { title: filled.title }, new Secrets(), undefined, filled.source);
+    expect(result, source).toContain(expected[source]);
+    expect(JSON.stringify(filled.source.data)).not.toMatch(/"action":"(start|logs|update)"/);
+  }
+  const changes = await fillView('changes', {
+    target: 'blue',
+    api: fromPartial({}),
+    message: message(
+      ['blue', 'amber'].map((id) => ({ type: 'action', server: { id }, state: 'done', approval: { changes: [{ label: id, after: 'done' }] } })),
+    ),
+  });
+  expect(changes.source.data).toMatchObject({ rows: [{ title: 'blue' }] });
 });

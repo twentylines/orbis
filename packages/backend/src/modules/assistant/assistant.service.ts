@@ -6,7 +6,7 @@ import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
 import { reportNote } from './assistant-report';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
-import { ClusterStateService } from '../cluster/cluster-state.service';
+import { ClusterStateService, type ClusterState } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
 import { AssistantRunner, parsed, previewResult } from './assistant-runner';
@@ -20,7 +20,9 @@ import type Dockerode from 'dockerode';
 import { DOCKERODE } from '../docker/docker.module';
 import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
-import { isFull, rootMode } from './assistant-command';
+import { CommandDecisions, commandDigest, decisionDigest, unknownCommand, suggestionLife } from './assistant-peer-command';
+import { ClusterNotCarriedOutException } from '../cluster/cluster-transport';
+import { commandPlan, isFull, rootMode } from './assistant-command';
 import { automatic, similarity, backupRequired } from './assistant-policy';
 import { chooseYourself } from '../agent-access/look-name';
 import { releasePicture } from '../desktop-preferences/wallpaper-search';
@@ -109,7 +111,6 @@ const atOnce = 2;
 const maximumAnswer = 200_000;
 const maximumSuggestions = 128;
 const maximumLooks = 320;
-const suggestionLife = 60 * 60_000;
 const claimLife = 2 * 60_000;
 const saveEvery = 2_000;
 
@@ -166,6 +167,7 @@ export class AssistantService implements OnModuleDestroy {
   private era = 0;
   /** Everything that is looked up outside of an answer ends with it. */
   private life = new AbortController();
+  private readonly decisions = new CommandDecisions();
   private rootAccess = new AbortController();
 
   constructor(
@@ -526,8 +528,8 @@ export class AssistantService implements OnModuleDestroy {
     return { allowsRoot: allow };
   }
 
-  private async checkRoot(conversation: SavedConversation) {
-    if (!isFull(await this.currentMode(conversation)) || !(await this.store.preferences(conversation.userId)).rootAt)
+  private async checkRoot(conversation: SavedConversation, remote = false) {
+    if (!isFull(await this.currentMode(conversation)) || (!remote && !(await this.store.preferences(conversation.userId)).rootAt))
       throw new ForbiddenException(rootMode);
   }
 
@@ -1110,7 +1112,7 @@ export class AssistantService implements OnModuleDestroy {
         model: conversation.choice?.model ?? 'default',
         effort: conversation.choice?.effort ?? 'default',
         key: grant.key,
-        rules: `${rules}\nCurrent mode: ${await this.currentMode(conversation)}. Commands as root: ${(await this.store.preferences(conversation.userId)).rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`,
+        rules: `${rules}\nCurrent mode: ${await this.currentMode(conversation)}. Commands as root on this server: ${(await this.store.preferences(conversation.userId)).rootAt ? 'enabled' : 'off, the approval card offers password verification'}.`,
         question: asked,
       };
       request.question = await prepare(conversation, message, request, stop.signal, () => this.save(conversation), run.manual, run.resuming);
@@ -1257,19 +1259,25 @@ export class AssistantService implements OnModuleDestroy {
     return result;
   }
 
-  /** Whether a paired server answers, how fast, and what it says about itself. */
-  private async reach(name: string, read: (tool: string, input: Record<string, unknown>, server: string) => Promise<string>): Promise<Peer> {
-    const found = (await this.cluster.read()).peers.filter((peer) => peer.id === name || peer.name.toLowerCase() === name.trim().toLowerCase());
+  private pairedServer(state: ClusterState, name?: string) {
+    const found = state.peers.filter((p) => p.id === name || p.name.toLowerCase() === name?.trim().toLowerCase());
     const [peer] = found;
     if (found.length !== 1 || !peer) throw new ToolError('Choose one paired server by id or unique name from list_servers.');
+    return peer;
+  }
+
+  /** Whether a paired server answers, how fast, and what it says about itself. */
+  private async reach(name: string, read: (tool: string, input: Record<string, unknown>, server: string) => Promise<string>): Promise<Peer> {
+    const peer = this.pairedServer(await this.cluster.read(), name);
     const start = performance.now();
     const answered = await this.cluster.exchange(peer, { action: 'group', op: 'info' }).catch(() => null);
     const about = { name: peer.name, url: peer.url };
     if (!answered) return about;
     const latency = Math.round(performance.now() - start);
-    const status = await read('get_server', { show: ['usage', 'software', 'hardware'] }, peer.id)
-      .catch(() => read('get_server', { show: ['load', 'software'] }, peer.id))
-      .catch(() => '{}');
+    const status = await read('get_server', { show: ['usage', 'software', 'hardware'] }, peer.id).catch((error: unknown) => {
+      if (!(error instanceof ToolError) || !/Update Orbis|Unknown show option/.test(error.message)) throw error;
+      return read('get_server', { show: ['load', 'software'] }, peer.id);
+    });
     return { ...about, latency, read: parsed(status) ?? {} };
   }
 
@@ -1324,11 +1332,11 @@ export class AssistantService implements OnModuleDestroy {
       paired: async (tool: string, input: Record<string, unknown>, server?: string, inView = false) => {
         if (!inView) countRead();
         const cluster = this.cluster;
-        if (tool === 'list_servers') return JSON.stringify(await servers(cluster));
+        if (tool === 'list_servers' && server === undefined) return JSON.stringify(await servers(cluster));
         const state = await cluster.read();
-        const peers = state.peers.filter((p) => p.id === server || p.name.toLowerCase() === server?.trim().toLowerCase());
-        const peer = peers[0];
-        if (peers.length !== 1 || !peer) throw new ToolError('Choose one paired server by id or unique name.');
+        const peer = this.pairedServer(state, server);
+        const command = tool === 'run_on_server';
+        if (command && input.access === 'root' && !isFull(await this.currentMode(conversation))) throw new ToolError(rootMode);
         conversation.secrets ??= new Secrets();
         const secrets = conversation.secrets;
         if (secrets.mask(JSON.stringify(input)) !== JSON.stringify(input)) throw new ToolError('Use secret references only.');
@@ -1346,25 +1354,40 @@ export class AssistantService implements OnModuleDestroy {
         const response = await cluster
           .exchange<PeerPlan>(peer, {
             action: 'assistant',
-            op: names.length ? 'planPrivate' : 'plan',
+            op: command ? 'planCommand' : names.length ? 'planPrivate' : 'plan',
+            ...(command && names.length && { private: true }),
             id: randomUUID(),
             conversation: conversation.id,
             actor: conversation.userId,
             tool,
             input,
           })
-          .catch(() => ({ error: 'The paired server could not be reached or needs an update.' }));
+          .catch((error: unknown) => ({ error: error instanceof Error ? error.message : 'The paired server did not answer.' }));
         if ('error' in response) {
           this.logger.info(`${audit} — refused.`);
-          if (names.length && response.error === 'Invalid assistant request.')
-            throw new ToolError('Update Orbis on the paired server to use private values.');
+          if (
+            ['Invalid assistant request.', 'Choose one supported tool and one app.', 'Paired server: Unsupported cluster request.'].includes(
+              response.error,
+            ) ||
+            (tool === 'get_server' && /^"show" must be (one of|a list of 1 to 6)/.test(response.error))
+          )
+            throw new ToolError(`Update Orbis on ${peer.name} first.`);
           throw new ToolError(secrets.mask(response.error, true));
         }
-        if (names.length && (!('card' in response) || !response.binding))
-          throw new ToolError('Update Orbis on the paired server to use private values.');
+        if ((command && (!('card' in response) || !response.digest)) || (names.length && (!('card' in response) || !response.binding)))
+          throw new ToolError(`Update Orbis on ${peer.name} first.`);
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
-          const read = secrets.mask(response.read, true);
+          let read = secrets.mask(response.read, true);
+          if (tool === 'current_work') {
+            const overview = parsed(read);
+            if (!isRecord(overview)) throw new ToolError('The paired server returned an invalid overview.');
+            read = JSON.stringify({
+              ...overview,
+              mode: await this.currentMode(conversation),
+              steps: message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous?.steps ?? [],
+            });
+          }
           if (inView) return read;
           const server = { id: peer.id, name: peer.name };
           if (tool === 'disk_use') measured.add(parsed(read), server);
@@ -1372,7 +1395,8 @@ export class AssistantService implements OnModuleDestroy {
           await this.save(conversation);
           return read;
         }
-        const { card, personal, access } = response;
+        const { personal, access } = response;
+        let { card } = response;
         const binding = names.length ? privatePlan(pairing, card, tool, input, names) : undefined;
         if (binding !== response.binding) throw new ToolError('The paired request changed. Review it again.');
         if (
@@ -1385,6 +1409,24 @@ export class AssistantService implements OnModuleDestroy {
           conversation.suggestions[card.id]
         )
           throw new ToolError('Invalid paired plan.');
+        if (command) {
+          const scope = { from: state.id, to: peer.id, pairing, access, actor: conversation.userId, conversation: conversation.id };
+          const local = await approval(
+            card.id,
+            { tool, input, plan: commandPlan(input), era: pairing },
+            this.marketplace,
+            this.api(port, conversation.userId),
+          );
+          local.at = card.at;
+          if (
+            !Number.isSafeInteger(card.at) ||
+            card.at + suggestionLife <= Date.now() ||
+            response.digest !== commandDigest(scope, card, input) ||
+            response.digest !== commandDigest(scope, local, input)
+          )
+            throw new ToolError('The paired command changed or expired. Ask again.');
+          card = local;
+        }
         card.server = { id: peer.id, name: peer.name };
         card.title = `On ${peer.name} · ${card.title}`;
         delete card.similar;
@@ -1394,11 +1436,18 @@ export class AssistantService implements OnModuleDestroy {
         if (!era || stop.signal.aborted) throw new ToolError('This answer ended.');
         const suggestion: Suggestion = {
           tool,
-          input: binding || response.setup || tool === 'install_app' ? input : {},
+          input: command || binding || response.setup || tool === 'install_app' ? input : {},
           era,
           plan: powerPlan(),
           personal,
-          remote: { id: peer.id, pairing, access, binding, requiresConfirmation: response.requiresConfirmation !== false },
+          remote: {
+            id: peer.id,
+            pairing,
+            access,
+            binding,
+            digest: command ? response.digest : undefined,
+            requiresConfirmation: response.requiresConfirmation !== false,
+          },
         };
         if (response.setup && this.setup.includes(message, suggestion, response.setup, secrets)) this.covered.add(suggestion);
         this.logger.info(`${audit} — planned.`);
@@ -1458,6 +1507,8 @@ export class AssistantService implements OnModuleDestroy {
                 storage: input.storage as string | undefined,
                 ...(peer && {
                   peer,
+                  target: input.source === 'changes' ? this.pairedServer(await this.cluster.read(), server).id : undefined,
+                  remoteView: async (args: Record<string, unknown>) => parsed(await person.paired('read_view', args, server, true)),
                   remoteDisk: async (args: Record<string, unknown>) => parsed(await person.paired('disk_use', args, server, true)),
                 }),
               }));
@@ -1612,6 +1663,14 @@ export class AssistantService implements OnModuleDestroy {
       )
     )
       throw new ToolError('This request has already been shown. Do not repeat it.');
+    if (
+      suggestion.remote &&
+      suggestion.tool === 'run_on_server' &&
+      message.parts.some(
+        (part) => part.type === 'action' && part.state === 'unsure' && part.server?.id === card.server?.id && part.code === card.code,
+      )
+    )
+      throw new ToolError(unknownCommand);
     if ((run.previous?.actions ?? 0) + message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
       throw new ToolError('The job reached its limit. Ask again to continue.');
     if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
@@ -1646,8 +1705,16 @@ export class AssistantService implements OnModuleDestroy {
           this.runner,
           this.logger,
           address.port,
+          async (owner) => {
+            const signal = this.rootAccess.signal;
+            return (await this.store.preferences(owner)).rootAt && !signal.aborted ? signal : undefined;
+          },
+          (owner) => this.overview?.read(owner),
         );
-        this.cluster.assistant = (from, pairing, body) => peer.receive(from, pairing, body);
+        this.cluster.assistant = async (from, pairing, body) => {
+          if (body.op === 'decision' && typeof body.id === 'string') return this.decisions.take(body.id, pairing, body.digest);
+          return peer.receive(from, pairing, body);
+        };
       }
       if (address && typeof address !== 'string')
         void this.recover(address.port).catch((error) => this.logger.error('Could not resume assistant decisions', error));
@@ -1882,12 +1949,16 @@ ${JSON.stringify({ requested, outcomes })}`;
         id,
         revision,
         ...(values && { values, binding: remote.binding }),
+        ...(remote.digest && { digest: remote.digest }),
         confirmed: op === 'execute' ? !suggestion.automatic || this.covered.has(suggestion) : undefined,
       },
       remote.pairing,
     );
     if (!isRecord(result)) throw new ToolError('The paired answer could not be verified.');
-    if (typeof result.error === 'string') return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: result.error };
+    if (typeof result.error === 'string') {
+      const reason = op === 'status' && remote.digest ? `${result.error} ${unknownCommand}` : result.error;
+      return { state: op === 'execute' ? ('failed' as const) : ('unsure' as const), result: reason };
+    }
     const { state, result: text, progress, fresh } = result as PeerResult;
     if (!['running', 'failed', 'done', 'unsure', 'declined'].includes(state)) throw new ToolError('The paired result could not be checked.');
     return { state, result: text, progress, fresh };
@@ -1912,6 +1983,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       while (!signal.aborted && !suggestion.stop) {
         answer ??= await this.remote(suggestion, card.id, 'status').catch(() => undefined);
         if (signal.aborted || suggestion.stop) return;
+        if (!answer && suggestion.tool === 'run_on_server') answer = { state: 'unsure', result: unknownCommand };
         if (!answer && ++failures < 6) {
           await delay(500 * 2 ** failures, undefined, { signal });
           continue;
@@ -1964,7 +2036,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       stop.signal,
       this.life.signal,
       this.runs.get(conversation.id)?.stop.signal ?? stop.signal,
-      ...(root ? [this.rootAccess.signal] : []),
+      ...(root && !suggestion.remote ? [this.rootAccess.signal] : []),
     ]);
     try {
       const settings = await this.store.settings();
@@ -1975,7 +2047,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         !(await this.users.getUserById(userId))?.operator
       )
         throw new ToolError('This request was stopped or permissions changed.');
-      if (root && (suggestion.remote || suggestion.automatic || !action.rootCommand)) throw new ToolError(rootMode);
+      if (root && (suggestion.automatic || !action.rootCommand)) throw new ToolError(rootMode);
       if (tool === 'publish_theme' && (suggestion.remote || suggestion.automatic))
         throw new ToolError('Only the owner can confirm publication here.');
       if (suggestion.remote) {
@@ -1984,7 +2056,23 @@ ${JSON.stringify({ requested, outcomes })}`;
         suggestion.stage = 'dispatching';
         await this.save(conversation);
         await this.rollout.reserve(action.id, suggestion, this.api(port, userId), port);
-        const { id, pairing, binding } = suggestion.remote;
+        const { id, pairing, binding, digest, access } = suggestion.remote;
+        let reverse: string | undefined;
+        if (tool === 'run_on_server') {
+          const state = await this.cluster.read();
+          const peer = this.pairedServer(state, id);
+          reverse = pairingId(id, state.id, peer.secret);
+          const scope = { from: state.id, to: id, pairing, access, actor: userId, conversation: conversation.id };
+          if (
+            action.server?.id !== id ||
+            action.server.name !== peer.name ||
+            pairing !== pairingId(state.id, id, peer.secret) ||
+            digest !== commandDigest(scope, action, input) ||
+            Date.now() >= action.at + suggestionLife
+          )
+            throw new ToolError('The approved command or server changed, or the approval expired.');
+          if (root && !isFull(await this.currentMode(conversation))) throw new ToolError(rootMode);
+        }
         let values: ReturnType<Secrets['forPeer']> | undefined;
         if (binding) {
           if (!action.approval || action.server?.id !== id || action.approval.tool !== tool || action.at + suggestionLife <= Date.now())
@@ -1998,9 +2086,11 @@ ${JSON.stringify({ requested, outcomes })}`;
               revision: action.approval.revision,
               confirmed: !suggestion.automatic || this.covered.has(suggestion),
               binding,
+              digest,
             },
             pairing,
           );
+          if (isRecord(check) && typeof check.error === 'string') throw new ToolError(check.error);
           if (!isRecord(check) || check.ready !== binding) throw new ToolError('The paired request changed or expired. Review it again.');
           if (suggestion.automatic && !this.covered.has(suggestion) && !automatic(await this.currentMode(conversation), action, suggestion, []))
             throw new ToolError('Permissions changed.');
@@ -2016,7 +2106,18 @@ ${JSON.stringify({ requested, outcomes })}`;
         }
         signal.throwIfAborted();
         dispatched = true;
-        const first = await this.remote(suggestion, action.id, 'execute', action.approval?.revision, values).catch(() => undefined);
+        const send = () => this.remote(suggestion, action.id, 'execute', action.approval?.revision, values);
+        const first =
+          digest && reverse
+            ? await this.decisions
+                .dispatch(action.id, reverse, decisionDigest(digest, !suggestion.automatic, values), action.at + suggestionLife, signal, send)
+                .catch(
+                  (error: unknown): PeerResult =>
+                    error instanceof ClusterNotCarriedOutException || error instanceof BadRequestException || error instanceof NotFoundException
+                      ? { state: 'failed', result: error.message }
+                      : { state: 'unsure', result: unknownCommand },
+                )
+            : await send().catch(() => undefined);
         this.watching.delete(action.id);
         if (!suggestion.stop) this.follow(conversation, message, action, suggestion, port, first);
         return;
@@ -2199,7 +2300,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       if (action.state === 'expired') throw new ConflictException('This suggestion is too old. Ask for it again.');
       if (action.state !== 'waiting' || !suggestion || suggestion.stage) throw new ConflictException('This was already decided.');
       if (confirm && suggestion.tool === 'run_on_server' && suggestion.input.access === 'root') {
-        await this.checkRoot(conversation);
+        await this.checkRoot(conversation, !!suggestion.remote);
         if (action.state !== 'waiting' || suggestion.stage) throw new ConflictException('This was already decided.');
       }
       if (confirm && always && action.similar) {
