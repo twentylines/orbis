@@ -1,3 +1,4 @@
+import { serverChanges } from './server-settings';
 import { desktopChanges } from './desktop-changes';
 import { decidedParts } from './full-tools';
 import { actionEffects } from './orbis-actions';
@@ -6,7 +7,7 @@ import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
-import { hidesSetting, onlyPlace } from './agent-secrets';
+import { hidesSetting, onlyPlace, hidePaths } from './agent-secrets';
 import { hasAvailableUpdate } from '../app-lifecycle/app-lifecycle.service';
 import {
   type AppField,
@@ -126,7 +127,9 @@ export const agentEffects: Record<string, Effects> = {
   run_orbis_action: actionEffects,
   set_server_settings: async (input, api) => {
     const current = await readSettings(api);
-    return Object.entries(input).map(([key, value]) => change(settingLabels[key] ?? key, current[key], value));
+    return Object.entries(serverChanges(input, current)).map(([key, value]) =>
+      change(settingLabels[key] ?? key, typeof current[key] === 'string' ? hidePaths(current[key]) : current[key], value),
+    );
   },
   save_desktop_preferences: async (input, api) => {
     const saved = await api.get('/desktop-preferences');
@@ -230,7 +233,7 @@ export const agentEffects: Record<string, Effects> = {
   change_settings: async (input, api) => {
     if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
     const saved = await readSettings(api);
-    return Object.entries(input).map(([name, value]) => {
+    return Object.entries(serverChanges(input, saved)).map(([name, value]) => {
       const words = (one: unknown) => (name === 'maxBackups' ? kept(one) : one);
       return change(settingLabels[name] ?? name, words(saved[name]), words(value));
     });

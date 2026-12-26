@@ -236,7 +236,9 @@ export async function approval(
     (named && (restart || ['change_password', 'change_username'].includes(String(input.action)))) ||
     Boolean(power) ||
     (tool === 'set_server_settings' &&
-      ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'dnsIp', 'trustedProxyIps'].some((key) => key in input)) ||
+      ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'forwardAuthUrl', 'dnsIp', 'trustedProxyIps'].some(
+        (key) => key in input,
+      )) ||
     ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
   const dataLoss =
     !!named?.loss ||

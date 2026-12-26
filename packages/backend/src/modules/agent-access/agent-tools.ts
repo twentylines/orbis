@@ -1,3 +1,4 @@
+import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
 import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
 import { stripVTControlCharacters } from 'node:util';
@@ -757,8 +758,7 @@ export const agentTools: Record<string, Tool> = {
     input: generalSettings,
     run: async (input, { api }) => {
       if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
-      await api.patch('/user-settings', {}, input);
-      return { saved: input };
+      return saveSettings(input, api);
     },
   },
   test_drive: {
