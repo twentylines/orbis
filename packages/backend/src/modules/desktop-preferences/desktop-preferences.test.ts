@@ -13,7 +13,6 @@ import { AuthGuard } from '../auth/auth.guard';
 import { DesktopPreferencesController } from './desktop-preferences.controller';
 import { DEFAULT_DESKTOP_PREFERENCES, DesktopPreferencesService } from './desktop-preferences.service';
 import { DesktopWallpaperService } from './desktop-wallpaper.service';
-import { LookChangesService } from './look-changes.service';
 import { mergeSettingsPreferences, splitSettingsPreferences } from '../system-backups/settings-backup-preferences';
 
 describe('desktop preferences', () => {
@@ -27,7 +26,6 @@ describe('desktop preferences', () => {
     const module = await Test.createTestingModule({
       controllers: [DesktopPreferencesController],
       providers: [
-        LookChangesService,
         AuthGuard,
         DesktopPreferencesService,
         DesktopWallpaperService,

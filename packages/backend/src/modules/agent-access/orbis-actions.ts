@@ -1,9 +1,21 @@
+import { appContext, appStatus } from './addresses';
+import type { InstalledApp } from './agent-tools';
+import { matchesAction } from './action-search';
+import { taskAttentionKey, taskAttentionLedgerSchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
+import { type Type } from 'arktype';
+import { appUpdateRuleSchema } from '../host-updates/automatic-updates.model';
+import { readBack } from './read-back';
+import { schemaOf, validate } from './tool-fields';
+import { normalizeNewUsername } from '../auth/username';
+import { createCustomAppSchema, updateCustomAppSchema, updateAppMetadataDto } from '../custom-apps/dto/custom-apps.dto';
+import { FinishUpdateBody } from '../app-lifecycle/dto/app-lifecycle.dto';
+import { parse } from 'yaml';
 import { Secrets } from '../assistant/assistant-secrets';
 import { isRecord } from '@/common/values';
 import { apiPath } from './agent-api';
 import { readDesk, saveDesk } from './desk';
 import { checkInput, objectSchema, ToolError } from './agent-input';
-import { HIDDEN, hideSecretLines } from './agent-secrets';
+import { HIDDEN, hideSecretLines, onlyPlace, hideSecretSettings } from './agent-secrets';
 import type { Tool } from './agent-tools';
 
 import { dashboardActions, type Action } from './dashboard-actions';
@@ -11,6 +23,13 @@ import type { AgentApi } from './agent-api';
 import { laneAnswer, restoreRows, withNextStep } from './memory-lane-tools';
 import { revisionOf } from '@/common/revision';
 
+const schemas: Record<string, Type<unknown>> = {
+  save_app_schedule: appUpdateRuleSchema,
+  finish_update: FinishUpdateBody.schema,
+  create_custom_app: createCustomAppSchema,
+  update_custom_app: updateCustomAppSchema,
+  custom_app_metadata: updateAppMetadataDto,
+};
 const read = (route: string, ...query: string[]): Action => ({ method: 'GET', route, query });
 const post = (route: string, body?: string): Action => ({ method: 'POST', route, body });
 const put = (route: string, body: string): Action => ({ method: 'PUT', route, body });
@@ -19,6 +38,35 @@ const remove = (route: string): Action => ({ method: 'DELETE', route });
 
 export const actions: Record<string, Action> = {
   ...dashboardActions,
+  health: read('/health'),
+  user_context: read('/user-context'),
+  assistant_enabled: read('/assistant/enabled'),
+  failed_install_form: read('/app-lifecycle/:urn/jobs/:requestId/install-form'),
+  theme_reference: read('/themes/reference'),
+  sign_in_theme: read('/themes/sign-in'),
+  theme_package: read('/themes/packages/:id'),
+  theme_submission: read('/themes/publishing/:id/request'),
+  widget_details: read('/widgets/own/:id'),
+  widget_source: read('/widgets/sources/:name'),
+  widget_data: read('/widgets/own/:id/data'),
+  exchange_rates: read('/system/exchange-rates'),
+  guest_apps: read('/apps/guest'),
+  guest_links: read('/links/guest'),
+  enabled_stores: read('/marketplace/enabled'),
+  app_job: read('/app-lifecycle/:urn/job', 'requestId'),
+  install_recovery: read('/app-lifecycle/:urn/install-recovery'),
+  app_config: read('/apps/:urn/config'),
+  compose_changes: read('/apps/:urn/compose-diff'),
+  config_changes: read('/apps/:urn/config-diff'),
+  app_embedding: read('/apps/:urn/embedding-compatibility', 'destination', 'parentOrigin', 'refresh'),
+  docker_embedding: read('/docker-apps/:id/embedding-compatibility', 'destination', 'parentOrigin'),
+  paired_access: read('/cluster/platform-access/apps'),
+  paired_status: {
+    ...read('/cluster/servers/:id/read/:resource', 'range', 'device'),
+    description:
+      'Paired inventory and monitoring. Choose resource apps, build, release, update-status, docker-apps, drives, containers, telemetry, history, host-telemetry, host-sensors, host-processes or host-history.',
+  },
+  settings_download_info: read('/system-backups/settings-bundles/:id/download-info'),
   server_telemetry: read('/system/host-telemetry'),
   dashboard_telemetry: read('/system/telemetry'),
   resource_history: read('/system/history', 'range'),
@@ -26,13 +74,23 @@ export const actions: Record<string, Action> = {
   docker_integrations: read('/system/docker-integrations'),
   sentinel_status: read('/system/sentinel'),
   platform_access: read('/system/platform-access'),
-  app_access: read('/system/platform-access/apps'),
+  app_access: {
+    ...read('/system/platform-access/apps'),
+    description: 'Private Tailscale HTTPS URLs by app with readiness or the reason access is unavailable.',
+  },
   network_change: read('/user-settings/network/:id'),
   nearby_status: read('/nearby-discovery'),
   nearby_interfaces: read('/nearby-discovery/interfaces'),
   nearby_scan: post('/nearby-discovery/scan', '{interface} from nearby_interfaces'),
-  nearby_policy: post('/nearby-discovery/policy', '{enabled: boolean}'),
-  drive_test: post('/host-updates/drives/test', '{id, kind: short|extended|abort} from get_server drives'),
+  nearby_policy: { ...post('/nearby-discovery/policy'), fields: { enabled: { type: 'boolean' } }, required: ['enabled'] },
+  drive_test: {
+    ...post('/host-updates/drives/test'),
+    fields: {
+      id: { type: 'string', description: 'Drive ID from get_server drives' },
+      kind: { type: 'string', enum: ['short', 'extended', 'abort'] },
+    },
+    required: ['id', 'kind'],
+  },
   review_drive_tools: post('/host-updates/drives/tools/plan'),
   install_drive_tools: post('/host-updates/drives/tools/apply', '{planId} from review_drive_tools'),
   package_changes: read('/host-updates/packages/changelog', 'name'),
@@ -41,10 +99,15 @@ export const actions: Record<string, Action> = {
   release_channels: read('/system/orbis-release-channels'),
   release_history: read('/system/orbis-release-history', 'installed', 'target', 'channel'),
   release_compatibility: read('/host-updates/release-compatibility', 'tag'),
-  change_channel: put(
-    '/host-updates/channel',
-    '{channel: stable|nightly, revision, acknowledgeNightly?: true} from release_channels. Nightly is Preview.',
-  ),
+  change_channel: {
+    fields: {
+      channel: { type: 'string', enum: ['stable', 'nightly'] },
+      revision: { type: 'string', maxLength: 64 },
+      acknowledgeNightly: { type: 'boolean' },
+    },
+    required: ['channel', 'revision'],
+    ...put('/host-updates/channel', '{channel: stable|nightly, revision, acknowledgeNightly?: true} from release_channels. Nightly is Preview.'),
+  },
   review_stable: post('/host-updates/channel/stable/plan', '{force?: boolean}'),
   install_stable: post(
     '/host-updates/channel/stable/apply',
@@ -80,8 +143,8 @@ export const actions: Record<string, Action> = {
     '{appUrn, installId, reviewId, sourceWritersStopped: true} only after review and stopping all writers',
   ),
   cancel_adoption: post('/docker-apps/:id/adoption/cancel', '{appUrn, reviewId}'),
-  task_alerts: read('/tasks/attention'),
-  acknowledge_alerts: post('/tasks/attention', '{keys: observed task alert keys[]}'),
+  task_alerts: { ...read('/tasks/attention'), description: 'Unacknowledged task failures and alert keys, plus acknowledged keys.' },
+  acknowledge_alerts: post('/tasks/attention', '{keys: observed task alert keys[] from task_alerts}'),
   wallpaper_info: read('/desktop-preferences/wallpaper/info'),
   remove_wallpaper: remove('/desktop-preferences/wallpaper'),
   system_backups: read('/system-backups'),
@@ -95,11 +158,11 @@ export const actions: Record<string, Action> = {
   settings_imports: read('/system-backups/settings-bundles/imports'),
   settings_restores: read('/system-backups/settings-bundles/restores'),
   backup_transfers: read('/system-backups/transfers/requests'),
-  cluster: read('/cluster'),
+  cluster: { ...read('/cluster'), description: 'Local server and paired server names, addresses, roles, arrangement and incoming assistant rights.' },
   create_cluster: post('/cluster/create', '{name, serverName}'),
   rename_cluster: put('/cluster', '{name, serverName}'),
   leave_cluster: remove('/cluster/membership'),
-  remove_cluster_server: remove('/cluster/servers/:id'),
+  remove_cluster_server: { ...remove('/cluster/servers/:id'), query: ['forget'] },
   cluster_sync: read('/cluster/settings-sync'),
   sync_receiving: put('/cluster/settings-sync/receiving', '{revision, categories} from cluster_sync'),
   sync_plan: put('/cluster/settings-sync/plans/:id', '{revision, categories, automatic, expected} from cluster_sync'),
@@ -153,14 +216,86 @@ function prepare(input: Input, inside: boolean) {
     throw new ToolError('Keep credentials out of action bodies. Use private fields in Ask Orbis.');
   if (JSON.stringify(data).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (JSON.stringify([data, params, input.query]).includes('{{secret:')) throw new ToolError('Use private references only in proof.');
+  if (
+    name === 'paired_status' &&
+    ![
+      'apps',
+      'build',
+      'release',
+      'update-status',
+      'docker-apps',
+      'drives',
+      'containers',
+      'telemetry',
+      'history',
+      'host-telemetry',
+      'host-processes',
+      'host-sensors',
+      'host-history',
+    ].includes(String(params.resource))
+  )
+    throw new ToolError('Choose a resource from the paired_status description.');
+  if (name === 'acknowledge_alerts') {
+    data.version ??= 1;
+    validate(taskAttentionLedgerSchema, data, 'Use keys from task_alerts.');
+  }
+  const schema = schemas[name];
+  if (schema) validate(schema, data, `Send body as ${action.body}.`);
+  if (name === 'custom_app_metadata') {
+    try {
+      if (!isRecord(JSON.parse(String(data.data)))) throw new Error();
+    } catch {
+      throw new ToolError('Send data as a JSON object encoded as text.');
+    }
+  }
+  if (name === 'change_channel' && data.channel === 'nightly' && data.acknowledgeNightly !== true)
+    throw new ToolError('Review the Preview warning before sending acknowledgeNightly set to true.');
+  if (['change_username', 'change_password', 'finish_two_factor', 'disable_two_factor'].includes(name)) {
+    const missing = action.privateFields?.filter((field) => !proof[field]);
+    if (missing?.length)
+      throw new ToolError(`Use ask_person with forAction ${name} for ${missing.join(', ')}. Send the returned private references in proof.`);
+  }
+  if (name === 'update_app_config') {
+    try {
+      parse(String(data.config));
+    } catch {
+      throw new ToolError('The Compose file is not valid YAML. Check indentation and service names.');
+    }
+  }
+  if (name === 'change_username' && !normalizeNewUsername(String(data.newUsername))) throw new ToolError('Choose a valid username or email address.');
+  if (name === 'set_account_security' && Object.keys(data).length === 1) throw new ToolError('Choose a capture or restore authentication setting.');
   if (name === 'change_ai_right' && Object.keys(data).length !== 1) throw new ToolError('Change one right at a time.');
   if (name === 'memory_lane_restore_app' && !/^[^/:\s.][^/:\s]*:[^/:\s.][^/:\s]*$/.test(String(data.app)))
     throw new ToolError('Choose one app by name:store, as get_memory_lane and list_apps name it.');
   return { name, action, path, data, params, proof };
 }
 
+async function accountPolicy(api: AgentApi, values: Input, proof: unknown) {
+  const before = await api.get('/account-security');
+  if (!isRecord(before) || values.expectedRevision !== before.revision)
+    throw new ToolError('Read account_security again and send its current revision.');
+  for (const key of ['requireCaptureAuthentication', 'requireRestoreAuthentication']) {
+    values[key] ??= before[key] ?? false;
+    if (before[key] && !values[key] && (!isRecord(proof) || !proof.password))
+      throw new ToolError('Use ask_person with forAction set_account_security for the password before relaxing authentication.');
+  }
+  return before;
+}
+
 export async function actionEffects(input: Input, api: AgentApi) {
   const { name, action, params, data } = prepare(input, true);
+  if (name === 'set_account_security') await accountPolicy(api, data, input.proof);
+  if (name === 'change_channel') {
+    const current = await api.get('/system/orbis-release-channels');
+    if (!isRecord(current) || current.revision !== data.revision) throw new ToolError('Read release_channels again and send its current revision.');
+    if (current.current === data.channel) throw new ToolError('Nothing changed because this channel is already selected.');
+    if (current.requiresStableInstall && data.channel === 'stable') throw new ToolError('Review the Stable installation with review_stable first.');
+  }
+  if (name === 'save_app_schedule') {
+    const current = await api.get('/host-updates/automatic/apps/:urn', params);
+    if (isRecord(current) && current.available === false && data.mode !== 'disabled')
+      throw new ToolError('Choose an installed store app with available automatic updates.');
+  }
   const rows = [{ label: 'Action', value: name.replaceAll('_', ' ') }];
   for (const [label, value] of Object.entries({ ...params, ...data })) {
     rows.push({ label, value: label === 'base64' ? `File digest ${revisionOf(value)}` : typeof value === 'string' ? value : JSON.stringify(value) });
@@ -225,7 +360,7 @@ async function chosenPicture(api: AgentApi, result: unknown) {
   if (hash) preferences.wallpaperMode = 'custom';
   if (!hash && !preferences.appearance?.wallpaperImage) return { ...(isRecord(result) && result), removed: true };
   preferences.appearance = { ...preferences.appearance, wallpaperImage: hash };
-  return saveDesk(api, desk, { preferences, home: desk.home }, { note: hash ? undefined : 'The picture itself is gone. Undo cannot bring it back.' });
+  return saveDesk(api, desk, { preferences, home: desk.home }, hash ? undefined : 'The picture itself is gone. An undo cannot bring it back.');
 }
 
 function publicAnswer(result: unknown): unknown {
@@ -242,28 +377,25 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
   list_orbis_actions: {
     title: 'List additional Orbis actions',
     description:
-      'Search Memory Lane, backups, restores, transfers, app data, pairing, updates, settings, themes, network, accounts and monitoring. Also find app files, requests, commands and tools by name. Returns schemas and required permissions.',
+      'Search Memory Lane, backups, restores, transfers, app data, pairing, updates, settings, themes, network, accounts and monitoring. Also find app files, requests, commands and tools by name. Returns required permissions, and with search also the schemas.',
     input: { search: { type: 'string', maxLength: 80 } },
     prepares: true,
     run: async ({ search }, { inside }) =>
       Object.entries(actions)
-        .filter(
-          ([name, action]) =>
-            (inside ? !externalOnly.has(name) : !action.dashboard) &&
-            [name, action.route].some((value) =>
-              value.replaceAll(/[-/]/g, '_').includes(
-                String(search ?? '')
-                  .toLowerCase()
-                  .replaceAll(' ', '_'),
-              ),
-            ),
-        )
+        .filter(([name, action]) => (inside ? !externalOnly.has(name) : !action.dashboard) && matchesAction(search, name, action.route))
         .map(([action, definition]) => ({
           action,
+          description: definition.description,
           params: parameters(definition.route),
           query: definition.query,
           body: definition.body,
-          bodySchema: definition.fields && Object.keys(definition.fields).length ? objectSchema(definition.fields, definition.required) : undefined,
+          bodySchema: search
+            ? schemas[action]
+              ? schemaOf(schemas[action])
+              : definition.fields && Object.keys(definition.fields).length
+                ? objectSchema(definition.fields, definition.required)
+                : undefined
+            : undefined,
           privateFields: definition.privateFields,
           humanRequired: definition.human,
           confirmationRequired: !safeRead(definition),
@@ -285,8 +417,10 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
     prepares: (input) => safeRead(actionFor(input)),
     destructive: true,
     run: async (input, { api, inside, resolveProof }) => {
-      const { name, action, path, data, proof } = prepare(input, !!inside);
+      const { name, action, path, data, proof, params } = prepare(input, !!inside);
       const values = { ...data };
+      const previous = name === 'set_account_security' ? await accountPolicy(api, values, proof) : undefined;
+
       if (Object.keys(proof).length) {
         if (!resolveProof) throw new ToolError('Ask for private values in Orbis.');
         const { key, ...credentials } = resolveProof();
@@ -298,6 +432,37 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       if (name === 'memory_lane_place') values.folder ??= null;
       if (name === 'withdraw_theme') values.reason ??= null;
       const body = action.upload ? upload(action.upload, data) : ['GET', 'DELETE'].includes(action.method) ? undefined : values;
+      if (name === 'task_alerts') {
+        const [ledger, history] = await Promise.all([api.call(action.method, path), api.get('/tasks')]);
+        if (!isRecord(ledger) || !Array.isArray(ledger.keys) || !isRecord(history) || !Array.isArray(history.tasks))
+          throw new ToolError('Task alerts could not be read. Try list_tasks.');
+        const seen = new Set(ledger.keys);
+        return {
+          ...ledger,
+          open: (history.tasks as TaskRecord[]).flatMap((task) => {
+            const key = taskAttentionKey(task);
+            return key && !seen.has(key)
+              ? [{ key, app: task.appUrn, status: task.status, action: task.action, error: task.error && hideSecretLines(task.error) }]
+              : [];
+          }),
+        };
+      }
+      const verify: Record<string, { path: string; wanted: Input }> = {
+        nearby_policy: { path: '/nearby-discovery', wanted: { enabled: data.enabled } },
+        change_channel: { path: '/system/orbis-release-channels', wanted: { current: data.channel } },
+        save_app_schedule: { path: action.route, wanted: { rule: data } },
+        set_account_security: {
+          path: action.route,
+          wanted: {
+            requireCaptureAuthentication: values.requireCaptureAuthentication,
+            requireRestoreAuthentication: values.requireRestoreAuthentication,
+          },
+        },
+      };
+      const check = verify[name];
+      const read = async () => (check ? api.get(check.path, params) : null);
+      const before = previous ?? (await read());
+      if (check && !isRecord(before)) throw new ToolError('Read the current settings before trying again.');
       const result = await api.call(action.method, path, body).catch((error: unknown) => {
         if (!(error instanceof ToolError)) throw error;
         if (!action.privateFields?.includes('password') || !/password|sign in|code/i.test(error.message)) {
@@ -309,8 +474,26 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
         );
       });
       if (name === 'upload_wallpaper' || name === 'remove_wallpaper') return chosenPicture(api, result);
-      if (name === 'template_changes' && isRecord(result)) {
-        for (const field of ['template', 'current']) if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
+      if (check && isRecord(before)) return { ...(isRecord(result) ? result : {}), ...(await readBack(check.wanted, before, read)) };
+      if (name === 'guest_apps' && isRecord(result) && Array.isArray(result.installed)) {
+        const context = await appContext(api);
+        return (result.installed as InstalledApp[]).map((found) => ({
+          app: found.info.urn,
+          name: found.info.name,
+          status: found.app?.status,
+          ...appStatus(found, context),
+        }));
+      }
+      if (name === 'guest_links' && isRecord(result) && Array.isArray(result.links))
+        return result.links.map(({ url, iconUrl, ...link }) => ({ ...link, url: onlyPlace(url), iconUrl: onlyPlace(iconUrl) }));
+      if (name === 'failed_install_form' && isRecord(result) && isRecord(result.form)) {
+        const app = await api.get('/apps/:urn', params);
+        if (!isRecord(app) || !isRecord(app.info)) throw new ToolError('Read get_app for the current form.');
+        return { form: hideSecretSettings(result.form, Array.isArray(app.info.form_fields) ? app.info.form_fields : []) };
+      }
+      if (['template_changes', 'config_changes', 'compose_changes', 'app_config'].includes(name) && isRecord(result)) {
+        for (const field of ['template', 'current', 'new', 'config'])
+          if (typeof result[field] === 'string') result[field] = hideSecretLines(result[field]);
       }
       if (name.startsWith('tailscale_') && isRecord(result))
         return { phase: result.phase, ...(!!result.url && { next: 'Finish sign-in on the Orbis network page.' }) };

@@ -1,6 +1,8 @@
 import type { LookChange } from '@runtipi/common/schemas/look-change';
-import { type Preferences, readDesk } from './desk';
-import { desktopChanges } from './desktop-changes';
+import { readDesk, sentDesk } from './desk';
+import { CreateAppStoreBodyDto, UpdateAppStoreBodyDto } from '../marketplace/dto/marketplace.dto';
+import { validate } from './tool-fields';
+import { serverChanges } from './server-settings';
 import { describeLook, lookEffects, type LookPlan } from './desktop-tools';
 import { requireDrawn } from './full-tools';
 import { memoryLaneEffects } from './memory-lane-tools';
@@ -10,12 +12,13 @@ import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import { ToolError } from './agent-input';
-import { hidesSetting, onlyPlace } from './agent-secrets';
+import { hidesSetting, onlyPlace, hidePaths } from './agent-secrets';
 import { hasAvailableUpdate } from '../app-lifecycle/app-lifecycle.service';
 import {
   type AppField,
   type InstalledApp,
   type Target,
+  appRepository,
   changedLink,
   changedSettings,
   customApp,
@@ -130,12 +133,16 @@ export const agentEffects: Record<string, Effects> = {
   run_orbis_action: actionEffects,
   set_server_settings: async (input, api) => {
     const current = await readSettings(api);
-    return Object.entries(input).map(([key, value]) => change(settingLabels[key] ?? key, current[key], value));
+    const changes = Object.entries(serverChanges(input, current)).filter(([key, value]) => value !== current[key]);
+    if (!changes.length) throw new ToolError('Nothing changed because these settings are already saved.');
+    return changes.map(([key, value]) =>
+      change(settingLabels[key] ?? key, typeof current[key] === 'string' ? hidePaths(current[key]) : current[key], value),
+    );
   },
   save_desktop_preferences: async (input, api) => {
     const desk = await readDesk(api);
-    const preferences = desktopChanges(isRecord(input.preferences) ? input.preferences : {}, desk.preferences, desk.decided) as Preferences;
-    return describeLook(desk, { preferences, home: desk.home });
+    const { next, note } = sentDesk(desk, input);
+    return describeLook(desk, next, note);
   },
   set_widget_layout: (input) => {
     requireDrawn(input.place);
@@ -146,7 +153,7 @@ export const agentEffects: Record<string, Effects> = {
   install_app: async (input, api) => {
     const [{ app, info, metadata }, general] = await Promise.all([readApp(api, input.app), readSettings(api)]);
     if (app && app.status !== 'missing') throw new ToolError('This app is already installed.');
-    if (input.repository !== metadata.repository) throw new ToolError('Read get_app again and pass on the repository it names.');
+    if (input.repository !== appRepository({ app, info, metadata })) throw new ToolError('Read get_app again and pass on the repository it names.');
     const form = requireKnownSettings(input.settings, info);
     if (form.exposed && !form.domain) throw new ToolError('An internet address needs a domain.');
     return [
@@ -165,13 +172,20 @@ export const agentEffects: Record<string, Effects> = {
   update_app: async (input, api) => {
     const { app, info, metadata } = await installed(input, api);
     if (!(Number(metadata.latestVersion) > Number(app.version))) throw new ToolError('This app has no update.');
+    const review: Effect[] = [];
     if (info.catalog_format === 'umbrel') {
       const diff = await api.get('/apps/:urn/compose-diff', { urn: input.app });
-      if (isRecord(diff) && diff.accessReview) throw new ToolError(REVIEW_ACCESS);
+      if (isRecord(diff) && diff.accessReview) {
+        const access = diff.accessReview;
+        if (!isRecord(access) || !input.accessConfirmation || access.confirmation !== input.accessConfirmation || !Array.isArray(access.items))
+          throw new ToolError(`${REVIEW_ACCESS} Or read compose_changes and provide accessConfirmation after review.`);
+        review.push(row('New access', access.items));
+      }
     }
     const backup = await backsUpFirst(input, api);
     return [
       row('App', input.app),
+      ...review,
       change('Version', info.version, metadata.latestDockerVersion ?? 'latest'),
       row('Backup first', backup || input.back_up === false ? backup : switchedOff),
       ...(backup ? [row('Backups that are kept', kept(await backupLimit(app, api)))] : []),
@@ -189,6 +203,17 @@ export const agentEffects: Record<string, Effects> = {
   },
   change_app_settings: async (input, api) => {
     const [{ info, saved, next }, general] = await Promise.all([changedSettings(input, api), readSettings(api)]);
+    if (['port', 'openPort', 'domain', 'exposed', 'localSubdomain', 'exposedLocal'].some((key) => next[key] !== saved[key])) {
+      for (const { app, info } of await installedApps(api)) {
+        if (!app || info.urn === input.app) continue;
+        if (next.openPort && next.port && app.openPort && app.port === next.port)
+          throw new ToolError(`This port is in use by ${info.urn}. Choose another port.`);
+        if (next.exposed && next.domain && app.exposed && app.domain === next.domain)
+          throw new ToolError(`This domain is in use by ${info.urn}. Choose another domain.`);
+        if (next.exposedLocal && next.localSubdomain && app.exposedLocal && app.localSubdomain === next.localSubdomain)
+          throw new ToolError(`This local name is in use by ${info.urn}. Choose another local name.`);
+      }
+    }
     const [before, after] = [saved, next].map((form) => appSettings(form, String(input.app), info, general));
     const changed = (after ?? []).flatMap(({ label, value, field }, index) => {
       const same = field ? shown(saved[field.env_variable]) === shown(next[field.env_variable]) : before?.[index]?.value === value;
@@ -200,7 +225,7 @@ export const agentEffects: Record<string, Effects> = {
         },
       ];
     });
-    if (!changed.length) throw new ToolError('These settings are already like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because these settings are already saved.');
     return [row('App', input.app), ...changed, row('Everything else', 'Stays as it is'), row('Used', 'After the next restart of the app')];
   },
   control_all_apps: async (input, api) => [row('Apps', listed(await withStatus(input, api)))],
@@ -221,6 +246,7 @@ export const agentEffects: Record<string, Effects> = {
     ];
   },
   set_app_automatic_updates: async (input, api) => {
+    if ((input.mode === 'own time') !== (input.time !== undefined)) throw new ToolError('Give a time only together with the mode "own time".');
     const [found, { settings }] = (await Promise.all([
       api.get('/host-updates/automatic/apps/:urn', { urn: input.app }),
       api.get('/host-updates/automatic'),
@@ -236,7 +262,7 @@ export const agentEffects: Record<string, Effects> = {
   change_settings: async (input, api) => {
     if (!Object.keys(input).length) throw new ToolError('Name at least one setting to change.');
     const saved = await readSettings(api);
-    return Object.entries(input).map(([name, value]) => {
+    return Object.entries(serverChanges(input, saved)).map(([name, value]) => {
       const words = (one: unknown) => (name === 'maxBackups' ? kept(one) : one);
       return change(settingLabels[name] ?? name, words(saved[name]), words(value));
     });
@@ -278,7 +304,7 @@ export const agentEffects: Record<string, Effects> = {
     ] as const;
     if (!saved) return rows.map(([label, , value]) => row(label, label === 'On the guest dashboard' ? value === true : value));
     const changed = rows.filter(([, before, after]) => after !== undefined && shown(before) !== shown(after));
-    if (!changed.length) throw new ToolError('This link is already like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because this link already has these values.');
     const saw = (label: string, before: unknown) => (label === 'Address' || label === 'Picture' ? onlyPlace(before) : before);
     return [...changed.map(([label, before, after]) => change(label, saw(label, before), after)), row('Everything else', 'Stays as it is')];
   },
@@ -299,7 +325,7 @@ export const agentEffects: Record<string, Effects> = {
       ['Daily time for system packages', system.settings.schedule?.time, input.system_time],
     ] as const;
     const changed = rows.filter(([, now, next]) => next !== undefined && next !== now);
-    if (!changed.length) throw new ToolError('This is already set like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because this schedule is already saved.');
     return [...changed.map(([label, now, next]) => change(label, now, next)), row('Everything else', 'Stays as it is')];
   },
   save_widget_draft: ({ files }) => [
@@ -342,8 +368,14 @@ export const agentEffects: Record<string, Effects> = {
     return [row('App', input.app), ...(await findBackup(input, api)), row('Current app data', 'Is replaced'), row('Backup first', false)];
   },
   delete_app_backup: async (input, api) => [row('App', input.app), ...(await findBackup(input, api)), row('App data', 'Stays')],
-  add_app_store: (input) => [row('Name', input.name), row('Address', input.url), row('Its apps', 'Can be installed on this server')],
+  add_app_store: (input) => {
+    validate(CreateAppStoreBodyDto.schema, input, 'Supply the store name and Git URL.');
+    if (typeof input.url !== 'string' || hidePaths(input.url) !== input.url) throw new ToolError('Choose a Git address without private credentials.');
+    return [row('Name', input.name), row('Address', input.url), row('Its apps', 'Can be installed on this server')];
+  },
   change_app_store: async (input, api) => {
+    validate(UpdateAppStoreBodyDto.schema, input, 'Supply name or enabled.');
+    if (typeof input.name === 'string' && !input.name.trim()) throw new ToolError('Choose a non-empty store name.');
     const store = await findStore(input.store, api);
     if (input.name === undefined && input.enabled === undefined) throw new ToolError('Give a new name, or enabled.');
     return [

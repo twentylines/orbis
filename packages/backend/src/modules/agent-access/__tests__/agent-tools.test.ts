@@ -17,7 +17,13 @@ const run = async (name: string, input: Record<string, unknown>, targets?: Targe
     async (...values: unknown[]) => {
       sent.push(verb, ...values);
     };
-  const api = fromPartial<AgentApi>({ get: method('GET'), post: method('POST'), put: method('PUT'), patch: method('PATCH') });
+  const api = fromPartial<AgentApi>({
+    call: async () => ({ userSettings: {} }),
+    get: method('GET'),
+    post: method('POST'),
+    put: method('PUT'),
+    patch: method('PATCH'),
+  });
   const tool = agentTools[name];
   if (!tool) throw new Error(`There is no ${name}.`);
   await tool.run(checkInput(input, tool.input ?? {}, tool.required), fromPartial({ api, targets, logs: vi.fn() }));

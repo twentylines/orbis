@@ -1,0 +1,160 @@
+import { fromPartial } from '@total-typescript/shoehorn';
+import { afterEach, expect, it, vi } from 'vitest';
+import { AgentApi } from '../agent-api';
+import { type Agent, McpService } from '../mcp.service';
+
+const agent: Agent = { userId: 3, access: 'full', rights: [], name: 'Test', port: 1 };
+afterEach(() => vi.restoreAllMocks());
+
+function conversation() {
+  const mcp = new McpService(fromPartial({}), fromPartial({ getTranslation: async () => ({}) }), fromPartial({ info: vi.fn(), error: vi.fn() }));
+  const installed = ['Jellyfin', 'Immich', 'Paperless'].map((name, i) => ({
+    app: {
+      id: i + 1,
+      createdAt: 1,
+      status: i === 2 ? 'stopped' : 'running',
+      version: 1,
+      openPort: true,
+      port: 8096 + i,
+      exposedLocal: true,
+      config: { LOGIN: 'private-text', TZ: 'UTC' },
+      pendingRestart: false,
+    },
+    info: {
+      urn: `${name.toLowerCase()}:store`,
+      name,
+      version: '1.0',
+      port: 8096 + i,
+      url_suffix: i === 0 ? '/web' : '/',
+      dynamic_config: true,
+      form_fields: [
+        { env_variable: 'LOGIN', type: 'password' },
+        { env_variable: 'TZ', type: 'text' },
+      ],
+    },
+    metadata: { latestVersion: i === 1 ? 2 : 1, latestDockerVersion: '2.0', localSubdomain: name.toLowerCase() },
+  }));
+  const settings = { internalIp: '10.0.0.8', localDomain: 'orbis.lan', sslPort: 8443, port: 80, domain: 'home.example.org' };
+  const links = [{ id: 7, title: 'News', url: 'https://news.test/private/feed', description: 'Local' }];
+  const reads: Record<string, unknown> = {
+    '/api/apps/installed': { installed },
+    '/api/app-context': { userSettings: settings },
+    '/api/system/build': { version: 'v1.0.0' },
+    '/api/system/orbis-release': { tag: 'v1.1.0', imageManifestUrl: 'https://release.test/manifest' },
+    '/api/system/platform-access': { state: 'connected', dashboard: 'ready', dashboardUrl: 'https://studio.lab.ts.net/' },
+    '/api/system/platform-access/apps': { apps: { 'immich:store': { state: 'ready', url: 'https://studio.lab.ts.net:21043/' } } },
+    '/api/tasks': {
+      tasks: [
+        {
+          id: 'failed-task',
+          appUrn: 'paperless:store',
+          createdAt: '2025-01-01T00:00:00Z',
+          action: 'start',
+          status: 'failed',
+          error: 'Not enough disk space',
+        },
+      ],
+    },
+    '/api/auth/sign-in': { accounts: [{ username: 'operator-one', operator: true, totpEnabled: true }], guestDashboard: false },
+    '/api/links': { links },
+  };
+  for (const app of installed) reads[`/api/apps/${app.info.urn}`] = app;
+  const writes = vi.fn();
+  vi.spyOn(AgentApi.prototype, 'call').mockImplementation(async (method, path, body) => {
+    if (method === 'GET') return structuredClone(reads[path] ?? {});
+    writes(method, path, body);
+    if (installed[0] && path === '/api/app-lifecycle/jellyfin:store/update-config')
+      Object.assign(installed[0].app, { port: (body as { port: number }).port, pendingRestart: true });
+    if (links[0] && path === '/api/links/7') Object.assign(links[0], body);
+    return { requestId: 'task-532' };
+  });
+  const ask = async (tool: string, input: Record<string, unknown> = {}) => {
+    const result = await mcp.run(tool, input, agent);
+    const text = result.content[0]?.text ?? '';
+    expect(result.isError, text).toBeUndefined();
+    expect(text).not.toContain('private-text');
+    return text;
+  };
+  const action = async (search: string, name: string, body?: Record<string, unknown>) => {
+    const list = JSON.parse(await ask('list_orbis_actions', { search }));
+    const found = list.find((item: { action: string }) => item.action === name);
+    expect(found, search).toBeDefined();
+    return ask('run_orbis_action', { action: found.action, body, ...(found.confirmationRequired && { confirmation: found.action }) });
+  };
+  return { mcp, writes, ask, action };
+}
+
+it.each([
+  ["what's the address of Jellyfin", 'list_apps', { search: 'jellyfin' }, ['http://10.0.0.8:8096/web', 'https://jellyfin.orbis.lan:8443/web']],
+  ["what's my server's IP", 'get_server', {}, ['10.0.0.8', 'https://home.example.org:8443', 'https://studio.lab.ts.net/']],
+  ['how do I reach Immich from outside', 'list_apps', { search: 'immich' }, ['https://studio.lab.ts.net:21043/', 'same tailnet', '"reachable":true']],
+  ['which apps are stopped and why', 'list_apps', {}, ['Paperless', 'stopped', 'Not enough disk space', 'cause is unknown']],
+  ['turn on HTTPS', 'get_server', {}, ['https://orbis.lan:8443', 'private DNS', 'certificate', 'no separate switch']],
+] as const)('%s', async (_, tool, input, expected) => {
+  const { ask } = conversation();
+  const answer = await ask(tool, input);
+  for (const text of expected) expect(answer).toContain(text);
+});
+it('is there an update', async () => {
+  const { action } = conversation();
+  const answer = await action('is there an update', 'tool.get_updates');
+  for (const text of ['v1.0.0', 'v1.1.0', '"orbisUpdateAvailable":true', 'Immich', '2.0']) expect(answer).toContain(text);
+});
+it('who can sign in', async () => {
+  const { action } = conversation();
+  const answer = await action('who can sign in', 'sign_in');
+  expect(answer).toContain('operator-one');
+  expect(answer).toContain('"totpEnabled":true');
+});
+it('change the port of Jellyfin, then undo in one call', async () => {
+  const { action, writes, ask } = conversation();
+  const saved = JSON.parse(await action('change port', 'tool.change_app_settings', { app: 'jellyfin:store', settings: { port: 9080 } }));
+  expect(saved).toMatchObject({ verified: true, pendingRestart: true, current: { port: 9080 } });
+  expect(writes).toHaveBeenCalledWith(
+    'PATCH',
+    '/api/app-lifecycle/jellyfin:store/update-config',
+    expect.objectContaining({ LOGIN: 'private-text', TZ: 'UTC' }),
+  );
+  const undo = JSON.parse(await ask(saved.undo.tool, saved.undo.arguments));
+  expect(undo.current.port).toBe(8096);
+});
+it('back up Immich now', async () => {
+  const { action, writes } = conversation();
+  const text = await action('backup', 'tool.back_up_app', { app: 'immich:store' });
+  expect(text).toContain('task-532');
+  expect(text).toContain('get_task');
+  expect(writes).toHaveBeenCalledWith('POST', '/api/backups/immich:store/backup', {});
+});
+it('refuses invalid settings before asking and never assumes a successful save', async () => {
+  const { ask, mcp, writes } = conversation();
+  const suggest = vi.fn();
+  for (const settings of [{ port: 66000 }, { port: 1234.5 }, { openPort: 'false' }, { LOGIN: 'private-text\nextra' }]) {
+    const answer = await mcp.run('change_app_settings', { app: 'jellyfin:store', settings }, { ...agent, person: { used: vi.fn(), suggest } });
+    expect(answer.isError).toBe(true);
+    expect(answer.content[0]?.text).not.toContain('private-text');
+  }
+  expect(suggest).not.toHaveBeenCalled();
+  expect(writes).not.toHaveBeenCalled();
+  const unchanged = await ask('change_app_settings', { app: 'jellyfin:store', settings: { port: 8096 } });
+  expect(unchanged).toContain('Nothing changed');
+  expect(writes).not.toHaveBeenCalled();
+  const result = JSON.parse(await ask('change_app_settings', { app: 'immich:store', settings: { port: 9090 } }));
+  expect(result).toMatchObject({ verified: false, current: { port: 8097 } });
+  expect(result.undo).toBeUndefined();
+});
+it('restores a link title without revealing its private address', async () => {
+  const { ask } = conversation();
+  const result = await ask('save_link', { id: 7, title: 'Headlines' });
+  expect(result).not.toContain('/private/feed');
+  const { undo } = JSON.parse(result);
+  expect(undo.arguments).toEqual({ id: 7, title: 'News' });
+  expect(await ask(undo.tool, undo.arguments)).toContain('News');
+});
+it.each(['address', 'ip', 'url', 'link'])('finds the real address tools by %s without access to changes', async (search) => {
+  const { mcp } = conversation();
+  const result = await mcp.run('list_orbis_actions', { search }, { ...agent, access: 'view' });
+  const text = result.content[0]?.text;
+  expect(text).toContain('tool.get_server');
+  expect(text).toContain('tool.get_app');
+  expect(text).not.toContain('set_server_settings');
+});

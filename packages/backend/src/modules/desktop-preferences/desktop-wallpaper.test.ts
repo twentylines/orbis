@@ -14,7 +14,6 @@ import { AuthGuard } from '../auth/auth.guard';
 import { DesktopPreferencesController } from './desktop-preferences.controller';
 import { DEFAULT_DESKTOP_PREFERENCES, DesktopPreferencesService } from './desktop-preferences.service';
 import { DesktopWallpaperService, WALLPAPER_LIMIT } from './desktop-wallpaper.service';
-import { LookChangesService } from './look-changes.service';
 
 const images = {
   png: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGPUiHJjYGBgYmBgYGBgAAAJbADMvnADbQAAAABJRU5ErkJggg==', 'base64'),
@@ -44,7 +43,6 @@ describe('private desktop wallpaper HTTP and storage', () => {
     const module = await Test.createTestingModule({
       controllers: [DesktopPreferencesController],
       providers: [
-        LookChangesService,
         AuthGuard,
         DesktopWallpaperService,
         DesktopPreferencesService,

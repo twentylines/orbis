@@ -1,3 +1,5 @@
+import { APP_INTERCEPTOR } from '@nestjs/core';
+import { AssistantOverview } from './assistant-overview';
 import { ThemesModule } from '../themes/themes.module';
 import { ClusterModule } from '../cluster/cluster.module';
 import { DockerModule } from '../docker/docker.module';
@@ -27,7 +29,7 @@ import { AssistantService } from './assistant.service';
     SSEModule,
   ],
   controllers: [AssistantController, AssistantToolsController],
-  providers: [AssistantService],
+  providers: [AssistantService, AssistantOverview, { provide: APP_INTERCEPTOR, useExisting: AssistantOverview }],
   exports: [AssistantService],
 })
 export class AssistantModule {}

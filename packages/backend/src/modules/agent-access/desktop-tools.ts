@@ -4,7 +4,6 @@ import { toolbarActionIds } from '@runtipi/common/schemas/workspace-layout';
 import type { LookChange } from '@runtipi/common/schemas/look-change';
 import { revisionOf } from '@/common/revision';
 import { isRecord } from '@/common/values';
-import type { LookStep } from '../desktop-preferences/look-changes.service';
 import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { type ToolInput, ToolError } from './agent-input';
@@ -31,12 +30,10 @@ import {
   saveDesk,
   screenOf,
   type State,
-  stepsToUndo,
   tileId,
   undoHint,
   wallpaperView,
   windowsView,
-  withoutStep,
   type Workspace,
 } from './desk';
 
@@ -681,17 +678,6 @@ const changing: Record<string, Look> = {
   },
 };
 
-async function planUndo(api: AgentApi, desk: Desk, input: Input) {
-  for (const step of await stepsToUndo(api, input.change)) {
-    const next = checkedState(withoutStep(desk, step), desk);
-    // Somebody may have put it back by hand already.
-    if (!same(next, { preferences: desk.preferences, home: desk.home })) return { next, undoes: step.undoes ? undefined : step.id };
-  }
-  throw new ToolError(
-    'There is no change of the look left that Orbis AI made and could take back. Read get_desktop and get_home for what is there now, and change it with their tools.',
-  );
-}
-
 const summary = {
   windows: (desk: Desk) => {
     const [all, ...own] = windowsView(desk, desk);
@@ -720,23 +706,19 @@ const summary = {
     };
   },
 };
-const parts = [...Object.keys(summary), 'changes'];
+const parts = Object.keys(summary);
 
 const tools: Record<string, Omit<Tool, 'access'>> = {
   get_desktop: {
     prepares: true,
     title: 'Look at the desktop',
     description:
-      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars, desktop icons, and with changes what can be undone. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and the rest in get_desktop_preferences.',
-    input: { show: { type: 'array', maxItems: parts.length, items: { type: 'string', enum: parts }, description: 'All but changes if left out' } },
+      'How the desktop is set up now: how apps open and where their windows are, wallpaper, bars and desktop icons. Change it with change_windows, set_wallpaper, change_bars and change_desktop_icons. Home is in get_home, colours and the rest in get_desktop_preferences.',
+    input: { show: { type: 'array', maxItems: parts.length, items: { type: 'string', enum: parts }, description: 'All if left out' } },
     run: async ({ show }, { api }) => {
       const wanted = (show ?? Object.keys(summary)) as string[];
       const desk = await readDesk(api);
-      const answer: Input = Object.fromEntries(
-        Object.entries(summary).flatMap(([name, read]) => (wanted.includes(name) ? [[name, read(desk)]] : [])),
-      );
-      if (wanted.includes('changes')) answer.changes = await changesOf(api, desk);
-      return answer;
+      return Object.fromEntries(Object.entries(summary).flatMap(([name, read]) => (wanted.includes(name) ? [[name, read(desk)]] : [])));
     },
   },
   get_home: {
@@ -776,36 +758,12 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
         run: async (input: Input, { api }: { api: AgentApi }) => {
           const desk = await readDesk(api);
           const { next, note } = await plan(desk, input, api);
-          return saveDesk(api, desk, next, { note });
+          return saveDesk(api, desk, next, note);
         },
       },
     ]),
   ),
-  undo_look_change: {
-    title: 'Undo a change of the look',
-    description:
-      'Puts back how it was before the last change you made to windows, bars, Home, wallpaper, icons or desktop preferences. Call it again to go one step further back. What the person changed since then stays where it can.',
-    input: { change: { type: 'string', maxLength: 36, description: 'id from get_desktop with show changes. Left out: the last one.' } },
-    run: async (input, { api }) => {
-      const desk = await readDesk(api);
-      const { next, undoes } = await planUndo(api, desk, input);
-      return saveDesk(api, desk, next, undoes ? { undoes } : {});
-    },
-  },
 };
-
-async function changesOf(api: AgentApi, desk: Desk) {
-  const { steps } = (await api.get('/desktop-preferences/changes')) as { steps: LookStep[] };
-  const undone = new Set(steps.map(({ undoes }) => undoes));
-  return steps.slice(0, 10).map((step) => ({
-    id: step.id,
-    at: new Date(step.at).toISOString(),
-    ...(step.undoes && { undid: step.undoes }),
-    ...(undone.has(step.id) && { undone: true }),
-    values: step.values.map(({ path }) => path.slice(path[0] === 'preferences' ? 1 : 0).join('.')).slice(0, 12),
-    ...(same(withoutStep(desk, step), { preferences: desk.preferences, home: desk.home }) && { no_longer_in_effect: true }),
-  }));
-}
 
 export type LookPlan = { effects: Effect[]; look?: LookChange };
 export async function describeLook(desk: Desk, next: State, note?: string): Promise<LookPlan> {
@@ -832,10 +790,6 @@ export const lookEffects: Record<string, (input: Input, api: AgentApi) => Promis
       },
     ]),
   ),
-  undo_look_change: async (input, api) => {
-    const desk = await readDesk(api);
-    return describeLook(desk, (await planUndo(api, desk, input)).next);
-  },
 };
 
 export const desktopTools: Record<string, Tool> = Object.fromEntries(

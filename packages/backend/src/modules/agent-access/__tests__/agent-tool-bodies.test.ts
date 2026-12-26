@@ -52,6 +52,7 @@ const answers: Record<string, unknown> = {
     info: { urn: app, name: 'Demo', version: '1.0', port: 8080, form_fields: [{ env_variable: 'USERNAME', type: 'text', label: 'Name' }] },
     metadata: { latestVersion: 2 },
   },
+  '/api/app-context': { userSettings: {} },
   '/api/links': { links: [{ id: 1, title: 'Old', url: 'https://a.test', isVisibleOnGuestDashboard: false }] },
   '/api/docker-apps': { apps: [{ id, name: 'Web', powerKey: id, containers: [{ id, name: 'web' }] }] },
   [`/api/user-config/${app}`]: { dockerCompose: null, appEnv: null, isEnabled: true },

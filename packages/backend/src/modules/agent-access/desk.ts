@@ -1,18 +1,20 @@
-import { randomUUID } from 'node:crypto';
 import type { AppLaunchPreferences } from '@runtipi/common/schemas';
 import type { BarsView, HomeTileView, HomeView, IconView, LookChange, WallpaperView, WindowView } from '@runtipi/common/schemas/look-change';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
-import type { WidgetEntry, WidgetPlaceContent, WidgetPlaces } from '@runtipi/common/schemas/widgets';
+import type { WidgetEntry, WidgetPlaceContent, WidgetPlacement, WidgetPlaces } from '@runtipi/common/schemas/widgets';
 import { toolbarActionIds } from '@runtipi/common/schemas/workspace-layout';
+import { type } from 'arktype';
 import { canonicalJson, isRecord } from '@/common/values';
 import type { DesktopPreferences } from '../desktop-preferences/desktop-preferences.service';
-import { type ChangedValue, changedValues, LOOK_STEP_HEADER, type LookStep } from '../desktop-preferences/look-changes.service';
 import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { ToolError } from './agent-input';
 import type { InstalledApp } from './agent-tools';
-import { checkedDesktop, decidedParts, desktop } from './desktop-changes';
+import { HIDDEN } from './agent-secrets';
+import { atPaths, changedValues, checkedDesktop, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
+import { readBack } from './read-back';
+import { validate } from './tool-fields';
 
 export type Workspace = NonNullable<DesktopPreferences['workspace']>;
 export type CardId = Workspace['order'][number];
@@ -22,6 +24,7 @@ export type State = { preferences: Preferences; home: WidgetPlaceContent };
 export type Named = { id: string; name: string };
 export type Desk = State & {
   generation: unknown;
+  revision: string;
   homeRevision: string;
   decided: LookPart[];
   /** A classic theme with a Recycle Bin is in use, so the desktop has icons. */
@@ -71,6 +74,7 @@ export async function readDesk(api: AgentApi): Promise<Desk> {
   return {
     preferences: saved.preferences as Preferences,
     generation: saved.generation,
+    revision: saved.revision,
     home: places.places.home ?? { widgets: [] },
     homeRevision: places.revisions.home,
     decided: theme.parts,
@@ -138,7 +142,7 @@ export const windowsView = ({ preferences: { appLaunch } }: State, desk: Desk): 
     })),
 ];
 
-export function wallpaperView({ preferences }: State): WallpaperView {
+export function wallpaperView({ preferences }: Pick<State, 'preferences'>): WallpaperView {
   const { appearance = {}, wallpaperPreset, wallpaper = '' } = preferences;
   const image = preferences.wallpaperMode === 'custom' ? appearance.wallpaperImage : null;
   return {
@@ -332,85 +336,121 @@ export function checkedState(next: State, desk: Desk): State {
   return { ...next, preferences };
 }
 
-export const undoHint = 'undo_look_change puts it back.';
+export const undoHint = 'To put it back, call the tool in `undo` of the result.';
+
+const stateOf = ({ preferences, home }: State) => ({ preferences, home });
+const homeBack = type({
+  keys: 'string[]',
+  'put?': type('object').as<WidgetPlacement>().array(),
+  'remove?': 'string[]',
+  'order?': 'string[]',
+}).onUndeclaredKey('reject');
+const backSchema = type({ 'preferences?': 'object', 'clear?': 'string[][]', 'home?': homeBack });
+
+/** Everything the interface could save, as a call that takes back what `now` has over `before`. */
+function undoOf(before: State, now: State) {
+  const values = changedValues(before.preferences, now.preferences);
+  const cleared = values.filter((value) => value.before === undefined).map(({ path }) => path);
+  const kept = values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value }));
+  const [was, is] = [before.home.widgets, now.home.widgets];
+  const put = was.filter((one) => !is.some((other) => same(one, other)));
+  const remove = is.filter(({ key }) => !was.some((one) => one.key === key)).map(({ key }) => key);
+  return {
+    tool: 'save_desktop_preferences',
+    arguments: {
+      undo: true,
+      ...(kept.length && { preferences: atPaths(kept) }),
+      ...(cleared.length && { clear: cleared }),
+      ...(!same(before.home, now.home) && {
+        home: {
+          keys: was.map(({ key }) => key),
+          ...(put.length && { put }),
+          ...(remove.length && { remove }),
+          ...(before.home.order && { order: before.home.order }),
+        },
+      }),
+    },
+  };
+}
+/** Widgets that somebody placed since then stay, behind the others. */
+function placedBack({ widgets }: WidgetPlaceContent, { keys, put = [], remove = [], order }: typeof homeBack.infer): WidgetPlaceContent {
+  const here = [...widgets.filter(({ key }) => !remove.includes(key) && !put.some((one) => one.key === key)), ...put];
+  const at = ({ key }: { key: string }) => (keys.includes(key) ? keys.indexOf(key) : keys.length);
+  return { widgets: here.sort((left, right) => at(left) - at(right)), ...(order && { order }) };
+}
+
+/** What save_desktop_preferences was sent, over what is saved. */
+export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: State; note?: string | undefined } {
+  if (JSON.stringify(input).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
+  if (input.undo !== true) {
+    if (input.home !== undefined || input.clear !== undefined) throw new ToolError('home and clear belong to an undo. Change Home with change_home.');
+    if (input.revision !== desk.revision) throw new ToolError('The desktop changed. Read get_desktop_preferences again and send its new revision.');
+    if (!isRecord(input.preferences)) throw new ToolError('Send what changes in preferences.');
+  }
+  const {
+    preferences: sent = {},
+    clear = [],
+    home,
+  } = validate(
+    backSchema,
+    Object.fromEntries(['preferences', 'clear', 'home'].flatMap((key) => (input[key] === undefined ? [] : [[key, input[key]]]))),
+    'Send the arguments of `undo` exactly as the result had them.',
+  ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer };
+  const preferences = desktopChanges(sent, desk.preferences, desk.decided, clear) as Preferences;
+  const ignored = changedValues(withChanges(sent, desk.preferences), preferences).filter(
+    ({ path }) => !clear.some((one) => one.every((key, index) => path[index] === key)),
+  );
+  return {
+    next: { preferences, home: home ? placedBack(desk.home, home) : desk.home },
+    ...(ignored.length && {
+      note: `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with set_theme first.`,
+    }),
+  };
+}
+
+/** The runner keeps 4000 characters of an answer, and an undo that is cut off is worthless. */
+const maximumAnswer = 3800;
+const maximumUndo = 3000;
 
 /** Saves it the way the interface does, reads it again and answers with what is there now. */
-export async function saveDesk(api: AgentApi, desk: Desk, next: State, { undoes, note }: { undoes?: string; note?: string | undefined } = {}) {
+export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: string) {
   const wanted = checkedState(next, desk);
-  const step = [randomUUID(), ...(undoes ? [undoes] : [])].join(' ');
-  const headers = { [LOOK_STEP_HEADER]: step };
+  const asked = changedValues(stateOf(desk), stateOf(wanted));
   const saveHome = (content: WidgetPlaceContent, revision: string) =>
-    api.put('/widgets/places/home', {}, content, { ...headers, 'if-match': revision }) as Promise<{ revision: string }>;
+    api.put('/widgets/places/home', {}, content, { 'if-match': revision }) as Promise<{ revision: string }>;
   const placed = same(wanted.home, desk.home) ? undefined : await saveHome(wanted.home, desk.homeRevision);
   try {
-    await api.put('/desktop-preferences', {}, wanted.preferences, {
-      ...headers,
-      'x-orbis-reset-generation': String(desk.generation),
-      'x-orbis-unsplash-selection': String(desk.preferences.appearance?.wallpaperUnsplash ?? 'none'),
-    });
+    if (!placed || !same(wanted.preferences, desk.preferences))
+      await api.put('/desktop-preferences', {}, wanted.preferences, {
+        'x-orbis-reset-generation': String(desk.generation),
+        'x-orbis-unsplash-selection': String(desk.preferences.appearance?.wallpaperUnsplash ?? 'none'),
+      });
   } catch (error) {
     // Home is kept in two places. One half of a change would be worse than none.
     if (placed) await saveHome(desk.home, placed.revision).catch(() => undefined);
     throw error;
   }
-  const now = await readDesk(api).catch(() => undefined);
-  if (!now) return { verified: false, message: 'Orbis saved this but could not read it again. Read get_desktop or get_home before trying again.' };
-  const missing = changedValues({ preferences: wanted.preferences, home: wanted.home }, { preferences: now.preferences, home: now.home });
-  const changed = !same([desk.preferences, desk.home], [now.preferences, now.home]);
-  return {
-    verified: !missing.length,
+  let now: Desk | undefined;
+  const { verified, changed, message } = await readBack(
+    atPaths(asked.map(({ path, after }) => ({ path, value: after }))),
+    stateOf(desk),
+    async () => {
+      now = await readDesk(api);
+      return stateOf(now);
+    },
+  );
+  if (!now) return { verified, message };
+  const undo = changed ? undoOf(desk, now) : undefined;
+  const fits = undo && JSON.stringify(undo).length <= maximumUndo;
+  const notes = [note, undo && !fits && 'Too much changed at once for an undo. To go back, change it again.'].filter(Boolean).join(' ');
+  const answer = {
+    verified,
     changed,
-    ...(missing.length
-      ? {
-          message: `Not everything was saved as asked: ${missing.map(({ path }) => path.join('.')).join(', ')}. Read it again before trying once more.`,
-        }
-      : !changed && { message: 'It was already like this. It was saved again, and open browsers show it anew.' }),
+    ...(verified && !changed ? { message: 'It was already like this. It was saved again, and open browsers show it anew.' } : message && { message }),
     now: lookRows(desk, now, desk).map(({ label, value }) => `${label}: ${value.split(' → ').at(-1)}`),
-    ...(changed && { undo: undoHint }),
-    ...(note && { note }),
+    ...(fits && { undo }),
+    ...(notes && { note: notes }),
   };
-}
-
-/** The steps that can be taken back, the newest first, or only the one that was asked for. */
-export async function stepsToUndo(api: AgentApi, id?: unknown): Promise<LookStep[]> {
-  const { steps } = (await api.get('/desktop-preferences/changes')) as { steps: LookStep[] };
-  const undone = new Set(steps.map(({ undoes }) => undoes));
-  const found = steps.filter((one) => (id === undefined ? !one.undoes && !undone.has(one.id) : one.id === id));
-  if (found.length || id === undefined) return found;
-  throw new ToolError('This change is not kept any more. Leave change out to take back the last one, or read get_desktop with show changes.');
-}
-
-const text = (value: unknown): value is string[] => Array.isArray(value) && value.every((one) => typeof one === 'string');
-/** Goes back to `before`, and keeps what somebody added or removed since then. */
-function backTo(before: unknown, after: unknown, now: unknown): unknown {
-  if (same(now, after)) return before;
-  if (text(before) && text(after) && text(now)) {
-    const lost = after.filter((one) => !now.includes(one));
-    const added = now.filter((one) => !after.includes(one) && !before.includes(one));
-    return [...before.filter((one) => !lost.includes(one)), ...added];
-  }
-  return before;
-}
-function put(target: Record<string, unknown>, [key = '', ...rest]: string[], change: (now: unknown) => unknown): Record<string, unknown> {
-  const inside = target[key];
-  const value = rest.length ? put(isRecord(inside) ? inside : {}, rest, change) : change(inside);
-  const { [key]: _gone, ...others } = target;
-  return value === undefined ? others : { ...others, [key]: value };
-}
-
-export function withoutStep(state: State, { values }: LookStep): State {
-  const tree = { preferences: state.preferences, widgets: { home: state.home } } as Record<string, unknown>;
-  const next = values.reduce((now, { path, before, after }: ChangedValue) => put(now, path, (value) => widgetsBack(before, after, value)), tree);
-  const { preferences, widgets } = next as { preferences: Preferences; widgets?: { home?: WidgetPlaceContent } };
-  return { preferences, home: widgets?.home ?? { widgets: [] } };
-}
-/** Widgets that a person placed since then stay where they are. */
-function widgetsBack(before: unknown, after: unknown, now: unknown) {
-  const [was, then, is] = [before, after, now].map((one) => (isRecord(one) && Array.isArray(one.widgets) ? (one as WidgetPlaceContent) : undefined));
-  if (!then || !is || same(is, then)) return backTo(before, after, now);
-  const known = new Set([...then.widgets, ...(was?.widgets ?? [])].map(({ key }) => key));
-  const lost = new Set(then.widgets.filter(({ key }) => !is.widgets.some((one) => one.key === key)).map(({ key }) => key));
-  const widgets = [...(was?.widgets ?? []).filter(({ key }) => !lost.has(key)), ...is.widgets.filter(({ key }) => !known.has(key))];
-  const order = backTo(was?.order ?? [], then.order ?? [], is.order ?? []) as string[];
-  return { widgets, ...(order.length && { order }) };
+  while (answer.now.length > 1 && JSON.stringify(answer).length > maximumAnswer) answer.now.pop();
+  return answer;
 }

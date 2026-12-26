@@ -22,7 +22,7 @@ it('opens Jellyfin windows at the size that was asked for, and says what is ther
     verified: true,
     changed: true,
     now: [expect.stringContaining('1200 × 800')],
-    undo: expect.stringContaining('undo_look_change'),
+    undo: { tool: 'save_desktop_preferences', arguments: { undo: true, clear: [['appLaunch', 'apps', 'jellyfin:orbis']] } },
   });
   expect(await launch()).toEqual({ 'jellyfin:orbis': { mode: 'window', bounds: { x: 360, y: 140, width: 1200, height: 800 } } });
 });
@@ -164,9 +164,8 @@ it('shows one disk, makes a card smaller, hides one and resets', async () => {
 
 it('keeps both halves of Home together when one cannot be saved', async () => {
   desk.world.refuse = '/desktop-preferences';
-  await expect(desk.use('change_home', { changes: [{ item: 'clock' }] })).rejects.toThrow('Refused');
+  await expect(desk.use('change_home', { changes: [{ item: 'clock' }, { item: 'jellyfin' }] })).rejects.toThrow('Refused');
   expect((await desk.places.read(1)).places.home?.widgets).toEqual([]);
-  expect(await desk.changes.read(1)).toEqual([]);
 });
 
 it('tells the truth about the bars', async () => {
@@ -199,21 +198,51 @@ it('sets a wallpaper, and refuses one that the theme would hide', async () => {
   await expect(desk.use('set_wallpaper', { picture: 'frost' })).rejects.toThrow('brings its own background');
 });
 
-it('makes it like it was before, step by step, and keeps what a person changed since', async () => {
-  await expect(desk.use('undo_look_change')).rejects.toThrow('no change of the look left');
-  await desk.use('set_wallpaper', { picture: 'ocean' });
-  await desk.use('change_home', { changes: [{ item: 'clock' }, { item: 'jellyfin' }] });
-  const saved = await desk.preferences.read(1);
-  await desk.preferences.write(1, fromPins(saved, [...(saved.workspace?.pinnedApps ?? []), 'vault:orbis']));
-  expect(await desk.use('undo_look_change')).toMatchObject({ verified: true, changed: true });
-  expect((await desk.use('get_home')).pinned_apps).toEqual([{ app: 'vault:orbis', name: 'Vaultwarden' }]);
-  expect(await home()).toHaveLength(4);
-  expect((await desk.use('undo_look_change')).now).toEqual(['Wallpaper: Matches the colours']);
-  await expect(desk.use('undo_look_change')).rejects.toThrow('no change of the look left');
-  const { changes } = await desk.use('get_desktop', { show: ['changes'] });
-  const [last] = changes as { id: string }[];
-  await desk.use('undo_look_change', { change: last?.id });
+it('makes it like it was before, step by step, from the answers alone', async () => {
+  const saved = async () => [await desk.preferences.read(1), (await desk.places.read(1)).places.home ?? { widgets: [] }];
+  const before = await saved();
+  const first = await desk.use('set_wallpaper', { picture: 'ocean' });
+  const second = await desk.use('change_home', { changes: [{ item: 'clock' }, { item: 'disks', size: 'small' }, { item: 'jellyfin' }] });
+  const third = await desk.use('change_home', {
+    changes: [
+      { do: 'remove', item: 'clock' },
+      { item: 'disks', size: 'large' },
+    ],
+  });
+  expect(await desk.undo(third)).toMatchObject({ verified: true, changed: true });
+  expect(await home()).toEqual(expect.arrayContaining(['Clock medium', 'Disks small']));
+  expect((await desk.undo(second)).now).toEqual(expect.arrayContaining(['Clock on Home: Not on Home', 'Apps on Home: None']));
+  const last = await desk.undo(first);
+  expect(last.now).toEqual(['Wallpaper: Matches the colours']);
+  expect(await saved()).toEqual(before);
+  await desk.undo(last);
   expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'ocean' });
+});
+
+it('takes back only what it changed itself', async () => {
+  const answer = await desk.use('change_home', { changes: [{ item: 'clock' }] });
+  await desk.use('change_home', { changes: [{ item: 'disks' }] });
+  const saved = await desk.preferences.read(1);
+  await desk.preferences.write(1, fromPins(saved, ['vault:orbis']));
+  await desk.undo(answer);
+  expect((await home()).filter((name) => /Clock|Disks/.test(name))).toEqual(['Disks medium']);
+  expect((await desk.use('get_home')).pinned_apps).toEqual([{ app: 'vault:orbis', name: 'Vaultwarden' }]);
+});
+
+it('checks the arguments of an undo and keeps them out of other changes', async () => {
+  await expect(desk.use('save_desktop_preferences', { undo: true, home: { widgets: [] } })).rejects.toThrow('exactly as the result had them');
+  await expect(desk.use('save_desktop_preferences', { clear: [['mode']] })).rejects.toThrow('belong to an undo');
+  await expect(desk.use('save_desktop_preferences', { preferences: { density: 'compact' } })).rejects.toThrow('get_desktop_preferences');
+});
+
+it('offers an answer that fits, however much changed', async () => {
+  desk.world.installed.push(
+    ...Array.from({ length: 60 }, (_, index) => app(`a-rather-long-name-${index}:orbis`, `A rather long name ${index}`, 10 + index)),
+  );
+  const answer = await desk.use('change_home', { changes: desk.world.installed.slice(-40).map(({ info }) => ({ item: info.urn })) });
+  expect(JSON.stringify(answer).length).toBeLessThan(4000);
+  expect(await desk.undo(answer)).toMatchObject({ verified: true });
+  expect((await desk.use('get_home')).pinned_apps).toEqual([]);
 });
 const fromPins = (saved: Awaited<ReturnType<typeof desk.preferences.read>>, pinnedApps: string[]) => ({
   ...saved,

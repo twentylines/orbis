@@ -1,13 +1,14 @@
-import { HIDDEN } from './agent-secrets';
+import { serverFields as settings, saveSettings } from './server-settings';
+import { serverAddresses } from './addresses';
+import { hidePaths } from './agent-secrets';
 
 import { isRecord } from '@/common/values';
 import { withoutDecided } from '@runtipi/common/schemas/theme/decides';
-import { drawnPlaces, placeSizes, widgetPlaces } from '@runtipi/common/schemas/widgets';
-import { apiPath } from './agent-api';
-import { ToolError, type ToolInput } from './agent-input';
+import { drawnPlaces, placeSizes, type WidgetPlaceContent, widgetPlaces } from '@runtipi/common/schemas/widgets';
+import { ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
-import { type ChangedValue, changedValues } from '../desktop-preferences/look-changes.service';
-import { changeable, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
+import { readDesk, saveDesk, sentDesk, undoHint } from './desk';
+import { changeable, decidedParts, desktop, used } from './desktop-changes';
 
 type ExternalTool = Omit<Tool, 'access'>;
 const id = { type: 'string', maxLength: 60, pattern: '^[a-z0-9]+(-[a-z0-9]+)*$' } as const;
@@ -42,27 +43,6 @@ function remove(title: string, route: string): ExternalTool {
   };
 }
 
-const settings: ToolInput = {
-  advancedSettings: { type: 'boolean' },
-  allowAutoThemes: { type: 'boolean' },
-  backupBeforeAppUpdate: { type: 'boolean' },
-  eventsTimeout: { type: 'integer', minimum: 1, maximum: 120 },
-  guestDashboard: { type: 'boolean' },
-  logLevel: { type: 'string' },
-  maxBackups: { type: 'integer', maximum: 100 },
-  timeZone: { type: 'string' },
-  themeColor: { type: 'string' },
-  themeBase: { type: 'string' },
-  port: { type: 'integer', minimum: 1, maximum: 65535 },
-  sslPort: { type: 'integer', minimum: 1, maximum: 65535 },
-  listenIp: { type: 'string' },
-  internalIp: { type: 'string' },
-  domain: { type: 'string' },
-  localDomain: { type: 'string' },
-  dnsIp: { type: 'string' },
-  trustedProxyIps: { type: 'string', maxLength: 2048 },
-};
-
 export function requireDrawn(place: unknown) {
   if (!drawnPlaces.some((one) => one === place))
     throw new ToolError(`This version of Orbis shows no widgets there, only on ${drawnPlaces.join(' and ')}. Offer change_home instead.`);
@@ -72,11 +52,24 @@ const tools: Record<string, ExternalTool> = {
   get_server_settings: {
     prepares: true,
     title: 'Read Orbis settings',
-    description: 'General settings, addresses and network options that can be changed using set_server_settings.',
+    description:
+      'General and network settings, addresses, HTTPS ports, DNS, trusted proxies, forward authentication and fields accepted by set_server_settings.',
     run: async (_input, { api }) => {
-      const result = await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' });
+      const [result, platform] = await Promise.all([
+        api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' }),
+        api.get('/system/platform-access').catch(() => null),
+      ]);
       if (!isRecord(result) || !isRecord(result.userSettings)) throw new ToolError('Orbis settings are unavailable.');
-      return Object.fromEntries(Object.entries(result.userSettings).filter(([key]) => Object.hasOwn(settings, key)));
+
+      return {
+        ...Object.fromEntries(
+          Object.entries(result.userSettings)
+            .filter(([key]) => Object.hasOwn(settings, key))
+            .map(([key, value]) => [key, typeof value === 'string' ? hidePaths(value) : value]),
+        ),
+        addresses: serverAddresses(result.userSettings, platform),
+        fields: settings,
+      };
     },
   },
   set_server_settings: {
@@ -85,10 +78,7 @@ const tools: Record<string, ExternalTool> = {
       'Send only changed values from get_server_settings. Network changes can disconnect MCP or change who can reach Orbis. Confirm the new address and recovery plan first. Follow networkChange with network_change.',
     input: settings,
     destructive: true,
-    run: (input, { api }) => {
-      if (!Object.keys(input).length || Object.values(input).includes(HIDDEN)) throw new ToolError('Choose settings with real values.');
-      return api.patch('/user-settings', {}, input);
-    },
+    run: (input, { api }) => saveSettings(input, api),
   },
   get_desktop_preferences: {
     prepares: true,
@@ -98,40 +88,24 @@ const tools: Record<string, ExternalTool> = {
     run: async (_input, { api }) => {
       const { preferences, revision } = await desktop(api);
       const { parts } = await decidedParts(api);
-      return { preferences: withoutDecided(preferences, parts), revision, fields: withoutDecided(changeable, parts) };
+      return { preferences: withoutDecided(used(preferences), parts), revision, fields: withoutDecided(changeable, parts) };
     },
   },
   save_desktop_preferences: {
     title: 'Save desktop preferences',
-    description:
-      'Send the revision from get_desktop_preferences and only what changes, nested as `fields` describes it. The rest stays as it is. Lists replace the saved list. For own colours of backgrounds, surfaces, text or borders make a theme instead, starting with get_theme_guide.',
-    input: { revision, preferences: { type: 'object' } },
-    required: ['revision', 'preferences'],
+    description: `Send the revision from get_desktop_preferences and only what changes, nested as \`fields\` describes it. The rest stays as it is. Lists replace the saved list. For own colours of backgrounds, surfaces, text or borders make a theme instead, starting with get_theme_guide. ${undoHint}`,
+    input: {
+      revision,
+      preferences: { type: 'object' },
+      undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear and home. It needs no revision.' },
+      clear: { type: 'array', maxItems: 200, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 210 } } },
+      home: { type: 'object' },
+    },
     destructive: true,
     run: async (input, { api }) => {
-      const [{ preferences, generation, revision }, { parts }] = await Promise.all([desktop(api), decidedParts(api)]);
-      if (revision !== input.revision) throw new ToolError('The desktop changed. Read get_desktop_preferences again and send its new revision.');
-      if (JSON.stringify(input.preferences).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
-      const sent = input.preferences as Record<string, unknown>;
-      const next = desktopChanges(sent, preferences, parts);
-      const selection = isRecord(preferences.appearance) ? preferences.appearance.wallpaperUnsplash : null;
-      await api.call('PUT', '/api/desktop-preferences', next, {
-        'x-orbis-reset-generation': String(generation),
-        'x-orbis-unsplash-selection': String(selection ?? 'none'),
-      });
-      const paths = (values: ChangedValue[]) => values.map(({ path }) => path.join('.')).join(', ');
-      const ignored = paths(changedValues(withChanges(sent, preferences), next));
-      const now = await desktop(api).catch(() => undefined);
-      const missing = now && paths(changedValues(next, now.preferences).filter(({ before }) => before !== undefined));
-      return {
-        verified: missing === '',
-        now: now && Object.fromEntries(changedValues(preferences, now.preferences).map(({ path, after }) => [path.join('.'), after ?? null])),
-        ...(missing !== '' && {
-          message: `Orbis does not show the new values of ${missing || 'this'}. Read get_desktop_preferences again before you say it is done.`,
-        }),
-        ...(ignored && { ignored: `${ignored}: the current theme decides this. Choose another look with set_theme first.` }),
-        undo: 'undo_look_change puts it back.',
-      };
+      const desk = await readDesk(api);
+      const { next, note } = sentDesk(desk, input);
+      return saveDesk(api, desk, next, note);
     },
   },
   suspend_orbis: power(
@@ -271,7 +245,9 @@ const tools: Record<string, ExternalTool> = {
     destructive: true,
     run: async (input, { api }) => {
       requireDrawn(input.place);
-      return api.call('PUT', apiPath('/widgets/places/:place', input), input.layout, { 'if-match': String(input.revision) });
+      const desk = await readDesk(api);
+      if (input.revision !== desk.homeRevision) throw new ToolError('Home changed. Read get_widget_layout again and send its new revision.');
+      return saveDesk(api, desk, { preferences: desk.preferences, home: input.layout as WidgetPlaceContent });
     },
   },
 };
@@ -290,7 +266,6 @@ export const localSettings = new Set([
   'change_bars',
   'set_wallpaper',
   'change_desktop_icons',
-  'undo_look_change',
 ]);
 export const fullTools: Record<string, Tool> = Object.fromEntries(
   Object.entries(tools).map(([name, tool]) => [name, { ...tool, access: 'full' as const, outside: !localSettings.has(name) }]),

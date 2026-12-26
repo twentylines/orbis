@@ -68,6 +68,14 @@ const info = {
   ],
 };
 
+const officeDesktop = {
+  serverName: 'Office',
+  preset: 'graphite',
+  density: 'compact',
+  appLaunch: { mode: 'window', apps: {} },
+  workspace: { order: ['applications', 'activity', 'storage', 'attention'], hidden: [], wide: [] },
+};
+
 @Controller()
 @UseGuards(AuthGuard)
 class DashboardRoutes {
@@ -109,6 +117,14 @@ class DashboardRoutes {
     return { approved: true, secret: 'hidden-value' };
   }
 
+  @Get('widgets/places')
+  places() {
+    return { places: {}, revisions: { home: 'f'.repeat(32) } };
+  }
+  @Get('widgets')
+  widgets() {
+    return { widgets: [] };
+  }
   @Put('widgets/places/:place')
   layout(@Req() request: Request, @Param('place') place: string, @Body() body: unknown) {
     received(place, request.headers['if-match'], body);
@@ -121,9 +137,14 @@ class DashboardRoutes {
     return { cancelled: true };
   }
 
+  @Get('apps/installed')
+  installedApps() {
+    return { installed: [] };
+  }
+
   @Get('desktop-preferences')
   preferences() {
-    return { serverName: 'Office', preset: 'graphite', density: 'compact' };
+    return officeDesktop;
   }
 
   @Get('desktop-preferences/onboarding')
@@ -533,7 +554,7 @@ it('binds local approvals to a reviewed digest and layout writes to their revisi
   const widget = await call(key, 'install_widget', { id: 'rate', digest, app: 'demo:store', place: 'a' });
   expect(JSON.parse(widget.text)).toEqual({ approved: true, secret: '[hidden]' });
   expect(received).toHaveBeenLastCalledWith('rate', { digest, app: 'demo:store', place: 'a' });
-  const layout = { widgets: [] };
+  const layout = { widgets: [{ key: 'abcdefgh', widget: 'clock', size: 'small' }] };
   const revision = 'f'.repeat(32);
   expect((await call(key, 'set_widget_layout', { place: 'home', revision: '*', layout })).error).toBe(true);
   expect((await call(key, 'set_widget_layout', { place: 'home', revision, layout })).error).toBe(false);
@@ -569,7 +590,7 @@ it('keeps desktop changes tied to the loaded preferences and reset generation', 
   expect((await call(key, 'save_desktop_preferences', { preferences, revision: '0'.repeat(32) })).error).toBe(true);
   expect(received).not.toHaveBeenCalled();
   expect((await call(key, 'save_desktop_preferences', { preferences, revision })).error).toBe(false);
-  expect(received).toHaveBeenCalledExactlyOnceWith('first', preferences);
+  expect(received).toHaveBeenCalledExactlyOnceWith('first', { ...officeDesktop, density: 'comfortable' });
 });
 
 it('saves one desktop change at the first attempt, and explains a wrong one', async () => {
@@ -577,7 +598,7 @@ it('saves one desktop change at the first attempt, and explains a wrong one', as
   const { revision, fields } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
   expect(fields.appLaunch.properties.apps.additionalProperties.properties.bounds.required).toEqual(['height', 'width', 'x', 'y']);
   expect((await call(key, 'save_desktop_preferences', { preferences: { density: 'comfortable' }, revision })).error).toBe(false);
-  expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Office', preset: 'graphite', density: 'comfortable' });
+  expect(received).toHaveBeenCalledExactlyOnceWith('first', { ...officeDesktop, density: 'comfortable' });
   const apps = { 'notes:store': { x: 1, y: 2 } };
   const wrong = await call(key, 'save_desktop_preferences', { preferences: { appLaunch: { mode: 'window', apps } }, revision });
   expect(wrong.error).toBe(true);
@@ -597,11 +618,13 @@ it('leaves out what the theme decides, and keeps it as it was saved', async () =
   decided.push('spacing', 'nonsense');
   try {
     const { preferences, revision } = JSON.parse((await call(key, 'get_desktop_preferences')).text);
-    expect(preferences).toEqual({ serverName: 'Office', preset: 'graphite' });
+    const { density: _decided, ...others } = officeDesktop;
+    const { wide: _unused, ...workspace } = officeDesktop.workspace;
+    expect(preferences).toEqual({ ...others, workspace });
     expect((await call(key, 'save_desktop_preferences', { preferences: { serverName: 'Hall', density: 'comfortable' }, revision })).error).toBe(
       false,
     );
-    expect(received).toHaveBeenCalledExactlyOnceWith('first', { serverName: 'Hall', preset: 'graphite', density: 'compact' });
+    expect(received).toHaveBeenCalledExactlyOnceWith('first', { ...officeDesktop, serverName: 'Hall' });
   } finally {
     decided.length = 0;
   }

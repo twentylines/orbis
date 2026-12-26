@@ -1,3 +1,5 @@
+import { Optional } from '@nestjs/common';
+import { AssistantOverview } from './assistant-overview';
 import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
@@ -136,6 +138,7 @@ export class AssistantService implements OnModuleDestroy {
     encryption: EncryptionService,
     private readonly cluster: ClusterStateService,
     private readonly publishing: ThemePublishingService,
+    @Optional() private readonly overview?: AssistantOverview,
   ) {
     this.rollout = new AssistantRollout(cluster);
     this.runner = new AssistantRunner(mcp, logger, tasks, () => this.apps());
@@ -166,6 +169,7 @@ export class AssistantService implements OnModuleDestroy {
 
   /** Before accounts or conversations are deleted: whatever still works on them ends, and saves nothing afterwards. */
   async forget() {
+    this.overview?.clear();
     await this.store.reset();
     await this.end();
     conversationKeys.revokeAll();
@@ -1258,6 +1262,7 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'current_work')
           return JSON.stringify({
+            dashboard: this.overview?.read(conversation.userId),
             mode: await this.currentMode(conversation),
             steps: message.parts.find((p) => p.type === 'steps')?.steps ?? run.previous?.steps ?? [],
           });

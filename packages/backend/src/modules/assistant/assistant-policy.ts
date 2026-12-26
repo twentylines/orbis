@@ -1,4 +1,5 @@
 import { actionFor } from '../agent-access/orbis-actions';
+import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMode } from '@runtipi/common/schemas/assistant';
 import type { Suggestion } from './assistant-store';
@@ -20,7 +21,7 @@ export function dangerousRequest(input: Record<string, unknown>) {
 
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
-  if (tool === 'publish_theme') return false;
+  if (tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return false;
   if (tool === 'run_orbis_action' && actionFor(input).human) {
     const reduction =
       isRecord(input.body) &&
@@ -70,6 +71,16 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     case 'run_in_app':
       if (dangerous(String(input.command))) return false;
       break;
+    case 'save_desktop_preferences':
+      if (!onlyLook(input)) return false;
+      break;
+    case 'change_windows':
+    case 'change_home':
+    case 'set_widget_layout':
+    case 'change_bars':
+    case 'set_wallpaper':
+    case 'change_desktop_icons':
+    case 'back_up_to_memory_lane':
     case 'write_app_file':
     case 'control_app':
     case 'save_link':

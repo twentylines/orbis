@@ -2,6 +2,7 @@ import { isRecord } from '@/common/values';
 import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { ToolError } from './agent-input';
+import { readBack } from './read-back';
 import type { InstalledApp, Tool } from './agent-tools';
 import { findApp } from './desktop-tools';
 
@@ -204,6 +205,18 @@ function overview(lane: Lane, moments: Moment[], names: Map<string, string>) {
           : 'Nobody has written it down. Show the page with open_page memory-lane.',
     moments_kept: lane.moments.length,
     moments: moments.map((one) => described(one, lane.zone, names)),
+  };
+}
+
+/** A few words for the summary of the server. */
+export function laneSummary(value: Input) {
+  if (value.available !== true || !Array.isArray(value.moments)) return;
+  const lane = value as unknown as Lane;
+  return {
+    last: words(newestFirst(lane.moments)[0]?.at ?? null, lane.zone) ?? 'none',
+    next: words(lane.next, lane.zone) ?? 'none, the schedule is off',
+    ...(running(lane) && { running: true }),
+    ...(trouble(lane) && { problem: trouble(lane)?.reason }),
   };
 }
 
@@ -433,17 +446,24 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
       const before = await readLane(api);
       const wanted = nextSchedule(before, input);
       await send(api, '/schedule', wanted);
-      const now = await readLane(api);
-      const verified = scheduleWords(now.schedule) === scheduleWords(wanted);
+      let now = before;
+      const checked = await readBack({ ...wanted }, before.schedule, async () => {
+        now = await readLane(api);
+        return now.schedule;
+      });
       const wrong = trouble(now);
       const { every, day: weekday, hour, minute } = before.schedule;
       return {
-        verified,
-        now: scheduleWords(now.schedule),
+        ...checked,
+        current: scheduleWords(now.schedule),
         next: words(now.next, now.zone),
-        ...(!verified && { message: `Orbis still has another schedule than ${scheduleWords(wanted)}. Look at get_memory_lane.` }),
-        ...(wrong && every !== 'never' && { but: `${wrong.reason} Until that is solved no backup is made. ${wrong.do}` }),
-        undo: { schedule_memory_lane: { every, time: `${two(hour)}:${two(minute)}`, ...(every === 'week' && { weekday: weekdays[weekday] }) } },
+        ...(wrong && wanted.every !== 'never' && { but: `${wrong.reason} Until that is solved no backup is made. ${wrong.do}` }),
+        ...(checked.changed && {
+          undo: {
+            tool: 'schedule_memory_lane',
+            arguments: { every, time: `${two(hour)}:${two(minute)}`, ...(every === 'week' && { weekday: weekdays[weekday] }) },
+          },
+        }),
       };
     },
   },

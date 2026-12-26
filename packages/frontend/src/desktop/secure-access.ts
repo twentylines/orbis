@@ -1,3 +1,5 @@
+import { secureAccessOrigin } from '@runtipi/common/schemas/addresses';
+export { secureAccessOrigin };
 import { readBoundedText, sendJson } from '@/lib/dashboard-json';
 const applicationPath = /^\/(?:dashboard|apps|app-store|monitor|updates|settings|tasks)(?:[/?#]|$)/;
 
@@ -12,20 +14,6 @@ export function safeReturnTo(value: string | null): string | null {
   try {
     const target = new URL(value, 'https://orbis.invalid');
     return target.origin === 'https://orbis.invalid' && applicationPath.test(target.pathname) ? target.pathname + target.search + target.hash : null;
-  } catch {
-    return null;
-  }
-}
-
-export function secureAccessOrigin(hostname: unknown, sslPort: unknown = 443): string | null {
-  if (typeof hostname !== 'string' || hostname.length > 253 || /[\s/:@?#\\%]/.test(hostname)) return null;
-  if (typeof sslPort !== 'number' || !Number.isInteger(sslPort) || sslPort < 1 || sslPort > 65535) return null;
-  try {
-    const address = new URL(`https://${hostname}`);
-    const host = address.hostname;
-    if (!host.includes('.') || /^[\d.]+$/.test(host) || host.endsWith('.invalid')) return null;
-    if (!host.split('.').every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))) return null;
-    return `https://${host}${sslPort === 443 ? '' : `:${sslPort}`}`;
   } catch {
     return null;
   }

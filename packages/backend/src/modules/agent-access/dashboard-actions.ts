@@ -1,6 +1,7 @@
 import type { ToolInput } from './agent-input';
 
 export type Action = {
+  description?: string;
   method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
   route: string;
   query?: string[];
@@ -152,11 +153,20 @@ export const dashboardActions: Record<string, Action> = {
   cancel_incoming_transfer: send('/system-backups/transfers/requests/incoming/:id/cancel'),
   cancel_outgoing_transfer: send('/system-backups/transfers/requests/outgoing/:id/cancel'),
 
-  account_security: get('/account-security', dashboard),
+  sign_in: get('/auth/sign-in', {
+    description: 'Who can sign in, roles and two-factor status, this account’s passkeys and policy, and guest dashboard access.',
+  }),
+  account_security: get('/account-security', { description: 'Current account backup and restore authentication policy with revision.' }),
+  assistant_status: get('/assistant', {
+    ...dashboard,
+    description: 'Assistant availability, configured programs, models, permissions and preferences.',
+  }),
+  assistant_favourite: put('/assistant/favourites', { program: text, model: text, favourite: flag }, dashboard),
+  sign_out: send('/auth/logout', {}, human),
   set_account_security: put(
     '/account-security',
     { expectedRevision: integer, requireCaptureAuthentication: flag, requireRestoreAuthentication: flag },
-    proof,
+    { ...proof, required: ['expectedRevision'] },
   ),
   change_username: send('/auth/username', { newUsername: text }, { ...dashboard, method: 'PATCH', privateFields: ['password'] }),
   change_password: patch('/auth/password', {}, ['currentPassword', 'newPassword']),

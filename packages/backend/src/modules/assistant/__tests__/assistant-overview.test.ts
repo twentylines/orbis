@@ -1,0 +1,66 @@
+import { fromPartial } from '@total-typescript/shoehorn';
+import { of } from 'rxjs';
+import { expect, it } from 'vitest';
+import { AssistantOverview } from '../assistant-overview';
+
+it('projects a bounded, account-specific summary from existing dashboard reads', () => {
+  const overview = new AssistantOverview(fromPartial({ get: () => ({ internalIp: '10.0.0.7', port: 80 }) } as never));
+  const record = (path: string, value: unknown) => {
+    const request = { method: 'GET', path: '/api/' + path, authMethod: 'session', user: { operator: true, id: 1 } };
+    overview
+      .intercept(fromPartial({ switchToHttp: () => fromPartial({ getRequest: () => request as never }) }), { handle: () => of(value) })
+      .subscribe();
+  };
+  record('apps/installed', {
+    installed: Array.from({ length: 75 }, (_, n) => ({
+      app: { status: 'running', port: 9000 + n, version: 1, config: { LOGIN: 'raw' } },
+      info: { urn: 'demo' + n + ':store' },
+      metadata: { latestVersion: 2 },
+    })),
+  });
+  record('tasks', { tasks: [{ id: 'a', appUrn: 'demo:store', action: 'backup', status: 'failed', error: 'raw' }] });
+  record('desktop-preferences', { preset: 'graphite', wallpaper: 'raw' });
+  record('system-backups', {
+    jobs: [
+      { status: 'succeeded', createdAt: 10 },
+      { status: 'failed', createdAt: 12 },
+    ],
+  });
+  const result = JSON.stringify(overview.read(1));
+  expect(result).toContain('http://10.0.0.7:9000/');
+  expect(result).toContain('graphite');
+  expect(result).toContain('failed');
+  expect(result).toContain('update');
+  expect(result).not.toMatch(/raw|demo30/);
+  expect(Buffer.byteLength(result)).toBeLessThan(4600);
+  expect(overview.read(1)).toMatchObject({ moreApps: true, lastSuccessfulServerBackup: 10 });
+  expect(overview.read(2)).not.toHaveProperty('apps');
+  record('tasks/attention', { keys: ['a:failed:0'] });
+  expect(overview.read(1)).toMatchObject({ warnings: [] });
+  record('desktop-preferences', {
+    preset: 'graphite',
+    wallpaperMode: 'custom',
+    wallpaperPreset: 'ocean',
+    workspace: {
+      order: ['applications', 'activity', 'storage', 'attention'],
+      hidden: ['activity', 'storage', 'attention'],
+      pinnedApps: ['demo1:store'],
+    },
+  });
+  record('widgets/places', { places: { home: { widgets: [{ key: 'abcdefgh', widget: 'clock', size: 'small' }] } } });
+  record('system-backups/history', {
+    available: true,
+    place: { state: 'ready' },
+    zone: { name: 'Europe/Berlin', offsetMinutes: 60 },
+    next: null,
+    moments: [{ id: 'one', at: Date.parse('2026-12-22T01:00:00Z'), apps: [] }],
+  });
+  expect(overview.read(1)).toMatchObject({
+    look: { preset: 'graphite', wallpaper: 'ocean' },
+    home: { tiles: ['Applications', 'clock small'], apps: ['demo1:store'] },
+    memoryLane: { last: 'tue 2026-12-22 02:00', next: 'none, the schedule is off' },
+  });
+  expect(Buffer.byteLength(JSON.stringify(overview.read(1)))).toBeLessThan(4600);
+  overview.clear();
+  expect(overview.read(1)).not.toHaveProperty('apps');
+});

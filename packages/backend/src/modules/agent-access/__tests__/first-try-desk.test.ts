@@ -86,7 +86,7 @@ const tasks: Task[] = [
     asked: 'Make it like it was before',
     steps: [
       ['set_wallpaper', { picture: 'ocean' }],
-      ['undo_look_change', {}],
+      ['undo', {}],
     ],
     ends: async (desk) => expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'match-colours' }),
   },
@@ -134,7 +134,7 @@ it.each(tasks)('$asked', async ({ steps, refused, ends }) => {
   const answers: Values[] = [];
   for (const [tool, input] of steps) {
     if (refused) await expect(desk.use(tool, input)).rejects.toThrow(refused);
-    else answers.push(await desk.use(tool, input));
+    else answers.push(tool === 'undo' ? await desk.undo(answers.at(-1) ?? {}) : await desk.use(tool, input));
   }
   for (const answer of answers) {
     expect(answer.verified).not.toBe(false);
@@ -151,7 +151,7 @@ it('uses an uploaded picture at once and lets go of a removed one', async () => 
   desk.world.picture = 'a'.repeat(64);
   const base64 = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]).toString('base64');
   const uploaded = await desk.use('run_orbis_action', { action: 'upload_wallpaper', body: { name: 'sea.png', base64 } });
-  expect(uploaded).toMatchObject({ verified: true, undo: expect.stringContaining('undo_look_change') });
+  expect(uploaded).toMatchObject({ verified: true, undo: { tool: 'save_desktop_preferences' } });
   expect((await desk.use('get_desktop', { show: ['wallpaper'] })).wallpaper).toMatchObject({ picture: 'uploaded' });
   desk.world.picture = undefined;
   expect(await desk.use('run_orbis_action', { action: 'remove_wallpaper' })).toMatchObject({ verified: true });

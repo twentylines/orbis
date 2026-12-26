@@ -117,6 +117,7 @@ export class AssistantRunner {
       action.state = answer.isError ? 'failed' : 'done';
       action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
       const value = parsed(action.result);
+      if (!answer.isError && isRecord(value) && value.verified === false) action.state = 'unsure';
       const draft = answer.isError ? undefined : draftOf(tool, value);
       if (draft) return draft;
       if (!answer.isError && (hostJob(jobTool(tool, input)) || action.result.includes(startedAsTask))) {

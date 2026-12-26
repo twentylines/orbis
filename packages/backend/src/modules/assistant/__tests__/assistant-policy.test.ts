@@ -97,6 +97,24 @@ it.each([
     expect(automatic(mode, {} as AssistantAction, suggestion, [similarity(suggestion)])).toBe(false);
 });
 
+it.each([
+  ['change_windows', {}, true],
+  ['change_home', {}, true],
+  ['set_widget_layout', {}, true],
+  ['change_bars', {}, true],
+  ['set_wallpaper', {}, true],
+  ['change_desktop_icons', {}, true],
+  ['back_up_to_memory_lane', {}, true],
+  ['save_desktop_preferences', { undo: true, preferences: { appearance: { wallpaperDim: 5 } }, clear: [['appLaunch', 'apps', 'a:b']] }, true],
+  ['save_desktop_preferences', { preferences: { appearance: { textScale: 120 } } }, false],
+  ['save_desktop_preferences', { undo: true, clear: [['powerControl']] }, false],
+  ['schedule_memory_lane', {}, false],
+] as const)('runs %s %j in Auto without asking: %s', (tool, input, runs) => {
+  const suggestion = { tool, input, plan: { effects: [], targets: [] }, era: 'test' } as unknown as Suggestion;
+  expect(automatic('auto', { title: 'x' } as AssistantAction, suggestion, [])).toBe(runs);
+  expect(automatic('ask', { title: 'x' } as AssistantAction, suggestion, [])).toBe(false);
+});
+
 it('lets only a person agree to put an app back without a safety copy', () => {
   const back = (body: Record<string, unknown>): Suggestion => ({
     tool: 'run_orbis_action',

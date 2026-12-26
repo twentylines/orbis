@@ -1,5 +1,4 @@
 import { isRecord } from '@/common/values';
-import { LOOK_STEP_HEADER, LookChangesService } from '../desktop-preferences/look-changes.service';
 import { AuthGuard } from '@/modules/auth/auth.guard';
 import {
   BadRequestException,
@@ -65,7 +64,6 @@ export class WidgetsController {
     private readonly own: OwnSourcesService,
     private readonly places: WidgetPlacesService,
     private readonly themes: WidgetThemesService,
-    private readonly changes: LookChangesService,
   ) {}
 
   @Get()
@@ -104,17 +102,8 @@ export class WidgetsController {
   }
 
   @Put('places/:place')
-  savePlace(
-    @Req() request: Request,
-    @Param('place') place: string,
-    @Body() body: unknown,
-    @Headers('if-match') loaded?: string,
-    @Headers(LOOK_STEP_HEADER) step?: string,
-  ) {
-    const { id } = person(request);
-    const record = (before: unknown, after: unknown) =>
-      this.changes.record(id, step, { widgets: { [place]: before } }, { widgets: { [place]: after } });
-    return this.places.save(id, place, body, loaded, request.agent ? record : undefined);
+  savePlace(@Req() request: Request, @Param('place') place: string, @Body() body: unknown, @Headers('if-match') loaded?: string) {
+    return this.places.save(person(request).id, place, body, loaded);
   }
 
   @Post('check')

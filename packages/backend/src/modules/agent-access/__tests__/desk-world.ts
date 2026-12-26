@@ -6,7 +6,6 @@ import type { WidgetEntry } from '@runtipi/common/schemas/widgets';
 import type { ConfigurationService } from '@/core/config/configuration.service';
 import type { LoggerService } from '@/core/logger/logger.service';
 import { DesktopPreferencesService } from '../../desktop-preferences/desktop-preferences.service';
-import { LOOK_STEP_HEADER, LookChangesService } from '../../desktop-preferences/look-changes.service';
 import { WidgetPlacesService } from '../../widgets/widget-places.service';
 import type { AgentApi } from '../agent-api';
 import { planOf } from '../agent-effects';
@@ -29,11 +28,9 @@ export async function deskWorld() {
   const logger = fromAny<LoggerService, object>({ error: () => undefined });
   const preferences = new DesktopPreferencesService(config);
   const places = new WidgetPlacesService(config, logger);
-  const changes = new LookChangesService(config, logger);
   const world = {
     preferences,
     places,
-    changes,
     decides: [] as string[],
     bin: false,
     picture: undefined as string | undefined,
@@ -108,8 +105,6 @@ export async function deskWorld() {
         return preferences.read(1);
       case '/desktop-preferences/onboarding':
         return { complete: true };
-      case '/desktop-preferences/changes':
-        return { steps: await changes.read(1) };
       case '/desktop-preferences/wallpaper/info':
         return world.picture ? { available: true, hash: world.picture } : { available: false };
       case '/themes/mine':
@@ -145,15 +140,8 @@ export async function deskWorld() {
   const put = async (route: string, _values: unknown, body: unknown, headers: Record<string, string> = {}) => {
     if (world.refuse === route) throw new Error('Refused');
     world.writes.push(route);
-    const step = headers[LOOK_STEP_HEADER];
-    if (route === '/desktop-preferences')
-      return preferences.write(1, fromAny(body), 'none', headers['x-orbis-unsplash-selection'], (before, after) =>
-        changes.record(1, step, { preferences: before }, { preferences: after }),
-      );
-    const place = route.split('/').at(-1) ?? '';
-    return places.save(1, place, body, headers['if-match'], (before, after) =>
-      changes.record(1, step, { widgets: { [place]: before } }, { widgets: { [place]: after } }),
-    );
+    if (route === '/desktop-preferences') return preferences.write(1, fromAny(body), 'none', headers['x-orbis-unsplash-selection']);
+    return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
   const api = fromPartial<AgentApi>({
     get,
@@ -169,19 +157,26 @@ export async function deskWorld() {
             : put(route, {}, {}),
   });
   const context = fromAny<Parameters<(typeof agentTools)[string]['run']>[1], object>({ api, inside: true });
+  /** What the assistant does: the plan a person sees, and then the change itself. */
+  const use = async (name: string, input: Values = {}): Promise<Values> => {
+    const tool = agentTools[name];
+    if (!tool) throw new Error(`No tool ${name}`);
+    checkInput(input, tool.input ?? {}, tool.required);
+    if (tool.prepares !== true) await planOf(name, input, api);
+    return (await tool.run(input, context)) as Values;
+  };
   return {
     ...world,
     world,
     lane,
     files,
     api,
-    /** What the assistant does: the plan a person sees, and then the change itself. */
-    use: async (name: string, input: Values = {}): Promise<Values> => {
-      const tool = agentTools[name];
-      if (!tool) throw new Error(`No tool ${name}`);
-      checkInput(input, tool.input ?? {}, tool.required);
-      if (tool.prepares !== true) await planOf(name, input, api);
-      return (await tool.run(input, context)) as Values;
+    use,
+    /** Runs the call that an answer offers to take it back, as it came out of the text of the answer. */
+    undo: (answer: Values) => {
+      const { undo } = JSON.parse(JSON.stringify(answer)) as { undo?: { tool: string; arguments: Values } };
+      if (!undo) throw new Error('Nothing to undo');
+      return use(undo.tool, undo.arguments);
     },
     plan: (name: string, input: Values = {}) => planOf(name, input, api),
   };

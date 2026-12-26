@@ -1,4 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { fromPartial } from '@total-typescript/shoehorn';
+import { approval } from '../../assistant/assistant-approval';
 import { ToolError } from '../agent-input';
 import { deskWorld } from './desk-world';
 
@@ -126,10 +128,10 @@ it('changes only the named part of the schedule and can be set back', async () =
   expect((await desk.plan('schedule_memory_lane', { every: 'day', time: '02:00' })).effects[0]?.value).toBe('Off → Every day at 02:00');
   expect(await desk.use('schedule_memory_lane', { every: 'day', time: '02:00' })).toMatchObject({
     verified: true,
-    now: 'Every day at 02:00',
-    undo: { schedule_memory_lane: { every: 'never', time: '03:00' } },
+    current: 'Every day at 02:00',
+    undo: { tool: 'schedule_memory_lane', arguments: { every: 'never', time: '03:00' } },
   });
-  expect(await desk.use('schedule_memory_lane', { weekday: 'sunday' })).toMatchObject({ now: 'Every Sunday at 02:00' });
+  expect(await desk.use('schedule_memory_lane', { weekday: 'sunday' })).toMatchObject({ current: 'Every Sunday at 02:00' });
   desk.writes.length = 0;
   expect(await desk.use('schedule_memory_lane', { weekday: 'sunday' })).toMatchObject({ verified: true });
   expect(desk.writes).toHaveLength(1);
@@ -152,6 +154,25 @@ it('puts an app or one file back only after the check that the person saw', asyn
   expect(await desk.use('get_memory_lane')).toMatchObject({
     putting_back: { cancel: { run_orbis_action: { action: 'cancel_system_restore', params: { id: 'back-1' } } } },
   });
+});
+
+it('says plainly on the card when nothing can bring the data back', async () => {
+  const body = { moment: 'yest-2', app: 'immich:orbis' };
+  const input = { action: 'memory_lane_restore_app', body };
+  const card = async (sent: Values) => {
+    const plan = await desk.plan('run_orbis_action', sent);
+    return approval('one', { tool: 'run_orbis_action', input: sent, plan, era: 'test' }, fromPartial({}), desk.api);
+  };
+  const { effects } = (await card(input)).approval ?? {};
+  expect(effects?.warnings.join(' ')).not.toContain('no way back');
+  const post = desk.api.post;
+  desk.api.post = async (...sent) => ({ ...((await post(...sent)) as Values), withoutSafety: true });
+  await expect(card(input)).rejects.toThrow('acceptWithoutSafety');
+  const unsafe = await card({ ...input, body: { ...body, acceptWithoutSafety: true } });
+  expect(unsafe.approval?.effects.warnings).toContain(
+    'There is no way back. Orbis cannot make a safety copy, so what is there now is lost for good.',
+  );
+  expect(unsafe).toMatchObject({ destructive: true });
 });
 
 it('keeps the reason of the server and adds the next step', async () => {

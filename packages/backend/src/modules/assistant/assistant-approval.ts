@@ -236,7 +236,9 @@ export async function approval(
     (named && (restart || ['change_password', 'change_username'].includes(String(input.action)))) ||
     Boolean(power) ||
     (tool === 'set_server_settings' &&
-      ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'dnsIp', 'trustedProxyIps'].some((key) => key in input)) ||
+      ['port', 'sslPort', 'listenIp', 'internalIp', 'domain', 'localDomain', 'forwardAuthUrl', 'dnsIp', 'trustedProxyIps'].some(
+        (key) => key in input,
+      )) ||
     ['restart_server', 'install_orbis_update', 'activate_theme', 'change_network', 'sign_out'].includes(tool);
   const dataLoss =
     !!named?.loss ||
@@ -254,8 +256,10 @@ export async function approval(
   else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
   if (tool === 'back_up_to_memory_lane') warnings.push('Each app stops for a moment while it is saved.');
   if (input.action === 'memory_lane_restore_app') warnings.push('The app stops for a moment.');
-  if (dataLoss) warnings.push('Data will be deleted or replaced.');
-  if (irreversible) warnings.push('Orbis cannot undo this automatically.');
+  const lost = details.some(({ label, value }) => label === 'Safety copy' && value.startsWith('None'));
+  if (lost) warnings.push('There is no way back. Orbis cannot make a safety copy, so what is there now is lost for good.');
+  else if (dataLoss) warnings.push('Data will be deleted or replaced.');
+  if (irreversible && !lost) warnings.push('Orbis cannot undo this automatically.');
   if (!access.complete) warnings.push('Orbis could not verify all network and folder access.');
   const effects = { restart, downtime, dataLoss, irreversible, disconnect, warnings };
   const revision = revisionOf({ tool, input, plan, target, state, access, changes });
