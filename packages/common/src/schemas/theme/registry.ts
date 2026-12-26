@@ -66,7 +66,7 @@ type Part = {
 export type PartAttribute = 'action' | 'target' | 'for' | 'by' | 'folds' | (typeof blockAttributes)[number];
 export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
 
-export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant', 'search'] as const;
+export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant', 'search', 'bin'] as const;
 export type PageName = (typeof pages)[number];
 
 type Module = { kind: ModuleKind; page?: PageName | 'app'; label: string; about: string };
@@ -82,6 +82,8 @@ const tasks = (label: string, about: string) => ({ kind: 'collection', page: 'ta
 const assistant = (label: string, about: string) => ({ kind: 'collection', page: 'assistant', label, about }) as const;
 
 const search = (label: string, about: string) => ({ kind: 'collection', page: 'search', label, about }) as const;
+
+const bin = (label: string, about: string) => ({ kind: 'collection', page: 'bin', label, about }) as const;
 
 /** The pieces pages are made of. Each page lists the same names with what they render. */
 export const modules = {
@@ -162,13 +164,17 @@ export const modules = {
     'Results',
     'Apps, pages, settings, commands and calculations that fit, as list.item with icon, label and detail. One click does it.',
   ),
+  'bin.icons': bin('Removed icons', 'The icons somebody took off the desktop, each with a button that puts it back.'),
 } as const satisfies Record<string, Module>;
 export type ModuleName = keyof typeof modules;
 
 /** The pages with every category that can open as a window of its own, and the page of one app. */
-type CategoryName = Exclude<ModuleName, `home.${string}` | `apps.${string}` | `app.${string}` | `assistant.${string}` | `search.${string}`>;
+type CategoryName = Exclude<
+  ModuleName,
+  `home.${string}` | `apps.${string}` | `app.${string}` | `assistant.${string}` | `search.${string}` | `bin.${string}`
+>;
 export const categoryNames = (Object.keys(modules) as ModuleName[]).filter(
-  (name): name is CategoryName => !/^(?:home|apps?|assistant|search)\./.test(name),
+  (name): name is CategoryName => !/^(?:home|apps?|assistant|search|bin)\./.test(name),
 );
 export type PageTemplate = `page.${PageName | CategoryName | 'app'}`;
 export const pageTemplates: readonly PageTemplate[] = [...pages, 'app' as const, ...categoryNames].map((name) => `page.${name}` as const);
@@ -187,6 +193,7 @@ const otherTemplates = [
   'menu.desktop',
   'menu.taskbar',
   'menu.window',
+  'menu.icon',
   'widget',
 ] as const;
 export type TemplateName = (typeof otherTemplates)[number] | PageTemplate;
@@ -228,7 +235,7 @@ export const templatesToCome: readonly TemplateName[] = [];
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
 const themeOnly = signedIn.filter((name) => name !== 'widget');
-export const menuTemplates = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as const satisfies readonly TemplateName[];
+export const menuTemplates = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window', 'menu.icon'] as const satisfies readonly TemplateName[];
 
 export const pieces = {
   icon: 'Its picture.',
@@ -350,7 +357,7 @@ const start = ['start'] as const;
 const ending = ['power'] as const;
 const bars = ['shell', 'start'] as const;
 const frame = ['window'] as const;
-const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window'] as const;
+const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window', 'menu.icon'] as const;
 const anywhere = templateNames;
 const inPages = pageTemplates;
 const inWindows = [...frame, ...pageTemplates] as const;
@@ -372,7 +379,8 @@ const named = {
   wallpaper: { about: 'The background picture and its tint.' },
   'desktop.icons': { about: 'The area that holds the icons of the desktop.', template: { in: shell } },
   'desktop.icon': {
-    about: 'One icon on the desktop.',
+    about:
+      'One icon on the desktop. With one that opens the page bin, icons can be moved, new apps get one, and an icon dropped there or deleted goes into the Recycle Bin.',
     states: ['selected', 'dragging', 'app', 'link', ...status],
     pieces: ['icon', 'label'],
     template: { in: shell, control: true, attributes: ['action', 'target'] },
@@ -539,6 +547,12 @@ const named = {
     essential: true,
   },
   'dialog.close': { about: 'Closes the dialog.', essential: true },
+  gallery: {
+    about: 'The panel beside Home while it is edited: everything that can be added, with a search field.',
+    pieces: ['title'],
+    essential: true,
+  },
+  'gallery.item': { about: 'One tile, widget or app in it, with its name.', essential: true },
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
@@ -837,6 +851,7 @@ const ask = ['question'] as const;
 const ofApp = ['menu.app', 'page.app'] as const;
 const onApp = ['page.app'] as const;
 const ofWindow = ['menu.window'] as const;
+const ofIcon = ['menu.icon'] as const;
 const ofTask = ['progress'] as const;
 export const taskStateNames = ['running', 'cancelling', 'done', 'cancelled', 'failed'] as const;
 
@@ -866,6 +881,14 @@ export const data = {
   'app.step': { type: 'text', in: ofApp, about: 'What Orbis is doing with it now, for example "Downloading images". Absent otherwise.' },
   'app.percent': { type: 'percent', in: ofApp, about: 'How far that is. Absent while it is not known.' },
   'app.pinned': { type: 'flag', in: ofApp, about: 'The account has pinned it.' },
+  'app.desktop': { type: 'flag', in: ['menu.app'], about: 'Its icon stands on the desktop.' },
+  'app.here': { type: 'flag', in: ['menu.app'], about: 'The menu belongs to its icon on the desktop.' },
+  'icon.title': { type: 'text', in: ofIcon, about: 'The name of the icon this is about.' },
+  'icon.fixed': { type: 'flag', in: ofIcon, about: 'It opens a page of Orbis, so it always stays on the desktop.' },
+  'icon.bin': { type: 'flag', in: ofIcon, about: 'It is the Recycle Bin.' },
+  'icon.removed': { type: 'flag', in: ofIcon, about: 'It lies in the Recycle Bin.' },
+  'bin.full': { type: 'flag', in: themeOnly, about: 'Icons lie in the Recycle Bin.' },
+  'bin.count': { type: 'number', in: themeOnly, about: 'How many icons lie in the Recycle Bin.' },
   'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
   'app.detail': { type: 'text', in: onApp, about: 'What it is, in one line.' },
   'app.latest': { type: 'text', in: onApp, about: 'The version it can be updated to. Absent when it is current.' },
@@ -1028,7 +1051,18 @@ export const lists = {
     fields: { ...appFields, level: 'level', off: 'flag' },
   },
   results: { about: 'What search.field finds.', limit: 40, fields: { title: 'text', icon: 'image', detail: 'text' } },
-  pinned: { about: 'Apps the account has pinned.', limit: 60, fields: appFields },
+  pinned: {
+    about:
+      'Apps the account has pinned. As icons of the desktop they come with every app installed since this look was first used, and without the ones in the Recycle Bin.',
+    limit: 200,
+    fields: appFields,
+  },
+  bin: {
+    about: 'The icons in the Recycle Bin, the latest first.',
+    in: inPages,
+    limit: 500,
+    fields: { title: 'text', icon: 'image', detail: 'text', category: 'text', deleted: 'date' },
+  },
   frequent: { about: 'Apps opened in this browser, the latest first.', limit: 20, fields: appFields },
   categories: {
     about: 'Categories that have an installed app. In a page the categories of that page, to open with open-page.',
@@ -1146,6 +1180,7 @@ export const shellLists: readonly ListName[] = [
   'sensors',
   'catalogue',
   'servers',
+  'bin',
 ];
 /** Lists whose entries are apps. An action for an app needs no target inside them. */
 export const appLists: readonly string[] = ['apps', 'pinned', 'frequent', 'running'];
@@ -1155,6 +1190,7 @@ export const targetLists: Record<string, readonly string[]> = {
   link: ['links'],
   server: ['servers'],
   task: ['tasks'],
+  icon: ['bin'],
   'page or module': ['pages', 'categories'],
 };
 
@@ -1198,7 +1234,11 @@ export const actions = {
   'turn-off': { target: null, in: ending, about: 'Turns off what power.target names. Prefer it here to turn-off-orbis and turn-off-server.' },
   'confirm-choice': { target: null, in: ['power'], about: 'Does what <slot name="choice"/> shows.' },
   cancel: { target: null, in: ['power'], about: 'Closes this box.' },
-  'orbis-look': { target: null, about: 'Goes back to the look of Orbis. Always reachable, also when no template places it.' },
+  'orbis-look': {
+    target: null,
+    about:
+      'Goes back to the look of Orbis. Always reachable, also when no template places it. With it in menu.desktop.html, pressing Esc three times no longer offers the way back.',
+  },
   'open-sentinel': { target: null, about: 'Opens Sentinel. Always reachable, also when no template places it.' },
   'show-desktop': { target: null, about: 'Minimises every window, or brings them back.' },
   'cascade-windows': { target: null, about: 'Lays the open windows on top of each other, each a little further down.' },
@@ -1234,6 +1274,20 @@ export const actions = {
     target: 'order',
     in: onDesktop,
     about: 'Orders the desktop icons of apps: name, type, or default for the order they were pinned in.',
+  },
+  'open-icon': { target: null, in: ofIcon, about: 'Opens what this icon stands for.' },
+  'show-icon': { target: 'icon', in: ['menu.app'], about: 'Puts the icon of this app on the desktop. In menu.app it can stand for pin-app.' },
+  'delete-icon': {
+    target: 'icon',
+    in: ['menu.app', 'menu.icon'],
+    about: 'Moves this icon from the desktop to the Recycle Bin after a question. The app stays installed. In menu.app it can stand for unpin-app.',
+  },
+  'restore-icon': { target: 'icon', in: ['menu.icon', 'page.bin'], about: 'Puts an icon back where it was on the desktop.' },
+  'restore-all-icons': { target: null, in: ['page.bin'], about: 'Puts every icon back. [disabled] while the Recycle Bin is empty.' },
+  'empty-bin': {
+    target: null,
+    in: ['menu.icon', 'page.bin'],
+    about: 'Forgets the icons in the Recycle Bin after a question. No app is uninstalled. [disabled] while it is empty.',
   },
   'toggle-sounds': { target: null, about: 'Turns the sounds on or off for this browser.' },
   'open-server': { target: 'server', about: 'Opens a paired server. Only inside <repeat items="servers">.' },

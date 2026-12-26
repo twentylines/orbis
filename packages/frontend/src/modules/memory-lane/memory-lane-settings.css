@@ -26,7 +26,7 @@
   top: 0;
   z-index: 4;
   display: grid;
-  grid-template-rows: 40px 40px;
+  grid-auto-rows: minmax(40px, auto);
   row-gap: 8px;
   padding: 11px;
   overflow: hidden;
@@ -48,6 +48,36 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+.mls-result {
+  padding: 4px 4px 4px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-warning) 14%, transparent);
+}
+.mls-result p {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 1.4;
+}
+.mls-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--desktop-muted);
+  cursor: pointer;
+}
+.mls-dismiss:hover {
+  background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
+  color: var(--desktop-ink);
 }
 .mls-row > .ml-tile {
   flex: none;
@@ -117,6 +147,8 @@
   font-weight: 500;
 }
 .mls-chip > span {
+  margin-block: -4px;
+  padding-block: 4px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -167,6 +199,7 @@
   margin-bottom: 0;
 }
 .mls-link {
+  flex: none;
   justify-self: start;
   padding: 0;
   border: 0;
@@ -248,10 +281,7 @@
   font-size: 0.875rem;
 }
 .mls-key {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-  align-items: center;
+  display: block;
   min-height: 40px;
   box-sizing: border-box;
   padding: 8px 12px;
@@ -259,8 +289,25 @@
   background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
   font-family: var(--tblr-font-monospace, ui-monospace, monospace);
   font-size: 1rem;
+  line-height: 24px;
   letter-spacing: 0.04em;
   user-select: all;
+}
+.mls-key > span {
+  position: relative;
+  display: inline-block;
+  margin-inline-end: 12px;
+}
+.mls-key > span:last-child {
+  margin-inline-end: 0;
+}
+.mls-key-dash {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
 }
 .mls-key-row .mls-key {
   flex: 1;

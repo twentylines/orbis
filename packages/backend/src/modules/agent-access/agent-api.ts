@@ -1,6 +1,6 @@
 import { isRecord } from '@/common/values';
 import { agentTickets, type TicketAgent } from './agent-tickets';
-import { ToolError } from './agent-input';
+import { notUnderstood, ToolError } from './agent-input';
 
 type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 type Query = Record<string, string | number | undefined>;
@@ -16,6 +16,13 @@ export function apiPath(route: string, values: Record<string, unknown> = {}, que
   const search = new URLSearchParams();
   for (const [name, value] of Object.entries(query)) if (value !== undefined) search.set(name, String(value));
   return `/api${path}${search.size ? `?${search}` : ''}`;
+}
+
+function explained(status: number, message: string) {
+  const lines = message.split('\n').filter(Boolean);
+  const checked = /^(?:[\w$-]+|\[[^\]]+\])(?:\.[\w$-]+|\[[^\]]+\])* must (?:be|have|match) .*[^.]$/;
+  if (status !== 400 || !lines.length || !lines.every((line) => checked.test(line))) return message;
+  return notUnderstood(lines);
 }
 
 export class AgentApi {
@@ -57,7 +64,7 @@ export class AgentApi {
     if (response.ok) return answer;
     const message = isRecord(answer) && typeof answer.message === 'string' ? answer.message : `Orbis refused this request (${response.status}).`;
     const values = isRecord(answer) && isRecord(answer.intlParams) ? (answer.intlParams as Record<string, string>) : undefined;
-    throw new ToolError(this.translate(message, values));
+    throw new ToolError(explained(response.status, this.translate(message, values)));
   }
 
   get(route: string, values?: Record<string, unknown>, query?: Query) {

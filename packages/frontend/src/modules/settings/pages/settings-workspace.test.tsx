@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { DialogContent, DialogVisibilityContext } from '@/components/ui/Dialog/Dialog';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
-import { SettingsPanel, SettingsSearch, SettingsWorkspace } from './settings-workspace';
+import { SettingsPanel, SettingsSearch, SettingsWorkspace, settingsModules } from './settings-workspace';
 import { SettingsDirtyIndicator, SettingsSaveProvider, settingsHeaderActionPortal } from './settings-save';
 import { settingsCatalogue, settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
 
@@ -69,6 +69,20 @@ test('Memory Lane has an accessible panel name without repeating the category he
   expect(markup).toContain('backups content');
   expect(markup).not.toContain('updates content');
   expect(markup).not.toContain('Time Machine');
+});
+
+test('somebody who is not an operator sees no Memory Lane at all', () => {
+  const panels = Object.fromEntries(settingsSections.map(({ id }) => [id, <div key={id}>{id} content</div>])) as Record<
+    SettingsSection,
+    React.ReactNode
+  >;
+  const markup = renderToStaticMarkup(
+    <SettingsWorkspace current="general" access={{ operator: false }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
+  );
+  expect(markup).not.toContain('Memory Lane');
+  expect(markup).not.toContain('backups content');
+  expect(settingsModules({ operator: false }, panels).find(({ id }) => id === 'backups')?.available).toBe(false);
+  expect(settingsModules({ operator: true }, panels).find(({ id }) => id === 'backups')?.available).toBe(true);
 });
 
 function DialogVisibilityProbe() {

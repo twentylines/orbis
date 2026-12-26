@@ -188,7 +188,19 @@ impl Lab {
             arguments.push(&image);
             assert!(!podman(&arguments).is_empty(), "{name}");
         }
-        bystander(&["run", "-d"], "lab-app");
+        bystander(
+            &[
+                "run",
+                "-d",
+                "--network",
+                "runtipi_tipi_main_network",
+                "--label",
+                "runtipi.managed=true",
+                "--label",
+                "runtipi.appurn=lab:store",
+            ],
+            "lab-app",
+        );
         fs::create_dir_all(self.place.command.parent().unwrap()).unwrap();
         fs::write(&self.place.command, "old command").unwrap();
         fs::write(self.place.units.join("orbis-sentinel.service"), "old unit").unwrap();
@@ -232,7 +244,14 @@ impl Lab {
     fn ids(&self) -> Vec<String> {
         [DATABASE, CORE, PROXY, "lab-app"]
             .iter()
-            .map(|name| podman(&["inspect", "-f", "{{.Id}} {{.State.Status}}", name]))
+            .map(|&name| {
+                let format = if name == "lab-app" {
+                    "{{.Id}} {{.State.Status}} {{.State.StartedAt}}"
+                } else {
+                    "{{.Id}} {{.State.Status}}"
+                };
+                podman(&["inspect", "-f", format, name])
+            })
             .collect()
     }
 
@@ -402,6 +421,7 @@ fn installs_over_anything_and_always_ends_with_a_working_version() {
     // The same version again repairs a missing service and leaves the rest of the data alone.
     podman(&["rm", "-f", "-t", "0", CORE]);
     lab.install(&units, &good, "again").unwrap();
+    assert_eq!(lab.ids()[3], before[3], "reinstalling never restarted the app");
     assert!(podman(&["exec", CORE, "env"]).contains("ORBIS_VERSION=v9.0.1"));
 
     clear();

@@ -321,8 +321,8 @@ export function OrbisIntegration() {
       <IntegrationHead
         id="orbis-integration-heading"
         icon={<IconDeviceLaptop size={22} aria-hidden="true" />}
-        title="Other AI apps"
-        about="Let Claude Code, Codex or Cursor on your own computer look after this server."
+        title="MCP server"
+        about="Connect Claude Code, Codex or Cursor on your own computer to this server."
       >
         <Button ref={connectButton} type="button" aria-label="Connect an AI app" onClick={() => setConnecting(true)}>
           Connect

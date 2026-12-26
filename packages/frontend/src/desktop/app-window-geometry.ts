@@ -17,7 +17,7 @@ type Gesture = {
   edge: ResizeEdge;
   bounds: DesktopWindowBounds;
   changed?: boolean;
-  pointer?: { id: number; x: number; y: number };
+  pointer?: { id: number; x: number; y: number; holder: HTMLElement };
   translation?: HTMLElement;
 };
 
@@ -72,7 +72,10 @@ export function useAppWindowGeometry({
     (keepTranslation = false) => {
       cancelAnimationFrame(pending.current);
       pending.current = 0;
+      const held = gesture.current?.pointer;
       gesture.current = null;
+      // While the pointer is held, the browser keeps showing the cursor of the edge.
+      if (held?.holder.hasPointerCapture?.(held.id)) held.holder.releasePointerCapture(held.id);
       latest.current = null;
       target.current = null;
       if (!keepTranslation) clearTranslation();
@@ -171,7 +174,7 @@ export function useAppWindowGeometry({
           const fraction = Math.max(0, Math.min(1, (event.clientX - bounds.x) / bounds.width));
           gesture.current.bounds = clampAppBounds({ ...restored, x: event.clientX - restored.width * fraction, y: bounds.y }, area);
         }
-        gesture.current.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY };
+        gesture.current.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, holder: event.currentTarget };
         if (kind === 'move' && mode === 'floating' && globalThis.CSS?.supports('translate', '1px 1px')) {
           gesture.current.translation = moveTarget.current ?? undefined;
         }
@@ -192,7 +195,6 @@ export function useAppWindowGeometry({
     onPointerUp: (event: PointerEvent<HTMLElement>) => {
       if (gesture.current?.pointer?.id !== event.pointerId) return;
       finish(true);
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
     },
     onPointerCancel: () => finish(false),
     onLostPointerCapture: () => {

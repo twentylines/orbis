@@ -75,16 +75,18 @@ export const flickTarget = (position: number, velocity: number, count: number) =
 
 export type Target = { moment: string; app: string | null; path?: string };
 
+/** `unsafe` says the person agreed to go back although Orbis cannot keep a safety copy first. */
 export type PutBack =
   | { step: 'what'; target: Target }
   | { step: 'checking'; target: Target }
   | { step: 'check-failed'; target: Target; reason: string }
-  | { step: 'ready'; target: Target; check: HistoryCheck }
-  | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean }
-  | { step: 'adding'; target: Target; check: HistoryCheck }
-  | { step: 'going'; target: Target; check: HistoryCheck; added?: boolean }
+  | { step: 'ready'; target: Target; check: HistoryCheck; unsafe?: boolean }
+  /** `stale` is a check the server no longer accepts before its time ran out, for example after Orbis restarted. */
+  | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean; stale?: boolean }
+  | { step: 'adding'; target: Target; check: HistoryCheck; unsafe?: boolean }
+  | { step: 'going'; target: Target; check: HistoryCheck; added?: boolean; unsafe?: boolean }
   /** With a check that is still good, the same confirmation can be tried again, for example after a wrong password. */
-  | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string; added?: boolean }
+  | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string; added?: boolean; unsafe?: boolean }
   | { step: 'started'; target: Target; check: HistoryCheck };
 
 export type PutBackEvent =
@@ -93,6 +95,7 @@ export type PutBackEvent =
   | { type: 'checked'; check: HistoryCheck; now: number }
   | { type: 'check-failed'; reason: string }
   | { type: 'tick'; now: number }
+  | { type: 'accept-unsafe'; on: boolean }
   | { type: 'confirm'; now: number; addFirst: boolean; operator: boolean }
   | { type: 'added'; now: number }
   | { type: 'refused'; reason: string }
@@ -101,9 +104,14 @@ export type PutBackEvent =
 
 /** What the server answers when the check is too old. */
 export const CHECK_AGAIN = 'Check again what would be replaced.';
+/** The history is still held for a moment after the run that added a moment first reports its end. */
+export const HISTORY_BUSY = 'Another program is working with this history. Try again later.';
 
 const sameTarget = (check: HistoryCheck, target: Target) =>
-  check.moment === target.moment && (check.app ?? null) === target.app && check.path === target.path;
+  check.moment === target.moment && (check.app ?? null) === target.app && (check.path || undefined) === (target.path || undefined);
+
+/** A check without a safety copy can only be confirmed after the person agreed to that. */
+export const needsUnsafe = (state: PutBack) => 'check' in state && state.check?.withoutSafety === true && !('unsafe' in state && state.unsafe);
 
 export function putBack(state: PutBack, event: PutBackEvent): PutBack {
   const { target } = state;
@@ -120,25 +128,38 @@ export function putBack(state: PutBack, event: PutBackEvent): PutBack {
       return state.step === 'checking' ? { step: 'check-failed', target, reason: event.reason } : state;
     case 'tick':
       return state.step === 'ready' && state.check.until <= event.now ? { step: 'expired', target, check: state.check } : state;
+    case 'accept-unsafe':
+      return (state.step === 'ready' || state.step === 'refused') && state.check?.withoutSafety === true ? { ...state, unsafe: event.on } : state;
     case 'confirm': {
-      if (!event.operator || !(state.step === 'ready' || (state.step === 'refused' && state.check))) return state;
+      if (!event.operator || !(state.step === 'ready' || (state.step === 'refused' && state.check)) || needsUnsafe(state)) return state;
       const valid = state.check as HistoryCheck;
       const added = state.step === 'refused' && state.added === true;
+      const unsafe = state.unsafe === true;
       if (valid.until <= event.now) return { step: 'expired', target, check: valid, added };
-      if (added) return { step: 'going', target, check: valid, added };
-      return target.app === null && event.addFirst ? { step: 'adding', target, check: valid } : { step: 'going', target, check: valid };
+      if (added) return { step: 'going', target, check: valid, added, unsafe };
+      return target.app === null && event.addFirst && valid.withoutSafety !== true
+        ? { step: 'adding', target, check: valid, unsafe }
+        : { step: 'going', target, check: valid, unsafe };
     }
     case 'added':
       if (state.step !== 'adding') return state;
       return state.check.until > event.now
-        ? { step: 'going', target, check: state.check, added: true }
+        ? { step: 'going', target, check: state.check, added: true, unsafe: state.unsafe }
         : { step: 'expired', target, check: state.check, added: true };
     case 'stop-adding':
-      return state.step === 'adding' ? { step: 'ready', target, check: state.check } : state;
+      return state.step === 'adding' ? { step: 'ready', target, check: state.check, unsafe: state.unsafe } : state;
     case 'refused':
       if (state.step !== 'going' && state.step !== 'adding') return state;
-      if (event.reason === CHECK_AGAIN && check) return { step: 'expired', target, check };
-      return { step: 'refused', target, check, reason: event.reason, added: state.step === 'going' && state.added === true };
+      if (event.reason === CHECK_AGAIN && check)
+        return { step: 'expired', target, check, stale: true, ...(state.step === 'going' && state.added ? { added: true } : {}) };
+      return {
+        step: 'refused',
+        target,
+        check,
+        reason: event.reason,
+        added: state.step === 'going' && state.added === true,
+        unsafe: state.unsafe,
+      };
     case 'started':
       return state.step === 'going' ? { step: 'started', target, check: state.check } : state;
   }
@@ -150,7 +171,19 @@ export const startPutBack = (target: Target): PutBack => ({ step: 'what', target
 export const canClose = (state: PutBack) => state.step !== 'going';
 
 export const canConfirm = (state: PutBack, operator: boolean, now: number) =>
-  operator && (state.step === 'ready' || state.step === 'refused') && state.check !== null && state.check.until > now;
+  operator && (state.step === 'ready' || state.step === 'refused') && state.check !== null && state.check.until > now && !needsUnsafe(state);
+
+/** What going back sends: the exact target, the review it was checked with, and the agreement to go on without a safety copy. */
+export function backRequest(state: Extract<PutBack, { step: 'going' }>) {
+  const { target, check } = state;
+  return {
+    moment: target.moment,
+    ...(target.app ? { app: target.app } : {}),
+    ...(target.path ? { path: target.path } : {}),
+    reviewId: check.reviewId,
+    ...(check.withoutSafety === true && state.unsafe ? { acceptWithoutSafety: true as const } : {}),
+  };
+}
 
 /** The choices a moment offers. A whole moment can go back as a whole or one app at a time. */
 export function targetsOf(stop: Stop, scope: string | null): Target[] {
@@ -187,3 +220,24 @@ export function safetyOf(check: HistoryCheck) {
 }
 
 export const restoreRunning = (restore: Restore | null | undefined) => restore?.status === 'running';
+
+// ---------- place ----------
+
+/** A folder on the drive Orbis runs from is refused until the person agrees. A disk that is set up but not connected is never offered. */
+export const offersSameDisk = (reason: string) => /same (drive|disk)/i.test(reason) && !/not connected|is away/i.test(reason);
+
+export type SameDisk = { offered: boolean; accepted: boolean };
+export type SameDiskEvent = { type: 'refused'; reason: string } | { type: 'accept'; on: boolean } | { type: 'changed' };
+
+export function sameDisk(state: SameDisk, event: SameDiskEvent): SameDisk {
+  switch (event.type) {
+    case 'refused':
+      return offersSameDisk(event.reason) ? { offered: true, accepted: state.offered && state.accepted } : { offered: false, accepted: false };
+    case 'accept':
+      return state.offered ? { ...state, accepted: event.on } : state;
+    case 'changed':
+      return { offered: false, accepted: false };
+  }
+}
+
+export const acceptsSameDisk = (state: SameDisk) => state.offered && state.accepted;

@@ -1,6 +1,6 @@
+/* No layer of its own: the icons belong below every window and the bar above them. */
 .theme-shell {
   position: relative;
-  z-index: 1;
   display: flex;
   flex-direction: column;
   min-width: 0;
@@ -30,6 +30,15 @@
   box-sizing: border-box;
   min-width: 0;
   max-width: 100%;
+}
+body:has(.theme-shell) .orbis-app-launcher {
+  --window-edge: 4px;
+  max-width: none;
+}
+@media (pointer: coarse) {
+  body:has(.theme-shell) .orbis-app-launcher {
+    --window-edge: 7px;
+  }
 }
 .shell-control {
   appearance: none;
@@ -269,12 +278,44 @@ body:has(.theme-shell) .desktop-search-query {
   padding: 0;
   background: none;
 }
-:root[data-notices="corner"] .orbis-notification-icon {
-  --app-logo-size: 100%;
+:root[data-notices="corner"] .orbis-notification-icon .orbis-logo {
+  --orbis-logo-colour: currentColor;
+  --orbis-logo-light: currentColor;
 }
-:root[data-notices="corner"] .orbis-notification-icon > * {
-  max-width: 100%;
-  max-height: 100%;
+:root[data-notices="corner"] .orbis-notification-message {
+  font: inherit;
+}
+:root[data-notices="corner"] .orbis-notification-message > strong {
+  font: inherit;
+  font-weight: 700;
+}
+:root[data-notices="corner"] .orbis-notification-message > div:not(.orbis-notification-actions) {
+  margin: 0;
+  color: inherit;
+  font: inherit;
+}
+:root[data-notices="corner"] .orbis-notification-message > [part~="notification.title"] {
+  padding-block: 1px 0;
+}
+:root[data-notices="corner"] .orbis-notification-message > .orbis-notification-actions,
+:root[data-notices="corner"] .orbis-notification-choices {
+  margin-block: 7px 0;
+}
+:root[data-notices="corner"] .orbis-notification-choices {
+  grid-column: 2 / -1;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+:root[data-notices="corner"] .orbis-notification-choices button {
+  width: auto;
+}
+:root[data-notices="corner"] .orbis-notification-choices svg {
+  display: none;
+}
+:root[data-notices="corner"] .orbis-notification-word {
+  display: inline;
+  padding: 0;
+  background: none;
 }
 :root[data-notices="corner"] .orbis-notification-check {
   display: none;
@@ -387,4 +428,18 @@ body:has(.theme-shell) .desktop-search-query {
 }
 :root[data-orbis-theme]:not(#o#o#o) .app-launcher-controls > [part~="window.button.close"] {
   flex-shrink: 0;
+}
+.theme-shell :is([part~="desktop.icons"], [part~="taskbar"]) {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.theme-shell [part~="desktop.icons"]:has([data-icon="page:bin"]) [data-icon] {
+  touch-action: pinch-zoom;
+  -webkit-touch-callout: none;
+}
+.theme-shell .shell-dragged {
+  z-index: 105;
+  box-sizing: border-box;
+  margin: 0;
+  pointer-events: none;
 }

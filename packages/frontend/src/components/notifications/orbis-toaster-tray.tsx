@@ -161,6 +161,9 @@ function NotificationCard({
             onClick={() => onDismiss(item.id)}
           >
             <IconX part="button.icon" size={20} aria-hidden="true" />
+            <span part="button.label" className="orbis-notification-word">
+              {item.cancelLabel}
+            </span>
           </button>
           <button
             part="button"
@@ -171,6 +174,9 @@ function NotificationCard({
             onClick={item.onConfirm}
           >
             <IconCheck part="button.icon" size={20} aria-hidden="true" />
+            <span part="button.label" className="orbis-notification-word">
+              {item.confirmLabel}
+            </span>
           </button>
         </motion.div>
       ) : (

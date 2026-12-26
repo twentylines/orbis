@@ -9,10 +9,14 @@ const maximumLine = 256 * 1024;
 /** One that is installed for an account, or why there is none. */
 type HostProgram = { id: string; program: string; managed?: boolean; signedIn?: boolean; account?: string; reason?: string };
 export type HostEvent = {
+  steer?: string;
+  steered?: string;
+  rejected?: string;
   search?: string;
   used?: number;
   size?: number;
   compacted?: boolean;
+  compacting?: boolean;
   before?: number;
   after?: number;
   fallback?: boolean;
@@ -102,7 +106,9 @@ export const clearPrograms = async (reset = false) =>
   void (await whole(await open(reset ? '/v1/assistant/reset' : '/v1/assistant/clear', {}, AbortSignal.timeout(5_000))));
 
 /** The program lives as long as this connection, so whoever stops reading also stops the program. */
-export const askHost = (question: HostQuestion, signal: AbortSignal) => events<HostEvent>('answer', question, signal);
+export const askHost = (question: HostQuestion, signal: AbortSignal) => events<HostEvent>('answer', { ...question, live: !!question.key }, signal);
+export const steerHost = (id: string, text: string, signal: AbortSignal) =>
+  open('/v1/assistant/steer', { id, text }, within(5000, signal)).then(whole);
 export type Invitation = { id: string; url: string; userCode?: string };
 export const signIn = (program: string, signal: AbortSignal) => events<Invitation | { error?: string; done?: boolean }>('login', { program }, signal);
 export const sendCode = (id: string, code: string, signal: AbortSignal) => open('/v1/assistant/code', { id, code }, within(5000, signal)).then(whole);

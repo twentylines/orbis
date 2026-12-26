@@ -37,6 +37,8 @@ export type ThemeOfLook = {
   pages: Partial<Record<string, PageArrangement>>;
   /** Bars, icons and the start menu around the windows. Without it Orbis draws a plain taskbar. */
   shell?: ComponentType<ShellProps>;
+  /** Its own desktop menu goes back to the look of Orbis, so three times Esc does not have to. */
+  leaves?: boolean;
   /** The title bar and everything else between the edge of a page window and its page. */
   window?: ComponentType<FrameProps>;
   /** Name, size and bars of its windows, by page, by category or as "app". */

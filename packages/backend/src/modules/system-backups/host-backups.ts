@@ -58,6 +58,10 @@ export type HostRestore = {
   early: boolean;
 };
 
+export function restoreUpdatedAt({ started, changed }: HostRestore) {
+  return Math.max((started ?? 0) * 1000, changed);
+}
+
 export type HostBackupList = { hours: number; revision: number; backups: HostBackup[]; restore: HostRestore | null };
 
 /** Orbis on the server makes, checks and restores backups. This is how the dashboard asks for it. */

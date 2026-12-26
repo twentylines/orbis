@@ -4,7 +4,15 @@ import { useEffect, useState, type Ref } from 'react';
 const minute = 60_000;
 const dateFormat: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric' };
 
-export function HomeGreeting({ headingRef, focusable }: { headingRef: Ref<HTMLHeadingElement>; focusable: boolean }) {
+export function HomeGreeting({
+  headingRef,
+  focusable,
+  hint,
+}: {
+  headingRef: Ref<HTMLHeadingElement>;
+  focusable: boolean;
+  hint?: string | undefined;
+}) {
   const [date, setDate] = useState(() => new Date());
 
   useEffect(() => {
@@ -34,7 +42,7 @@ export function HomeGreeting({ headingRef, focusable }: { headingRef: Ref<HTMLHe
       <h1 ref={headingRef} tabIndex={focusable ? -1 : undefined}>
         {greeting}
       </h1>
-      <p className="workspace-subline">
+      <p className="workspace-subline" data-hint={hint}>
         <time dateTime={machineDate}>{date.toLocaleDateString(undefined, dateFormat)}</time>
       </p>
     </div>

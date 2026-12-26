@@ -618,8 +618,13 @@ impl Record {
     }
 
     fn save(&mut self, next: &Change) -> io::Result<()> {
-        files::swap(&self.file(), &serde_json::to_vec_pretty(next)?, 0o600)?;
-        self.change = next.clone();
+        let mut next = next.clone();
+        if crate::restore::is_restore(&next) {
+            let updated = crate::restore::updated_at(&self.change).max(crate::backup::now());
+            next.extra.insert("restoreUpdatedAt".into(), updated.into());
+        }
+        files::swap(&self.file(), &serde_json::to_vec_pretty(&next)?, 0o600)?;
+        self.change = next;
         files::certain(&self.file())
     }
 
@@ -946,6 +951,27 @@ mod tests {
 
     fn begin(state: &Path, change: Change) -> io::Result<Record> {
         Turn::take(state, Duration::from_secs(1))?.unwrap().begin(change)
+    }
+
+    #[test]
+    fn restore_timestamps_survive_shorter_deadlines_restarts_and_a_clock_going_back() {
+        let root = Folder::new("restore-time");
+        let change = Change::new("restore", None, "1", serde_json::json!({"kind": "restore"}));
+        let started = crate::backup::now();
+        let mut record = begin(&root, change).unwrap();
+        let changed = || crate::restore::status(&root)["changed"].as_u64().unwrap();
+        assert!((started..=crate::backup::now()).contains(&changed()));
+        record.step("open", Duration::from_secs(3600)).unwrap();
+        let reading = changed();
+        record.step("stop", Duration::from_secs(10)).unwrap();
+        assert!(changed() >= reading);
+        let future = changed() + 60_000;
+        record.change.extra.insert("restoreUpdatedAt".into(), future.into());
+        record.complete(&[]).unwrap();
+        drop(record);
+        assert_eq!(changed(), future);
+        again(&root).settle().unwrap();
+        assert_eq!(changed(), future);
     }
 
     fn again(state: &Path) -> Record {

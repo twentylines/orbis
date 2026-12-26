@@ -325,15 +325,15 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const d = motion.current.dive.value;
     for (const [at, card] of cards.current) {
       const depth = at - c;
-      if (depth < -0.4 || depth > 6.5) {
+      if (depth <= -0.16 || depth > 6.5) {
         if (card.style.visibility !== 'hidden') card.style.visibility = 'hidden';
         continue;
       }
       if (card.style.visibility) card.style.visibility = '';
       let opacity = 1;
-      if (depth < 0) opacity = Math.max(0, 1 + depth / 0.34);
+      if (depth < -0.02) opacity = Math.max(0, 1 + (depth + 0.02) / 0.14) ** 2;
       else if (depth > 4.9) opacity = Math.max(0, 1 - (depth - 4.9) / 1.6);
-      const z = -depth * geo.G * e;
+      const z = -depth * (depth < 0 ? geo.P * 2.2 : geo.G) * e;
       card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
       card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
       const far = Math.max(0, depth) * e;

@@ -7,7 +7,7 @@ import { AccountSecurityService } from '../auth/account-security.service';
 import { AuthService } from '../auth/auth.service';
 import { authorizeBackupRestoreSession } from './backup-session-authorization';
 import { BackupImportsService } from './backup-imports.service';
-import { HostBackups, type HostBackupList, type HostRestore } from './host-backups';
+import { HostBackups, type HostBackupList, type HostRestore, restoreUpdatedAt } from './host-backups';
 
 type Credentials = { password: string; totpCode?: string };
 
@@ -54,7 +54,7 @@ export class BackupRestoresService {
         stage: restore.state === 'undoing' ? 'recovering' : status === 'running' ? restore.step : 'complete',
         message: message.replaceAll(/\s+/g, ' ').slice(0, 1024),
         canCancel: restore.state === 'changing' && restore.early,
-        updatedAt: restore.changed,
+        updatedAt: restoreUpdatedAt(restore),
         ...(backups.some(({ id, local }) => local && id === restore.backup) ? { local: true as const } : {}),
         percent: status === 'running' && restore.state === 'changing' ? restore.percent : null,
       },
