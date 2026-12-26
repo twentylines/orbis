@@ -310,15 +310,18 @@ it('allows leaving while a confirmation is unresolved and ignores a late reply',
   expect((await a.state.read()).peers).toEqual([]);
 });
 
-it.each([401, 404])('drops only the unresolved entry on HTTP %i', async (status) => {
+it.each([401, 404])('keeps asking for a day on HTTP %i, then drops only the unresolved entry', async (status) => {
   vi.useFakeTimers();
   await interrupt();
   const member = await b.state.read();
   await a.state.transaction((state) => {
     state.peers.push({ id: 'existing', name: 'Shed', url: 'http://192.168.1.35', insecureLan: false, secret: 'a'.repeat(64) });
   });
-  vi.mocked(post).mockRejectedValueOnce(new HttpException('Unknown request', status));
-  await vi.advanceTimersByTimeAsync(3000);
+  vi.mocked(post).mockRejectedValue(new HttpException('Unknown request', status));
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect((await a.state.read()).confirming).toHaveLength(1);
+  vi.setSystemTime(Date.now() + 25 * 60 * 60_000);
+  await vi.advanceTimersByTimeAsync(300_000);
   await vi.waitFor(async () => expect((await a.state.read()).confirming).toBeUndefined());
   expect((await a.state.read()).peers).toMatchObject([{ id: 'existing' }]);
   expect(await b.state.read()).toEqual(member);

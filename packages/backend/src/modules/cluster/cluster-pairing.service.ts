@@ -21,6 +21,7 @@ import { clusterOrigin, post, privateAddress, outdated } from './cluster-transpo
 import { inbound, outbound } from './cluster-wire';
 import { pairingId } from './cluster-certificate';
 
+const forgotten = 24 * 60 * 60_000;
 const recoveryPath = '/api/cluster/pairing/peer/recover';
 const recoveryKey = (seed: string, id: string) => createHmac('sha256', seed).update(id).digest('hex');
 type Identity = { id: string; name: string; url: string };
@@ -412,7 +413,9 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     try {
       result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, false, this.stop.signal);
     } catch (error) {
-      if (error instanceof HttpException && [401, 404].includes(error.getStatus())) return this.finish(entry, 'failed');
+      // The proxy of a server whose Core restarts says 404 too.
+      const unknown = error instanceof HttpException && [401, 404].includes(error.getStatus());
+      if (unknown && Date.now() >= entry.expiresAt + forgotten) return this.finish(entry, 'failed');
       throw error;
     }
     const { status, answer } = query.read(result);
