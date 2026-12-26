@@ -66,6 +66,32 @@ describe('a theme that is copied', () => {
   });
 });
 
+describe('letters of a theme that is recoloured', () => {
+  const bars = `:root { --bar: linear-gradient(#0058e6, #004ac0); --bar-ink: #fff; }
+[part="button"] { background: #0058e6; color: #ffffff; }
+[part="bar"] { background: var(--bar); color: var(--bar-ink) }
+[part="bar.title"] { background: none; color: #fff !important }
+[part="bar.title"][selected]:hover { color: white }
+[part="note"] { background: #ffffe1; color: #000 }`;
+  const blue = { ...manifest, tokens: { ...manifest.tokens, chrome: '#0058e6' }, dark: undefined, schemes: [] };
+  const plain = { json: JSON.stringify(blue), css: bars };
+  const from = palettes(plain.json);
+  const recolour = (change: object) => recolourTheme(plain, from, { light: { ...from.light, ...change }, dark: { ...from.dark, ...change } }).css;
+  const lettersOf = (css: string, part: string) => /color: (#\w+)/.exec(css.slice(css.indexOf(`[part="${part}"]`)))?.[1] ?? '';
+  it('can still be read on a button, a bar and its parts that became pale', () => {
+    const css = recolour({ raised: '#ffffff' });
+    for (const part of ['button', 'bar', 'bar.title']) expect(contrast(lettersOf(css, part), '#ffffff')).toBeGreaterThanOrEqual(4.5);
+    expect(css).toMatch(/color: #\w{6} !important/);
+    expect(css).not.toContain('color: white');
+    expect(css).toContain('background: #ffffe1; color: #000');
+  });
+  it('stay as they are while they can be read', () => {
+    const css = recolour({ raised: '#7c1fd0' });
+    expect(css).toContain('color: #ffffff');
+    expect(css).toContain('color: var(--bar-ink)');
+  });
+});
+
 describe('a theme that is recoloured', () => {
   const plain = copy(null);
   const from = palettes(plain.json);
