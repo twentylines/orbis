@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { catalogueRows, processRows, record } from './page-readings';
 import { readKept, usePageState } from './page-state';
 
@@ -89,4 +90,8 @@ test('the catalogue says what is here and where it comes from, and leaves out wh
     },
   ]);
   expect(rows(['app:plex:runtipi'])[0]).toMatchObject({ installed: true, state: 'Installed' });
+  const working = new Map([
+    ['plex:runtipi', { id: 'a', action: 'install', status: 'running', phase: 'pulling_images', percent: 40 } as unknown as TaskRecord],
+  ]);
+  expect(catalogueRows([app], new Set(), String, working)[0]).toMatchObject({ busy: true, step: 'Downloading images', percent: 40 });
 });

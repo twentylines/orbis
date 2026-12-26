@@ -12,3 +12,19 @@
   border-radius: inherit;
   background: var(--desktop-accent);
 }
+.template-progress[aria-busy="true"] > span {
+  inline-size: 35%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .template-progress[aria-busy="true"] > span {
+    animation: template-progress-runs 1.6s linear infinite;
+  }
+}
+@keyframes template-progress-runs {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(290%);
+  }
+}

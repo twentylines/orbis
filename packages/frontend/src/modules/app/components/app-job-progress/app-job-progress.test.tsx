@@ -2,6 +2,7 @@ import { test, expect } from 'bun:test';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import type { AppJob } from '@runtipi/common/schemas/app-job';
+import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { AppJobCancel, AppJobProgress } from './app-job-progress';
 
 const job: AppJob = {
@@ -15,8 +16,9 @@ const job: AppJob = {
   phase: 'archiving',
   cancellable: true,
 };
-function render(value: AppJob | null, owner = '7') {
+function render(value: AppJob | null, owner = '7', tasks: Partial<TaskRecord>[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(['tasks'], { tasks });
   if (value) client.setQueryData(['app-job', owner, job.appUrn], value);
   return renderToStaticMarkup(
     <QueryClientProvider client={client}>
@@ -56,4 +58,26 @@ test('a pending cancellation is disabled and remains distinct from completion', 
 });
 test('loading a new session cannot display another session’s job', () => {
   expect(render(null, '8')).not.toContain('Cancel operation');
+});
+const task: Partial<TaskRecord> = {
+  id: '00000000-0000-4000-8000-000000000002',
+  appUrn: job.appUrn,
+  action: 'uninstall',
+  status: 'running',
+  createdAt: '2026-12-26T10:00:00.000Z',
+  updatedAt: '2026-12-26T10:00:00.000Z',
+  startedAt: null,
+};
+test('the bar runs until the server knows how much is done', () => {
+  expect(render(job)).toContain('aria-busy="true"');
+  const html = render(job, '7', [{ ...task, id: job.requestId, action: 'backup', percent: 40 }]);
+  expect(html).toContain('aria-valuenow="40"');
+  expect(html).toContain('inline-size:40%');
+  expect(html).not.toContain('aria-busy');
+});
+test('an uninstall shows even though an older backup is the last job', () => {
+  const html = render({ ...job, status: 'succeeded', cancellable: false }, '7', [task]);
+  expect(html).toContain('Removing application');
+  expect(html).toContain('role="progressbar"');
+  expect(html).not.toContain('Completed');
 });

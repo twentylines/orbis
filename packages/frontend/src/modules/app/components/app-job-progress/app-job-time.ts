@@ -16,7 +16,7 @@ export function createServerClock(monotonic = () => performance.now()) {
   };
 }
 
-export function jobElapsed(job: AppJob, now?: number) {
+export function jobElapsed(job: Pick<AppJob, 'status' | 'startedAt' | 'updatedAt'>, now?: number) {
   const end = ['queued', 'running', 'cancelling'].includes(job.status) ? now : job.updatedAt;
   if (end === undefined || !Number.isFinite(end) || job.startedAt > end) return null;
   const seconds = Math.floor((end - job.startedAt) / 1000);

@@ -20,6 +20,11 @@ const png = (width = 4, height = 4) => {
 };
 const folder = (files: Record<string, string | Uint8Array>) =>
   checkFolder(new Map(Object.entries(files).map(([path, value]) => [path, typeof value === 'string' ? bytes(value) : value])));
+const progressWindow = `<img src="{task.icon}" alt=""><p>{task.step}</p><part name="progress" value="{task.percent}"/><p>{task.text}</p>
+  <if data="task.busy"><part name="button" action="cancel-task">Cancel</part></if>
+  <if data="task.busy" not><if data="task.openable"><part name="button" action="open-app">Open</part></if>
+  <if data="task.state" is="failed"><part name="button" action="task-details">Details</part></if>
+  <part name="button" action="close-window">Close</part></if>`;
 const minimal = JSON.stringify({ api: 1, id: 'plain', name: 'Plain', version: '1.0.0' });
 
 describe('theme css', () => {
@@ -244,6 +249,7 @@ describe('templates', () => {
     ['start', '<repeat items="pinned" limit="6"><part name="start.item">{title}</part></repeat><part name="start.item" action="power">Off</part>'],
     ['start', '<if data="power.target" is="server"><p>{power.text}</p></if><part name="start.item" action="power">{power.title}</part>'],
     ['menu.desktop', '<part name="menu.item" action="power">{power.title}</part>'],
+    ['progress', progressWindow],
     ['power', '<repeat items="choices"><p><part name="power.choice">{title}</part></p></repeat><part name="button" action="cancel">Cancel</part>'],
     [
       'power',
@@ -293,6 +299,11 @@ describe('templates', () => {
       'This box does not offer suspend-orbis, restart, turn-off.',
     ],
     ['start', '<part name="start.item" action="cancel">x</part>', '"cancel" is not known here.'],
+    ['progress', progressWindow.replace('cancel-task', 'go'), '"go" is not known here.'],
+    ['progress', progressWindow.replace(/<if data="task.busy">.*?<\/if>/s, ''), 'Nothing here cancels the operation.'],
+    ['progress', progressWindow.replace('close-window', 'task-details'), 'Nothing here closes this window once it is over.'],
+    ['page.home', '<part name="button" action="cancel-task">Cancel</part>', '"cancel-task" is not known here.'],
+    ['start', '<p>{task.step}</p>', 'There is no value called "task.step" here.'],
     ['startup', '<part name="power.wake"/>', '"power.wake" does not belong in startup.html.'],
     ['startup', '<part name="progress" value=""/>', 'value="..." of "progress" is empty.'],
     ['shell', '<scene>a</scene>', '<scene> belongs in startup.html and shutdown.html.'],
@@ -337,8 +348,8 @@ describe('theme.json', () => {
 
   it.each([
     ['{ "api": 1 "id": "x" }', 'A comma is missing before this.'],
-    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.0.'],
-    ['{ "api": "1.1", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.1. This Orbis has 1.0.'],
+    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.1.'],
+    ['{ "api": "1.2", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.2. This Orbis has 1.1.'],
     ['{ "api": 1.1, "id": "x", "name": "X", "version": "1.0.0" }', '"api" is the number of the Daymoon Engine.'],
     ['{ "api": 1, "id": "default", "name": "X", "version": "1.0.0" }', '"default" is a name Orbis uses itself.'],
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],

@@ -71,7 +71,7 @@ Without "motion" it is "orbis". Your own animations in theme.css always work. No
 ${table(Object.entries(ownLimits).map(([name, rule]) => [name, `${'minimum' in rule ? `${rule.minimum} to ${rule.maximum} pixels. ` : 'true | false. '}${rule.about}`]))}`,
   windows: () => `## Windows (theme.json "windows")
 { "settings.security": { "title": "Private Access", "width": 420, "height": 460, "fixed": true, "bars": ["menubar"] } }
-By page, by category, or "app" for the window of one app, whose title may hold {app.title}. The title of a page or category is its name everywhere: under icons, in lists, in search and in the address. "bars" says which of ${windowBars.join(', ')} stay.`,
+By page, by category, or "app" for the window of one app, whose title may hold {app.title}. The title of a page or category is its name everywhere: under icons, in lists, in search and in the address. "progress" is the window of an operation: only width and height. "bars" says which of ${windowBars.join(', ')} stay.`,
   parts: () => `## Parts (theme.css: [part="name"][state])
 ${table(
   Object.keys(parts).map((name) => {
@@ -114,6 +114,10 @@ Both may offer <part name="button" action="open-sentinel">, no other action. <pa
 question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
 power.html is the box behind action="power": <repeat items="choices"><part name="power.choice">{title}</part></repeat> with one press for each, or
 <slot name="choice"/> with action="confirm-choice". It needs a button with action="cancel".
+progress.html is the window Orbis opens when somebody installs, updates, removes, backs up or restores an app here. It has the frame of window.html and minimises to
+the taskbar. {task.step} and <part name="progress" value="{task.percent}"/> say how it goes on, <if data="task.busy" not> how it ended. A bar whose percent is not known runs without one while {task.busy}, {app.busy} or the {busy} of its row. It needs a button with
+action="cancel-task" and one with action="close-window" for the end. The title bar has no close button. In it open-app, app-logs, app-backups and
+task-details need no target. Without the file Orbis fills the window itself. Lists of apps have {busy}, {step} and {percent} for the same operation.
 action="restart" and action="turn-off" follow the choice of the operator between Orbis and the server; {power.title} and {power.text} say which.
 <part name="..."> places a control that Orbis operates:
 ${table(
