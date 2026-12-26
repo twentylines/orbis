@@ -1,7 +1,18 @@
 import { leaveForGood } from '@/lib/departure';
 import { UpdateStages } from './update-stages';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type FormEvent,
+  type ReactNode,
+} from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { createLazy } from '@/lib/lazy-component';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
@@ -20,12 +31,13 @@ import {
   useAcceptedCoreUpdate,
   useCoreUpdatePreparation,
 } from '@/desktop/core-update-request';
-import { isRestoreStatus, restoreStatusRequest } from './restore-status-api';
+import { readRestoreJob, readRestoreProgress, restoreStatusRequest } from './restore-status-api';
 import type { RestoreJob } from '@/modules/system-backups/contracts';
 import {
   advanceCoreUpdate,
   coreJobIsActive,
   coreUpdateTitle,
+  coreUpdateUnfinished,
   preparingUpdateDetail,
   resumeCoreUpdate,
   validCoreUpdate,
@@ -59,6 +71,7 @@ import {
 } from './operation-continuity';
 import { useOperationDeparture } from './use-operation-departure';
 import { holdFirstScreen, tellFirstScreen } from '@/modules/themes/first-screen/first-screen';
+import { useThemed } from '@/modules/themes/theme-box';
 import { rememberArrival, useSessionCover, type CoverState } from '@/modules/themes/session/session-cover';
 import { restorePresentation } from './restore-presentation';
 import {
@@ -100,6 +113,11 @@ const stageCopy = {
 /** Orbis is away for a moment during every update, and only a longer silence is worth a way out. */
 const updatePatience = 120_000;
 const outagePatience = 20_000;
+/** Records of an operation that is over can be missing or late, so a server that is ready and has nothing to do gets this long. */
+const unknownPatience = 10_000;
+const leavingPatience = 15_000;
+/** The server answers a page without a session forty times a minute, for all its tabs together. */
+const publicPace = 4000;
 function useOverdue(waiting: boolean, patience: number) {
   const [overdue, setOverdue] = useState(false);
   useEffect(() => {
@@ -232,11 +250,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const [held, setHeld] = useState(false);
   const [replaced, setReplaced] = useState(false);
   const [notStarted, setNotStarted] = useState(false);
+  const [usableAfterFailure, setUsableAfterFailure] = useState(false);
+  const [unsure, setUnsure] = useState(false);
   const [signInRequired, setSignInRequired] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
   const observed = useRef(Boolean(initialMarker.current));
+  const unknownSince = useRef<number | null>(null);
+  const unfinishedSince = useRef<number | null>(null);
   const wasIdle = useRef(false);
   const holding = useRef(false);
   const observedReset = useRef(hasAcceptedReset() || hasAcceptedResetReceipt());
@@ -261,6 +283,39 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     setSnapshot({ state: kind === 'downgrade' ? 'downgrading' : 'updating', operation: kind, supported: true });
     setAttempt((previous) => previous + 1);
   }, [accepted]);
+  const stopFollowing = useCallback(() => {
+    initialMarker.current = null;
+    operation.current = null;
+    startedId.current = null;
+    observed.current = false;
+    coreRef.current = null;
+    unknownSince.current = null;
+    unfinishedSince.current = null;
+    setUnsure(false);
+    setCore(null);
+    setJob(null);
+  }, []);
+  // Nothing is left to follow. A page from before the operation loads again, once: without its marker the next one has nothing to wait for.
+  const openOrbis = useCallback(
+    (authority: OperationSnapshot) => {
+      const storage = operationContinuityStorage();
+      if (storage) clearOperationContinuity(storage);
+      if (initialMarker.current?.phase !== 'booting' && !(storage && readOperationContinuity(storage))) {
+        leaveForGood();
+        window.location.replace('/');
+        return;
+      }
+      stopFollowing();
+      setSnapshot(authority);
+      void revalidate.current();
+    },
+    [stopFollowing],
+  );
+  const openAnyway = async () => {
+    const newest = await loadOperationStatus(true);
+    if (operationAllowsDeparture(newest)) openOrbis(newest);
+    else setAttempt((previous) => previous + 1);
+  };
   const followingUpdate = Boolean(preparation || accepted || core || resumedSubmission);
   const activeKind =
     snapshot?.operation ??
@@ -384,15 +439,25 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         if (!coreRef.current) {
           const refused = 'error' in result && result.error instanceof OperationSessionUnavailable;
           shared = await loadOperationStatus(true);
-          const missing =
-            'data' in result &&
-            result.data.status.available &&
-            !coreJobIsActive(result.data.status.job) &&
+          const reported = 'data' in result && result.data.status.available;
+          let over =
+            !refused &&
+            !(reported && coreJobIsActive(result.data.status.job)) &&
             submissionHadItsChance(resumedSubmission) &&
             operationAllowsDeparture(shared) &&
             (await normalControllerReady(controller.signal));
+          if (over) {
+            shared = await loadOperationStatus(true);
+            over = operationAllowsDeparture(shared);
+          }
           if (!current) return;
-          setNotStarted(missing);
+          if (over && !reported) {
+            forgetSubmittedCoreUpdate(resumedSubmission.id);
+            setReloaded(null);
+            openOrbis(shared);
+            return leavingPatience;
+          }
+          setNotStarted(over);
           setSignInRequired(refused);
           if (refused) setSnapshot(shared);
         }
@@ -482,30 +547,30 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       }
       if (kind) operation.current = kind;
       if (next.state !== 'idle') setSnapshot((previous) => (sameOperationSnapshot(previous, next) ? previous : next));
+      const authority = next;
+      let nothingToFollow = false;
+      let unknown = false;
+      let cannotTell = false;
+      let failed = false;
+      let hidden = false;
       if (observed.current && kind === 'restore') {
-        try {
-          const raw = await restoreStatusRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
-          if (!current) return;
-          if (!isRestoreStatus(raw)) throw new Error('Restore status is unavailable.');
-          const confirmed = raw.job;
-          if (confirmed && marker?.jobId === confirmed.id && marker.operation === 'restore' && ['running', 'departing'].includes(marker.phase))
-            startedId.current = confirmed.id;
-          if (confirmed?.status === 'running' && storage && armStartedOperation(confirmed.id, 'restore', storage)) startedId.current = confirmed.id;
-          if (
-            next.state === 'idle' &&
-            (!operationAllowsDeparture(next) ||
-              !confirmed ||
-              confirmed.id !== startedId.current ||
-              !['succeeded', 'rolled-back'].includes(confirmed.status))
-          )
-            next = { state: 'checking', supported: true, unavailable: true };
-          setJob(confirmed);
-        } catch {
-          if (current && next.state === 'idle') {
-            setJob(null);
-            next = { state: 'checking', supported: true, unavailable: true };
-          }
-        }
+        let record = await readRestoreJob();
+        hidden = record === undefined;
+        const id = startedId.current ?? [marker, initialMarker.current].find((known) => known?.operation === 'restore')?.jobId;
+        if (hidden && id) record = await readRestoreProgress(id);
+        if (!current) return;
+        if (record && [marker, initialMarker.current].some((known) => known?.operation === 'restore' && known.jobId === record.id))
+          startedId.current = record.id;
+        if (record?.status === 'running' && storage && armStartedOperation(record.id, 'restore', storage)) startedId.current = record.id;
+        const ended = record?.status === 'succeeded' || record?.status === 'rolled-back';
+        const own = ended && record?.id === startedId.current;
+        nothingToFollow = record === null || (ended && !own);
+        unknown = own && record?.status === 'succeeded';
+        cannotTell = record === undefined;
+        if (record?.status === 'running' && operationAllowsDeparture(next))
+          next = { state: 'restoring', operation: 'restore', supported: true, progress: record.percent ?? undefined };
+        else if (next.state === 'idle' && (!own || !operationAllowsDeparture(next))) next = { state: 'checking', supported: true, unavailable: true };
+        if (record !== undefined || next.state !== authority.state) setJob(record ?? null);
       } else if (observed.current && (kind === 'update' || kind === 'downgrade')) {
         try {
           const result = await observeCore(kind);
@@ -529,6 +594,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           }
           watch = advanceCoreUpdate(watch, { type: 'status', status, buildTag });
           if (watch) watch = { ...watch, operation: kind };
+          const unfinished = watch && coreUpdateUnfinished(watch, status, buildTag);
+          unfinishedSince.current = unfinished ? (unfinishedSince.current ?? performance.now()) : null;
+          if (
+            watch &&
+            unfinished &&
+            performance.now() - (unfinishedSince.current ?? Number.POSITIVE_INFINITY) >= (unfinished.settled ? unknownPatience : updatePatience)
+          )
+            watch = { ...watch, phase: 'failed', message: unfinished.message };
+          failed = watch?.phase === 'failed';
+          unknown = !failed && (!status.job || (!coreJobIsActive(status.job) && status.job.id !== startedId.current));
           if (status.job && coreJobIsActive(status.job) && watch) {
             startedId.current = status.job.id;
             if (storage && (!marker || marker.jobId !== watch.id)) armStartedOperation(watch.id, kind, storage, Date.now(), watch.targetTag);
@@ -557,15 +632,36 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             const watch = progressConfirmed ? previous : advanceCoreUpdate(previous, { type: 'unavailable' });
             coreRef.current = watch;
             setCore(watch);
-            const needsSignIn =
+            let needsSignIn =
               error instanceof OperationSessionUnavailable && operationAllowsDeparture(next) && (await normalControllerReady(controller.signal));
+            if (needsSignIn) {
+              next = await loadOperationStatus(true);
+              needsSignIn = operationAllowsDeparture(next);
+            }
             if (!current) return;
             setSignInRequired(needsSignIn);
+            failed = watch?.phase === 'failed';
+            cannotTell = !needsSignIn && !failed && !(progressConfirmed && !watch?.progressUnavailable);
             if (next.state === 'idle' && !needsSignIn) next = { state: 'checking', supported: true, unavailable: true };
           }
         }
       }
       if (!current) return;
+      const ready =
+        (nothingToFollow || unknown || cannotTell || failed) &&
+        operationAllowsDeparture(authority) &&
+        (await normalControllerReady(controller.signal));
+      if (!current) return;
+      unknownSince.current = ready && unknown ? (unknownSince.current ?? performance.now()) : null;
+      if (ready && (nothingToFollow || performance.now() - (unknownSince.current ?? Number.POSITIVE_INFINITY) >= unknownPatience)) {
+        const newest = await loadOperationStatus(true);
+        if (!current) return;
+        if (!operationAllowsDeparture(newest)) return 500;
+        openOrbis(newest);
+        return observed.current ? leavingPatience : 3000;
+      }
+      setUsableAfterFailure(ready && failed);
+      setUnsure(ready && cannotTell);
       setSnapshot((previous) => (sameOperationSnapshot(previous, next) ? previous : next));
       return next.state === 'idle'
         ? 3000
@@ -573,7 +669,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           ? 500
           : kind === 'update' || kind === 'downgrade'
             ? 1000
-            : 1500;
+            : hidden
+              ? publicPace
+              : 1500;
     };
     const run = async () => {
       const delay = await check().catch(() => 1500);
@@ -585,7 +683,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [visible, attempt, resumedSubmission, replaced]);
+  }, [visible, attempt, resumedSubmission, replaced, openOrbis]);
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'hidden') setAttempt((previous) => previous + 1);
@@ -605,7 +703,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!signInRequired || !snapshot || !operationAllowsDeparture(snapshot) || authRoute) return;
     const storage = operationContinuityStorage();
-    if (storage && readOperationContinuity(storage)?.jobId === startedId.current) clearOperationContinuity(storage);
+    if (storage) clearOperationContinuity(storage);
     leaveForGood();
     window.location.replace('/login');
   }, [signInRequired, snapshot, authRoute]);
@@ -623,20 +721,16 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   useEffect(() => {
     // Retire only this verified post-reload watch. A later outage must not
     // send the dashboard back to the previous update's progress screen.
-    if (!bootReady || !core || core.id !== startedId.current || core !== coreRef.current) return;
+    const arrived = core ?? job;
+    if (!bootReady || !arrived || arrived.id !== startedId.current || core !== coreRef.current) return;
     const storage = operationContinuityStorage();
     const marker = storage && readOperationContinuity(storage);
-    if (storage && marker?.jobId === core.id && marker.operation === operation.current) {
+    if (storage && marker?.jobId === arrived.id && marker.operation === operation.current) {
       clearOperationContinuity(storage);
-      setVerifiedArrival(core.phase === 'ready' && !readOperationContinuity(storage));
+      setVerifiedArrival(core?.phase === 'ready' && !readOperationContinuity(storage));
     }
-    initialMarker.current = null;
-    operation.current = null;
-    startedId.current = null;
-    observed.current = false;
-    coreRef.current = null;
-    setCore(null);
-  }, [bootReady, core]);
+    stopFollowing();
+  }, [bootReady, core, job, stopFollowing]);
   const requestAction = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!job || actionBusy) return;
@@ -667,18 +761,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     setActionBusy(true);
     setActionError(null);
     try {
-      const raw = await restoreStatusRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000));
-      if (!isRestoreStatus(raw) || raw.job?.id !== job.id || raw.job.status !== 'rolled-back')
-        throw new Error('The restore result could not be confirmed. Check again.');
+      const known = (await readRestoreJob()) ?? (await readRestoreProgress(job.id));
+      if (known?.id !== job.id || known.status !== 'rolled-back') throw new Error('The restore result could not be confirmed. Check again.');
       const fresh = await readOperationStatus();
-      if (!rollbackCanContinue(raw.job, startedId.current, fresh)) throw new Error('The server is still checking the restore. Try again.');
+      if (!rollbackCanContinue(known, startedId.current, fresh)) throw new Error('The server is still checking the restore. Try again.');
       const storage = operationContinuityStorage();
-      if (!storage || !clearMatchingRestoreContinuity(job.id, storage)) throw new Error('The restore marker could not be confirmed. Check again.');
-      initialMarker.current = null;
-      operation.current = null;
-      startedId.current = null;
-      observed.current = false;
-      setJob(null);
+      if (storage) clearMatchingRestoreContinuity(job.id, storage);
+      stopFollowing();
       setSnapshot(fresh);
       setAttempt((value) => value + 1);
       void revalidator.revalidate();
@@ -733,6 +822,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const unreadable = useUnreadableAddress();
   const newAddress = held && !core && !pendingPreparation ? unreadable : null;
   const overdue = useOverdue(reconnecting || Boolean(checkingSubmission), followingUpdate ? updatePatience : outagePatience);
+  const doubtful = useOverdue(unsure, outagePatience);
   const download =
     (!cached && core?.phase === 'downloading') || (core?.phase === 'updating' && core.download?.phase === 'extracting') ? core.download : undefined;
   const automaticReturn = core?.phase === 'recovering' || core?.phase === 'returned';
@@ -767,7 +857,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     (core && core.outcome !== 'interrupted' && ['failed', 'returned', 'updating', 'preparing'].includes(core.phase)
       ? core.message || undefined
       : undefined) ??
-    (job?.status === 'rolled-back' ? job.message : undefined) ??
+    (job && job.status !== 'succeeded' ? job.message : undefined) ??
     (hostRecovery && kind === 'restore' ? 'Open Sentinel to check what happened and recover Orbis.' : undefined);
   if (refused) {
     progressStatus = kind === 'downgrade' ? 'Downgrade couldn’t start' : 'Update couldn’t start';
@@ -785,6 +875,10 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     progressDetail = core ? undefined : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
   }
   if (overdue) progressDetail = 'This is taking longer than usual.';
+  if (doubtful) {
+    progressStatus = `Orbis cannot see whether the ${kind} is still running.`;
+    progressDetail = 'If it is, changes you make now can be lost.';
+  }
   if (newAddress) {
     progressDetail = `This page cannot reach ${newAddress} yet. Open it yourself.`;
     if (newAddress.startsWith('https:')) progressDetail += ' If your browser warns about the certificate, accept it there.';
@@ -812,6 +906,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     !resetting &&
     !refused &&
     !interrupted &&
+    !doubtful &&
     !hostRecovery &&
     kind !== 'restore' &&
     (core || pendingPreparation || ['updating', 'downgrading'].includes(server.state))
@@ -828,7 +923,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     sceneOpen && reconnecting && !resetting && !core && !pendingPreparation && !activeKind && !job && !newAddress
       ? {
           template: 'shutdown',
-          reason: 'restart',
+          reason: 'reconnect',
           target: 'orbis',
           step: 'Reconnecting to Orbis',
           problem: overdue ? 'Orbis does not answer yet. This page opens it as soon as it does.' : undefined,
@@ -839,6 +934,14 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const covering = cover ?? outage;
   const covered = covering !== null;
   const coverStep = covering?.problem ?? covering?.step;
+  const themed = useThemed();
+  const resetReview = reviewReset ? (
+    <ErrorBoundary fallback={<p role="alert">Reset review could not be loaded. Reload the page or open Sentinel.</p>}>
+      <Suspense fallback={null}>
+        <SystemResetWizard open recovery onClose={() => setReviewReset(false)} />
+      </Suspense>
+    </ErrorBoundary>
+  ) : null;
   const onlyWaits = sceneOpen && waiting && !core && !overdue && !newAddress && !resetting && !refused;
   const holds = covered || onlyWaits;
   useLayoutEffect(() => (holds ? holdFirstScreen() : undefined), [holds]);
@@ -846,7 +949,29 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     if (coverStep) tellFirstScreen(coverStep);
   }, [coverStep]);
   if (resetting)
-    return (
+    return themed ? (
+      <>
+        <RecoveryScene
+          open={!reviewReset}
+          active={!resetRecovery}
+          title={resetRecovery ? 'Reset paused' : 'Resetting Orbis'}
+          status={resetRecovery ? undefined : (snapshot?.resetLabel ?? stageCopy.resetting)}
+          detail={resetRecovery ? 'Confirm your original account choice to continue.' : undefined}
+          progress={snapshot?.state === 'resetting' ? snapshot.progress : undefined}
+          actions={
+            resetRecovery ? (
+              <>
+                <Button onPointerEnter={systemResetWizard.preload} onFocus={systemResetWizard.preload} onClick={() => setReviewReset(true)}>
+                  Review reset
+                </Button>
+                {recoveryLink}
+              </>
+            ) : undefined
+          }
+        />
+        {resetReview}
+      </>
+    ) : (
       <>
         {resetRecovery ? (
           <div className="reset-interrupted">
@@ -863,13 +988,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
               </button>
               <a href="/recovery/">Open Sentinel</a>
             </div>
-            {reviewReset ? (
-              <ErrorBoundary fallback={<p role="alert">Reset review could not be loaded. Reload the page or open Sentinel.</p>}>
-                <Suspense fallback={null}>
-                  <SystemResetWizard open recovery onClose={() => setReviewReset(false)} />
-                </Suspense>
-              </ErrorBoundary>
-            ) : null}
+            {resetReview}
           </div>
         ) : (
           <StartupSurface
@@ -893,7 +1012,9 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       ) : null}
       <RecoveryScene
         open={sceneOpen}
-        title={pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core ? 'Reconnecting to Orbis' : title}
+        title={
+          pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core && !doubtful ? 'Reconnecting to Orbis' : title
+        }
         status={progressStatus}
         variant={reconnecting && !core && !pendingPreparation ? 'restart' : kind}
         detail={progressDetail}
@@ -947,10 +1068,15 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             >
               Back to Updates
             </Button>
-          ) : interrupted || hostRecovery || overdue ? (
+          ) : interrupted || hostRecovery || overdue || doubtful ? (
             <>
               {recoveryLink}
-              {overdue ? null : terminalHelp}
+              {(interrupted && usableAfterFailure) || doubtful ? (
+                <Button variant="outline" onClick={() => void openAnyway()}>
+                  {interrupted ? 'Continue' : 'Continue anyway'}
+                </Button>
+              ) : null}
+              {overdue || doubtful ? null : terminalHelp}
             </>
           ) : kind === 'restore' && job ? (
             <>

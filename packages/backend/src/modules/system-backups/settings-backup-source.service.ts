@@ -9,6 +9,7 @@ import { ConfigurationService } from '@/core/config/configuration.service';
 import { acquireBackupDisk } from '@/common/backup-disk';
 import { acquireBackupMaintenance, enterBackupMutation } from '@/common/backup-maintenance';
 import { DesktopPreferencesService } from '../desktop-preferences/desktop-preferences.service';
+import { extrasOf, withoutExtras } from '../desktop-preferences/desktop-preferences-extras';
 import { DesktopWallpaperService } from '../desktop-preferences/desktop-wallpaper.service';
 import { exportThemes } from '../themes/theme-export';
 import { exportSounds } from '../themes/sounds-export';
@@ -113,7 +114,8 @@ export class SettingsBackupSourceService {
       if (selection.settings || selection.dashboard || selection.wallpapers || selection.themes) {
         release = await acquireBackupMaintenance(options.signal);
         await recheck();
-        const preferences = splitSettingsPreferences(await this.desktop.backupSnapshot(options.ownerId));
+        const { known, found } = withoutExtras(await this.desktop.backupSnapshot(options.ownerId));
+        const preferences = splitSettingsPreferences(known);
         for (const kind of ['settings', 'dashboard'] as const) {
           if (!selection[kind]) continue;
           progress('encrypting');
@@ -136,7 +138,8 @@ export class SettingsBackupSourceService {
             }),
           );
         }
-        const widgets = selection.dashboard ? await exportWidgets({ library: this.widgetLibrary, places: this.widgetPlaces }, options.ownerId) : null;
+        const stores = { library: this.widgetLibrary, places: this.widgetPlaces };
+        const widgets = selection.dashboard ? await exportWidgets(stores, options.ownerId, extrasOf('dashboard', found)) : null;
         // Without widgets the backup keeps the form that earlier releases can read.
         if (widgets)
           parts.push(
@@ -177,6 +180,7 @@ export class SettingsBackupSourceService {
                 desktop: preferences.themes,
                 assets: saved?.assets ?? [],
                 state: saved?.state,
+                extras: extrasOf('themes', found),
                 destination: path.join(work, 'themes.orbis'),
                 passphrase: options.passphrase,
                 signal: options.signal,

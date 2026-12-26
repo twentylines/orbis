@@ -1,13 +1,23 @@
 import { queryOptions } from '@tanstack/react-query';
-import type { AssistantStatus } from '@runtipi/common/schemas/assistant';
+import type { AssistantReport, AssistantStatus } from '@runtipi/common/schemas/assistant';
 import { readJson } from '@/lib/dashboard-json';
 
 export const assistantEvent = 'orbis-open-assistant';
 
-/** Opens the panel. A question is only filled in, because sending it hands it to the AI company. */
-export function openAssistant(question = '') {
-  window.dispatchEvent(new CustomEvent(assistantEvent, { detail: { question } }));
+/** A question is only filled in, because sending it hands it to the AI company. With `send` the press on the button was the consent. */
+type AssistantWish = { conversation?: string; send?: boolean; context?: AssistantReport };
+
+/** Opens the panel. */
+export function openAssistant(question = '', wish: AssistantWish = {}) {
+  window.dispatchEvent(new CustomEvent(assistantEvent, { detail: { question, ...wish } }));
 }
+const wishOf = (event: Event): AssistantWish => (event instanceof CustomEvent ? (event.detail ?? {}) : {});
+export const assistantConversation = (event: Event) => wishOf(event).conversation;
+/** An error that goes out at once, in a conversation of its own. */
+export const assistantReport = (event: Event) => {
+  const { send, context } = wishOf(event);
+  return send ? (context ?? { action: 'Something' }) : undefined;
+};
 
 export function assistantQuestion(event: Event) {
   const question: unknown = event instanceof CustomEvent ? event.detail?.question : undefined;
@@ -24,5 +34,18 @@ export const assistantStatus = queryOptions({
       'The AI tools on this server could not be read. Try again.',
     ),
   refetchInterval: (query) => (query.state.data?.programs.some((one) => one.refreshing) ? 2000 : false),
+  retry: false,
+});
+/** What the server works on for this person, also when it was asked in another tab or on another device. */
+export const assistantRunning = queryOptions({
+  queryKey: [...assistantKey, 'running'],
+  queryFn: ({ signal }) =>
+    readJson<{ conversation: string | null }>(
+      '/api/assistant/running',
+      AbortSignal.any([signal, AbortSignal.timeout(20_000)]),
+      'Orbis did not answer. Try again.',
+    ),
+  refetchInterval: 15_000,
+  refetchOnWindowFocus: true,
   retry: false,
 });

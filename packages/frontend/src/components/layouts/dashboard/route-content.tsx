@@ -2,11 +2,10 @@ import { QueryErrorResetBoundary } from '@tanstack/react-query';
 import { Suspense, type PropsWithChildren } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useLocation } from 'react-router';
-import { Button } from '@/components/ui/Button';
 import { coreWatchIsActive } from '@/desktop/core-update-state';
 import { useHostUpdateWatch } from '@/desktop/host-update-watch';
 import { ReloadOffer } from '@/desktop/reload-offer';
-import { DelayedRouteLoading } from '@/desktop/route-loading';
+import { DelayedRouteLoading, SectionUnavailable } from '@/desktop/route-loading';
 
 const headed = new Set([
   'app-details',
@@ -31,15 +30,9 @@ export function DesktopRouteContent({ children, label }: PropsWithChildren<{ lab
           onReset={reset}
           resetKeys={[location.pathname + location.search]}
           fallbackRender={({ resetErrorBoundary }) => (
-            <output className="desktop-section-unavailable">
-              <span>
-                {coreWatchIsActive(watch)
-                  ? 'The server is restarting. This section will be available when the update finishes.'
-                  : 'This section could not be loaded.'}
-              </span>
-              <Button onClick={resetErrorBoundary}>Retry</Button>
-              <ReloadOffer />
-            </output>
+            <SectionUnavailable retry={resetErrorBoundary} offer={<ReloadOffer />}>
+              {coreWatchIsActive(watch) ? 'The server is restarting. This section will be available when the update finishes.' : undefined}
+            </SectionUnavailable>
           )}
         >
           <div className="desktop-route-content">

@@ -5,7 +5,7 @@ import { currentLook, useLook } from '../active-look';
 export type SessionTemplate = 'startup' | 'shutdown';
 export type CoverState = {
   template: SessionTemplate;
-  reason: 'logon' | 'logout' | 'suspend' | 'off' | 'restart' | 'update' | 'update-undone';
+  reason: 'logon' | 'logout' | 'suspend' | 'off' | 'restart' | 'reconnect' | 'update' | 'update-undone';
   /** What happens now, in the words of Orbis. */
   step: string;
   target?: 'orbis' | 'server' | undefined;
@@ -80,7 +80,7 @@ const remove = (id: number) => {
  */
 export function openCover(state: CoverState, skipped?: () => void, played = false): CoverHandle {
   const id = ++count;
-  if (state.template === 'shutdown' && state.reason !== 'logout' && !played) publishThemeSound('session.shutdown');
+  if (state.template === 'shutdown' && !['logout', 'reconnect'].includes(state.reason) && !played) publishThemeSound('session.shutdown');
   const entry = { cover: { ...state, id, look: currentLook()?.id, played }, skipped };
   entries = played ? [entry, ...entries] : [...entries, entry];
   changed();
@@ -168,12 +168,16 @@ export function greet(dressed: boolean) {
   if (!greeted && dressed) publishThemeSound('session.startup');
   greeted = true;
 }
-/** The person signs in or out. */
+/** The person signs in or out. Returns the end of this cover only: a page that goes may not end the goodbye that is on the screen by then. */
 export function coverSession(state: CoverState) {
   session?.end();
   if (state.reason === 'logon') publishThemeSound('session.login');
   starting = state.template === 'startup';
-  session = openCover(state);
+  const mine = openCover(state);
+  session = mine;
+  return () => {
+    if (session === mine) endSessionCover();
+  };
 }
 export const updateSessionCover = (state: Partial<CoverState>) => session?.update(state);
 export function endSessionCover() {

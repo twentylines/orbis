@@ -510,5 +510,16 @@
   "APP_JOB_ELAPSED": "Elapsed",
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
-  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…"
+  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
+  "ASK_QUEUED": "ستُرسل عند انتهاء هذا",
+  "ASK_QUEUED_LEFT": "لم تُرسل بعد",
+  "ASK_QUEUED_SENDING": "جارٍ الإرسال الآن…",
+  "ASK_QUEUED_STEER": "توجيه",
+  "ASK_QUEUED_SEND": "إرسال",
+  "ASK_QUEUED_REMOVE": "إزالة",
+  "ASK_CALL_OK": "بانتظار موافقتك",
+  "ASK_CALL_ANSWER": "لديه سؤال",
+  "ASK_CALL_COUNT": "في الانتظار: {{number}}",
+  "ASK_CALL_OPEN": "فتح",
+  "ASK_CALL_REPLY": "أجب"
 }

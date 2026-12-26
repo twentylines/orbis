@@ -110,6 +110,16 @@ test('only what was asked of an app gets a window', async () => {
   expect(shown()).toEqual([]);
 });
 
+test('starts and stops take no place, so the next install opens its window', async () => {
+  const { say } = open();
+  const others = [1, 2, 3].map((last) => task(last, { action: 'restart' }));
+  say(...others);
+  for (const { id: request } of others) await begin(request);
+  say(...others, task(4));
+  await begin(id(4));
+  expect(shown()).toEqual(['running']);
+});
+
 test('the bar shows the real percentage, and runs while there is none', async () => {
   const { say } = open();
   say(task(1));

@@ -1,0 +1,49 @@
+.theme-box {
+  box-sizing: border-box;
+  inline-size: min(100%, 420px);
+  max-block-size: 100%;
+  overflow-y: auto;
+  color: var(--theme-ink, var(--desktop-ink));
+  font-family: var(--theme-font, var(--orbis-font-ui));
+  text-align: start;
+}
+.theme-box-body {
+  display: contents;
+}
+.theme-box-answers {
+  display: grid;
+  flex: 1;
+  gap: 12px;
+  min-inline-size: 0;
+}
+.theme-box-answers > :is(p, dl) {
+  margin: 0;
+}
+.theme-box-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.theme-box-row > p {
+  flex-basis: 100%;
+  order: -1;
+  margin: 0;
+}
+.modal-content.orbis-dialog-content.theme-box-scene[data-presentation="scene"],
+.theme-box-ground {
+  display: grid;
+  place-items: safe center;
+  box-sizing: border-box;
+  block-size: 100dvh;
+  padding: 24px;
+  overflow: auto;
+  background: var(--theme-background, var(--desktop-wallpaper-base));
+}
+.theme-box-ground > .theme-wallpaper {
+  z-index: 0;
+}
+.theme-box-ground > .theme-box {
+  position: relative;
+  z-index: 1;
+}

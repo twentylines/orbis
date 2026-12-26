@@ -143,6 +143,7 @@ it('keeps account security, installed app data, app configs and host trust while
   await fs.chmod(await file('.orbis-onboarding-origin.json', 'fixture adoption-origin'), 0o644);
   const erased = [
     'theme-settings/7.json',
+    'desktop-extras/7.json',
     'onboarding/7.json',
     'wallpapers/7.image',
     'wallpapers/7.image.saved',

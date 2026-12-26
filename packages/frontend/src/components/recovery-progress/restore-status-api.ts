@@ -1,4 +1,4 @@
-import { readBoundedText, requestJson } from '@/lib/dashboard-json';
+import { readBoundedText, requestJson, sendJson } from '@/lib/dashboard-json';
 import { UUID_V4 } from '@/lib/identifiers';
 import type { RestoreJob } from '@/modules/system-backups/contracts';
 
@@ -68,4 +68,22 @@ export function isRestoreStatus(v: unknown): v is { job: RestoreJob | null } {
   if (!v || typeof v !== 'object' || Array.isArray(v)) return false;
   const job = (v as Record<string, unknown>).job;
   return job === null || isRestoreJob(job);
+}
+
+/** The newest whole-server restore, or undefined when this session cannot read it. */
+export async function readRestoreJob(): Promise<RestoreJob | null | undefined> {
+  const raw = await restoreStatusRequest('/restores', 'GET', undefined, AbortSignal.timeout(8000)).catch(() => undefined);
+  return isRestoreStatus(raw) ? raw.job : undefined;
+}
+
+/** The same without a session. A proxy also answers 404 while Orbis is away, so only its own words mean that this restore is over. */
+export async function readRestoreProgress(id: string): Promise<RestoreJob | null | undefined> {
+  try {
+    const response = await sendJson('/api/system-backups/setup/progress', { body: { id }, timeout: 8000 });
+    const raw: unknown = JSON.parse(await readBoundedText(response, conflictBodyLimit));
+    if (response.ok) return isRestoreStatus(raw) && raw.job?.id === id ? raw.job : undefined;
+    return response.status === 404 && (raw as { message?: unknown } | null)?.message === 'This restore is over.' ? null : undefined;
+  } catch {
+    return undefined;
+  }
 }

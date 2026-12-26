@@ -29,6 +29,7 @@ import { contractSessionMorph, settleSessionMorphViewport, type SessionMorph } f
 import { waitForStartupWallpaper } from './wallpaper-ready';
 import { readResetStartupPhase, resetElapsed, resetStartupBootstrap, resetStartupPhaseServerSnapshot, subscribeResetStartup } from './reset-startup';
 import { useLook } from '@/modules/themes/active-look';
+import { useFirstScreenIsUp } from '@/modules/themes/first-screen/use-first-screen';
 import './startup-space.css';
 import './session-morph.css';
 
@@ -184,7 +185,9 @@ export function StartupSurface({
     };
   }, [morph, expandingAuth]);
   const needsDetail = attention || Boolean(children);
-  const themed = Boolean(useLook()?.theme);
+  // Nobody sees what stands behind the first screen of a theme, so it is not loaded either.
+  const isBehind = useFirstScreenIsUp();
+  const themed = Boolean(useLook()?.theme) || isBehind;
   const workspaceSpace =
     !morph && !firstBoot && !setupSpace && !setupHandoff && !loggingOff && !resumingLogout && !status && !needsDetail && progress === undefined;
   const scanning = !setupSigningIn && !morph && !loggingOff && !resumingLogout && !signingIn && !needsDetail && progress === undefined;

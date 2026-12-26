@@ -76,6 +76,8 @@ const drawn = {
 };
 let full = false;
 let queues = false;
+let slow: Promise<void> | undefined;
+let running: string | null = null;
 let refusal = '';
 let installed: AssistantStatus['programs'];
 let widgets: object[];
@@ -93,9 +95,12 @@ beforeEach(() => {
   callFor.mockClear();
   state.ready = true;
   localStorage.clear();
+  sessionStorage.clear();
   saved = undefined;
   refusal = '';
   queues = false;
+  slow = undefined;
+  running = null;
   installed = [claude, codex];
   widgets = [{ id: 'hello', builtin: false, draft: { ok: true, from: 'ai', manifest: null } }];
   status = { enabled: true, program: null, programs: [claude, codex] };
@@ -124,10 +129,18 @@ beforeEach(() => {
       );
       return Response.json(status);
     }
-    if (url === '/api/assistant') return Response.json(status);
+    if (url === '/api/assistant/running') return Response.json({ conversation: running });
+    if (url === '/api/assistant') {
+      await slow;
+      return Response.json(status);
+    }
     if (full && url.endsWith('/messages')) return Response.json({ message: 'Two answers are being written already.' }, { status: 409 });
     if (queues && saved && url.endsWith('/messages')) {
       saved = { ...saved, queued: [{ id: 'w1', text: body.text, at: 0 }] };
+      return Response.json(saved);
+    }
+    if (url.endsWith('/steer')) {
+      if (refusal) return Response.json({ message: refusal }, { status: 409 });
       return Response.json(saved);
     }
     if (url.endsWith('/messages')) {
@@ -200,14 +213,35 @@ it('fills in the question from the search without sending it, then shows the ans
   expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
 });
 
+it('sends an error once, in a conversation of its own, and keeps what was being written', async () => {
+  show('Hello');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  await userEvent.type(await question(), 'Half a tho');
+  const context = { action: 'Install Immich', app: 'immich:store', taskId: 't1' };
+  const press = () => act(() => fillAskWindow('Install Immich failed: port in use', { report: context }));
+  press();
+  press();
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(2));
+  const body = JSON.parse(String(sent('POST', '/messages')[1]?.[1]?.body));
+  expect(body).toMatchObject({ text: 'Install Immich failed: port in use', context });
+  expect(body.conversation).toBeUndefined();
+  expect(sent('POST', '/stop')).toHaveLength(0);
+  expect(await question()).toHaveValue('Half a tho');
+  await waitFor(() => expect(streams).toHaveLength(2));
+  press();
+  expect(sent('POST', '/messages')).toHaveLength(2);
+});
+
 it('takes a question during an answer, and follows it when the server sends it', async () => {
   show('Hello');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.type(await question(), '{Enter}');
   await waitFor(() => expect(streams).toHaveLength(1));
   queues = true;
   await userEvent.type(await question(), 'And Immich?{Enter}');
-  expect(await screen.findByText('Sent when this is done')).toBeInTheDocument();
+  expect(await screen.findByText('ASK_QUEUED')).toBeInTheDocument();
   const first = answer();
   live({ parts: [{ type: 'text', text: 'Hi.' }], state: 'done' }, false);
   saved = {
@@ -221,13 +255,75 @@ it('takes a question during an answer, and follows it when the server sends it',
     ],
   };
   await waitFor(() => expect(streams).toHaveLength(2), { timeout: 3000 });
-  expect(screen.queryByText('Sent when this is done')).toBeNull();
+  expect(screen.queryByText('ASK_QUEUED')).toBeNull();
   expect(screen.getAllByText('And Immich?')).toHaveLength(1);
+});
+
+it('hands a waiting question to the running answer, says why when it cannot, and takes over the whole history once it was read', async () => {
+  show('Hello');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+  await userEvent.click(screen.getByRole('button', { name: 'Send' }));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  queues = true;
+  await userEvent.type(await question(), 'And Immich?{Enter}');
+  await screen.findByText('ASK_QUEUED');
+  expect(screen.queryByRole('button', { name: /STEER/ })).toBeNull();
+  const tell = (data: Partial<AssistantLive>) =>
+    act(() => streams.at(-1)?.handlers.event(new MessageEvent('message', { data: JSON.stringify({ running: true, message: null, ...data }) })));
+  tell({ steerable: true });
+  refusal = 'The answer is about to end.';
+  await userEvent.click(await screen.findByRole('button', { name: 'ASK_QUEUED_STEER: And Immich?' }));
+  expect(await screen.findByText(refusal)).toBeInTheDocument();
+  expect(sent('POST', '/queued/w1/steer')).toHaveLength(1);
+  expect(screen.getByText('ASK_QUEUED')).toBeInTheDocument();
+  const [asked, first] = saved?.messages ?? [];
+  if (!asked || !first) throw new Error('nothing was asked');
+  const next = { id: 'a9', role: 'assistant' as const, at: 0, parts: [{ type: 'text' as const, text: 'Immich too.' }], state: 'running' as const };
+  const read = { id: 'q9', role: 'person' as const, at: 0, parts: [{ type: 'text' as const, text: 'And Immich?' }] };
+  tell({ steerable: true, queued: [], messages: [asked, { ...first, state: 'done' }, read, next], message: next });
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('Immich too.'));
+  expect(screen.getAllByText('And Immich?')).toHaveLength(1);
+  expect(screen.queryByText('ASK_QUEUED')).toBeNull();
+});
+
+it('names the last model while the AI tools are still read, and lets nobody change it', async () => {
+  show();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+  cleanup();
+  let go: () => void = () => undefined;
+  slow = new Promise((resolve) => {
+    go = resolve;
+  });
+  show();
+  const model = await screen.findByRole('button', { name: /^Model/ });
+  expect(model).toBeDisabled();
+  expect(model).toHaveTextContent('Claude Code');
+  act(() => go());
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+});
+
+it('goes to the conversation the server works on, and catches up when the line was silent', async () => {
+  const at = { at: 0, parts: [{ type: 'text' as const, text: 'Asked elsewhere' }] };
+  const half = { id: 'a1', role: 'assistant' as const, at: 0, parts: [{ type: 'text' as const, text: 'Half' }], state: 'running' as const };
+  saved = { id: 'c7', title: 'Asked elsewhere', createdAt: 0, updatedAt: 0, messages: [{ id: 'q1', role: 'person', ...at }, half] };
+  running = 'c7';
+  const router = show();
+  expect(await screen.findByText('Half')).toBeInTheDocument();
+  await waitFor(() => expect(router.state.location.search).toBe('?conversation=c7'));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  Object.assign(answer(), { parts: [{ type: 'text', text: 'Half and the rest' }] });
+  act(() => void window.dispatchEvent(new Event('online')));
+  await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('Half and the rest'));
+  await waitFor(() => expect(streams).toHaveLength(2));
+  expect(streams[0]?.closed).toBe(true);
+  await userEvent.click(screen.getByRole('button', { name: 'New question' }));
+  expect(await screen.findByText(/install and set up an app/)).toBeInTheDocument();
+  expect(screen.queryByRole('log')).toBeNull();
 });
 
 it('keeps the text when a question is refused, and the answer when the connection breaks', async () => {
   show('Hello');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   full = true;
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   expect(await screen.findByText('Two answers are being written already.')).toBeInTheDocument();
@@ -247,7 +343,7 @@ it('keeps the text when a question is refused, and the answer when the connectio
 
 it('opens a page the assistant asks for once, and again only on a press', async () => {
   const router = show('Add a passkey');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(streams).toHaveLength(1));
   live({ parts: [{ type: 'tool', title: 'Open passkeys', pageRequest: { id: 'p1', page: 'passkeys' } }] });
@@ -261,7 +357,7 @@ it('opens a page the assistant asks for once, and again only on a press', async 
 
 it('changes something only after a click', async () => {
   show('Restart it');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(streams).toHaveLength(1));
   live({ parts: [{ ...action }] }, true);
@@ -302,7 +398,7 @@ it('opens the review of a widget draft, and says so once it can be used', async 
 
 it('loads no picture and opens no address that an answer contains', async () => {
   show('Hi');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(streams).toHaveLength(1));
   live({ parts: [{ type: 'text', text: '![x](https://evil.test/a) [here](https://evil.test/b) <img src="https://evil.test/c">' }] });
@@ -312,7 +408,7 @@ it('loads no picture and opens no address that an answer contains', async () => 
 
 it('deletes a conversation after a confirmation and starts empty', async () => {
   show('First');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(streams).toHaveLength(1));
   await userEvent.click(screen.getByRole('button', { name: 'Earlier questions' }));
@@ -326,7 +422,7 @@ it('deletes a conversation after a confirmation and starts empty', async () => {
 
 it('goes on with its conversation after a reload, and keeps the choice of the model', async () => {
   const router = show('Hello');
-  await screen.findByRole('button', { name: /^Model/ });
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
   await userEvent.click(screen.getByRole('button', { name: 'Send' }));
   await waitFor(() => expect(router.state.location.search).toBe('?conversation=c1'));
   live({ parts: [{ type: 'text', text: 'Good day.' }], state: 'done' }, false);

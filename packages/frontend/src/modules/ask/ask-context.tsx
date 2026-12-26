@@ -1,6 +1,7 @@
-import { IconAlertTriangle, IconChevronDown, IconFold, IconX } from '@tabler/icons-react';
+import { IconAlertTriangle, IconChevronDown, IconFold } from '@tabler/icons-react';
 import type { AssistantCompaction, AssistantContext, AssistantQueued } from '@runtipi/common/schemas/assistant';
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { frameSeconds, Spring } from '@/desktop/spring';
@@ -39,7 +40,7 @@ function useCount(target: number, held: boolean) {
   return value;
 }
 
-/** How full the context window is. A press unfolds the numbers and the button beside it. */
+/** How full the context window is. A press unfolds the button beside it. */
 export function AskContext({
   context,
   open,
@@ -105,10 +106,10 @@ export function AskContext({
             transform="rotate(-90 10 10)"
           />
         </svg>
+        <span>{contextWords(now)}</span>
       </button>
       <span className="ask-context-more" inert={!open}>
         <span>
-          <span>{contextWords(now)}</span>
           <small>{contextShare(now)}</small>
           <span className="ask-context-press" inert={stage !== 'rest'}>
             <button type="button" disabled={busy && !turning} onMouseDown={(event) => event.preventDefault()} onClick={onCompact}>
@@ -168,6 +169,7 @@ export function Waiting({
   runs,
   pending,
   onSend,
+  onSteer,
   onTakeBack,
 }: {
   message: AssistantQueued;
@@ -175,10 +177,15 @@ export function Waiting({
   runs: boolean;
   pending: boolean;
   onSend: (message: AssistantQueued) => void;
+  onSteer?: (message: AssistantQueued) => void;
   onTakeBack: (message: AssistantQueued) => void;
 }) {
   // Between the end of an answer and the next question is a short moment in which nobody has to do anything.
   const [isLeft, setLeft] = useState(false);
+  const [isSending, setSending] = useState(false);
+  const { t } = useTranslation();
+  const go = isLeft ? onSend : runs ? onSteer : undefined;
+  const goes = isLeft ? t('ASK_QUEUED_SEND') : t('ASK_QUEUED_STEER');
   useEffect(() => {
     if (runs) return setLeft(false);
     const timer = window.setTimeout(() => setLeft(true), 2000);
@@ -186,21 +193,33 @@ export function Waiting({
   }, [runs]);
   return (
     <div className="ask-waiting">
-      <span part="chat.note">{isLeft ? 'Not sent yet' : 'Sent when this is done'}</span>
-      {isLeft ? (
-        <button part="button" type="button" disabled={pending} onClick={() => onSend(message)}>
-          Send
+      <span part="chat.note">{pending && isSending ? t('ASK_QUEUED_SENDING') : isLeft ? t('ASK_QUEUED_LEFT') : t('ASK_QUEUED')}</span>
+      {go ? (
+        <button
+          part="button"
+          type="button"
+          data-yes=""
+          aria-label={`${goes}: ${message.text}`}
+          disabled={pending}
+          onClick={() => {
+            setSending(true);
+            go(message);
+          }}
+        >
+          {goes}
         </button>
       ) : null}
       <button
         part="button"
         type="button"
-        data-icon=""
-        aria-label={`Take back: ${message.text}`}
+        aria-label={`${t('ASK_QUEUED_REMOVE')}: ${message.text}`}
         disabled={pending}
-        onClick={() => onTakeBack(message)}
+        onClick={() => {
+          setSending(false);
+          onTakeBack(message);
+        }}
       >
-        <IconX size={16} aria-hidden="true" />
+        {t('ASK_QUEUED_REMOVE')}
       </button>
     </div>
   );

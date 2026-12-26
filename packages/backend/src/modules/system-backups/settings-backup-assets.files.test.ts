@@ -151,6 +151,23 @@ it('writes a themes part that earlier releases can still read', async () => {
   });
 });
 
+it('carries what the published build does not know about the look where that build never looks', async () => {
+  const extras = { 'appearance.later': { colour: '#123456' } };
+  const part = await writeSettingsAssetPart({
+    kind: 'themes',
+    desktop: { mode: 'dark' },
+    assets: [],
+    extras,
+    destination: path.join(root, 'theme'),
+    passphrase,
+    signal,
+  });
+  const header = JSON.parse((await backupMetadataBytes(await fs.readFile(part.file), passphrase, true)).subarray(12).toString());
+  expect(Object.keys(header).sort()).toEqual(['assets', 'desktop', 'kind', 'state', 'themeSettings', 'version']);
+  expect(header.desktop).toEqual({ mode: 'dark' });
+  expect(await readSettingsAssetPart({ ...part, kind: 'themes', directory: root, passphrase, signal })).toMatchObject({ extras });
+});
+
 it('round trips an exactly 32 MiB wallpaper whose framed plaintext exceeds the metadata cipher limit', async () => {
   // A valid PNG ancillary tEXt chunk fills the file without changing image dimensions.
   const size = 32 * 1024 ** 2;

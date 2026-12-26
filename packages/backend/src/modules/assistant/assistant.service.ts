@@ -3,6 +3,7 @@ import { AssistantOverview } from './assistant-overview';
 import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
+import { reportNote } from './assistant-report';
 import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
@@ -48,6 +49,7 @@ import type {
   AssistantLive,
   AssistantMessage,
   AssistantProgram,
+  AssistantReport,
   AssistantStatus,
   AssistantSteps,
 } from '@runtipi/common/schemas/assistant';
@@ -104,7 +106,15 @@ type Run = {
   stop: AbortController;
   over: Promise<void>;
 };
-type Asked = { mode?: AssistantMode; model?: string; effort?: string; conversation?: string; program: string; text: string };
+type Asked = {
+  mode?: AssistantMode;
+  model?: string;
+  effort?: string;
+  conversation?: string;
+  program: string;
+  text: string;
+  context?: AssistantReport;
+};
 
 @Injectable()
 export class AssistantService implements OnModuleDestroy {
@@ -117,6 +127,8 @@ export class AssistantService implements OnModuleDestroy {
   private readonly held = new Map<string, { conversation: Promise<SavedConversation | null>; users: number }>();
   private readonly watching = new Map<string, AbortController>();
   private readonly deciding = new Set<string>();
+  /** Conversations that wait for the person, also after the answer that asked has ended. */
+  private readonly unanswered = new Map<string, { userId: number; until: number }>();
   private starting = 0;
   private readonly waiting = new Set<string>();
   private readonly sending = new Set<string>();
@@ -178,6 +190,7 @@ export class AssistantService implements OnModuleDestroy {
       .catch((error) => this.logger.warn(`The Host could not clear assistant data: ${String(error)}`));
     const open = [...this.held.keys()];
     this.held.clear();
+    this.unanswered.clear();
     await Promise.all(open.map((id) => this.store.settled(id)));
   }
 
@@ -575,6 +588,16 @@ export class AssistantService implements OnModuleDestroy {
     return this.store.list(userId);
   }
 
+  /** The conversation that waits for this person or that Orbis works on, whether or not a page looks at it. */
+  async running(userId: number) {
+    for (const [id, one] of this.unanswered) if (one.userId === userId && one.until > Date.now()) return id;
+    for (const [id, { conversation }] of [...this.held].reverse()) {
+      const current = await conversation.catch(() => null);
+      if (current?.userId === userId && (this.runs.has(id) || Object.values(current.suggestions).some(({ stage }) => stage))) return id;
+    }
+    return null;
+  }
+
   private async hold<T>(id: string, userId: number, work: (conversation: SavedConversation) => Promise<T> | T, fresh?: SavedConversation) {
     const entry = this.held.get(id) ?? { conversation: fresh ? Promise.resolve(fresh) : this.store.read(id, userId), users: 0 };
     this.held.set(id, entry);
@@ -668,6 +691,7 @@ export class AssistantService implements OnModuleDestroy {
     return this.hold(id, userId, async () => {
       await this.stop(id, userId);
       this.held.delete(id);
+      this.unanswered.delete(id);
       await this.store.remove(id);
     });
   }
@@ -852,7 +876,7 @@ export class AssistantService implements OnModuleDestroy {
 
   async ask(
     userId: number,
-    { conversation: id, program, text, mode, model = 'default', effort = 'default' }: Asked,
+    { conversation: id, program, text, mode, model = 'default', effort = 'default', context }: Asked,
     port = 3000,
     options: { dashboard?: DashboardSession; manual?: boolean; queued?: string; automatic?: boolean } = {},
   ): Promise<AssistantConversation> {
@@ -862,6 +886,7 @@ export class AssistantService implements OnModuleDestroy {
     const known = Object.hasOwn(programs, kind) ? programs[kind] : undefined;
     const { [kind]: chosen } = (await this.store.settings()).chosen;
     if (!known || chosen?.id !== program) throw new BadRequestException('Choose in Settings, Integrations, Orbis which AI tool may answer.');
+    const note = context ? reportNote(context, await this.taskOf(context.taskId)) : '';
     const previous = id ? this.runs.get(id) : undefined;
     if (previous && previous.message.state !== 'running') await previous.over;
     if (id && this.runs.has(id)) {
@@ -934,7 +959,7 @@ export class AssistantService implements OnModuleDestroy {
             over: Promise.resolve(),
           };
           this.runs.set(conversation.id, run);
-          run.over = this.hold(conversation.id, userId, () => this.answer(run, kind, chosen, known.name, text));
+          run.over = this.hold(conversation.id, userId, () => this.answer(run, kind, chosen, known.name, text + note));
           return this.visible(conversation);
         },
         fresh,
@@ -944,12 +969,20 @@ export class AssistantService implements OnModuleDestroy {
     }
   }
 
+  private async taskOf(id: string | undefined) {
+    return id ? (await this.tasks.read()).tasks.find((task) => task.id === id) : undefined;
+  }
+
   /** A conversation that was deleted meanwhile stays deleted. */
   private async save(conversation: SavedConversation) {
     const entry = this.held.get(conversation.id);
     if ((await entry?.conversation) === conversation && this.held.get(conversation.id) === entry) {
       await this.store.save(conversation);
-      this.runs.get(conversation.id)?.changed.next();
+      const { id, userId, suggestions } = conversation;
+      if (Object.values(suggestions).some(({ stage }) => !stage || stage === 'review'))
+        this.unanswered.set(id, { userId, until: Date.now() + suggestionLife });
+      else this.unanswered.delete(id);
+      this.runs.get(id)?.changed.next();
     }
   }
 

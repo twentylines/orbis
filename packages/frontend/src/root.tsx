@@ -231,9 +231,7 @@ function PageError({ error }: { error: unknown }) {
   }
 
   return (
-    <FallbackSurface>
-      <h1>{message}</h1>
-      <p>{details}</p>
+    <FallbackSurface title={message} text={details}>
       <a part="button" href="/dashboard" className="btn btn-primary">
         Open workspace
       </a>

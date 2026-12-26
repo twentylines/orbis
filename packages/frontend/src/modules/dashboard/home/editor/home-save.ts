@@ -1,4 +1,5 @@
 import { refusal, requestJson } from '@/lib/dashboard-json';
+import { preferenceChangeEvent } from '@/desktop/appearance-cache';
 import { isPreferences, normaliseWorkspace, useDesktopPreferences, type WorkspacePreferences } from '@/desktop/preferences';
 import type { HomeView } from '@/desktop/workspace-layout';
 import { useWidgetPlace } from '@/modules/widgets/widget-data';
@@ -6,6 +7,8 @@ import type { WidgetPlaceContent } from '@runtipi/common/schemas/widgets';
 import type { HomeDraft } from '../home-content';
 
 export type SavedHome = { workspace: WorkspacePreferences; places: WidgetPlaceContent };
+/** What a save wanted to write, and what was there before it. */
+export type HalfSaved = { before: SavedHome; sent: SavedHome };
 type Kept = { view: HomeView; columns: number; base: string; draft: HomeDraft };
 
 const ordered = (value: unknown): unknown =>
@@ -51,5 +54,30 @@ export function useHomeSave() {
     if (!isPreferences(preferences)) throw new Error('Orbis did not answer. Try again.');
     return { places, workspace: normaliseWorkspace(preferences.workspace) };
   };
-  return { read, sendWidgets: send, sendWorkspace: (workspace: WorkspacePreferences) => commit({ workspace }) };
+  const sendWorkspace = (workspace: WorkspacePreferences, server: WorkspacePreferences) => commit({ workspace }, { workspace: server });
+  return {
+    read,
+    sendWidgets: send,
+    sendWorkspace,
+    /** Takes back what a save that did not finish has written. What somebody else has changed since stays. */
+    takeBack: async ({ before, sent }: HalfSaved) => {
+      const server = await read();
+      if (textOf(server.places) === textOf(sent.places) && textOf(sent.places) !== textOf(before.places)) await send(before.places);
+      const [now, ours, old] = [server.workspace, sent.workspace, before.workspace].map((one) => new Map<string, unknown>(Object.entries(one)));
+      if (!now || !ours || !old) return;
+      const next = new Map(now);
+      for (const key of new Set([...ours.keys(), ...old.keys()])) {
+        if (textOf(now.get(key)) !== textOf(ours.get(key))) continue;
+        if (old.has(key)) next.set(key, old.get(key));
+        else next.delete(key);
+      }
+      const workspace = Object.fromEntries(next) as WorkspacePreferences;
+      if (textOf(workspace) !== textOf(server.workspace)) await sendWorkspace(workspace, server.workspace);
+    },
+    /** Lets the page show what the server holds. Nothing is written. */
+    refresh: () => {
+      void newest().catch(() => undefined);
+      window.dispatchEvent(new Event(preferenceChangeEvent));
+    },
+  };
 }

@@ -83,14 +83,18 @@ export async function saveLook(who: Who, key: string, background: string, make: 
   try {
     let mark = readMark();
     if (mark?.key !== key) {
-      localStorage.removeItem(markKey);
       const look = { ...(await make()), server: coverPerson().server };
       await access('readwrite', (store) => store.put({ key, look }, 'last'));
       mark = { who, key, ground: (!look.shutdown && background) || '#000' };
     }
     localStorage.setItem(markKey, JSON.stringify({ ...mark, who } satisfies Mark));
   } catch {
-    // Private windows and full disks have no room for it.
+    // Private windows and full disks have no room for it. The look before would be the wrong one.
+    try {
+      if (readMark()?.key !== key) localStorage.removeItem(markKey);
+    } catch {
+      // Then there was none either.
+    }
   }
 }
 

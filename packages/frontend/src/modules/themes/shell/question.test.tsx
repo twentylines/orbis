@@ -1,5 +1,5 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { useRef, useState } from 'react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { Button } from '@/components/ui/Button';
@@ -9,7 +9,9 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { QuestionFormContext, type QuestionForm, type QuestionShape } from '@/components/ui/Dialog/question-form';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { WindowTitleContext } from '../workspace/window-title';
-import { createQuestionForm } from './question';
+import { FallbackSurface } from '@/components/error/error-page';
+import { setLook, type ThemeOfLook } from '../active-look';
+import { createMessage, createQuestionForm } from './question';
 
 const world = vi.hoisted(() => ({ broken: false }));
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
@@ -231,4 +233,34 @@ test('a form is a dialog of its own in every theme, and never a question', () =>
   const [words, close] = document.querySelector('[part="dialog.title"]')?.children ?? [];
   expect(words?.childNodes).toHaveLength(1);
   expect(close?.getAttribute('part')).toBe('dialog.close');
+});
+
+test('a page that cannot be shown says so in the box of the theme, outside of every session', () => {
+  world.broken = true;
+  const { nodes } = checkTemplate(template, 'question');
+  const themed = (message: ThemeOfLook['message']) =>
+    act(() =>
+      setLook({ id: 'hills', windows: false, categories: 'cards', theme: { identity: 'a', wallpaper: null, message } as unknown as ThemeOfLook }),
+    );
+  const problem = (
+    <FallbackSurface title="Page not found" text="Check the address.">
+      <Button>Open workspace</Button>
+    </FallbackSurface>
+  );
+  themed(createMessage({ nodes, asset: () => undefined }));
+  const { container } = render(problem);
+  expect(own('heading')?.textContent).toBe('Page not found');
+  expect(own('words')?.textContent).toBe('Check the address.');
+  expect(question().contains(screen.getByRole('button', { name: 'Open workspace' }))).toBe(true);
+  expect(container.querySelector('.theme-wallpaper')).not.toBeNull();
+  themed(undefined);
+  expect(document.querySelector('[part="question.title"]')?.textContent).toBe('Page not found');
+  expect(document.querySelector('[part="question.actions"]')?.contains(screen.getByRole('button'))).toBe(true);
+  vi.spyOn(console, 'error').mockImplementation(() => undefined);
+  themed(() => {
+    throw new Error('A value nobody expected');
+  });
+  expect(document.querySelector('[part="question.title"]')?.textContent).toBe('Page not found');
+  act(() => setLook(null));
+  expect(container.querySelector('.desktop-fallback-panel h1')?.textContent).toBe('Page not found');
 });

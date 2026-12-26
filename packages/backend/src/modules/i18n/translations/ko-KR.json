@@ -510,5 +510,16 @@
   "APP_JOB_ELAPSED": "Elapsed",
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
-  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…"
+  "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
+  "ASK_QUEUED": "완료되면 전송됩니다",
+  "ASK_QUEUED_LEFT": "아직 전송되지 않음",
+  "ASK_QUEUED_SENDING": "지금 전송 중…",
+  "ASK_QUEUED_STEER": "방향 조정",
+  "ASK_QUEUED_SEND": "보내기",
+  "ASK_QUEUED_REMOVE": "제거",
+  "ASK_CALL_OK": "승인이 필요합니다",
+  "ASK_CALL_ANSWER": "질문이 있습니다",
+  "ASK_CALL_COUNT": "{{number}}개 대기 중",
+  "ASK_CALL_OPEN": "열기",
+  "ASK_CALL_REPLY": "답하기"
 }

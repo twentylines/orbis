@@ -22,6 +22,7 @@ import {
   minimiseProgress,
   progressStack,
   startProgressWindows,
+  useOnlyShownProgress,
   useProgressWindows,
   type ProgressWindow,
 } from './progress-store';
@@ -52,6 +53,7 @@ export function ProgressWindows({ look }: { look: Look }) {
   const area = useAppWindowArea();
   const windows = useProgressWindows();
   useEffect(() => startProgressWindows(account), [account]);
+  useOnlyShownProgress();
   useEffect(
     () =>
       client.getMutationCache().subscribe((event) => {

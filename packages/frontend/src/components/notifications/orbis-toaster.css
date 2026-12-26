@@ -122,16 +122,17 @@
   padding-block: calc((38px - 1lh) / 2) 0;
   font-weight: 680;
 }
-.orbis-notification-message > [part~="notification.title"] + [part~="notification.text"] {
-  max-height: calc(var(--notice-lines) * 1lh);
+.orbis-notification-message > [part~="notification.title"] + .error-details {
   margin-top: 2px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
   color: var(--desktop-menu-muted);
   font-size: 0.875rem;
   font-weight: 450;
-  white-space: pre-line;
+}
+.orbis-notification-message > .error-details > p {
+  max-height: calc(var(--notice-lines) * 1lh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .orbis-notification-message > .orbis-notification-actions {
   justify-self: start;

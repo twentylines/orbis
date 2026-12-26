@@ -7,9 +7,9 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, type ReactNode } fr
 import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useNavigate } from 'react-router';
-import { Button } from '@/components/ui/Button';
 import { DropdownMenuItem } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { usePageFrame } from '@/desktop/page-frame';
+import { SectionUnavailable } from '@/desktop/route-loading';
 import type { PageArrangement, PageArrangementProps, PageModule } from '@/desktop/page-modules';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { wholeModule } from '@/desktop/shown-modules';
@@ -293,15 +293,7 @@ function Contents({ page, module, classes }: { page: string; module: PageModule;
       )}
       <QueryErrorResetBoundary>
         {({ reset }) => (
-          <ErrorBoundary
-            onReset={reset}
-            fallbackRender={({ resetErrorBoundary }) => (
-              <output className="desktop-section-unavailable">
-                <span>This section could not be loaded.</span>
-                <Button onClick={resetErrorBoundary}>Retry</Button>
-              </output>
-            )}
-          >
+          <ErrorBoundary onReset={reset} fallbackRender={({ resetErrorBoundary }) => <SectionUnavailable retry={resetErrorBoundary} />}>
             {module.render()}
           </ErrorBoundary>
         )}
