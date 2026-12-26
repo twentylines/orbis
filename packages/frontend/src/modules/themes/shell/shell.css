@@ -388,7 +388,6 @@ body:has(.theme-shell) .desktop-search-query {
   -webkit-touch-callout: none;
 }
 .theme-shell .shell-dragged {
-  position: fixed;
   z-index: 105;
   box-sizing: border-box;
   margin: 0;

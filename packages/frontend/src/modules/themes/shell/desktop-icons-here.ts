@@ -50,14 +50,14 @@ export function useDesktopIcons({
   const { workspace } = preferences;
   const icons = on ? workspace.desktopIcons : undefined;
   const { pinnedApps } = workspace;
-  const { data, isFetchedAfterMount } = useQuery({ ...getInstalledAppsOptions(), enabled: on, staleTime: 15_000 });
+  const { data, isFetchedAfterMount, isStale } = useQuery({ ...getInstalledAppsOptions(), enabled: on, staleTime: 15_000 });
   const installed = data?.installed;
   const [hovered, hover] = useState(false);
   const [grid, setGrid] = useState<IconGrid>();
   const save = (desktopIcons: DesktopIcons) => update({ workspace: { ...workspace, desktopIcons } });
 
   // From here on an app that is installed gets an icon. The ones that are there already keep the desktop as it was.
-  const begins = on && !workspace.desktopIcons && syncState === 'saved' && isFetchedAfterMount ? installed : undefined;
+  const begins = on && !workspace.desktopIcons && syncState === 'saved' && (isFetchedAfterMount || !isStale) ? installed : undefined;
   // biome-ignore lint/correctness/useExhaustiveDependencies: It is written down once, when both are known.
   useEffect(() => {
     if (begins) save(firstIcons(begins));

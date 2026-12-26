@@ -324,6 +324,7 @@ test('an icon goes into the bin when it is dropped there, and asks first with th
   document.elementFromPoint = () => bin;
   const drag = (from: HTMLElement, end: () => void) => {
     fireEvent.pointerDown(from, { button: 0, isPrimary: true, clientX: 10, clientY: 10 });
+    fireEvent.blur(home);
     fireEvent.pointerMove(window, { clientX: 90, clientY: 90 });
     end();
     fireEvent.click(from, { detail: 1 });

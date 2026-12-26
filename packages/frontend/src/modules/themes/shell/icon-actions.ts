@@ -17,7 +17,9 @@ import { measureIcons } from './icon-grid';
 
 type Installed = MyAppsDto['installed'];
 type Links = LinksDto['links'];
-export type IconQuestion = { kind: 'delete-icon'; title: string; run: () => void } | { kind: 'empty-bin'; titles: string[]; run: () => void };
+export type IconQuestion =
+  | { kind: 'delete-icon'; title: string; installed: boolean; run: () => void }
+  | { kind: 'empty-bin'; titles: string[]; run: () => void };
 const iconActions = ['show-icon', 'delete-icon', 'restore-icon', 'restore-all-icons', 'empty-bin'] as const;
 type IconAction = (typeof iconActions)[number];
 export const isIconAction = (action: string): action is IconAction => (iconActions as readonly string[]).includes(action);
@@ -38,7 +40,9 @@ export const binRows = (icons: DesktopIcons | undefined, installed: Installed | 
   binEntries(icons).flatMap(({ id, at, made }) => {
     const about = iconAbout(id, installed, links);
     if (!about || (made !== undefined && about.made !== undefined && made !== about.made)) return [];
-    return [{ id: `bin:${id}`, title: about.title, icon: about.icon, deleted: at, ...(about.category && { category: about.category }) }];
+    return [
+      { id: `bin:${id}`, title: about.title, icon: about.icon, detail: 'Desktop', deleted: at, ...(about.category && { category: about.category }) },
+    ];
   });
 
 type World = {
@@ -69,7 +73,9 @@ export function iconAction(action: IconAction, target: string, world: World): ((
     case 'show-icon':
       return about && kind === 'app' && !onDesktop() ? () => save(showApp(icons ?? firstIcons(world.installed() ?? []), name, shown())) : undefined;
     case 'delete-icon':
-      return about && ask && onDesktop() ? () => ask({ kind: 'delete-icon', title: about.title, run: () => throwAway(id, world) }) : undefined;
+      return about && ask && onDesktop()
+        ? () => ask({ kind: 'delete-icon', title: about.title, installed: kind === 'app', run: () => throwAway(id, world) })
+        : undefined;
     case 'restore-icon':
       return icons && about && isRemoved(icons, id, about.made) ? () => save(restoreIcon(icons, id, shown())) : undefined;
     case 'restore-all-icons': {

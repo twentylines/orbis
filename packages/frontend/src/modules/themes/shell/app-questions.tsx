@@ -63,6 +63,13 @@ function IconQuestion({ question, close }: { question: Extract<AppQuestion, { ki
     close();
   };
   const shared = { intent: 'danger' as const, size: 'sm' as const, isOpen: true, onClose: close, onConfirm: run };
+  const plain = { ...shared, submitLabel: 'Yes', cancelLabel: 'No' };
+  if (question.kind === 'delete-icon' && !question.installed)
+    return (
+      <ConfirmDialog {...plain} title="Confirm File Delete">
+        Are you sure you want to send ‘{question.title}’ to the Recycle Bin?
+      </ConfirmDialog>
+    );
   if (question.kind === 'delete-icon')
     return (
       <ConfirmDialog {...shared} title="Confirm Shortcut Delete" submitLabel="Delete Shortcut">
@@ -72,7 +79,7 @@ function IconQuestion({ question, close }: { question: Extract<AppQuestion, { ki
   const [only] = question.titles;
   const one = question.titles.length === 1;
   return (
-    <ConfirmDialog {...shared} title={one ? 'Confirm File Delete' : 'Confirm Multiple File Delete'} submitLabel="Yes" cancelLabel="No">
+    <ConfirmDialog {...plain} title={one ? 'Confirm File Delete' : 'Confirm Multiple File Delete'}>
       {one ? `Are you sure you want to delete ‘${only}’?` : `Are you sure you want to delete these ${question.titles.length} items?`}
     </ConfirmDialog>
   );

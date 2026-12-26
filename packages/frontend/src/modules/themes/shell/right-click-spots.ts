@@ -8,7 +8,8 @@ const fields = 'input, textarea, select, [contenteditable="true"], [contentedita
 const covers =
   '[part~="window"], [part~="taskbar"], [part~="start.menu"], [part~="start.flyout"], [part~="popover"], [part~="notification"], [part~="menu"], [role="menu"], [role="dialog"], [role="alertdialog"]';
 /** The desktop itself, with nothing on it. */
-export const barePlace = (target: Element) => Boolean(target.closest('[part~="desktop"]') && !target.closest(covers) && !target.closest('button, a'));
+export const barePlace = (target: Element) =>
+  Boolean(target.closest('[part~="desktop"], [data-orbis-way-back]') && !target.closest(covers) && !target.closest('button, a'));
 
 /** The menu that belongs to this place, null for a place without one, and undefined where the browser keeps its own. */
 export function spotOf(target: Element): Found | null | undefined {

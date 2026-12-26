@@ -69,7 +69,13 @@ export function useIconDrag({
           copy.tabIndex = -1;
           copy.dataset.dragging = 'true';
           copy.classList.add('shell-dragged');
-          Object.assign(copy.style, { left: `${box.left}px`, top: `${box.top}px`, width: `${box.width}px`, height: `${box.height}px` });
+          Object.assign(copy.style, {
+            position: 'fixed',
+            left: `${box.left}px`,
+            top: `${box.top}px`,
+            width: `${box.width}px`,
+            height: `${box.height}px`,
+          });
           icon.parentElement?.append(copy);
         }
         copy.style.translate = `${x}px ${y}px`;
@@ -90,7 +96,8 @@ export function useIconDrag({
       },
       on,
     );
-    for (const name of ['pointercancel', 'blur'] as const) window.addEventListener(name, end, on);
+    window.addEventListener('pointercancel', end, on);
+    window.addEventListener('blur', end, { signal: listening.signal });
     window.addEventListener(
       'keydown',
       (event) => {

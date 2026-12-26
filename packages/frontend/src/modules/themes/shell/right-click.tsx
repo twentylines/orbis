@@ -122,6 +122,7 @@ export function RightClick({
 }) {
   const [spot, setSpot] = useState<Spot>();
   const before = useRef<HTMLElement | null>(null);
+  const newest = useRef(0);
   useEffect(() => {
     const open = (event: MouseEvent) => {
       if (event.defaultPrevented) return;
@@ -131,6 +132,7 @@ export function RightClick({
       event.preventDefault();
       if (!target || !found) return;
       before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      newest.current = event.timeStamp;
       const box = target.getBoundingClientRect();
       // The menu key has no place of its own in some browsers.
       const [x, y] = event.clientX || event.clientY ? [event.clientX, event.clientY] : [box.left + box.width / 2, box.top + box.height / 2];
@@ -142,7 +144,7 @@ export function RightClick({
   if (!spot) return null;
   const window_ = spot.window === undefined ? undefined : windowOf(spot.window);
   if (spot.name === 'menu.window' && !window_) return null;
-  const shown = { spot, host, window: window_, before, close: () => setSpot(undefined) };
+  const shown = { spot, host, window: window_, before, newest, close: () => setSpot(undefined) };
   const nodes = menus[spot.name];
   const plain = <OpenMenu {...shown} nodes={defaultMenus[spot.name]} />;
   if (!nodes) return <div key={spot.at}>{plain}</div>;
@@ -159,6 +161,7 @@ function OpenMenu({
   host,
   window: about,
   before,
+  newest,
   close,
 }: {
   spot: Spot;
@@ -166,6 +169,7 @@ function OpenMenu({
   host: Pick<TemplateHost, 'asset' | 'picture'>;
   window: MenuWindow | undefined;
   before: { current: HTMLElement | null };
+  newest: { current: number };
   close: () => void;
 }) {
   const { t } = useTranslation();
@@ -226,7 +230,12 @@ function OpenMenu({
   const menuHost: TemplateHost = {
     ...host,
     press,
-    part: (node, children) => drawMenuPart(node, children, menuHost, (line) => ({ run: run(line), ticked: line.press && ticked(line.press) })),
+    part: (node, children) =>
+      drawMenuPart(node, children, menuHost, (line) => ({
+        run: run(line),
+        grey: line.press?.action === 'empty-bin',
+        ticked: line.press && ticked(line.press),
+      })),
   };
   const lines: ReactNode = <TemplateView nodes={resolveTemplate(every, scope, format)} host={menuHost} />;
   return (
@@ -247,7 +256,8 @@ function OpenMenu({
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          if (!ran.current && before.current?.isConnected) before.current.focus({ preventScroll: true });
+          // The menu that replaced this one has the keyboard now.
+          if (!ran.current && newest.current === spot.at && before.current?.isConnected) before.current.focus({ preventScroll: true });
         }}
       >
         <SmallPictures>{lines}</SmallPictures>
