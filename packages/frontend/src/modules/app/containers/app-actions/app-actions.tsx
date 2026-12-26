@@ -31,9 +31,7 @@ import { useTranslation } from 'react-i18next';
 import './app-actions.css';
 import { ignoreAppVersionMutation, startAppMutation, unignoreAppVersionMutation } from '@/api-client/@tanstack/react-query.gen';
 import type { AppDetails, AppInfo, AppMetadata } from '@/types/app.types';
-import { getAppJob } from '@/api-client/sdk.gen';
-import { useWindowVisible } from '@/desktop/window-visibility';
-import { useQuery, useMutation } from '@tanstack/react-query';
+import { useMutation } from '@tanstack/react-query';
 import clsx from 'clsx';
 import { InstallDialog } from '../../components/dialogs/install-dialog/install-dialog';
 import { ResetDialog } from '../../components/dialogs/reset-dialog/reset-dialog';
@@ -93,19 +91,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const access = usePlatformAccess();
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
-  const [cancelRequest, setCancelRequest] = useState<string>();
-  const visible = useWindowVisible();
-  const download = useQuery({
-    queryKey: ['install-download', info.urn],
-    enabled: visible && app?.status === 'installing',
-    queryFn: async ({ signal }) => {
-      const { job } = (await getAppJob({ path: { urn: info.urn }, signal, throwOnError: true })).data;
-      return job?.command === 'install' && job.appUrn === info.urn && job.cancellable ? job.requestId : null;
-    },
-    gcTime: 0,
-    refetchInterval: 1000,
-    retry: false,
-  });
   const restartDisclosure = useDisclosure();
   const updateSettingsDisclosure = useDisclosure();
   const updateReview = useDisclosure();
@@ -115,16 +100,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
   const updateAnchor = useRef<HTMLElement | null>(null);
-  const stopReviewAnchor = useRef<HTMLButtonElement | null>(null);
   const [confirmationPoint, setConfirmationPoint] = useState<ConfirmationPoint>();
   const confirmationMenuItem = useRef<HTMLElement | null>(null);
-  const confirmingMenuAction =
-    !!cancelRequest ||
-    updateReview.isOpen ||
-    restartDisclosure.isOpen ||
-    uninstallDisclosure.isOpen ||
-    resetAppDisclosure.isOpen ||
-    (stopDisclosure.isOpen && stopReviewAnchor.current === moreAnchor.current);
+  const confirmingMenuAction = updateReview.isOpen || restartDisclosure.isOpen || uninstallDisclosure.isOpen || resetAppDisclosure.isOpen;
 
   const { t } = useTranslation();
   const showError = useErrorToast();
@@ -239,20 +217,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       className: 'updateAvailable',
     },
   );
-  const CancelListItem = menuItem(
-    'cancel',
-    IconPlayerPause,
-    'Stop download',
-    confirming(
-      () => {
-        if (download.data) setCancelRequest(download.data);
-      },
-      (event) => {
-        stopReviewAnchor.current = moreAnchor.current;
-        setConfirmationPoint(confirmationPointer(event, moreAnchor.current));
-      },
-    ),
-  );
   const ResetListItem = menuItem('reset', IconEraser, t('APP_INSTALL_FORM_RESET'), {
     ...confirming(resetAppDisclosure.open, (event) => captureConfirmationOpener(event.currentTarget)),
     className: 'text-danger',
@@ -270,9 +234,8 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
       aria-haspopup="dialog"
       aria-expanded={stopDisclosure.isOpen}
       onClick={(event) => {
-        stopReviewAnchor.current = stopAnchor.current;
         confirmationMenuItem.current = null;
-        setConfirmationPoint(confirmationPointer(event, stopReviewAnchor.current));
+        setConfirmationPoint(confirmationPointer(event, stopAnchor.current));
         stopDisclosure.open();
       }}
       title={t('APP_ACTION_STOP')}
@@ -381,7 +344,6 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
     case 'backing_up':
     case 'restoring':
       buttons.push(LoadingButton);
-      if (status === 'installing' && download.isSuccess && download.data) menuGroups.push([CancelListItem]);
       break;
     case 'missing':
       buttons.push(InstallButton);
@@ -405,21 +367,9 @@ export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps
         requireNew={app?.status !== 'missing'}
         repository={metadata.repository}
       />
-      {cancelRequest && (
-        <AppLifecycleDialog
-          action="cancel-download"
-          requestId={cancelRequest}
-          anchor={stopReviewAnchor}
-          point={confirmationPoint}
-          menuItem={confirmationMenuItem}
-          isOpen
-          onClose={() => setCancelRequest(undefined)}
-          info={info}
-        />
-      )}
       <AppLifecycleDialog
         action="stop"
-        anchor={stopReviewAnchor}
+        anchor={stopAnchor}
         point={confirmationPoint}
         menuItem={confirmationMenuItem}
         isOpen={stopDisclosure.isOpen}
