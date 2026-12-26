@@ -290,8 +290,41 @@ it('says that it is off, and uses an AI tool only after a person chose whose it 
   expect(await screen.findByText(refusal)).toBeInTheDocument();
   refusal = '';
   await userEvent.click(screen.getByRole('button', { name: 'Use Claude Code of two' }));
-  expect(await screen.findByRole('button', { name: 'Stop using Claude Code of two' })).toBeInTheDocument();
+  await userEvent.click(await screen.findByRole('button', { name: 'More for Claude Code of two' }));
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Stop using', 'Install for Orbis']);
+  await userEvent.keyboard('{Escape}');
   expect(screen.queryByText(/not the Claude Code/)).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('button', { name: 'Ask Orbis' }));
+  act(() => openAssistant());
   expect(await screen.findByText(/Claude Code of two answers/)).toBeInTheDocument();
+});
+
+it('shows one button for an AI tool and keeps the rest in its menu', async () => {
+  installed = [
+    { ...claude, id: 'claude:~orbis', account: 'Orbis', managed: true, hint: 'Installed by Orbis.' },
+    {
+      ...codex,
+      id: 'codex:~orbis',
+      account: 'Orbis',
+      managed: true,
+      state: 'signed-out',
+      chosen: false,
+      hint: 'Installed by Orbis.',
+      plan: undefined,
+    },
+  ];
+  status = { enabled: true, program: null, programs: installed };
+  show();
+  await userEvent.click(await screen.findByRole('button', { name: 'Close dialog' }));
+  expect(await screen.findByText('Not signed in')).toBeInTheDocument();
+  expect(screen.getAllByRole('button').map((one) => one.getAttribute('aria-label') ?? one.textContent)).toEqual([
+    'More for Claude Code',
+    'Sign in Codex',
+    'More for Codex',
+  ]);
+  await userEvent.click(screen.getByRole('button', { name: 'More for Claude Code' }));
+  expect(screen.getAllByRole('menuitem').map((item) => item.textContent)).toEqual(['Stop using', 'Sign in again', 'Update', 'Remove']);
+  await userEvent.click(screen.getByRole('menuitem', { name: 'Remove' }));
+  expect(await screen.findByText('Remove Claude Code and its sign-in?')).toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', { name: 'More for Claude Code' })).toBeInTheDocument();
 });

@@ -15,8 +15,11 @@
 .assistant-settings li:last-child {
   padding-bottom: 0;
 }
-.assistant-settings .assistant-plan {
-  color: inherit;
+.assistant-settings .docker-tailscale-list li {
+  align-items: center;
+}
+.assistant-settings .docker-tailscale-list li > div {
+  flex-basis: 8rem;
 }
 .assistant-actions {
   display: flex;

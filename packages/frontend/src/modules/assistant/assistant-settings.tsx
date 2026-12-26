@@ -1,14 +1,16 @@
 import type { AssistantProgram, AssistantStatus } from '@runtipi/common/schemas/assistant';
+import { IconDots } from '@tabler/icons-react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
 import { useAppContext } from '@/context/app-context';
 import { useEffect, useState } from 'react';
-import { assistantStatus, openAssistant } from './assistant-access';
+import { assistantStatus } from './assistant-access';
 import './assistant-settings.css';
 
 const states: Record<AssistantProgram['state'], string> = {
@@ -146,62 +148,38 @@ export function AssistantSettings() {
               !data.programs.slice(index + 1).some((one) => one.id.startsWith(`${program}:`));
             const active = manage.variables?.program === program && manage.isPending;
             const label = account && !managed ? `${name} of ${account}` : name;
-            const pending = choose.isPending && choose.variables.program === id;
+            const line = plan ?? (managed && state !== 'blocked' ? states[state] : hint || states[state]);
+            const own = { program, name };
+            const button = (words: string, run: () => void, loading = false) => (
+              <Button type="button" aria-label={`${words} ${label}`} disabled={busy} loading={loading} onClick={run}>
+                {words}
+              </Button>
+            );
+            const choosing = choose.isPending && choose.variables.program === id;
+            const signing = begin.isPending && begin.variables.program === program;
+            const first =
+              state === 'found'
+                ? button('Use', () => choose.mutate({ program: id, use: true }), choosing)
+                : managed && state === 'signed-out'
+                  ? button('Sign in', () => begin.mutate(own), signing)
+                  : !account && install
+                    ? button('Install', () => manage.mutate({ program, action: 'install' }), active)
+                    : null;
+            const more: [string, () => void][] = [
+              ...(chosen ? [['Stop using', () => choose.mutate({ program: id, use: false })] as [string, () => void]] : []),
+              ...(managed && state !== 'signed-out' ? [['Sign in again', () => begin.mutate(own)] as [string, () => void]] : []),
+              ...(managed ? [['Update', () => manage.mutate({ program, action: 'update' })] as [string, () => void]] : []),
+              ...(account && install ? [['Install for Orbis', () => manage.mutate({ program, action: 'install' })] as [string, () => void]] : []),
+              ...(managed ? [['Remove', () => setRemoving(id)] as [string, () => void]] : []),
+            ];
             return (
               <li key={id}>
                 <div>
                   <strong>{label}</strong>
-                  {plan ? <small className="assistant-plan">{plan}</small> : null}
-                  {hint ? <small>{hint}</small> : null}
+                  <small>{line}</small>
                 </div>
-                <span>{states[state]}</span>
                 <section className="assistant-actions">
-                  {account && (!managed || chosen) ? (
-                    <Button
-                      type="button"
-                      aria-label={`${chosen ? 'Stop using' : 'Use'} ${label}`}
-                      loading={pending}
-                      disabled={busy}
-                      onClick={() => choose.mutate({ program: id, use: !chosen })}
-                    >
-                      {chosen ? 'Stop using' : 'Use'}
-                    </Button>
-                  ) : null}
-                  {install ? (
-                    <Button
-                      type="button"
-                      aria-label={`Install ${name}`}
-                      disabled={busy}
-                      loading={active}
-                      onClick={() => manage.mutate({ program, action: 'install' })}
-                    >
-                      Install
-                    </Button>
-                  ) : null}
-                  {managed && removing !== id ? (
-                    <>
-                      <Button
-                        type="button"
-                        disabled={busy}
-                        loading={begin.isPending && begin.variables.program === program}
-                        onClick={() => begin.mutate({ program, name })}
-                      >
-                        Sign in
-                      </Button>
-                      {!chosen && state === 'found' ? (
-                        <Button type="button" disabled={busy} onClick={() => choose.mutate({ program: id, use: true })}>
-                          Use
-                        </Button>
-                      ) : null}
-                      <Button type="button" disabled={busy} loading={active} onClick={() => manage.mutate({ program, action: 'update' })}>
-                        Update
-                      </Button>
-                      <Button type="button" disabled={busy} onClick={() => setRemoving(id)}>
-                        Remove
-                      </Button>
-                    </>
-                  ) : null}
-                  {managed && removing === id ? (
+                  {removing === id ? (
                     <>
                       <span>Remove {name} and its sign-in?</span>
                       <Button type="button" disabled={busy} onClick={() => setRemoving('')}>
@@ -211,7 +189,33 @@ export function AssistantSettings() {
                         Remove
                       </Button>
                     </>
-                  ) : null}
+                  ) : (
+                    <>
+                      {first}
+                      {more.length ? (
+                        <DropdownMenu>
+                          <DropdownMenuTrigger asChild>
+                            <Button
+                              type="button"
+                              className="more-button"
+                              aria-label={`More for ${label}`}
+                              disabled={busy}
+                              loading={!first && (active || choosing || signing)}
+                            >
+                              <IconDots size={14} />
+                            </Button>
+                          </DropdownMenuTrigger>
+                          <DropdownMenuContent align="end">
+                            {more.map(([words, run]) => (
+                              <DropdownMenuItem key={words} onSelect={run}>
+                                {words}
+                              </DropdownMenuItem>
+                            ))}
+                          </DropdownMenuContent>
+                        </DropdownMenu>
+                      ) : null}
+                    </>
+                  )}
                 </section>
               </li>
             );
@@ -220,13 +224,6 @@ export function AssistantSettings() {
       ) : (
         <p>Checking…</p>
       )}
-      {data?.enabled && data.programs.some(({ state }) => state === 'ready') ? (
-        <div>
-          <Button type="button" onClick={() => openAssistant()}>
-            Ask Orbis
-          </Button>
-        </div>
-      ) : null}
     </div>
   );
 }
