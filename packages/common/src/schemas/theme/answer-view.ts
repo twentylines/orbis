@@ -4,7 +4,8 @@ import type { Message } from './messages.js';
 import { data as knownData, lists as knownLists, type DataName, type ListName, type ValueType, type WidgetIcon, widgetIcons } from './registry.js';
 import { checkTemplate, type TemplateNode } from './template.js';
 import { isName, isRecord, readFormulas, readInputs, Refused, type ViewFormula, type ViewInput } from './view-inputs.js';
-import { ownPrefix, sourceTypes } from './widget-source.js';
+import { ownPrefix } from './basics.js';
+import { sourceTypes } from './widget-source.js';
 
 /** Checked blocks with the numbers of the assistant in them. `data` are the live values of this server they show besides. */
 export type AnswerView = {

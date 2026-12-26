@@ -1,5 +1,6 @@
 import { resolveTemplate } from '@runtipi/common/schemas/template-view';
-import { appActions, type ActionName, type menuTemplates } from '@runtipi/common/schemas/theme/registry';
+import { appActions } from '@runtipi/common/schemas/theme/basics';
+import type { ActionName, menuTemplates } from '@runtipi/common/schemas/theme/registry';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useQuery } from '@tanstack/react-query';

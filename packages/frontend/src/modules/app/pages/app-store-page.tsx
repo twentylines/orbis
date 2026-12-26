@@ -11,7 +11,7 @@ import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { useCluster } from '@/desktop/cluster';
-import { ClusterStore } from '@/desktop/cluster-views';
+import { ClusterStore } from '@/desktop/cluster-view';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useInfiniteScroll } from '@/lib/hooks/use-infinite-scroll';

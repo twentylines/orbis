@@ -2,8 +2,6 @@ import type { JsonNode } from './json.js';
 import type { Report } from './messages.js';
 import { suggest, type ValueType } from './registry.js';
 
-/** Before the names a widget reads from its own source: {own.price}. */
-export const ownPrefix = 'own.';
 export const sourceLimits = {
   fastest: 60,
   slowest: 86_400,

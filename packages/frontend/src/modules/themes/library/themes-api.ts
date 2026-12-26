@@ -8,7 +8,7 @@ import type {
   ThemeSent,
   ThemeSubmission,
 } from '@runtipi/common/schemas/theme/publishing';
-import { limits } from '@runtipi/common/schemas/theme/registry';
+import { limits } from '@runtipi/common/schemas/theme/basics';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
 import { useAppContext } from '@/context/app-context';

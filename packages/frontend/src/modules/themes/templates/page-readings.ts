@@ -15,7 +15,7 @@ import { useContainerTelemetry } from '@/desktop/containers';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { readJson } from '@/lib/dashboard-json';
-import { useHostReadings } from '@/modules/dashboard/components/host-devices';
+import { useHostReadings } from '@/modules/dashboard/components/host-readings';
 import { sensorOptions } from '@/modules/dashboard/components/use-system-health';
 import { statusNetwork, usagePercent } from '@/modules/dashboard/components/system-readings';
 import { storeLabel } from '@/modules/app/components/app-source/app-source';

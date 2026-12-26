@@ -1,6 +1,7 @@
 import { claudeMark } from './provider-marks';
 import type { DrawnBlock } from '@runtipi/common/schemas/template-view';
-import { markPrefix, type WidgetIcon } from '@runtipi/common/schemas/theme/registry';
+import { markPrefix } from '@runtipi/common/schemas/theme/basics';
+import type { WidgetIcon } from '@runtipi/common/schemas/theme/registry';
 import {
   IconAlertTriangle,
   IconApps,

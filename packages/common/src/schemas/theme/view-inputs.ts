@@ -1,7 +1,7 @@
 import type { FormatValue } from '../template-view.js';
 import type { WidgetRow, WidgetValue } from '../widgets.js';
 import type { ValueType } from './registry.js';
-import { ownPrefix } from './widget-source.js';
+import { ownPrefix } from './basics.js';
 
 export const inputKinds = ['slider', 'number', 'switch', 'choice', 'text', 'date', 'time'] as const;
 export const inputLimits = {
