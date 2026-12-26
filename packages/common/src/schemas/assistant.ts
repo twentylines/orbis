@@ -165,6 +165,8 @@ export type AssistantStatus = {
   allowsUnattended?: boolean;
   favourites?: AssistantFavourite[];
 };
+/** Where an error came from, when somebody hands it to the assistant with one press. */
+export type AssistantReport = { action: string; app?: string; taskId?: string; page?: string };
 export type AssistantLive = {
   steerable?: boolean;
   messages?: AssistantMessage[];

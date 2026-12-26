@@ -36,3 +36,14 @@
     gap: 8px;
   }
 }
+@media (pointer: fine) {
+  @container (max-width: 287px) {
+    [data-orbis-theme] .otp-group {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 4px;
+    }
+    [data-orbis-theme] .otp-group > .orbis-input-character-motion {
+      min-height: 0;
+    }
+  }
+}

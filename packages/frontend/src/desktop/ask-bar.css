@@ -188,12 +188,15 @@
   font-weight: 600;
   white-space: nowrap;
 }
-.ask-pick:is(:hover, [aria-expanded="true"]) {
+.ask-pick:disabled {
+  opacity: 0.5;
+}
+.ask-pick:enabled:is(:hover, [aria-expanded="true"]) {
   background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
 }
 .ask-pick > :is(span, em),
 .ask-context-more :is(small, button),
-.ask-context-more > span > span:first-child {
+.ask-context > button > span {
   text-box: trim-both cap alphabetic;
 }
 .ask-pick em {
@@ -235,11 +238,13 @@
   font: inherit;
 }
 .ask-context > button {
-  display: grid;
-  place-items: center;
-  width: 40px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   height: 40px;
+  padding: 0 10px;
   border-radius: 13px;
+  font-variant-numeric: tabular-nums;
 }
 .ask-context circle {
   stroke: color-mix(in srgb, var(--desktop-chrome-ink) 24%, transparent);
@@ -286,7 +291,7 @@
   gap: 8px;
   min-width: 0;
   height: 40px;
-  margin-inline-start: -3px;
+  margin-inline-start: -2px;
   overflow: hidden;
 }
 .ask-context-press {
@@ -353,10 +358,6 @@
 .ask-layer[data-local] .ask-go {
   opacity: 0.6;
 }
-.ask-layer[data-working] .ask-pick {
-  opacity: 0;
-  pointer-events: none;
-}
 .ask-panel {
   position: absolute;
   top: calc(var(--bar-top) + var(--bar-height) + 8px);
@@ -408,7 +409,7 @@
   max-width: var(--bar-width);
 }
 @media (max-width: 640px) {
-  .ask-context-more > span > span:first-child {
+  .ask-context > button > span {
     display: none;
   }
   .ask-context-more small {

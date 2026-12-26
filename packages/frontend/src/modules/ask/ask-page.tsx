@@ -1,22 +1,23 @@
 import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconTrash } from '@tabler/icons-react';
-import { useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useContext, useEffect, useId, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { usePageFrame } from '@/desktop/page-frame';
 import { usePageArrangement, type PageModule } from '@/desktop/page-modules';
-import { useWindowVisible } from '@/desktop/window-visibility';
+import { useWindowVisible, WindowVisibilityContext } from '@/desktop/window-visibility';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
 import { contextShare, contextWords } from './ask-context';
-import { effortName, modelsOf, modesFor } from './ask-models';
+import { effortName, modelsOf, modesFor, nameOf } from './ask-models';
 import { askSections } from './ask-sections';
-import { onQuestion, takeQuestion } from './ask-window';
+import { lookAt, onQuestion, takeWish } from './ask-window';
 import { Whole } from './ask-whole';
 import { useAsk, type Ask } from './use-ask';
+import { useResumes } from './use-resumes';
 import './ask.css';
 import './ask-page.css';
 
@@ -43,7 +44,14 @@ const stay = () => undefined;
 function AskWindow() {
   usePreloadedMarkdown();
   const [params, setParams] = useSearchParams();
-  const ask = useAsk({ open: useWindowVisible(), scope: 'all', onLeave: stay, home: 'chat', first: params.get('conversation') });
+  const ask = useAsk({
+    open: useWindowVisible(),
+    scope: 'all',
+    onLeave: stay,
+    home: 'chat',
+    first: params.get('conversation'),
+    resumes: useResumes(),
+  });
   const arrangement = usePageArrangement('assistant');
   const [listed, setListed] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
@@ -57,8 +65,14 @@ function AskWindow() {
 
   const fill = useRef<() => void>(undefined);
   fill.current = () => {
-    const question = takeQuestion();
-    if (question) {
+    const { question, conversation, report } = takeWish();
+    if (report) {
+      ask.report(question, report);
+      setListed(false);
+    } else if (conversation) {
+      if (conversation !== current) ask.openConversation(conversation);
+      setListed(false);
+    } else if (question) {
       ask.fresh();
       ask.write(question);
       setListed(false);
@@ -69,6 +83,13 @@ function AskWindow() {
     fill.current?.();
     return onQuestion(() => fill.current?.());
   }, []);
+
+  const isLooked = useContext(WindowVisibilityContext) && !listed;
+  useEffect(() => {
+    if (!current || !isLooked) return;
+    lookAt(current);
+    return () => lookAt(undefined);
+  }, [current, isLooked]);
 
   const { waits } = ask;
   const call = usePageFrame()?.callFor;
@@ -99,7 +120,7 @@ function AskWindow() {
       id,
       label,
       headed: true,
-      available: id === 'effort' ? Boolean(ask.choice?.model.efforts.length) : id === 'model' ? ask.choice !== undefined : true,
+      available: id !== 'effort' || Boolean(ask.shown?.model.efforts.length),
       render: draw[id],
     }),
   );
@@ -113,8 +134,8 @@ function AskWindow() {
         values={{
           'assistant.title': ask.title,
           'assistant.working': ask.working,
-          'assistant.model': ask.choice && (ask.choice.model.id === 'default' ? ask.choice.program.name : ask.choice.model.name),
-          'assistant.company': ask.choice?.program.company,
+          'assistant.model': ask.shown && nameOf(ask.shown),
+          'assistant.company': ask.shown?.program.company,
         }}
       />
     );
@@ -200,6 +221,7 @@ function Conversation({ ask }: { ask: Ask }) {
             onDecide={ask.decide}
             onAnswer={ask.answer}
             onSend={ask.sendNow}
+            onSteer={ask.steer}
             onReply={ask.send}
             onTakeBack={ask.takeBack}
             reveal={ask.reveal}
@@ -290,9 +312,8 @@ function Context({ ask: { context, working, compact } }: { ask: Ask }) {
 
 /** Full access is only given in the settings or in the top bar, where it is explained. */
 function Mode({ ask: { mode, allowsFull, allowsUnattended, paired, chooseMode, choice } }: { ask: Ask }) {
-  if (!choice) return null;
   return (
-    <Select value={mode} onValueChange={(next) => chooseMode(next as typeof mode)}>
+    <Select value={mode} disabled={!choice} onValueChange={(next) => chooseMode(next as typeof mode)}>
       <SelectTrigger fitContent aria-label="Changes">
         <SelectValue />
       </SelectTrigger>
@@ -309,17 +330,16 @@ function Mode({ ask: { mode, allowsFull, allowsUnattended, paired, chooseMode, c
   );
 }
 
-function ModelChoice({ ask: { programs, choice, choose, working } }: { ask: Ask }) {
+function ModelChoice({ ask: { programs, choice, shown, choose, working } }: { ask: Ask }) {
   const id = useId();
-  if (!choice) return null;
   const all = programs.flatMap((program) => modelsOf(program).map((model) => ({ program, model, key: `${program.id} ${model.id}` })));
   return (
     <Select
-      value={`${choice.program.id} ${choice.model.id}`}
-      disabled={working}
+      value={shown ? `${shown.program.id} ${shown.model.id}` : ''}
+      disabled={working || !choice}
       onValueChange={(key) => {
         const next = all.find((one) => one.key === key);
-        if (next)
+        if (next && choice)
           choose({
             program: next.program.id,
             model: next.model.id,
@@ -328,7 +348,7 @@ function ModelChoice({ ask: { programs, choice, choose, working } }: { ask: Ask 
       }}
     >
       <SelectTrigger fitContent id={id} aria-label="Model">
-        <SelectValue />
+        <SelectValue placeholder="Model" />
       </SelectTrigger>
       <SelectContent>
         {all.map(({ program, model, key }) => (
@@ -341,20 +361,20 @@ function ModelChoice({ ask: { programs, choice, choose, working } }: { ask: Ask 
   );
 }
 
-function Effort({ ask: { choice, choose, working } }: { ask: Ask }) {
+function Effort({ ask: { choice, shown, choose, working } }: { ask: Ask }) {
   const id = useId();
-  if (!choice?.model.efforts.length) return null;
+  if (!shown?.model.efforts.length) return null;
   return (
     <Select
-      value={choice.effort}
-      disabled={working}
-      onValueChange={(effort) => choose({ program: choice.program.id, model: choice.model.id, effort })}
+      value={shown.effort}
+      disabled={working || !choice}
+      onValueChange={(effort) => choose({ program: shown.program.id, model: shown.model.id, effort })}
     >
       <SelectTrigger fitContent id={id} aria-label="Effort">
         <SelectValue />
       </SelectTrigger>
       <SelectContent>
-        {['default', ...choice.model.efforts.filter((effort) => effort !== 'default')].map((effort) => (
+        {['default', ...shown.model.efforts.filter((effort) => effort !== 'default')].map((effort) => (
           <SelectItem key={effort} value={effort}>
             {effort === 'default' ? 'Usual effort' : effortName(effort)}
           </SelectItem>

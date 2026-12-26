@@ -64,13 +64,13 @@ export function WindowSettings(props: React.ComponentProps<typeof InitialSetting
     <ErrorBoundary
       onReset={() => setSettings(() => lazy(loadSettings))}
       fallbackRender={({ resetErrorBoundary }) => (
-        <div role="alert">
-          <p>App settings could not be loaded.</p>
+        <div part="notice" data-level="error" role="alert">
+          <p part="notice.text">App settings could not be loaded.</p>
           <Button onClick={resetErrorBoundary}>Retry</Button>
         </div>
       )}
     >
-      <Suspense fallback={<output>Loading app settings…</output>}>
+      <Suspense fallback={<output part="loading">Loading app settings…</output>}>
         <Settings {...props} />
       </Suspense>
     </ErrorBoundary>

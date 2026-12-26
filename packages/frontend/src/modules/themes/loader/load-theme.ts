@@ -28,7 +28,7 @@ type Arrangement = {
 /** What covers the screen while a session begins or ends. */
 type SessionScreens = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'screens' | 'suspended' | 'login'>;
 /** What stands around the windows, and around a question. */
-type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'power' | 'progress'>;
+type Chrome = Pick<Arrangement, 'text' | 'source'> & Pick<ThemeOfLook, 'shell' | 'window' | 'questions' | 'message' | 'power' | 'progress'>;
 export type LoadedTheme = {
   arrangement: Arrangement;
   chrome: Chrome;
@@ -184,6 +184,7 @@ export async function loadTheme(
       windows && progress && import('../progress/progress-view'),
     ]);
     if (forms) chrome.questions = forms.createQuestionForm({ shape: asks ?? 'dialog', nodes: question, ...parts });
+    if (forms && question) chrome.message = forms.createMessage({ nodes: question, ...parts });
     if (power && box) chrome.power = box.createPowerBox({ ...parts, nodes: power });
     if (progress && operation) chrome.progress = operation.createProgressView({ ...parts, nodes: progress });
     if (shell && bars) chrome.shell = bars.createThemeShell({ ...parts, shell, start, twice, corner, grouped, menus });
@@ -236,7 +237,16 @@ export async function loadTheme(
     limit,
     address: choice.look,
     choice: { theme, mode, scheme },
-    first: { mode: decided.mode ?? mode, scheme, tokens, css: files.css, startup: templates.startup ?? null, asset },
+    first: {
+      mode: decided.mode ?? mode,
+      scheme,
+      tokens,
+      css: files.css,
+      startup: templates.startup ?? null,
+      question: question ?? null,
+      icons: manifest.icons,
+      asset,
+    },
     arrangement,
     chrome,
     session,
@@ -265,6 +275,7 @@ export async function loadTheme(
         ...(windows && { windows: manifest.windows }),
         ...(manifest.motion && { motion: manifest.motion }),
         ...(chrome.questions && { questions: chrome.questions }),
+        ...(chrome.message && { message: chrome.message }),
         ...(chrome.power && { power: chrome.power }),
         ...(chrome.progress && { progress: chrome.progress }),
         ...(session.screens && { screens: session.screens }),

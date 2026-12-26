@@ -11,6 +11,7 @@ import {
   IconSun,
 } from '@tabler/icons-react';
 import { memo } from 'react';
+import { useLook } from '@/modules/themes/active-look';
 import type { Stop } from './lane-model';
 import { greeting, longDate, shapeLabel, size, time, whyLabel } from './lane-words';
 
@@ -87,42 +88,46 @@ const dock = [
 
 /** One moment, drawn as the Orbis desktop it was: bar, dock and the apps it held. Past wallpapers are not kept, so it is today's. */
 export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope, serverName, appName, appIcon }: ShotProps) {
+  // The bar and dock of Orbis were never on the desktop of a theme.
+  const bars = !useLook()?.theme;
   const at = stop.kind === 'moment' ? stop.moment.at : Date.now();
   const iconSize = phone ? 18 : 20;
   const scoped = scope && stop.kind === 'moment' ? stop.moment.apps.find(({ urn }) => urn === scope) : undefined;
   return (
     <div className="ml-shot" data-line={line ? '' : undefined} data-phone={phone ? '' : undefined}>
       {line ? null : <span className="ml-s-wall" />}
-      <div className="ml-s-bar">
-        <span className="ml-s-brand">
-          <OrbisMark size={phone ? 22 : 26} />
-          {phone ? null : <b>Orbis</b>}
-          {phone ? null : <span className="ml-s-sep" />}
-          <span>{serverName}</span>
-        </span>
-        {phone ? null : <span className="ml-s-page">{scoped ? appName(scope as string) : 'Home'}</span>}
-        <span className="ml-s-space" />
-        {phone ? null : (
-          <>
-            <i>
-              <IconSun size={iconSize} />
-            </i>
-            <i>
-              <IconActivity size={iconSize} />
-            </i>
-          </>
-        )}
-        <span className="ml-s-search">
-          <IconSearch size={iconSize} />
-          {phone ? null : <span>Search</span>}
-        </span>
-        <i>
-          <IconLogout size={iconSize} />
-        </i>
-      </div>
+      {bars ? (
+        <div className="ml-s-bar">
+          <span className="ml-s-brand">
+            <OrbisMark size={phone ? 22 : 26} />
+            {phone ? null : <b>Orbis</b>}
+            {phone ? null : <span className="ml-s-sep" />}
+            <span>{serverName}</span>
+          </span>
+          {phone ? null : <span className="ml-s-page">{scoped ? appName(scope as string) : 'Home'}</span>}
+          <span className="ml-s-space" />
+          {phone ? null : (
+            <>
+              <i>
+                <IconSun size={iconSize} />
+              </i>
+              <i>
+                <IconActivity size={iconSize} />
+              </i>
+            </>
+          )}
+          <span className="ml-s-search">
+            <IconSearch size={iconSize} />
+            {phone ? null : <span>Search</span>}
+          </span>
+          <i>
+            <IconLogout size={iconSize} />
+          </i>
+        </div>
+      ) : null}
       <div className="ml-s-body">
         {scoped && stop.kind === 'moment' ? (
-          <section className="ml-s-panel ml-s-one">
+          <section part="lane.moment.body" className="ml-s-panel ml-s-one">
             <header>
               {line ? (
                 <span className="ml-s-icon ml-s-letter">{appName(scoped.urn).slice(0, 1)}</span>
@@ -153,9 +158,9 @@ export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope,
           </section>
         ) : (
           <>
-            <h3 className="ml-s-hi">{greeting(at)}</h3>
+            {bars ? <h3 className="ml-s-hi">{greeting(at)}</h3> : null}
             <p className="ml-s-date">{longDate(at)}</p>
-            <section className="ml-s-panel ml-s-apps">
+            <section part="lane.moment.body" className="ml-s-panel ml-s-apps">
               <header>
                 <b>Applications</b>
                 <span className="ml-s-chip">{apps.filter(({ state }) => state !== 'ghost' && state !== 'faded').length} saved</span>
@@ -167,7 +172,7 @@ export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope,
               </div>
             </section>
             {phone || stop.kind !== 'moment' ? null : (
-              <section className="ml-s-panel ml-s-facts">
+              <section part="lane.moment.body" className="ml-s-panel ml-s-facts">
                 <header>
                   <b>This moment</b>
                 </header>
@@ -196,14 +201,16 @@ export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope,
           </>
         )}
       </div>
-      <div className="ml-s-dock">
-        {(phone ? dock.filter(([, name]) => name !== 'Monitor') : dock).map(([Icon, name], position) => (
-          <span key={name} data-on={(scoped ? position === 1 : position === 0) ? '' : undefined}>
-            <Icon size={phone ? 22 : 20} />
-            {phone ? null : <b>{name}</b>}
-          </span>
-        ))}
-      </div>
+      {bars ? (
+        <div className="ml-s-dock">
+          {(phone ? dock.filter(([, name]) => name !== 'Monitor') : dock).map(([Icon, name], position) => (
+            <span key={name} data-on={(scoped ? position === 1 : position === 0) ? '' : undefined}>
+              <Icon size={phone ? 22 : 20} />
+              {phone ? null : <b>{name}</b>}
+            </span>
+          ))}
+        </div>
+      ) : null}
     </div>
   );
 });

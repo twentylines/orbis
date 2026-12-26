@@ -68,6 +68,7 @@ export function createSessionScreen(
   asset: TemplateHost['asset'],
 ): ComponentType<{ cover: Cover }> {
   const names = namesIn(nodes ?? []);
+  const known = nodes ? JSON.stringify(nodes).includes('"reconnect"') : false;
   const hasClock = names.has('clock.time') || names.has('clock.date');
 
   return function SessionScreen({ cover }) {
@@ -126,10 +127,12 @@ export function createSessionScreen(
       'clock.date': now,
       'server.name': server ?? 'Orbis',
       'user.name': user ?? '',
-      'session.reason': reason,
+      // A theme from before this reason had a name shows its restart.
+      'session.reason': reason === 'reconnect' && !known ? 'restart' : reason,
       'session.step': step,
       ...(target && { 'session.target': target }),
       ...(over && { 'session.over': true }),
+      ...(waking && { 'session.waking': true }),
       ...(afterRestart && { 'session.after-restart': true }),
       ...(progress !== undefined && { 'session.progress': progress }),
       ...(problem && { 'session.problem': problem }),

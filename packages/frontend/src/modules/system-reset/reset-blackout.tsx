@@ -11,5 +11,14 @@ export function ResetBlackout() {
     else cover.open = true;
     return () => cover.close?.();
   }, []);
-  return <dialog ref={ref} className="reset-blackout" aria-label="Requesting reset" aria-busy="true" onCancel={(event) => event.preventDefault()} />;
+  return (
+    <dialog
+      ref={ref}
+      part="shutdown"
+      className="reset-blackout"
+      aria-label="Requesting reset"
+      aria-busy="true"
+      onCancel={(event) => event.preventDefault()}
+    />
+  );
 }

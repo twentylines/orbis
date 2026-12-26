@@ -3,7 +3,14 @@ import type { LookupAddress } from 'node:dns';
 import http from 'node:http';
 import https from 'node:https';
 import { isIP } from 'node:net';
-import { BadGatewayException, BadRequestException, ConflictException, HttpException, ServiceUnavailableException } from '@nestjs/common';
+import {
+  BadGatewayException,
+  BadRequestException,
+  ConflictException,
+  ForbiddenException,
+  HttpException,
+  ServiceUnavailableException,
+} from '@nestjs/common';
 import type { ClusterCertificate } from './cluster-certificate';
 import type { PeerEndpoint, PeerIdentity, outbound } from './cluster-wire';
 import { transferOrigin } from '../host-transfer/transfer-transport';
@@ -50,6 +57,15 @@ export function peerRefusal(status: number, reason: unknown) {
 
 type PairingEndpoint = `/api/cluster/pairing/peer/${'request' | 'reveal' | 'status' | 'confirm' | 'cancel'}`;
 export const outdated = 'Update Orbis on the other server and try again.';
+export const privateLanRequired = 'Use a private LAN connection.';
+
+function refusedLan(body: Buffer[]) {
+  try {
+    return JSON.parse(Buffer.concat(body).toString('utf8'))?.message === privateLanRequired;
+  } catch {
+    return false;
+  }
+}
 
 export async function clusterRequest<T>(
   origin: string,
@@ -131,7 +147,12 @@ export async function post(
             else if (status === 404 || status === 401 || status === 405)
               reject(pairing ? new ConflictException(outdated) : new BadGatewayException(outdated));
             else if (pairing && status === 429) reject(new HttpException('Too many pairing requests. Wait a minute.', 429));
-            else if (pairing && status === 409) reject(new ConflictException('The other server is already paired or has a pending request.'));
+            else if (pairing && status === 403) {
+              const message = refusedLan(chunks)
+                ? 'The other server could not verify the private LAN connection. Update Orbis on that server and use its local address.'
+                : 'The other server refused pairing. Check its address and proxy settings.';
+              reject(new ForbiddenException(message));
+            } else if (pairing && status === 409) reject(new ConflictException('The other server is already paired or has a pending request.'));
             else reject(new ServiceUnavailableException(`The paired server refused the request (${status}).`));
             return;
           }

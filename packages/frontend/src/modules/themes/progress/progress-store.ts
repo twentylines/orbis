@@ -1,4 +1,4 @@
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore } from 'react';
 import type { TaskAction, TaskRecord } from '@runtipi/common/schemas/task-history';
 import { useTasks } from '@/desktop/tasks';
 import { dropWindow, raiseWindow, topWindow } from '@/desktop/window-stack';
@@ -87,6 +87,16 @@ export function useProgressWindows(): readonly ProgressWindow[] {
       }),
     [all, tasks],
   );
+}
+
+/** A start or stop has no window, so it must not take the place of one. */
+export function useOnlyShownProgress() {
+  const all = useSyncExternalStore(subscribe, read, read);
+  const tasks = useTasks(all.length > 0).data?.tasks;
+  useEffect(() => {
+    const kept = all.filter(({ id }) => !tasks?.some((task) => task.id === id && !shown.includes(task.action)));
+    if (kept.length < all.length) publish(kept);
+  }, [all, tasks]);
 }
 
 const open = new Map<string, TaskRecord>();

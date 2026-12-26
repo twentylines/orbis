@@ -65,6 +65,14 @@ test('keeps the last look once, and gives it back only while this browser still 
   expect(await readSavedLook()).toBeNull();
 });
 
+test('a page that is left while the next look is made still has the one before, and a look that cannot be made leaves none', async () => {
+  await saveLook('mine', 'hills 1', '#336699', async () => look);
+  void saveLook('mine', 'hills 2', '#336699', () => new Promise(() => undefined));
+  expect(await readSavedLook()).toMatchObject({ id: 'hills' });
+  await saveLook('mine', 'hills 3', '#336699', () => Promise.reject(new Error('gone')));
+  expect(await readSavedLook()).toBeNull();
+});
+
 test('the way out of a theme shows Orbis, for one page or for as long as it is asked', async () => {
   await saveLook('mine', 'hills 1', '#336699', async () => look);
   showOrbisOnce();

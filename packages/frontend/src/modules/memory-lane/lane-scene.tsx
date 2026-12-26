@@ -9,6 +9,8 @@ import { MemoryLaneTile } from './memory-lane-icon';
 import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
 import { PutBackSheet } from './lane-sheet';
 import { Galaxy, LaneShot, type ShotApp } from './lane-shot';
+import { useDesktopDisplay } from '@/desktop/preferences';
+import { useLook } from '@/modules/themes/active-look';
 import { LaneSky } from './lane-sky';
 import { dayLabel, daysAgo, list, shapeLabel, shortDate, size, time, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
@@ -171,6 +173,7 @@ const Card = memo(
     const apps = useMemo(() => shotApps(stop, source.history), [stop, source.history]);
     return (
       <div
+        part="lane.moment"
         className="ml-card"
         data-i={index}
         data-now={stop.kind === 'now' ? '' : undefined}
@@ -216,8 +219,10 @@ function railLabel(stop: Stop) {
   return `${daysAgo(at) < 2 ? dayLabel(at) : shortDate(at)} ${time(at)}`;
 }
 
-/** The default look of Memory Lane: past desktops receding to one vanishing point in the Orbis orbit sky. */
+/** Past desktops receding to one vanishing point. A theme gives it colours, wallpaper and parts; without one it lies in the Orbis orbit sky. */
 export function LaneScene({ lane }: LaneSceneProps) {
+  const theme = useLook()?.theme;
+  const { resolvedMode } = useDesktopDisplay();
   const reduced = useReducedMotion();
   const [geometry, setGeometry] = useState<Geometry>(() => measure(window.innerWidth, window.innerHeight));
   const g = geometry;
@@ -422,9 +427,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
   useLayoutEffect(() => {
     const element = root.current;
     const canvas = sky.current;
-    if (!element || !canvas) return;
-    const tint = getComputedStyle(element).getPropertyValue('--ml-rim-rgb').trim() || '196 220 211';
-    motion.current.sky = new LaneSky(canvas, geometryRef.current, tint);
+    if (!element) return;
+    if (canvas) {
+      const tint = getComputedStyle(element).getPropertyValue('--ml-rim-rgb').trim() || '196 220 211';
+      motion.current.sky = new LaneSky(canvas, geometryRef.current, tint);
+    }
     const app = document.getElementById('root');
     document.documentElement.dataset.mlOpen = '';
     const geo = geometryRef.current;
@@ -752,6 +759,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const insideStop = current.kind === 'moment' ? current : null;
   const insideApps = useMemo(() => (insideStop ? shotApps(insideStop, source.history) : []), [insideStop, source.history]);
   const style = {
+    ...(theme?.wallpaper ? { '--ml-wallpaper': `url("${theme.wallpaper}")` } : undefined),
     '--ml-top': `${g.top}px`,
     '--ml-left': `${g.left}px`,
     '--ml-w': `${g.w}px`,
@@ -772,7 +780,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const currentStop = stops[index];
   return (
     <div
+      part="lane"
       className="ml"
+      data-themed={theme ? '' : undefined}
       ref={(element) => {
         root.current = element;
         setMenuHost(element);
@@ -783,20 +793,24 @@ export function LaneScene({ lane }: LaneSceneProps) {
       tabIndex={-1}
       data-phone={g.phone ? '1' : undefined}
       data-reduced={reduced ? '' : undefined}
-      data-bs-theme="dark"
+      data-bs-theme={theme ? resolvedMode : 'dark'}
       data-now={index === 0 ? '1' : undefined}
       data-view={lane.view}
       style={style}
     >
       <DropdownMenuBoundary container={menuHost}>
         <div className="ml-space" aria-hidden="true">
-          <canvas className="ml-sky" ref={sky} />
-          <span className="ml-haze" />
-          <span className="ml-vp">
-            <span className="ml-vp-in">
-              <Galaxy size={g.phone ? 44 : 60} />
-            </span>
-          </span>
+          {theme ? null : (
+            <>
+              <canvas className="ml-sky" ref={sky} />
+              <span className="ml-haze" />
+              <span className="ml-vp">
+                <span className="ml-vp-in">
+                  <Galaxy size={g.phone ? 44 : 60} />
+                </span>
+              </span>
+            </>
+          )}
         </div>
         <div
           className="ml-stage"
@@ -842,7 +856,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         <header className="ml-head ml-chrome">
           <div className="ml-title">
             <MemoryLaneTile size={g.phone ? 26 : 28} />
-            <h1>{MEMORY_LANE}</h1>
+            <h1 part="lane.title">{MEMORY_LANE}</h1>
             {scopeName && lane.scope ? (
               <span className="ml-scope">
                 <img src={source.appIcon(lane.scope)} alt="" width={18} height={18} />
@@ -852,24 +866,25 @@ export function LaneScene({ lane }: LaneSceneProps) {
                 </button>
               </span>
             ) : g.phone ? null : (
-              <span className="ml-sub">
+              <span part="lane.text" className="ml-sub">
                 {source.serverName} · <span className="ml-num">{count - 1}</span> {count === 2 ? 'moment' : 'moments'}
               </span>
             )}
           </div>
           {g.phone ? (
-            <button type="button" className="ml-ibtn ml-glass" aria-label="Back to now" onClick={leave}>
+            <button part="button" type="button" className="ml-ibtn ml-glass" aria-label="Back to now" onClick={leave}>
               <IconArrowBackUp size={18} aria-hidden="true" />
             </button>
           ) : (
-            <button type="button" className="ml-btn ml-glass" onClick={leave}>
+            <button part="button" type="button" className="ml-btn ml-glass" onClick={leave}>
               <IconArrowBackUp size={16} aria-hidden="true" />
               <span>Back to now</span>
             </button>
           )}
         </header>
-        <nav className="ml-rail ml-chrome" aria-label="Timeline">
+        <nav part="lane.timeline" className="ml-rail ml-chrome" aria-label="Timeline">
           <button
+            part="button"
             type="button"
             className="ml-ibtn ml-chev"
             aria-label="Older"
@@ -960,6 +975,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             ) : null}
           </div>
           <button
+            part="button"
             type="button"
             className="ml-ibtn ml-chev"
             aria-label="Newer"
@@ -973,11 +989,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
           {current.kind === 'now' ? (
             <>
               <div className="ml-strip-text">
-                <p className="ml-when">
+                <p part="lane.title" className="ml-when">
                   <b>Now</b>
                   <span>{scopeName ? `${scopeName} as it is` : `${source.serverName} as it is`}</span>
                 </p>
-                <p className="ml-facts">
+                <p part="lane.text" className="ml-facts">
                   {count > 1 ? (
                     <span>
                       {count - 1} {count === 2 ? 'moment' : 'moments'} behind you
@@ -1005,13 +1021,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
           ) : (
             <>
               <div className="ml-strip-text">
-                <p className="ml-when">
+                <p part="lane.title" className="ml-when">
                   <b>
                     {dayLabel(current.moment.at)} at <span className="ml-num">{time(current.moment.at)}</span>
                   </b>
                   <span>{whyLabel(current.moment, source.appName)}</span>
                 </p>
-                <p className="ml-facts">
+                <p part="lane.text" className="ml-facts">
                   {lane.scope ? (
                     <span>{scopeName}</span>
                   ) : current.shape.cutShort ? (

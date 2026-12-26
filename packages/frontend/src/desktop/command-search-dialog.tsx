@@ -665,6 +665,7 @@ export function CommandSearchDialog({
             <div ref={backdrop} className="desktop-search-backdrop" style={{ top: bar.top + bar.height }} data-closing={closing} aria-hidden="true" />
             <Dialog.Content
               ref={bindPanel}
+              part="popover"
               className="desktop-search-surface"
               aria-describedby={undefined}
               style={

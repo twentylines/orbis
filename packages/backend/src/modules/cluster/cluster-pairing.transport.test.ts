@@ -42,6 +42,17 @@ it('reports unsupported remote versions without exposing a proxy body', async ()
   response(404, { message: 'private router details' });
   await expect(ask()).rejects.toThrow('Update Orbis on the other server');
 });
+it('reports a LAN refusal to the owner without forwarding text from the peer', async () => {
+  response(403, { message: 'Use a private LAN connection.', detail: 'private router details' });
+  await expect(ask()).rejects.toMatchObject({
+    status: 403,
+    message: 'The other server could not verify the private LAN connection. Update Orbis on that server and use its local address.',
+  });
+});
+it('does not mistake an unrelated 403 for an Orbis LAN refusal', async () => {
+  response(403, { message: 'private router details' });
+  await expect(ask()).rejects.toMatchObject({ status: 403, message: 'The other server refused pairing. Check its address and proxy settings.' });
+});
 it.each([401, 404])('preserves HTTP %i for an unknown recovery request', async (status) => {
   response(status, { message: 'private router details' }, 'recover');
   await expect(post('http://192.168.1.20', '/api/cluster/pairing/peer/recover', {})).rejects.toMatchObject({

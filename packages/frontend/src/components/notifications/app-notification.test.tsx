@@ -5,7 +5,10 @@ import { MemoryRouter } from 'react-router';
 import { AppNotification } from './app-notification';
 
 vi.mock('@/desktop/platform-access-context', () => ({ usePlatformAccess: () => undefined }));
-vi.mock('@/api-client/@tanstack/react-query.gen', () => ({ getAppOptions: () => ({ queryKey: ['app'], queryFn: async () => ({}) }) }));
+vi.mock('@/api-client/@tanstack/react-query.gen', () => ({
+  getAppOptions: () => ({ queryKey: ['app'], queryFn: async () => ({}) }),
+  appContextOptions: () => ({ queryKey: ['context'], queryFn: async () => ({}) }),
+}));
 
 it('says why something failed', () => {
   const card = (reason?: string) => (

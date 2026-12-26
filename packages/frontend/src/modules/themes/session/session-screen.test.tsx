@@ -156,6 +156,22 @@ test('only a suspended Orbis can be woken, and the button answers the click itse
   expect(screen.queryByLabelText('Wake Orbis')).toBeNull();
 });
 
+test('a theme says that Orbis is waking up, and that it sleeps again when that did not work', async () => {
+  const words = '<if data="session.waking"><p>Waking up</p></if><if data="session.waking" not><p>Asleep</p></if><part name="power.wake"/>';
+  act(() => setLook(look('sleeper', { shutdown: words })));
+  let cover!: ReturnType<typeof openCover>;
+  act(() => {
+    cover = openCover({ template: 'shutdown', reason: 'suspend', step: 'Orbis is suspended', over: true, wake: () => undefined }, undefined, true);
+  });
+  await pass(0);
+  const shown = () => document.querySelector('.session-screen-stage p')?.textContent;
+  expect(shown()).toBe('Asleep');
+  act(() => cover.update({ waking: true }));
+  expect(shown()).toBe('Waking up');
+  act(() => cover.update({ waking: false, problem: 'The disk is full.', failed: true }));
+  expect(shown()).toBe('Asleep');
+});
+
 test('a template that forgot the button still wakes Orbis, and a problem always shows the way to Sentinel', async () => {
   act(() => setLook(look('short', { shutdown: '<p>Good night</p>' })));
   act(
@@ -252,4 +268,19 @@ test('a template that leaves out the reason still shows it, once', async () => {
   await pass(0);
   expect(words()).toContain('The disk is full.');
   expect(document.querySelector('.session-screen-problem')).toBeNull();
+});
+
+test('a lost connection has a name of its own, and a theme from before it shows its restart', async () => {
+  const lost: CoverState = { template: 'shutdown', reason: 'reconnect', target: 'orbis', step: 'Reconnecting to Orbis' };
+  const old = '<if data="session.reason" is="restart"><scene>Restarting</scene></if>';
+  for (const [source, said] of [
+    [old, 'Restarting'],
+    [`${old}<if data="session.reason" is="reconnect"><scene>No answer</scene></if>`, 'No answer'],
+  ] as const) {
+    act(() => setLook(look('hills', { shutdown: source })));
+    const cover = openCover(lost);
+    await pass(0);
+    expect(words()).toBe(said);
+    act(() => cover.end());
+  }
 });

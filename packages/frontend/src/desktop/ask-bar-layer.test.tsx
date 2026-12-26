@@ -1,67 +1,134 @@
-import { cleanup, render, screen } from '@testing-library/react';
-import userEvent from '@testing-library/user-event';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { AskView } from '@/modules/ask/use-ask';
+import type { Ask } from '@/modules/ask/use-ask';
 import { AskBarLayer } from './ask-bar-layer';
 
-const ask = vi.hoisted(() => ({
-  view: 'chat' as AskView,
-  working: false,
+const state = vi.hoisted(() => ({ ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
+vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
+vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
+vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
+vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
+vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => true }));
+
+const opus = { program: { id: 'claude:1', name: 'Claude Code' }, model: { id: 'opus', name: 'Opus', efforts: [] }, effort: 'default' };
+const idle = {
+  ai: true,
+  view: 'chat',
   text: '',
   rows: [],
-  selected: 0,
-  ai: true,
-  fresh: vi.fn(),
+  messages: [],
+  queued: [],
+  waiting: [],
+  mode: 'ask',
+  choice: opus,
+  shown: opus,
+  isLoaded: true,
   closed: vi.fn(),
-  write: vi.fn(),
-}));
-vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => ask }));
-vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
-vi.mock('@/modules/ask/ask-list', () => ({ AskList: () => null }));
-vi.mock('@/modules/ask/ask-context', () => ({ AskContext: () => null }));
-vi.mock('@/modules/ask/ask-picker', () => ({ AskModelButton: () => null, AskModels: () => null }));
-vi.mock('@/components/markdown/late-markdown', () => ({ usePreloadedMarkdown: () => undefined }));
-
-const trigger = { current: null as HTMLButtonElement | null };
-const show = () =>
-  render(
-    <div className="desktop-system-bar">
-      <button type="button" ref={trigger}>
-        Search
-      </button>
-      <AskBarLayer trigger={trigger} wish={{} as never} early={{ current: '' }} open onClose={() => undefined} onNews={() => undefined} />
-    </div>,
-  );
+};
+const frames: FrameRequestCallback[] = [];
+const settle = () =>
+  act(() => {
+    while (frames.length) frames.shift()?.(performance.now());
+  });
+const layer = (first?: string) => (
+  <div className="desktop-system-bar">
+    <AskBarLayer
+      {...{
+        first,
+        resumes: undefined,
+        open: true,
+        onOpen: vi.fn(),
+        onClose: vi.fn(),
+        onNews: vi.fn(),
+        wish: { count: 1, scope: 'all', text: '' },
+        early: { current: '' },
+      }}
+      trigger={{ current: document.querySelector<HTMLButtonElement>('#trigger') }}
+    />
+  </div>
+);
+const height = () => Number.parseFloat(document.querySelector<HTMLElement>('.ask-panel')?.style.height ?? '');
 
 beforeEach(() => {
+  document.body.innerHTML = '<div class="desktop-system-bar"><button id="trigger"></button></div>';
+  sessionStorage.clear();
+  frames.length = 0;
+  vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
+  vi.stubGlobal('cancelAnimationFrame', () => undefined);
   vi.stubGlobal(
     'ResizeObserver',
     class {
+      constructor(run: () => void) {
+        state.resized = run;
+      }
       observe() {}
       disconnect() {}
     },
   );
-  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener: () => undefined, removeEventListener: () => undefined }));
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockImplementation(() => state.tall);
 });
 afterEach(() => {
   cleanup();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+const say = (tall: number) => {
+  state.tall = tall;
+  act(() => state.resized());
+  settle();
+};
+
+it('only grows while a conversation is open, and starts small again with the next one', () => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { rerender } = render(layer());
+  settle();
+  expect(height()).toBe(300);
+  say(140);
+  expect(height()).toBe(300);
+  say(420);
+  expect(height()).toBe(420);
+  say(5000);
+  expect(height()).toBe(window.innerHeight - 16);
+  state.ask = { ...idle, view: 'search' } as unknown as Partial<Ask>;
+  state.tall = 160;
+  rerender(layer());
+  settle();
+  expect(height()).toBe(160);
+});
+
+it('keeps the model in its place while an answer is written and while nothing can be chosen', () => {
+  state.ask = { ...idle, working: true, lit: true } as unknown as Partial<Ask>;
+  const { rerender } = render(layer());
+  expect(screen.getByRole('button', { name: 'Model: Opus' })).toBeEnabled();
+  state.ask = { ...idle, choice: undefined } as unknown as Partial<Ask>;
+  rerender(layer());
+  expect(screen.getByRole('button', { name: 'Model: Opus' })).toBeDisabled();
+  state.ask = { ...idle, choice: undefined, shown: undefined } as unknown as Partial<Ask>;
+  rerender(layer());
+  expect(screen.getByRole('button', { name: 'Model' })).toBeDisabled();
+});
+
+it('stands there at full height after a reload, and is remembered only while it is open', () => {
+  state.ask = { ...idle, current: 'c1' } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { unmount } = render(layer('c1'));
+  expect(document.querySelector<HTMLElement>('.ask-bar')?.style.getPropertyValue('--ask-left')).toBe('1.0000');
+  expect(height()).toBe(300);
+  expect(sessionStorage.getItem('orbis-ask-open:1')).toBe('c1');
+  unmount();
+  expect(sessionStorage.getItem('orbis-ask-open:1')).toBeNull();
 });
 
 it.each([
-  ['during an answer', true],
-  ['after an answer', false],
-])('keeps the conversation when Backspace is pressed in the empty field %s', async (_when, working) => {
-  Object.assign(ask, { view: 'chat', working });
-  show();
-  await userEvent.type(await screen.findByRole('combobox'), '{Backspace}{Backspace}');
-  expect(ask.fresh).not.toHaveBeenCalled();
-});
-
-it('leaves the list of earlier conversations with Backspace', async () => {
-  Object.assign(ask, { view: 'earlier', working: false });
-  show();
-  await userEvent.type(await screen.findByRole('combobox'), '{Backspace}');
-  expect(ask.fresh).toHaveBeenCalledOnce();
+  ['chat', true, 0],
+  ['chat', false, 0],
+  ['earlier', false, 1],
+] as const)('leaves only the list of earlier conversations with Backspace: %s, working %s', async (view, working, left) => {
+  const fresh = vi.fn();
+  state.ask = { ...idle, view, working, fresh } as unknown as Partial<Ask>;
+  render(layer());
+  fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Backspace' });
+  expect(fresh).toHaveBeenCalledTimes(left);
 });

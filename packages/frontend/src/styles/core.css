@@ -3,5 +3,8 @@
 @import "../components/recovery-progress/update-stages.css";
 @import "../modules/settings/containers/sentinel-shutdown.css";
 @import "../lib/link-drop.css";
+@import "../components/ui/DisclosureIndicator/disclosure-indicator.css";
+@import "../components/error-details/error-details.css";
 @import "../components/notifications/orbis-toaster.css";
 @import "../components/recovery-progress/recovery-scene.css";
+@import "../modules/themes/theme-box.css";

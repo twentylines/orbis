@@ -56,7 +56,7 @@ function guard() {
       else if (probation && probation.theme === shown) probation.goBack();
       else offer(false);
     }),
-    ...(shown.look.theme?.leaves ? [] : [watchEscape(() => offer(true))]),
+    ...(shown.look.theme?.leaves && whose === 'mine' ? [] : [watchEscape(() => offer(true))]),
   ];
   unguard = () => {
     for (const stop of stops) stop();
@@ -103,7 +103,7 @@ async function writeFirstScreen() {
   const theme = shown;
   if (!theme || previewing) return;
   const { address, choice, first } = theme;
-  const key = JSON.stringify([address.url, choice.scheme, choice.mode, document.documentElement.dataset.desktopMode]);
+  const key = JSON.stringify([address.url, choice.scheme, choice.mode, document.documentElement.dataset.desktopMode, 2]);
   if (firstScreenIs(key)) return;
   try {
     const { makeFirstScreen } = await import('../first-screen/make-first-screen');

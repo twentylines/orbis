@@ -223,6 +223,22 @@ function applyObservation(watch: CoreUpdateWatch | null, event: CoreUpdateEvent)
   };
 }
 
+/** The job is over, but the server does not run what it was meant to. Settled means that it will not change by waiting a little longer. */
+export function coreUpdateUnfinished(watch: CoreUpdateWatch, status: CoreUpdateStatus, buildTag?: string) {
+  const { job } = status;
+  if (!status.available || !job || coreJobIsActive(job) || job.id !== watch.id || ['ready', 'returned', 'failed'].includes(watch.phase)) return null;
+  const operation = watch.operation ?? 'update';
+  if (status.coreState !== 'running' || status.coreHealth !== 'healthy' || status.imageState === 'unknown')
+    return { settled: false, message: `The ${operation} finished, but the server does not report Orbis as ready.` };
+  return {
+    settled: true,
+    message:
+      buildTag && buildTag !== watch.targetTag
+        ? `The ${operation} finished, but ${orbisName(buildTag)} is running instead of ${orbisName(watch.targetTag)}.`
+        : `The ${operation} finished, but the Orbis that is running is not the one that was installed.`,
+  };
+}
+
 export function resumeCoreUpdate(
   marker: {
     jobId: string;
