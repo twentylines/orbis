@@ -21,10 +21,10 @@ function useAssistantReady() {
   return data?.assistantReady === true && data.user.operator === true;
 }
 
-type Props = { error: string; context: ErrorContext; onAsk?: () => void; className?: string };
+type Props = { error: string; log?: string; context: ErrorContext; onAsk?: () => void; className?: string };
 
 /** Stands beside the other buttons of what failed, drawn like them. */
-export function AskError({ error, context, onAsk, className }: Props) {
+export function AskError({ error, log, context, onAsk, className }: Props) {
   if (!useAssistantReady()) return null;
   return (
     <button
@@ -33,7 +33,7 @@ export function AskError({ error, context, onAsk, className }: Props) {
       className={className}
       onClick={async () => {
         const { errorQuestion } = await import('./error-question');
-        const detail: AskErrorDetail = { question: errorQuestion(error, context.action), send: true, context };
+        const detail: AskErrorDetail = { question: errorQuestion(error, context.action, log), send: true, context };
         window.dispatchEvent(new CustomEvent(assistantEvent, { detail }));
         onAsk?.();
       }}

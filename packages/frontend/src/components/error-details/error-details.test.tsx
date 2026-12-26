@@ -64,12 +64,12 @@ it('sends the raw error to the AI at the press of a button', async () => {
   const listen = (event: Event) => asked((event as CustomEvent).detail);
   window.addEventListener('orbis-open-assistant', listen);
   const onAsk = vi.fn();
-  render(<AskError error={docker} context={context} onAsk={onAsk} />, { wrapper: ready(true) });
+  render(<AskError error={docker} log="web | port 53 is taken" context={context} onAsk={onAsk} />, { wrapper: ready(true) });
   fireEvent.click(screen.getByRole('button', { name: 'Ask Orbis' }));
   await waitFor(() => expect(onAsk).toHaveBeenCalledOnce());
   window.removeEventListener('orbis-open-assistant', listen);
   expect(asked).toHaveBeenCalledWith({
-    question: errorQuestion(docker, 'Install AdGuard'),
+    question: errorQuestion(docker, 'Install AdGuard', 'web | port 53 is taken'),
     send: true,
     context,
   });
@@ -87,6 +87,20 @@ it('keeps the error apart from the question, without secrets and with its start 
   expect(asked).toContain('characters left out');
   expect(asked).not.toContain('maple77river');
   expect(asked.length).toBeLessThan(4000);
+});
+
+it('adds the newest lines of the log, without secrets and within the same limit', () => {
+  const log = `${'web | an old line\n'.repeat(400)}web | DB_PASSWORD=maple77river\nweb | \`\`\` the end`;
+  const plain = errorQuestion('x', 'Install').length;
+  const asked = errorQuestion(docker, 'Install', log);
+  expect(asked).toContain(`${docker}\n\nApp log:\nweb | an old line\n`);
+  expect(asked.endsWith('web | ``` the end\n````')).toBe(true);
+  expect(asked).not.toContain('maple77river');
+  expect(asked.length).toBeGreaterThan(plain + 3000);
+  expect(asked.length).toBeLessThan(plain + 3620);
+  expect(errorQuestion('x'.repeat(599), 'Install', log).length).toBeLessThan(plain + 3620);
+  expect(errorQuestion('x'.repeat(9000), 'Install', log)).not.toContain('App log:');
+  expect(errorQuestion(docker, 'Install')).not.toContain('App log:');
 });
 
 it('says nothing outside of the data that an app could have written', () => {
