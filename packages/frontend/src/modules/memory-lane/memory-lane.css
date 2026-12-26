@@ -42,6 +42,22 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   user-select: none;
   color-scheme: dark;
 }
+.ml[data-themed] {
+  --ml-tint: var(--theme-accent, var(--desktop-preset-tint));
+  --ml-rim: var(--ml-tint);
+  --ml-ink: var(--theme-ink, var(--desktop-ink));
+  --ml-muted: var(--theme-muted, color-mix(in srgb, var(--ml-ink) 70%, transparent));
+  --ml-faint: color-mix(in srgb, var(--ml-ink) 45%, transparent);
+  --ml-line: color-mix(in srgb, var(--ml-ink) 14%, transparent);
+  --ml-line-strong: var(--theme-line, color-mix(in srgb, var(--ml-ink) 24%, transparent));
+  --ml-surface: var(--theme-surface, var(--desktop-surface));
+  --ml-raise: color-mix(in srgb, var(--ml-ink) 7%, transparent);
+  --ml-danger: var(--theme-danger, var(--desktop-danger));
+  --ml-amber: var(--theme-warning, var(--desktop-warning));
+  --ml-radius: var(--theme-radius, 0px);
+  background: var(--theme-background, var(--desktop-wallpaper-base)) var(--ml-wallpaper, none) center / cover;
+  color-scheme: inherit;
+}
 .ml *,
 .ml *::before,
 .ml *::after {
@@ -221,6 +237,75 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-hit:focus-visible {
   outline: 2px solid var(--ml-rim);
   outline-offset: 4px;
+}
+
+/* ---------- in a theme ---------- */
+.ml[data-themed] .ml-space[aria-hidden] {
+  display: none;
+}
+.ml[data-themed] :is(.ml-head, .ml-strip) {
+  min-height: max-content;
+  padding: 4px 12px;
+  border: 1px solid var(--ml-line-strong);
+  background: var(--ml-surface);
+}
+.ml[data-themed] :is(.ml-glass, .ml-chev, .ml-hov) {
+  background: var(--ml-surface) !important;
+}
+.ml[data-themed] :is(.ml-tick, .ml-lab) {
+  opacity: 1;
+}
+.ml[data-themed] .ml-lab {
+  padding: 0 4px;
+  background: var(--ml-surface);
+}
+.ml[data-themed] .ml-cur-text {
+  color: var(--ml-surface);
+}
+.ml[data-themed] :is(.ml-dim, .ml-s-wall::after) {
+  background: var(--theme-background, var(--desktop-wallpaper-base));
+}
+.ml[data-themed] :is(.ml-rim, .ml-card::after) {
+  display: none;
+}
+.ml[data-themed] .ml-card {
+  background: var(--theme-background, var(--desktop-wallpaper-base));
+  outline: 1px solid var(--ml-line-strong);
+}
+.ml[data-themed] .ml-shot {
+  color: var(--ml-ink);
+}
+.ml[data-themed] .ml-s-wall {
+  background: var(--theme-background, var(--desktop-wallpaper-base)) var(--ml-wallpaper, none) center / cover;
+}
+.ml[data-themed] .ml-s-wall::after {
+  content: none;
+}
+.ml[data-themed] .ml-s-body {
+  inset: 36px;
+}
+.ml[data-themed] .ml-s-date {
+  inline-size: fit-content;
+  padding: 4px 10px;
+  border: 1px solid var(--ml-line-strong);
+  background: var(--ml-surface);
+}
+.ml[data-themed] .ml-s-panel {
+  border-color: var(--ml-line-strong);
+  border-radius: var(--ml-radius);
+  background: var(--ml-surface);
+}
+.ml[data-themed] :is(.ml-s-panel dt, .ml-s-one header em) {
+  color: var(--ml-muted);
+}
+.ml[data-themed] :is(.ml-s-panel dl div, .ml-s-chip) {
+  border-color: var(--ml-line);
+}
+.ml[data-themed] .ml-s-app[data-state="incomplete"] b {
+  color: var(--ml-amber);
+}
+.ml[data-themed] .ml-s-app[data-state="ghost"] b {
+  color: var(--ml-faint);
 }
 
 /* ---------- a moment drawn as its desktop ---------- */

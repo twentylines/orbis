@@ -132,17 +132,28 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
         : 'current';
   const confirming = step === 'ready' || step === 'adding' || step === 'going' || step === 'refused';
   return (
-    <form className="ml-sheet" role="dialog" aria-modal="true" aria-labelledby="ml-sheet-title" tabIndex={-1} onSubmit={submit} data-step={step}>
+    <form
+      part="lane.panel"
+      className="ml-sheet"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ml-sheet-title"
+      tabIndex={-1}
+      onSubmit={submit}
+      data-step={step}
+    >
       {phone ? <span className="ml-grab" aria-hidden="true" /> : null}
       <header className="ml-sheet-head">
         <div>
-          <h2 id="ml-sheet-title">Put back</h2>
+          <h2 part="lane.panel.title" id="ml-sheet-title">
+            Put back
+          </h2>
           <p>
             {weekdayDate(moment.at)} · <span className="ml-num">{time(moment.at)}</span> · {whyLabel(moment, source.appName)}
           </p>
         </div>
       </header>
-      <div className="ml-sheet-body">
+      <div part="lane.panel.body" className="ml-sheet-body">
         <section className="ml-step" data-state="done">
           <div className="ml-step-head">
             <Mark state="done" number={1} />
@@ -339,7 +350,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           </section>
         ) : null}
       </div>
-      <footer className="ml-sheet-foot">
+      <footer part="lane.panel.actions" className="ml-sheet-foot">
         {state.step === 'adding' ? (
           <Button type="button" onClick={() => void lane.stopAdding()}>
             Stop

@@ -476,6 +476,15 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 .desktop-auth-setup .orbis-setup-progress > span {
   background: color-mix(in srgb, var(--desktop-accent) 40%, #e0e7eb);
 }
+.desktop-auth-setup:has(> .theme-wallpaper) .orbis-setup-progress-label > :last-child {
+  color: var(--desktop-muted);
+}
+.desktop-auth-setup:has(> .theme-wallpaper) .orbis-setup-progress {
+  background: var(--desktop-line);
+}
+.desktop-auth-setup:has(> .theme-wallpaper) .orbis-setup-progress > span {
+  background: var(--desktop-accent);
+}
 .desktop-auth-setup .card {
   position: relative;
   isolation: isolate;

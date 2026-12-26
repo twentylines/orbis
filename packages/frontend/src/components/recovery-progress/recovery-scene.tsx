@@ -6,6 +6,7 @@ import { useCovered } from '@/modules/themes/session/session-cover';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { RecoveryProgressBar } from './recovery-progress';
 import { formationProgress } from '@/components/startup/dot-formation';
+import { ThemeBox, useThemed } from '@/modules/themes/theme-box';
 import '@/components/startup/orbit-sky.css';
 import './recovery-scene.css';
 
@@ -67,6 +68,7 @@ export function RecoveryScene({
   const covered = useCovered();
   const solid = useReducedTransparency();
   const reduced = useReducedMotion();
+  const themed = useThemed() && !mark;
   const updating = variant === 'update' || variant === 'downgrade';
   const percentage = formationProgress(progress);
   const explanation = detail ? (
@@ -74,6 +76,33 @@ export function RecoveryScene({
       {detail}
     </p>
   ) : null;
+  const bar =
+    !progressContent && (active || progress !== undefined) ? (
+      <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
+    ) : null;
+  const holdOpen = {
+    presentation: 'scene',
+    kind: 'shutdown',
+    closeDisabled: true,
+    hideClose: true,
+    onEscapeKeyDown: (event: Event) => event.preventDefault(),
+    onInteractOutside: (event: Event) => event.preventDefault(),
+  } as const;
+  if (themed)
+    return (
+      <Dialog open={open && !covered} onOpenChange={() => undefined}>
+        <DialogContent {...holdOpen} aria-describedby={undefined} className="theme-box-scene">
+          <DialogTitle className="visually-hidden">{title}</DialogTitle>
+          <ThemeBox title={title} text={[status?.replace(/\.$/, ''), detail].filter(Boolean).join('. ')}>
+            <div className="theme-box-answers">
+              {bar}
+              {progressContent}
+              {actions ? <div className="theme-box-row">{actions}</div> : null}
+            </div>
+          </ThemeBox>
+        </DialogContent>
+      </Dialog>
+    );
   const readout = (
     <>
       {status ? (
@@ -82,17 +111,14 @@ export function RecoveryScene({
         </output>
       ) : null}
       {!updating && explanation}
-      {!progressContent && (active || progress !== undefined) ? (
-        <RecoveryProgressBar label={status ?? title} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
-      ) : null}
+      {bar}
       {updating && explanation}
     </>
   );
   return (
     <Dialog open={open && !covered} onOpenChange={() => undefined}>
       <DialogContent
-        presentation="scene"
-        kind="shutdown"
+        {...holdOpen}
         className="recovery-scene"
         data-solid={solid || undefined}
         data-visible={visible}
@@ -101,11 +127,7 @@ export function RecoveryScene({
         data-indicator={indicator}
         data-departing={departing || undefined}
         data-footer={Boolean(stages) || undefined}
-        closeDisabled
-        hideClose
         onOpenAutoFocus={mark ? (event) => event.preventDefault() : undefined}
-        onEscapeKeyDown={(event) => event.preventDefault()}
-        onInteractOutside={(event) => event.preventDefault()}
       >
         <RecoverySpace />
         <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>

@@ -9,7 +9,6 @@ import { firstScreenIsUp } from './first-screen/first-screen';
 import {
   afterCover,
   coverSession,
-  endSessionCover,
   goodbyePlayed,
   greet,
   keepAfterCover,
@@ -159,8 +158,12 @@ export function ThemeHost({ children }: PropsWithChildren) {
   useLayoutEffect(() => {
     const arrival = takeArrival();
     if (!arrival || !isSignedIn.current) return;
-    coverSession({ template: 'startup', ...arrival, step: 'Loading your workspace', afterRestart: arrival.reason !== 'logon' && takeRestarted() });
-    return endSessionCover;
+    return coverSession({
+      template: 'startup',
+      ...arrival,
+      step: 'Loading your workspace',
+      afterRestart: arrival.reason !== 'logon' && takeRestarted(),
+    });
   }, []);
   useEffect(() => {
     keepAfterCover();

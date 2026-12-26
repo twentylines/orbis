@@ -12,6 +12,8 @@ export type FirstScreen = {
   html: string;
   /** Instead of `html` after Orbis was started anew. */
   booting?: string | undefined;
+  /** The box a theme asks its questions in, with places for a title, a text and the answers. */
+  box?: string | undefined;
 };
 
 export const firstScreenKey = 'orbis-first-screen';
@@ -23,7 +25,7 @@ const allowed = {
   attributes: ['part', 'class', 'data-own', 'alt', 'role', 'draggable', 'src', 'style', firstScreenStep],
 };
 /** What a stored screen may not contain is left out when it is written. */
-export function cleanFirstScreen(markup: HTMLElement) {
+export function cleanFirstScreen(markup: ParentNode) {
   for (const element of markup.querySelectorAll('*')) {
     if (!allowed.tags.includes(element.tagName)) {
       element.remove();
@@ -85,12 +87,54 @@ function paintFirstScreen(given: typeof names) {
 }
 export const firstScreenBootstrap = `(${paintFirstScreen.toString()})(${JSON.stringify(names)})`;
 
-const shown = () => (typeof document === 'undefined' ? null : document.querySelector<HTMLElement>(`[${firstScreenMark}]`));
+/** The small script in the head looked at what is stored and drew it, so this visit may use it. */
+let isTrusted = false;
+const shown = () => {
+  const host = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>(`[${firstScreenMark}]`);
+  isTrusted ||= host !== null;
+  return host;
+};
 export const firstScreenIsUp = () => shown() !== null;
+const left = new Set<() => void>();
+export function onFirstScreenGone(listener: () => void) {
+  left.add(listener);
+  return () => {
+    left.delete(listener);
+  };
+}
+function takeDown() {
+  const host = shown();
+  if (!host) return;
+  host.remove();
+  for (const listener of left) listener();
+}
+let stored: Pick<FirstScreen, 'css' | 'box'> | null | undefined;
+/** What this browser keeps of the theme, for something Orbis has to say before the theme can be loaded or while there is no server to load it from. */
+export function storedLook() {
+  if (!shown() && !isTrusted) return null;
+  if (stored !== undefined) return stored;
+  try {
+    const { css, box } = JSON.parse(localStorage.getItem(firstScreenKey) ?? 'null') as FirstScreen;
+    stored = { css, box: box && cleanBox(box) };
+  } catch {
+    stored = null;
+  }
+  return stored;
+}
+function cleanBox(box: string) {
+  const template = document.createElement('template');
+  template.innerHTML = box;
+  cleanFirstScreen(template.content);
+  for (const element of template.content.querySelectorAll('[src], [style]')) {
+    if (!/^data:image\//.test(element.getAttribute('src') ?? 'data:image/')) element.removeAttribute('src');
+    if (/url\(/i.test(element.getAttribute('style') ?? '')) element.removeAttribute('style');
+  }
+  return template.innerHTML;
+}
 let holds = 0;
 let settled = false;
 const drop = () => {
-  if (settled && !holds) shown()?.remove();
+  if (settled && !holds) takeDown();
 };
 /** It stays for as long as somebody still starts behind it. */
 export function holdFirstScreen() {
@@ -116,14 +160,15 @@ export function dropOtherFirstScreen(look: string, scheme: string | null) {
   } catch {
     // Nobody can tell what it belongs to.
   }
-  host.remove();
+  takeDown();
 }
 export function tellFirstScreen(step: string) {
   for (const element of shown()?.querySelectorAll(`[${firstScreenStep}]`) ?? []) if (element.textContent !== step) element.textContent = step;
 }
 
 export function forgetFirstScreen() {
-  shown()?.remove();
+  stored = null;
+  takeDown();
   try {
     localStorage.removeItem(firstScreenKey);
   } catch {

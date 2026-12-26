@@ -41,9 +41,26 @@ test('nobody is locked out by a page that breaks', () => {
   expect(container.querySelector('.card')?.contains(screen.getByLabelText('Password'))).toBe(true);
 });
 
-test('creating the first account always looks like Orbis', () => {
-  useLogin(() => <p>Hills</p>);
-  render(<AuthLayout setup>{form}</AuthLayout>);
-  expect(screen.queryByText('Hills')).toBeNull();
+test('a theme draws the page of the first account as well, and knows that it is one', () => {
+  const source = '<h2><if data="login.first">Welcome</if><if data="login.first" not>Log on</if></h2><slot name="form"/>';
+  const { nodes, messages } = checkTemplate(source, 'login');
+  expect(messages).toEqual([]);
+  useLogin(createLoginScreen(nodes, () => undefined));
+  const { container, rerender } = render(<AuthLayout setup>{form}</AuthLayout>);
+  expect(screen.getByRole('heading').textContent).toBe('Welcome');
   expect(screen.getByLabelText('Password')).toBeTruthy();
+  expect(container.querySelector('.orbis-setup-space')).toBeNull();
+  rerender(<AuthLayout>{form}</AuthLayout>);
+  expect(screen.getByRole('heading').textContent).toBe('Log on');
+});
+
+test('the steps of the first setup keep their place on the background of the theme', () => {
+  useLogin(() => <p>Hills</p>);
+  const { container } = render(
+    <AuthLayout setup scene={<p>Stars</p>} progress={<p>Step 1</p>}>
+      {form}
+    </AuthLayout>,
+  );
+  expect(screen.queryByText(/Hills|Stars/)).toBeNull();
+  expect(container.querySelector('.card')?.contains(screen.getByLabelText('Password'))).toBe(true);
 });

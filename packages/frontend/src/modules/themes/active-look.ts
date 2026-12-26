@@ -13,6 +13,7 @@ import type { LoginScreenProps } from './session/login-screen';
 import type { PowerBoxProps } from './shell/power-question';
 import type { ShellProps } from './shell/theme-shell';
 import type { ProgressViewProps } from './progress/progress-view';
+import type { MessageProps } from './theme-box';
 import type { FrameProps } from './workspace/window-parts';
 import type { LaneSceneProps } from '../memory-lane/lane-scene';
 
@@ -44,6 +45,8 @@ export type ThemeOfLook = {
   motion?: Motion;
   /** How Orbis asks. Without it questions open from the button that asked. */
   questions?: QuestionForm;
+  /** The box of its questions around something Orbis says in place of a page. */
+  message?: ComponentType<MessageProps>;
   /** The box that logs out, restarts or turns off. Without it Orbis draws its own. */
   power?: ComponentType<PowerBoxProps>;
   /** What stands in the window of an operation. Without it Orbis fills it. */

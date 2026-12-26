@@ -37,7 +37,8 @@ A theme is a folder. Only theme.json is required, with api, id, name and version
 theme.css, templates/<name>.html and files in assets. A widget is a folder with widget.json, template.html, and widget.css if it needs one.
 No scripts, no addresses outside the folder.
 "api" is the Daymoon Engine the folder was made for: ${contractVersion}, or a version such as "1.2" in quotes when it uses names added in 1.2. Orbis with a
-newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.`,
+newer engine still shows it, and says what looks different. Orbis with an older one asks for an update first.
+New in 1.1: progress.html with its values and actions, session.waking, login.first, session.reason reconnect, and the parts loading, lane, lane.moment, lane.timeline and lane.panel.`,
   smallest: () => `## Smallest theme
 
 theme.json
@@ -111,7 +112,11 @@ ready. Together at most ${limits.sceneSeconds} seconds. They cover waiting: when
 and an update or power action never waits for them. <if data="session.reason" is="update"> chooses between them.
 shutdown.html stays while session.over holds. After suspend it needs <part name="power.wake">, which gets [busy] at the click; after off there is nothing to press.
 Both may offer <part name="button" action="open-sentinel">, no other action. <part name="progress"/> without a value is [busy] until Orbis goes on.
+After suspend, session.waking is there from the click until Orbis is back or that failed: say that it wakes up, and keep power.wake.
 question.html is how Orbis asks. Text and consequence are values, the answers come from <slot name="answers"/>.
+Orbis also uses it to say something in place of everything else: a missing or broken page, a restore, a reset, recovery. The browser keeps it together
+with the first scene of startup.html, so both work before the theme is loaded and while no server answers.
+login.html is also the page that makes the first account. <if data="login.first"> chooses the words for it.
 power.html is the box behind action="power": <repeat items="choices"><part name="power.choice">{title}</part></repeat> with one press for each, or
 <slot name="choice"/> with action="confirm-choice". It needs a button with action="cancel".
 progress.html is the window Orbis opens when somebody installs, updates, removes, backs up or restores an app here. It has the frame of window.html and minimises to

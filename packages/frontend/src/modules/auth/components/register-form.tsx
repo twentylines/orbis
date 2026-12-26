@@ -46,8 +46,10 @@ export const RegisterForm: React.FC<IProps> = ({ onSubmit, loading }) => {
 
   return (
     <>
-      <h2 className="desktop-auth-heading">{t('AUTH_REGISTER_TITLE')}</h2>
-      <form onSubmit={handleSubmit(onSubmit)}>
+      <h2 part="login.title" className="desktop-auth-heading">
+        {t('AUTH_REGISTER_TITLE')}
+      </h2>
+      <form part="login.form" data-status={loading ? 'busy' : undefined} onSubmit={handleSubmit(onSubmit)}>
         <Input
           {...register('username')}
           label="Username or email"
@@ -79,7 +81,7 @@ export const RegisterForm: React.FC<IProps> = ({ onSubmit, loading }) => {
           className="mb-3"
           autoComplete="new-password"
         />
-        <p className="desktop-auth-help">
+        <p part="login.text" className="desktop-auth-help">
           Email is optional. Choose a username or use your email address as the account identifier. Password recovery requires access to the server.
         </p>
         <div className="form-footer">
