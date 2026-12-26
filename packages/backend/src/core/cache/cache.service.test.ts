@@ -26,6 +26,20 @@ describe('Cached session enumeration', () => {
     expect(cache.get('session:42:other')).toBe('session:other');
   });
 
+  it('reclaims abandoned keys a batch at a time without deleting live, renewed or unreadable entries', async () => {
+    const insert = database.prepare('INSERT INTO keyv (key, value) VALUES (?, ?)');
+    insert.run('session:41:broken', 'not-json');
+    for (let i = 0; i < 100; i++) insert.run(`expired:${i}`, JSON.stringify({ value: 'old', expiration: 1 }));
+    cache.set('expired:95', 'renewed');
+    const remaining = () => database.prepare("SELECT count(*) AS n FROM keyv WHERE key LIKE 'expired:%'").get()?.n;
+    expect(remaining()).toBe(69);
+    for (let i = 0; i < 64; i++) cache.set(`session:42:${i}`, 'live');
+    expect(remaining()).toBe(1);
+    expect(cache.get('expired:95')).toBe('renewed');
+    await expect(cache.getByPrefix('session:42:')).resolves.toHaveLength(64);
+    await expect(cache.getByPrefix('session:41:')).rejects.toThrow('Could not read cached session records');
+  });
+
   it('forgets everything but who is signed in when the version changes', () => {
     const sessions = ['session:one', 'session:41:one', 'browser-session:one', 'forward-auth-session:two', 'forward-auth-by-session:one:session:two'];
     for (const key of [...sessions, 'en', 'app-embedding:demo']) cache.set(key, 'kept');
