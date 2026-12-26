@@ -36,7 +36,7 @@ it('takes one change and keeps the rest', () => {
 });
 
 it('describes every preference with the checks of the route', () => {
-  expect(Object.keys(changeable)).toEqual(expect.arrayContaining(Object.keys(saved)));
+  expect(Object.keys(changeable)).toEqual(expect.arrayContaining(Object.keys(saved).filter((key) => key !== 'windows')));
   expect(changeable.density).toEqual({ enum: ['comfortable', 'compact'] });
   expect(JSON.stringify(changeable.appLaunch)).toContain('"bounds":{"type":"object","properties":{"height"');
   expect(JSON.stringify(changeable).length).toBeLessThan(12_000);
@@ -48,4 +48,20 @@ it('refuses a change that cannot work before anybody is asked, and says what to 
     /^Orbis did not understand all of this change, so nothing was saved\.\nappearance\.lightMaterial.*get_theme_guide first\.$/s,
   );
   expect(desktopChanges({ appearance: { textScale: 120 } }, saved, []).appearance).toMatchObject({ textScale: 120 });
+});
+
+it('keeps legacy values without advertising ineffective changes', () => {
+  expect(changeable).not.toHaveProperty('windows');
+  expect(JSON.stringify(changeable)).not.toMatch(/"dockPlacement"|"dockPins"|"appView"|"wide"/);
+  expect(changeable.appearance).toMatchObject({ properties: { dockSize: { enum: ['comfortable', 'compact'] } } });
+  for (const change of [
+    { windows: {} },
+    { appearance: { dockSize: 'large' } },
+    { appearance: { dockPins: ['app:store'] } },
+    { workspace: { layout: { appView: 'icons' } } },
+  ])
+    expect(() => desktopChanges(change, saved, [])).toThrow('has no effect');
+  const next = desktopChanges({ workspace: { layout: { version: 1, widgets: {} } } }, saved, []);
+  expect(next.workspace).toMatchObject({ layout: { appView: 'cards' } });
+  expect(next.windows).toEqual(saved.windows);
 });
