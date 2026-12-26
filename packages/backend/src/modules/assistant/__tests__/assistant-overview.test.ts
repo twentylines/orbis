@@ -1,3 +1,5 @@
+import { AssistantRunner } from '../assistant-runner';
+import type { AssistantAction } from '@runtipi/common/schemas/assistant';
 import { fromPartial } from '@total-typescript/shoehorn';
 import { of } from 'rxjs';
 import { expect, it } from 'vitest';
@@ -71,4 +73,27 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   expect(overview.read(1)).not.toHaveProperty('apps');
   overview.clear();
   expect(overview.read(1)).not.toHaveProperty('apps');
+});
+
+it('keeps verification when the preview cannot fit a result', async () => {
+  const text = JSON.stringify({ rows: Array(500).fill({ label: 'ア'.repeat(24) }), verified: false });
+  const runner = new AssistantRunner(
+    fromPartial({ run: async () => ({ content: [{ type: 'text' as const, text }] }) }),
+    fromPartial({}),
+    fromPartial({}),
+    () => fromPartial({}),
+  );
+  const action = fromPartial<AssistantAction>({});
+  await runner.start(
+    1,
+    3000,
+    action,
+    fromPartial({ tool: 'set_app_overrides', input: {}, plan: { effects: [], targets: [] } }),
+    fromPartial({}),
+    new AbortController().signal,
+    async () => true,
+  );
+  expect(action.state).toBe('unsure');
+  expect(Buffer.byteLength(action.result ?? '')).toBeLessThanOrEqual(4000);
+  expect(JSON.parse(action.result ?? '')).toMatchObject({ verified: false, truncated: true });
 });

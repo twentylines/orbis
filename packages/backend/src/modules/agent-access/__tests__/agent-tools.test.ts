@@ -415,3 +415,21 @@ it.each([
   });
   expect(await agentTools[name]?.run(input, fromPartial({ api }))).toMatchObject({ verified: false });
 });
+
+it('pages long inventories by whole apps', async () => {
+  const installed = Array.from({ length: 210 }, (_, index) => ({
+    app: { status: 'running' },
+    info: { urn: index + ':store', name: 'ア'.repeat(250) },
+    metadata: {},
+  }));
+  const api = fromPartial<AgentApi>({ get: async () => ({ installed }), call: async () => ({}) });
+  const seen: string[] = [];
+  let cursor: number | null = 0;
+  do {
+    const page = (await agentTools.list_apps?.run({ cursor }, fromPartial({ api }))) as { apps: { app: string }[]; next: number | null };
+    expect(Buffer.byteLength(JSON.stringify(page))).toBeLessThan(60000);
+    seen.push(...page.apps.map((row) => row.app));
+    cursor = page.next;
+  } while (cursor);
+  expect(seen).toEqual(installed.map((row) => row.info.urn));
+});

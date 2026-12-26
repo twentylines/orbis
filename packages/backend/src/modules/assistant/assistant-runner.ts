@@ -8,7 +8,8 @@ import type { McpService } from '../agent-access/mcp.service';
 import { AgentApi } from '../agent-access/agent-api';
 import { ToolError } from '../agent-access/agent-input';
 import { planOf } from '../agent-access/agent-effects';
-import { hideSecretLines } from '../agent-access/agent-secrets';
+import { resultText } from '../agent-access/result-text';
+import { hidePaths, hideSecretLines, hideSecretsDeep } from '../agent-access/agent-secrets';
 import { startedAsTask } from '../agent-access/agent-tools';
 import { isAppTool, type AppTools } from './assistant-apps';
 import { isPower, sendPower } from './assistant-power';
@@ -115,12 +116,13 @@ export class AssistantRunner {
             secrets,
           });
       action.state = answer.isError ? 'failed' : 'done';
-      action.result = hideSecretLines(answer.content.map(({ text }) => text).join('\n')).slice(0, 4000);
-      const value = parsed(action.result);
+      const raw = answer.content.map(({ text }) => text).join('\n');
+      const value = parsed(raw);
+      action.result = value === undefined ? hideSecretLines(raw).slice(0, 4000) : resultText(hideSecretsDeep(value, hidePaths), 4000);
       if (!answer.isError && isRecord(value) && value.verified === false) action.state = 'unsure';
       const draft = answer.isError ? undefined : draftOf(tool, value);
       if (draft) return draft;
-      if (!answer.isError && (hostJob(jobTool(tool, input)) || action.result.includes(startedAsTask))) {
+      if (!answer.isError && (hostJob(jobTool(tool, input)) || raw.includes(startedAsTask))) {
         const taskId = isRecord(value) ? (hostJob(jobTool(tool, input)) ? value.jobId : value.task) : undefined;
         if (typeof taskId !== 'string') throw new ToolError('Orbis did not return a task number. Check the task centre.');
         action.state = 'running';

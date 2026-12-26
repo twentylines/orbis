@@ -21,7 +21,7 @@ import type { TicketAgent } from './agent-tickets';
 import { type AgentAccess, agentTools, allows, readApp, subjectOf } from './agent-tools';
 
 export const MCP_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26', '2024-11-05'];
-const maximumAnswer = 60_000;
+import { resultText } from './result-text';
 const maximumBatch = 20;
 
 const coreTools = new Set([
@@ -281,8 +281,7 @@ export class McpService {
       }
       const value = agent.secrets ? agent.secrets.clean(result, app) : hideSecretsDeep(result);
       agent.person?.used(name, values, value);
-      const text = JSON.stringify(value ?? { done: true });
-      return answer(text.length > maximumAnswer ? `${text.slice(0, maximumAnswer)}\n[Cut off here. Ask for less at once.]` : text);
+      return answer(resultText(value ?? { done: true }));
     } catch (error) {
       if (!agent.secrets && !(error instanceof ToolError)) this.logger.error(`AI app "${agent.name}" could not run ${name}`);
       return answer(

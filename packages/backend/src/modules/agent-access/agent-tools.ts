@@ -406,13 +406,43 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Installed apps',
     description:
-      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store.',
-    input: { search: { type: 'string', maxLength: 160 } },
-    run: async ({ search }, { api }) => {
+      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store. Pass next as cursor for more. Use get_app for details.',
+    input: {
+      search: { type: 'string', maxLength: 160 },
+      cursor: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 50 },
+    },
+    run: async ({ search, cursor, limit }, { api }) => {
       const [result, context] = await Promise.all([api.get('/apps/installed'), appContext(api)]);
-      return (result as { installed: InstalledApp[] }).installed
-        .filter(({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())))
-        .map((found) => summary(found, context));
+      const matches = (result as { installed: InstalledApp[] }).installed.filter(
+        ({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())),
+      );
+      const start = Number(cursor ?? 0);
+      const apps = [];
+      let size = 0;
+      for (const found of matches.slice(start, start + Number(limit ?? 50))) {
+        const row = pick(summary(found, context), [
+          'app',
+          'name',
+          'status',
+          'addresses',
+          'configuredAddresses',
+          'reason',
+          'lastTask',
+          'updateAvailable',
+          'pendingRestart',
+          'installedVersion',
+          'latestVersion',
+          'tailscaleReason',
+          'webInterface',
+        ]);
+        size += Buffer.byteLength(JSON.stringify(row));
+        if (apps.length && size > 50000) break;
+        apps.push(row);
+      }
+      const next = start + apps.length;
+      if (cursor === undefined && limit === undefined && next >= matches.length) return apps;
+      return { apps, total: matches.length, next: next < matches.length ? next : null };
     },
   },
   get_app: {
