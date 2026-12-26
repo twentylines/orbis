@@ -28,6 +28,7 @@ export const travelSpring = () => new Spring(0, 300, 2 * 0.8 * Math.sqrt(300));
 type Stopping = { busy: boolean; proof: boolean; problem: string | null };
 const notStopping: Stopping = { busy: false, proof: false, problem: null };
 const BUSY_TRIES = 8;
+const notAdded = 'The new moment could not be added.';
 const message = (error: unknown) => (error instanceof Error && error.message ? error.message : 'This did not work. Try again.');
 
 /**
@@ -217,12 +218,14 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       if (state?.step === 'going') return goBack();
       if (state?.step !== 'adding') return;
       try {
-        const next = await source.addMoment();
-        setRunId(next.run?.id ?? null);
-        if (!next.run || next.run.status !== 'running') {
-          const after = apply({ type: 'added', now: Date.now() });
-          if (after?.step === 'going') await goBack();
+        const { run: added } = await source.addMoment();
+        if (sheetRef.current?.step !== 'adding') {
+          if (added?.status === 'running') await source.cancel(added.id).catch(() => undefined);
+          return;
         }
+        if (added?.status === 'running') setRunId(added.id);
+        else if (added?.status !== 'succeeded') throw new Error(added?.message || notAdded);
+        else if (apply({ type: 'added', now: Date.now() })?.step === 'going') await goBack();
       } catch (error) {
         apply({ type: 'refused', reason: message(error) });
       }
@@ -238,13 +241,13 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     if (run.status === 'succeeded') {
       const after = apply({ type: 'added', now: Date.now() });
       if (after?.step === 'going') void goBack();
-    } else if (sheetRef.current?.step === 'adding') apply({ type: 'refused', reason: run.message || 'The new moment could not be added.' });
+    } else if (sheetRef.current?.step === 'adding') apply({ type: 'refused', reason: run.message || notAdded });
   }, [run, runId, apply, goBack]);
 
   const stopAdding = useCallback(async () => {
-    if (runId) await source.cancel(runId).catch(() => undefined);
-    setRunId(null);
     apply({ type: 'stop-adding' });
+    setRunId(null);
+    if (runId) await source.cancel(runId).catch(() => undefined);
   }, [apply, runId, source]);
 
   const ready = sheet?.step === 'ready';
