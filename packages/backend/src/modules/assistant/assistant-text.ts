@@ -111,6 +111,9 @@ export function draftOf(tool: string, value: unknown): AssistantDraft | undefine
   };
 }
 
+export const titleOf = (tool: string) =>
+  agentTools[tool]?.title ?? appTitles[tool] ?? tool.replaceAll('_', ' ').replace(/^./, (letter) => letter.toUpperCase());
+
 /** What the person sees of one thing that was looked at. */
 export function lookOf(tool: string, input: Record<string, unknown>, value: unknown): AssistantLook {
   const safe = value;
@@ -122,7 +125,7 @@ export function lookOf(tool: string, input: Record<string, unknown>, value: unkn
   const read = cut ? (log === undefined ? `${text.slice(0, maximumRead)}\n…` : `…\n${text.slice(-maximumRead)}`) : text;
   return {
     type: 'tool',
-    title: agentTools[tool]?.title ?? appTitles[tool] ?? tool,
+    title: titleOf(tool),
     tool,
     ...(app && name ? { subject: { name, app } } : {}),
     ...(read ? { read } : {}),

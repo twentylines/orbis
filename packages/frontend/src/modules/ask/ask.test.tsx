@@ -221,11 +221,12 @@ it('shows what was looked at with real names, and what was read on a press', asy
       { type: 'tool', title: 'Server status', tool: 'get_server' },
     ]),
   ]);
-  const tile = screen.getByRole('button', { name: 'Home Assistant log, App logs' });
+  const tile = screen.getByRole('button', { name: 'Home Assistant log, Server status' });
   expect(screen.queryByText('No space left')).toBeNull();
   await userEvent.click(tile);
-  expect(screen.getByText('No space left')).toBeTruthy();
-  expect((screen.getByRole('button', { name: 'Server status' }) as HTMLButtonElement).disabled).toBe(true);
+  await userEvent.click(screen.getByRole('button', { name: 'Home Assistant log' }));
+  expect(screen.getByText('No space left')).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Server status' })).toBeNull();
   expect(document.body.textContent).not.toContain('Read:');
 });
 
@@ -650,18 +651,34 @@ it('opens the result of an approved repair with its saved copy, status and outpu
     state: 'done',
     title: 'Repair server',
     code: 'echo hello >/etc/motd',
+    details: [{ label: 'Why', value: 'Change the greeting.' }],
     result: JSON.stringify({ exit: 0, backup: '/var/lib/orbis/repairs/123.motd', output: 'first\nlast', cut: true }),
   });
   if (repair.approval) repair.approval.tool = 'run_on_server';
   chat([message([repair])]);
   expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
-  const button = screen.getByRole('button', { name: 'Command result. Done' });
+  const button = screen.getByRole('button', { name: 'Change the greeting' });
   await userEvent.click(button);
   const details = screen.getByRole('region', { name: 'Details' }).textContent;
-  expect(details).toContain('Exit status 0');
+  expect(details).toContain('echo hello >/etc/motd');
   expect(details).toContain('Saved copy at /var/lib/orbis/repairs/123.motd');
   expect(details).toContain('Some output was omitted.');
   expect(details).toContain('first\nlast');
   await userEvent.click(button);
   expect(screen.queryByRole('region', { name: 'Details' })).toBeNull();
+});
+
+it('shows at once why an approved command failed, with its real reason first', () => {
+  const repair = action({
+    state: 'failed',
+    title: 'Repair server',
+    code: 'systemctl restart nope',
+    details: [{ label: 'Why', value: 'Restart the time service' }],
+    result: JSON.stringify({ exit: 5, output: 'Unit nope.service not found.', cut: false }),
+  });
+  if (repair.approval) repair.approval.tool = 'run_on_server';
+  chat([message([repair])]);
+  expect(screen.getByRole('button', { name: 'Restart the time service' })).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getAllByText('Unit nope.service not found.')).toHaveLength(1);
+  expect(screen.queryByText(/"exit"/)).toBeNull();
 });

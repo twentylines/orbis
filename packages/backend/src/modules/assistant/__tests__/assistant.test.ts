@@ -1968,6 +1968,33 @@ it('draws and replaces a view in place, returns corrections and keeps only a sho
   expect(questions.at(-1)?.question).not.toContain(template);
 });
 
+it('says what is being read while it is read, and how long it took', async () => {
+  await enable();
+  const log = Promise.withResolvers<{ text: string; truncated: boolean }>();
+  const more = Promise.withResolvers<void>();
+  docker.getLogsSnapshot.mockReturnValue(log.promise);
+  program = async ({ key }, say) => {
+    await use(key, 'get_app_logs', { app: 'photos:store' });
+    await more.promise;
+    say({ done: true });
+  };
+  const { id } = await ask('What does Photos say?');
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  await vi.waitFor(async () =>
+    expect((await latest()).now).toMatchObject({ tool: 'get_app_logs', title: 'App logs', subject: { app: 'photos:store' } }),
+  );
+  expect((await latest()).parts).toEqual([]);
+  await vi.waitFor(() => expect(docker.getLogsSnapshot).toHaveBeenCalled());
+  log.resolve({ text: 'all fine', truncated: false });
+  await vi.waitFor(async () => {
+    const { now, parts } = await latest();
+    expect(now).toBeUndefined();
+    expect(parts).toMatchObject([{ type: 'tool', tool: 'get_app_logs', took: expect.any(Number) }]);
+  });
+  more.resolve();
+  await ended(id);
+});
+
 it('draws controls the person sets, and refuses to ask for something private in them', async () => {
   await enable();
   const replies: string[] = [];

@@ -5,7 +5,6 @@ import { useTranslation } from 'react-i18next';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { PasswordInput } from '@/components/ui/PasswordInput/PasswordInput';
 import { copyText } from '@/lib/clipboard';
-import { AskMark } from './ask-mark';
 import { AskSpinner } from './ask-doing';
 
 export type RequestAnswer = { values?: Record<string, string>; options?: string[]; decline?: true };
@@ -30,15 +29,6 @@ export function Plan({ steps }: AssistantSteps) {
         </li>
       ))}
     </ol>
-  );
-}
-
-export function Thinking() {
-  return (
-    <p part="chat.note" className="ask-thinking">
-      <AskMark size={20} lit />
-      Thinking
-    </p>
   );
 }
 
