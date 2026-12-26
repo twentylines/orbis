@@ -38,7 +38,7 @@ export const actions: Record<string, Action> = {
   ...dashboardActions,
   health: read('/health'),
   user_context: read('/user-context'),
-  assistant_enabled: read('/assistant/enabled'),
+  assistant_enabled: { ...read('/assistant/enabled'), dashboard: true },
   failed_install_form: read('/app-lifecycle/:urn/jobs/:requestId/install-form'),
   theme_reference: read('/themes/reference'),
   sign_in_theme: read('/themes/sign-in'),

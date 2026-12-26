@@ -16,6 +16,8 @@ const paths = new Set([
   '/tasks',
   '/tasks/attention',
   '/host-updates/status',
+  '/system/orbis-release',
+  '/system/orbis-release-channels',
   '/system/platform-access',
   '/system/platform-access/apps',
 ]);
@@ -53,7 +55,7 @@ function project(path: string, value: Values) {
         rows(value.jobs)
           .filter((job) => job.status === 'succeeded')
           .map((job) => job.createdAt)
-          .sort()
+          .sort((a, b) => Number(a) - Number(b))
           .at(-1) ?? null
       );
     case '/tasks':
@@ -64,7 +66,11 @@ function project(path: string, value: Values) {
     case '/tasks/attention':
       return value.keys;
     case '/host-updates/status':
-      return pick(value, ['available', 'currentTag', 'coreState', 'restartRequired']);
+      return pick(value, ['currentTag', 'coreState', 'restartRequired']);
+    case '/system/orbis-release':
+      return { tag: value.tag, packageReady: !!value.imageManifestUrl };
+    case '/system/orbis-release-channels':
+      return pick(value, ['current', 'installedVersion']);
     case '/system/platform-access':
       return pick(value, ['state', 'dashboard', 'dashboardUrl']);
     case '/system/platform-access/apps':
@@ -80,11 +86,14 @@ export class AssistantOverview implements NestInterceptor {
     const request = context.switchToHttp().getRequest<Request>();
     if (request.method !== 'GET' || request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
     const path = request.path.replace(/^\/api\//, '/');
-    if (!paths.has(path)) return next.handle();
+    if (!paths.has(path) || (path === '/system/orbis-release' && request.query?.channel !== undefined)) return next.handle();
     const id = request.user.id;
     return next.handle().pipe(
       tap((value) => {
-        if (!isRecord(value)) return;
+        if (!isRecord(value)) {
+          this.samples.get(id)?.delete(path);
+          return;
+        }
         const samples = this.samples.get(id) ?? new Map<string, Sample>();
         samples.set(path, { at: Date.now(), value: project(path, value) });
         this.samples.set(id, samples);
@@ -110,7 +119,12 @@ export class AssistantOverview implements NestInterceptor {
       look: get('/desktop-preferences'),
       theme: get('/themes/mine'),
       lastSuccessfulServerBackup: get('/system-backups'),
-      updates: get('/host-updates/status'),
+      updates: {
+        installed: process.env.ORBIS_VERSION,
+        host: get('/host-updates/status'),
+        latest: get('/system/orbis-release'),
+        channel: get('/system/orbis-release-channels'),
+      },
       ...(Array.isArray(alerts) && {
         warnings: rows(alerts)
           .filter((alert) => !Array.isArray(seen) || !seen.includes(alert.key))

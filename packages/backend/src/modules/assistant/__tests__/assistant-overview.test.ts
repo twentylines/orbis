@@ -20,15 +20,18 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   });
   record('tasks', { tasks: [{ id: 'a', appUrn: 'demo:store', action: 'backup', status: 'failed', error: 'raw' }] });
   record('desktop-preferences', { preset: 'graphite', wallpaper: 'raw' });
+  record('system/orbis-release', { tag: 'v1.2.3', imageManifestUrl: 'https://example.org/manifest', body: 'raw' });
   record('system-backups', {
     jobs: [
       { status: 'succeeded', createdAt: 10 },
+      { status: 'succeeded', createdAt: 9 },
       { status: 'failed', createdAt: 12 },
     ],
   });
   const result = JSON.stringify(overview.read(1));
   expect(result).toContain('http://10.0.0.7:9000/');
   expect(result).toContain('graphite');
+  expect(result).toContain('v1.2.3');
   expect(result).toContain('failed');
   expect(result).toContain('update');
   expect(result).not.toMatch(/raw|demo30/);
@@ -37,6 +40,8 @@ it('projects a bounded, account-specific summary from existing dashboard reads',
   expect(overview.read(2)).not.toHaveProperty('apps');
   record('tasks/attention', { keys: ['a:failed:0'] });
   expect(overview.read(1)).toMatchObject({ warnings: [] });
+  record('system/orbis-release', null);
+  expect(JSON.stringify(overview.read(1))).not.toContain('v1.2.3');
   overview.clear();
   expect(overview.read(1)).not.toHaveProperty('apps');
 });

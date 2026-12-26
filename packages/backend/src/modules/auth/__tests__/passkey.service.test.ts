@@ -132,6 +132,18 @@ describe('audited WebAuthn passkey ceremonies', () => {
     await fs.rm(directory, { recursive: true, force: true });
   });
 
+  it('limits the sign-in report to operators and omits private passkey and account material', async () => {
+    const { authenticator } = await enroll();
+    users.signInAccounts.mockResolvedValue([{ username: user.username, operator: true, totpEnabled: false }]);
+    const result = await service.signIn(user.id);
+    expect(result).toMatchObject({ accounts: [{ username: user.username, operator: true }], passkeys: { devices: [{ name: 'Personal key' }] } });
+    expect(JSON.stringify(result)).not.toContain(authenticator.id);
+    expect(JSON.stringify(result)).not.toContain(user.password);
+    expect(result.passkeys?.devices[0]).not.toHaveProperty('publicKey');
+    user.operator = false;
+    await expect(service.signIn(user.id)).rejects.toThrow('Forbidden');
+  });
+
   it('enrolls and verifies a real signed P256 assertion, persists a counter and creates normal sessions', async () => {
     const { authenticator, handle } = await enroll();
     const { req, options } = await login();
