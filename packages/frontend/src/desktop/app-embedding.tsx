@@ -75,6 +75,7 @@ function embeddingOptions(urn: string, url: string, enabled: boolean, refresh?: 
               const query = new URLSearchParams({ urn, destination: url });
               const grant = await dashboardFetch(`/api/app-windows?${query}`, { method: 'POST', signal: deadline });
               if (grant.ok) return enterLocalWindow(origin, await grant.json(), deadline);
+              if (grant.status === 403) return { status: 'blocked', reason: 'local-operator' };
               if (grant.status === 503) return { status: 'unknown', reason: 'host-unavailable' };
             }
             if (status === 'not-blocked-by-headers' || reason === 'head-unsupported') {

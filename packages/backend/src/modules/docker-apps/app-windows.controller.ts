@@ -59,7 +59,7 @@ export class AppWindowsController {
       !grant ||
       grant.until <= Date.now() ||
       readForwardAuthAccount(this.cache, grant.session) !== grant.user ||
-      !(await this.users.getUserDtoById(grant.user)) ||
+      (await this.users.getUserDtoById(grant.user))?.operator !== true ||
       !(await grant.allowed())
     ) {
       this.grants.delete(key);
@@ -81,6 +81,7 @@ export class AppWindowsController {
       !session ||
       request.authMethod !== 'session' ||
       !user ||
+      request.user?.operator !== true ||
       !parent ||
       !target ||
       typeof id !== 'string' ||

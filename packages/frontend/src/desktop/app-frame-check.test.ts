@@ -96,3 +96,25 @@ it('offers recovery for an app that rejects the new Host or its proxy', async ()
     reason: 'address-rejected',
   });
 });
+
+it('explains why a ticket cannot be redeemed outside the local network', async () => {
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 403 }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await enterLocalWindow('https://10.1.2.3', { port: 21998, ticket: 'c'.repeat(64) }, signal)).toEqual({
+    status: 'blocked',
+    reason: 'local-operator',
+  });
+  expect(fetch).toHaveBeenCalledTimes(1);
+});
+
+it('keeps an insecure redirect out of an HTTPS frame', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(reply('ready'))
+    .mockResolvedValueOnce(new Response(null, { status: 422 }));
+  vi.stubGlobal('fetch', fetch);
+  expect(await enterLocalWindow('https://10.1.2.3', { port: 21998, ticket: 'c'.repeat(64) }, signal)).toEqual({
+    status: 'blocked',
+    reason: 'mixed-content',
+  });
+});

@@ -45,6 +45,10 @@ struct Interface {
 }
 
 impl Interface {
+    fn on_lan(&self, server: Ipv4Addr, visitor: Ipv4Addr) -> bool {
+        self.address == server && visitor.is_private() && self.holds(visitor)
+    }
+
     fn holds(&self, address: Ipv4Addr) -> bool {
         let mask = u32::MAX << (32 - self.prefix);
         let (own, other) = (self.address.to_bits(), address.to_bits());
@@ -138,6 +142,11 @@ fn interfaces() -> io::Result<Vec<Interface>> {
         interface.preferred = best.as_ref() == Some(&interface.name);
     }
     Ok(found)
+}
+
+pub(crate) fn on_lan(server: Ipv4Addr, visitor: IpAddr) -> bool {
+    let IpAddr::V4(visitor) = visitor else { return false };
+    visitor == server || interfaces().is_ok_and(|all| all.iter().any(|lan| lan.on_lan(server, visitor)))
 }
 
 fn select(name: &str) -> io::Result<Interface> {
@@ -695,6 +704,22 @@ mod tests {
 
     fn sharing(origin: Option<&str>, port: u16) -> Sharing {
         Sharing::new("0123456789abcdef".repeat(2), origin, port, interface())
+    }
+
+    #[test]
+    fn only_private_peers_on_the_published_interface_are_local() {
+        let lan = interface();
+        for (peer, expected) in [
+            ("192.168.1.10", true),
+            ("192.168.2.10", false),
+            ("192.168.1.255", false),
+            ("192.168.1.0", false),
+            ("203.0.113.9", false),
+        ] {
+            let visitor = peer.parse().unwrap();
+            assert_eq!(lan.on_lan(lan.address, visitor), expected);
+            assert!(!lan.on_lan(Ipv4Addr::new(10, 0, 0, 1), visitor));
+        }
     }
 
     #[test]

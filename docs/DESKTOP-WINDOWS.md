@@ -10,6 +10,8 @@ On viewports at least 1100 pixels wide and 640 pixels high, Orbis can open a run
 
 An app window needs a compatible address on a separate origin. An HTTPS dashboard needs an HTTPS frame. Apps that disallow framing or require a different sign-in flow can be opened in their own browser tab. If an address refuses a connection or the page stalls, the window offers a retry or direct connection. App launch follows the current LAN, custom-domain or Tailscale access mode. Tailscale sessions require a verified private app address.
 
+For apps with a published web port that cannot be framed directly, Orbis can open a temporary window on a separate port. This requires an operator account on the server’s local network. The app may see the server’s address, so any local password exemptions, trusted networks or IP bans may apply to the server. Use a direct tab if those rules must apply to the individual device. Signing out of Orbis closes access through the temporary port.
+
 ## Keeping work open
 
 Moving, resizing, docking or minimizing an app keeps its running frame and current document. Changes in the app remain in that frame until it is closed or the dashboard itself is reloaded. Save work in the app before closing its window or reloading Orbis. Closing a window leaves the underlying app service running. Settings forms retain their current state through viewport resizing.
