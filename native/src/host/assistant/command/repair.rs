@@ -6,10 +6,10 @@ fn service_name(name: &str) -> bool {
         && name.bytes().all(|c| c.is_ascii_alphanumeric() || b"_.@-".contains(&c))
 }
 
-pub(super) fn service(command: &str, mode: Access) -> io::Result<Option<()>> {
+pub(super) fn service(command: &str, mode: Access) -> io::Result<bool> {
     let mut words = command.split_ascii_whitespace();
     if words.next() != Some("systemctl") {
-        return Ok(None);
+        return Ok(false);
     }
     let args = words.filter(|s| *s != "--no-pager").collect::<Vec<_>>();
     if command.contains(['\r', '\n']) {
@@ -62,7 +62,7 @@ pub(super) fn service(command: &str, mode: Access) -> io::Result<Option<()>> {
             ));
         }
     }
-    Ok(Some(()))
+    Ok(true)
 }
 
 pub(super) struct Edit {

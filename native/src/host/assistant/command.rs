@@ -2,7 +2,7 @@ use super::*;
 
 mod repair;
 
-const HALF: usize = 24_000;
+const HALF: usize = 20_000;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Access {
@@ -93,8 +93,8 @@ fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Ed
     if !ports {
         property("PrivateNetwork=yes");
     }
-    if service.is_some() {
-        property("BindReadOnlyPaths=/run/systemd/private /run/systemd/system -/run/dbus/system_bus_socket");
+    if service {
+        property("BindReadOnlyPaths=/run/systemd/private /run/systemd/system");
         property("RestrictAddressFamilies=AF_UNIX");
     } else if ports {
         property("RestrictAddressFamilies=AF_NETLINK");
@@ -110,11 +110,11 @@ fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Ed
         }
         property(&format!("InaccessiblePaths={}", path.display()));
     }
-    let direct = service.is_some() || ports;
+    let direct = service || ports;
     if mode == Access::Root && !direct {
         property("LimitFSIZE=256M");
         property(
-            "ReadOnlyPaths=/opt/orbis /etc/systemd /usr/lib/systemd /usr/local/bin -/usr/local/lib/systemd -/etc/tmpfiles.d -/etc/sysusers.d -/etc/cron.d -/etc/crontab -/etc/ld.so.preload /etc/passwd /etc/group",
+            "ReadOnlyPaths=/opt/orbis /etc/systemd /usr/lib/systemd /usr/bin/systemctl /usr/bin/systemd-run /usr/local/bin -/usr/local/lib/systemd -/etc/tmpfiles.d -/etc/sysusers.d -/etc/cron.d -/etc/crontab -/etc/ld.so.preload /etc/passwd /etc/group",
         );
         property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP CAP_CHOWN CAP_FOWNER CAP_DAC_OVERRIDE");
     } else {
@@ -133,7 +133,15 @@ fn arguments(config: &Config, body: &Value, unit: &str, edit: Option<&repair::Ed
     args.push("--".into());
     if direct {
         let mut words = command.split_ascii_whitespace();
-        args.push(format!("/usr/bin/{}", words.next().unwrap()));
+        let program = words.next().unwrap();
+        let path = if program == "ss" && !Path::new("/usr/bin/ss").exists() {
+            "/usr/sbin/ss"
+        } else if program == "ss" {
+            "/usr/bin/ss"
+        } else {
+            "/usr/bin/systemctl"
+        };
+        args.push(path.into());
         args.extend(words.map(str::to_owned));
     } else {
         args.push(
@@ -167,8 +175,7 @@ impl Output {
         if self.cut {
             let start = String::from_utf8_lossy(&self.bytes[..HALF]);
             let end = String::from_utf8_lossy(&self.bytes[HALF..]);
-            let tail = end.split_once('\n').map_or(end.as_ref(), |(_, rest)| rest);
-            output = format!("{start}\n[Middle of output omitted]\n{tail}");
+            output = format!("{start}\n[Middle of output omitted]\n{end}");
         }
         json!({"exit":exit,"output":output,"cut":self.cut})
     }
@@ -337,4 +344,81 @@ pub fn work() -> io::Result<()> {
         .arg("-c")
         .arg(std::str::from_utf8(&script).map_err(|_| io::ErrorKind::InvalidData)?)
         .exec())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn direct_service_access_cannot_be_combined_with_shell_or_power() {
+        for command in [
+            "systemctl restart orbis-host",
+            "systemctl mask orbis-sentinel.service",
+            "systemctl stop orbis-guard.socket",
+            "systemctl restart systemd-poweroff",
+            "systemctl reboot",
+            "systemctl start poweroff.target",
+            "systemctl status a; echo b",
+            "systemctl status a\nreboot",
+            "systemctl restart -i",
+            "systemctl stop --all",
+            "systemctl start other orbis-host",
+        ] {
+            assert!(repair::service(command, Access::Root).is_err(), "{command}");
+        }
+        assert!(repair::service("systemctl restart foreign", Access::Read).is_err());
+        assert!(repair::service("systemctl status systemd-resolved", Access::Read).unwrap());
+        assert!(!repair::service("sh -c 'systemctl restart orbis'", Access::Root).unwrap());
+    }
+
+    #[test]
+    fn permissions_fail_closed_and_do_not_depend_on_script_text() {
+        for body in [
+            json!({"command":"id"}),
+            json!({"access":"unknown","command":"id"}),
+            json!({"access":"read","command":"a\0b"}),
+            json!({"access":"root","timeout":121,"command":"ls"}),
+        ] {
+            assert!(access(&body).is_err());
+        }
+        for mode in [Access::Read, Access::Repair, Access::Root] {
+            assert!(repair::prepare(&json!({"file":"/etc/sudoers"}), mode, "test").is_err());
+        }
+        let dir = crate::fake::Folder::new("isolated-command");
+        let mut config = Config::from(&dir.join("missing"));
+        config.root = Some(dir.to_path_buf());
+        config.state = dir.to_path_buf();
+        let command = json!({"access":"read","command":"echo orbis; chmod 777 /etc/shadow","stdin":"private-marker"});
+        let args = arguments(&config, &command, "unit", None).unwrap();
+        for required in [
+            "KillMode=control-group",
+            "PrivateNetwork=yes",
+            "PrivateDevices=yes",
+            "ProtectSystem=strict",
+            "MemoryMax=256M",
+            "RuntimeMaxSec=30",
+            "SystemCallFilter=~socket socketpair connect",
+        ] {
+            assert!(args.iter().any(|s| s == required), "{required}");
+        }
+        assert!(!args.join(" ").contains("private-marker"));
+        assert!(!args.join(" ").contains("chmod"));
+    }
+
+    #[test]
+    fn keeps_both_ends_even_for_one_long_line_or_invalid_utf8() {
+        let mut output = Output::default();
+        output.push(b"first");
+        for _ in 0..24 {
+            output.push(&[0xff; 8192]);
+        }
+        output.push(b"last\n");
+        assert_eq!(output.bytes.len(), HALF * 2);
+        let result = output.finish(17);
+        assert_eq!(result["exit"], 17);
+        assert_eq!(result["cut"], true);
+        let text = result["output"].text();
+        assert!(text.starts_with("first") && text.contains("Middle of output omitted") && text.ends_with("last\n"));
+    }
 }
