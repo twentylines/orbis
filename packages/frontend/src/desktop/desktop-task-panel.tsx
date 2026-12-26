@@ -223,6 +223,7 @@ export function TaskDetails({
         {record.message && record.bucket === 'review' ? (
           <AskError
             error={record.message}
+            log={record.log}
             context={{ action: record.title, app: record.task?.appUrn, taskId: record.task?.id, page: '/tasks' }}
             onAsk={close}
           />
