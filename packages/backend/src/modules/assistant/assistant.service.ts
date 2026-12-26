@@ -1,3 +1,4 @@
+import { showView } from './assistant-view';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
 import { Inject } from '@nestjs/common';
@@ -873,6 +874,15 @@ export class AssistantService implements OnModuleDestroy {
           }));
         }
         run.meter.update(event);
+        if (event.search) {
+          if (message.parts.filter((part) => part.type === 'tool').length >= maximumLooks) {
+            message.problem = 'Reading limit reached. Ask again to continue.';
+            break;
+          }
+          const read = conversation.secrets?.capture(event.search) ?? event.search;
+          message.parts.push({ type: 'tool', tool: 'web_search', title: 'Web search', read });
+          run.meter.add(read);
+        }
         if (event.fallback) {
           const choice = { program: chosen.id, model: 'default', effort: 'default' };
           const old = conversation.choice;
@@ -1012,6 +1022,13 @@ export class AssistantService implements OnModuleDestroy {
           person.used(name, input, value);
           await this.save(conversation);
           return JSON.stringify(value);
+        }
+        if (name === 'show_view') {
+          conversation.secrets ??= new Secrets();
+          const result = showView(message, input, conversation.secrets);
+          run.meter?.add(JSON.stringify(input));
+          await this.save(conversation);
+          return result;
         }
         if (name === 'current_work')
           return JSON.stringify({ mode: await this.currentMode(conversation), steps: message.parts.find((p) => p.type === 'steps')?.steps ?? [] });
@@ -1408,7 +1425,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         action.result = action.state === 'done' ? 'Applied.' : 'Check the result in Orbis.';
       } else if (isAppTool(tool)) {
         conversation.secrets ??= new Secrets();
-        if (tool === 'run_on_server') this.logger.info(`Ask Orbis running as root: ${input.command}`);
+        if (tool === 'run_on_server') this.logger.info(`Assistant running as root: ${input.command}`);
         const value = await this.apps().run(tool, conversation.secrets.resolve(tool, input), api, conversation.secrets, signal, plan);
         action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
         action.result = JSON.stringify(conversation.secrets.clean(value, input.app ? String(input.app) : undefined));

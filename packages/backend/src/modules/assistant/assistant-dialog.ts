@@ -1,3 +1,4 @@
+import { answerViewLimits } from '@runtipi/common/schemas/theme/answer-view';
 import { privateName } from './assistant-secrets';
 import { appTools } from './assistant-apps';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
@@ -12,6 +13,19 @@ const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
   ...appTools,
+  show_view: {
+    description:
+      'Draw a comparison, trend, choice or overview. Read get_widget_guide topic "answer". Supply the returned id to replace it in this answer.',
+    input: {
+      title: { ...label, maxLength: answerViewLimits.title },
+      icon: { type: 'string' },
+      template: { type: 'string', maxLength: answerViewLimits.template },
+      data: { type: 'object' },
+      types: { type: 'object', additionalProperties: { type: 'string' } },
+      id: { type: 'string', maxLength: 36 },
+    },
+    required: ['title', 'template'],
+  },
   current_work: {
     description: 'Recover the current mode and steps after context compaction.',
     input: {},

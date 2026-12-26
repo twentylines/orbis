@@ -9,6 +9,7 @@ const maximumLine = 256 * 1024;
 /** One that is installed for an account, or why there is none. */
 type HostProgram = { id: string; program: string; managed?: boolean; signedIn?: boolean; account?: string; reason?: string };
 export type HostEvent = {
+  search?: string;
   used?: number;
   size?: number;
   compacted?: boolean;

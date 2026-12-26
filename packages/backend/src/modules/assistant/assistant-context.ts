@@ -24,7 +24,7 @@ function overhead() {
 export const windowSize = (size?: number) => (size && Number.isSafeInteger(size) && size >= 8192 && size <= 10000000 ? size : 128000);
 export function estimate(prompt: string, size?: number): AssistantContext {
   const window = windowSize(size);
-  return { size: window, used: overhead() + tokens(prompt), compactsAt: Math.min(32768, Math.floor(window * 0.75)), isEstimate: true };
+  return { size: window, used: overhead() + tokens(prompt), compactsAt: Math.min(65536, Math.floor(window * 0.75)), isEstimate: true };
 }
 
 function history(conversation: SavedConversation, messages = conversation.messages) {
