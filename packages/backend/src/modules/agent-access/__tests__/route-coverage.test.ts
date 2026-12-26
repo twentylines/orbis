@@ -119,6 +119,7 @@ const excluded: Record<string, string[]> = {
     'POST cluster/platform-access/peer',
     'POST cluster/pairing/peer/request',
     'POST cluster/pairing/peer/reveal',
+    'POST cluster/pairing/peer/recover',
     'POST cluster/pairing/peer/:action',
     'POST system-backups/transfers/peer/request',
     'POST system-backups/transfers/peer/reveal',
