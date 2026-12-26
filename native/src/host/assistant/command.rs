@@ -313,24 +313,37 @@ fn system(result: libc::c_long) -> io::Result<()> {
     }
 }
 
+// SELinux needs sockets across the bus, but /dev/stdout can only reopen a pipe inside the service.
+fn fork_shell() -> io::Result<()> {
+    let (mut reader, writer) = io::pipe()?;
+    let pid = unsafe { libc::fork() };
+    if pid < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if pid == 0 {
+        if unsafe { libc::dup2(writer.as_raw_fd(), libc::STDOUT_FILENO) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        return Ok(());
+    }
+    drop(writer);
+    let mut output = File::from(io::stdout().as_fd().try_clone_to_owned()?);
+    io::copy(&mut reader, &mut output)?;
+    let mut status = 0;
+    if unsafe { libc::waitpid(pid, &mut status, 0) } != pid {
+        return Err(io::Error::last_os_error());
+    }
+    std::process::exit(if libc::WIFEXITED(status) {
+        libc::WEXITSTATUS(status)
+    } else {
+        128 + libc::WTERMSIG(status)
+    });
+}
+
 fn isolate(shell: bool) -> io::Result<()> {
     if shell {
         system(unsafe { libc::unshare(libc::CLONE_NEWPID | libc::CLONE_NEWNS) }.into())?;
-        let pid = unsafe { libc::fork() };
-        if pid < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        if pid != 0 {
-            let mut status = 0;
-            if unsafe { libc::waitpid(pid, &mut status, 0) } != pid {
-                return Err(io::Error::last_os_error());
-            }
-            std::process::exit(if libc::WIFEXITED(status) {
-                libc::WEXITSTATUS(status)
-            } else {
-                128 + libc::WTERMSIG(status)
-            });
-        }
+        fork_shell()?;
     } else {
         system(unsafe { libc::unshare(libc::CLONE_NEWNS) }.into())?;
     }
@@ -438,6 +451,27 @@ pub fn work() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shell_can_reopen_socket_backed_stdout() {
+        if std::env::var_os("ORBIS_TEST_COMMAND_STDOUT").is_some() {
+            fork_shell().unwrap();
+            let error = Command::new("/bin/sh")
+                .args(["-c", "printf marker >/dev/stdout"])
+                .exec();
+            panic!("{error}");
+        }
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command
+            .args(["shell_can_reopen_socket_backed_stdout", "--nocapture"])
+            .env("ORBIS_TEST_COMMAND_STDOUT", "1");
+        let result = crate::command::by_systemd(&mut command, false)
+            .unwrap()
+            .wait_with_output()
+            .unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        assert!(result.stdout.ends_with(b"marker"));
+    }
 
     #[test]
     fn direct_service_access_cannot_be_combined_with_shell_or_power() {
