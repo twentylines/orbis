@@ -12,6 +12,8 @@ export type KnownApp = {
   path: string;
   request?: AppLaunchRequest;
   reason?: string;
+  /** The paired server it runs on. */
+  place?: string;
   /** Choosing it shows this paired server everywhere in Orbis. */
   server?: string;
   versions?: { from: string; to: string };
@@ -33,6 +35,12 @@ export type AskRow = {
   id: string;
   label: string;
   detail?: string;
+  /** The detail where there is only room for a word. */
+  short?: string;
+  /** The paired server it belongs to. */
+  place?: string;
+  /** What else can be done with it, for the best result of the card. */
+  actions?: AskRow[];
   icon: ReactNode;
   /** A share of a hundred, shown as a small bar. */
   meter?: number;

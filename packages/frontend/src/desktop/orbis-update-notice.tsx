@@ -4,9 +4,8 @@ import { useCluster } from './cluster';
 import { orbisName } from './orbis-version';
 import { useCoreUpdateBusy, useHostUpdateWatch } from './host-update-watch';
 
-export function OrbisUpdateNotice() {
+export function useOrbisUpdateNotice() {
   const { offer } = useHostUpdateWatch();
-  const cluster = useCluster();
   if (!offer) return null;
   const { busy, release, latest } = offer;
   const status = latest?.installedStatus;
@@ -21,6 +20,14 @@ export function OrbisUpdateNotice() {
         : status
           ? 'Deprecated build'
           : `Update to ${orbisName(release?.tag ?? '')}`;
+  return { label, busy, critical, warns: critical || Boolean(status) };
+}
+
+export function OrbisUpdateNotice() {
+  const cluster = useCluster();
+  const notice = useOrbisUpdateNotice();
+  if (!notice) return null;
+  const { label, busy, critical, warns } = notice;
   return (
     <Link
       to="/updates"
@@ -32,7 +39,7 @@ export function OrbisUpdateNotice() {
     >
       {busy ? (
         <IconRefresh className="orbis-update-spinning" size={18} aria-hidden="true" />
-      ) : critical || status ? (
+      ) : warns ? (
         <IconAlertTriangle size={18} aria-hidden="true" />
       ) : (
         <IconDownload size={18} aria-hidden="true" />

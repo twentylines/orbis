@@ -37,13 +37,15 @@ const animatedTaskBadge = createLazy(
 );
 export const preloadTaskBadge = animatedTaskBadge.preload;
 
-export function DesktopTaskLink() {
+/** `quiet` leaves the running task to the pill beside the search field. */
+export function DesktopTaskLink({ quiet = false }: { quiet?: boolean }) {
   const [open, setOpen] = useState(false);
   const tray = useContext(TrayFormContext);
-  const pill = useTaskPill();
+  const live = useTaskPill();
+  const pill = quiet ? null : live;
   // The button grows from its right edge, so the panel hangs from there.
   const { trigger, panel, position } = usePanelPosition(open, ({ right, bottom }, width, viewport) =>
-    panelPosition({ left: right - 40, right, bottom }, width, viewport),
+    panelPosition({ left: right - 40, right, bottom: quiet ? bottom + 11 : bottom }, width, viewport),
   );
   const tasks = useTasks();
   const { user } = useAppContext();

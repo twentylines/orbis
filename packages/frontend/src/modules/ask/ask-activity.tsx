@@ -208,7 +208,7 @@ export function Looks({
 
 const readable = 700;
 /** Keeps a sentence long enough to be read when the next one follows at once. */
-function useSteady(words: string) {
+export function useSteady(words: string) {
   const [shown, setShown] = useState(words);
   const since = useRef(0);
   useEffect(() => {

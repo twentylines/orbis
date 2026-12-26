@@ -103,7 +103,7 @@ export function ServerSelector({
             const opener = returnFocus?.();
             const target = opener?.isConnected
               ? opener
-              : document.querySelector<HTMLElement>('.cluster-switcher, .desktop-dock-item[aria-current="page"]');
+              : document.querySelector<HTMLElement>('.bar-chip, .cluster-switcher, .desktop-dock-item[aria-current="page"]');
             if (target) {
               event.preventDefault();
               target.focus({ preventScroll: true });

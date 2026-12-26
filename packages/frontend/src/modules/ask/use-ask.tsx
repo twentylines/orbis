@@ -26,6 +26,7 @@ import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
 import { dropConversation, keepConversation } from './ask-kept';
 import { modeWarnings, readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
+import { currentStep } from './ask-activity';
 import { stepOf } from './ask-chat';
 import { waitingIn } from './ask-waiting';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
@@ -62,6 +63,7 @@ export function useAsk({
   home = 'search',
   first = null,
   resumes,
+  card = false,
 }: {
   open: boolean;
   scope: AskScope;
@@ -72,6 +74,8 @@ export function useAsk({
   first?: string | null;
   /** The conversation it goes to by itself while nobody does anything else here. */
   resumes?: string;
+  /** The question to the AI stands below the results, and paired servers come last. */
+  card?: boolean;
 }) {
   const { user, assistantReady } = useAppContext();
   const client = useQueryClient();
@@ -354,6 +358,9 @@ export function useAsk({
     icon: <IconHistory size={20} aria-hidden="true" />,
     act: { kind: 'earlier' },
   };
+  const ordered = [...found.filter(({ place }) => !place), ...found.filter(({ place }) => place)];
+  // What the best result offers itself does not stand below it again.
+  const offered = typed ? ordered[0]?.actions?.map(({ id }) => id) : undefined;
   const wantsEarlier = ai && Boolean(list.data?.length) && earlierWords.test(typed);
   const rows: AskRow[] =
     view === 'earlier'
@@ -365,14 +372,20 @@ export function useAsk({
           act: { kind: 'conversation', id: one.id },
           side: { label: `Delete ${one.title}`, icon: <IconTrash size={20} aria-hidden="true" />, act: () => setDeleting(one.id) },
         }))
-      : [
-          ...(wantsEarlier ? [earlierRow] : []),
-          ...(ai && asks && typed ? [askRow] : []),
-          ...found,
-          ...(ai && !(asks && typed) ? [askRow] : []),
-          ...(ai && !typed && list.data?.length ? [earlierRow] : []),
-        ].map((row) => (row.id === notice?.id ? { ...row, detail: notice.detail } : row));
-  const at = Math.min(selected, Math.max(0, rows.length - 1));
+      : (card
+          ? [...(wantsEarlier ? [earlierRow] : []), ...ordered.filter(({ id }) => !offered?.includes(id)), ...(ai ? [askRow] : [])]
+          : [
+              ...(wantsEarlier ? [earlierRow] : []),
+              ...(ai && asks && typed ? [askRow] : []),
+              ...found,
+              ...(ai && !(asks && typed) ? [askRow] : []),
+              ...(ai && !typed && list.data?.length ? [earlierRow] : []),
+            ]
+        ).map((row) => (row.id === notice?.id ? { ...row, detail: notice.detail } : row));
+  // Something that only an AI can answer is marked first, although it stands last.
+  const start = card && view === 'search' && ai && asks && typed ? rows.length - 1 : 0;
+  const at = card ? (start + selected) % Math.max(1, rows.length) : Math.min(selected, Math.max(0, rows.length - 1));
+  const mark = (index: number) => setSelected((index - start + rows.length) % Math.max(1, rows.length));
 
   const act = (row: AskRow) => {
     const { act: todo } = row;
@@ -469,19 +482,21 @@ export function useAsk({
       return request && (() => launch(request) && onLeave());
     },
     text,
+    suggestion,
     write,
     view,
     rows,
     selected: at,
-    move: (step: number) => rows.length && setSelected((at + step + rows.length) % rows.length),
+    move: (step: number) => rows.length && mark((at + step + rows.length) % rows.length),
     /** The word below the rows when there are none. */
     empty: pending ? 'Reading…' : view === 'earlier' ? (list.isError ? list.error.message : 'No questions yet') : 'Nothing found',
     run: (index = at) => {
       const row = rows[index];
       if (!row) return;
-      setSelected(index);
+      mark(index);
       act(row);
     },
+    act,
     /** Enter: say yes to the question in the row, send, or do the marked row. */
     enter() {
       if (deleting) return remove.mutate(deleting);
@@ -523,9 +538,11 @@ export function useAsk({
     /** The next word is up to the person. */
     waits,
     waiting,
-    step: busy && !waits ? stepOf(latest) : undefined,
+    step: busy && !waits ? (card && latest && currentStep(latest, nameOf)) || stepOf(latest) : undefined,
     lit: busy && !waits,
     sent: sent?.text ?? '',
+    /** When the last question was asked. */
+    since: messages.filter(({ role }) => role === 'person').at(-1)?.at,
     from: sent?.from ?? Number.POSITIVE_INFINITY,
     messages,
     queued,

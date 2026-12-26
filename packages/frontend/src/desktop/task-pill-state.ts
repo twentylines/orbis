@@ -27,6 +27,9 @@ export function runningTaskPill(groups: readonly DesktopActivity[]): TaskPill | 
   return { label, tone: 'running', percentage: group.percentage };
 }
 
+export const taskResult = (task: TaskRecord, name: string) =>
+  task.status === 'failed' ? `${name} ${taskLabels[task.action].toLowerCase()} failed` : `${name} ${finished[task.action]}`;
+
 // Only a recorded result is announced. Work that merely disappears says nothing.
 export function finishedTaskPill(tasks: readonly TaskRecord[], names: ReadonlyMap<string, string>): TaskPill | null {
   const results = tasks.filter((task) => names.has(task.id) && (task.status === 'succeeded' || task.status === 'failed'));
@@ -37,10 +40,7 @@ export function finishedTaskPill(tasks: readonly TaskRecord[], names: ReadonlyMa
     return failures.length
       ? { label: failures.length === 1 ? '1 task failed' : `${failures.length} tasks failed`, tone: 'failed' }
       : { label: `${results.length} tasks finished`, tone: 'done' };
-  const name = names.get(task.id);
-  return failures.length
-    ? { label: `${name} ${taskLabels[task.action].toLowerCase()} failed`, tone: 'failed' }
-    : { label: `${name} ${finished[task.action]}`, tone: 'done' };
+  return { label: taskResult(task, names.get(task.id) ?? ''), tone: failures.length ? 'failed' : 'done' };
 }
 
 export const taskPillInset = 12;

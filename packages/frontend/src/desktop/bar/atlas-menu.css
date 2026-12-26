@@ -1,0 +1,297 @@
+.atlas-menu {
+  --atlas-line: color-mix(in srgb, var(--desktop-ink) 14%, transparent);
+  position: fixed;
+  z-index: 60;
+  display: flex;
+  width: 300px;
+  max-width: calc(100vw - 36px);
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+/* A shadow of the glass itself would be cut off while it opens. */
+.atlas-menu::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 18px;
+  box-shadow: 0 18px 44px rgb(0 0 0 / 34%);
+  opacity: 0;
+  transition: opacity 90ms;
+}
+.atlas-menu[data-open]::before {
+  opacity: 1;
+  transition: opacity 260ms 80ms;
+}
+.atlas-menu-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--desktop-menu-surface) 82%, transparent);
+  backdrop-filter: var(--desktop-menu-filter, blur(24px) saturate(1.2));
+  box-shadow: inset 0 0 0 1px var(--atlas-line);
+  outline: none;
+  scrollbar-width: none;
+}
+:root[data-orbis-transparency="solid"] .atlas-menu-body {
+  background: var(--desktop-menu-surface);
+}
+.atlas-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 16px 12px;
+}
+.atlas-top .orbis-logo {
+  --orbis-logo-accent: var(--desktop-ink);
+}
+.atlas-top > div {
+  min-width: 0;
+}
+.atlas-top b,
+.atlas-top small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-top b {
+  font-size: 1rem;
+  font-weight: 650;
+}
+.atlas-top small {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  line-height: 18px;
+}
+.atlas-top small[data-trouble] {
+  color: var(--bar-warning);
+}
+.atlas-top,
+.atlas-rest {
+  transition: opacity 180ms ease;
+}
+.atlas-menu-body[data-asks] > :is(.atlas-top, .atlas-rest) {
+  opacity: 0.32;
+}
+.atlas-modes.orbis-selection-group {
+  --orbis-selection-radius: 8px;
+  --orbis-selection-fill: var(--desktop-action);
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin: 0 8px;
+  padding: 4px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
+}
+.atlas-modes > button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-weight: 600;
+}
+.atlas-modes > button[aria-checked="true"] {
+  color: var(--desktop-action-ink);
+}
+.atlas-caption {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 10px 8px 0;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 18px;
+}
+.atlas-caption > svg {
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+.atlas-caption:is(:hover, :focus-visible) > svg {
+  opacity: 0.7;
+}
+.atlas-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: calc(100% - 16px);
+  height: 40px;
+  margin: 0 8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 600;
+  text-align: start;
+}
+.atlas-row > svg {
+  flex: none;
+}
+.atlas-row > span {
+  flex: 1;
+  line-height: 20px;
+  text-box: normal;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.atlas-row > small {
+  flex: none;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 500;
+}
+.atlas-row:is(:focus-visible, [data-state="open"]) {
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+}
+@media (hover: hover) {
+  .atlas-row:enabled:hover {
+    background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  }
+}
+.atlas-rest > hr {
+  height: 1px;
+  margin: 8px 16px;
+  border: 0;
+  background: color-mix(in srgb, var(--desktop-ink) 18%, transparent);
+  opacity: 1;
+}
+.atlas-power {
+  position: relative;
+  margin-bottom: 8px;
+}
+.atlas-power > :first-child {
+  transition: opacity 140ms ease;
+}
+.atlas-menu-body[data-asks] .atlas-power > :first-child {
+  opacity: 0;
+}
+.atlas-question {
+  position: absolute;
+  inset: 0 8px;
+  display: flex;
+  flex-direction: column;
+  padding: 12px 8px 8px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-surface) 92%, var(--desktop-ink));
+  box-shadow:
+    inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 18%, transparent),
+    0 14px 34px rgb(0 0 0 / 36%);
+  animation: atlas-question-out 170ms cubic-bezier(0.3, 0, 0.15, 1) forwards;
+}
+.atlas-question[data-open] {
+  animation: atlas-question-in 420ms var(--orbis-bounce) backwards;
+}
+.atlas-question > * {
+  animation: atlas-question-words 200ms 70ms ease-out backwards;
+}
+@keyframes atlas-question-in {
+  from {
+    clip-path: inset(calc(var(--from) * 40px) 0 calc((3 - var(--from)) * 40px) round 10px);
+    opacity: 0;
+    scale: 0.96;
+  }
+  30% {
+    opacity: 1;
+  }
+  to {
+    clip-path: inset(-60px round 14px);
+    scale: 1;
+  }
+}
+@keyframes atlas-question-out {
+  to {
+    clip-path: inset(calc(var(--from) * 40px) 0 calc((3 - var(--from)) * 40px) round 10px);
+    opacity: 0;
+  }
+}
+@keyframes atlas-question-words {
+  from {
+    opacity: 0;
+    translate: 0 8px;
+  }
+}
+.atlas-question > b {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 24px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+}
+.atlas-question > b > svg {
+  flex: none;
+}
+.atlas-question > p {
+  flex: 1;
+  margin: 4px 8px 0 32px;
+  color: var(--desktop-muted);
+  text-wrap: pretty;
+}
+.atlas-question code {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 600;
+}
+.atlas-question > div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.atlas-question button {
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 650;
+}
+.atlas-question button[data-yes] {
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+@media (hover: hover) {
+  .atlas-question button:hover {
+    background: color-mix(in srgb, var(--desktop-ink) 15%, transparent);
+  }
+  .atlas-question button[data-yes]:hover {
+    background: var(--desktop-action-hover);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .atlas-question,
+  .atlas-question[data-open],
+  .atlas-question > * {
+    animation-duration: 1ms;
+    animation-delay: 0s;
+  }
+}
+:root[data-orbis-motion="reduced"] :is(.atlas-question, .atlas-question > *) {
+  animation-duration: 1ms;
+  animation-delay: 0s;
+}

@@ -9,6 +9,7 @@ import {
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
   type RefObject,
 } from 'react';
 import { createPortal } from 'react-dom';
@@ -17,10 +18,13 @@ import { isComposingInput } from '@/lib/keyboard-input';
 import { AskCall } from '@/modules/ask/ask-call';
 import { type Asking, useWatched } from '@/modules/ask/ask-watch';
 import type { useResumes } from '@/modules/ask/use-resumes';
+import { useSteady } from '@/modules/ask/ask-activity';
 import { AskChat } from '@/modules/ask/ask-chat';
 import { AskContext } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
 import { AskList } from '@/modules/ask/ask-list';
+import { AskResults } from '@/modules/ask/ask-results';
+import { MovingRing } from '@/modules/ask/moving-ring';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
 import { AskRing } from '@/modules/ask/ask-ring';
@@ -30,7 +34,11 @@ import { dropConversation, keepConversation } from '@/modules/ask/ask-kept';
 import '@/modules/ask/ask.css';
 import { UninstallDialog } from '@/modules/app/components/dialogs/uninstall-dialog/uninstall-dialog';
 import type { AskNews, AskWish } from './ask-bar';
+import { type CardPlace, drawCard, measureCard } from './bar/ask-card';
+import { isApple } from './bar/bar-field-face';
+import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import './ask-bar.css';
+import './bar/ask-card.css';
 import { Follow } from './ask-follow';
 import { prefersReducedMotion } from './motion-setting';
 import { clamp, frameSeconds, mix, Spring } from './spring';
@@ -48,7 +56,11 @@ type Place = {
   field: { left: number; right: number; top: number; height: number; radius: number; icon: number; label: number | null };
   /** The mark of Orbis at rest. A bar without one shows it only while it is open. */
   mark: { left: number; size: number; seen: boolean };
+  card?: CardPlace;
 };
+
+/** What the card adds to the height of the panel, beyond the field it grew out of. */
+const around = (card: CardPlace | undefined, hasFoot: boolean) => (card ? card.head + (hasFoot ? card.foot : 0) - card.from.height : 0);
 
 type Aside = { style: CSSStyleDeclaration; side: -1 | 0 | 1 };
 /** What the bar holds steps aside, each side with its own edge of the growing field. The glass in the middle stretches. */
@@ -61,7 +73,7 @@ const asideIn = (bar: HTMLElement) =>
     ] as const
   ).flatMap(([selector, side]) => [...bar.querySelectorAll<HTMLElement>(selector)].map(({ style }): Aside => ({ style, side })));
 
-function measure(trigger: HTMLElement): Place | null {
+function measure(trigger: HTMLElement, isCard: boolean): Place | null {
   const bar = trigger.closest<HTMLElement>('.desktop-system-bar');
   if (!bar) return null;
   const box = bar.getBoundingClientRect();
@@ -76,19 +88,22 @@ function measure(trigger: HTMLElement): Place | null {
     view ? view.offsetTop + view.height : window.innerHeight,
   );
   const seen = Boolean(logo?.width);
+  const radius = Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 11;
+  const card = isCard ? measureCard(field, box, radius) : undefined;
   return {
     left: box.left,
     top: box.top,
     width: box.width,
     height: box.height,
     radius: Number.parseFloat(getComputedStyle(bar).borderTopLeftRadius) || 18,
-    room: Math.max(120, floor - box.bottom - gap * 2),
+    card,
+    room: Math.max(120, card ? floor - card.top - card.head - card.foot - gap * 2 : floor - box.bottom - gap * 2),
     field: {
       left: field.left - box.left,
       right: box.right - field.right,
       top: field.top - box.top,
       height: field.height,
-      radius: Number.parseFloat(getComputedStyle(trigger).borderTopLeftRadius) || 11,
+      radius,
       icon: icon ? icon.left - box.left : field.left - box.left + 10,
       label: label?.width ? label.left - box.left : null,
     },
@@ -111,6 +126,7 @@ export function AskBarLayer({
   onOpen,
   onClose,
   onNews,
+  card,
 }: {
   trigger: RefObject<HTMLButtonElement | null>;
   wish: AskWish;
@@ -124,7 +140,10 @@ export function AskBarLayer({
   onClose: () => void;
   /** Tells the small field what goes on while the bar is closed. */
   onNews: (news: AskNews | undefined) => void;
+  /** The field grows into a card: where its ring of light rests, and what it shows. */
+  card?: { seat: RefObject<HTMLElement | null>; face: ReactNode; isResting: boolean };
 }) {
+  const isCard = card !== undefined;
   usePreloadedMarkdown();
   const id = useId();
   const [shown, setShown] = useState(false);
@@ -141,12 +160,16 @@ export function AskBarLayer({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
+  const seat = useRef<HTMLSpanElement>(null);
+  const ring = useRef<MovingRing>(undefined);
+  const [pickAt, setPickAt] = useState<{ right: number; top: number; isUp: boolean }>();
+  const [enters, setEnters] = useState(true);
   const returnTo = useRef<HTMLElement | null>(null);
   const [end] = useState(() => new Follow());
   /** The height this conversation already had. */
   const reached = useRef(0);
   const flight = useRef<Flight>(undefined);
-  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes: resumes.first });
+  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes: resumes.first, card: isCard });
   const { working, waits, step, view } = ask;
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
@@ -173,9 +196,24 @@ export function AskBarLayer({
   const [asked] = waitingFor.flatMap(({ waiting }) => waiting);
   const call = !asking && asked ? asked.title : t(asked?.type === 'request' ? 'ASK_CALL_ANSWER' : 'ASK_CALL_OK');
   const answer = asked !== undefined && !asking;
-  const news = open ? undefined : asked ? call : view !== 'chat' || !ask.isLoaded ? undefined : working ? (step ?? 'Working on it') : 'Answer ready';
+  const steady = useSteady(step ?? 'Thinking');
+  const news = open
+    ? undefined
+    : asked
+      ? call
+      : view !== 'chat' || !ask.isLoaded
+        ? undefined
+        : working
+          ? isCard
+            ? steady
+            : (step ?? 'Working on it')
+          : 'Answer ready';
   const isWorking = working && asked === undefined;
-  useEffect(() => onNews(news ? { text: news, working: isWorking, answer } : undefined), [news, isWorking, answer, onNews]);
+  const [since, setSince] = useState<number>();
+  if (working && since === undefined) setSince(ask.since ?? Date.now());
+  if (!working && since !== undefined) setSince(undefined);
+  const side = isCard && answer ? t('ASK_CALL_REPLY') : undefined;
+  useEffect(() => onNews(news ? { text: news, working: isWorking, answer, side, since } : undefined), [news, isWorking, answer, side, since, onNews]);
   const { user } = useAppContext();
   const looked = open && view === 'chat' ? ask.current : null;
   useEffect(() => {
@@ -185,8 +223,10 @@ export function AskBarLayer({
   }, [looked, user.id]);
   /** What a reload interrupted stands there at once, it does not open again. */
   const stands = useRef(first !== undefined);
-  const current = useRef({ ask, open, place });
-  current.current = { ask, open, place };
+  const isResting = card?.isResting === true && !ask.text && view === 'search' && wish.scope === 'all';
+  const fieldSeat = card?.seat;
+  const current = useRef({ ask, open, place, isResting });
+  current.current = { ask, open, place, isResting };
 
   const springs = useRef<{ left: Spring; right: Spring; height: Spring; scroll: Spring; frame: number; last: number }>(null);
   springs.current ??= {
@@ -212,31 +252,40 @@ export function AskBarLayer({
     // Only what moves gets the values. On the whole layer they would restyle every row in every frame.
     if (dim.current) dim.current.style.opacity = String(clamp(left));
     const style = whole.current?.style;
-    if (!style) return;
-    style.setProperty('--ask-left', left.toFixed(4));
-    style.scale = `${over.toFixed(5)} 1`;
-    style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
-    style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
-    style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
-    style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
-    for (const { style: item, side } of aside.current) {
-      if (!side) {
-        item.scale = `${over.toFixed(5)} 1`;
-        continue;
+    if (!style || !whole.current) return;
+    const { card: box } = at;
+    const chrome = around(box, current.current.ask.ai);
+    if (box) {
+      const isSame = current.current.isResting && !box.isPhone;
+      whole.current.toggleAttribute('data-same', isSame);
+      const radius = drawCard(whole.current, box, left, motion.height.value, { closing: !wanted, same: isSame });
+      ring.current?.draw(radius);
+    } else {
+      style.setProperty('--ask-left', left.toFixed(4));
+      style.scale = `${over.toFixed(5)} 1`;
+      style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
+      style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
+      style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
+      style.setProperty('--glide-radius', pixels(mix(from.radius, at.radius, clamp(left))));
+      for (const { style: item, side } of aside.current) {
+        if (!side) {
+          item.scale = `${over.toFixed(5)} 1`;
+          continue;
+        }
+        const gone = side < 0 ? left : right;
+        item.opacity = clamp(1 - gone * 2.6).toFixed(3);
+        item.translate = `${(gone * side * 46).toFixed(2)}px`;
       }
-      const gone = side < 0 ? left : right;
-      item.opacity = clamp(1 - gone * 2.6).toFixed(3);
-      item.translate = `${(gone * side * 46).toFixed(2)}px`;
     }
     if (panel.current) {
-      const height = Math.max(0, motion.height.value);
+      const height = Math.max(0, motion.height.value - chrome);
       panel.current.style.height = pixels(height);
-      panel.current.style.opacity = String(clamp(height / 18));
+      if (!box) panel.current.style.opacity = String(clamp(height / 18));
       panel.current.style.visibility = height < 0.5 ? 'hidden' : 'visible';
       const room = scroller.current;
       const inner = content.current;
       if (room && inner) {
-        const tall = Math.max(height, motion.height.target);
+        const tall = Math.max(height, motion.height.target - chrome);
         room.style.height = pixels(tall);
         if (end.on && !end.isHeld(performance.now()) && current.current.ask.view === 'chat') {
           // Where the end cannot be scrolled to yet, because the panel is still changing, the rest is only drawn there.
@@ -280,6 +329,8 @@ export function AskBarLayer({
     const inside = !activeElement || activeElement === document.body || layer.current?.contains(activeElement);
     // The small field is back already, and both at once would light up for a frame.
     if (whole.current) whole.current.style.visibility = 'hidden';
+    if (fieldSeat && trigger.current)
+      ring.current?.seat(fieldSeat.current, Number.parseFloat(getComputedStyle(trigger.current).borderTopLeftRadius) || 12);
     setShown(false);
     setPicking(false);
     setCounting(false);
@@ -289,7 +340,7 @@ export function AskBarLayer({
     if (!inside) return;
     const back = returnTo.current;
     (back?.isConnected && !back.closest('[inert], [hidden]') ? back : trigger.current)?.focus({ preventScroll: true });
-  }, [trigger, end]);
+  }, [trigger, fieldSeat, end]);
 
   const wake = useCallback(() => {
     const motion = springs.current;
@@ -332,21 +383,26 @@ export function AskBarLayer({
     const { ask: now, open: wanted, place: at } = current.current;
     const inner = content.current;
     if (!motion || !inner) return;
+    const chrome = around(at?.card, now.ai);
     const chat = now.view === 'chat';
     const question = [...inner.querySelectorAll<HTMLElement>('.ask-question:not([data-waits])')].at(-1);
     // The buttons are 32 px high and stand on the line that the first line of the question stands on.
-    const beside = `${question ? question.offsetTop + (Math.min(question.offsetHeight, 40) - 32) / 2 : 16}px`;
-    const before = inner.style.getPropertyValue('--ask-tools');
-    if (before !== beside) {
-      inner.style.setProperty('--ask-tools', beside);
-      if (before && !prefersReducedMotion())
-        inner.querySelector('.ask-tools')?.animate?.({ opacity: [0, 1], scale: ['0.8', '1'] }, { duration: 230, easing: 'cubic-bezier(.16,1,.3,1)' });
+    if (!at?.card) {
+      const beside = `${question ? question.offsetTop + (Math.min(question.offsetHeight, 40) - 32) / 2 : 16}px`;
+      const before = inner.style.getPropertyValue('--ask-tools');
+      if (before !== beside) {
+        inner.style.setProperty('--ask-tools', beside);
+        if (before && !prefersReducedMotion())
+          inner
+            .querySelector('.ask-tools')
+            ?.animate?.({ opacity: [0, 1], scale: ['0.8', '1'] }, { duration: 230, easing: 'cubic-bezier(.16,1,.3,1)' });
+      }
     }
     if (!chat) {
       reached.current = 0;
       end.on = true;
     } else if (wanted && at && !now.loading) reached.current = Math.max(reached.current, Math.min(at.room, inner.offsetHeight));
-    const least = chat ? (now.loading ? motion.height.target : reached.current) : 0;
+    const least = chat ? (now.loading ? motion.height.target - chrome : reached.current) : 0;
     const height = wanted && at ? Math.min(at.room, Math.max(least, inner.offsetHeight)) : 0;
     // What waits for an answer stays where it can be pressed, whatever is still written below it.
     const asks = [...inner.querySelectorAll<HTMLElement>('.ask-permission[data-asks], .ask-asks:has(> .ask-request)')].find(
@@ -357,18 +413,18 @@ export function AskBarLayer({
     const pinned = asks && !end.isMoved ? Math.max(motion.scroll.target, asks.offsetTop + asks.offsetHeight + 20 - height) : last;
     const scroll = wanted && chat ? Math.min(last, pinned) : 0;
     if (stands.current && now.loading) return;
-    const changes = Math.abs(motion.height.target - height) >= 0.5 || Math.abs(motion.scroll.target - scroll) >= 0.5;
+    const changes = Math.abs(motion.height.target - height - chrome) >= 0.5 || Math.abs(motion.scroll.target - scroll) >= 0.5;
     if (!changes) return;
     if (wanted) {
-      motion.height.target = height;
+      motion.height.target = height + chrome;
       motion.scroll.target = scroll;
       // A conversation that was opened starts at its end. Only what is added to it glides.
-      const glides = motion.height.value > 1 && inner.querySelector('.ask-question[data-new]');
+      const glides = motion.height.value > chrome + 1 && inner.querySelector('.ask-question[data-new]');
       if (end.on && end.isCut(scroll)) {
         motion.scroll.snap(end.top);
         motion.scroll.target = scroll;
       } else if (!glides || !end.on) motion.scroll.snap(end.on ? scroll : (scroller.current?.scrollTop ?? 0));
-      if (stands.current) motion.height.snap(height);
+      if (stands.current) motion.height.snap(height + chrome);
       stands.current = false;
     } else motion.height.target = 0;
     draw();
@@ -386,7 +442,8 @@ export function AskBarLayer({
 
   /** Somebody looks back, so nothing moves by itself. */
   const look = (grows = false) => {
-    if (!content.current || (!grows && content.current.offsetHeight <= (springs.current?.height.target ?? 0) + 0.5)) return;
+    if (!content.current || (!grows && content.current.offsetHeight <= (springs.current?.height.target ?? 0) - around(place?.card, ask.ai) + 0.5))
+      return;
     end.on = false;
     grasp();
   };
@@ -398,13 +455,13 @@ export function AskBarLayer({
     if (!shown) {
       const active = document.activeElement;
       returnTo.current = active instanceof HTMLElement && active !== document.body && !layer.current?.contains(active) ? active : null;
-      const at = measure(trigger.current);
+      const at = measure(trigger.current, isCard);
       if (!at) return;
       setPlace(at);
       setShown(true);
       const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
       if (bar) {
-        aside.current = asideIn(bar);
+        aside.current = isCard ? [] : asideIn(bar);
         bar.setAttribute('data-ask', '');
         bar.inert = true;
       }
@@ -420,6 +477,12 @@ export function AskBarLayer({
   useLayoutEffect(() => {
     const motion = springs.current;
     if (!shown || !motion) return;
+    if (isCard) {
+      motion.height.stiffness = open ? 330 : 430;
+      motion.height.damping = open ? 26 : 42;
+      motion.left.damping = open ? 29 : 37;
+      ring.current?.seat(seat.current, 12);
+    }
     if (open) {
       draw();
       input.current?.focus({ preventScroll: true });
@@ -439,12 +502,36 @@ export function AskBarLayer({
     setPicking((now) => (now ? 'closing' : now));
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
     wake();
-  }, [open, shown, draw, fit, wake]);
+  }, [open, shown, isCard, draw, fit, wake]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
     if (shown) fit();
-  }, [shown, ask.view, ask.loading, place, fit]);
+  }, [shown, ask.view, ask.loading, ask.ai, place, fit]);
+
+  const isLit = ask.lit && (open || !asked);
+  useEffect(() => {
+    if (!fieldSeat) return;
+    if (isLit && !ring.current) {
+      ring.current = new MovingRing();
+      ring.current.seat(seat.current ?? fieldSeat.current, 12);
+      draw();
+    }
+    ring.current?.shine(isLit ? (open ? 0.6 : 0.46) : 0);
+  }, [isLit, open, fieldSeat, draw]);
+  useEffect(
+    () => () => {
+      ring.current?.dispose();
+      ring.current = undefined;
+    },
+    [],
+  );
+  // The rows rise one after another while the card opens, and never again while somebody types.
+  useEffect(() => {
+    if (!shown) return setEnters(true);
+    const timer = window.setTimeout(() => setEnters(false), 600);
+    return () => window.clearTimeout(timer);
+  }, [shown]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each question that is sent flies once.
   useLayoutEffect(() => {
@@ -464,6 +551,7 @@ export function AskBarLayer({
     const line = Number.parseFloat(style.lineHeight) || Number.parseFloat(style.fontSize) * 1.5;
     ghost.classList.add('ask-flight');
     ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.setProperty('--chat-said', style.getPropertyValue('--chat-said'));
     ghost.style.width = `${width}px`;
     ghost.style.height = `${height}px`;
     layer.current.append(ghost);
@@ -491,7 +579,7 @@ export function AskBarLayer({
     const watch = new ResizeObserver(fit);
     watch.observe(content.current);
     const resize = () => {
-      const at = trigger.current && measure(trigger.current);
+      const at = trigger.current && measure(trigger.current, isCard);
       if (at) setPlace(at);
       draw();
     };
@@ -504,7 +592,7 @@ export function AskBarLayer({
       window.visualViewport?.removeEventListener('resize', resize);
       window.visualViewport?.removeEventListener('scroll', resize);
     };
-  }, [shown, fit, draw, trigger]);
+  }, [shown, fit, draw, trigger, isCard]);
   useEffect(
     () => () => {
       if (springs.current) cancelAnimationFrame(springs.current.frame);
@@ -570,6 +658,19 @@ export function AskBarLayer({
     if (ask.view !== 'chat') document.getElementById(`${id}-rows-${ask.selected}`)?.scrollIntoView({ block: 'nearest' });
   }, [ask.selected, ask.view, id]);
 
+  const isPicking = picking !== false;
+  useLayoutEffect(() => {
+    const box = whole.current?.getBoundingClientRect();
+    const button = pick.current?.getBoundingClientRect();
+    if (!isPicking || !place?.card || !box || !button) return;
+    const isUp = !place.card.isPhone && button.top - 8 >= 350;
+    setPickAt({
+      right: window.innerWidth - (place.card.isPhone ? place.card.left + place.card.width : button.right),
+      top: isUp ? button.top - 8 : button.bottom + (place.card.isPhone ? 22 : 8),
+      isUp,
+    });
+  }, [isPicking, place]);
+
   const removal = ask.removing ? (
     <UninstallDialog anchor={trigger} menuItem={trigger} info={ask.removing} isOpen={!shown} onClose={ask.removed} />
   ) : null;
@@ -595,11 +696,233 @@ export function AskBarLayer({
       : ask.view === 'chat' && ask.lit
         ? 'Orbis is working on an answer'
         : '';
+  const query = (
+    <input
+      ref={input}
+      value={ask.text}
+      role="combobox"
+      aria-label={ask.ai ? 'Search or ask' : 'Search Orbis'}
+      aria-expanded={listed && ask.rows.length > 0}
+      aria-controls={`${id}-rows`}
+      aria-autocomplete="list"
+      data-focus-surface="parent"
+      aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
+      placeholder={
+        ask.working && !isCard
+          ? (ask.step ?? (ask.waits ? 'Waiting for you' : 'Working on it'))
+          : ask.view === 'chat'
+            ? 'Ask something else'
+            : wish.scope === 'apps'
+              ? 'Search apps'
+              : ask.ai
+                ? 'Search or ask'
+                : 'Search'
+      }
+      maxLength={8000}
+      autoComplete="off"
+      autoCorrect="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      enterKeyHint={ask.usesAi ? 'send' : 'go'}
+      onChange={(event) => ask.write(event.target.value)}
+      onKeyDown={keys}
+    />
+  );
+  const contextButton = ask.context ? (
+    <AskContext context={ask.context} open={counting} busy={ask.working} onOpen={setCounting} compacting={ask.compacting} onCompact={ask.compact} />
+  ) : null;
+  const modelButton = ask.ai ? (
+    <AskModelButton
+      choice={ask.shown}
+      mode={ask.mode}
+      open={picking === 'open'}
+      disabled={!ask.choice}
+      buttonRef={pick}
+      onOpen={(next, key) => {
+        setByKey(key);
+        setPicking(next ? 'open' : 'closing');
+      }}
+    />
+  ) : null;
+  const goButton =
+    ask.working && !ask.text.trim() ? (
+      <button
+        type="button"
+        className="ask-go"
+        aria-label="Stop"
+        disabled={ask.stopping}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={ask.stop}
+      >
+        <IconPlayerStopFilled size={20} aria-hidden="true" />
+      </button>
+    ) : (
+      <button
+        type="button"
+        className="ask-go"
+        aria-label="Send"
+        data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={ask.askNow}
+      >
+        <IconArrowUp size={20} stroke={2.4} aria-hidden="true" />
+      </button>
+    );
+  const tools = (
+    <div className="ask-tools">
+      <button type="button" aria-label="New question" onMouseDown={(event) => event.preventDefault()} onClick={ask.fresh}>
+        <IconMessagePlus size={18} aria-hidden="true" />
+      </button>
+      {ask.hasEarlier ? (
+        <button type="button" aria-label="Earlier questions" onMouseDown={(event) => event.preventDefault()} onClick={ask.earlier}>
+          <IconHistory size={18} aria-hidden="true" />
+        </button>
+      ) : null}
+    </div>
+  );
+  const askRow = isCard && ask.view === 'search' && ask.rows.at(-1)?.act.kind === 'ask' ? ask.rows.at(-1) : undefined;
+  const listRows = askRow ? ask.rows.slice(0, -1) : ask.rows;
+  const panelBody = (
+    <div ref={panel} className="ask-panel" data-piece="body">
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: It only notices that somebody looks back. */}
+      <div
+        ref={scroller}
+        className="ask-scroll"
+        onWheel={({ deltaY, ctrlKey, currentTarget }) => {
+          if (ctrlKey) return;
+          // At the end there is nothing left to scroll, however long the momentum still runs.
+          if (deltaY < 0 || currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight >= 1) {
+            end.touch(performance.now());
+            grasp();
+          }
+          if (deltaY < 0) look();
+        }}
+        onTouchMove={() => look()}
+        onPointerMove={({ target, pointerType }) =>
+          end.aim(pointerType === 'mouse' && target instanceof Element ? target.closest<HTMLButtonElement>('.ask-answers button') : null)
+        }
+        onPointerLeave={() => end.aim(null)}
+        onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
+        onClickCapture={({ target }) => {
+          const folds = target instanceof Element && target.closest('[aria-expanded]');
+          if (!folds) return;
+          // What somebody folds away gives its room back.
+          reached.current = 0;
+          if (folds.ariaExpanded === 'false') look(!ask.working);
+        }}
+        onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
+        onScroll={({ currentTarget }) => {
+          const motion = springs.current;
+          const { scrollTop, scrollHeight, clientHeight } = currentTarget;
+          const followed = end.on;
+          if (!end.scrolled(scrollTop, scrollHeight - scrollTop - clientHeight, performance.now()) || !motion) return;
+          grasp();
+          if (!followed || !end.on) motion.scroll.snap(scrollTop);
+          if (end.on) fit();
+        }}
+      >
+        <div ref={content} className="ask-content">
+          {ask.view === 'chat' && !isCard ? tools : null}
+          {ask.doing ? (
+            <AskDoing doing={ask.doing} onYes={ask.yes} onNo={ask.no} />
+          ) : ask.deleting ? (
+            <AskDoing
+              doing={{
+                stage: 'asking',
+                label: `Delete “${ask.deleting.title}”?`,
+                detail: ask.deleteProblem ?? 'It is deleted from this server. The AI company may keep what was sent to it.',
+                icon: <IconTrash size={20} aria-hidden="true" />,
+                yes: 'Delete',
+              }}
+              onYes={ask.deleteYes}
+              onNo={ask.deleteNo}
+            />
+          ) : ask.view === 'chat' ? (
+            <AskChat
+              messages={ask.messages}
+              queued={ask.queued}
+              running={ask.working}
+              sent={ask.sent || undefined}
+              from={ask.from}
+              deciding={ask.deciding}
+              problem={ask.problem}
+              nameOf={ask.nameOf}
+              openerOf={ask.openerOf}
+              onPage={ask.openPage}
+              onDecide={ask.decide}
+              onClaim={ask.claim}
+              onAnswer={ask.answer}
+              onSend={ask.sendNow}
+              onSteer={ask.steer}
+              onReply={ask.send}
+              onTakeBack={ask.takeBack}
+              reveal={ask.reveal}
+            />
+          ) : isCard && listRows.length ? (
+            <AskResults
+              id={`${id}-rows`}
+              label={ask.view === 'earlier' ? 'Earlier questions' : 'Results'}
+              rows={listRows}
+              selected={ask.selected}
+              hasBest={ask.view === 'search' && ask.text.trim() !== ''}
+              heading={ask.view === 'earlier' ? 'Earlier questions' : !ask.text.trim() && listRows[0]?.short ? 'Recent' : undefined}
+              owns={askRow ? `${id}-rows-${listRows.length}` : undefined}
+              onRun={ask.run}
+              onAct={ask.act}
+            />
+          ) : !isCard && ask.rows.length ? (
+            <AskList
+              id={`${id}-rows`}
+              label={ask.view === 'earlier' ? 'Earlier questions' : 'Results'}
+              rows={ask.rows}
+              selected={ask.selected}
+              hint={ask.text.trim() ? 'ask' : undefined}
+              onRun={ask.run}
+            />
+          ) : (
+            <p className="ask-empty">{ask.empty}</p>
+          )}
+          {problem ? (
+            <div className="ask-missing">
+              <p role="alert">{problem}</p>
+              <button type="button" onClick={ask.openSettings}>
+                Open settings
+              </button>
+            </div>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+  const modelMenu = models ? (
+    <AskModels
+      programs={ask.programs}
+      choice={models}
+      mode={ask.mode}
+      allowsFull={ask.allowsFull}
+      allowsUnattended={ask.allowsUnattended}
+      paired={ask.paired}
+      favourites={ask.favourites}
+      open={picking === 'open'}
+      byKey={byKey}
+      button={pick}
+      onChoose={ask.choose}
+      onMode={ask.chooseMode}
+      onFavourite={ask.favour}
+      onClose={() => {
+        setPicking('closing');
+        input.current?.focus({ preventScroll: true });
+      }}
+      onGone={() => setPicking(false)}
+    />
+  ) : null;
   return createPortal(
     // biome-ignore lint/a11y/noStaticElementInteractions: It only notices that the focus or a press went elsewhere.
     <div
       ref={layer}
       className="ask-layer"
+      data-card={isCard || undefined}
+      data-enters={(isCard && enters) || undefined}
       data-open={open || undefined}
       data-ai={ask.ai || undefined}
       data-local={(ask.text.trim() !== '' && !ask.usesAi) || undefined}
@@ -616,6 +939,15 @@ export function AskBarLayer({
           '--mark-size': `${mark.size}px`,
           '--field-icon': `${field.icon}px`,
           '--field-label': `${field.label ?? 0}px`,
+          ...(place.card && {
+            '--card-width': `${place.card.width}px`,
+            '--card-inset': `${place.card.inset}px`,
+            '--card-edge': `${place.card.edge}px`,
+            '--card-title': place.card.isPhone ? '18px' : '24px',
+            '--card-hero': place.card.isPhone ? '52px' : '64px',
+            '--field-height': `${place.card.from.height}px`,
+            '--models-width': place.card.isPhone ? `${place.card.width}px` : '500px',
+          }),
         } as CSSProperties
       }
       onBlur={(event) => {
@@ -638,238 +970,127 @@ export function AskBarLayer({
         ref={dim}
         className="ask-dim"
         aria-hidden="true"
-        style={{
-          clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
-        }}
+        style={
+          place.card
+            ? undefined
+            : {
+                clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
+              }
+        }
         onPointerDown={(event) => {
           event.preventDefault();
           onClose();
         }}
       />
-      <search ref={whole} className="ask-bar">
-        <span className="ask-glide" aria-hidden="true" />
-        <AskRing on={ask.lit && open} radius={place.radius} />
-        <span className="ask-rest" aria-hidden="true">
-          <IconSearch size={20} />
-          {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
-        </span>
-        <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
-          <AskMark size={mark.size} lit={ask.lit} />
-        </span>
-        <div className="ask-field">
-          <span className="ask-query">
-            <input
-              ref={input}
-              value={ask.text}
-              role="combobox"
-              aria-label={ask.ai ? 'Search or ask' : 'Search Orbis'}
-              aria-expanded={listed && ask.rows.length > 0}
-              aria-controls={`${id}-rows`}
-              aria-autocomplete="list"
-              data-focus-surface="parent"
-              aria-activedescendant={listed && ask.rows.length ? `${id}-rows-${ask.selected}` : undefined}
-              placeholder={
-                ask.working
-                  ? (ask.step ?? (ask.waits ? 'Waiting for you' : 'Working on it'))
-                  : ask.view === 'chat'
-                    ? 'Ask something else'
-                    : wish.scope === 'apps'
-                      ? 'Search apps'
-                      : ask.ai
-                        ? 'Search or ask'
-                        : 'Search'
-              }
-              maxLength={8000}
-              autoComplete="off"
-              autoCorrect="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              enterKeyHint={ask.usesAi ? 'send' : 'go'}
-              onChange={(event) => ask.write(event.target.value)}
-              onKeyDown={keys}
-            />
+      {place.card ? (
+        <search ref={whole} className="ask-card">
+          <span className="ask-card-shade" data-piece="shade" aria-hidden="true" />
+          <span className="workspace-widget-material bar-glass" data-piece="glass" aria-hidden="true" />
+          <span className="ask-card-chip" data-piece="chip" aria-hidden="true" />
+          <span className="ask-card-face" data-piece="face" data-phone={place.card.isPhone || undefined} aria-hidden="true">
+            {card?.face}
           </span>
-          {ask.context ? (
-            <AskContext
-              context={ask.context}
-              open={counting}
-              busy={ask.working}
-              onOpen={setCounting}
-              compacting={ask.compacting}
-              onCompact={ask.compact}
-            />
-          ) : null}
-          {ask.ai ? (
-            <AskModelButton
-              choice={ask.shown}
-              mode={ask.mode}
-              open={picking === 'open'}
-              disabled={!ask.choice}
-              buttonRef={pick}
-              onOpen={(next, key) => {
-                setByKey(key);
-                setPicking(next ? 'open' : 'closing');
-              }}
-            />
-          ) : null}
-          {ask.ai ? (
-            ask.working && !ask.text.trim() ? (
-              <button
-                type="button"
-                className="ask-go"
-                aria-label="Stop"
-                disabled={ask.stopping}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={ask.stop}
-              >
-                <IconPlayerStopFilled size={20} aria-hidden="true" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="ask-go"
-                aria-label="Send"
-                data-on={(ask.usesAi && ask.text.trim() !== '') || undefined}
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={ask.askNow}
-              >
-                <IconArrowUp size={20} stroke={2.4} aria-hidden="true" />
-              </button>
-            )
-          ) : null}
-        </div>
-      </search>
-      <div ref={panel} className="ask-panel">
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: It only notices that somebody looks back. */}
-        <div
-          ref={scroller}
-          className="ask-scroll"
-          onWheel={({ deltaY, ctrlKey, currentTarget }) => {
-            if (ctrlKey) return;
-            // At the end there is nothing left to scroll, however long the momentum still runs.
-            if (deltaY < 0 || currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight >= 1) {
-              end.touch(performance.now());
-              grasp();
-            }
-            if (deltaY < 0) look();
-          }}
-          onTouchMove={() => look()}
-          onPointerMove={({ target, pointerType }) =>
-            end.aim(pointerType === 'mouse' && target instanceof Element ? target.closest<HTMLButtonElement>('.ask-answers button') : null)
-          }
-          onPointerLeave={() => end.aim(null)}
-          onPointerDown={({ target, currentTarget }) => target === currentTarget && look()}
-          onClickCapture={({ target }) => {
-            const folds = target instanceof Element && target.closest('[aria-expanded]');
-            if (!folds) return;
-            // What somebody folds away gives its room back.
-            reached.current = 0;
-            if (folds.ariaExpanded === 'false') look(!ask.working);
-          }}
-          onKeyDown={({ key }) => /^(?:ArrowUp|PageUp|Home)$/.test(key) && look()}
-          onScroll={({ currentTarget }) => {
-            const motion = springs.current;
-            const { scrollTop, scrollHeight, clientHeight } = currentTarget;
-            const followed = end.on;
-            if (!end.scrolled(scrollTop, scrollHeight - scrollTop - clientHeight, performance.now()) || !motion) return;
-            grasp();
-            if (!followed || !end.on) motion.scroll.snap(scrollTop);
-            if (end.on) fit();
-          }}
-        >
-          <div ref={content} className="ask-content">
-            {ask.view === 'chat' ? (
-              <div className="ask-tools">
-                <button type="button" aria-label="New question" onMouseDown={(event) => event.preventDefault()} onClick={ask.fresh}>
-                  <IconMessagePlus size={18} aria-hidden="true" />
+          <div className="ask-card-clip">
+            <span className="ask-card-lens" data-piece="lens" aria-hidden="true">
+              <IconSearch size={20} />
+            </span>
+            <div className="ask-card-title" data-piece="title">
+              {query}
+            </div>
+            <div className="ask-card-end" data-piece="end">
+              {ask.ai && (ask.view === 'chat' || ask.working) ? (
+                goButton
+              ) : (
+                <button type="button" className="bar-cap" aria-label="Close" onMouseDown={(event) => event.preventDefault()} onClick={onClose}>
+                  esc
                 </button>
-                {ask.hasEarlier ? (
-                  <button type="button" aria-label="Earlier questions" onMouseDown={(event) => event.preventDefault()} onClick={ask.earlier}>
-                    <IconHistory size={18} aria-hidden="true" />
-                  </button>
-                ) : null}
-              </div>
-            ) : null}
-            {ask.doing ? (
-              <AskDoing doing={ask.doing} onYes={ask.yes} onNo={ask.no} />
-            ) : ask.deleting ? (
-              <AskDoing
-                doing={{
-                  stage: 'asking',
-                  label: `Delete “${ask.deleting.title}”?`,
-                  detail: ask.deleteProblem ?? 'It is deleted from this server. The AI company may keep what was sent to it.',
-                  icon: <IconTrash size={20} aria-hidden="true" />,
-                  yes: 'Delete',
-                }}
-                onYes={ask.deleteYes}
-                onNo={ask.deleteNo}
-              />
-            ) : ask.view === 'chat' ? (
-              <AskChat
-                messages={ask.messages}
-                queued={ask.queued}
-                running={ask.working}
-                sent={ask.sent || undefined}
-                from={ask.from}
-                deciding={ask.deciding}
-                problem={ask.problem}
-                nameOf={ask.nameOf}
-                openerOf={ask.openerOf}
-                onPage={ask.openPage}
-                onDecide={ask.decide}
-                onClaim={ask.claim}
-                onAnswer={ask.answer}
-                onSend={ask.sendNow}
-                onSteer={ask.steer}
-                onReply={ask.send}
-                onTakeBack={ask.takeBack}
-                reveal={ask.reveal}
-              />
-            ) : ask.rows.length ? (
-              <AskList
-                id={`${id}-rows`}
-                label={ask.view === 'earlier' ? 'Earlier questions' : 'Results'}
-                rows={ask.rows}
-                selected={ask.selected}
-                hint={ask.text.trim() ? 'ask' : undefined}
-                onRun={ask.run}
-              />
-            ) : (
-              <p className="ask-empty">{ask.empty}</p>
-            )}
-            {problem ? (
-              <div className="ask-missing">
-                <p role="alert">{problem}</p>
-                <button type="button" onClick={ask.openSettings}>
-                  Open settings
-                </button>
-              </div>
-            ) : null}
+              )}
+            </div>
+            {panelBody}
+            <footer className="ask-card-foot" data-piece="foot">
+              {ask.ai ? (
+                <>
+                  {askRow ? (
+                    <button
+                      id={`${id}-rows-${listRows.length}`}
+                      type="button"
+                      role="option"
+                      tabIndex={-1}
+                      className="ask-card-question"
+                      aria-selected={ask.selected === listRows.length}
+                      aria-label={ask.text.trim() ? `Ask Orbis about “${ask.text.trim()}”` : `Ask Orbis: ${ask.suggestion}`}
+                      onMouseDown={(event) => event.preventDefault()}
+                      onClick={() => ask.run(listRows.length)}
+                    >
+                      <span className="ask-card-tile">
+                        <OrbisLogo size={20} plain />
+                      </span>
+                      <span>
+                        {ask.text.trim() ? (
+                          `Ask Orbis about “${ask.text.trim()}”`
+                        ) : (
+                          <>
+                            Ask Orbis<em>{ask.suggestion}</em>
+                          </>
+                        )}
+                      </span>
+                    </button>
+                  ) : (
+                    tools
+                  )}
+                  <span className="ask-card-more">
+                    {askRow ? (
+                      ask.hasEarlier ? (
+                        <button
+                          type="button"
+                          className="ask-card-history"
+                          aria-label="Earlier questions"
+                          onMouseDown={(event) => event.preventDefault()}
+                          onClick={ask.earlier}
+                        >
+                          <IconHistory size={18} aria-hidden="true" />
+                        </button>
+                      ) : null
+                    ) : (
+                      contextButton
+                    )}
+                    {modelButton}
+                    {askRow && !place.card.isPhone ? <kbd className="bar-cap">{isApple ? '⌘↵' : 'Ctrl ↵'}</kbd> : null}
+                  </span>
+                </>
+              ) : null}
+            </footer>
           </div>
+          <span className="ask-card-edge" data-piece="edge" aria-hidden="true" />
+          <span ref={seat} className="bar-ring-seat" aria-hidden="true" />
+        </search>
+      ) : (
+        <search ref={whole} className="ask-bar">
+          <span className="ask-glide" aria-hidden="true" />
+          <AskRing on={ask.lit && open} radius={place.radius} />
+          <span className="ask-rest" aria-hidden="true">
+            <IconSearch size={20} />
+            {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
+          </span>
+          <span className="ask-bar-mark" data-new={!mark.seen || undefined}>
+            <AskMark size={mark.size} lit={ask.lit} />
+          </span>
+          <div className="ask-field">
+            <span className="ask-query">{query}</span>
+            {contextButton}
+            {modelButton}
+            {ask.ai ? goButton : null}
+          </div>
+        </search>
+      )}
+      {isCard ? null : panelBody}
+      {modelMenu && isCard && pickAt ? (
+        <div className="ask-card-models" data-up={pickAt.isUp || undefined} style={{ right: pickAt.right, top: pickAt.top }}>
+          {modelMenu}
         </div>
-      </div>
-      {models ? (
-        <AskModels
-          programs={ask.programs}
-          choice={models}
-          mode={ask.mode}
-          allowsFull={ask.allowsFull}
-          allowsUnattended={ask.allowsUnattended}
-          paired={ask.paired}
-          favourites={ask.favourites}
-          open={picking === 'open'}
-          byKey={byKey}
-          button={pick}
-          onChoose={ask.choose}
-          onMode={ask.chooseMode}
-          onFavourite={ask.favour}
-          onClose={() => {
-            setPicking('closing');
-            input.current?.focus({ preventScroll: true });
-          }}
-          onGone={() => setPicking(false)}
-        />
-      ) : null}
+      ) : isCard ? null : (
+        modelMenu
+      )}
       <output className="visually-hidden" aria-live="polite">
         {said}
       </output>

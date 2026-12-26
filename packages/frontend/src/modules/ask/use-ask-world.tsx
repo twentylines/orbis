@@ -91,6 +91,7 @@ export function useAskWorld(open: boolean, chat = false) {
         path,
         request,
         reason,
+        place: server.name,
       },
       'paired',
       request ? ['manage', 'tab'] : ['manage'],

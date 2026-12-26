@@ -18,7 +18,7 @@ import { useIdlePreload } from '@/lib/idle-preload';
 import { preloadClusterViews } from './cluster-view';
 import './cluster.css';
 
-const serverSelector = createLazy(
+export const serverSelector = createLazy(
   () => import('./cluster-rack'),
   (module) => module.ServerSelector,
 );
@@ -134,7 +134,7 @@ export function ClusterProvider({ children }: { children: ReactNode }) {
       setSelection(id);
       requestAnimationFrame(() => {
         if (opener?.isConnected || document.activeElement !== document.body) return;
-        document.querySelector<HTMLElement>('.cluster-switcher, .desktop-dock-item[aria-current="page"]')?.focus({ preventScroll: true });
+        document.querySelector<HTMLElement>('.bar-chip, .cluster-switcher, .desktop-dock-item[aria-current="page"]')?.focus({ preventScroll: true });
       });
       if (location.pathname.startsWith('/apps/')) void navigate('/apps');
       else if (location.pathname.startsWith('/app-store/')) void navigate('/app-store');
@@ -160,8 +160,8 @@ export function ClusterProvider({ children }: { children: ReactNode }) {
 
 export const useOptionalCluster = () => useContext(ClusterContext);
 
-export function ClusterConnection() {
-  const tray = useContext(TrayFormContext);
+/** How this page reaches the chosen server, in words and as a state. */
+export function useClusterConnection() {
   const { selectedServer } = useCluster();
   const { userSettings } = useAppContext();
   const hubStatus = useConnectionStore((state) => state.status);
@@ -202,21 +202,26 @@ export function ClusterConnection() {
         : status === 'connecting'
           ? 'Connecting'
           : 'Reconnecting';
+  const description = restartingServer
+    ? `${label}. ${restart?.job?.message ?? ''}`
+    : updating
+      ? `${label}. ${watch?.message ?? ''}`
+      : status === 'connected' && address
+        ? `Connected to ${remote?.name ?? 'admin server'} at ${address}`
+        : label;
+  return { state: connectionState, label, description };
+}
+
+export function ClusterConnection() {
+  const tray = useContext(TrayFormContext);
+  const { state: connectionState, label, description } = useClusterConnection();
   return (
     <output
       className={tray ? undefined : 'desktop-connection'}
       {...(tray && { part: 'tray.item', 'data-tray': 'connection', 'data-level': connectionState === 'connected' ? undefined : 'warning' })}
       data-connection-kind={connectionState === 'connected' ? 'address' : 'status'}
       data-connection-state={connectionState}
-      aria-label={
-        restartingServer
-          ? `${label}. ${restart?.job?.message ?? ''}`
-          : updating
-            ? `${label}. ${watch?.message ?? ''}`
-            : status === 'connected' && address
-              ? `Connected to ${remote?.name ?? 'admin server'} at ${address}`
-              : label
-      }
+      aria-label={description}
     >
       {tray ? (
         <span part="tray.item.icon">{tray.picture('connection', <span className="shell-connection-dot" />)}</span>
@@ -232,15 +237,18 @@ export function ClusterConnection() {
   );
 }
 
-export function ClusterServerLabel() {
+export function useServerLabel() {
   const cluster = useCluster();
   const { preferences } = useDesktopDisplay();
-  const name = cluster.merged
+  return cluster.merged
     ? (cluster.data?.name ?? preferences.serverName)
     : cluster.selectedServer && !cluster.selectedServer.local
       ? cluster.selectedServer.name
       : preferences.serverName;
-  return <span>{name}</span>;
+}
+
+export function ClusterServerLabel() {
+  return <span>{useServerLabel()}</span>;
 }
 
 export function useCluster() {

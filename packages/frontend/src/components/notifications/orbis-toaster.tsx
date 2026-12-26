@@ -156,7 +156,9 @@ function NotificationTray({ prompt }: { prompt: Prompt | null }) {
       buttons[0] ??
       (previous?.isConnected && !previous.closest('[inert],[hidden]')
         ? previous
-        : document.querySelector<HTMLElement>('.desktop-dock-item[aria-current="page"], .desktop-search-trigger, .desktop-auth input, #root'));
+        : document.querySelector<HTMLElement>(
+            '.desktop-dock-item[aria-current="page"], .desktop-search-trigger, .bar-field, .desktop-auth input, #root',
+          ));
     target?.focus({ preventScroll: true });
   };
   const dismiss = (id: string) => {

@@ -5,6 +5,15 @@ import { announceShutdown } from '@/lib/shutdown';
 import { observeSuspension } from '@/lib/suspension';
 import { coverSession, endSessionCover, rememberArrival } from './session-cover';
 
+/** Ending the server belongs to Sentinel, which still answers while Orbis is away. It opens with the question already asked. */
+export const inSentinel: Partial<Record<string, string>> = {
+  'open-sentinel': '',
+  'suspend-orbis': '#suspend',
+  'restart-server': '#restart',
+  'turn-off-server': '#shutdown',
+  'restart-orbis': '#restart-orbis',
+  'turn-off-orbis': '#stop-orbis',
+};
 const requests = { 'suspend-orbis': 'suspend', 'restart-orbis': 'restart', 'turn-off-orbis': 'shutdown' } as const;
 export type OrbisEnding = keyof typeof requests;
 export const endsOrbis = (action: string): action is OrbisEnding => Object.hasOwn(requests, action);

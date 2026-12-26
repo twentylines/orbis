@@ -1,5 +1,6 @@
 import { useDecided } from '@/modules/themes/active-look';
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
+import { inSentinel } from '@/modules/themes/session/end-orbis';
 import { appActions, type AppActionName } from '@runtipi/common/schemas/theme/basics';
 import type { ActionName } from '@runtipi/common/schemas/theme/registry';
 import { useQueryClient } from '@tanstack/react-query';
@@ -69,15 +70,6 @@ const forOperators: ReadonlySet<string> = new Set([
   'restart-orbis',
   'turn-off-orbis',
 ]);
-/** Ending the server belongs to Sentinel, which still answers while Orbis is away. It opens with the question already asked. */
-const inSentinel: Partial<Record<string, string>> = {
-  'open-sentinel': '',
-  'suspend-orbis': '#suspend',
-  'restart-server': '#restart',
-  'turn-off-server': '#shutdown',
-  'restart-orbis': '#restart-orbis',
-  'turn-off-orbis': '#stop-orbis',
-};
 /** What nothing but the shell or the window around it can do. */
 const shellOnly = (action: string) => action.startsWith('go-') || action.endsWith('-window') || action.includes('-windows');
 const settled = (status: string) => status === 'running' || status === 'stopped';

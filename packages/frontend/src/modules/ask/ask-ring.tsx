@@ -31,7 +31,7 @@ function colour(value: string): [number, number, number] {
   return [red / 255, green / 255, blue / 255];
 }
 
-function createRing(canvas: HTMLCanvasElement) {
+export function createRing(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) return null;
   const program = gl.createProgram();

@@ -57,6 +57,16 @@ const verbs: Record<Verb, { label: (name: string) => string; detail: string; Ico
   manage: { label: (name) => `Manage ${name}`, detail: 'Settings, backups and details', Icon: IconSettings },
   uninstall: { label: (name) => `Uninstall ${name}`, detail: 'Asks you first', Icon: IconTrash },
 };
+/** The first four that are possible stand below the best result. */
+const chips: { verb: Verb; label: string; Icon: Icon }[] = [
+  { verb: 'restart', label: 'Restart', Icon: IconRefresh },
+  { verb: 'start', label: 'Start', Icon: IconPlayerPlay },
+  { verb: 'logs', label: 'Logs', Icon: IconFileText },
+  { verb: 'manage', label: 'Manage', Icon: IconSettings },
+  { verb: 'update', label: 'Update', Icon: IconDownload },
+  { verb: 'backup', label: 'Back up', Icon: IconArchive },
+  { verb: 'tab', label: 'New tab', Icon: IconArrowUpRight },
+];
 const monitor: Record<Exclude<ValueName, 'updates'>, { path: string; Icon: Icon }> = {
   disk: { path: '/monitor?section=devices#host-storage-title', Icon: IconDeviceSdCard },
   memory: { path: '/monitor?section=performance&metric=memory#telemetry-memory-title', Icon: IconDatabase },
@@ -139,9 +149,31 @@ export function useAskRows(text: string, scope: AskScope, open: boolean, chat = 
         asked && state
           ? `${app.key.includes('/') ? `${app.detail}. ` : running ? healthOf(app.urn) : ''}${outcome}`
           : (app.reason ?? [state, app.detail].filter(Boolean).join('. ')),
+      short: asked ? undefined : (app.reason ?? (app.status ? state : app.detail)),
+      place: app.place,
       icon: app.icon,
       act: openApp(app),
     };
+  };
+  const verbRow = (app: KnownApp, verb: Verb): AskRow => {
+    const { label, detail, Icon: Glyph } = verbs[verb];
+    const versions = app.versions?.from && app.versions.to ? `${app.versions.from} to ${app.versions.to}, with a backup first` : detail;
+    const act: AskAct =
+      verb === 'logs'
+        ? { kind: 'go', path: `${app.path}?tab=logs` }
+        : verb === 'manage'
+          ? { kind: 'go', path: app.path }
+          : verb === 'tab' && app.request
+            ? { kind: 'launch', request: app.request, tab: true }
+            : { kind: 'do', verb, app };
+    return { id: `${verb}:${app.key}`, label: label(app.name), detail: verb === 'update' ? versions : detail, icon: tile(Glyph), act };
+  };
+  const actionsOf = (app: KnownApp): AskRow[] => {
+    const can = world.apps.find(({ key }) => key === app.key)?.verbs ?? [];
+    return chips
+      .filter(({ verb }) => can.includes(verb))
+      .slice(0, 4)
+      .map(({ verb, label, Icon: Glyph }) => ({ ...verbRow(app, verb), short: label, icon: <Glyph size={17} aria-hidden="true" /> }));
   };
   const outdated = [...known.values()].filter(({ versions }) => versions);
   const updates = (): AskRow => ({
@@ -238,20 +270,10 @@ export function useAskRows(text: string, scope: AskScope, open: boolean, chat = 
     const app = known.get(meaning.app.key);
     if (!app) return [];
     if (meaning.kind === 'app')
-      return app.key.startsWith('link:') ? [{ ...appRow(app, false), act: { kind: 'link', url: app.path } }] : [appRow(app, meaning.state)];
-    const { label, detail, Icon: Glyph } = verbs[meaning.verb];
-    const versions = app.versions?.from && app.versions.to ? `${app.versions.from} to ${app.versions.to}, with a backup first` : detail;
-    const act: AskAct =
-      meaning.verb === 'logs'
-        ? { kind: 'go', path: `${app.path}?tab=logs` }
-        : meaning.verb === 'manage'
-          ? { kind: 'go', path: app.path }
-          : meaning.verb === 'tab' && app.request
-            ? { kind: 'launch', request: app.request, tab: true }
-            : { kind: 'do', verb: meaning.verb, app };
-    return [
-      { id: `${meaning.verb}:${app.key}`, label: label(app.name), detail: meaning.verb === 'update' ? versions : detail, icon: tile(Glyph), act },
-    ];
+      return app.key.startsWith('link:')
+        ? [{ ...appRow(app, false), act: { kind: 'link', url: app.path } }]
+        : [{ ...appRow(app, meaning.state), actions: actionsOf(app) }];
+    return [verbRow(app, meaning.verb)];
   };
 
   const rows: AskRow[] = [];

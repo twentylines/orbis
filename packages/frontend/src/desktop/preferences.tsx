@@ -816,7 +816,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
           <NoticeAction
             onClick={() => {
               const target =
-                document.querySelector<HTMLElement>('.desktop-search-trigger, .desktop-auth input') ??
+                document.querySelector<HTMLElement>('.desktop-search-trigger, .bar-field, .desktop-auth input') ??
                 document.querySelector<HTMLElement>('#root button:not([disabled]), #root a[href]') ??
                 document.getElementById('root');
               target?.focus({ preventScroll: true });

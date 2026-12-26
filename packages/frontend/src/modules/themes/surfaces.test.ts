@@ -64,6 +64,7 @@ const surfaces: Record<string, Surface> = {
   'desktop/app-window-layer.tsx': { inside: 'desktop/app-window.tsx' },
   'desktop/app-window.tsx': { parts: ['window', 'window.title', 'window.body', 'notice', 'popover'], template: 'window' },
   'desktop/ask-bar-layer.tsx': { inside: 'components/layouts/dashboard/layout.tsx' },
+  'desktop/bar/atlas-menu.tsx': { unseen: 'The menu in the bar of Orbis. A theme keeps the bar its parts belong to.' },
   'desktop/cluster-rack.tsx': { parts: ['popover'] },
   'desktop/command-search-dialog.tsx': { parts: ['popover', 'search.field', 'section', 'list', 'list.item'], template: 'start' },
   'desktop/desktop-task-link.tsx': { parts: ['popover', 'tray.item'] },

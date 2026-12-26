@@ -1,5 +1,5 @@
 import { TailscaleSetup } from './tailscale-setup';
-import { IconBrowser, IconExclamationMark, IconLoader2, IconSettings } from '@tabler/icons-react';
+import { IconBrowser, IconExclamationMark, IconLoader2, IconSettings, IconShield } from '@tabler/icons-react';
 import { Link } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
@@ -83,9 +83,11 @@ function TailscaleGlyph({ connected = true }: { connected?: boolean }) {
   );
 }
 
-export function TailscaleAccessControl() {
+/** `place` is where it stands: alone, in the bar while Tailscale is used, or as a row of the server menu. */
+export function TailscaleAccessControl({ place }: { place?: 'bar' | 'menu' }) {
   const { access, mode, status, waitingForStatus, privateDashboardOpen, choices } = useAccessChoices();
   if (!tailscaleServiceAvailable(access.status)) return null;
+  if (place === 'bar' && !privateDashboardOpen) return null;
   let indicator: 'checking' | 'connected' | 'attention' | undefined;
   if (mode === 'tailscale') {
     if (waitingForStatus || access.status?.state === 'connecting') indicator = 'checking';
@@ -105,19 +107,27 @@ export function TailscaleAccessControl() {
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className="desktop-icon-button desktop-tailscale-trigger"
+          className={place ? `bar-tailscale${place === 'menu' ? ' atlas-row' : ''}` : 'desktop-icon-button desktop-tailscale-trigger'}
           data-tailscale-indicator={indicator}
           aria-label={`Tailscale access. ${method}. ${statusText}.`}
         >
-          <TailscaleGlyph connected={indicator === 'connected'} />
-          {StatusIcon && (
+          {place === 'bar' ? (
+            <IconShield size={18} aria-hidden="true" />
+          ) : place ? (
+            <IconShield size={20} aria-hidden="true" />
+          ) : (
+            <TailscaleGlyph connected={indicator === 'connected'} />
+          )}
+          {place ? <span>Tailscale</span> : null}
+          {place === 'menu' ? <small>{status}</small> : null}
+          {!place && StatusIcon && (
             <span className="desktop-tailscale-indicator" aria-hidden="true">
               <StatusIcon size={10} stroke={3} />
             </span>
           )}
         </button>
       </DropdownMenuTrigger>
-      <DropdownMenuContent className="tailscale-access-menu" align="end" sideOffset={8} aria-label="Tailscale access">
+      <DropdownMenuContent className="tailscale-access-menu" align={place === 'menu' ? 'start' : 'end'} sideOffset={8} aria-label="Tailscale access">
         <DropdownMenuLabel className="tailscale-access-status">
           <strong>{method}</strong>
           <small>{statusText}</small>
