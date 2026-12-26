@@ -138,6 +138,7 @@ export class AppTools {
     private readonly docker: Dockerode,
     private readonly root: string,
     private readonly ip: string,
+    private readonly settings?: { localDomain?: string; sslPort?: number },
   ) {}
   async plan(tool: string, input: Input, api: AgentApi, signal: AbortSignal): Promise<Plan> {
     if (
@@ -195,12 +196,21 @@ export class AppTools {
             ? await appRequest(main, { path: '/', method: 'HEAD' }, new Map(), AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(() => null)
             : null;
         const files = await appFile(this.root, app, '', 'list_app_files', signal).catch(() => null);
-        const address =
+        const tls = this.settings?.sslPort;
+        const suffix = String(found.info.url_suffix ?? '');
+        const local = this.settings?.localDomain;
+        const domain =
           found.app.exposed && found.app.domain
-            ? `https://${found.app.domain}`
-            : found.app.openPort && isIP(this.ip) && port
-              ? `${found.info.https ? 'https' : 'http'}://${this.ip}:${port}`
+            ? found.app.domain
+            : found.app.exposedLocal && local
+              ? `${found.app.localSubdomain || app.replace(':', '-')}.${local}`
               : undefined;
+        const host = isIP(this.ip) === 6 ? `[${this.ip}]` : this.ip;
+        const address = domain
+          ? `https://${domain}${tls && tls !== 443 ? `:${tls}` : ''}${suffix}`
+          : !found.app.enableAuth && (found.app.openPort || found.info.dynamic_config === false) && isIP(this.ip) && port
+            ? `${found.info.https ? 'https' : 'http'}://${host}:${port}${suffix}`
+            : undefined;
         return {
           address,
           main: main?.main,

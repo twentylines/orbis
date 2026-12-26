@@ -1,5 +1,5 @@
 import { isRecord } from '@/common/values';
-const privateName =
+export const privateName =
   /password|passwd|passphrase|secret|token|credential|private.?key|api.?key|access.?key|auth.?key|authorization|cookie|vapid|seed|salt/i;
 const reference = /\{\{secret:([\w-]+)\}\}/g;
 const destinations: Record<string, string[]> = {
@@ -39,10 +39,10 @@ export class Secrets {
       throw new ToolError('Too many private values or value too large. Start another conversation.');
     const base = name.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48) || 'key';
     let key = base;
-    for (let n = 2; this.entries.has(key); n++) key = base + '_' + n;
+    for (let n = 2; this.entries.has(key); n++) key = `${base}_${n}`;
     this.entries.set(key, { value, app, reveal });
     this.dirty = true;
-    return '{{secret:' + key + '}}';
+    return `{{secret:${key}}}`;
   }
   generate(name: string, app: string) {
     return this.put(name, randomBytes(24).toString('base64url'), app, true);
@@ -56,7 +56,7 @@ export class Secrets {
   }
   setting(key: string, value: string, app?: string) {
     if (value.includes('{{secret:')) return this.mask(value);
-    if (!value || value === '[hidden]' || /^\{\{secret:[\w-]+\}\}$/.test(value) || /^\*+$/.test(value)) return value;
+    if (!value || value === '[hidden]' || /^\*+$/.test(value)) return value;
     for (const [name, entry] of this.entries) if (entry.value === value && entry.app === app) return `{{secret:${name}}}`;
     return this.put(key, value, app);
   }
@@ -86,7 +86,14 @@ export class Secrets {
       .map((part, index) => {
         if (index % 2) return part;
         let out = part;
-        for (const [literal, replacement] of replacements) if (out.includes(literal)) out = out.replaceAll(literal, () => replacement);
+        for (const [literal, replacement] of replacements) {
+          if (!out.includes(literal)) continue;
+          out = out
+            .split(/(\{\{secret:[\w-]+\}\}|\[hidden\])/g)
+            .map((piece, i) => (i % 2 ? piece : piece.replaceAll(literal, () => replacement)))
+            .join('');
+          if (out.length > 2 * 1024 * 1024) return '[hidden]';
+        }
         return out;
       })
       .join('');
@@ -116,7 +123,7 @@ export class Secrets {
       .replace(/(\b(?:basic|bearer)\s+)([^\s"',]+)/gi, (_, prefix, value) => prefix + save('authorization', value))
       .replace(/(temporary password[^\n:]*:\s*)([^\s]+)/gi, (_, prefix, value) => prefix + save('password', value))
       .replace(
-        /((?:^|[\s?&,;]|(?<!\{)\{(?!\{))["']?([\w.-]*(?:password|passwd|passphrase|secret|token|credential|api[._-]?key|private[._-]?key|access[._-]?key|auth[._-]?key|cookie|seed|salt)[\w.-]*)["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\n\r&,;]+))/gim,
+        /((?:^|[\s?&,;]|(?<!\{)\{(?!\{))["']?([\w.-]*(?:password|passwd|passphrase|secret|token|credential|api[._-]?key|private[._-]?key|access[._-]?key|auth[._-]?key|authorization|cookie|seed|salt)[\w.-]*)["']?\s*[:=]\s*)(?:"([^"\n]*)"|'([^'\n]*)'|([^\n\r&,;]+))/gim,
         (_match, prefix, key, double, single, bare) =>
           prefix + (double !== undefined ? `"${save(key, double)}"` : single !== undefined ? `'${save(key, single)}'` : save(key, bare)),
       )

@@ -30,6 +30,7 @@ type Context = {
   seen?: string;
   /** Whether Ask Orbis runs this, and not the key of another AI app. */
   inside?: boolean;
+  privateText?: (text: string) => string;
   privateValue?: (name: string, value: string) => string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
@@ -352,9 +353,16 @@ export const agentTools: Record<string, Tool> = {
     title: 'App logs',
     description: 'The last log lines of an app, or of Orbis itself when no app is given. What Orbis recognises as secret is hidden.',
     input: { app, lines: { type: 'integer', minimum: 1, maximum: 1000 } },
-    run: async (input, { logs, privateValue }) => {
+    run: async (input, { logs, privateText }) => {
       const { text, truncated } = await logs(Number(input.lines ?? 100), input.app as AppUrn | undefined);
-      return { log: hidePaths(privateValue ? stripVTControlCharacters(text) : hideSensitiveLines(stripVTControlCharacters(text))), truncated };
+      const plain = stripVTControlCharacters(text);
+      const safe = privateText
+        ? privateText(plain)
+            .split('\n')
+            .map((line) => (line.includes('{{secret:') ? line : hideSensitiveLines(line)))
+            .join('\n')
+        : hideSensitiveLines(plain);
+      return { log: hidePaths(safe), truncated };
     },
   },
   search_apps: {

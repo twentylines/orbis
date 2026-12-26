@@ -181,8 +181,19 @@ export function question(conversation: Pick<SavedConversation, 'messages'>) {
   for (const turn of turns.reverse()) {
     if (!turn.text) continue;
     const line = JSON.stringify(turn);
+    if (size + line.length > maximumHistory) {
+      let tail = turn.text.slice(-(maximumHistory - size));
+      while (tail.length > 100) {
+        const partial = JSON.stringify({ from: turn.from, text: `…${tail}` });
+        if (size + partial.length <= maximumHistory) {
+          earlier.unshift(partial);
+          break;
+        }
+        tail = tail.slice(Math.max(1, partial.length + size - maximumHistory));
+      }
+      break;
+    }
     size += line.length;
-    if (size > maximumHistory) break;
     earlier.unshift(line);
   }
   return earlier.length ? `The conversation so far, one message per line:\n${earlier.join('\n')}\n\nThe new message of the user:\n${last}` : last;

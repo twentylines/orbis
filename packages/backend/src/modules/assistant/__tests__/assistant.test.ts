@@ -32,7 +32,7 @@ import { WidgetPlacesService } from '@/modules/widgets/widget-places.service';
 import { WidgetSourcesService } from '@/modules/widgets/widget-sources.service';
 import { WidgetThemesService } from '@/modules/widgets/widget-themes.service';
 import { WidgetsController } from '@/modules/widgets/widgets.controller';
-import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { AssistantAction, AssistantConversation, AssistantMessage } from '@runtipi/common/schemas/assistant';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -59,6 +59,16 @@ class DashboardRoutes {
   @Get('themes/drafts/night')
   draft() {
     return { ok: true, id: 'night', name: 'Night', digest: themeDigest, version: '1.1', installed: null };
+  }
+  @Put('themes/mine')
+  activate(@Body() body: { theme: string | null }) {
+    mine = body.theme;
+    return { theme: mine };
+  }
+  @Post('backups/:urn/backup')
+  backup() {
+    received('backup');
+    return { requestId: 'task-1' };
   }
   @Get('themes/mine')
   choice() {
@@ -1165,6 +1175,40 @@ it('keeps the tool open through private input, a decision and the app task', asy
   await send('POST', `/conversations/${id}/stop`);
   expect((await latest()).parts.find((p) => p.type === 'request')?.state).toBe('expired');
 });
+it.each(['failed', 'succeeded'])('requires a successful backup before automatic removal (%s)', async (status) => {
+  await enable();
+  liveDecisions();
+  phase = status;
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'uninstall_app', { app: 'photos:store' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Remove Photos', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  const action = actions(await ended(id))[0];
+  expect(received.mock.calls[0]).toEqual(['backup']);
+  expect(received).toHaveBeenCalledTimes(status === 'failed' ? 1 : 2);
+  expect(action).toMatchObject({ isAutomatic: true, state: status === 'failed' ? 'failed' : 'done' });
+  if (status === 'failed') expect(action?.result).toContain('Disk is full');
+});
+
+it('applies a verified theme directly only with full access', async () => {
+  await enable();
+  liveDecisions();
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'activate_theme', { id: 'night' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Use Night', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]).toMatchObject({ isAutomatic: true, state: 'done' });
+  expect(mine).toBe('night');
+});
+
 it('binds full access to an owner grant and revokes it even for an existing conversation', async () => {
   await enable();
   const begin = (mode?: string) => send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode });

@@ -1,3 +1,4 @@
+import { privateName } from './assistant-secrets';
 import { appTools } from './assistant-apps';
 import type { AssistantRequest, AssistantSteps } from '@runtipi/common/schemas/assistant';
 import { BadRequestException } from '@nestjs/common';
@@ -11,6 +12,11 @@ const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
   ...appTools,
+  setup_guide: {
+    description: 'First-run API examples for AdGuard Home, Sonarr, Prowlarr and qBittorrent. Check installed versions and paths first.',
+    input: {},
+    required: [],
+  },
   show_steps: {
     description: 'Show or replace the short plan for this answer. Send all steps each time.',
     input: {
@@ -57,6 +63,15 @@ export const dialogs: Record<string, InsideTool> = {
     required: ['app', 'name'],
   },
 };
+export const setupGuide = `Use app_places for internal names and ports. Generate passwords with generate_secret.
+AdGuard Home: POST /control/install/configure JSON {web:{ip:"0.0.0.0",port:3000},dns:{ip:"0.0.0.0",port:53},username:"admin",password:ref}. Keep the mapped web port.
+POST /control/login JSON {name:"admin",password:ref}. Verify DNS separately.
+qBittorrent: get_app_logs for temporary password. POST /api/v2/auth/login form username=admin and password=ref.
+POST /api/v2/app/setPreferences form json=JSON.stringify({web_ui_password:newRef}). Log in again.
+Sonarr and Prowlarr: read ApiKey from each config.xml. Send its reference as X-Api-Key.
+Sonarr: /api/v3/downloadclient, implementation QBittorrent, configContract QBittorrentSettings, fields for host, port, useSsl, username, password, tvCategory.
+Prowlarr: /api/v1/applications, implementation Sonarr, configContract SonarrSettings, syncLevel fullSync, fields for prowlarrUrl, baseUrl, apiKey (Sonarr), syncCategories.
+Use fields as [{name,value}]. POST to path/test before saving with POST to path. Verify the returned id.`;
 export const describeInside = ([name, { description, input, required }]: [string, InsideTool]) => ({
   name,
   description,
@@ -76,6 +91,7 @@ export function requestPart(input: Record<string, unknown>): AssistantRequest {
     at: Date.now(),
     state: 'waiting',
   };
+  for (const field of part.fields ?? []) if (privateName.test(field.name) || privateName.test(field.label)) field.isSecret = true;
   const keys = [...(part.fields ?? []).map((f) => f.name), ...(part.options ?? []).map((o) => o.id)];
   if (!keys.length || new Set(keys).size !== keys.length) throw new ToolError('Give options or fields with distinct names.');
   if (typeof app === 'string') part.subject = { app, name: app.split(':')[0] ?? app };

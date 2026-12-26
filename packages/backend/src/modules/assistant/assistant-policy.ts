@@ -1,11 +1,10 @@
 import { isRecord } from '@/common/values';
 import type { AssistantAction, AssistantMode } from '@runtipi/common/schemas/assistant';
 import type { Suggestion } from './assistant-store';
-import { isReview } from './assistant-appearance';
 
 export function automatic(mode: AssistantMode, action: AssistantAction, suggestion: Suggestion, always: string[]) {
   const { tool, input, personal, transfer } = suggestion;
-  if (personal || isReview(tool)) return false;
+  if (personal) return false;
   if (mode === 'full') return true;
   if (transfer) return false;
   const access = action.approval?.access;
@@ -13,6 +12,11 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
   switch (tool) {
     case 'install_app':
       if (
+        settings.openPort ||
+        settings.exposed ||
+        settings.exposedLocal ||
+        settings.domain ||
+        settings.localSubdomain ||
         !access?.complete ||
         access.network.length ||
         access.addresses.length ||

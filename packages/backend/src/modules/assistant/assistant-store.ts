@@ -31,7 +31,6 @@ export type Suggestion = {
 export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
-  /** What each open suggestion would do. Only the server ever reads this. */
   always?: string[];
   fullAt?: number;
   secrets?: Secrets;
@@ -150,15 +149,16 @@ export class AssistantStore {
     });
   }
 
-  read(id: string, userId: number): Promise<SavedConversation | null> {
+  read(id: string, userId: number, withSecrets = true): Promise<SavedConversation | null> {
     if (!UUID_V4.test(id)) return Promise.resolve(null);
     return this.writes.run(id, async () => {
       const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(absent);
       if (!file) return null;
       const saved: unknown = JSON.parse(file.bytes.toString());
       if (!isConversation(saved) || saved.id !== id || saved.userId !== userId) return null;
-      const privateFile = await readPrivateFile(this.file(id) + '.private', { maximum: 12 * 1024 * 1024 }).catch(absent);
-      saved.secrets = new Secrets(privateFile ? this.encryption.decrypt(privateFile.bytes.toString(), 'assistant:' + userId + ':' + id) : undefined);
+      if (!withSecrets) return saved;
+      const privateFile = await readPrivateFile(`${this.file(id)}.private`, { maximum: 12 * 1024 * 1024 }).catch(absent);
+      saved.secrets = new Secrets(privateFile ? this.encryption.decrypt(privateFile.bytes.toString(), `assistant:${userId}:${id}`) : undefined);
       return saved;
     });
   }
@@ -180,7 +180,7 @@ export class AssistantStore {
   async list(userId: number) {
     const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
     const ids = names.flatMap((name) => (name.endsWith('.json') ? [name.slice(0, -5)] : []));
-    const found = await Promise.all(ids.map((id) => this.read(id, userId).catch(() => null)));
+    const found = await Promise.all(ids.map((id) => this.read(id, userId, false).catch(() => null)));
     return found
       .filter((item) => item !== null)
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -192,10 +192,10 @@ export class AssistantStore {
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
       const { secrets, ...data } = conversation;
       if (secrets?.dirty) {
-        const encrypted = this.encryption.encrypt(secrets.serialize(), 'assistant:' + conversation.userId + ':' + conversation.id);
+        const encrypted = this.encryption.encrypt(secrets.serialize(), `assistant:${conversation.userId}:${conversation.id}`);
         secrets.dirty = false;
         try {
-          await writePrivateFile(this.file(conversation.id) + '.private', encrypted);
+          await writePrivateFile(`${this.file(conversation.id)}.private`, encrypted);
         } catch (error) {
           secrets.dirty = true;
           throw error;
@@ -207,7 +207,7 @@ export class AssistantStore {
 
   remove(id: string) {
     return this.writes.run(id, async () => {
-      await fs.rm(this.file(id) + '.private', { force: true });
+      await fs.rm(`${this.file(id)}.private`, { force: true });
       await fs.rm(this.file(id), { force: true });
     });
   }

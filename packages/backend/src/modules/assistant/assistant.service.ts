@@ -5,7 +5,7 @@ import { DOCKERODE } from '../docker/docker.module';
 import { AppTools, isAppTool, isRead } from './assistant-apps';
 import { EncryptionService } from '@/core/encryption/encryption.service';
 import { automatic, similarity, backupRequired } from './assistant-policy';
-import { answerRequest, requestPart, stepsPart } from './assistant-dialog';
+import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-dialog';
 import { Secrets } from './assistant-secrets';
 import { ForbiddenException } from '@nestjs/common';
 import { isPower, powerPlan, sendPower } from './assistant-power';
@@ -517,7 +517,7 @@ export class AssistantService implements OnModuleDestroy {
         throw new ConflictException('This question is no longer open.');
       const secrets = current.secrets ?? new Secrets();
       current.secrets = secrets;
-      request.answer = answerRequest(request, body, (name, value) => secrets.put(name, value, request.subject?.app));
+      request.answer = secrets.mask(answerRequest(request, body, (name, value) => secrets.put(name, value, request.subject?.app)));
       request.state = body.decline ? 'declined' : 'answered';
       pending.stage = 'resume';
       current.updatedAt = Date.now();
@@ -825,18 +825,23 @@ export class AssistantService implements OnModuleDestroy {
   }
 
   private apps() {
-    return new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'));
+    return new AppTools(this.docker, this.config.get('directories').appDataDir, this.config.get('internalIp'), this.config.get('userSettings'));
   }
 
   private person(run: Run) {
     const { conversation, message, changed, stop, port } = run;
     let looks = 0;
     const reviews = new Map<string, AssistantAction['details']>();
+    const countRead = () => {
+      if (stop.signal.aborted) throw new ToolError('The answer has ended.');
+      if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+    };
     const person = {
+      countRead,
       interact: async (name: string, input: Record<string, unknown>): Promise<string> => {
         const { era } = await this.store.settings();
         if (!era || stop.signal.aborted) throw new ToolError('The answer has ended.');
-        if (!isAppTool(name) && ++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
+        if (!isAppTool(name) || isRead(name, input)) countRead();
         if (isAppTool(name)) {
           const api = this.api(port, conversation.userId);
           const apps = this.apps();
@@ -861,6 +866,7 @@ export class AssistantService implements OnModuleDestroy {
           await this.save(conversation);
           return JSON.stringify(value);
         }
+        if (name === 'setup_guide') return setupGuide;
         if (name === 'show_steps') {
           const steps = stepsPart(input);
           const old = message.parts.findIndex((p) => p.type === 'steps');
@@ -892,7 +898,6 @@ export class AssistantService implements OnModuleDestroy {
       ownsTheme: (digest: unknown) =>
         conversation.messages.some((m) => m.parts.some((p) => p.type === 'draft' && p.kind === 'theme' && p.digest === digest)),
       used: (tool: string, input: Record<string, unknown>, value: unknown) => {
-        if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
         if (tool === 'save_widget_draft' || tool === 'save_theme_draft') {
           const draft = draftOf(tool, value);
           if (!draft) return;
@@ -903,7 +908,9 @@ export class AssistantService implements OnModuleDestroy {
           return;
         }
         const look = lookOf(tool, input, value);
-        const seen = message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
+        const seen = isAppTool(tool)
+          ? -1
+          : message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
         if (seen >= 0) message.parts[seen] = look;
         else if (message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
@@ -941,7 +948,8 @@ export class AssistantService implements OnModuleDestroy {
           )
         )
           throw new ToolError('This request has already been shown. Do not repeat it.');
-        if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions) throw new ToolError('The job reached its limit.');
+        if (message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
+          throw new ToolError('The job reached its limit. Ask again to continue.');
         if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
           throw new ToolError('This conversation is full. Start a new one.');
         if (automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
@@ -1114,6 +1122,8 @@ ${JSON.stringify({ requested, outcomes })}`,
       if (current !== conversation) return;
       const started = Date.now();
       while (!signal.aborted) {
+        if (Date.now() - started > 2 * 60 * 60_000)
+          throw new Error('Stopped following this task after two hours. Check the task centre before continuing.');
         const host = hostJob(suggestion.tool);
         const task = host
           ? await jobStatus(this.api(port, conversation.userId), suggestion.tool, taskId, signal)
@@ -1146,7 +1156,10 @@ ${JSON.stringify({ requested, outcomes })}`,
       .catch(async (error) => {
         if (signal.aborted) return;
         action.state = 'unsure';
-        action.result = hideSecretLines(error instanceof Error ? error.message : 'The task could not be read.');
+        action.result =
+          error instanceof Error && conversation.secrets
+            ? hideSecretLines(conversation.secrets.capture(error.message))
+            : 'The task could not be read.';
         delete conversation.suggestions[action.id];
         await this.hold(conversation.id, conversation.userId, async (latest) => {
           if (latest.suggestions[action.id]?.task !== taskId && latest !== conversation) return;
@@ -1183,7 +1196,7 @@ ${JSON.stringify({ requested, outcomes })}`,
       const task = (await this.tasks.read()).tasks.find((t) => t.id === value.task && t.appUrn === input.app);
       if (task?.finishedAt) {
         if (task.status === 'succeeded') return;
-        throw new ToolError('The safety backup failed. ' + (task.error ?? task.status));
+        throw new ToolError(`The safety backup failed. ${task.error ?? task.status}`);
       }
       await delay(1000, undefined, { signal: this.life.signal });
     }
@@ -1193,6 +1206,7 @@ ${JSON.stringify({ requested, outcomes })}`,
   private async execute(conversation: SavedConversation, message: AssistantMessage, action: AssistantAction, suggestion: Suggestion, port: number) {
     const { userId } = conversation;
     const { input, tool, plan } = suggestion;
+    let dispatched = false;
     if (this.deciding.has(action.id) || suggestion.stage !== 'approved') return;
     this.deciding.add(action.id);
     const stop = new AbortController();
@@ -1228,7 +1242,7 @@ ${JSON.stringify({ requested, outcomes })}`,
         !(await this.users.getUserById(userId))?.operator
       )
         throw new ToolError('This request was stopped or permissions changed.');
-      if (look) {
+      if (look && !suggestion.automatic) {
         suggestion.stage = 'review';
         action.reviewing = true;
         await this.save(conversation);
@@ -1245,9 +1259,20 @@ ${JSON.stringify({ requested, outcomes })}`,
       }
       if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
         throw new ToolError('This request was stopped.');
-      if (isAppTool(tool)) {
+      dispatched = true;
+      if (look) {
+        const fullControl = async () => !suggestion.stop && !signal.aborted && (await this.currentMode(conversation)) === 'full';
+        if (!(await fullControl())) throw new ToolError('Full access has ended.');
+        const local = new AgentApi(port, userId, { name: 'Assistant', rights: [], fullControl }, (text) => text);
+        const id = input.id;
+        if (tool === 'activate_theme') await local.put('/themes/mine', {}, { theme: id === 'orbis' ? null : id });
+        else if (tool === 'install_theme') await local.post('/themes/drafts/:id/approve', { id }, look.appearance);
+        else await local.post('/widgets/drafts/:id/approve', { id }, { digest: look.appearance.digest });
+        action.state = (await applied(action, api)) ? 'done' : 'unsure';
+        action.result = action.state === 'done' ? 'Applied.' : 'Check the result in Orbis.';
+      } else if (isAppTool(tool)) {
         conversation.secrets ??= new Secrets();
-        if (tool === 'run_on_server') this.logger.info(`Ask Orbis running as root: ${action.code}`);
+        if (tool === 'run_on_server') this.logger.info(`Ask Orbis running as root: ${input.command}`);
         const value = await this.apps().run(tool, conversation.secrets.resolve(tool, input), api, conversation.secrets, signal, plan);
         action.state = isRecord(value) && typeof value.exit === 'number' && value.exit !== 0 ? 'failed' : 'done';
         action.result = JSON.stringify(conversation.secrets.clean(value, input.app ? String(input.app) : undefined));
@@ -1287,7 +1312,7 @@ ${JSON.stringify({ requested, outcomes })}`,
         }
       }
     } catch (error) {
-      action.state = suggestion.stage === 'dispatching' ? 'unsure' : 'failed';
+      action.state = dispatched ? 'unsure' : 'failed';
       action.result =
         error instanceof ToolError || error instanceof HostProblem
           ? hideSecretLines(conversation.secrets?.capture(error.message) ?? error.message)

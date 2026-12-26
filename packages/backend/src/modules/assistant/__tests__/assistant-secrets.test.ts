@@ -32,3 +32,11 @@ it('keeps XML keys, JSON settings, bearer headers and generated passwords privat
   expect(() => copy.resolve('run_on_server', { command: 'echo {{secret:ApiKey}}' })).toThrow();
   expect(() => copy.resolve('run_in_app', { stdin: '{{secret:missing}}' })).toThrow();
 });
+
+it('never substitutes short secrets inside another replacement', () => {
+  const store = new Secrets();
+  const ref = store.put('secretName', 'longer');
+  for (const char of 'secrthidn') store.put('other', char);
+  expect(store.mask('longer')).toBe(ref);
+  expect(store.mask('longer', true)).toBe('[hidden]');
+});

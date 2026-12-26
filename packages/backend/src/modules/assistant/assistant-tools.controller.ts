@@ -52,6 +52,7 @@ export class AssistantToolsController {
             const input = checkInput(args, target, ['id']);
             return send(await agent.person.suggest(name, input, { effects: [], targets: [] }));
           }
+          agent.person.countRead?.();
           const input = checkInput(args, save?.input ?? {}, ['files']);
           const owner = agent.person as { ownsTheme?: (digest: unknown) => boolean };
           if (input.replaces && !owner.ownsTheme?.(input.replaces)) throw new ToolError('Only continue a draft from this conversation.');

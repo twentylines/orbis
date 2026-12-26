@@ -19,6 +19,9 @@ it.each([
   ['back_up_app', {}, true],
   ['refresh_app_stores', {}, true],
   ...[
+    'activate_theme',
+    'install_theme',
+    'approve_widget',
     'remove_link',
     'reset_app',
     'restore_app_backup',
