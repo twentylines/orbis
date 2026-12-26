@@ -5,7 +5,9 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { isRecord, sameJson } from '@/common/values';
 import { LoggerService } from '@/core/logger/logger.service';
 import { McpOperations, operationTools } from './mcp-operations';
-import { Injectable, Optional } from '@nestjs/common';
+import { DOCKERODE } from '../docker/docker.module';
+import type Dockerode from 'dockerode';
+import { Injectable, Inject, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { DockerService } from '../docker/docker.service';
 import { I18nService } from '../i18n/i18n.service';
@@ -26,6 +28,7 @@ const coreTools = new Set([
   'get_server',
   'list_apps',
   'get_app',
+  'diagnose_app',
   'search_apps',
   'get_task',
   'control_app',
@@ -90,6 +93,7 @@ export class McpService {
     private readonly i18n: I18nService,
     private readonly logger: LoggerService,
     @Optional() private readonly operations?: McpOperations,
+    @Optional() @Inject(DOCKERODE) private readonly dockerode?: Dockerode,
   ) {}
 
   /** Undefined when nothing needs an answer. */
@@ -165,7 +169,8 @@ export class McpService {
     return this.list(agent)
       .filter(
         (tool) =>
-          (!coreTools.has(tool.name) || (search && ['get_server', 'get_app', 'list_apps'].includes(tool.name))) && matchesAction(search, tool.name),
+          (!coreTools.has(tool.name) || (search && ['get_server', 'get_app', 'list_apps', 'diagnose_app'].includes(tool.name))) &&
+          matchesAction(search, tool.name),
       )
       .map((tool) => ({
         action: `tool.${tool.name}`,
@@ -198,7 +203,7 @@ export class McpService {
           const selected = known(target, agent);
           if (
             !selected ||
-            (coreTools.has(target) && !['get_server', 'get_app', 'list_apps'].includes(target)) ||
+            (coreTools.has(target) && !['get_server', 'get_app', 'list_apps', 'diagnose_app'].includes(target)) ||
             values.params ||
             values.query ||
             values.proof
@@ -253,6 +258,7 @@ export class McpService {
       const resolved = name !== 'run_orbis_action' && agent.confirmed && agent.secrets ? agent.secrets.resolve(name, values) : values;
       const operations = this.operations;
       let result = await tool.run(resolved, {
+        docker: this.dockerode,
         operate: operations ? (tool, input) => operations.run(tool, input, agent, api) : undefined,
         resolveProof: agent.confirmed && agent.secrets ? () => agent.secrets?.resolve(name, values).proof as Record<string, string> : undefined,
         privateText: agent.secrets ? (text) => agent.secrets?.capture(text, app) ?? HIDDEN : undefined,

@@ -68,16 +68,17 @@ export async function serverNetwork(api: AgentApi) {
   };
 }
 
+export async function appNetwork(api: AgentApi) {
+  const [context, access] = await Promise.all([desktopContext(api).catch(() => null), api.get('/system/platform-access/apps').catch(() => null)]);
+  return { settings: context?.userSettings ?? {}, routes: isRecord(access) && isRecord(access.apps) ? access.apps : {} };
+}
+
 export async function appContext(api: AgentApi) {
-  const [context, access, history] = await Promise.all([
-    desktopContext(api).catch(() => null),
-    api.get('/system/platform-access/apps').catch(() => null),
-    api.get('/tasks').catch(() => null),
-  ]);
+  const [network, history] = await Promise.all([appNetwork(api), api.get('/tasks').catch(() => null)]);
   const tasks = new Map<string, TaskRecord>();
   if (isRecord(history) && Array.isArray(history.tasks))
     for (const task of history.tasks as TaskRecord[]) if (!task.server && !tasks.has(task.appUrn)) tasks.set(task.appUrn, task);
-  return { settings: context?.userSettings ?? {}, routes: isRecord(access) && isRecord(access.apps) ? access.apps : {}, tasks };
+  return { ...network, tasks };
 }
 
 export function appStatus({ app, info, metadata }: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {

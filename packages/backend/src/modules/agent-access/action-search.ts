@@ -30,6 +30,7 @@ const aliases: Record<string, string> = {
   search_memory_lane: 'find file in backups restore deleted',
   back_up_to_memory_lane: 'back up now server backup snapshot',
   schedule_memory_lane: 'automatic backup every night day week time schedule',
+  diagnose_app: 'why stopped broken fails crashing containers logs errors out of memory port in use',
   get_app_logs: 'server app logs diagnostics failure',
 };
 export function matchesAction(search: unknown, name: string, route = '') {

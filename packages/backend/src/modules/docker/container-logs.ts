@@ -57,7 +57,7 @@ async function orbisContainers(docker: Dockerode) {
 }
 
 /** Docker limits a log only by its lines, and a line can be as long as an app likes. Whatever came in time is used. */
-async function readBoundedLog(docker: Dockerode, id: string, since: number, abortSignal: AbortSignal) {
+export async function readBoundedLog(docker: Dockerode, id: string, since: number, abortSignal: AbortSignal, tail = 60) {
   const source = await new Promise<Readable>((resolve, reject) =>
     docker.modem.dial(
       {
@@ -65,7 +65,7 @@ async function readBoundedLog(docker: Dockerode, id: string, since: number, abor
         method: 'GET',
         isStream: true,
         abortSignal,
-        options: { stdout: true, stderr: true, tail: 60, since },
+        options: { stdout: true, stderr: true, tail, since },
         statusCodes: { 200: true, 404: 'no such container', 500: 'server error' },
       },
       (error, value) => (error ? reject(error) : resolve(value as Readable)),

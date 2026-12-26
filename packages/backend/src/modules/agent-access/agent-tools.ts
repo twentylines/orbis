@@ -1,4 +1,6 @@
 import { schedules } from './update-schedules';
+import type Dockerode from 'dockerode';
+import { diagnosisTools } from './diagnosis-tools';
 import { diskUse } from './disk-use';
 import { saveSettings } from './server-settings';
 import { gt, valid } from 'semver';
@@ -36,6 +38,7 @@ type Input = Record<string, unknown>;
 /** The very installation that a person saw when confirming, and for updates the versions. */
 export type Target = AppInstallation & { app: string; version?: number; latestVersion?: number; performBackup?: boolean };
 type Context = {
+  docker?: Dockerode | undefined;
   api: AgentApi;
   /** Only set after a confirmation. Nothing but these may be touched. */
   targets?: Target[];
@@ -370,6 +373,7 @@ function withLooks({ looks, ...found }: Input): Input {
 }
 
 export const agentTools: Record<string, Tool> = {
+  ...diagnosisTools,
   disk_use: {
     access: 'view',
     title: 'Disk use',
