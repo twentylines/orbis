@@ -1,5 +1,5 @@
 import { attachment, download, inspect } from '../../../../scripts/theme-issue';
-import { attachmentLimit, githubRepository, submissionZip, unpackSubmission } from '../theme-submission';
+import { attachmentLimit, gistPart, gistName, gistBody, githubRepository, submissionZip, unpackSubmission } from '../theme-submission';
 import { zip } from './theme-package.fixture';
 import { buildStore } from '../../../../scripts/build-theme-store';
 import { execFile } from 'node:child_process';
@@ -44,7 +44,8 @@ const accept = async () => expect((await takeIn(shop, storeKey)).map(({ refusal 
 
 const server = (name: string) => {
   const directories = { dataDir: path.join(root, name) };
-  const get = (key: string) => (key === 'directories' ? directories : { domain: 'olivia.example.org', localDomain: 'tipi.local' });
+  const get = (key: string) =>
+    key === 'jwtSecret' ? 'secret-for-tests' : key === 'directories' ? directories : { domain: 'olivia.example.org', localDomain: 'tipi.local' };
   const config = { get } as unknown as ConfigurationService;
   const store = new ThemeStoreService(config, logger);
   const drafts = new ThemeDraftsService(config, store, logger);
@@ -774,6 +775,215 @@ describe('GitHub theme submissions', () => {
     await inspect(shop, withdrawal, shop, storeKey);
     expect(await again.list()).toMatchObject({ sent: [], themes: [{ versions: [{ withdrawn: 'Done' }] }] });
     await expect(again.download('../publisher.json')).rejects.toThrow();
+  });
+
+  it('signs in once, recovers a lost issue response, corrects that issue and removes accepted gists', async () => {
+    vi.stubEnv('ORBIS_THEME_CATALOGUE', raw);
+    vi.stubEnv('ORBIS_THEME_GITHUB_CLIENT_ID', 'app-test');
+    const make = () => {
+      const one = server('one');
+      vi.spyOn(one.catalogue, 'latest').mockImplementation(readList);
+      return one;
+    };
+    const user = { login: 'anna', id: 32 };
+    const issues: { number: number; body: string; user: typeof user; labels: { name: string }[] }[] = [];
+    const gists = new Map<string, Record<string, { content: string; truncated: boolean }>>();
+    const auth: string[] = [];
+    let polls = 0;
+    let now = Date.now();
+    let revision = 0;
+    let lost = true;
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+    const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      const { pathname, host } = new URL(String(url));
+      const method = init?.method ?? 'GET';
+      const data = JSON.parse(String(init?.body ?? '{}'));
+      if (host === 'github.com') {
+        auth.push(JSON.stringify(data));
+        if (pathname === '/login/device/code')
+          return Response.json({ user_code: 'ABCD-EFGH', device_code: 'private-code', expires_in: 900, interval: 5 });
+        if (++polls === 1) return Response.json({ error: 'authorization_pending' });
+        if (polls === 2) return Response.json({ error: 'slow_down' });
+        return Response.json({
+          access_token: `access-${polls}`,
+          refresh_token: `refresh-${polls}`,
+          expires_in: 3600,
+          refresh_token_expires_in: 18000,
+        });
+      }
+      if (host !== 'api.github.com' || init?.redirect !== 'error') throw new Error('Unexpected host');
+      const token = new Headers(init?.headers).get('authorization');
+      if (pathname.startsWith('/gists/') && method === 'GET' && !token) {
+        const [, , id, sha] = pathname.split('/');
+        if (!id || sha !== String(revision).padStart(40, '0')) throw new Error('Not pinned');
+        return Response.json({ owner: user, id, files: gists.get(id) });
+      }
+      if (token !== `Bearer access-${polls}`) return new Response(null, { status: 401 });
+      if (pathname === '/user') return Response.json(user);
+      if (pathname.startsWith('/gists')) {
+        const id = pathname.split('/')[2] || String(++revision).padStart(32, 'a');
+        if (method === 'DELETE') {
+          gists.delete(id);
+          return new Response(null, { status: 204 });
+        }
+        if (method === 'PATCH') revision++;
+        gists.set(
+          id,
+          Object.fromEntries(
+            Object.entries(data.files as Record<string, { content: string }>).map(([name, file]) => [name, { ...file, truncated: false }]),
+          ),
+        );
+        return Response.json({ owner: user, id, history: [{ version: String(revision).padStart(40, '0') }] });
+      }
+      if (!pathname.startsWith(`/repos/${repository}/issues`)) throw new Error('Wrong repository');
+      const item = issues[Number(pathname.split('/').at(-1)) - 1];
+      if (method === 'GET') return Response.json(item ?? (lost ? [] : issues));
+      if (method === 'PATCH' && item) {
+        item.body = data.body;
+        return Response.json(item);
+      }
+      const issue = { number: issues.length + 1, user, body: data.body, labels: [] };
+      issues.push(issue);
+      if (lost) throw new Error('lost access-3');
+      return Response.json(issue);
+    });
+    try {
+      const { store, publishing, dataDir } = make();
+      await store.install(theme(), 'file');
+      expect(await publishing.connection(1)).toEqual({ available: true, login: null, problem: null });
+      expect(calls).not.toHaveBeenCalled();
+      expect(await publishing.connect(1, 'tab')).toEqual({
+        code: 'ABCD-EFGH',
+        address: 'https://github.com/login/device',
+        interval: 5,
+        expiresAt: now + 900000,
+      });
+      await expect(publishing.poll(1, 'other')).rejects.toThrow();
+      expect(await publishing.poll(1, 'tab')).toMatchObject({ waiting: true });
+      expect(polls).toBe(0);
+      for (const interval of [5, 10]) {
+        now += 5000;
+        expect(await publishing.poll(1, 'tab')).toMatchObject({ waiting: true, interval });
+      }
+      now += 10000;
+      expect(await publishing.poll(1, 'tab')).toEqual({ available: true, login: 'anna', problem: null, waiting: false, interval: 0 });
+      const file = path.join(dataDir, 'state/themes/github.json');
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      const saved = await fs.readFile(file, 'utf8');
+      expect(saved).not.toMatch(/access-3|refresh-3|private-code/);
+      expect(JSON.stringify(await exportThemes(store, 1))).not.toContain(saved);
+      const send = async (service: ThemePublishingService, notes = 'One') => {
+        const wish = { version: 'installed', notes } as const;
+        const { digest } = await service.prepare('hills', wish, 'olivia', 1);
+        return service.publish('hills', wish, { digest }, 'olivia', 1);
+      };
+      const first = await send(publishing);
+      expect(first.problem).toContain('GitHub');
+      expect(first.sent).toBe(false);
+      expect(first.submission).toBeUndefined();
+      expect(JSON.stringify(first)).not.toContain('access-3');
+      expect(issues).toHaveLength(1);
+      const again = make().publishing;
+      expect((await send(again)).problem).toContain('not confirmed');
+      lost = false;
+      const url = `https://github.com/${repository}/issues/1`;
+      expect((await send(again)).issue).toEqual({ url, status: 'waiting' });
+      expect(issues).toHaveLength(1);
+      expect(gists.size).toBe(1);
+      const issue = issues[0];
+      if (!issue) throw new Error('Missing issue');
+      const initial = issue.body;
+      issue.labels.push({ name: 'needs-changes' });
+      const count = calls.mock.calls.length;
+      now += 3600000;
+      await again.connection(1);
+      await again.list();
+      expect(calls).toHaveBeenCalledTimes(count);
+      expect((await again.list(1)).sent).toMatchObject([{ issue: { url, status: 'needs-changes' } }]);
+      expect(auth.at(-1)).toContain('"refresh_token":"refresh-3"');
+      expect(auth.join()).not.toContain('client_secret');
+      expect((await send(again, 'Two')).issue?.url).toBe(url);
+      expect(issue.body).not.toBe(initial);
+      expect(issues).toHaveLength(1);
+      await store.install(theme('1.1.0'), 'file', await replacing(store));
+      expect((await send(again, 'Corrected')).issue?.url).toBe(url);
+      expect(issues).toHaveLength(1);
+      const zip = await download(issue.body, user);
+      expect(unpackSubmission(zip).read.statement).toMatchObject({ version: '1.1.0', notes: 'Corrected' });
+      await inspect(shop, zip, shop, storeKey);
+      expect((await again.list(1)).sent).toEqual([]);
+      expect(gists.size).toBe(0);
+      expect((await again.withdraw('hills', 'Done', undefined, 1)).issue?.url).toBe(`${url.slice(0, -1)}2`);
+      await inspect(shop, await download(issues[1]?.body ?? '', user), shop, storeKey);
+      expect((await again.list(1)).sent).toEqual([]);
+      expect(gists.size).toBe(0);
+      await store.install(theme('2.0.0'), 'file', await replacing(store));
+      polls++;
+      const revoked = await send(again);
+      expect(revoked.problem).toContain('Connect again');
+      expect(revoked.submission).toBeDefined();
+      expect((await again.connection(1)).login).toBeNull();
+      await again.connect(1, 'tab');
+      now += 5000;
+      await again.poll(1, 'tab');
+      const prepared = await again.prepare('hills', { version: 'installed' }, 'olivia', 1);
+      now += 18000000;
+      const prior = calls.mock.calls.length;
+      expect((await again.connection(1)).problem).toContain('Connect again');
+      expect((await send(again)).submission).toBeDefined();
+      expect((await again.disconnect()).revoke).toContain('github.com/settings');
+      await expect(again.publish('hills', { version: 'installed' }, { digest: prepared.digest }, 'olivia', 1)).rejects.toThrow('changed meanwhile');
+      expect(calls).toHaveBeenCalledTimes(prior);
+      await expect(fs.stat(file)).rejects.toThrow('ENOENT');
+    } finally {
+      calls.mockRestore();
+      clock.mockRestore();
+    }
+  });
+
+  it('requires the pinned gist owner, exact parts, digest and bounded GitHub responses', async () => {
+    const owner = { id: 2, login: 'anne' };
+    const id = 'a'.repeat(32);
+    const sha = 'b'.repeat(40);
+    const bytes = Buffer.alloc(gistPart + 1, 17);
+    const issue = gistBody(owner.login, id, sha, sha256Hex(bytes), 2);
+    const calls = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (init?.redirect !== 'error') throw new Error('Redirects allowed');
+      if (String(url) === `https://api.github.com/gists/${id}/${sha}`)
+        return Response.json({
+          id,
+          owner,
+          files: Object.fromEntries(
+            [0, 1].map((i) => [
+              gistName(i),
+              {
+                truncated: true,
+                raw_url: `https://gist.githubusercontent.com/anne/${id}/raw/${sha}/${gistName(i)}`,
+              },
+            ]),
+          ),
+        });
+      for (const i of [0, 1])
+        if (String(url) === `https://gist.githubusercontent.com/anne/${id}/raw/${sha}/${gistName(i)}`)
+          return new Response(bytes.toString('base64', i * gistPart, (i + 1) * gistPart));
+      throw new Error('Unexpected address');
+    });
+    try {
+      for (const wrong of [issue.replace('gist.github.com', 'example.org'), issue.replace(sha, 'main'), issue.replace('anne', 'bob'), issue + issue])
+        await expect(download(wrong, owner)).rejects.toThrow();
+      expect(calls).not.toHaveBeenCalled();
+      await expect(download(issue, { ...owner, id: 1 })).rejects.toThrow('belong');
+      calls.mockResolvedValueOnce(Response.json({ id, owner, files: { [gistName(0)]: { raw_url: 'https://example.org' } } }));
+      await expect(download(issue, owner)).rejects.toThrow('address');
+      calls.mockResolvedValueOnce(Response.redirect('https://example.org'));
+      await expect(download(issue, owner)).rejects.toThrow();
+      calls.mockResolvedValueOnce(Response.json({ id, owner, files: { [gistName(0)]: { size: 1e9 } } }));
+      await expect(download(issue, owner)).rejects.toThrow('25 MB');
+      await expect(download(issue.replace(sha256Hex(bytes), '0'.repeat(64)), owner)).rejects.toThrow('digest');
+      expect((await download(issue, owner)).equals(bytes)).toBe(true);
+    } finally {
+      calls.mockRestore();
+    }
   });
 
   it('runs the workflow and owner commands offline against a fake issue and local git checkout', async () => {
