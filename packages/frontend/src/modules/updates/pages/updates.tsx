@@ -64,6 +64,8 @@ import { SentinelStatus } from './sentinel-status';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useTasks } from '@/desktop/tasks';
 import { appUpdateMutationKey } from '@/modules/app/components/app-update-review/use-app-update';
+import { ThemeUpdateRow, useThemeUpdates } from '@/modules/themes/library/theme-update-row';
+import { checkThemeUpdates } from '@/modules/themes/library/themes-api';
 import { ApplicationUpdateRow, applicationUpdateActivity, applicationUpdateStatus, isAppUpdateAvailable } from './application-update-row';
 import { OperatingSystemArtwork } from './operating-system-artwork';
 
@@ -259,7 +261,9 @@ function LocalUpdates() {
     const status = applicationUpdateStatus(item, activeUpdates.get(urn), submitting.has(urn));
     return status || (!appTasksUnresolved && !apps.isError && isAppUpdateAvailable(item)) ? [{ item, status }] : [];
   });
+  const themeUpdates = useThemeUpdates();
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
+  const count = available.length + themeUpdates.length;
   const buildWarning =
     latest?.installedStatus === 'critical'
       ? 'Critical vulnerability'
@@ -443,7 +447,14 @@ function LocalUpdates() {
     return checkUpdateSources(checkingUpdates, {
       blocked: !visible || scanning,
       onChecking: setChecking,
-      checkOrbis: () => Promise.allSettled([checkRelease(), build.refetch(), apps.refetch(), ...(appsInView ? [appTasks.refetch()] : [])]),
+      checkOrbis: () =>
+        Promise.allSettled([
+          checkRelease(),
+          build.refetch(),
+          apps.refetch(),
+          checkThemeUpdates(queryClient),
+          ...(appsInView ? [appTasks.refetch()] : []),
+        ]),
       checkSystem,
     });
   };
@@ -519,7 +530,7 @@ function LocalUpdates() {
             </span>
             <div className="desktop-app-update-title">
               <h2 part="card.title">Applications</h2>
-              {available.length > 0 ? <p>{available.length === 1 ? '1 update available' : `${available.length} updates available`}</p> : null}
+              {count > 0 ? <p>{count === 1 ? '1 update available' : `${count} updates available`}</p> : null}
             </div>
             <div className="desktop-update-actions">
               <Link part="button" className="desktop-update-action secondary" to="/apps">
@@ -551,11 +562,14 @@ function LocalUpdates() {
               Checking application update activity…
             </p>
           ) : null}
-          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length === 0 ? <p part="empty">Up to date</p> : null}
+          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length + themeUpdates.length === 0 ? <p part="empty">Up to date</p> : null}
           <ul part="list" className="desktop-updates-app-list">
             <AnimatePresence initial={false}>
               {appRows.map(({ item, status }) => (
                 <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />
+              ))}
+              {themeUpdates.map((theme) => (
+                <ThemeUpdateRow key={`theme ${theme.id}`} theme={theme} />
               ))}
             </AnimatePresence>
           </ul>
@@ -1323,7 +1337,7 @@ function LocalUpdates() {
                     key: 'apps',
                     label: 'Applications',
                     Icon: IconPackage,
-                    count: appTasks.data && !apps.isError && apps.data ? available.length : null,
+                    count: appTasks.data && !apps.isError && apps.data ? count : null,
                   },
                 ] as const
               ).map(({ key, label, Icon, count }, index, tabs) => (

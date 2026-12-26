@@ -7,6 +7,7 @@ import type { InstalledTheme } from './themes-api';
 import { ThemeSetting } from './theme-setting';
 import { ThemeDetails } from './theme-details';
 import { ThemeStore } from './theme-store';
+import { ThemeUpdateRow, useThemeUpdates } from './theme-update-row';
 
 const { answers, asked, user, update, tryLook, returnToOrbis } = vi.hoisted(() => ({
   answers: new Map<string, (init?: RequestInit) => Response>(),
@@ -315,4 +316,29 @@ test('only a theme from a file can be downloaded, and only operators make themes
   show(<ThemeStore />);
   await screen.findByText('Hills');
   expect(screen.queryByRole('button', { name: /Create|folder|Download/ })).toBeNull();
+});
+
+test('the updates page lists newer themes for operators, and says why one could not be updated', async () => {
+  const Rows = () => useThemeUpdates().map((theme) => <ThemeUpdateRow key={theme.id} theme={theme} />);
+  const newer = { ...hills, update: { version: '1.1.0', sha256: 'b'.repeat(64), notes: '' } };
+  installed(newer, { ...hills, id: 'current', name: 'Current' }, { ...newer, id: 'gone', name: 'Gone', withdrawn: 'It was withdrawn.' });
+  answers.set('POST /api/themes/catalogue/hills', () => Response.json({ message: 'The disk is full.' }, { status: 507 }));
+  show(<Rows />);
+  expect((await screen.findByRole('link')).textContent).toBe('HillsTheme, version 1.0.0 to 1.1.0');
+  press('Update Hills');
+  expect((await screen.findByRole('alert')).textContent).toBe('The disk is full.');
+  answers.set('POST /api/themes/catalogue/hills', () => {
+    installed(hills);
+    return Response.json({});
+  });
+  press('Update Hills');
+  await waitFor(() => expect(screen.queryByRole('link')).toBeNull());
+  expect(tryLook).not.toHaveBeenCalled();
+  cleanup();
+  user.operator = false;
+  installed(newer);
+  asked.length = 0;
+  show(<Rows />);
+  await waitFor(() => expect(asked).toContain('GET /api/themes'));
+  expect(screen.queryByRole('link')).toBeNull();
 });
