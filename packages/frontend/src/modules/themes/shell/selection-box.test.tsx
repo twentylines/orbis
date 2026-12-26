@@ -55,6 +55,7 @@ const click = (id: string, more = {}) => {
 };
 
 beforeEach(() => {
+  document.elementFromPoint = () => null;
   vi.stubGlobal('navigator', { platform: 'Linux x86_64' });
   selection = createIconSelection();
   Object.assign(HTMLElement.prototype, {
