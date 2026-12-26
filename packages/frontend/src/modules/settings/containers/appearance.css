@@ -49,9 +49,6 @@
 .settings-store-groups > .appearance-section {
   align-items: center;
 }
-.theme-selection-section h2 {
-  margin-bottom: 0;
-}
 .appearance-section p {
   margin: 0;
   color: var(--desktop-muted);

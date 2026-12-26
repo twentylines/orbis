@@ -31,7 +31,7 @@ export function ThemeDetails({ id }: { id: string }) {
   const stored = theme && inStore(theme);
   const newest = stored ? theme.newest : null;
   const bytes = stored ? newest?.bytes : theme?.bytes;
-  const needs = [newest?.orbis && `Orbis ${newest.orbis}`, newest?.engine && `Theme engine ${newest.engine}`].filter(Boolean).join(', ');
+  const needs = [newest?.orbis && `Orbis ${newest.orbis}`, newest?.engine && `Daymoon ${newest.engine}`].filter(Boolean).join(', ');
   const update = stored ? null : theme?.update;
   const notes = stored ? newest?.notes : update?.notes;
   const facts = theme

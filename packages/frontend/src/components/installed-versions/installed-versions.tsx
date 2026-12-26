@@ -1,4 +1,5 @@
 import './installed-versions.css';
+import { engineVersion } from '@runtipi/common/schemas/theme/registry';
 import { orbisBuildNumber } from '@runtipi/common/schemas/orbis-release-channel';
 import { orbisName } from '@/desktop/orbis-version';
 
@@ -21,6 +22,7 @@ export function InstalledVersions({
     ['Build', internalBuild ? `Internal ${internalBuild}` : orbisBuildNumber(orbis)],
     ['Live build', snapshot && `Snapshot ${snapshot}`],
     ['Runtipi base', runtipi || 'Not reported'],
+    ['Daymoon', engineVersion],
     ['Sentinel', host?.sentinel || 'Not reported'],
     ['Operating system', host?.operatingSystem || 'Not reported'],
     ['Docker', host?.docker || 'Not reported'],
