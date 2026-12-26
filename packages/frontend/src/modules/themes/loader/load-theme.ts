@@ -36,6 +36,8 @@ export type LoadedTheme = {
   session: SessionScreens;
   look: Look;
   address: LookAddress;
+  /** What was read from the address, which never answers anything else. */
+  read: { files: ThemeFiles; blobs: Map<string, Blob> };
   choice: Pick<ThemeChoice, 'theme' | 'mode' | 'scheme'>;
   /** Changing between looks of the same shape takes nothing off the screen. */
   shape: string;
@@ -132,7 +134,7 @@ export async function loadTheme(
   }: {
     signal: AbortSignal;
     complete: boolean;
-    before?: Pick<LoadedTheme, 'arrangement' | 'chrome' | 'session'> | undefined;
+    before?: Pick<LoadedTheme, 'address' | 'read' | 'arrangement' | 'chrome' | 'session'> | undefined;
     onPageFailed: (page: string, error: unknown) => void;
     /** It is only drawn in a document of its own. */
     elsewhere?: boolean;
@@ -140,7 +142,9 @@ export async function loadTheme(
     forSignIn?: boolean;
   },
 ): Promise<LoadedTheme> {
-  const files = (await (await get(choice.look.url, signal)).json()) as ThemeFiles;
+  const known = before?.address.url === choice.look.url ? before.read : undefined;
+  // A copy, because a look that goes empties its own.
+  const files = { ...(known?.files ?? ((await (await get(choice.look.url, signal)).json()) as ThemeFiles)) };
   const { manifest, templates } = files;
   const urls = new Map<string, string>();
   const blobs = new Map<string, Blob>();
@@ -151,7 +155,7 @@ export async function loadTheme(
   const read = async (path: string, wanted: AbortSignal, priority?: RequestPriority) => {
     const url = files.assets[path];
     if (!url) throw new Error('Its files are not there any more.');
-    blobs.set(path, await (await get(url, wanted, priority)).blob());
+    blobs.set(path, known?.blobs.get(path) ?? (await (await get(url, wanted, priority)).blob()));
   };
   const used = filesUsed(files, choice.scheme);
   const first = forSignIn ? filesOfSignIn(files, choice.scheme) : new Set(used);
@@ -284,6 +288,7 @@ export async function loadTheme(
     dress,
     limit,
     address: choice.look,
+    read: { files, blobs },
     choice: { theme, mode, scheme },
     first: {
       mode: decided.mode ?? mode,

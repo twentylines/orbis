@@ -470,7 +470,8 @@
   top: -55%;
   background: linear-gradient(transparent, color-mix(in srgb, var(--desktop-preset-tint) 10%, transparent), transparent);
   transform: translateY(0);
-  animation: orbis-scan 11s linear infinite;
+  /* Too faint and slow to see single steps, but every step draws all the glass around it again. */
+  animation: orbis-scan 11s steps(330) infinite;
   pointer-events: none;
 }
 .workspace-activity .workspace-section-heading p,
