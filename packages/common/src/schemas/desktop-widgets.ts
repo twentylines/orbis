@@ -38,8 +38,8 @@ type Area = { width: number; height: number };
 const edge = 12;
 const gap = 10;
 
-/** Places are saved in whole pixels while icons can stand between two, so less than one pixel does not count. */
-const apart = (from: number, length: number, other: number, room: number) => from + length < other + 1 || other + room < from + 1;
+/** Places are saved in whole pixels while icons can stand between two, so one pixel does not count, the same as in `measureIcons`. */
+const apart = (from: number, length: number, other: number, room: number) => from + length <= other + 1 || other + room <= from + 1;
 const meet = (a: Box, b: Box) => !apart(a.x, a.width, b.x, b.width) && !apart(a.y, a.height, b.y, b.height);
 const inside = (spot: Spot, { width, height }: Area, area: Area): Spot => ({
   x: Math.max(0, Math.min(spot.x, area.width - width)),

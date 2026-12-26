@@ -461,7 +461,7 @@ body:has(.theme-shell) .desktop-search-query {
 .theme-shell:has(.desktop-widgets) [part~="desktop.icons"] {
   pointer-events: none;
 }
-.theme-shell:has(.desktop-widgets) [part~="desktop.icons"] > * {
+.theme-shell:has(.desktop-widgets) [part~="desktop.icons"] > :not(.shell-dragged) {
   pointer-events: auto;
 }
 .desktop-widget {

@@ -65,6 +65,7 @@ describe('the widgets of a desktop', () => {
   it('does not move away from an icon that stands between two pixels', () => {
     const icon = { x: 200.4, y: 0.4, width: 75.3, height: 75 };
     expect(freeSpot({ x: 40, y: 0 }, { width: 161, height: 160 }, area, [icon])).toEqual({ x: 40, y: 0 });
+    expect(freeSpot({ x: 199, y: 0 }, { width: 185, height: 180 }, area, [{ x: 125, y: 40, width: 75, height: 75 }])).toEqual({ x: 199, y: 0 });
     expect(freeSpot({ x: 42, y: 0 }, { width: 161, height: 160 }, area, [icon])).not.toEqual({ x: 42, y: 0 });
   });
 
