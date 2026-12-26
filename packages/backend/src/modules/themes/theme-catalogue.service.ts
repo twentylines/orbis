@@ -28,7 +28,7 @@ import { type InstalledTheme, sameOrigin } from './theme-schemas';
 import { RefusedTheme, ThemeStoreService } from './theme-store.service';
 
 const defaultAddress = 'https://raw.githubusercontent.com/twentylines/orbis-themes/main/catalogue.json';
-const defaultKey = 'GVFUg6wShycTDKSML583/oSGNEqhEqgGAgikVFS63S4=';
+const officialStore = 'GVFUg6wShycTDKSML583/oSGNEqhEqgGAgikVFS63S4=';
 const freshFor = 5 * 60_000;
 const lookEvery = 12 * 60 * 60_000;
 /** Whoever already sees the last list does not wait longer than this for a newer one. */
@@ -369,7 +369,7 @@ function readCatalogue(bytes: Buffer, key: KeyObject): Catalogue {
 type Source = { url: URL; key: KeyObject; keyText: string };
 
 function readSource(address: string | undefined, keyText: string | undefined): Source | null {
-  if (address === undefined && keyText === undefined) return readSource(defaultAddress, defaultKey);
+  if (address === undefined && keyText === undefined) return readSource(defaultAddress, officialStore);
   if (!keyText && (address === 'off' || !address)) return null;
   if (!address || !keyText) throw new StoreProblem('ORBIS_THEME_CATALOGUE and ORBIS_THEME_CATALOGUE_KEY are only used together.');
   const url = URL.parse(address);

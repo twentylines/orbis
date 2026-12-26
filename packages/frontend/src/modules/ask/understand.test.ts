@@ -195,7 +195,7 @@ describe('what a sentence means to Orbis', () => {
   });
 
   it('puts what an app can do before its copies on other servers', () => {
-    const copy = { ...app('Jellyfin'), key: 'other/jellyfin', verbs: [] };
+    const copy = { ...app('Jellyfin'), key: 'copy/jellyfin', verbs: [] };
     expect(understand('jellyfin', { ...world, apps: [...world.apps, copy] }).found.map(name)).toEqual([
       'Jellyfin',
       'restart Jellyfin',
