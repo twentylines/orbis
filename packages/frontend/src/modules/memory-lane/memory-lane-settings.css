@@ -468,6 +468,7 @@
     --mls-row: 56px;
   }
   .mls-pin {
+    position: relative;
     grid-template-rows: auto auto;
   }
   .mls-row:first-child {
@@ -481,6 +482,10 @@
     order: 3;
     flex-basis: 100%;
     line-height: 20px;
+  }
+  .mls-text {
+    flex-wrap: wrap;
+    white-space: normal;
   }
   .mls-row:first-child > .btn {
     margin-left: auto;

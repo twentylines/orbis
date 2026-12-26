@@ -101,6 +101,10 @@
     inline-size: auto;
     min-width: 0;
   }
+  body:has(.orbis-theme) .desktop .desktop-route-page .app-library-controls .app-library-select button {
+    gap: 6px;
+    padding-inline: 10px;
+  }
   .desktop .desktop-route-page .app-library-controls :is(button, .orbis-control-label) {
     font-size: 0.8125rem;
     white-space: nowrap;
@@ -312,6 +316,9 @@
     gap: 0 12px;
     text-align: start;
   }
+  .desktop .desktop-updates .desktop-updates-host .desktop-updates-product {
+    row-gap: 10px;
+  }
   .desktop .desktop-updates .desktop-updates-product > .desktop-updates-product-head {
     grid-area: 1 / 2;
     gap: 0;
@@ -339,7 +346,7 @@
     margin-block: 8px 0;
   }
   .desktop .desktop-updates .desktop-sentinel-readings {
-    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-columns: minmax(max-content, 1fr) minmax(0, auto);
     gap: 8px 12px;
   }
   .desktop .desktop-updates .desktop-sentinel-product {
@@ -349,10 +356,15 @@
   .desktop .desktop-updates .desktop-sentinel-health dd {
     font-size: 0.9375rem;
   }
-  .desktop .desktop-updates .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"]) {
+  .desktop
+    .desktop-updates
+    .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"], :has(.desktop-sentinel-connection > :nth-child(3))) {
     grid-template-columns: minmax(0, 1fr);
   }
-  .desktop .desktop-updates .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"]) .desktop-sentinel-health {
+  .desktop
+    .desktop-updates
+    .desktop-sentinel-readings:is([data-state="unavailable"], [data-state="error"], :has(.desktop-sentinel-connection > :nth-child(3)))
+    .desktop-sentinel-health {
     grid-column: 1;
     text-align: start;
   }
