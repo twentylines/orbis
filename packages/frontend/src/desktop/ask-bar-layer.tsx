@@ -1,3 +1,4 @@
+import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { IconArrowUp, IconHistory, IconMessagePlus, IconPlayerStopFilled, IconSearch, IconTrash } from '@tabler/icons-react';
 import {
   useCallback,
@@ -108,6 +109,7 @@ export function AskBarLayer({
   /** Tells the small field what goes on while the bar is closed. */
   onNews: (news: AskNews | undefined) => void;
 }) {
+  usePreloadedMarkdown();
   const id = useId();
   const [shown, setShown] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);

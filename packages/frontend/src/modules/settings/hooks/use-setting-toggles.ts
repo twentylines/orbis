@@ -1,7 +1,7 @@
 import type { SettingToggle } from './use-autosaved-toggle';
 import { useGeneralSettingToggles } from './use-general-setting-toggles';
 import { useUpdateSettingToggles } from './use-update-setting-toggles';
-import { useNearbyVisibilityToggle } from '@/components/nearby-servers/nearby-visibility';
+import { useNearbyVisibilityToggle } from '@/components/nearby-servers/nearby-visibility-toggle';
 import { useAppearanceSettingToggles } from './use-appearance-setting-toggles';
 
 export type { SettingToggle } from './use-autosaved-toggle';

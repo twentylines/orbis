@@ -1,6 +1,7 @@
 import { useDecided } from '@/modules/themes/active-look';
 import type { ViewAction } from '@runtipi/common/schemas/template-view';
-import { appActions, type ActionName, type AppActionName } from '@runtipi/common/schemas/theme/registry';
+import { appActions, type AppActionName } from '@runtipi/common/schemas/theme/basics';
+import type { ActionName } from '@runtipi/common/schemas/theme/registry';
 import { useQueryClient } from '@tanstack/react-query';
 import { createContext, type ReactNode, useContext, useMemo, useState } from 'react';
 import toast from 'react-hot-toast';

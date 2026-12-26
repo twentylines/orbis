@@ -1,8 +1,10 @@
 /**
- * The public contract of themes and widgets. Everything an author may name is listed here and nowhere else:
- * the checker, the reference, the JSON schema, editor hints and the contract tests are all made from this file.
+ * The public contract of themes and widgets. Everything an author may name is listed here and in basics.ts, and nowhere else: the checker, the reference, the JSON schema, editor hints and the contract tests are all made from this file.
  * A name keeps its meaning for good. To rename one, change it here and add a line to `renamed`.
  */
+// biome-ignore lint/performance/noBarrelFile lint/performance/noReExportAll: the contract stays one entry, also for what stands in basics.ts
+export * from './basics.js';
+
 export const contractVersion = 1;
 /**
  * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
@@ -63,8 +65,6 @@ type Part = {
 /** `action` and `target` belong to controls, the rest to the blocks of widgets. */
 export type PartAttribute = 'action' | 'target' | 'for' | 'by' | 'folds' | (typeof blockAttributes)[number];
 export type ModuleKind = 'collection' | 'widget' | 'action' | 'data';
-export const widgetSizes = ['bar', 'small', 'medium', 'large'] as const;
-export type WidgetSize = (typeof widgetSizes)[number];
 
 export const pages = ['home', 'apps', 'store', 'monitor', 'updates', 'settings', 'tasks', 'assistant', 'search', 'bin'] as const;
 export type PageName = (typeof pages)[number];
@@ -1273,30 +1273,6 @@ export const actions = {
   'open-server': { target: 'server', about: 'Opens a paired server. Only inside <repeat items="servers">.' },
 } as const satisfies Record<string, { target: string | null; in?: readonly TemplateName[]; about: string }>;
 export type ActionName = keyof typeof actions;
-/** The orders of sort-icons. */
-export const iconOrders = ['name', 'type', 'default'] as const;
-export type IconOrder = (typeof iconOrders)[number];
-/** What Orbis offers for an installed app. What a menu.app.html leaves out, Orbis adds at its end, so that no theme loses a function. */
-export const appActions = [
-  'open-app',
-  'open-app-tab',
-  'open-app-beside',
-  'open-app-full',
-  'reload-app',
-  'copy-app-address',
-  'app-details',
-  'app-settings',
-  'app-logs',
-  'app-backups',
-  'start-app',
-  'stop-app',
-  'restart-app',
-  'update-app',
-  'pin-app',
-  'unpin-app',
-  'uninstall-app',
-] as const satisfies readonly ActionName[];
-export type AppActionName = (typeof appActions)[number];
 /** What the box of power.html is there for. */
 export const endings = ['log-out', 'suspend-orbis', 'restart', 'turn-off'] as const satisfies readonly ActionName[];
 export type Ending = (typeof endings)[number];
@@ -1371,32 +1347,6 @@ export const shellValues = {
   second: 'The same for the second hand.',
 } as const;
 
-export const sounds = {
-  'session.login': 'After the Sign in button.',
-  'session.logout': 'When the session ends.',
-  'session.startup': 'Orbis is ready after signing in.',
-  'session.shutdown': 'The server restarts, turns off or is updated.',
-  'session.wake': 'The button that wakes Orbis is pressed.',
-  'window.open': 'A window opens.',
-  'window.close': 'A window closes.',
-  'window.minimise': 'A window is minimised.',
-  'window.maximise': 'A window is maximised.',
-  'window.restore': 'A window goes back to its size or comes back.',
-  'notification.info': 'An ordinary message.',
-  'notification.success': 'Something worked.',
-  'notification.warning': 'Something needs attention.',
-  'notification.error': 'Something failed.',
-  'task.done': 'An installation, update or backup is finished.',
-  'task.failed': 'An operation failed.',
-  'dialog.open': 'A form or window of its own appears.',
-  'dialog.question': 'A question appears.',
-  'dialog.error': 'Something broke, and Orbis says so in its place.',
-  'dialog.close': 'A question goes away.',
-  navigation: 'Another page is shown.',
-  control: 'A button is pressed.',
-} as const;
-export type SoundName = keyof typeof sounds;
-
 /** What <part name="icon"> and icon="..." can show, beside the logo of an app or the mark of a provider. A theme replaces one as "widget.power". */
 export const widgetIcons = [
   'processor',
@@ -1463,8 +1413,6 @@ export const widgetIcons = [
   'next',
 ] as const;
 export type WidgetIcon = (typeof widgetIcons)[number];
-/** Before the name of a provider's mark where the logo of an app could stand too. */
-export const markPrefix = 'mark:';
 export const widgetTints = ['blue', 'teal', 'green', 'yellow', 'orange', 'red', 'pink', 'purple', 'grey'] as const;
 export type WidgetTint = (typeof widgetTints)[number];
 
@@ -1528,28 +1476,6 @@ export const windowBars = ['menubar', 'toolbar', 'address', 'status'] as const;
 export type WindowBar = (typeof windowBars)[number];
 /** Smallest and largest size a theme can ask for. The screen and the contents have the last word. */
 export const windowSides = { width: [240, 1600], height: [160, 1200] } as const;
-
-export const limits = {
-  files: 256,
-  folderBytes: 32 * 1024 * 1024,
-  fileBytes: 8 * 1024 * 1024,
-  textBytes: 256 * 1024,
-  imageSide: 8192,
-  templateNodes: 600,
-  repeatNodes: 40,
-  templateDepth: 16,
-  cssRules: 4000,
-  selectorsPerRule: 40,
-  blur: 40,
-  animationSeconds: 10,
-  zIndex: 10,
-  schemes: 12,
-  listEntries: 60,
-  /** All scenes of a startup or shutdown together. */
-  sceneSeconds: 12,
-  /** How long scenes may go on after Orbis is ready. An update or power action never waits for them. */
-  sceneOvertime: 3,
-} as const;
 
 export const assetTypes = {
   png: 'image/png',

@@ -2,7 +2,7 @@ import { Button } from '@/components/ui/Button';
 import { IconFingerprint } from '@tabler/icons-react';
 import { useId } from 'react';
 import { createPortal } from 'react-dom';
-import { Tooltip } from 'react-tooltip';
+import { LateTooltip } from '@/components/ui/late-tooltip';
 import './passkey-sign-in.css';
 
 type Props = {
@@ -40,7 +40,7 @@ export function PasskeySignIn({ available, loading, reason, onPasskey, warmPassk
       ) : null}
       {explanation && typeof document !== 'undefined'
         ? createPortal(
-            <Tooltip
+            <LateTooltip
               id={id}
               className="desktop-passkey-tooltip"
               place="top"
@@ -52,7 +52,7 @@ export function PasskeySignIn({ available, loading, reason, onPasskey, warmPassk
               opacity={1}
             >
               {explanation}
-            </Tooltip>,
+            </LateTooltip>,
             document.body,
           )
         : null}

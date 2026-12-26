@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation } from 'react-router';
 import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
-import { readSettingsExports, readSettingsImports, readSettingsRestore, SettingsBundleApiError } from '@/modules/system-backups/settings-bundle-api';
+import { SettingsBundleApiError } from '@/modules/system-backups/settings-bundle-error';
 import { useWindowVisible } from './window-visibility';
 import { useHostUpdateWatch } from './host-update-watch';
 import { resolveSettingsSection } from '@/modules/settings/helpers/settings-catalogue';
@@ -16,6 +16,8 @@ import {
   type ActivitySourceIssue,
   type SystemActivitySnapshot,
 } from './system-task-activity';
+
+const settingsBundles = () => import('@/modules/system-backups/settings-bundle-api');
 
 export function systemActivityReadIssue(label: string, error: unknown) {
   const status = error instanceof SettingsBundleApiError ? error.status : null;
@@ -47,18 +49,18 @@ export function useSystemTaskActivity(open: boolean, surface: 'popup' | 'page' =
     ({ queryKey: [...key, name], enabled, retry: false, staleTime: 1500, refetchIntervalInBackground: false }) as const;
   const exports = useQuery({
     ...reading('exports'),
-    queryFn: ({ signal }) => readSettingsExports(AbortSignal.any([signal, sessionAbortSignal])),
+    queryFn: async ({ signal }) => (await settingsBundles()).readSettingsExports(AbortSignal.any([signal, sessionAbortSignal])),
     refetchInterval: ({ state }) => systemActivityPollInterval(poll, Boolean(state.error), Boolean(state.data?.jobs.some(settingsExportActive))),
   });
   const imports = useQuery({
     ...reading('imports'),
-    queryFn: ({ signal }) => readSettingsImports(AbortSignal.any([signal, sessionAbortSignal])),
+    queryFn: async ({ signal }) => (await settingsBundles()).readSettingsImports(AbortSignal.any([signal, sessionAbortSignal])),
     refetchInterval: ({ state }) =>
       systemActivityPollInterval(poll, Boolean(state.error), Boolean(state.data?.available && state.data.jobs.some(settingsImportActive))),
   });
   const restore = useQuery({
     ...reading('restore'),
-    queryFn: ({ signal }) => readSettingsRestore(AbortSignal.any([signal, sessionAbortSignal])),
+    queryFn: async ({ signal }) => (await settingsBundles()).readSettingsRestore(AbortSignal.any([signal, sessionAbortSignal])),
     refetchInterval: ({ state }) => systemActivityPollInterval(poll, Boolean(state.error), state.data?.job?.status === 'running'),
   });
   const data = useQuery(appDataOptions(user.id, enabled));

@@ -1,3 +1,4 @@
+import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { pairedIconUrl } from './cluster-data';
 import { duringCoreUpdateRequest } from './core-update-request';
 import { useMutation, useQueries, useQueryClient, type Query } from '@tanstack/react-query';
@@ -38,6 +39,7 @@ const canUpdate = ({ app, metadata }: ServerApps['installed'][number]) =>
   app.ignoredVersion !== metadata.latestVersion;
 
 export function ClusterUpdates() {
+  usePreloadedMarkdown();
   const entry = useLocation().key;
   const lastEntry = useRef(entry);
   const cluster = useCluster();

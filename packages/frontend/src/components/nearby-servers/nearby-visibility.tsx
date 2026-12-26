@@ -1,99 +1,21 @@
-import { sendJson } from '@/lib/dashboard-json';
 import { useEffect } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { type } from 'arktype';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router';
 import { httpsSettingsPath, httpsSetupVisible } from '@/desktop/secure-access';
-import { nearbyAdvertisingMessage, nearbyUnavailableCode, nearbyUnavailableMessage, type NearbyUnavailableCode } from './nearby-visibility-reason';
+import { nearbyAdvertisingMessage, nearbyUnavailableMessage } from './nearby-visibility-reason';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
-import { useUserContext } from '@/context/user-context';
-import { useWindowVisible } from '@/desktop/window-visibility';
 import { AutosavedSettingSwitch } from '@/modules/settings/components/autosaved-setting-switch';
-import { useAutosavedToggle } from '@/modules/settings/hooks/use-autosaved-toggle';
-import { nearbyAddress, nearbyFallback, nearbyOrigin } from './nearby-api';
+import {
+  type NearbyVisibilityState,
+  nearbyVisibilityKey,
+  readNearbyVisibility,
+  setNearbyVisibility,
+  useNearbyVisibilityToggle,
+} from './nearby-visibility-toggle';
 import './nearby-visibility.css';
 
-const lease = type({ '+': 'reject', interface: 'string', origin: 'string', expiresAt: 'string' });
-const addressLease = type({ '+': 'reject', kind: "'address'", interface: 'string', address: 'string', port: 'number', expiresAt: 'string' });
-const status = type({
-  '+': 'reject',
-  available: 'true',
-  policyVersion: '1',
-  'hintVersion?': '2',
-  enabled: 'boolean',
-  sharing: lease.or(addressLease).or('null'),
-});
-export type NearbyVisibilityState = { available: false; sharing: null; reasonCode?: NearbyUnavailableCode } | typeof status.infer;
-export async function readNearbyVisibility(signal?: AbortSignal): Promise<NearbyVisibilityState> {
-  const response = await sendJson('/api/nearby-discovery', { signal, timeout: 20_000 });
-  if (response.status === 404) return { available: false, sharing: null, reasonCode: 'unsupported' };
-  if (!response.ok) throw new Error(nearbyUnavailableMessage());
-  let raw: unknown;
-  try {
-    raw = await response.json();
-  } catch {
-    throw new Error(nearbyUnavailableMessage());
-  }
-  if (raw && typeof raw === 'object' && 'available' in raw && raw.available === false) {
-    const reasonCode = nearbyUnavailableCode('reasonCode' in raw ? raw.reasonCode : undefined);
-    return { available: false, sharing: null, ...(reasonCode ? { reasonCode } : {}) };
-  }
-  const value = status(raw);
-  if (
-    value instanceof type.errors ||
-    (!value.enabled && value.sharing !== null) ||
-    (value.sharing && (!/^[A-Za-z0-9_.-]{1,15}$/.test(value.sharing.interface) || !Number.isFinite(Date.parse(value.sharing.expiresAt))))
-  )
-    throw new Error(nearbyFallback);
-  if (!value.sharing) return value;
-  if ('kind' in value.sharing) {
-    if (value.hintVersion !== 2 || !Number.isInteger(value.sharing.port) || value.sharing.port < 1 || value.sharing.port > 65535)
-      throw new Error(nearbyFallback);
-    return { ...value, sharing: { ...value.sharing, address: nearbyAddress(value.sharing.address) } };
-  }
-  return { ...value, sharing: { ...value.sharing, origin: nearbyOrigin(value.sharing.origin) } };
-}
-export async function setNearbyVisibility(enabled: boolean, signal?: AbortSignal) {
-  const response = await sendJson('/api/nearby-discovery/policy', { body: { enabled }, signal, timeout: 20_000 });
-  if (!response.ok) throw new Error('Nearby discovery could not be saved. Refresh its status before trying again.');
-  const current = await readNearbyVisibility(signal);
-  if (!current.available || current.enabled !== enabled || (enabled && !current.sharing))
-    throw new Error('Nearby discovery could not be confirmed. Refresh its status before trying again.');
-  return current;
-}
-
-const nearbyVisibilityKey = (userId: number) => ['nearby-discovery-policy', userId] as const;
-
-export function useNearbyVisibilityToggle(enabled: boolean, disabled = false) {
-  const { user } = useAppContext();
-  const { sessionAbortSignal } = useUserContext();
-  const visible = useWindowVisible();
-  const client = useQueryClient();
-  const queryKey = nearbyVisibilityKey(user.id);
-  const allowed = enabled && visible && user.operator === true && !disabled;
-  const status = useQuery({
-    queryKey,
-    enabled: allowed,
-    retry: false,
-    queryFn: ({ signal }) => readNearbyVisibility(AbortSignal.any([signal, sessionAbortSignal])),
-  });
-  const state = status.data;
-  const toggle = useAutosavedToggle({
-    id: 'nearby-discovery',
-    scope: 'nearby-discovery-policy',
-    saved: state?.available ? state.enabled : false,
-    disabled: !allowed || !state?.available,
-    readError: status.isError ? status.error.message : undefined,
-    save: async (checked, signal) => {
-      const saved = await setNearbyVisibility(checked, signal);
-      await client.cancelQueries({ queryKey, exact: true });
-      signal.throwIfAborted();
-      client.setQueryData(queryKey, saved);
-    },
-  });
-  return { toggle, status, allowed };
-}
+export { readNearbyVisibility, setNearbyVisibility };
 
 export function NearbyVisibility({ disabled = false }: { disabled?: boolean }) {
   const { toggle, status, allowed } = useNearbyVisibilityToggle(true, disabled);

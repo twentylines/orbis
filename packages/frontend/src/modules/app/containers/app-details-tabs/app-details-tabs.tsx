@@ -19,7 +19,7 @@ import { useTranslation } from 'react-i18next';
 import { useLocation, useSearchParams } from 'react-router';
 import { nextStorePreviewHistory, type StorePreviewHistory } from '../../pages/store-preview-navigation';
 import { useStorePreview } from '../../pages/store-preview-context';
-import { Markdown } from '@/components/markdown/markdown';
+import { LateMarkdown } from '@/components/markdown/late-markdown';
 import { appDescriptionText } from '../../helpers/app-description';
 import { ContainerResources } from '@/components/container-resources/container-resources';
 import { AppOperations } from '../app-workspace/app-operations';
@@ -146,7 +146,7 @@ export function useAppPanels({ info, app, metadata }: IProps): { metaTabId: stri
               {isEditing ? (
                 <AppDescriptionEditor isEditing meta={meta} setMeta={setMeta} />
               ) : (
-                <Markdown content={appDescriptionText(meta)} className="markdown" />
+                <LateMarkdown content={appDescriptionText(meta)} className="markdown" />
               )}
             </Suspense>
           </div>

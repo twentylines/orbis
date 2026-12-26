@@ -1,6 +1,9 @@
 import { checked } from '@/lib/checked';
 import { requestJson } from '@/lib/dashboard-json';
 import { type } from 'arktype';
+import { nearbyAddress, nearbyFallback, nearbyOrigin } from './nearby-address';
+
+export { nearbyFallback, nearbyOrigin };
 
 const nic = type({ id: /^[A-Za-z0-9_.-]{1,15}$/, address: 'string <= 15', prefixLength: '8 <= number.integer <= 30' });
 const offer = {
@@ -16,36 +19,6 @@ const availableInterfaces = type({ available: 'true', interfaces: nic.array().at
 const availableCandidates = type({ available: 'true', candidates: candidate.or(addressHint).array().atMostLength(16) });
 export type NearbyCandidate = typeof candidate.infer | typeof addressHint.infer;
 export type NearbyInterface = typeof nic.infer;
-export const nearbyFallback = 'Other servers cannot be searched for right now. Type the address.';
-
-export function nearbyAddress(value: string) {
-  const parts = value.split('.');
-  const [a, b] = parts.map(Number);
-  if (
-    parts.length !== 4 ||
-    parts.some((part) => !/^\d{1,3}$/.test(part) || Number(part) > 255) ||
-    parts.map(Number).join('.') !== value ||
-    !(a === 10 || (a === 172 && b !== undefined && b >= 16 && b <= 31) || (a === 192 && b === 168))
-  )
-    throw new Error('Invalid nearby private address.');
-  return value;
-}
-
-export function nearbyOrigin(value: string) {
-  const url = new URL(value);
-  if (
-    value.length > 240 ||
-    url.protocol !== 'https:' ||
-    url.username ||
-    url.password ||
-    url.pathname !== '/' ||
-    url.search ||
-    url.hash ||
-    url.port === '0'
-  )
-    throw new Error('Invalid nearby HTTPS address.');
-  return url.origin;
-}
 export function parseNearby(value: unknown, kind: 'interfaces' | 'scan') {
   if (value && typeof value === 'object' && 'available' in value && value.available === false) return { available: false as const };
   if (kind === 'interfaces') return checked(availableInterfaces, value, nearbyFallback);

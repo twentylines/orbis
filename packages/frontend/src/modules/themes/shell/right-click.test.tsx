@@ -1,4 +1,4 @@
-import { appActions } from '@runtipi/common/schemas/theme/registry';
+import { appActions } from '@runtipi/common/schemas/theme/basics';
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
