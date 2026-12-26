@@ -63,7 +63,6 @@ export const clusterSyncSchema = type({
 const runResult = type({ '+': 'reject', hostId: uuid, status, results: result.array().atMostLength(4) });
 export type ClusterSyncSnapshot = typeof clusterSyncSchema.infer;
 export type ClusterSyncHost = typeof host.infer;
-export type SyncRevisions = typeof revisions.infer;
 export const clusterSyncKey = (userId: number | undefined) => ['cluster-settings-sync', userId] as const;
 
 const guidance: Record<number, string> = {
