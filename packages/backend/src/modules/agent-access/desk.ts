@@ -1,3 +1,4 @@
+import { revisionOf } from '@/common/revision';
 import type { AppLaunchPreferences } from '@runtipi/common/schemas';
 import type { BarsView, HomeTileView, HomeView, IconView, LookChange, WallpaperView, WindowView } from '@runtipi/common/schemas/look-change';
 import { type LookPart, withSaved } from '@runtipi/common/schemas/theme/decides';
@@ -12,7 +13,7 @@ import type { Effect } from './agent-effects';
 import { ToolError } from './agent-input';
 import type { InstalledApp } from './agent-tools';
 import { HIDDEN } from './agent-secrets';
-import { atPaths, changedValues, checkedDesktop, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
+import { atPaths, changedValues, without, checkedDesktop, decidedParts, desktop, desktopChanges, withChanges } from './desktop-changes';
 import { readBack } from './read-back';
 import { validate } from './tool-fields';
 
@@ -341,6 +342,8 @@ export const undoHint = 'To put it back, call the tool in `undo` of the result.'
 const stateOf = ({ preferences, home }: State) => ({ preferences, home });
 const homeBack = type({
   keys: 'string[]',
+  'expected?': type('object').as<WidgetPlacement>().array(),
+  'placed?': 'string[]',
   'put?': type('object').as<WidgetPlacement>().array(),
   'remove?': 'string[]',
   'order?': 'string[]',
@@ -353,6 +356,9 @@ function undoOf(before: State, now: State) {
   const lists = values.filter(
     ({ before, after }) => Array.isArray(after) && after.every((item) => typeof item === 'string') && (before === undefined || Array.isArray(before)),
   );
+  const expected = Object.fromEntries(
+    values.filter((one) => !lists.includes(one)).map(({ path, after }) => [JSON.stringify(path), revisionOf([after])]),
+  );
   const cleared = values.filter((value) => value.before === undefined).map(({ path }) => path);
   const kept = values.filter((value) => value.before !== undefined).map(({ path, before: value }) => ({ path, value }));
   const [was, is] = [before.home.widgets, now.home.widgets];
@@ -362,11 +368,14 @@ function undoOf(before: State, now: State) {
     tool: 'save_desktop_preferences',
     arguments: {
       undo: true,
+      ...(Object.keys(expected).length && { expected }),
       ...(lists.length && { appliedLists: atPaths(lists.map(({ path, after }) => ({ path, value: after }))) }),
       ...(kept.length && { preferences: atPaths(kept) }),
       ...(cleared.length && { clear: cleared }),
       ...(!same(before.home, now.home) && {
         home: {
+          expected: is,
+          placed: now.home.order ?? [],
           keys: was.map(({ key }) => key),
           ...(put.length && { put }),
           ...(remove.length && { remove }),
@@ -376,11 +385,32 @@ function undoOf(before: State, now: State) {
     },
   };
 }
-/** Widgets that somebody placed since then stay, behind the others. */
-function placedBack({ widgets }: WidgetPlaceContent, { keys, put = [], remove = [], order }: typeof homeBack.infer): WidgetPlaceContent {
-  const here = [...widgets.filter(({ key }) => !remove.includes(key) && !put.some((one) => one.key === key)), ...put];
-  const at = ({ key }: { key: string }) => (keys.includes(key) ? keys.indexOf(key) : keys.length);
-  return { widgets: here.sort((left, right) => at(left) - at(right)), ...(order && { order }) };
+function placedBack(current: WidgetPlaceContent, back: typeof homeBack.infer, conflict: () => void): WidgetPlaceContent {
+  const { keys, put = [], remove = [], expected, placed = [], order = [] } = back;
+  const keep = new Map(current.widgets.map((item) => [item.key, item]));
+  for (const key of [...remove, ...put.map((item) => item.key)]) {
+    if (
+      expected &&
+      !same(
+        keep.get(key),
+        expected.find((item) => item.key === key),
+      )
+    ) {
+      conflict();
+      continue;
+    }
+    const previous = put.find((item) => item.key === key);
+    if (previous) keep.set(key, previous);
+    else keep.delete(key);
+  }
+  const currentKeys = current.widgets.map((item) => item.key);
+  const original = expected?.map((item) => item.key) ?? currentKeys;
+  const ordered = restoreList(keys, original, currentKeys).filter((key) => keep.has(key));
+  const widgets = [...new Set([...ordered, ...keep.keys()])].flatMap((key) => keep.get(key) ?? []);
+  const saved = current.order ?? [];
+  const next = same(saved, placed) ? order : restoreList(order, placed, saved);
+  const valid = next.filter((id) => !id.startsWith('w:') || keep.has(id.slice(2)));
+  return { widgets, ...(valid.length && { order: valid }) };
 }
 
 function restoreList(before: string[], applied: string[], current: string[]) {
@@ -432,7 +462,7 @@ function restoreLists(sent: Record<string, unknown>, clear: string[][], applied:
 export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: State; note?: string | undefined } {
   if (JSON.stringify(input).includes(HIDDEN)) throw new ToolError('Do not send hidden values back to Orbis.');
   if (input.undo !== true) {
-    if (input.home !== undefined || input.clear !== undefined || input.appliedLists !== undefined)
+    if (input.home !== undefined || input.clear !== undefined || input.appliedLists !== undefined || input.expected !== undefined)
       throw new ToolError('home and clear belong to an undo. Change Home with change_home.');
     if (input.revision !== desk.revision) throw new ToolError('The desktop changed. Read get_desktop_preferences again and send its new revision.');
     if (!isRecord(input.preferences)) throw new ToolError('Send what changes in preferences.');
@@ -447,13 +477,49 @@ export function sentDesk(desk: Desk, input: Record<string, unknown>): { next: St
     'Send the arguments of `undo` exactly as the result had them.',
   ) as { preferences?: Record<string, unknown>; clear?: string[][]; home?: typeof homeBack.infer };
   const clear = [...removed];
-  const sent = isRecord(input.appliedLists) ? restoreLists(previous, clear, input.appliedLists, desk.preferences) : previous;
+  let conflict = false;
+  let filtered = previous;
+  let changedWallpaper = false;
+  if (input.undo === true && isRecord(input.expected))
+    for (const [encoded, version] of Object.entries(input.expected)) {
+      let path: unknown;
+      try {
+        path = JSON.parse(encoded);
+      } catch {
+        throw new ToolError('Send the original undo arguments.');
+      }
+      if (!Array.isArray(path) || !path.length || path.length > 10 || path.some((key) => typeof key !== 'string'))
+        throw new ToolError('Send the original undo arguments.');
+      const actual = path.reduce<unknown>(
+        (source, key) => (isRecord(source) && Object.hasOwn(source, key) ? source[key] : undefined),
+        desk.preferences,
+      );
+      if (revisionOf([actual]) === version) continue;
+      conflict = true;
+      if (path[0] === 'wallpaperMode' || path[0] === 'wallpaperPreset' || path[0] === 'wallpaper') changedWallpaper = true;
+      filtered = without(filtered, path);
+      const index = clear.findIndex((item) => same(item, path));
+      if (index >= 0) clear.splice(index, 1);
+    }
+  if (changedWallpaper)
+    for (const key of ['wallpaperMode', 'wallpaperPreset', 'wallpaper']) {
+      filtered = without(filtered, [key]);
+      const index = clear.findIndex((path) => path[0] === key);
+      if (index >= 0) clear.splice(index, 1);
+    }
+  const restored = home
+    ? placedBack(desk.home, home, () => {
+        conflict = true;
+      })
+    : desk.home;
+  const sent = isRecord(input.appliedLists) ? restoreLists(filtered, clear, input.appliedLists, desk.preferences) : filtered;
   const preferences = desktopChanges(sent, desk.preferences, desk.decided, clear) as Preferences;
   const ignored = changedValues(withChanges(sent, desk.preferences), preferences).filter(
     ({ path }) => !clear.some((one) => one.every((key, index) => path[index] === key)),
   );
   return {
-    next: { preferences, home: home ? placedBack(desk.home, home) : desk.home },
+    next: { preferences, home: restored },
+    ...(conflict && { note: 'Some values changed since the original edit. Their newer values were kept.' }),
     ...(ignored.length && {
       note: `The current theme decides ${ignored.map(({ path }) => path.join('.')).join(', ')} itself, so that stays. Choose another look with set_theme first.`,
     }),
@@ -474,12 +540,30 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   try {
     if (!placed || !same(wanted.preferences, desk.preferences))
       await api.put('/desktop-preferences', {}, wanted.preferences, {
+        'if-match': revisionOf(desk.preferences),
+        'x-orbis-preference-fields': [
+          ...new Set(
+            changedValues(desk.preferences, wanted.preferences).map(({ path }) =>
+              path.slice(0, ['workspace', 'appearance', 'windows'].includes(path[0] ?? '') ? 2 : 1).join('.'),
+            ),
+          ),
+        ].join(' '),
         'x-orbis-reset-generation': String(desk.generation),
         'x-orbis-unsplash-selection': String(desk.preferences.appearance?.wallpaperUnsplash ?? 'none'),
       });
   } catch (error) {
     // Home is kept in two places. One half of a change would be worse than none.
-    if (placed) await saveHome(desk.home, placed.revision).catch(() => undefined);
+    if (placed) {
+      await saveHome(desk.home, placed.revision).catch(() => undefined);
+      const current = await readDesk(api).catch(() => null);
+      if (!current || !same(current.home, desk.home) || !same(current.preferences, desk.preferences))
+        return {
+          verified: false,
+          partial: true,
+          message:
+            'Orbis could not confirm that both parts of Home were restored. Read get_home and get_desktop_preferences before changing anything else.',
+        };
+    }
     throw error;
   }
   let now: Desk | undefined;
@@ -492,7 +576,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
     },
   );
   if (!now) return { verified, message };
-  const undo = changed ? undoOf(desk, now) : undefined;
+  const undo = changed && verified ? undoOf(desk, wanted) : undefined;
   const fits = undo && JSON.stringify(undo).length <= maximumUndo;
   const notes = [note, undo && !fits && 'Too much changed at once for an undo. To go back, change it again.'].filter(Boolean).join(' ');
   const answer = {

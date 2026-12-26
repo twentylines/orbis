@@ -98,6 +98,7 @@ const tools: Record<string, ExternalTool> = {
       revision,
       preferences: { type: 'object' },
       undo: { type: 'boolean', description: 'Only in the arguments of an undo, like clear and home. It needs no revision.' },
+      expected: { type: 'object', description: 'Only for undo. Revisions of the original result.' },
       appliedLists: { type: 'object', description: 'Only for undo. The lists after the original change.' },
       clear: { type: 'array', maxItems: 200, items: { type: 'array', maxItems: 8, items: { type: 'string', maxLength: 210 } } },
       home: { type: 'object' },

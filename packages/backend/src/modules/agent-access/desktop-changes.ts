@@ -62,7 +62,7 @@ export function atPaths(values: readonly { path: string[]; value: unknown }[]): 
   }
   return tree;
 }
-function without(values: Values, [key = '', ...rest]: readonly string[]): Values {
+export function without(values: Values, [key = '', ...rest]: readonly string[]): Values {
   const { [key]: value, ...others } = values;
   if (value === undefined) return values;
   return rest.length ? { ...values, [key]: isRecord(value) ? without(value, rest) : value } : others;

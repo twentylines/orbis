@@ -140,7 +140,13 @@ export async function deskWorld() {
   const put = async (route: string, _values: unknown, body: unknown, headers: Record<string, string> = {}) => {
     if (world.refuse === route) throw new Error('Refused');
     world.writes.push(route);
-    if (route === '/desktop-preferences') return preferences.write(1, fromAny(body), 'none', headers['x-orbis-unsplash-selection']);
+    if (route === '/desktop-preferences')
+      return preferences.write(1, fromAny(body), {
+        generation: 'none',
+        expectedSelection: headers['x-orbis-unsplash-selection'],
+        loaded: headers['if-match'],
+        fields: headers['x-orbis-preference-fields'],
+      });
     return places.save(1, route.split('/').at(-1) ?? '', body, headers['if-match']);
   };
   const api = fromPartial<AgentApi>({
