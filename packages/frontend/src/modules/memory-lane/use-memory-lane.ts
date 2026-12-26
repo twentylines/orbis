@@ -1,0 +1,266 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Spring } from '@/desktop/spring';
+import type { BackupCredentials } from '../system-backups/backup-api';
+import type { HistoryCheck } from '../history/history-api';
+import {
+  canClose,
+  clampStop,
+  firstTarget,
+  laneStops,
+  putBack,
+  startPutBack,
+  type PutBack,
+  type PutBackEvent,
+  type Stop,
+  type Target,
+} from './lane-model';
+import type { LaneSource } from './lane-source';
+
+export type LaneView = 'lane' | 'inside' | 'files';
+
+/** Travel along the lane. Position 0 is now, 1 the newest moment, and so on. */
+export const travelSpring = () => new Spring(0, 300, 2 * 0.8 * Math.sqrt(300));
+
+const message = (error: unknown) => (error instanceof Error && error.message ? error.message : 'This did not work. Try again.');
+
+/**
+ * The model every look of Memory Lane draws: the moments, where you are, what is open and the put-back flow.
+ * A theme replaces the scene and keeps all of this.
+ */
+export function useMemoryLane(source: LaneSource, options: { app?: string | null; onLeave: () => void }) {
+  const [scope, setScope] = useState<string | null>(options.app ?? null);
+  const moments = source.history?.moments;
+  const stops = useMemo(() => laneStops(moments ?? [], scope), [moments, scope]);
+  const [index, setIndex] = useState(() => (options.app && stops.length > 1 ? 1 : 0));
+  const travel = useRef(travelSpring()).current;
+  const [view, setView] = useState<LaneView>('lane');
+  const [filesApp, setFilesApp] = useState<string | null>(null);
+  const [sheet, setSheet] = useState<PutBack | null>(null);
+  const sheetRef = useRef<PutBack | null>(null);
+  const [addFirst, setAddFirst] = useState(true);
+  const [runId, setRunId] = useState<string | null>(null);
+  const [contents, setContents] = useState<{ moment: string; check?: HistoryCheck; reason?: string } | null>(null);
+  const stopsRef = useRef(stops);
+  stopsRef.current = stops;
+  const count = stops.length;
+  const current: Stop = stops[clampStop(index, count)] ?? { kind: 'now' };
+
+  const apply = useCallback((event: PutBackEvent) => {
+    const before = sheetRef.current;
+    if (!before) return null;
+    const next = putBack(before, event);
+    sheetRef.current = next;
+    setSheet(next);
+    return next;
+  }, []);
+
+  const goTo = useCallback(
+    (target: number, stiffness = 300) => {
+      const to = clampStop(target, stopsRef.current.length);
+      travel.target = to;
+      travel.stiffness = stiffness;
+      travel.damping = 2 * 0.8 * Math.sqrt(stiffness);
+      return to;
+    },
+    [travel],
+  );
+
+  // Moments can arrive or be forgotten while the lane is open. The one in front stays in front.
+  const frontId = current.kind === 'moment' ? current.moment.id : null;
+  const frontRef = useRef(frontId);
+  frontRef.current = frontId;
+  useEffect(() => {
+    const id = frontRef.current;
+    if (id === null) return;
+    const at = stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === id);
+    const to = at < 0 ? clampStop(index, stops.length) : at;
+    if (to !== index) {
+      setIndex(to);
+      travel.snap(to);
+    }
+  }, [stops, index, travel]);
+
+  const rescope = useCallback(
+    (app: string | null) => {
+      const id = frontRef.current;
+      const next = laneStops(moments ?? [], app);
+      const at = id ? next.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === id) : -1;
+      const to = at >= 0 ? at : app && next.length > 1 ? 1 : 0;
+      setScope(app);
+      setIndex(to);
+      travel.snap(to);
+      setView('lane');
+    },
+    [moments, travel],
+  );
+
+  // ---------- what is open ----------
+  const openInside = useCallback(() => {
+    if (current.kind !== 'moment') return;
+    setView('inside');
+    const { moment, shape } = current;
+    if (contents?.moment === moment.id) return;
+    setContents({ moment: moment.id });
+    // Sizes and what is not included only come with a check. A moment that is not whole is only checked per app.
+    const target = scope
+      ? { moment: moment.id, app: scope }
+      : shape.whole
+        ? { moment: moment.id }
+        : shape.single
+          ? { moment: moment.id, app: shape.apps[0] }
+          : null;
+    if (!target) return;
+    source.check(target).then(
+      (check) => setContents((was) => (was?.moment === moment.id ? { moment: moment.id, check } : was)),
+      (error: unknown) => setContents((was) => (was?.moment === moment.id ? { moment: moment.id, reason: message(error) } : was)),
+    );
+  }, [current, contents, scope, source]);
+  const openFiles = useCallback(
+    (app?: string | null) => {
+      if (current.kind !== 'moment') return;
+      setFilesApp(app ?? scope ?? current.shape.apps[0] ?? null);
+      setView('files');
+    },
+    [current, scope],
+  );
+  const back = useCallback(() => setView((was) => (was === 'files' ? 'inside' : 'lane')), []);
+
+  // ---------- put back ----------
+  const openPutBack = useCallback(
+    (target?: Target | null) => {
+      if (!source.operator) return;
+      const first = target ?? firstTarget(current, scope);
+      if (!first) return;
+      const state = startPutBack(first);
+      sheetRef.current = state;
+      setSheet(state);
+      setAddFirst(true);
+    },
+    [current, scope, source.operator],
+  );
+  const runCheck = useCallback(async () => {
+    const state = apply({ type: 'check' });
+    if (state?.step !== 'checking') return;
+    const { moment, app } = state.target;
+    try {
+      const check = await source.check(app ? { moment, app } : { moment });
+      apply({ type: 'checked', check, now: Date.now() });
+    } catch (error) {
+      apply({ type: 'check-failed', reason: message(error) });
+    }
+  }, [apply, source]);
+  const choose = useCallback(
+    (target: Target) => {
+      apply({ type: 'choose', target });
+      void runCheck();
+    },
+    [apply, runCheck],
+  );
+
+  const credentialsRef = useRef<BackupCredentials | undefined>(undefined);
+  const goBack = useCallback(async () => {
+    const state = sheetRef.current;
+    if (state?.step !== 'going') return;
+    const { moment, app } = state.target;
+    try {
+      await source.goBack({ moment, ...(app ? { app } : {}), ...(credentialsRef.current ? { credentials: credentialsRef.current } : {}) });
+      apply({ type: 'started' });
+    } catch (error) {
+      apply({ type: 'refused', reason: message(error) });
+    } finally {
+      credentialsRef.current = undefined;
+    }
+  }, [apply, source]);
+
+  const confirm = useCallback(
+    async (credentials?: BackupCredentials) => {
+      credentialsRef.current = credentials;
+      const state = apply({ type: 'confirm', now: Date.now(), addFirst, operator: source.operator });
+      if (state?.step === 'going') return goBack();
+      if (state?.step !== 'adding') return;
+      try {
+        const next = await source.addMoment();
+        setRunId(next.run?.id ?? null);
+        if (!next.run || next.run.status !== 'running') {
+          const after = apply({ type: 'added', now: Date.now() });
+          if (after?.step === 'going') await goBack();
+        }
+      } catch (error) {
+        apply({ type: 'refused', reason: message(error) });
+      }
+    },
+    [apply, addFirst, goBack, source],
+  );
+
+  // The moment that is added first ends on its own; then the server goes back.
+  const run = source.history?.run;
+  useEffect(() => {
+    if (!runId || !run || run.id !== runId || run.status === 'running') return;
+    setRunId(null);
+    if (run.status === 'succeeded') {
+      const after = apply({ type: 'added', now: Date.now() });
+      if (after?.step === 'going') void goBack();
+    } else if (sheetRef.current?.step === 'adding') apply({ type: 'refused', reason: run.message || 'The new moment could not be added.' });
+  }, [run, runId, apply, goBack]);
+
+  const stopAdding = useCallback(async () => {
+    if (runId) await source.cancel(runId).catch(() => undefined);
+    setRunId(null);
+    apply({ type: 'stop-adding' });
+  }, [apply, runId, source]);
+
+  const ready = sheet?.step === 'ready';
+  useEffect(() => {
+    if (!ready) return;
+    const timer = window.setInterval(() => apply({ type: 'tick', now: Date.now() }), 1000);
+    return () => window.clearInterval(timer);
+  }, [ready, apply]);
+
+  const closeSheet = useCallback(() => {
+    const state = sheetRef.current;
+    if (state && !canClose(state)) return false;
+    if (state?.step === 'adding') void stopAdding();
+    sheetRef.current = null;
+    setSheet(null);
+    return true;
+  }, [stopAdding]);
+
+  const restore = source.history?.restore ?? null;
+  const ownRestore =
+    sheet?.step === 'started' && restore && restore.moment === sheet.target.moment && (restore.app ?? null) === sheet.target.app ? restore : null;
+
+  return {
+    source,
+    stops,
+    count,
+    index,
+    current,
+    /** Set by the scene while it travels: the stop nearest to the front. */
+    setIndex,
+    travel,
+    goTo,
+    scope,
+    rescope,
+    view,
+    openInside,
+    openFiles,
+    filesApp,
+    setFilesApp,
+    back,
+    contents: current.kind === 'moment' && contents?.moment === current.moment.id ? contents : null,
+    sheet,
+    openPutBack,
+    choose,
+    runCheck,
+    confirm,
+    addFirst,
+    setAddFirst,
+    stopAdding,
+    closeSheet,
+    restore: ownRestore,
+    cancelRestore: () => (ownRestore?.canCancel ? source.cancel(ownRestore.id) : Promise.resolve()),
+    leave: options.onLeave,
+  };
+}
+
+export type MemoryLaneController = ReturnType<typeof useMemoryLane>;

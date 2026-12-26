@@ -12,6 +12,7 @@ import type { LoginScreenProps } from './session/login-screen';
 import type { PowerBoxProps } from './shell/power-question';
 import type { ShellProps } from './shell/theme-shell';
 import type { FrameProps } from './workspace/window-parts';
+import type { LaneSceneProps } from '../memory-lane/lane-scene';
 
 export type ThemeOfLook = {
   name: string;
@@ -49,6 +50,8 @@ export type ThemeOfLook = {
   sounds?: Partial<Record<SoundName, string>>;
   /** Its own pictures for icons of widgets, by their name in the contract. */
   icons?: Record<string, { small: string; large: string }>;
+  /** How it draws Memory Lane. It gets the moments, the travel and the put-back flow; without it Orbis draws its orbit sky. */
+  memoryLane?: ComponentType<LaneSceneProps>;
 };
 export type Look = {
   id: string;

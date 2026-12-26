@@ -1,0 +1,172 @@
+import type { HistoryCheck, HistoryMoment, HistorySnapshot } from '../history/history-api';
+
+export type History = Extract<HistorySnapshot, { available: true }>;
+export type Restore = NonNullable<History['restore']>;
+
+/** One place on the lane: the present, or a moment of the history. */
+export type Stop = { kind: 'now' } | { kind: 'moment'; moment: HistoryMoment; shape: Shape };
+
+export type Shape = {
+  /** Orbis and every app: the whole server can go back to it. */
+  whole: boolean;
+  /** A run for the whole server that ended before it reached every app. */
+  cutShort: boolean;
+  /** Saved on its own, before an update of that one app. */
+  single: boolean;
+  apps: string[];
+  incomplete: string[];
+  /** Apps of the whole moment before this one that a run cut short never reached. */
+  notReached: string[];
+};
+
+const byNewest = (a: HistoryMoment, b: HistoryMoment) => b.at - a.at;
+
+export function shapeOf(moment: HistoryMoment, moments: readonly HistoryMoment[]): Shape {
+  const apps = moment.apps.map(({ urn }) => urn);
+  const incomplete = moment.apps.filter(({ complete }) => !complete).map(({ urn }) => urn);
+  const run = moment.why === 'schedule' || moment.why === 'hand';
+  const cutShort = !moment.whole && run;
+  let notReached: string[] = [];
+  if (cutShort) {
+    const before = [...moments].sort(byNewest).find((other) => other.whole && other.at < moment.at);
+    notReached = before ? before.apps.map(({ urn }) => urn).filter((urn) => !apps.includes(urn)) : [];
+  }
+  return { whole: moment.whole, cutShort, single: !moment.whole && !cutShort, apps, incomplete, notReached };
+}
+
+/** The present first, then every moment, newest first. With an app only the moments that hold it. */
+export function laneStops(moments: readonly HistoryMoment[], app: string | null = null): Stop[] {
+  const shown = [...moments].sort(byNewest).filter((moment) => app === null || moment.apps.some(({ urn }) => urn === app));
+  return [{ kind: 'now' }, ...shown.map((moment) => ({ kind: 'moment' as const, moment, shape: shapeOf(moment, moments) }))];
+}
+
+/** Apps around a moment that only saved one: those of the nearest whole moment, so the desktop it shows is not empty. */
+export function appsAround(moment: HistoryMoment, moments: readonly HistoryMoment[]): string[] {
+  if (moment.whole) return moment.apps.map(({ urn }) => urn);
+  const sorted = [...moments].sort(byNewest);
+  const near = sorted.find((other) => other.whole && other.at <= moment.at) ?? [...sorted].reverse().find((other) => other.whole);
+  const own = moment.apps.map(({ urn }) => urn);
+  const around = near ? near.apps.map(({ urn }) => urn) : [];
+  return [...around, ...own.filter((urn) => !around.includes(urn))];
+}
+
+// ---------- travel ----------
+
+export const clampStop = (index: number, count: number) => Math.max(0, Math.min(count - 1, Math.round(index)));
+
+/** Up goes back in time. One page is five moments. */
+export function keyTarget(key: string, current: number, count: number): number | null {
+  const at = Math.round(current);
+  const targets: Record<string, number> = { ArrowUp: at + 1, ArrowDown: at - 1, PageUp: at + 5, PageDown: at - 5, Home: 0, End: count - 1 };
+  return key in targets ? clampStop(targets[key] as number, count) : null;
+}
+
+/** A wheel notch is one moment. A trackpad moves smoothly and lands on the nearest one when it stops. */
+export function wheelTravel(delta: { y: number; x: number; mode: number }, target: number, count: number) {
+  const main = Math.abs(delta.x) > Math.abs(delta.y) ? delta.x : delta.y;
+  if (delta.mode !== 0 || Math.abs(main) >= 50) return { target: clampStop(target - Math.sign(main), count), notch: true };
+  return { target: Math.max(-0.15, Math.min(count - 1 + 0.15, target - main / 110)), notch: false };
+}
+
+/** Where a flick lands: a little further in the direction it was thrown. */
+export const flickTarget = (position: number, velocity: number, count: number) => clampStop(position + velocity * 0.16, count);
+
+// ---------- put back ----------
+
+export type Target = { moment: string; app: string | null };
+
+export type PutBack =
+  | { step: 'what'; target: Target }
+  | { step: 'checking'; target: Target }
+  | { step: 'check-failed'; target: Target; reason: string }
+  | { step: 'ready'; target: Target; check: HistoryCheck }
+  | { step: 'expired'; target: Target; check: HistoryCheck; added?: boolean }
+  | { step: 'adding'; target: Target; check: HistoryCheck }
+  | { step: 'going'; target: Target; check: HistoryCheck }
+  | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string }
+  | { step: 'started'; target: Target; check: HistoryCheck };
+
+export type PutBackEvent =
+  | { type: 'choose'; target: Target }
+  | { type: 'check' }
+  | { type: 'checked'; check: HistoryCheck; now: number }
+  | { type: 'check-failed'; reason: string }
+  | { type: 'tick'; now: number }
+  | { type: 'confirm'; now: number; addFirst: boolean; operator: boolean }
+  | { type: 'added'; now: number }
+  | { type: 'refused'; reason: string }
+  | { type: 'started' }
+  | { type: 'stop-adding' };
+
+/** What the server answers when the check is too old. */
+export const CHECK_AGAIN = 'Check again what would be replaced.';
+
+const sameTarget = (check: HistoryCheck, target: Target) => check.moment === target.moment && (check.app ?? null) === target.app;
+
+export function putBack(state: PutBack, event: PutBackEvent): PutBack {
+  const { target } = state;
+  const check = 'check' in state ? state.check : null;
+  switch (event.type) {
+    case 'choose':
+      return state.step === 'going' || state.step === 'adding' || state.step === 'started' ? state : { step: 'what', target: event.target };
+    case 'check':
+      return ['what', 'check-failed', 'expired', 'refused', 'ready'].includes(state.step) ? { step: 'checking', target } : state;
+    case 'checked':
+      if (state.step !== 'checking' || !sameTarget(event.check, target)) return state;
+      return event.check.until > event.now ? { step: 'ready', target, check: event.check } : { step: 'expired', target, check: event.check };
+    case 'check-failed':
+      return state.step === 'checking' ? { step: 'check-failed', target, reason: event.reason } : state;
+    case 'tick':
+      return state.step === 'ready' && state.check.until <= event.now ? { step: 'expired', target, check: state.check } : state;
+    case 'confirm':
+      if (state.step !== 'ready' || !event.operator) return state;
+      if (state.check.until <= event.now) return { step: 'expired', target, check: state.check };
+      return { step: target.app === null && event.addFirst ? 'adding' : 'going', target, check: state.check };
+    case 'added':
+      if (state.step !== 'adding') return state;
+      return state.check.until > event.now
+        ? { step: 'going', target, check: state.check }
+        : { step: 'expired', target, check: state.check, added: true };
+    case 'stop-adding':
+      return state.step === 'adding' ? { step: 'ready', target, check: state.check } : state;
+    case 'refused':
+      if (state.step !== 'going' && state.step !== 'adding') return state;
+      if (event.reason === CHECK_AGAIN && check) return { step: 'expired', target, check };
+      return { step: 'refused', target, check, reason: event.reason };
+    case 'started':
+      return state.step === 'going' ? { step: 'started', target, check: state.check } : state;
+  }
+}
+
+export const startPutBack = (target: Target): PutBack => ({ step: 'what', target });
+
+/** Whether the sheet may close now. While Orbis is asked to go back, the answer has to arrive first. */
+export const canClose = (state: PutBack) => state.step !== 'going';
+
+export const canConfirm = (state: PutBack, operator: boolean, now: number) => operator && state.step === 'ready' && state.check.until > now;
+
+/** The choices a moment offers. A whole moment can go back as a whole or one app at a time. */
+export function targetsOf(stop: Stop, scope: string | null): Target[] {
+  if (stop.kind !== 'moment') return [];
+  const { moment, shape } = stop;
+  if (scope) return shape.apps.includes(scope) ? [{ moment: moment.id, app: scope }] : [];
+  const apps = moment.apps.filter(({ complete }) => complete).map(({ urn }) => ({ moment: moment.id, app: urn }));
+  return shape.whole ? [{ moment: moment.id, app: null }, ...apps] : apps;
+}
+
+/** What the sheet starts with: the scoped app, the app a single moment saved, or the whole server. */
+export function firstTarget(stop: Stop, scope: string | null): Target | null {
+  const targets = targetsOf(stop, scope);
+  return targets[0] ?? null;
+}
+
+/** The apps a whole moment would put back, and those it leaves as they are because they are not complete there. */
+export function replacedApps(check: HistoryCheck) {
+  return {
+    replaces: check.apps.filter(({ complete, empty, replaces }) => complete && !empty && replaces),
+    returns: check.apps.filter(({ complete, empty, replaces }) => complete && !empty && !replaces),
+    left: check.apps.filter(({ complete, empty }) => !complete || empty),
+  };
+}
+
+export const restoreRunning = (restore: Restore | null | undefined) => restore?.status === 'running';
