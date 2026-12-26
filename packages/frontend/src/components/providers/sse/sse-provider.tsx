@@ -126,7 +126,7 @@ export const SSEProvider = ({ children }: PropsWithChildren) => {
         toast[kind](
           (item) => (
             <AppNotification
-              message={t(key, { id: knownAppName(queryClient, appUrn) ?? appName })}
+              message={(name) => t(key, { id: name ?? knownAppName(queryClient, appUrn) ?? appName })}
               reason={kind === 'error' ? error?.slice(0, 2000) : undefined}
               event={event}
               urn={appUrn}

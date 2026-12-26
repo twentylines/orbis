@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { appLifecycleGetUnfinishedUpdateOptions } from '@/api-client/@tanstack/react-query.gen';
 import { appLifecycleFinishUpdate } from '@/api-client/sdk.gen';
 import type { UnfinishedUpdateDto } from '@/api-client/types.gen';
+import { AskError } from '@/components/error-details/ask-error';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { Button } from '@/components/ui/Button';
 import { appMutationInvalidation } from '@/desktop/app-event-cache';
@@ -86,12 +87,7 @@ export function UnfinishedUpdate(props: Props) {
     <section className="app-job-progress" aria-label="Unfinished update">
       <div className="app-job-copy">
         <strong>This update did not finish</strong>
-        {unfinished.error ? (
-          <ErrorDetails
-            error={unfinished.error}
-            context={{ action: `Update ${props.name}`, app: props.appUrn, taskId: unfinished.requestId ?? undefined }}
-          />
-        ) : null}
+        {unfinished.error ? <ErrorDetails error={unfinished.error} /> : null}
         <span>
           {unfinished.keep ? (
             <>
@@ -108,6 +104,13 @@ export function UnfinishedUpdate(props: Props) {
       </div>
       <div className="app-job-control">
         <UpdateChoices {...props} unfinished={unfinished} />
+        {unfinished.error ? (
+          <AskError
+            className="btn btn-secondary"
+            error={unfinished.error}
+            context={{ action: `Update ${props.name}`, app: props.appUrn, taskId: unfinished.requestId ?? undefined }}
+          />
+        ) : null}
       </div>
     </section>
   );
