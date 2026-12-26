@@ -86,10 +86,11 @@ export async function installedId(api: AgentApi, wanted: unknown) {
     if (new RegExp(app.pattern).test(wanted)) return wanted;
     throw new ToolError('Use an installed app name or a name:store id from list_apps.');
   }
-  const { installed } = (await api.get('/apps/installed')) as { installed: InstalledApp[] };
+  const { installed, omitted } = (await api.get('/apps/installed')) as { installed: InstalledApp[]; omitted?: number };
   return findApp(
     wanted,
     installed.map(({ info }) => ({ id: String(info.urn), name: String(info.name) })),
+    omitted,
   ).id;
 }
 const dockerApp = { type: 'string', pattern: '^[a-f0-9]{64}$', description: 'Id from list_docker_apps' } as const;

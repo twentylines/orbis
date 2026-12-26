@@ -1,6 +1,5 @@
 import { Optional } from '@nestjs/common';
 import { AssistantOverview } from './assistant-overview';
-import { installedResult } from '../agent-access/app-ports';
 import type { DashboardSession } from '../agent-access/agent-tickets';
 import { ThemePublishingService } from '../themes/theme-publishing.service';
 import { publicationFor } from './assistant-publication';
@@ -9,7 +8,8 @@ import { AssistantRollout, healthy, interrupts } from './assistant-rollout';
 import { ClusterStateService } from '../cluster/cluster-state.service';
 import { pairingId } from '../cluster/cluster-certificate';
 import { AssistantPeer, type PeerPlan, type PeerResult, privatePlan, servers } from './assistant-peer';
-import { AssistantRunner, previewResult } from './assistant-runner';
+import { AssistantRunner, parsed, previewResult } from './assistant-runner';
+import { DiskMeasurements } from './assistant-storage';
 import { showView } from './assistant-view';
 import { ContextMeter, estimate, nextContext, canCompact, prepare, windowSize } from './assistant-context';
 import { protectOutput } from '@/common/private-output';
@@ -24,7 +24,7 @@ import { answerRequest, requestPart, setupGuide, stepsPart } from './assistant-d
 import { Secrets } from './assistant-secrets';
 import { ForbiddenException } from '@nestjs/common';
 import { isPower, powerPlan } from './assistant-power';
-import { hostJob, jobStatus, jobTool } from './assistant-jobs';
+import { hostJob, jobStatus, jobTool, taskResult } from './assistant-jobs';
 import { MarketplaceService } from '../marketplace/marketplace.service';
 import { appearance, applied, isReview } from './assistant-appearance';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -44,6 +44,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, type OnModuleDestroy } from '@nestjs/common';
 import type {
   AssistantAction,
+  AssistantLook,
   AssistantFavourite,
   AssistantRequest,
   AssistantMode,
@@ -83,7 +84,7 @@ import {
   maximumConversation,
   maximumConversations,
 } from './assistant-store';
-import { describeReview, draftOf, lookOf, titleOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
+import { describeReview, draftOf, lookOf, planName, programHint, programProblem, programs, rules } from './assistant-text';
 
 const atOnce = 2;
 const maximumAnswer = 200_000;
@@ -1220,7 +1221,17 @@ export class AssistantService implements OnModuleDestroy {
       if (stop.signal.aborted) throw new ToolError('The answer has ended.');
       if (++looks > maximumLooks) throw new ToolError('Reading limit reached. Ask again to continue.');
     };
-    let measured: unknown;
+    const measured = new DiskMeasurements();
+    const record = (look: AssistantLook) => {
+      const seen = isAppTool(look.tool ?? '')
+        ? -1
+        : message.parts.findIndex(
+            (part) =>
+              part.type === 'tool' && part.tool === look.tool && part.server?.id === look.server?.id && part.subject?.app === look.subject?.app,
+          );
+      if (seen >= 0) message.parts[seen] = look;
+      else if ((run.previous?.looks ?? 0) + message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
+    };
     const began = new Map<string, number>();
     const placeOf = (tool: string, input: Record<string, unknown>) => `${tool} ${input.app ?? ''}`;
     const person = {
@@ -1284,7 +1295,9 @@ export class AssistantService implements OnModuleDestroy {
         if ('read' in response) {
           this.logger.info(`${audit} — read.`);
           const read = secrets.mask(response.read, true);
-          message.parts.push({ type: 'tool', tool, title: titleOf(tool), server: { id: peer.id, name: peer.name }, read: previewResult(read, 4000) });
+          const server = { id: peer.id, name: peer.name };
+          if (tool === 'disk_use') measured.add(parsed(read), server);
+          record({ ...lookOf(tool, input, undefined), server, read: previewResult(read, 4000) });
           await this.save(conversation);
           return read;
         }
@@ -1314,7 +1327,7 @@ export class AssistantService implements OnModuleDestroy {
           era,
           plan: powerPlan(),
           personal,
-          remote: { id: peer.id, pairing, access, binding },
+          remote: { id: peer.id, pairing, access, binding, requiresConfirmation: response.requiresConfirmation !== false },
         };
         this.logger.info(`${audit} — planned.`);
         return this.offer(run, card, suggestion);
@@ -1356,7 +1369,7 @@ export class AssistantService implements OnModuleDestroy {
         }
         if (name === 'show_view') {
           conversation.secrets ??= new Secrets();
-          const result = showView(message, input, conversation.secrets, measured);
+          const result = showView(message, input, conversation.secrets, measured.get(input));
           run.meter?.add(JSON.stringify(input));
           await this.save(conversation);
           return result;
@@ -1421,7 +1434,7 @@ export class AssistantService implements OnModuleDestroy {
           changed.next();
           return;
         }
-        if (tool === 'disk_use') measured = value;
+        if (tool === 'disk_use') measured.add(value);
         if (tool === 'open_app' && isRecord(value) && value.requested === true && typeof value.app === 'string') {
           message.parts.push({
             type: 'tool',
@@ -1435,11 +1448,7 @@ export class AssistantService implements OnModuleDestroy {
         const look = lookOf(tool, input, value);
         const start = began.get(placeOf(tool, input));
         if (start !== undefined) look.took = Date.now() - start;
-        const seen = isAppTool(tool)
-          ? -1
-          : message.parts.findIndex((part) => part.type === 'tool' && part.tool === tool && part.subject?.app === look.subject?.app);
-        if (seen >= 0) message.parts[seen] = look;
-        else if ((run.previous?.looks ?? 0) + message.parts.filter((part) => part.type === 'tool').length < maximumLooks) message.parts.push(look);
+        record(look);
         const plan = isRecord(value) ? (value.planId ?? value.reviewId) : undefined;
         if (isRecord(value) && typeof plan === 'string') reviews.set(plan, describeReview(tool, input, value));
         changed.next();
@@ -1700,11 +1709,7 @@ ${JSON.stringify({ requested, outcomes })}`;
             await this.rollout.finish(action.id);
           }
           action.state = task.status === 'succeeded' ? 'done' : task.status === 'unconfirmed' ? 'unsure' : 'failed';
-          action.result = hideSecretLines(conversation.secrets?.capture(task.error ?? '') || `Task ${taskId} ${task.status}.`);
-          if (action.state === 'done' && 'appUrn' in task && (suggestion.tool === 'install_app' || task.portChanges?.length)) {
-            const result = await installedResult(this.api(port, conversation.userId), task).catch(() => undefined);
-            if (result) action.result = hideSecretLines(result).slice(0, 4000);
-          }
+          action.result = await taskResult(() => this.api(port, conversation.userId), followed, taskId, task, conversation.secrets);
           delete action.isTask;
           suggestion.stage = 'resume';
           await this.save(conversation);
@@ -1795,7 +1800,7 @@ ${JSON.stringify({ requested, outcomes })}`;
           answer = { state: 'unsure', result: 'The paired server could not confirm the outcome. Check there before retrying.' };
         failures = 0;
         card.state = answer.state;
-        card.result = answer.result;
+        card.result = answer.result && conversation.secrets ? conversation.secrets.mask(answer.result, true) : answer.result;
         const changed = !sameJson(card.progress, answer.progress);
         card.progress = answer.progress;
         if (answer.state !== 'running') {

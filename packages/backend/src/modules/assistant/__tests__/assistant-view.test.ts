@@ -79,3 +79,18 @@ it('refuses a disk that was not measured and a view without anything to draw', (
   expect(() => show({ disks: [disk] }, '/mnt')).toThrow('Use one of /.');
   expect(() => show({ disks: [disk] }, '/', { storage: undefined })).toThrow('Write a template');
 });
+
+it.each([{ categories: [] }, { reasons: [] }, { folders: [] }, { folders: [], categories: [], reasons: [] }])(
+  'draws the measured totals without %j',
+  (fields) => {
+    const { shown } = show({ disks: [{ ...disk, ...fields }] });
+    expect(shown).toContain('786 GB used');
+    if (fields.folders && !fields.categories) expect(shown).toContain('Docker images');
+  },
+);
+
+it('draws a totals-only reading from an older Host', () => {
+  const { shown } = show({ partial: true, disks: [{ mount: '/', sizeBytes: 100 * GB, usedBytes: 18 * GB }] });
+  expect(shown).toContain('18 GB used of 100 GB');
+  expect(shown).toContain('Measuring stopped early');
+});
