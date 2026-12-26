@@ -13,6 +13,7 @@ import {
   suggest,
   tokens as themeTokens,
 } from './registry.js';
+import { isPublicName, type Uses } from './uses.js';
 
 export type CssOptions = {
   file?: string;
@@ -27,6 +28,8 @@ export type CssOptions = {
   id?: string;
   /** Colour schemes of theme.json, for :root[scheme="name"]. */
   schemes?: Iterable<string>;
+  /** "uses" of theme.json. Rules that name something of a newer engine are left out. */
+  uses?: Uses;
 };
 export type CheckedCss = { messages: Message[]; css: string; assets: string[]; parts: string[] };
 
@@ -141,6 +144,8 @@ export function checkCss(source: string, options: CssOptions = {}): CheckedCss {
     api,
     classes: new Set(options.classes),
     schemes: new Set(options.schemes),
+    uses: options.uses ?? new Map(),
+    leftOut: false,
     assets: options.assets ? new Set(options.assets) : null,
     scope: options.scope,
     used,
@@ -198,6 +203,12 @@ function familyName(value: readonly Token[]) {
   return value.every(({ type }) => type === 'ident' || type === 'space') ? writeTokens(value).toLowerCase() : '';
 }
 
+function away(name: string, context: Context) {
+  if (context.uses.get(name) !== false) return false;
+  context.leftOut = true;
+  return true;
+}
+
 const pointedAt = /:(?:hover|active|focus|focus-visible)(?![\w-])[^,]*::(?:before|after)/;
 const reveals = /(?:^|;)(?:opacity:(?!0(?:;|$))|visibility:visible|display:(?!none))/;
 const noTooltips = 'Orbis has no hover tooltips.';
@@ -207,6 +218,9 @@ type Context = {
   api: number;
   classes: Set<string>;
   schemes: Set<string>;
+  uses: Uses;
+  /** The selector being read names something this engine does not have. */
+  leftOut: boolean;
   assets: Set<string> | null;
   scope?: string;
   used: Set<string>;
@@ -289,9 +303,10 @@ function checkRules(list: readonly Token[], context: Context, top: boolean): str
         rootOnly: selector?.root === true,
         pseudo: selector?.pseudo === true,
         pointed,
+        absent: selector?.css === '',
       });
       if (pointed && reveals.test(declarations)) context.revealed.push(place);
-      if (selector && declarations) {
+      if (selector?.css && declarations) {
         const written = [selector.css];
         for (context.variant = 1; context.variant < variants(prelude, context.api); context.variant++)
           written.push(checkSelectors(prelude, context, [])?.css ?? '');
@@ -385,8 +400,9 @@ function checkSelectors(list: Token[], context: Context, subjects: string[]) {
     const written: string[] = [];
     let subject: string | undefined;
     let own = false;
+    context.leftOut = false;
     for (const [index, compound] of compounds.entries()) {
-      const result = checkCompound(compound, context, index === compounds.length - 1);
+      const result: ReturnType<typeof checkCompound> = checkCompound(compound, context, index === compounds.length - 1);
       if (!result) return null;
       if (result.root) {
         if (compounds.length > 1 && index > 0) {
@@ -404,6 +420,8 @@ function checkSelectors(list: Token[], context: Context, subjects: string[]) {
       if (piece?.[2] && around?.startsWith(`[part~="${piece[1]}"]`)) written[written.length - 1] = around + piece[2];
       else written.push(result.css);
     }
+    // One selector less leaves the rest of the rule. Everything about it has been checked.
+    if (context.leftOut) continue;
     if (subject) subjects.push(subject);
     const only = compounds.length === 1 && !subject && !own;
     if (only) css.push(context.scope ? (written[0] === ':root' ? context.scope : `${written[0]} ${context.scope}`) : (written[0] ?? ':root'));
@@ -482,7 +500,7 @@ function checkCompound(
         }
         const known = currentName('part', value.value, api);
         const info = partInfo(known);
-        if (!info) {
+        if (!info && !away(value.value, context)) {
           const near = suggest(value.value, Object.keys(parts));
           report(
             value,
@@ -497,7 +515,7 @@ function checkCompound(
           return null;
         }
         part = known;
-        context.usedParts.add(known);
+        if (info) context.usedParts.add(known);
       }
       continue;
     }
@@ -638,14 +656,15 @@ function checkStates(list: Token[], part: string | undefined, context: Context) 
   return inside.length === 5 && is(inside[2], '=') ? checkState(name, inside[3], part, context) : null;
 }
 
-function checkState(name: Token, value: Token | undefined, part: string | undefined, { report, api }: Context) {
+function checkState(name: Token, value: Token | undefined, part: string | undefined, context: Context) {
+  const { report, api } = context;
   if (name.value === 'page' && value) {
     const known = currentName('module', value.value, api);
-    if (part && !placed.has(part)) {
+    if (partInfo(part ?? '') && !placed.has(part ?? '')) {
       report(name, `"${part}" does not know which page it belongs to.`, `Write [part="page"][page="${value.value}"] [part="${part}"].`);
       return null;
     }
-    if ((pages as readonly string[]).includes(known) || Object.hasOwn(modules, known)) return `[data-page="${known}"]`;
+    if ((pages as readonly string[]).includes(known) || Object.hasOwn(modules, known) || away(value.value, context)) return `[data-page="${known}"]`;
     const near = suggest(value.value, [...pages, ...Object.keys(modules)]);
     report(value, `There is no page called "${value.value}".`, near ? `Did you mean "${near}"?` : `Pages are ${pages.join(', ')}.`, 'compatibility');
     return null;
@@ -655,7 +674,10 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
     report(name, `[${name.value}] needs a part.`, `Write [part="..."][${name.value}].`);
     return null;
   }
-  const allowed: readonly string[] = partInfo(part)?.states ?? [];
+  const info = partInfo(part);
+  const allowed: readonly string[] = info?.states ?? [];
+  // What a part of a newer engine can be is not known here, only that the name means something.
+  if (!value && !allowed.includes(known) && (away(name.value, context) || (!info && isPublicName(name.value, api)))) return `[data-${name.value}]`;
   if (value || !allowed.includes(known)) {
     report(
       name,
@@ -670,7 +692,15 @@ function checkState(name: Token, value: Token | undefined, part: string | undefi
   return states[known as keyof typeof states];
 }
 
-type Target = { subjects: readonly string[]; rootOnly: boolean; pseudo: boolean; pointed?: boolean; allowed?: Set<string>; font?: boolean };
+type Target = {
+  subjects: readonly string[];
+  rootOnly: boolean;
+  pseudo: boolean;
+  pointed?: boolean;
+  absent?: boolean;
+  allowed?: Set<string>;
+  font?: boolean;
+};
 
 function checkDeclarations(list: Token[], context: Context, target: Target) {
   const { report } = context;
@@ -711,6 +741,9 @@ function checkDeclarations(list: Token[], context: Context, target: Target) {
   return output.join(';');
 }
 
+const isAbsentToken = (name: string, { uses, api }: Context) =>
+  uses.get(name) === false && !Object.hasOwn(shellValues, name) && !Object.hasOwn(themeTokens, currentName('token', name, api));
+
 function customName(name: string, { api, prefix }: Context) {
   const short = currentName('token', name.slice(2), api);
   if (Object.hasOwn(shellValues, name.slice(2))) return `--orbis-${name.slice(2)}`;
@@ -744,6 +777,7 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
     return null;
   }
   const checked: Token[] = [];
+  let leftOut: boolean = custom && isAbsentToken(name.slice(2), context);
   for (const [index, token] of value.entries()) {
     if (token.type === 'mark' && '{}<>@;'.includes(token.value)) {
       report(token, `"${token.value}" does not belong in a value.`, 'Remove it.');
@@ -772,6 +806,13 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
       continue;
     }
     if (token.type === 'ident' && token.value.startsWith('--')) {
+      // With a value of its own behind the comma, the browser takes that one.
+      leftOut ||=
+        isAbsentToken(token.value.slice(2), context) &&
+        !is(
+          value.slice(index + 1).find(({ type }) => type !== 'space'),
+          ',',
+        );
       checked.push({ ...token, value: customName(token.value, context) });
       continue;
     }
@@ -789,7 +830,7 @@ function checkDeclaration(property: Token, value: Token[], context: Context, tar
     report(property, 'The brackets in this value do not match.', 'Count ( and ).');
     return null;
   }
-  if (!checkMeaning(name, property, value, context, target)) return null;
+  if (!checkMeaning(name, property, value, context, target) || leftOut) return null;
   const written = name.startsWith('animation')
     ? renameKeyframes(checked, context)
     : name === 'font-family' || name === 'font' || custom
@@ -830,7 +871,7 @@ function checkAsset(token: Token, { report, assets, used }: Context, types: read
   return path;
 }
 
-function checkMeaning(name: string, property: Token, value: Token[], context: Context, { subjects, pseudo, pointed }: Target): boolean {
+function checkMeaning(name: string, property: Token, value: Token[], context: Context, { subjects, pseudo, pointed, absent }: Target): boolean {
   const { report } = context;
   const words = value.filter(({ type }) => type === 'ident').map((token) => token.value.toLowerCase());
   const number = value.length === 1 && value[0]?.type === 'number' ? Number(value[0].value) : null;
@@ -864,7 +905,7 @@ function checkMeaning(name: string, property: Token, value: Token[], context: Co
   if (name.startsWith('transition') && value.some((token) => (seconds(token) ?? 0) > limits.animationSeconds))
     return fail(`This change takes longer than ${limits.animationSeconds} seconds.`, 'Use less than a second, for example 0.2s.');
   if (name === 'animation') {
-    const mayRepeat = subjects.length > 0 && subjects.every((subject) => endless.has(subject));
+    const mayRepeat = absent || (subjects.length > 0 && subjects.every((subject) => endless.has(subject)));
     if (value.some((token) => token.type === 'function' && !['cubic-bezier', 'steps', 'linear'].includes(token.value)))
       return fail('The length of an animation has to be a plain number.', 'Write for example 0.3s.');
     for (const item of splitAt(value, ',')) {

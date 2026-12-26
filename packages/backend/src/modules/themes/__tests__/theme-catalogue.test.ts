@@ -186,6 +186,27 @@ it('says that a theme needs a newer Orbis', async () => {
   await expect(service.install('lake', wanted())).rejects.toThrow('Theme lake cannot be installed. It needs a newer Orbis. Update Orbis first.');
 });
 
+it('offers a theme with names of a newer engine only to an Orbis that can leave them out', async () => {
+  const json = { api: '1.2', id: 'hills', name: 'Hills', version: '1.1.0', uses: { '1.99': ['lane.map'] } };
+  const css = '[part="lane.map"] { color: red } [part="card"] { color: red }';
+  const files = folder('hills', '1.1.0', { 'theme.json': JSON.stringify(json), 'theme.css': css });
+  await addVersion(catalogue, shop, files, { date: '2026-12-25' });
+  await publish();
+  expect(catalogue.themes[0]?.versions.map(({ version, engine }) => [version, engine])).toEqual([
+    ['1.0.0', '1.0'],
+    ['1.1.0', '1.3'],
+  ]);
+  const { store, service } = start();
+  expect((await service.details('hills')).newest).toMatchObject({ version: '1.1.0', engine: '1.3', state: 'works' });
+  await service.install('hills', wanted('1.1.0'));
+  await store.choose(7, { theme: 'hills' });
+  const [theme] = (await store.installed()).themes;
+  const loaded = theme && (await store.load(theme));
+  if (!loaded || 'reason' in loaded) throw new Error('not loaded');
+  expect(loaded.css).toContain('card');
+  expect(loaded.css).not.toContain('lane');
+});
+
 it('switches off what the store withdraws, only for themes that came from it, and back on', async () => {
   const first = start();
   await first.service.install('hills', wanted());

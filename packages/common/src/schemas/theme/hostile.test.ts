@@ -346,6 +346,159 @@ it('gives only known pieces for any mixture of tags', () => {
   }
 });
 
+const newer = [
+  ...[
+    'script',
+    'iframe',
+    'object',
+    'svg',
+    'a',
+    'style',
+    'title',
+    'src',
+    'href',
+    'srcdoc',
+    'onclick',
+    'onerror',
+    'constructor',
+    'toString',
+    'body',
+    'x',
+    'y',
+  ],
+  ...['url', 'image-set', 'position', 'fixed', 'all', 'import', 'root', 'window.title', 'window.controls', 'windows', 'card', 'dial', 'spin', 'glow'],
+];
+const uses = new Map(newer.map((name) => [name, false]));
+const usingNewer = (files: Record<string, string>) =>
+  checkFolder(
+    new Map(
+      Object.entries({ 'theme.json': JSON.stringify({ ...JSON.parse(plain.manifest), uses: { '1.9': newer } }), ...files }).map(([path, text]) => [
+        path,
+        new TextEncoder().encode(text),
+      ]),
+    ),
+  );
+
+it('refuses with "uses" what it refuses without, also inside what is left out', () => {
+  expect(usingNewer({}).ok).toBe(true);
+  expect(
+    usingNewer({ 'templates/page.home.html': '<part name="dial" spin="1"><p>a</p></part>', 'theme.css': '[part="dial"] { color: red }' }).ok,
+  ).toBe(true);
+  const places = ['', '<part name="dial">', '<if uses="dial">', '<if data="x" is="y">', '<repeat items="glow">'];
+  const placed = (place: string, piece: string) => {
+    const tag = /^<(\w+)/.exec(place)?.[1];
+    return `${place}${piece}${tag ? `</${tag}>` : ''}`;
+  };
+  for (const place of places) expect(usingNewer({ 'templates/page.home.html': placed(place, '<p class="a">a</p>') }).ok, place).toBe(true);
+  for (const piece of [
+    '<script>alert(1)</script>',
+    '<iframe src="x"></iframe>',
+    '<object data="x"></object>',
+    '<svg onload="x"></svg>',
+    '<a href="javascript:alert(1)">a</a>',
+    '<style>body{}</style>',
+    '<x></x>',
+    '<p onclick="x">a</p>',
+    '<p style="color:red">a</p>',
+    '<p title="a">a</p>',
+    '<p spin="1">a</p>',
+    '<part name="button" action="search" onclick="x">a</part>',
+    '<part name="button" action="search" title="a">a</part>',
+    '<part name="button" action="search" style="a">a</part>',
+    '<part name="button" action="search" srcdoc="a">a</part>',
+    `<img src="${address}" alt="">`,
+    '<img src="assets/../x.png" alt="">',
+    '<img src="assets/gone.png" alt="">',
+    '<img src="x" onerror="x" alt="">',
+    '<p class="a{b">a</p>',
+    '<p>&constructor;</p>',
+    '<part name="__proto__"/>',
+    '<module name="hasOwnProperty"/>',
+    '<repeat items="valueOf">a</repeat>',
+    '<p>{hasOwnProperty}</p>',
+    '<',
+  ])
+    for (const place of places) {
+      const source = placed(place, piece);
+      expect(usingNewer({ 'templates/page.home.html': source }).ok, source).toBe(false);
+    }
+  for (const rule of [
+    `[part="dial"] { background: url(${address}) }`,
+    '[part="dial"] { background: url(assets/gone.png) }',
+    '[part="dial"] { position: fixed }',
+    '[part="dial"] { z-index: 99999 }',
+    '[part="dial"] { all: unset }',
+    '[part="dial"] { color: red !important }',
+    `[part="dial"] { background: image-set("${address}" 1x) }`,
+    '[part="dial"] * { color: red }',
+    '[part="dial"] body { color: red }',
+    '[part="dial"], body { color: red }',
+    '[part="dial"] .gone { color: red }',
+    '[part="dial"]:has(a) { color: red }',
+    '[part="dial"], [part="button"] { display: none }',
+    '[part="card"], [part="dial"] { animation: a 1s infinite }',
+    ':root { color: var(--glow) }',
+    'x { color: red }',
+    '@import "x";',
+    '@layer x { }',
+  ])
+    expect(usingNewer({ 'theme.css': `${rule}\n@keyframes a { from { opacity: 0 } }` }).ok, rule).toBe(false);
+  for (const file of ['run.js', 'x.html', 'templates/script.js', 'templates/../dial.html', 'templates/gone.html', 'dial.svg'])
+    expect(usingNewer({ [file]: 'a' }).ok, file).toBe(false);
+  expect(usingNewer({ 'templates/dial.html': '<part name="dial">{x}</part>' }).ok).toBe(true);
+  expect(usingNewer({ 'templates/dial.html': '<script>x</script>' }).ok).toBe(false);
+  for (const more of [
+    { id: 'orbis' },
+    { api: 9 },
+    { version: 'x' },
+    { website: 'javascript:x' },
+    { icons: { dial: address } },
+    { sounds: { dial: '../x.mp3' } },
+  ])
+    expect(
+      usingNewer({ 'theme.json': JSON.stringify({ ...JSON.parse(plain.manifest), uses: { '1.9': newer }, ...more }) }).ok,
+      JSON.stringify(more),
+    ).toBe(false);
+});
+
+it('never loses what a person needs to something left out', () => {
+  const frame = (inside: string) => usingNewer({ 'templates/window.html': inside });
+  const title = '<part name="window.title">{window.title}</part><part name="window.controls"/><slot name="page"/>';
+  expect(frame(title).messages.filter(({ level }) => level === 'error')).toEqual([]);
+  expect(frame(`<part name="dial">${title}</part>`).ok).toBe(false);
+  expect(frame(title.replace('window.title"', 'window.title" spin="1"')).ok).toBe(false);
+  expect(frame(`<if uses="dial"><part name="dial">${title}</part></if><if uses="dial" not><div>${title}</div></if>`).ok).toBe(true);
+  expect(usingNewer({ 'templates/shell.html': '<slot name="windows"/><part name="button" action="open-page" target="dial">a</part>' }).ok).toBe(
+    false,
+  );
+  const { ok, messages } = usingNewer({
+    'templates/startup.html': '<if uses="dial" not><scene seconds="9">a</scene></if><if uses="glow" not><scene seconds="9">b</scene></if>',
+  });
+  expect(ok).toBe(false);
+  expect(messages.map(({ message }) => message)).toContainEqual(expect.stringContaining('last longer'));
+});
+
+it('writes nothing dangerous for any mixture with names of a newer engine', () => {
+  const tags = [
+    ...tagPieces,
+    '<part name="dial">',
+    '<part name="dial" spin="1"/>',
+    '<if uses="dial" not>',
+    '<if uses="dial">',
+    '<if data="x" not>',
+    '<part name="x"',
+    '{dial}',
+  ];
+  const styles = [...cssPieces, '[part="dial"]', '[part="card"][spin]', '[dial]', '--glow:red', 'var(--glow)', ':not([spin])', '[part="dial"],'];
+  for (let seed = 1; seed <= 4000; seed++) {
+    const source = mix(tags, seed, 40);
+    inspect(timed(source, () => checkTemplate(source, seed % 2 ? 'page.home' : 'shell', { uses })).nodes);
+    const css = `[part="card"]${mix(styles, seed, 3)}{${mix(styles, seed + 1, 4)};color:red}`;
+    const found = escapes(timed(css, () => checkCss(css, { scope, id: 'test', classes: ['box'], uses })).css);
+    if (found.length) throw new Error(`${found[0]}\nseed ${seed}: ${css}`);
+  }
+});
+
 it('answers for any broken manifest', () => {
   const pieces = [
     '{',
@@ -400,6 +553,15 @@ it.each(modules)(
       sizes: [large],
     });
     timed(value, () => checkFolder(new Map([['theme.json', new TextEncoder().encode(value)]])));
+    timed(large, () => usingNewer({ 'theme.css': `[part="dial"]{color:${large}}`, 'templates/page.home.html': `<part name="dial">${large}` }));
+    const names = JSON.stringify({
+      api: 1,
+      id: 'x',
+      name: 'x',
+      version: '1.0.0',
+      uses: { [large]: [large], '1.9': [large, ...large.slice(0, 5000)] },
+    });
+    timed(names, () => checkFolder(new Map([['theme.json', new TextEncoder().encode(names)]])));
   },
   60_000,
 );

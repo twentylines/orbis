@@ -10,7 +10,7 @@ export const contractVersion = 1;
  * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
  * A name that is removed or means something else raises `contractVersion`, the main number.
  */
-export const engineVersion = `${contractVersion}.2`;
+export const engineVersion = `${contractVersion}.3`;
 
 export type Engine = { main: number; minor: number };
 export function readEngine(written: string | number): Engine | null {
@@ -19,6 +19,9 @@ export function readEngine(written: string | number): Engine | null {
 }
 export const engineHere = readEngine(engineVersion) as Engine;
 export const isNewer = (left: Engine, right: Engine = engineHere) => left.main > right.main || (left.main === right.main && left.minor > right.minor);
+
+/** The first engine that reads "uses" in theme.json. The ones before it take every name in it for a mistake, so a store must not offer them such a theme. */
+export const usesEngine = '1.3';
 
 export type ValueType =
   | 'text'

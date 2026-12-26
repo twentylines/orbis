@@ -36,8 +36,8 @@ afterEach(() => {
 });
 
 let serverName = 'Attic';
-const arrange = (template: string) => {
-  const { nodes, messages } = checkTemplate(template, 'page.settings');
+const arrange = (template: string, uses = new Map<string, boolean>()) => {
+  const { nodes, messages } = checkTemplate(template, 'page.settings', { uses });
   expect(messages).toEqual([]);
   return createPageArrangement('settings', nodes, () => undefined);
 };
@@ -95,6 +95,18 @@ test('a template orders, groups and opens modules, and what it leaves out is und
       .filter((id) => !['security', 'about', 'general', 'time-machine'].includes(id))
       .sort(),
   );
+});
+
+test('a page made for a newer Orbis shows everything else, and its other half where a name is missing', () => {
+  const template = `
+    <part name="lane.map"><p>Map</p></part>
+    <if uses="lane.map" not><p>{server.name} without a map</p></if>
+    <module name="settings.security"/>`;
+  const view = render(<Settings arrangement={arrange(template, new Map([['lane.map', false]]))} />, { wrapper: MemoryRouter });
+  const root = view.container.querySelector('.page-arrangement') as HTMLElement;
+  expect(root.textContent).toContain('Attic without a map');
+  expect(root.textContent).not.toContain('Map');
+  expect(root.querySelector('[data-module="security"]')?.closest('.page-more')).toBeNull();
 });
 
 test.each([

@@ -14,6 +14,7 @@ import {
   pages,
   presentation as choices,
   readEngine,
+  usesEngine,
   shellLists,
   sounds as knownSounds,
   suggest,
@@ -40,6 +41,8 @@ import {
   type WidgetTint,
   type WindowBar,
 } from './registry.js';
+import { isThemeName } from './template.js';
+import type { Uses } from './uses.js';
 import { type AttentionRule, readAttention, widgetNames } from './widget-names.js';
 import { readWidgetSource, type WidgetSource } from './widget-source.js';
 
@@ -74,6 +77,8 @@ export type Description = {
   changes: Change[];
 };
 export type ThemeManifest = Description & {
+  /** Names of newer engines by the engine that has them. Where one is not there, what names it is left out. */
+  uses?: Record<string, string[]>;
   tokens: Tokens;
   dark: Tokens;
   presentation: Presentation;
@@ -132,6 +137,7 @@ const describing = [
 const fieldsOf: Record<FolderKind, readonly string[]> = {
   theme: [
     ...describing,
+    'uses',
     'tokens',
     'dark',
     'presentation',
@@ -153,7 +159,20 @@ export const placeOfStart: Place = { line: 1, column: 1 };
 export const isId = (id: string) => id.length <= 60 && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(id);
 export const folderFile = (kind: FolderKind) => `${kind}.json`;
 
-type CheckedManifest<Manifest> = { messages: Message[]; manifest: Manifest | null; newer?: true };
+/** The oldest engine a store may offer a theme to. */
+export function engineNeeded({ engine, uses }: Pick<ThemeManifest, 'engine' | 'uses'>) {
+  const [own, reading] = [readEngine(engine), readEngine(usesEngine)];
+  return uses && own && reading && isNewer(reading, own) ? usesEngine : engine;
+}
+
+type CheckedManifest<Manifest> = {
+  messages: Message[];
+  manifest: Manifest | null;
+  newer?: true;
+  uses: Uses;
+  /** Files named beside something this engine leaves out. */
+  spare: string[];
+};
 export function checkManifest(source: string, kind: 'theme', here?: Engine): CheckedManifest<ThemeManifest>;
 export function checkManifest(source: string, kind: 'widget', here?: Engine): CheckedManifest<WidgetManifest>;
 export function checkManifest(source: string, kind: FolderKind, here = engineHere): CheckedManifest<ThemeManifest | WidgetManifest> {
@@ -161,7 +180,7 @@ export function checkManifest(source: string, kind: FolderKind, here = engineHer
   const report = createReport(folderFile(kind), messages);
   return untilTooMany(
     () => readManifest(source, kind, messages, report, here),
-    () => ({ messages, manifest: null }),
+    () => ({ messages, manifest: null, uses: new Map(), spare: [] }),
   );
 }
 
@@ -172,23 +191,14 @@ function readManifest(
   report: Report,
   here: Engine,
 ): CheckedManifest<ThemeManifest | WidgetManifest> {
+  const nothing = { messages, manifest: null, uses: new Map(), spare: [] };
   const root = readJson(source, report);
-  if (!root) return { messages, manifest: null };
+  if (!root) return nothing;
   if (root.type !== 'object') {
     report(root, 'This file has to hold one object.', 'Start with { and end with }.');
-    return { messages, manifest: null };
+    return nothing;
   }
   const entries = root.entries;
-  for (const [name, { key }] of entries)
-    if (!fieldsOf[kind].includes(name)) {
-      const near = suggest(name, fieldsOf[kind]);
-      report(
-        key,
-        `"${name}" is not known.`,
-        near ? `Did you mean "${near}"?` : `Remove it. It can hold ${fieldsOf[kind].slice(1).join(', ')}.`,
-        'warning',
-      );
-    }
   const node = (name: string) => entries.get(name)?.node;
   const text = (name: string, longest: number, required = false): string | undefined => {
     const entry = node(name);
@@ -211,9 +221,26 @@ function readManifest(
       `This was made for Daymoon Engine ${engine.main}.${engine.minor}. This Orbis has ${here.main}.${here.minor}.`,
       'Update Orbis first.',
     );
-    return { messages, manifest: null, newer: true };
+    return { ...nothing, newer: true };
   }
   const { main: api, minor } = engine ?? here;
+  const { written: usesWritten, uses } = readUses(kind === 'theme' ? node('uses') : undefined, engine ?? here, here, report);
+  const spare: string[] = [];
+  const away: Away = (name, item) => {
+    if (uses.get(name) !== false) return false;
+    if (item) spare.push(...filesIn(item));
+    return true;
+  };
+  for (const [name, { key, node: value }] of entries)
+    if (!fieldsOf[kind].includes(name) && !away(name, value)) {
+      const near = suggest(name, fieldsOf[kind]);
+      report(
+        key,
+        `"${name}" is not known.`,
+        near ? `Did you mean "${near}"?` : `Remove it. It can hold ${fieldsOf[kind].slice(1).join(', ')}.`,
+        'warning',
+      );
+    }
 
   const id = text('id', 60, true);
   if (id && !isId(id))
@@ -254,22 +281,23 @@ function readManifest(
   if (kind === 'theme') {
     manifest = {
       ...description,
+      ...(usesWritten && { uses: usesWritten }),
       // A theme brings a picture, a widget names an icon of Orbis.
       ...optional('icon', icon && readAsset(icon, ['png', 'webp'], report)),
-      tokens: readTokens(node('tokens'), api, report),
-      dark: readTokens(node('dark'), api, report),
-      presentation: readPresentation(node('presentation'), report),
-      phone: readPresentation(node('phone'), report),
-      tablet: readPresentation(node('tablet'), report),
+      tokens: readTokens(node('tokens'), api, report, away),
+      dark: readTokens(node('dark'), api, report, away),
+      presentation: readPresentation(node('presentation'), report, away),
+      phone: readPresentation(node('phone'), report, away),
+      tablet: readPresentation(node('tablet'), report, away),
       sounds: Object.fromEntries(
-        readNames(node('sounds'), 'sound', Object.keys(knownSounds), api, report, (item) => readAsset(item, ['mp3', 'ogg', 'wav'], report)),
+        readNames(node('sounds'), 'sound', Object.keys(knownSounds), api, report, away, (item) => readAsset(item, ['mp3', 'ogg', 'wav'], report)),
       ),
-      icons: Object.fromEntries(readNames(node('icons'), 'icon', iconNames, api, report, (item) => readIcon(item, report))),
+      icons: Object.fromEntries(readNames(node('icons'), 'icon', iconNames, api, report, away, (item) => readIcon(item, report))),
       ...optional('wallpaper', readPicture(node('wallpaper'), report)),
-      limits: readOwnLimits(node('limits'), report),
-      windows: readWindows(node('windows'), report),
-      ...optional('motion', readMotion(node('motion'), report)),
-      schemes: readSchemes(node('schemes'), api, report),
+      limits: readOwnLimits(node('limits'), report, away),
+      windows: readWindows(node('windows'), report, away),
+      ...optional('motion', readMotion(node('motion'), report, away)),
+      schemes: readSchemes(node('schemes'), api, report, away),
     };
     for (const [index, scheme] of manifest.schemes.entries()) {
       const place = readList(node('schemes'), 'schemes', limits.schemes, () => undefined)[index] ?? root;
@@ -295,7 +323,61 @@ function readManifest(
     manifest = { ...widget, ...(attention.length && { attention }) };
     if (node('sizes') && !manifest.sizes.length) report(node('sizes') ?? root, 'A widget needs at least one size.', `Use ${widgetSizes.join(', ')}.`);
   }
-  return { messages, manifest: messages.some(({ level }) => level === 'error') && !(manifest.id && manifest.name) ? null : manifest };
+  const lost = messages.some(({ level }) => level === 'error') && !(manifest.id && manifest.name);
+  return { messages, manifest: lost ? null : manifest, uses, spare };
+}
+
+/** Whether a name may be left out here. The files beside it stay part of the folder. */
+type Away = (name: string, item?: JsonNode) => boolean;
+const never: Away = () => false;
+
+function filesIn(entry: JsonNode): string[] {
+  if (entry.type === 'string') return [assetPath(entry.value) ?? []].flat();
+  if (entry.type === 'array') return entry.items.flatMap(filesIn);
+  return entry.type === 'object' ? [...entry.entries.values()].flatMap(({ node }) => filesIn(node)) : [];
+}
+
+function readUses(entry: JsonNode | undefined, own: Engine, here: Engine, report: Report): { written?: Record<string, string[]>; uses: Uses } {
+  const uses = new Map<string, boolean>();
+  if (!entry) return { uses };
+  const engines = [...readObject(entry, 'uses', report)];
+  if (engines.length > limits.usedEngines) report(entry, `"uses" has more than ${limits.usedEngines} entries.`, 'Remove some.');
+  const written: [string, string[]][] = [];
+  for (const [name, { key, node }] of engines.slice(0, limits.usedEngines)) {
+    const engine = name.includes('.') ? readEngine(name) : null;
+    if (engine?.main !== own.main) {
+      report(key, `"${name}" is not a version of Daymoon Engine ${own.main}.`, `Write for example "${own.main}.${own.minor + 1}": ["name"].`);
+      continue;
+    }
+    if (!isNewer(engine, own)) report(key, `"api" already asks for ${name}.`, 'Remove it here. These names are always there.', 'warning');
+    const reached = !isNewer(engine, here);
+    const found: string[] = [];
+    for (const item of readList(node, name, limits.usedNames, report)) {
+      const value = item.type === 'string' ? item.value : '';
+      if (value.length > 60 || !/^[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*$/.test(value)) {
+        report(item, 'This is not the name of anything in Orbis.', 'Write names as templates and theme.css use them, for example "window.title".');
+        continue;
+      }
+      if (uses.has(value)) {
+        report(item, `"${value}" is written twice.`, 'Name it once, under the engine that has it first.');
+        continue;
+      }
+      const real = fieldsOf.theme.includes(value) || isThemeName(value, own.main);
+      if (reached && !real && own.main === here.main)
+        report(item, `Daymoon Engine ${name} has nothing called "${value}".`, 'See the reference for its names, or remove it.');
+      uses.set(value, reached && (real || own.main === here.main));
+      found.push(value);
+    }
+    if (!reached && found.length)
+      report(
+        key,
+        `This Orbis has Daymoon Engine ${here.main}.${here.minor} and leaves out what is new in ${name}: ${found.slice(0, 5).join(', ')}${found.length > 5 ? ' and more' : ''}.`,
+        'Nothing has to change. The rest of the theme works.',
+        'warning',
+      );
+    written.push([name, found]);
+  }
+  return { written: Object.fromEntries(written), uses };
 }
 
 const optional = <Name extends string, Value>(name: Name, value: Value | undefined) =>
@@ -364,13 +446,14 @@ function readChoices<Name extends string>(
   allowed: readonly Name[],
   current: (name: string) => string,
   report: Report,
+  away: Away = never,
 ) {
   const found = new Set<Name>();
   for (const item of readList(entry, name, 100, report)) {
     const value = item.type === 'string' ? current(item.value) : '';
     const match = allowed.find((candidate) => candidate === value);
     if (match) found.add(match);
-    else {
+    else if (!away(value)) {
       const near = suggest(value, allowed);
       report(
         item,
@@ -471,12 +554,12 @@ function readPixels(entry: JsonNode, name: string, least: number, most: number, 
   return undefined;
 }
 
-function readOwnLimits(entry: JsonNode | undefined, report: Report): OwnLimits {
+function readOwnLimits(entry: JsonNode | undefined, report: Report, away: Away): OwnLimits {
   const found: Record<string, number | boolean | undefined> = {};
   for (const [name, { key, node }] of readObject(entry, 'limits', report)) {
     const rule = Object.hasOwn(ownLimits, name) ? ownLimits[name as keyof typeof ownLimits] : undefined;
     if (rule) found[name] = 'minimum' in rule ? readPixels(node, name, rule.minimum, rule.maximum, report) : readFlag(node, name, report);
-    else {
+    else if (!away(name, node)) {
       const near = suggest(name, Object.keys(ownLimits));
       report(key, `There is no limit called "${name}".`, near ? `Did you mean "${near}"?` : `Use ${Object.keys(ownLimits).join(', ')}.`);
     }
@@ -485,10 +568,11 @@ function readOwnLimits(entry: JsonNode | undefined, report: Report): OwnLimits {
 }
 
 const windowNames: readonly string[] = [...pages, 'app', 'progress', ...categoryNames];
-function readWindows(entry: JsonNode | undefined, report: Report): Record<string, WindowLook> {
+function readWindows(entry: JsonNode | undefined, report: Report, away: Away): Record<string, WindowLook> {
   const found: [string, WindowLook][] = [];
   for (const [name, { key, node }] of readObject(entry, 'windows', report)) {
     if (!windowNames.includes(name)) {
+      if (away(name, node)) continue;
       const near = suggest(name, windowNames);
       report(
         key,
@@ -504,36 +588,38 @@ function readWindows(entry: JsonNode | undefined, report: Report): Record<string
         const [least, most] = name === 'progress' && field === 'height' ? [80, windowSides.height[1]] : windowSides[field];
         Object.assign(look, optional(field, readPixels(value, field, least, most, report)));
       } else if (field === 'fixed') Object.assign(look, optional('fixed', readFlag(value, field, report)));
-      else if (field === 'bars') look.bars = readChoices(value, field, windowBars, (bar) => bar, report);
-      else report(place, `"${field}" is not known in a window.`, 'It can hold title, width, height, fixed and bars.', 'warning');
+      else if (field === 'bars') look.bars = readChoices(value, field, windowBars, (bar) => bar, report, away);
+      else if (!away(field, value))
+        report(place, `"${field}" is not known in a window.`, 'It can hold title, width, height, fixed and bars.', 'warning');
     }
     found.push([name, look]);
   }
   return Object.fromEntries(found);
 }
 
-function readMotion(entry: JsonNode | undefined, report: Report): Motion | undefined {
+function readMotion(entry: JsonNode | undefined, report: Report, away: Away): Motion | undefined {
   let flight: WindowFlight = 'orbis';
   let ms: number = flightTime.usual;
   for (const [name, { key, node }] of readObject(entry, 'motion', report)) {
     if (name === 'window') {
       if (node.type === 'string' && Object.hasOwn(windowFlights, node.value)) flight = node.value as WindowFlight;
-      else report(node, '"window" is not a movement Orbis knows.', `Use ${Object.keys(windowFlights).join(', ')}.`);
+      else if (node.type !== 'string' || !away(node.value))
+        report(node, '"window" is not a movement Orbis knows.', `Use ${Object.keys(windowFlights).join(', ')}.`);
     } else if (name === 'ms') {
       if (node.type === 'number' && node.value >= flightTime.minimum && node.value <= flightTime.maximum) ms = node.value;
       else report(node, `"ms" is a number from ${flightTime.minimum} to ${flightTime.maximum}.`, `Write for example ${flightTime.usual}.`);
-    } else report(key, `"${name}" is not known in motion.`, 'It can hold window and ms.', 'warning');
+    } else if (!away(name, node)) report(key, `"${name}" is not known in motion.`, 'It can hold window and ms.', 'warning');
   }
   return flight === 'orbis' ? undefined : { window: flight, ms };
 }
 
-function readSchemes(entry: JsonNode | undefined, api: number, report: Report): Scheme[] {
+function readSchemes(entry: JsonNode | undefined, api: number, report: Report, away: Away): Scheme[] {
   const found: Scheme[] = [];
   for (const item of readList(entry, 'schemes', limits.schemes, report)) {
     const fields = readObject(item, 'schemes', report);
     if (item.type !== 'object') continue;
-    for (const [name, { key }] of fields)
-      if (!['id', 'name', 'tokens', 'dark', 'wallpaper'].includes(name))
+    for (const [name, { key, node }] of fields)
+      if (!['id', 'name', 'tokens', 'dark', 'wallpaper'].includes(name) && !away(name, node))
         report(key, `"${name}" is not known in a scheme.`, 'It can hold id, name, tokens, dark and wallpaper.', 'warning');
     const read = (name: string) => {
       const written = fields.get(name)?.node;
@@ -551,8 +637,8 @@ function readSchemes(entry: JsonNode | undefined, api: number, report: Report): 
       found.push({
         id,
         name,
-        tokens: readTokens(fields.get('tokens')?.node, api, report),
-        dark: readTokens(fields.get('dark')?.node, api, report),
+        tokens: readTokens(fields.get('tokens')?.node, api, report, away),
+        dark: readTokens(fields.get('dark')?.node, api, report, away),
         ...optional('wallpaper', wallpaper),
       });
   }
@@ -565,12 +651,17 @@ function readNames<Value>(
   allowed: readonly string[],
   api: number,
   report: Report,
+  away: Away,
   read: (entry: JsonNode) => Value | undefined,
 ) {
   const found: [string, Value][] = [];
   for (const [written, { key, node }] of readObject(entry, `${kind}s`, report)) {
     const name = currentName(kind, written, api);
     if (!allowed.includes(name)) {
+      if (away(written, node)) {
+        read(node);
+        continue;
+      }
       const near = suggest(name, allowed);
       report(key, `There is no ${kind} called "${written}".`, near ? `Did you mean "${near}"?` : `Use ${allowed.join(', ')}.`);
       continue;
@@ -584,11 +675,12 @@ function readNames<Value>(
 const colourPattern =
   /^(?:#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})|(?:rgb|rgba|hsl|hsla|hwb|lab|lch|oklab|oklch)\(\s*[\d.%a-z+-]+(?:[\s,/]+[\d.%a-z+-]+){2,3}\s*\))$/i;
 
-function readTokens(entry: JsonNode | undefined, api: number, report: Report): Tokens {
+function readTokens(entry: JsonNode | undefined, api: number, report: Report, away: Away): Tokens {
   const result: Tokens = {};
   for (const [written, { key, node }] of readObject(entry, 'tokens', report)) {
     const name = currentName('token', written, api) as TokenName;
     if (!Object.hasOwn(knownTokens, name)) {
+      if (away(written, node)) continue;
       const near = suggest(name, Object.keys(knownTokens));
       report(
         key,
@@ -616,10 +708,11 @@ function readTokens(entry: JsonNode | undefined, api: number, report: Report): T
   return result;
 }
 
-function readPresentation(entry: JsonNode | undefined, report: Report): Presentation {
+function readPresentation(entry: JsonNode | undefined, report: Report, away: Away): Presentation {
   const result: Record<string, unknown> = {};
   for (const [name, { key, node }] of readObject(entry, 'presentation', report)) {
     if (!Object.hasOwn(choices, name)) {
+      if (away(name, node)) continue;
       const near = suggest(name, Object.keys(choices));
       report(key, `There is no choice called "${name}".`, near ? `Did you mean "${near}"?` : `Use ${Object.keys(choices).join(', ')}.`);
       continue;
@@ -628,6 +721,7 @@ function readPresentation(entry: JsonNode | undefined, report: Report): Presenta
     const allowed: readonly string[] = choice.values;
     const read = (item: JsonNode) => {
       if (item.type === 'string' && allowed.includes(item.value)) return item.value;
+      if (item.type === 'string' && away(item.value)) return undefined;
       const near = item.type === 'string' ? suggest(item.value, allowed) : undefined;
       report(
         item,
@@ -639,8 +733,9 @@ function readPresentation(entry: JsonNode | undefined, report: Report): Presenta
     if (node.type === 'object' && 'perPage' in choice) {
       const perPage: Record<string, string> = {};
       for (const [page, { key: pageKey, node: value }] of node.entries) {
-        if (!(pages as readonly string[]).includes(page)) report(pageKey, `There is no page called "${page}".`, `Pages are ${pages.join(', ')}.`);
-        else if (Object.values(modules).some((module) => module.page === page)) {
+        if (!(pages as readonly string[]).includes(page)) {
+          if (!away(page, value)) report(pageKey, `There is no page called "${page}".`, `Pages are ${pages.join(', ')}.`);
+        } else if (Object.values(modules).some((module) => module.page === page)) {
           const chosen = read(value);
           if (chosen) perPage[page] = chosen;
         } else report(pageKey, `The page "${page}" has no categories.`, 'Remove it.');
