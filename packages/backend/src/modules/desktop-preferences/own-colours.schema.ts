@@ -18,3 +18,8 @@ const ownPresetSchema = type({
 export const ownColoursSchema = type({ chosen: 'string | null', presets: ownPresetSchema.array().atMostLength(maximumOwnPresets) })
   .onUndeclaredKey('reject')
   .narrow((value) => isOwnColours(value));
+
+const someColours = type(
+  Object.fromEntries(paletteKeys.map((key) => [`${key}?`, colour])) as { [Name in (typeof paletteKeys)[number] as `${Name}?`]: typeof colour },
+).onUndeclaredKey('reject');
+export const paletteChangeSchema = type({ 'light?': someColours, 'dark?': someColours }).onUndeclaredKey('reject');

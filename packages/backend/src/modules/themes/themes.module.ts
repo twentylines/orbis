@@ -5,6 +5,8 @@ import { Module, type OnApplicationBootstrap } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { removeRetiredThemeFiles } from './retired-theme-files';
 import { ThemeCatalogueService } from './theme-catalogue.service';
+import { ThemeCopiesController } from './theme-copies.controller';
+import { ThemeCopiesService } from './theme-copies.service';
 import { ThemeDraftsController } from './theme-drafts.controller';
 import { ThemeDraftsService } from './theme-drafts.service';
 import { ThemePublishingController } from './theme-publishing.controller';
@@ -16,9 +18,9 @@ import { ThemesController } from './themes.controller';
 
 @Module({
   imports: [AuthModule, UserModule],
-  controllers: [ThemeSoundsController, ThemeDraftsController, ThemePublishingController, ThemesController],
-  providers: [ThemeStoreService, ThemeDraftsService, ThemeSoundsService, ThemeCatalogueService, ThemePublishingService],
-  exports: [ThemePublishingService, ThemeStoreService, ThemeSoundsService, ThemeCatalogueService],
+  controllers: [ThemeSoundsController, ThemeDraftsController, ThemePublishingController, ThemeCopiesController, ThemesController],
+  providers: [ThemeStoreService, ThemeCopiesService, ThemeDraftsService, ThemeSoundsService, ThemeCatalogueService, ThemePublishingService],
+  exports: [ThemePublishingService, ThemeStoreService, ThemeCopiesService, ThemeSoundsService, ThemeCatalogueService],
 })
 export class ThemesModule implements OnApplicationBootstrap {
   constructor(

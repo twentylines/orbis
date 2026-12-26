@@ -97,7 +97,7 @@ function towards(from: string, to: string, enough: (colour: string) => boolean) 
 
 /**
  * Nothing is refused: what could not be read is moved as little as it needs. The light colours keep light panels and the dark
- * ones dark panels. A theme decides that itself, so it has no mode here.
+ * ones dark panels. A theme decides that itself, so it has no mode here, and its bars and background carry no text of a page.
  */
 export function readablePalette(chosen: Palette, mode?: PaletteMode): { palette: Palette; fixes: PaletteFix[] } {
   const palette = { ...chosen };
@@ -105,9 +105,9 @@ export function readablePalette(chosen: Palette, mode?: PaletteMode): { palette:
   const far = isDark ? white : black;
   const near = isDark ? black : white;
   palette.surface = towards(chosen.surface, near, (colour) => contrast(far, colour) >= (mode ? 9 : 6));
-  for (const key of ['raised', 'background'] as const)
-    palette[key] = towards(chosen[key], palette.surface, (colour) => contrast(far, colour) >= (mode ? 8 : 5.5));
-  const behind = [palette.surface, palette.raised];
+  if (mode)
+    for (const key of ['raised', 'background'] as const) palette[key] = towards(chosen[key], palette.surface, (colour) => contrast(far, colour) >= 8);
+  const behind = mode ? [palette.surface, palette.raised] : [palette.surface];
   const reads = (least: number) => (colour: string) => behind.every((under) => contrast(colour, under) >= least);
   palette.text = towards(chosen.text, far, reads(5.2));
   palette.muted = towards(chosen.muted, far, reads(4.65));

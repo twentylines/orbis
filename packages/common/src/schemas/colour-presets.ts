@@ -153,6 +153,19 @@ const merged = (palettes: Record<PaletteMode, Palette>, change: PaletteChange) =
   dark: { ...palettes.dark, ...change.dark },
 });
 
+/** The colours after a change, moved where they could not be read. A mode that nobody touched stays as it is. */
+export function readableChange(before: Record<PaletteMode, Palette>, change: PaletteChange, isTheme = false) {
+  const wanted = merged(before, change);
+  const fixes: (PaletteFix & { mode: PaletteMode })[] = [];
+  const one = (mode: PaletteMode) => {
+    if (samePalette(wanted[mode], before[mode])) return before[mode];
+    const readable = readablePalette(wanted[mode], isTheme ? undefined : mode);
+    fixes.push(...readable.fixes.map((fix) => ({ ...fix, mode })));
+    return readable.palette;
+  };
+  return { palettes: { light: one('light'), dark: one('dark') }, fixes };
+}
+
 /** What Orbis calls the copy of a built-in preset that somebody changed. */
 export const automaticName = (preset: ColourPreset) => `${colourPresetLabels[preset]} (edited)`;
 
