@@ -10,7 +10,7 @@ export const contractVersion = 1;
  * The Daymoon Engine: main.minor. A new name raises the minor number, and everything made before works as it did.
  * A name that is removed or means something else raises `contractVersion`, the main number.
  */
-export const engineVersion = `${contractVersion}.1`;
+export const engineVersion = `${contractVersion}.2`;
 
 export type Engine = { main: number; minor: number };
 export function readEngine(written: string | number): Engine | null {
@@ -194,6 +194,7 @@ const otherTemplates = [
   'menu.taskbar',
   'menu.window',
   'menu.icon',
+  'menu.widget',
   'widget',
 ] as const;
 export type TemplateName = (typeof otherTemplates)[number] | PageTemplate;
@@ -235,7 +236,14 @@ export const templatesToCome: readonly TemplateName[] = [];
 /** Templates that only show after signing in, with everything Orbis knows. */
 const signedIn = templateNames.filter((name) => !['login', 'startup', 'shutdown', 'question'].includes(name));
 const themeOnly = signedIn.filter((name) => name !== 'widget');
-export const menuTemplates = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window', 'menu.icon'] as const satisfies readonly TemplateName[];
+export const menuTemplates = [
+  'menu.app',
+  'menu.desktop',
+  'menu.taskbar',
+  'menu.window',
+  'menu.icon',
+  'menu.widget',
+] as const satisfies readonly TemplateName[];
 
 export const pieces = {
   icon: 'Its picture.',
@@ -272,6 +280,7 @@ export const pieces = {
   note: 'Why it shows something old.',
   fold: 'Folds the widget to its header and back.',
   field: 'A line to type in.',
+  grip: 'A bar to move it with, above what it holds. Empty and hidden until a theme shows it.',
 } as const;
 export type PieceName = keyof typeof pieces;
 
@@ -343,6 +352,7 @@ export const states = {
   update: ':is([data-update="true"])',
   default: ':is([data-kind="default"])',
   'add-link': ':is([data-dialog="add-link"])',
+  'add-widget': ':is([data-dialog="add-widget"])',
   install: ':is([data-dialog="install"])',
   uninstall: ':is([data-dialog="uninstall"])',
   up: ':is([aria-sort="ascending"],[data-sort="up"])',
@@ -357,7 +367,7 @@ const start = ['start'] as const;
 const ending = ['power'] as const;
 const bars = ['shell', 'start'] as const;
 const frame = ['window'] as const;
-const menus = ['menu.app', 'menu.desktop', 'menu.taskbar', 'menu.window', 'menu.icon'] as const;
+const menus = menuTemplates;
 const anywhere = templateNames;
 const inPages = pageTemplates;
 const inWindows = [...frame, ...pageTemplates] as const;
@@ -377,13 +387,24 @@ const named = {
     states: ['starting'],
   },
   wallpaper: { about: 'The background picture and its tint.' },
-  'desktop.icons': { about: 'The area that holds the icons of the desktop.', template: { in: shell } },
+  'desktop.icons': {
+    about: 'The area that holds the icons of the desktop. On a phone with widgets it is only as high as its icons, and the widgets follow below.',
+    template: { in: shell },
+  },
   'desktop.icon': {
     about:
       'One icon on the desktop. With one that opens the page bin, icons can be moved, new apps get one, and an icon dropped there or deleted goes into the Recycle Bin.',
     states: ['selected', 'dragging', 'app', 'link', ...status],
     pieces: ['icon', 'label'],
     template: { in: shell, control: true, attributes: ['action', 'target'] },
+  },
+  'desktop.widgets': { about: 'The area that holds the widgets of the desktop, where <slot name="widgets"/> stands.' },
+  'desktop.widget': {
+    about:
+      'One widget on the desktop, around the part widget. Its width and height are what the theme gives [small], [medium] and [large]. It is dragged anywhere, and [dragging] while it moves.',
+    states: ['small', 'medium', 'large', 'dragging'],
+    pieces: ['grip'],
+    essential: true,
   },
 
   taskbar: { about: 'The bar that holds navigation.', template: { in: shell } },
@@ -541,18 +562,23 @@ const named = {
   },
   dialog: {
     about:
-      'A form in front of the page: title with its close button, text, body and actions, in this order. [add-link] and [install] say which one it is.',
-    states: [...levels, 'add-link', 'install'],
+      'A form in front of the page: title with its close button, text, body and actions, in this order. [add-link], [add-widget] and [install] say which one it is.',
+    states: [...levels, 'add-link', 'add-widget', 'install'],
     pieces: ['icon', 'title', 'text', 'body', 'actions'],
     essential: true,
   },
   'dialog.close': { about: 'Closes the dialog.', essential: true },
   gallery: {
-    about: 'The panel beside Home while it is edited: everything that can be added, with a search field.',
+    about:
+      'The panel beside Home while it is edited: everything that can be added, with a search field. The dialog [add-widget] has its title and items too.',
     pieces: ['title'],
     essential: true,
   },
-  'gallery.item': { about: 'One tile, widget or app in it, with its name.', essential: true },
+  'gallery.item': {
+    about: 'One tile, widget or app in it, with its name. The label is the name below a widget in [add-widget].',
+    pieces: ['label'],
+    essential: true,
+  },
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {
@@ -852,6 +878,7 @@ const ofApp = ['menu.app', 'page.app'] as const;
 const onApp = ['page.app'] as const;
 const ofWindow = ['menu.window'] as const;
 const ofIcon = ['menu.icon'] as const;
+const ofWidget = ['menu.widget'] as const;
 const ofTask = ['progress'] as const;
 export const taskStateNames = ['running', 'cancelling', 'done', 'cancelled', 'failed'] as const;
 
@@ -887,6 +914,8 @@ export const data = {
   'icon.fixed': { type: 'flag', in: ofIcon, about: 'It opens a page of Orbis, so it always stays on the desktop.' },
   'icon.bin': { type: 'flag', in: ofIcon, about: 'It is the Recycle Bin.' },
   'icon.removed': { type: 'flag', in: ofIcon, about: 'It lies in the Recycle Bin.' },
+  'widget.title': { type: 'text', in: ofWidget, about: 'The name of the widget this is about.' },
+  'widget.sizes': { type: 'number', in: ofWidget, about: 'How many sizes it has.' },
   'bin.full': { type: 'flag', in: themeOnly, about: 'Icons lie in the Recycle Bin.' },
   'bin.count': { type: 'number', in: themeOnly, about: 'How many icons lie in the Recycle Bin.' },
   'app.openable': { type: 'flag', in: ofApp, about: 'It runs and has a page to open.' },
@@ -1275,6 +1304,18 @@ export const actions = {
     in: onDesktop,
     about: 'Orders the desktop icons of apps: name, type, or default for the order they were pinned in.',
   },
+  'add-widget': {
+    target: null,
+    in: onDesktop,
+    about: 'Shows every widget that can stand on the desktop, to add one. Not there without <slot name="widgets"/> in shell.html.',
+  },
+  'size-widget': {
+    target: 'size',
+    in: ofWidget,
+    about: 'Gives this widget another size: small, medium or large. Ticked for the one it has, and not there for one it does not have.',
+  },
+  'refresh-widget': { target: null, in: ofWidget, about: 'Reads this widget again. Not there when it reads nothing from the server.' },
+  'remove-widget': { target: null, in: ofWidget, about: 'Takes this widget off the desktop. Home and the widget itself stay.' },
   'open-icon': { target: null, in: ofIcon, about: 'Opens what this icon stands for.' },
   'show-icon': { target: 'icon', in: ['menu.app'], about: 'Puts the icon of this app on the desktop. In menu.app it can stand for pin-app.' },
   'delete-icon': {
@@ -1304,6 +1345,12 @@ export const sessionActions: readonly ActionName[] = ['open-sentinel'];
 export const slots = {
   windows: { in: ['shell'], required: true, about: 'The space where windows open and pages are shown.' },
   tray: { in: ['shell'], required: false, about: 'Status controls Orbis adds by itself.' },
+  widgets: {
+    in: ['shell'],
+    required: false,
+    about:
+      'Gives the desktop widgets that can be moved, each in a desktop.widget. They stand under every window and never on an icon. Put it before desktop.icons. Without it the desktop has none.',
+  },
   apps: { in: ['start'], required: false, about: 'The searchable list of apps.' },
   programs: { in: ['start'], required: false, about: 'A start.folder for every category of installed apps. It can stand inside a start.flyout.' },
   questions: { in: ['window'], required: false, about: 'Where a question in a bar stands. Without it that is above the page.' },

@@ -2,6 +2,8 @@ import { homeGridSchema, toolbarOrderSchema, workspaceLayoutSchema } from '@runt
 import { type } from 'arktype';
 import { createArkDto } from 'nestjs-arktype';
 import { appLaunchSchema, desktopAppearanceSchema, desktopWindowsSchema } from '@runtipi/common/schemas';
+import { furthestDesktopWidget, maximumDesktopWidgets } from '@runtipi/common/schemas/desktop-widgets';
+import { deskSizes } from '@runtipi/common/schemas/theme/basics';
 import { ownColoursSchema } from './own-colours.schema';
 import { desktopColourPresetSchema, desktopWallpaperPresetSchema } from '@runtipi/common/schemas/desktop-appearance';
 
@@ -18,6 +20,17 @@ export const desktopIconsSchema = type({
     .array()
     .narrow((items) => items.length <= 1024 && items.every((id) => iconId.test(id))),
 }).onUndeclaredKey('delete');
+const step = type('number.integer').narrow((value) => value >= 0 && value <= furthestDesktopWidget);
+export const desktopWidgetsSchema = type({
+  key: /^[a-z0-9]{8,32}$/,
+  widget: '0 < string <= 60',
+  size: type.enumerated(...deskSizes),
+  'at?': type({ from: type.enumerated('left', 'right'), x: step, y: step }).onUndeclaredKey('delete'),
+  'only?': '0 < string <= 200',
+})
+  .onUndeclaredKey('delete')
+  .array()
+  .narrow((items) => items.length <= maximumDesktopWidgets && new Set(items.map(({ key }) => key)).size === items.length);
 const workspace = type({
   'layout?': workspaceLayoutSchema,
   'grid?': homeGridSchema,
@@ -26,6 +39,7 @@ const workspace = type({
   wide: widgetList,
   'showAllApps?': 'boolean',
   'desktopIcons?': desktopIconsSchema,
+  'desktopWidgets?': desktopWidgetsSchema,
   'pinnedApps?': type('string > 2 & string <= 180')
     .array()
     .narrow((items) => items.length <= 512 && new Set(items).size === items.length && items.every((item) => /^[^:]+:[^:]+$/.test(item))),

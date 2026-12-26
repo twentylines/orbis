@@ -348,8 +348,8 @@ describe('theme.json', () => {
 
   it.each([
     ['{ "api": 1 "id": "x" }', 'A comma is missing before this.'],
-    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.1.'],
-    ['{ "api": "1.2", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.2. This Orbis has 1.1.'],
+    ['{ "api": 2, "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 2.0. This Orbis has 1.2.'],
+    ['{ "api": "1.3", "id": "x", "name": "X", "version": "1.0.0" }', 'This was made for Daymoon Engine 1.3. This Orbis has 1.2.'],
     ['{ "api": 1.1, "id": "x", "name": "X", "version": "1.0.0" }', '"api" is the number of the Daymoon Engine.'],
     ['{ "api": 1, "id": "default", "name": "X", "version": "1.0.0" }', '"default" is a name Orbis uses itself.'],
     ['{ "api": 1, "id": "x", "name": "X\u202e", "version": "1.0.0" }', '"name" has invisible characters.'],
