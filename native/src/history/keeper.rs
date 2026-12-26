@@ -735,7 +735,11 @@ fn names(note: &str, urn: &str) -> bool {
 /// Reads one app. `known` is what was read while it still ran. Only with that a new moment is added.
 fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::Result<Before> {
     let repository = open(&worker.root, &worker.state)?;
-    let latest = latest(&repository)?.remove(&Some(urn.to_owned()));
+    let running = known.is_none();
+    let before = match known {
+        Some(before) => Some(before),
+        None => latest(&repository)?.remove(&Some(urn.to_owned())),
+    };
     let mut backup = Backup {
         id: id.to_owned(),
         label: Some("before".to_owned()),
@@ -756,9 +760,8 @@ fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::R
     };
     let (roots, about) = (run.of_app(&plan, urn), describe(&plan, urn)?);
     let texts: &[(&str, &[u8])] = &[(SUMMARY, &about)];
-    let running = known.is_none();
     let original = identities(&roots)?;
-    let read = run.read(&roots, texts, &|_| false, known.or(latest), running)?;
+    let read = run.read(&roots, texts, &|_| false, before, running)?;
     if identities(&roots)? != original {
         return Err(refuse(format!("Storage changed while saving {urn}.")));
     }
