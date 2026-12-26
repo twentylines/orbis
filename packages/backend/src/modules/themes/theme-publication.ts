@@ -46,6 +46,10 @@ const letterSchema = type({ signed: 'string', signature: 'string <= 200', key: p
 export type Publish = typeof publishSchema.infer;
 export type Withdraw = typeof withdrawSchema.infer;
 
+export function letterSize(statement: Publish) {
+  return Buffer.byteLength(JSON.stringify({ signed: JSON.stringify(statement), signature: 'x'.repeat(88), key: 'x'.repeat(44) }));
+}
+
 export function writeLetter(statement: Publish | Withdraw, key: KeyObject) {
   const signed = JSON.stringify(statement);
   return JSON.stringify({ signed, signature: sign(null, Buffer.from(signedAs + signed), key).toString('base64'), key: publicKeyText(key) });

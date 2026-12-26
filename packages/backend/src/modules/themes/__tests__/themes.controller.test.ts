@@ -1,3 +1,4 @@
+import { ThemeCatalogueService } from '../theme-catalogue.service';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -463,6 +464,38 @@ describe('drafts', () => {
 });
 
 describe('publishing', () => {
+  beforeEach(() => {
+    vi.spyOn(app.get(ThemeCatalogueService), 'latest').mockResolvedValue({ version: 1, issue: 0, themes: [], withdrawn: [] });
+  });
+
+  it('downloads the signed ZIP only through an operator dashboard session', async () => {
+    const files = folder('hills', '1.0.0', {
+      'theme.json': JSON.stringify({
+        api: 1,
+        id: 'hills',
+        version: '1.0.0',
+        name: 'Hills',
+        author: 'Mira',
+        licence: 'MIT',
+        tokens: { accent: '#245edb' },
+      }),
+    });
+    await send('/api/themes', 'operator', files).expect(201);
+    const base = '/api/themes/publishing/hills';
+    const {
+      body: { digest },
+    } = await call('post', `${base}/prepare`, 'operator').expect(200);
+    const {
+      body: { submission },
+    } = await call('post', base, 'operator').send({ digest }).expect(201);
+    for (const who of ['full', 'publisher', 'agent', 'member', 'proxied'] as const)
+      await call('get', submission.download, who).expect(who === 'proxied' ? 401 : 403);
+    await call('get', submission.download, 'operator')
+      .expect(200)
+      .expect('Cache-Control', 'private, no-store')
+      .expect('Content-Type', 'application/zip')
+      .expect('Content-Disposition', 'attachment; filename="orbis-theme.zip"');
+  });
   it('is never done by an AI app, which may only ask, and only when a person allowed it', async () => {
     await install('hills');
     const digest = 'a'.repeat(64);
@@ -471,12 +504,13 @@ describe('publishing', () => {
       await call('post', '/api/themes/publishing/hills/prepare', person).expect(403);
       await call('post', '/api/themes/publishing/hills/withdraw', person).send({ reason: 'x' }).expect(403);
       await call('get', '/api/themes/publishing/hills/request', person).expect(403);
+      await call('get', `/api/themes/publishing/files/${digest}`, person).expect(403);
       await call('delete', '/api/themes/publishing/hills/request', person).expect(403);
     }
     for (const person of ['agent', 'member', 'operator'] as const) await call('post', '/api/themes/publishing/hills/request', person).expect(403);
     const refused = await call('post', '/api/themes/publishing/hills/request', 'publisher').expect(409);
-    expect(refused.body.message).toBe('This theme store does not take themes from Orbis yet.');
-    expect((await call('get', '/api/themes/publishing', 'agent').expect(200)).body).toMatchObject({ available: false, waiting: [] });
+    expect(refused.body.message).toContain('Say who made it.');
+    expect((await call('get', '/api/themes/publishing', 'agent').expect(200)).body).toMatchObject({ available: true, github: true, waiting: [] });
   });
 
   it('has a guide with the names and limits this Orbis knows', async () => {

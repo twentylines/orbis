@@ -1,6 +1,6 @@
 import { SHA256 } from '@/common/values';
 import { AuthGuard } from '@/modules/auth/auth.guard';
-import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Param, Post, Req, StreamableFile, UseGuards } from '@nestjs/common';
 import { type } from 'arktype';
 import type { Request } from 'express';
 import { notesSchema, reasonSchema } from './theme-publication';
@@ -25,6 +25,16 @@ export class ThemePublishingController {
   @Header('Cache-Control', 'private, no-store')
   list() {
     return this.publishing.list();
+  }
+
+  @Get('files/:digest')
+  @UseGuards(ThemeManagerGuard)
+  @Header('Cache-Control', 'private, no-store')
+  async download(@Param('digest') digest: string) {
+    return new StreamableFile(await this.publishing.download(digest), {
+      type: 'application/zip',
+      disposition: 'attachment; filename="orbis-theme.zip"',
+    });
   }
 
   @Post(':id/prepare')

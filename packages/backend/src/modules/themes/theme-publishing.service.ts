@@ -1,3 +1,6 @@
+import { ThemeHandoffs } from './theme-handoffs';
+import { githubRepository, submissionSize, attachmentLimit, tooLarge } from './theme-submission';
+import type { ThemeDelivery } from '@runtipi/common/schemas/theme/publishing';
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { syncDirectory } from '@/common/sync-directory';
@@ -97,13 +100,25 @@ export class ThemePublishingService {
   private async desk() {
     const { source } = this.catalogue;
     if (!source) return { desk: null, reason: this.catalogue.problem ?? 'This server has no theme store.' };
-    // The way to a store on the internet comes with the public store. Until then only a folder of this computer takes themes.
+    const repository = githubRepository(source.url);
+    if (repository) return { desk: { repository, folder: null, keyText: source.keyText }, reason: null };
     const list = source.url.protocol === 'file:' ? fileURLToPath(source.url) : '';
     const folder = path.dirname(list);
     const inbox = path.basename(list) === LIST ? await fs.stat(path.join(folder, INBOX)).catch(absent) : null;
     return inbox?.isDirectory()
-      ? { desk: { folder, keyText: source.keyText }, reason: null }
+      ? { desk: { repository: null, folder, keyText: source.keyText }, reason: null }
       : { desk: null, reason: 'This theme store does not take themes from Orbis yet.' };
+  }
+
+  private handoffs({ repository, keyText }: { repository: string; keyText: string }, publisher: string) {
+    return new ThemeHandoffs(path.join(path.dirname(this.file), 'submissions'), repository, keyText, publisher);
+  }
+
+  async download(digest: string) {
+    const { desk } = await this.desk();
+    const key = await this.key();
+    if (!desk?.repository || !key) throw new NotFoundException();
+    return this.handoffs(desk, publicKeyText(key)).download(digest);
   }
 
   private async open() {
@@ -122,10 +137,11 @@ export class ThemePublishingService {
     const own = key && key !== 'damaged' ? publicKeyText(key) : null;
     return {
       available: Boolean(desk),
+      github: Boolean(desk?.repository),
       problem: key === 'damaged' ? lostKey : reason,
       damagedKey: key === 'damaged',
       /** On its way: the store has not looked at it yet. */
-      sent: desk && own ? await waitingFrom(desk.folder, own) : [],
+      sent: desk && own ? (desk.repository !== null ? await this.handoffs(desk, own).waiting(known) : await waitingFrom(desk.folder, own)) : [],
       waiting: (await this.requests()).map(({ digest: _digest, requestId: _requestId, ...request }) => request),
       themes: (known?.themes ?? [])
         .filter((entry) => own !== null && entry.publisher?.key === own)
@@ -136,7 +152,7 @@ export class ThemePublishingService {
   /** Everything somebody has to see before a theme goes public. Nothing leaves the server for it. */
   async prepare(id: string, wish: Wish, username: string) {
     const { known } = await this.open();
-    const { bytes: _bytes, ...prepared } = await this.pack(id, wish, username, known);
+    const { bytes: _bytes, statement: _statement, ...prepared } = await this.pack(id, wish, username, known);
     return prepared;
   }
 
@@ -162,7 +178,19 @@ export class ThemePublishingService {
     const key = await this.key();
     const entry = known.themes.find((theme) => theme.id === id);
     const refusal = refusalFor(known, id, page.version, key && publicKeyText(key));
+    const source = this.catalogue.source;
+    const github = !!source && !!githubRepository(source.url);
+    const statement = {
+      action: 'publish' as const,
+      store: source?.keyText ?? '',
+      id,
+      version: page.version,
+      sha256: sha256Hex(bytes),
+      bytes: bytes.length,
+      notes: news,
+    };
     const problems = [
+      ...(github && submissionSize(statement) > attachmentLimit ? [tooLarge] : []),
       ...(refusal ? [refusal] : []),
       ...(page.about.publisher ? [] : ['Say who made it. Add "author" to theme.json.']),
       ...(page.about.licence ? [] : ['Say what others may do with it. Add "licence" to theme.json, for example "CC-BY-4.0" or "MIT".']),
@@ -174,6 +202,8 @@ export class ThemePublishingService {
     ];
     return {
       bytes,
+      statement,
+      github,
       id,
       name: page.name,
       version: page.version,
@@ -193,7 +223,7 @@ export class ThemePublishingService {
       found: findPersonal('notes', Buffer.from(news), personal, found),
       problems,
       hints,
-      digest: sha256Hex(canonicalJson({ purpose: 'publish', package: sha256Hex(bytes), notes: news, store: this.catalogue.source?.keyText })),
+      digest: sha256Hex(canonicalJson({ purpose: 'publish', package: statement.sha256, notes: news, store: this.catalogue.source?.keyText })),
     };
   }
 
@@ -201,7 +231,7 @@ export class ThemePublishingService {
   async publish(id: string, wish: Wish, { digest, personal }: Consent, username: string) {
     return this.queue.run('publishing', async () => {
       const { desk, known } = await this.open();
-      const { bytes, ...prepared } = await this.pack(id, wish, username, known);
+      const { bytes, statement, ...prepared } = await this.pack(id, wish, username, known);
       const requests = await this.requests();
       const request = requests.find((entry) => entry.id === id);
       if (prepared.digest !== digest && (!request || wish.version !== 'installed' || digest !== approvalFor(request, prepared.digest)))
@@ -217,11 +247,15 @@ export class ThemePublishingService {
         );
       const existing = await this.key();
       const key = existing ?? (await this.createKey());
-      const { version, notes } = prepared;
-      const statement = { action: 'publish' as const, store: desk.keyText, id, version, sha256: sha256Hex(bytes), bytes: bytes.length, notes };
+      const { version } = prepared;
+      const letter = writeLetter(statement, key);
+      const delivery: ThemeDelivery =
+        desk.repository !== null
+          ? await this.handoffs(desk, publicKeyText(key)).save({ action: 'publish', id, versions: [version] }, letter, bytes)
+          : await this.send(desk.folder, letter, `${prepared.name} was not sent.`, bytes);
       if (request) await this.writeRequests(requests.filter((entry) => entry.id !== id));
-      await this.send(desk.folder, writeLetter(statement, key), `${prepared.name} was not sent.`, bytes);
       return {
+        ...delivery,
         sent: true,
         id,
         name: prepared.name,
@@ -236,7 +270,7 @@ export class ThemePublishingService {
   async ask(id: string, notes: string | undefined, username: string, by: string) {
     return this.queue.run('publishing', async () => {
       const { known } = await this.open();
-      const { bytes: _bytes, ...prepared } = await this.pack(id, { version: 'installed', notes }, username, known);
+      const prepared = await this.pack(id, { version: 'installed', notes }, username, known);
       const [problem] = prepared.problems;
       if (problem) throw new ConflictException(`${prepared.name} cannot be published yet. ${problem}`);
       const { name, version, digest, found, hints, left, cleaned } = prepared;
@@ -302,13 +336,17 @@ export class ThemePublishingService {
       if (!key || !entry || entry.publisher?.key !== publicKeyText(key))
         throw new NotFoundException('This server did not publish a theme with this id.');
       const open = historyOf(known, entry).flatMap(({ version, withdrawn }) => (withdrawn ? [] : [version]));
-      const wanted = versions?.length ? versions : open;
+      const wanted = versions?.length ? [...new Set(versions)] : open;
       const unknown = wanted.find((version) => !open.includes(version));
       if (unknown || !wanted.length)
         throw new ConflictException(unknown ? `Version ${unknown} is not public.` : 'All versions are withdrawn already.');
       const statement = { action: 'withdraw' as const, store: desk.keyText, id, versions: wanted, reason };
-      await this.send(desk.folder, writeLetter(statement, key), `${entry.name} was not withdrawn.`);
-      return { sent: true, versions: wanted };
+      const letter = writeLetter(statement, key);
+      const delivery: ThemeDelivery =
+        desk.repository !== null
+          ? await this.handoffs(desk, publicKeyText(key)).save({ action: 'withdraw', id, versions: wanted }, letter)
+          : await this.send(desk.folder, letter, `${entry.name} was not withdrawn.`);
+      return { ...delivery, sent: true, versions: wanted };
     });
   }
 
@@ -317,6 +355,7 @@ export class ThemePublishingService {
       this.logger.error('Nothing could be sent to the theme store', error);
       throw new ServiceUnavailableException(`${failed} The theme store had a problem. Try again later.`);
     });
+    return {};
   }
 }
 

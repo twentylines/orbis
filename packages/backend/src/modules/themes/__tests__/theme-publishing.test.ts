@@ -1,3 +1,6 @@
+import { attachment, download, inspect } from '../../../../scripts/theme-issue';
+import { attachmentLimit, githubRepository, submissionZip, unpackSubmission } from '../theme-submission';
+import { zip } from './theme-package.fixture';
 import { buildStore } from '../../../../scripts/build-theme-store';
 import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
@@ -653,4 +656,191 @@ it('builds reproducible releases and refuses private text and changes to publish
   await build();
   expect((await readList()).themes[0]?.versions.map(({ version }) => version)).toEqual(['1.0.0', '1.1.0']);
   expect((await fs.stat(pack)).ino).toBe(before.ino);
+});
+
+describe('GitHub theme submissions', () => {
+  const body = '### Theme ZIP\r\n\r\n[orbis-theme.zip](https://github.com/user-attachments/files/123/orbis-theme.zip)';
+  const repository = 'twentylines/orbis-themes';
+  const raw = `https://raw.githubusercontent.com/${repository}/main/catalogue.json`;
+  const signer = generateKeyPairSync('ed25519').privateKey;
+  const parcel = (version = '1.0.0', key = signer, id = 'hills', name = 'Hills') => {
+    const { bytes } = writePackage(theme(version, { name }));
+    return submissionZip(
+      writeLetter(
+        {
+          action: 'publish',
+          id,
+          version,
+          bytes: bytes.length,
+          sha256: sha256Hex(bytes),
+          store: publicKeyText(storeKey),
+          notes: '@everyone <script>https://evil.test</script>',
+        },
+        key,
+      ),
+      bytes,
+    );
+  };
+
+  it('takes one original ZIP from GitHub and refuses redirects outside attachment storage', async () => {
+    expect(githubRepository(new URL(raw))).toBe(repository);
+    expect(githubRepository(new URL('https://twentylines.github.io/orbis-themes/catalogue.json'))).toBe(repository);
+    expect(githubRepository(new URL(raw.replace('.com/', '.com.invalid/')))).toBeNull();
+    expect(attachment(body)).toContain('github.com/user-attachments/');
+    for (const wrong of [body + body, body.replace('github.com', 'github.com.evil'), body.replace('123', '..'), body.replace('files', 'other')])
+      expect(() => attachment(wrong)).toThrow();
+    const fetch = vi.spyOn(globalThis, 'fetch');
+    try {
+      fetch.mockResolvedValueOnce(Response.redirect('https://example.com/private'));
+      await expect(download(body)).rejects.toThrow('could not supply');
+      fetch.mockResolvedValueOnce(new Response('', { headers: { 'content-length': String(attachmentLimit + 1) } }));
+      await expect(download(body)).rejects.toThrow('25 MB');
+      expect(fetch).toHaveBeenCalledTimes(2);
+    } finally {
+      fetch.mockRestore();
+    }
+    const good = parcel();
+    const { read, bytes } = unpackSubmission(good);
+    const letter = { name: 'letter.json', data: writeLetter(read.statement, signer) };
+    if (!bytes) throw new Error('Missing package');
+    const pack = { name: 'theme.orbis', data: bytes };
+    for (const wrong of [
+      zip([{ ...letter, name: '../evil.txt' }, pack]),
+      zip([letter, { ...pack, mode: 0o120777 }]),
+      zip([letter, pack, { name: '.extra' }]),
+      zip([letter, { ...pack, deflate: true, claimed: 0xffffffff }]),
+      zip([letter, { ...pack, deflate: true, data: Buffer.alloc(attachmentLimit + 1) }]),
+      good.subarray(0, -1),
+      Buffer.alloc(attachmentLimit + 1),
+    ])
+      expect(() => unpackSubmission(wrong)).toThrow();
+    await expect(inspect(shop, parcel('1.0.0', signer, 'other'), root)).rejects.toThrow('another one');
+    await inspect(shop, good, shop, storeKey);
+    await expect(inspect(shop, parcel('0.9.0'), root)).rejects.toThrow('higher version');
+    await expect(inspect(shop, parcel('2.0.0', generateKeyPairSync('ed25519').privateKey), root)).rejects.toThrow('Somebody else');
+    await expect(
+      inspect(
+        shop,
+        submissionZip(
+          writeLetter({ action: 'withdraw', id: 'hills', versions: ['1.0.0', '2.0.0'], reason: 'x', store: publicKeyText(storeKey) }, signer),
+        ),
+        root,
+      ),
+    ).rejects.toThrow('not public');
+  });
+
+  it('reports the GitHub size limit before signing', async () => {
+    vi.stubEnv('ORBIS_THEME_CATALOGUE', raw);
+    const { catalogue, store, publishing } = server('one');
+    vi.spyOn(catalogue, 'latest').mockImplementation(readList);
+    const screenshots = Array.from({ length: 7 }, (_, i) => `assets/${i}.png`);
+    const picture = png(640, 400, 3800000);
+    picture.writeUInt32BE(3800000 - 12, 33);
+    picture.write('IDAT', 37);
+    await store.install(theme('1.0.0', { screenshots }, Object.fromEntries(screenshots.map((file) => [file, picture]))), 'file');
+    const wish = { version: 'installed' } as const;
+    const { digest, problems } = await publishing.prepare('hills', wish, '');
+    expect(problems).toContainEqual(expect.stringContaining('25 MB'));
+    await expect(publishing.publish('hills', wish, { digest }, '')).rejects.toThrow('25 MB');
+  });
+
+  it('hands over a repeatable download, then follows publication and withdrawal through the signed catalogue', async () => {
+    vi.stubEnv('ORBIS_THEME_CATALOGUE', raw);
+    const remote = () => {
+      const local = server('one');
+      vi.spyOn(local.catalogue, 'latest').mockImplementation(readList);
+      return local;
+    };
+    const { store, publishing } = remote();
+    await store.install(theme(), 'file');
+    const wish = { version: 'installed' } as const;
+    const prepared = await publishing.prepare('hills', wish, 'olivia');
+    expect(prepared.github).toBe(true);
+    const { submission } = await publishing.publish('hills', wish, { digest: prepared.digest }, 'olivia');
+    if (!submission) throw new Error('Missing handoff');
+    expect(submission.submit).toBe(`https://github.com/${repository}/issues/new?template=theme.yml&title=hills%201.0.0`);
+    const again = remote().publishing;
+    expect((await again.list()).sent).toEqual([{ action: 'publish', id: 'hills', versions: ['1.0.0'], submission }]);
+    const file = await again.download(submission.digest);
+    expect(sha256Hex(file)).toBe(submission.digest);
+    expect(unpackSubmission(file).bytes).toHaveLength(prepared.size);
+    await inspect(shop, file, shop, storeKey);
+    expect(await again.list()).toMatchObject({ github: true, sent: [], themes: [{ id: 'hills' }] });
+    const stop = await again.withdraw('hills', 'Done');
+    if (!stop.submission) throw new Error('Missing withdrawal');
+    const withdrawal = await again.download(stop.submission.digest);
+    expect(unpackSubmission(withdrawal).bytes).toBeNull();
+    expect((await again.list()).sent).toMatchObject([{ action: 'withdraw' }]);
+    await inspect(shop, withdrawal, shop, storeKey);
+    expect(await again.list()).toMatchObject({ sent: [], themes: [{ versions: [{ withdrawn: 'Done' }] }] });
+    await expect(again.download('../publisher.json')).rejects.toThrow();
+  });
+
+  it('runs the workflow and owner commands offline against a fake issue and local git checkout', async () => {
+    const file = parcel('1.0.0', signer, 'hills', 'Hills @bot <script> [x](https://evil.test)');
+    const issue = { number: 7, body, state: 'open', labels: [{ name: 'ready' }, { name: 'accepted' }] };
+    const event = path.join(root, 'event.json');
+    const result = path.join(root, 'result.json');
+    const mock = path.join(root, 'mock.ts');
+    await fs.writeFile(event, JSON.stringify({ issue }));
+    await fs.writeFile(path.join(root, 'file.zip'), file);
+    await fs.writeFile(
+      mock,
+      `
+      import fs from 'node:fs';
+      const root=import.meta.dirname;
+      globalThis.fetch=async(url,init={})=>{
+        if(String(url).startsWith('https://github.com/user-attachments/')) return new Response(fs.readFileSync(root+'/file.zip'));
+        const json=(file)=>JSON.parse(fs.readFileSync(root+'/'+file+'.json','utf8'));
+        if(init.method!=='GET'){
+          fs.appendFileSync(root+'/calls',init.method+' '+url+' '+(init.body??'')+'\\n');
+          if(String(url).includes('comments')) fs.writeFileSync(root+'/comment.json',init.body);
+          return Response.json({});
+        }
+        if(String(url).includes('comments')) return Response.json(fs.existsSync(root+'/comment.json')?[{...json('comment'),id:42,user:{login:'github-actions[bot]'}}]:[]);
+        return Response.json(json('event').issue);
+      };
+    `,
+    );
+    const cli = async (command: string, ...args: string[]) =>
+      (
+        await promisify(execFile)('bun', ['--preload', mock, 'scripts/theme-store.ts', command, shop, ...args], {
+          cwd: path.resolve(import.meta.dirname, '../../../..'),
+          env: {
+            ...process.env,
+            GITHUB_REPOSITORY: repository,
+            THEME_STORE_KEY: storeKey.export({ format: 'pem', type: 'pkcs8' }).toString(),
+            TMPDIR: root,
+          },
+        })
+      ).stdout;
+    const git = (...args: string[]) => promisify(execFile)('git', args, { cwd: shop });
+    await buildStore(shop, storeKey, '2026-12-25', []);
+    await git('init', '-q');
+    await git('config', 'user.name', 'test');
+    await git('config', 'user.email', 'test@example.org');
+    await git('remote', 'add', 'origin', `https://github.com/${repository}.git`);
+    await git('add', '.');
+    await git('commit', '-qm', 'Initial');
+    const check = async () => {
+      await cli('check-issue', event, result);
+      await cli('report-issue', event, result);
+    };
+    await check();
+    const report = await fs.readFile(result, 'utf8');
+    expect(report).toContain('Ready for review');
+    expect(report).not.toMatch(/@|<script>|https:|\[x\]/);
+    expect(await cli('review-issue', '7')).toContain(sha256Hex(file));
+    await expect(cli('accept-issue', '7', '0'.repeat(64))).rejects.toThrow('ZIP changed');
+    expect(await cli('accept-issue', '7', sha256Hex(file))).toContain('Committed locally');
+    expect((await readList()).issue).toBe(1);
+    await expect(cli('accept-issue', '7', sha256Hex(file))).rejects.toThrow('higher version');
+    expect((await readList()).issue).toBe(1);
+    await fs.writeFile(event, JSON.stringify({ issue: { ...issue, body: body + body } }));
+    await check();
+    const calls = await fs.readFile(path.join(root, 'calls'), 'utf8');
+    expect(calls).toContain('DELETE https://api.github.com/repos/twentylines/orbis-themes/issues/7/labels/accepted');
+    expect(calls).toContain('PATCH https://api.github.com/repos/twentylines/orbis-themes/issues/comments/42');
+    expect(calls).toContain('needs-changes');
+  }, 60000);
 });
