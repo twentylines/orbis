@@ -22,13 +22,30 @@ import type { AppUrn } from '@runtipi/common/types';
 
 type UmbrelMetadata = Pick<Awaited<ReturnType<typeof loadUmbrelPackage>>, 'info' | 'compose'>;
 
+type ImageLocation = { directory: string; name: string; maxSize?: number; fromRepo: boolean };
+type GalleryImage = { revision: string; remoteUrl: string };
+
+async function directoryRevision(directory: string) {
+  try {
+    const stat = await fs.promises.lstat(directory, { bigint: true });
+    if (stat.isDirectory()) return [stat.dev, stat.ino, stat.mtimeNs, stat.ctimeNs].join(':');
+  } catch (error) {
+    if (isMissing(error)) return 'absent';
+  }
+}
+
+async function galleryRevision(installed: string, repository: string) {
+  const versions = await Promise.all([repository, path.join(installed, 'metadata'), path.join(repository, 'metadata')].map(directoryRevision));
+  if (versions.every(Boolean)) return versions.join('/');
+}
+
 const umbrelMetadataLimit = 1024;
 const maximumMetadataBytes = 32 * 1024;
 
 export class AppStoreFilesManager {
   private readingHead?: Promise<string | undefined>;
   private readonly umbrelMetadata = new Map<AppUrn, { revision: string; metadata: UmbrelMetadata }>();
-  private readonly imageAssetCache = new Map<AppUrn, { directory: string; name: string; maxSize?: number; fromRepo: boolean }>();
+  private readonly imageAssetCache = new Map<AppUrn, ImageLocation | GalleryImage>();
 
   constructor(
     private readonly configuration: ConfigurationService,
@@ -387,24 +404,23 @@ export class AppStoreFilesManager {
     }
   }
 
-  private rememberImageAsset(appUrn: AppUrn, entry: { directory: string; name: string; maxSize?: number; fromRepo: boolean }) {
+  private rememberImageAsset(appUrn: AppUrn, entry: ImageLocation | GalleryImage) {
     if (this.imageAssetCache.size >= 1024) this.imageAssetCache.delete(this.imageAssetCache.keys().next().value as AppUrn);
     this.imageAssetCache.set(appUrn, entry);
   }
 
   private async readImageAsset({ directory, name, maxSize }: { directory: string; name: string; maxSize?: number }) {
-    const present = await fs.promises.lstat(path.join(directory, name)).then(
-      (info) => info.isFile() || info.isSymbolicLink(),
-      () => false,
-    );
-    const asset = present ? await readAppPackageAsset(directory, name, maxSize).catch(() => undefined) : undefined;
+    const present = await fs.promises.lstat(path.join(directory, name)).catch((error) => (isMissing(error) ? undefined : null));
+    if (!present) return present;
+    if (!present.isFile() && !present.isSymbolicLink()) return null;
+    const asset = await readAppPackageAsset(directory, name, maxSize).catch(() => null);
     return asset && { image: asset.bytes, etag: asset.etag, contentType: asset.contentType, remoteUrl: undefined };
   }
 
-  public async getAppImage(appUrn: AppUrn) {
+  public async getAppImage(appUrn: AppUrn, catalogueRevision = 0) {
     const { appInstalledDir } = this.getAppPaths(appUrn);
     const cached = this.imageAssetCache.get(appUrn);
-    if (cached) {
+    if (cached && !('remoteUrl' in cached)) {
       const installedMetadataExists = cached.fromRepo
         ? await fs.promises.lstat(path.join(appInstalledDir, 'metadata')).then(
             () => true,
@@ -419,6 +435,12 @@ export class AppStoreFilesManager {
     }
 
     const appRepoDir = await this.getAppRepoDirectory(appUrn);
+    const official = this.isOfficialUmbrelStore();
+    const directories = official ? await galleryRevision(appInstalledDir, appRepoDir) : undefined;
+    const revision = directories && `${catalogueRevision}:${directories}`;
+    if (cached && 'remoteUrl' in cached && cached.revision === revision && (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml'))))
+      return { image: null, etag: undefined, contentType: 'image/svg+xml', remoteUrl: cached.remoteUrl };
+
     const { appDir } = this.configuration.get('directories');
     const candidates = [
       ...['metadata/logo.jpg', 'metadata/icon.png', 'metadata/icon.jpg', 'metadata/icon.svg'].flatMap((name) => [
@@ -427,24 +449,24 @@ export class AppStoreFilesManager {
       ]),
       ...['icon.png', 'icon.jpg', 'icon.svg'].map((name) => ({ directory: appRepoDir, name, maxSize: 1024 * 1024 })),
     ];
+    let absent = true;
     for (const candidate of candidates) {
       const image = await this.readImageAsset(candidate);
+      if (image === null) absent = false;
       if (!image) continue;
       this.rememberImageAsset(appUrn, { ...candidate, fromRepo: candidate.directory === appRepoDir });
       return image;
     }
-    if (this.isOfficialUmbrelStore() && (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))) {
+    if (official && (await this.filesystem.isFile(path.join(appRepoDir, 'umbrel-app.yml')))) {
       const { appName } = extractAppUrn(appUrn);
-      return {
-        image: null,
-        etag: undefined,
-        contentType: 'image/svg+xml',
-        remoteUrl: `https://raw.githubusercontent.com/getumbrel/umbrel-apps-gallery/master/${appName}/icon.svg`,
-      };
+      const remoteUrl = `https://raw.githubusercontent.com/getumbrel/umbrel-apps-gallery/master/${appName}/icon.svg`;
+      if (absent && revision) this.rememberImageAsset(appUrn, { revision, remoteUrl });
+      return { image: null, etag: undefined, contentType: 'image/svg+xml', remoteUrl };
     }
-    const fallback = path.join(appDir, 'assets', 'default-app-logo.jpg');
+    const fallback = this.filesystem.getSafeFilePath(path.join(appDir, 'assets', 'default-app-logo.jpg'));
+    const logo = await readAppPackageAsset(path.dirname(fallback), path.basename(fallback)).catch(() => undefined);
     return {
-      image: await this.filesystem.readBinaryFile(fallback),
+      image: logo?.bytes ?? null,
       etag: await this.filesystem.getFileEtag(fallback),
       contentType: 'image/jpeg',
       remoteUrl: undefined,

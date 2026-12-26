@@ -347,7 +347,7 @@ export class MarketplaceService {
    */
   public async getAppImage(appUrn: AppUrn) {
     const { store } = this.getStoreFromUrn(appUrn);
-    return store.getAppImage(appUrn);
+    return store.getAppImage(appUrn, this.appStoreService.getCatalogueRevision());
   }
 
   public async getAppUpdateInfo(appUrn: AppUrn) {

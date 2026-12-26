@@ -111,6 +111,58 @@ describe('AppStoreFilesManager file security', () => {
     expect(await fs.promises.readFile(path.join(target, 'data', 'alias'), 'utf8')).toBe('kept');
   });
 
+  it('reuses a verified icon until its bytes, link or file identity change', async () => {
+    const urn = 'demo:evil' as AppUrn;
+    const dir = path.join(directories.dataDir, 'repos', 'evil', 'apps', 'demo', 'metadata');
+    const logo = path.join(dir, 'logo.jpg');
+    const target = path.join(dir, 'real.jpg');
+    await writeFile(target, 'first');
+    await fs.promises.symlink('real.jpg', logo);
+    const first = await manager.getAppImage(urn);
+    expect(first.image?.toString()).toBe('first');
+    const open = fs.promises.open.bind(fs.promises);
+    const read = vi.fn();
+    const spy = vi.spyOn(fs.promises, 'open').mockImplementation(async (...args) => {
+      const handle = await open(...args);
+      const original = handle.read.bind(handle);
+      vi.spyOn(handle, 'read').mockImplementation((...input) => {
+        read();
+        return original(...input);
+      });
+      return handle;
+    });
+    expect(await manager.getAppImage(urn)).toEqual(first);
+    expect(read).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalled();
+    spy.mockRestore();
+    await writeFile(target, 'other');
+    const second = await manager.getAppImage(urn);
+    expect(second.image?.toString()).toBe('other');
+    expect(second.etag).not.toEqual(first.etag);
+    await fs.promises.link(target, path.join(dir, 'hard.jpg'));
+    expect((await manager.getAppImage(urn)).image?.toString()).toBe('default-logo');
+    await fs.promises.unlink(logo);
+    await fs.promises.symlink(path.join(directories.dataDir, '.env'), logo);
+    expect((await manager.getAppImage(urn)).image?.toString()).toBe('default-logo');
+  });
+
+  it('rechecks a gallery redirect when the catalogue changes or an installed icon appears', async () => {
+    manager.storeConfig.url = 'https://github.com/getumbrel/umbrel-apps';
+    const urn = 'demo:evil' as AppUrn;
+    const repo = path.join(directories.dataDir, 'repos', 'evil', 'demo');
+    await writeFile(path.join(repo, 'umbrel-app.yml'), 'id: demo');
+    const first = await manager.getAppImage(urn);
+    expect(first.remoteUrl).toContain('/demo/icon.svg');
+    const stat = vi.spyOn(fs.promises, 'lstat');
+    expect(await manager.getAppImage(urn)).toEqual(first);
+    expect(stat.mock.calls.length).toBeLessThan(6);
+    stat.mockClear();
+    expect(await manager.getAppImage(urn, 1)).toEqual(first);
+    expect(stat.mock.calls.length).toBeGreaterThan(6);
+    await writeFile(path.join(directories.dataDir, 'apps', 'evil', 'demo', 'metadata', 'icon.png'), 'installed');
+    expect((await manager.getAppImage(urn, 1)).image?.toString()).toBe('installed');
+  });
+
   it('still serves regular repository logo files', async () => {
     await writeFile(path.join(directories.dataDir, 'repos', 'evil', 'apps', 'demo', 'metadata', 'logo.jpg'), 'repo-logo');
 

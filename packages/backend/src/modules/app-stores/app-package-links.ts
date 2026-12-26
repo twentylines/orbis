@@ -62,6 +62,51 @@ export function assertPackageLinks(entries: readonly PackageLinkEntry[]) {
 const identity = (stat: fs.Stats) => [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode].join(':');
 const fileIdentity = (stat: fs.Stats) => [identity(stat), stat.nlink, stat.size, stat.mtimeMs, stat.ctimeMs].join(':');
 
+type Icon = { bytes: Buffer; etag: string };
+const icons = new Map<string, Icon>();
+const readingIcons = new Map<string, Promise<Icon>>();
+let iconBytes = 0;
+
+function retainIcon(key: string, icon: Icon) {
+  const previous = icons.get(key);
+  if (previous) {
+    icons.delete(key);
+    iconBytes -= previous.bytes.length;
+  }
+  icons.set(key, icon);
+  iconBytes += icon.bytes.length;
+  while (icons.size > 256 || iconBytes > 8 * 1024 * 1024) {
+    const oldest = icons.entries().next().value;
+    if (!oldest) break;
+    icons.delete(oldest[0]);
+    iconBytes -= oldest[1].bytes.length;
+  }
+}
+
+const revision = (stat: fs.BigIntStats) =>
+  [stat.dev, stat.ino, stat.uid, stat.gid, stat.mode, stat.nlink, stat.size, stat.mtimeNs, stat.ctimeNs].join(':');
+
+async function readContents(input: fs.promises.FileHandle, size: number) {
+  const buffer = Buffer.alloc(size + 1);
+  let length = 0;
+  while (length < buffer.length) {
+    const read = await input.read(buffer, length, buffer.length - length, null);
+    if (!read.bytesRead) break;
+    length += read.bytesRead;
+  }
+  if (length !== size) throw fail();
+  const bytes = buffer.subarray(0, length);
+  return { bytes, etag: `"${sha256Hex(bytes)}"` };
+}
+
+function readIcon(key: string, input: fs.promises.FileHandle, size: number) {
+  const current = icons.get(key) ?? readingIcons.get(key);
+  if (current) return current;
+  const reading = readContents(input, size).finally(() => readingIcons.delete(key));
+  readingIcons.set(key, reading);
+  return reading;
+}
+
 /** Bounded package read; Linux uses pinned directory descriptors for every component. */
 async function readAppPackageFile(root: string, selected: string, maximum: number, configuration = false) {
   if (
@@ -146,22 +191,18 @@ async function readAppPackageFile(root: string, selected: string, maximum: numbe
       ? links.length === 0 && name === path.join(root, 'config.json') && 'application/json'
       : types[path.posix.extname(name).toLowerCase()];
     if (!input || !contentType || (path.posix.extname(selected).toLowerCase() === '.md') !== (contentType === 'text/markdown')) throw fail();
-    const before = await input.stat();
-    if (!before.isFile() || before.nlink !== 1 || before.size > maximum) throw fail();
-    const buffer = Buffer.alloc(before.size + 1);
-    let length = 0;
-    while (length < buffer.length) {
-      const read = await input.read(buffer, length, buffer.length - length, null);
-      if (!read.bytesRead) break;
-      length += read.bytesRead;
-    }
-    if (length !== before.size || length > maximum || fileIdentity(await input.stat()) !== fileIdentity(before)) throw fail();
+    const before = await input.stat({ bigint: true });
+    if (!before.isFile() || before.nlink !== 1n || before.size > BigInt(maximum)) throw fail();
+    const stamp = revision(before);
+    const key = contentType.startsWith('image/') ? `${name}\0${stamp}` : undefined;
+    const asset = key ? await readIcon(key, input, Number(before.size)) : await readContents(input, Number(before.size));
+    if (revision(await input.stat({ bigint: true })) !== stamp) throw fail();
     for (const item of held)
       if (identity(await item.handle.stat()) !== item.identity || identity(await fs.promises.lstat(item.name)) !== item.identity) throw fail();
     for (const item of links)
       if (fileIdentity(await fs.promises.lstat(item.name)) !== item.identity || (await fs.promises.readlink(item.name)) !== item.target) throw fail();
-    const bytes = Buffer.from(buffer.subarray(0, length));
-    return { bytes, contentType, etag: `"${sha256Hex(bytes)}"` };
+    if (key) retainIcon(key, asset);
+    return { ...asset, contentType };
   } finally {
     await close();
   }
