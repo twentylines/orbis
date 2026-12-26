@@ -151,12 +151,12 @@ ${Object.entries(comparison)
 }`;
 
 export const guideTopics = {
-  answer: 'Draw a small view in an assistant answer with show_view',
   start: 'The files, all blocks, and what makes a good widget',
   data: 'Every value and list of this server, with types and fields',
   address: 'Reading from the web or from an app, with a secret',
   attention: 'Saying that something needs a person',
   examples: 'Three complete widgets',
+  answer: 'Draw a small view in an assistant answer with show_view',
 } as const;
 export type GuideTopic = keyof typeof guideTopics;
 export const isGuideTopic = (topic: string): topic is GuideTopic => Object.hasOwn(guideTopics, topic);
