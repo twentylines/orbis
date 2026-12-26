@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
+import { useOptionalCluster } from '../cluster';
 import { prefersReducedMotion } from '../motion-setting';
 import { clamp, frameSeconds, mix, smooth, Spring } from '../spring';
 import { type BarTask, percentOf } from './bar-tasks';
@@ -25,6 +26,7 @@ const spoken = ({ text, tone, value }: BarTask) => [text, tone === 'running' ? p
 export function TaskIsland() {
   const { rows, head, dismiss } = useBarTasks();
   const navigate = useNavigate();
+  const cluster = useOptionalCluster();
   const [kept, setKept] = useState(head);
   const [listed, setListed] = useState(false);
   const [drawsList, setDrawsList] = useState(false);
@@ -204,6 +206,8 @@ export function TaskIsland() {
   const open = (task: BarTask) => {
     setListed(false);
     if (task.tone === 'failed') dismiss(task.id);
+    const local = cluster?.data?.localId;
+    if (local && task.path.startsWith('/updates')) cluster.select(local);
     void navigate(task.path);
   };
   const first = shown;

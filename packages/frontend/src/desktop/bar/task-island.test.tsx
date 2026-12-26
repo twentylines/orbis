@@ -7,6 +7,8 @@ import { TaskIsland, listHeight, rowOpacity } from './task-island';
 const state = vi.hoisted(() => ({ rows: [] as BarTask[], head: null as BarTask | null, dismiss: vi.fn(), still: false }));
 vi.mock('./use-bar-tasks', () => ({ useBarTasks: () => state }));
 vi.mock('../motion-setting', () => ({ prefersReducedMotion: () => state.still }));
+const cluster = vi.hoisted(() => ({ data: { localId: 'here' }, select: vi.fn() }));
+vi.mock('../cluster', () => ({ useOptionalCluster: () => cluster }));
 const task = (id: string, tone: BarTask['tone'] = 'running'): BarTask => ({
   id,
   tone,
@@ -96,4 +98,19 @@ it('draws every row of a long task list fully and keeps the list inside the scre
   for (let index = 0; index < 14; index++) expect(rowOpacity(index, 1)).toBe(1);
   expect(listHeight(3, 40, 800)).toBe(6 * 2 - 4 + 3 * 44);
   expect(listHeight(14, 40, 500)).toBe(500);
+});
+
+it('shows the updates of this server when a local update is opened while another server is chosen', () => {
+  cluster.select.mockClear();
+  show({ ...task('core'), icon: 'orbis', text: 'Updating Orbis', path: '/updates' });
+  render(island());
+  fireEvent.click(screen.getByRole('button', { name: 'Updating Orbis' }));
+  expect(cluster.select).toHaveBeenCalledWith('here');
+  expect(screen.getByTestId('where')).toHaveTextContent('/updates');
+  cluster.select.mockClear();
+  cleanup();
+  show(task('a'));
+  render(island());
+  fireEvent.click(screen.getByRole('button', { name: 'Task a' }));
+  expect(cluster.select).not.toHaveBeenCalled();
 });
