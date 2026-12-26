@@ -30,6 +30,7 @@ import { AppearanceReview, AssistantDraft } from '../assistant/assistant-draft';
 import { Plan, Request, Secret, secretsIn, Thinking, withoutSecrets, type RequestAnswer } from './ask-agent';
 import { Compaction, Waiting } from './ask-context';
 import { AskSpinner } from './ask-doing';
+import { AskView } from './ask-view';
 
 export type NameOf = (app: string) => string | undefined;
 type OpenerOf = (app: string) => (() => void) | undefined;
@@ -313,6 +314,7 @@ function Answer({
   openerOf,
   onDecide,
   onAnswer,
+  onReply,
   reveal,
 }: {
   message: AssistantMessage;
@@ -321,6 +323,7 @@ function Answer({
   openerOf: OpenerOf;
   onDecide: Decide;
   onAnswer: Given;
+  onReply: (text: string) => void;
   reveal: (name: string) => Promise<string>;
 }) {
   const { parts, state, problem } = message;
@@ -360,6 +363,8 @@ function Answer({
         ) : block.type === 'compaction' ? (
           // biome-ignore lint/suspicious/noArrayIndexKey: Parts are only ever added at the end.
           <Compaction key={index} {...block} />
+        ) : block.type === 'view' ? (
+          <AskView key={block.id} view={block} onReply={onReply} />
         ) : block.type === 'draft' ? (
           <AssistantDraft
             key={`${block.kind}:${block.id}`}
@@ -405,6 +410,7 @@ export function AskChat({
   onDecide,
   onAnswer,
   onSend,
+  onReply,
   onTakeBack,
   reveal,
 }: {
@@ -423,6 +429,8 @@ export function AskChat({
   onDecide: Decide;
   onAnswer: Given;
   onSend: (message: AssistantQueued) => void;
+  /** A button in something the assistant drew says this. */
+  onReply: (text: string) => void;
   onTakeBack: (message: AssistantQueued) => void;
   reveal: (name: string) => Promise<string>;
 }) {
@@ -440,6 +448,7 @@ export function AskChat({
               openerOf={openerOf}
               onDecide={onDecide}
               onAnswer={onAnswer}
+              onReply={onReply}
               reveal={reveal}
             />
           );

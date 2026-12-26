@@ -75,6 +75,7 @@ const drawn = {
   },
 };
 let full = false;
+let queues = false;
 let refusal = '';
 let installed: AssistantStatus['programs'];
 let widgets: object[];
@@ -94,6 +95,7 @@ beforeEach(() => {
   localStorage.clear();
   saved = undefined;
   refusal = '';
+  queues = false;
   installed = [claude, codex];
   widgets = [{ id: 'hello', builtin: false, draft: { ok: true, from: 'ai', manifest: null } }];
   status = { enabled: true, program: null, programs: [claude, codex] };
@@ -124,6 +126,10 @@ beforeEach(() => {
     }
     if (url === '/api/assistant') return Response.json(status);
     if (full && url.endsWith('/messages')) return Response.json({ message: 'Two answers are being written already.' }, { status: 409 });
+    if (queues && saved && url.endsWith('/messages')) {
+      saved = { ...saved, queued: [{ id: 'w1', text: body.text, at: 0 }] };
+      return Response.json(saved);
+    }
     if (url.endsWith('/messages')) {
       const messages = [...(saved?.messages ?? [])];
       messages.push({ id: `q${messages.length}`, role: 'person', at: 0, parts: [{ type: 'text', text: body.text }] });
@@ -192,6 +198,31 @@ it('fills in the question from the search without sending it, then shows the ans
   await waitFor(() => expect(screen.getByRole('log')).toHaveTextContent('Jellyfin runs.'));
   expect(streams.at(-1)?.closed).toBe(true);
   expect(await screen.findByRole('button', { name: 'Send' })).toBeInTheDocument();
+});
+
+it('takes a question during an answer, and follows it when the server sends it', async () => {
+  show('Hello');
+  await screen.findByRole('button', { name: /^Model/ });
+  await userEvent.type(await question(), '{Enter}');
+  await waitFor(() => expect(streams).toHaveLength(1));
+  queues = true;
+  await userEvent.type(await question(), 'And Immich?{Enter}');
+  expect(await screen.findByText('Sent when this is done')).toBeInTheDocument();
+  const first = answer();
+  live({ parts: [{ type: 'text', text: 'Hi.' }], state: 'done' }, false);
+  saved = {
+    ...(saved as AssistantConversation),
+    queued: [],
+    messages: [
+      { id: 'q0', role: 'person', at: 0, parts: [{ type: 'text', text: 'Hello' }] },
+      first,
+      { id: 'q2', role: 'person', at: 0, parts: [{ type: 'text', text: 'And Immich?' }] },
+      { id: 'a3', role: 'assistant', at: 0, parts: [], state: 'running' },
+    ],
+  };
+  await waitFor(() => expect(streams).toHaveLength(2), { timeout: 3000 });
+  expect(screen.queryByText('Sent when this is done')).toBeNull();
+  expect(screen.getAllByText('And Immich?')).toHaveLength(1);
 });
 
 it('keeps the text when a question is refused, and the answer when the connection breaks', async () => {

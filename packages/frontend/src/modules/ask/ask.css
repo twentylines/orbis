@@ -413,6 +413,23 @@ output.ask-compaction::after,
 .ask-compaction > section > .ask-text {
   font-size: 0.875rem;
 }
+.ask-view {
+  display: grid;
+  gap: 8px;
+  max-width: 560px;
+  animation: ask-card 520ms var(--ask-bounce) backwards;
+}
+.ask-view > .widget-card {
+  --orbis-tile: 230px;
+  --widget-face: var(--ask-fill);
+  --widget-radius: 16px;
+  height: auto;
+  min-height: 0;
+  backdrop-filter: none;
+}
+.ask-view [part="group"]:has(> [part="button"]):not(:has(> [part="value"])) {
+  align-items: center;
+}
 .ask-note {
   display: flex;
   align-items: center;
@@ -785,47 +802,6 @@ output.ask-compaction::after,
   border-radius: 18px;
   background: var(--ask-models-surface);
   color: var(--desktop-ink);
-}
-.ask-context-box > .ask-models-body {
-  display: grid;
-  gap: 10px;
-  padding: 14px 16px 16px;
-  font-size: 0.875rem;
-  line-height: 1.4;
-}
-.ask-context-box p {
-  margin: 0;
-  color: var(--desktop-muted);
-}
-.ask-context-top {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  font-weight: 650;
-}
-.ask-context-top > b {
-  font-weight: inherit;
-}
-.ask-context-bar {
-  position: relative;
-  height: 8px;
-  border-radius: 4px;
-  background: var(--ask-mark-fill);
-}
-.ask-context-bar > i {
-  display: block;
-  min-width: 8px;
-  height: 100%;
-  border-radius: 4px;
-  background: var(--desktop-action);
-  transition: width 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
-}
-.ask-context-bar > em {
-  position: absolute;
-  inset-block: -3px;
-  width: 2px;
-  border-radius: 1px;
-  background: var(--desktop-muted);
 }
 .ask-models-top {
   display: grid;

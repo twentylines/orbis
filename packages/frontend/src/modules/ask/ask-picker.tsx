@@ -81,7 +81,7 @@ const bounce = (() => {
 })();
 
 /** Opens out of its button and closes back into it. A second press turns it round from where it is. */
-export function usePour(open: boolean, body: RefObject<HTMLDivElement | null>, button: RefObject<HTMLButtonElement | null>, onGone: () => void) {
+function usePour(open: boolean, body: RefObject<HTMLDivElement | null>, button: RefObject<HTMLButtonElement | null>, onGone: () => void) {
   const running = useRef<Animation[]>([]);
   const gone = useRef(onGone);
   gone.current = onGone;

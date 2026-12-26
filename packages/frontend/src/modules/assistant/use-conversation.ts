@@ -32,7 +32,12 @@ export function useConversation(id: string | null, open: boolean) {
     enabled: active && id !== null,
     retry: false,
     refetchInterval: ({ state }) =>
-      state.data?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ? 3000 : false,
+      state.data?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running'))
+        ? 3000
+        : // The next question goes out by itself after an answer that ended well.
+          state.data?.queued?.length && state.data.messages.at(-1)?.state === 'done'
+          ? 1500
+          : false,
   });
   const running = query.data?.messages.at(-1)?.state === 'running';
   const show = useCallback((next: AssistantConversation) => client.setQueryData(conversationKey(next.id), next), [client]);
@@ -54,7 +59,8 @@ export function useConversation(id: string | null, open: boolean) {
       event: (event) => {
         const live = JSON.parse(event.data) as AssistantLive;
         client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
-        if (!live.running) refresh(250);
+        // The end of the answer ends this effect, so what follows it is read without its timer.
+        if (!live.running) window.setTimeout(() => void client.invalidateQueries({ queryKey }), 250);
       },
       error: () => refresh(2000),
     });

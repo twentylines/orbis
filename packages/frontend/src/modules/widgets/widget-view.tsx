@@ -6,13 +6,22 @@ import { type ReactNode, useMemo, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
-import { TemplateView } from './template-view';
+import { type TemplateHost, TemplateView } from './template-view';
 import { useWidgetContent, useWidgetFormat, useWidgetScope, type WidgetState } from './widget-data';
 import { iconSource, WidgetPicture } from './widget-icons';
 
 /** Files of a widget by their path. The server and the editor keep them in different places. */
 type Assets = (path: string) => string | undefined;
-type ViewProps = { content: WidgetContent; size: WidgetSize; scope: TemplateScope; assets: Assets; draft?: boolean; stale?: Stale | undefined };
+type ViewProps = {
+  content: WidgetContent;
+  size: WidgetSize;
+  scope: TemplateScope;
+  assets: Assets;
+  draft?: boolean;
+  stale?: Stale | undefined;
+  /** What only the conversation around it can do. */
+  answer?: TemplateHost['press'];
+};
 
 /** The checker writes these two exactly so. A draft gets a name of its own and leaves the active widget beside it alone. */
 export function widgetStyle({ css, manifest: { id } }: Pick<WidgetContent, 'css' | 'manifest'>, name: string, assets: Assets) {
@@ -93,14 +102,14 @@ type Head = Extract<ViewNode, { type: 'part' }>;
 const isHead = (node: ViewNode): node is Head => node.type === 'part' && node.name === 'widget.header';
 
 /** One widget with the values it is given. */
-export function WidgetView({ content, size, scope, assets, draft = false, stale }: ViewProps) {
+export function WidgetView({ content, size, scope, assets, draft = false, stale, answer }: ViewProps) {
   const format = useWidgetFormat();
   const nodes = useMemo(() => resolveTemplate(content.nodes, scope, format), [content.nodes, format, scope]);
   const { press, question } = useTemplateActions();
   const { id, name: label, icon, tint } = content.manifest;
   const name = draft ? `${id}:draft` : id;
   const style = useMemo(() => widgetStyle(content, name, assets), [assets, content, name]);
-  const host = { asset: assets, press };
+  const host: TemplateHost = { asset: assets, press: (action) => answer?.(action) ?? press(action) };
   const own = style ? <style>{style}</style> : null;
   if (size === 'bar')
     return (

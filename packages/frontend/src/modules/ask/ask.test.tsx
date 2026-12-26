@@ -1,4 +1,5 @@
 import type { AssistantAction, AssistantMessage, AssistantProgram } from '@runtipi/common/schemas/assistant';
+import { readAnswerView } from '@runtipi/common/schemas/theme/answer-view';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -25,6 +26,8 @@ vi.mock('@/desktop/tasks-validators', () => ({ isTaskHistory: () => true }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: {} }) }));
 const session = new AbortController();
 vi.mock('@/context/user-context', () => ({ useUserContext: () => ({ sessionAbortSignal: session.signal }) }));
+vi.mock('@/modules/widgets/template-actions', () => ({ useTemplateActions: () => ({ press: () => undefined, question: null }) }));
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { appearance: { timeFormat: '24h' } } }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 
 beforeEach(() => {
@@ -86,7 +89,7 @@ const chat = (
   problem?: string,
   onAnswer = vi.fn(),
   reveal = vi.fn(),
-  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'queued' | 'running' | 'onSend' | 'onTakeBack'>> = {},
+  waiting: Partial<Pick<ComponentProps<typeof AskChat>, 'queued' | 'running' | 'onSend' | 'onReply' | 'onTakeBack'>> = {},
 ) =>
   render(
     <AskChat
@@ -94,6 +97,7 @@ const chat = (
       queued={[]}
       running={false}
       onSend={vi.fn()}
+      onReply={vi.fn()}
       onTakeBack={vi.fn()}
       {...waiting}
       from={99}
@@ -107,6 +111,19 @@ const chat = (
     />,
     { wrapper },
   );
+
+it('draws what the assistant made, and a button in it answers', async () => {
+  const onReply = vi.fn();
+  const { view } = readAnswerView({
+    template: '<part name="value" value="{own.used}"/><part name="button" action="reply" target="Clean up Immich">Clean up</part>',
+    data: { used: 212 },
+  });
+  if (!view) throw new Error('no view');
+  chat([message([{ type: 'view', id: 'v1', title: 'Storage', view, at: 0 }])], undefined, undefined, undefined, undefined, { onReply });
+  expect(screen.getByRole('region', { name: 'Storage' })).toHaveTextContent('212');
+  await userEvent.click(screen.getByRole('button', { name: 'Clean up' }));
+  expect(onReply).toHaveBeenCalledWith('Clean up Immich');
+});
 
 it('shows where the conversation was compacted, and what the AI still knows on a press', async () => {
   chat([

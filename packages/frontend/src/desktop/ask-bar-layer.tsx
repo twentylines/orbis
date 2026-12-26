@@ -13,7 +13,7 @@ import {
 import { createPortal } from 'react-dom';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { AskChat } from '@/modules/ask/ask-chat';
-import { AskContextBox, AskContextButton } from '@/modules/ask/ask-context';
+import { AskContext } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
 import { AskList } from '@/modules/ask/ask-list';
 import { AskMark } from '@/modules/ask/ask-mark';
@@ -112,7 +112,7 @@ export function AskBarLayer({
   const [shown, setShown] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
   const [picking, setPicking] = useState<'open' | 'closing' | false>(false);
-  const [picks, setPicks] = useState<'model' | 'context'>('model');
+  const [counting, setCounting] = useState(false);
   const [byKey, setByKey] = useState(false);
   const layer = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -123,7 +123,6 @@ export function AskBarLayer({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
-  const gauge = useRef<HTMLButtonElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const follow = useRef(true);
   /** Everything that was said before is in sight too, not only the last question and its answer. */
@@ -227,6 +226,7 @@ export function AskBarLayer({
     const inside = !activeElement || activeElement === document.body || layer.current?.contains(activeElement);
     setShown(false);
     setPicking(false);
+    setCounting(false);
     current.current.ask.closed();
     if (!inside) return;
     const back = returnTo.current;
@@ -473,8 +473,7 @@ export function AskBarLayer({
   if (!shown || !place) return removal;
 
   const listed = ask.view !== 'chat' && !ask.doing;
-  const models = picking !== false && picks === 'model' && ask.choice;
-  const context = picking !== false && picks === 'context' && ask.context;
+  const models = picking !== false && ask.choice;
   const problem = ask.view === 'chat' ? undefined : (ask.problem ?? (ask.usesAi ? ask.missing : undefined));
   const { mark, field } = place;
   const said = ask.doing
@@ -575,13 +574,14 @@ export function AskBarLayer({
             />
           </span>
           {ask.context ? (
-            <AskContextButton
+            <AskContext
               context={ask.context}
-              open={picking === 'open' && picks === 'context'}
-              buttonRef={gauge}
-              onOpen={(next) => {
-                setPicks('context');
-                setPicking(next ? 'open' : 'closing');
+              open={counting}
+              busy={ask.working}
+              onOpen={setCounting}
+              onCompact={() => {
+                setCounting(false);
+                ask.compact();
               }}
             />
           ) : null}
@@ -589,10 +589,9 @@ export function AskBarLayer({
             <AskModelButton
               choice={ask.choice}
               mode={ask.mode}
-              open={picking === 'open' && picks === 'model'}
+              open={picking === 'open'}
               buttonRef={pick}
               onOpen={(next, key) => {
-                setPicks('model');
                 setByKey(key);
                 setPicking(next ? 'open' : 'closing');
               }}
@@ -682,6 +681,7 @@ export function AskBarLayer({
                 onDecide={ask.decide}
                 onAnswer={ask.answer}
                 onSend={ask.sendNow}
+                onReply={ask.send}
                 onTakeBack={ask.takeBack}
                 reveal={ask.reveal}
               />
@@ -724,20 +724,6 @@ export function AskBarLayer({
           onClose={() => {
             setPicking('closing');
             input.current?.focus({ preventScroll: true });
-          }}
-          onGone={() => setPicking(false)}
-        />
-      ) : null}
-      {context ? (
-        <AskContextBox
-          context={context}
-          open={picking === 'open'}
-          button={gauge}
-          busy={ask.working}
-          onCompact={() => {
-            setPicking('closing');
-            input.current?.focus({ preventScroll: true });
-            ask.compact();
           }}
           onGone={() => setPicking(false)}
         />

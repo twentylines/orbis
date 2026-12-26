@@ -1,3 +1,5 @@
+import type { AnswerView } from './theme/answer-view.js';
+
 /** How much the assistant does by itself. `ask`: a person allows every change. `auto`: only what deletes, opens something up or runs on the server itself. `full`: nothing. */
 export type AssistantMode = 'ask' | 'auto' | 'full';
 /** An action waits for the person, and only Orbis itself changes its state. */
@@ -74,6 +76,8 @@ export type AssistantCompaction = {
   problem?: string;
   at: number;
 };
+/** Something the assistant drew for this answer, in the blocks of widgets. The active theme paints it, and it runs no code. */
+export type AssistantView = { type: 'view'; id: string; title: string; view: AnswerView; at: number };
 export type AssistantPart =
   | { type: 'text'; text: string }
   | AssistantLook
@@ -81,7 +85,8 @@ export type AssistantPart =
   | AssistantDraft
   | AssistantRequest
   | AssistantSteps
-  | AssistantCompaction;
+  | AssistantCompaction
+  | AssistantView;
 /** How full the memory of the model is, in tokens. `isEstimate` as long as the AI tool has not said it itself. */
 export type AssistantContext = { used: number; size: number; compactsAt: number; isEstimate?: boolean };
 /** Written while an answer was still running. It is sent by itself when that answer ends. */

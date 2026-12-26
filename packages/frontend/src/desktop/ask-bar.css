@@ -197,7 +197,6 @@
   opacity: var(--ask-under, 0);
 }
 .ask-pick,
-.ask-context,
 .ask-go {
   flex: none;
   height: 40px;
@@ -239,14 +238,33 @@
   color: inherit;
 }
 .ask-context {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 40px;
+  border-radius: 13px;
+  color: var(--desktop-chrome-ink);
+  font-size: 0.875rem;
+  font-weight: 550;
+  white-space: nowrap;
+  transition: background-color 200ms ease;
+}
+.ask-context:is(:hover, [data-open]) {
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
+}
+.ask-context button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+}
+.ask-context > button {
   display: grid;
   place-items: center;
   width: 40px;
-  padding: 0;
-  background: none;
-}
-.ask-context:is(:hover, [aria-expanded="true"]) {
-  background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
+  height: 40px;
+  border-radius: 13px;
 }
 .ask-context circle {
   stroke: color-mix(in srgb, var(--desktop-chrome-ink) 24%, transparent);
@@ -254,6 +272,43 @@
 .ask-context circle + circle {
   stroke: currentColor;
   transition: stroke-dasharray 600ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+.ask-context-more {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-columns 200ms cubic-bezier(0.3, 0, 0.15, 1),
+    opacity 120ms ease;
+}
+.ask-context[data-open] > .ask-context-more {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-columns 460ms var(--ask-bounce),
+    opacity 200ms ease 60ms;
+}
+.ask-context-more > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow: hidden;
+}
+.ask-context-more button {
+  flex: none;
+  height: 28px;
+  margin-inline-end: 6px;
+  padding: 0 10px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 15%, transparent);
+  font-weight: 650;
+}
+.ask-context-more button:enabled:hover {
+  background: color-mix(in srgb, var(--desktop-chrome-ink) 24%, transparent);
+}
+.ask-context-more button:disabled {
+  opacity: 0.5;
 }
 .ask-go {
   display: grid;
@@ -330,11 +385,10 @@
   left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 372px);
   max-width: var(--bar-width);
 }
-.ask-layer > .ask-context-box {
-  left: max(var(--bar-left), var(--bar-left) + var(--bar-width) - (var(--bar-height) - 40px) / 2 - 300px);
-  width: 300px;
-}
 @media (max-width: 640px) {
+  .ask-context-more > span > span {
+    display: none;
+  }
   .ask-pick :is(em, .ask-pick-name) {
     display: none;
   }

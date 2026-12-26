@@ -10,7 +10,7 @@ import { isComposingInput } from '@/lib/keyboard-input';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { openAssistant } from '../assistant/assistant-access';
 import { AskChat } from './ask-chat';
-import { compactWords, contextShare, contextWords } from './ask-context';
+import { contextShare, contextWords } from './ask-context';
 import { effortName, modelsOf, modes } from './ask-models';
 import { askSections } from './ask-sections';
 import { onQuestion, takeQuestion } from './ask-window';
@@ -197,6 +197,7 @@ function Conversation({ ask }: { ask: Ask }) {
             onDecide={ask.decide}
             onAnswer={ask.answer}
             onSend={ask.sendNow}
+            onReply={ask.send}
             onTakeBack={ask.takeBack}
             reveal={ask.reveal}
           />
@@ -278,7 +279,7 @@ function Context({ ask: { context, working, compact } }: { ask: Ask }) {
           compact();
         }}
       >
-        {contextWords(context)} are in use. {compactWords}
+        {contextWords(context)} tokens are in use. The AI gets a summary of the older messages, and you still see everything.
       </ConfirmDialog>
     </>
   );

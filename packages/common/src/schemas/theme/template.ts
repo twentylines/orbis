@@ -84,7 +84,7 @@ export type TemplateNode =
   | ({
       type: 'part';
       name: PartName;
-      action?: ActionName;
+      action?: ActionName | 'reply';
       target?: Text;
       value?: string;
       block?: Block;
@@ -124,6 +124,8 @@ export type TemplateOptions = {
   /** What {values} and lists may be used. A widget adds the ones of its own source. */
   data?: Record<string, { type: ValueType }>;
   lists?: Record<string, { fields: Record<string, ValueType> }>;
+  /** Buttons may answer the assistant. Only what it draws in a conversation has somebody to answer. */
+  replies?: boolean;
 };
 export type CheckedTemplate = { messages: Message[]; nodes: TemplateNode[]; classes: string[]; assets: string[]; modules: string[] };
 
@@ -646,7 +648,7 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
         return null;
       }
       usedParts.add(part);
-      let action: ActionName | undefined;
+      let action: ActionName | 'reply' | undefined;
       let target: Text | undefined;
       const inFrame = page !== null || name === 'window';
       const entry = part !== 'button' && !inFrame && openable.includes(inside ?? '');
@@ -658,7 +660,15 @@ function readTemplate(source: string, name: TemplateName, options: TemplateOptio
       const plain = opens || part === 'list.item';
       if (part === 'list.item' && !selecting() && !given.has('action') && given.has('target'))
         report(given.get('target') ?? tag, 'target needs an action.', 'Add action="...".');
-      if (partRules.attributes?.includes('action') && !entry && !(plain && !given.has('action') && !given.has('target'))) {
+      if (options.replies && part === 'button' && given.get('action')?.value === 'reply') {
+        const said = given.get('target');
+        if (!said?.value?.trim()) {
+          report(said ?? tag, '"reply" needs target="...".', 'Write what the person says with it, for example target="Update {title}".');
+          return null;
+        }
+        action = 'reply';
+        target = readText(said.value, said);
+      } else if (partRules.attributes?.includes('action') && !entry && !(plain && !given.has('action') && !given.has('target'))) {
         const written = given.get('action');
         if (written?.value) written.value = currentName('action', written.value, api);
         const chosen = choice('action', sequence ? sessionActions : (Object.keys(actions) as ActionName[]).filter((entry) => worksIn(entry, name)));

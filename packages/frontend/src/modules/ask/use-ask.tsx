@@ -421,6 +421,7 @@ export function useAsk({
       const row = rows[at];
       if (row) act(row);
     },
+    send,
     askNow: () => (typed || view === 'search') && send(),
     /** One step back. Says whether there was one. */
     back() {
