@@ -16,7 +16,7 @@ import {
   IconTrash,
 } from '@tabler/icons-react';
 import type { ComponentProps, JSX, MouseEvent, ReactNode } from 'react';
-import { Fragment, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import { Button, type ButtonProps } from '@/components/ui/Button';
 import {
   DropdownMenu,
@@ -55,7 +55,6 @@ import { useAppLauncher } from '@/desktop/app-launcher';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { catalogueInstallAllowed } from '../../helpers/catalogue-compatibility';
 import { LateAppSettingsEditor, preloadAppSettingsEditor } from '../../components/dialogs/update-settings-dialog/late-app-settings-editor';
-import { useIdlePreload } from '@/lib/idle-preload';
 import { AppUpdateReview } from '../../components/app-update-review/app-update-review';
 import { confirmationPointer, type ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import { captureConfirmationOpener } from '@/components/ui/Dialog/confirmation-morph';
@@ -92,7 +91,7 @@ export const menuItem = (
 export const AppActions = ({ app, info, localDomain, metadata, sslPort }: IProps) => {
   const openApp = useAppLauncher();
   const access = usePlatformAccess();
-  useIdlePreload(preloadAppSettingsEditor);
+  useEffect(() => void preloadAppSettingsEditor(), []);
   const installDisclosure = useDisclosure();
   const stopDisclosure = useDisclosure();
   const [cancelRequest, setCancelRequest] = useState<string>();
