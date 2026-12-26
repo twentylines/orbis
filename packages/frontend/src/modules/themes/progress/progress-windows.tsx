@@ -27,7 +27,7 @@ import {
 } from './progress-store';
 
 const PlainView = createProgressView();
-const usual = { width: 380, height: 150 };
+const usual = { width: 380, height: 120 };
 const noBars = { fixed: true, bars: [] };
 const still = { location: { pathname: '/tasks', search: '', hash: '' }, navigation: { state: 'idle' }, revalidation: 'idle' };
 const handle = {
