@@ -686,6 +686,35 @@
     padding: 0;
   }
 }
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"] {
+  position: relative;
+  cursor: default;
+}
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"] > span {
+  opacity: 0;
+}
+:is(.desktop-dock-tools, .home-edit-bar) > [data-main][aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  width: 18px;
+  height: 18px;
+  margin: auto;
+  border: 2px solid color-mix(in srgb, currentColor 30%, transparent);
+  border-top-color: currentColor;
+  border-radius: 50%;
+  animation: home-saving 800ms linear infinite;
+}
+@keyframes home-saving {
+  to {
+    rotate: 360deg;
+  }
+}
+:root[data-orbis-motion="reduced"] .home-edit-bar > [data-main]::after,
+:root[data-orbis-motion="reduced"] .desktop-dock-tools > [data-main]::after {
+  animation: none;
+}
 @media (pointer: coarse) {
   .home-tools button:not([role="switch"]) {
     height: 44px;
