@@ -137,6 +137,24 @@ test('other colours of the same theme are saved at once and keep the mode and un
   expect(sent.at(-1)?.body).toEqual({ theme: 'lake', mode: 'dark', scheme: 'sage' });
 });
 
+test('other colours read only what the theme did not bring yet', async () => {
+  const schemes = [{ id: 'sage', name: 'Sage', tokens: {}, dark: {}, wallpaper: 'assets/sage.webp' }];
+  const assets = { 'assets/sky.webp': '/sky.webp', 'assets/sage.webp': '/sage.webp' };
+  const choice = offerTheme('lake', { schemes, assets, wallpaper: 'assets/sky.webp', css: 'a { background: url(orbis-asset:assets/sky.webp) }' });
+  const asked: string[] = [];
+  for (const url of [choice.look.url, ...Object.values(assets)]) {
+    const answer = answers.get(url) ?? (() => new Response('picture'));
+    answers.set(url, () => {
+      asked.push(url);
+      return answer();
+    });
+  }
+  await start(choice);
+  expect(asked.splice(0)).toEqual([choice.look.url, '/sky.webp']);
+  expect(await loader.wearLook({ ...choice, scheme: 'sage' })).toBe(true);
+  expect(asked).toEqual(['/sage.webp']);
+});
+
 test('of two quick choices the last one stays', async () => {
   const first = offerTheme('hills');
   const answer = Promise.withResolvers<Response>();
