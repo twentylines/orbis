@@ -98,9 +98,30 @@ function firstLoad(id: string, { getModuleIds, getModuleInfo }: Rollup.ManualChu
   return shell.has(id) ? 'orbis-shell' : undefined;
 }
 
+const directTablerIcons: Plugin = {
+  name: 'orbis-direct-tabler-icons',
+  apply: 'build',
+  transform(code, id) {
+    if (!code.includes('@tabler/icons-react') || id.includes('node_modules')) return;
+    return code.replace(/\bimport\s*\{([^}]+)\}\s*from\s*['"]@tabler\/icons-react['"]\s*;?/g, (match, raw: string) => {
+      const rest: string[] = [];
+      const direct: string[] = [];
+      for (const part of raw.split(',')) {
+        const spec = part.trim();
+        if (!spec) continue;
+        const parsed = /^(Icon[A-Za-z0-9]+)(?:\s+as\s+([A-Za-z0-9_$]+))?$/.exec(spec);
+        if (parsed?.[1]) direct.push(`import ${parsed[2] ?? parsed[1]} from '@tabler/icons-react/icons/${parsed[1]}';`);
+        else rest.push(spec);
+      }
+      if (!direct.length) return match;
+      return [...direct, ...(rest.length ? [`import { ${rest.join(', ')} } from '@tabler/icons-react';`] : [])].join('\n');
+    });
+  },
+};
+
 // https://vitejs.dev/config/
 export default defineConfig(({ isSsrBuild }) => ({
-  plugins: [leaveOutLinkedStyles, reactRouter(), tsconfigPaths(), refuseCircles],
+  plugins: [leaveOutLinkedStyles, directTablerIcons, reactRouter(), tsconfigPaths(), refuseCircles],
   resolve: {
     alias,
   },
@@ -121,7 +142,7 @@ export default defineConfig(({ isSsrBuild }) => ({
       ? undefined
       : {
           output: {
-            experimentalMinChunkSize: 30000,
+            experimentalMinChunkSize: 8000,
             // Keep ArkType and its runtime config isolated so routes without schemas never download or initialize it.
             manualChunks: (id, graph) => {
               if (
@@ -131,8 +152,9 @@ export default defineConfig(({ isSsrBuild }) => ({
                 return 'arktype-runtime';
               }
               // Merging small chunks would otherwise move these into the first load.
-              const [, shared] = /[\\/]node_modules[\\/]@(floating-ui(?=[\\/](?:core|dom|utils)[\\/])|simplewebauthn)[\\/]/.exec(id) ?? [];
-              return shared ?? firstLoad(id, graph);
+              const [, scoped, plain] =
+                /[\\/]node_modules[\\/](?:@(floating-ui(?=[\\/](?:core|dom|utils)[\\/])|simplewebauthn)|(validator))[\\/]/.exec(id) ?? [];
+              return scoped ?? plain ?? firstLoad(id, graph);
             },
           },
         },

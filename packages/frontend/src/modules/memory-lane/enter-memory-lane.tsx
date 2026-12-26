@@ -1,9 +1,6 @@
 import './memory-lane-entry.css';
 import { Suspense, lazy, useRef, useState } from 'react';
-import { Button, type ButtonProps } from '@/components/ui/Button';
 import type { LaneSource } from './lane-source';
-import { MemoryLaneTile } from './memory-lane-icon';
-import { MEMORY_LANE } from './memory-lane-name';
 
 const MemoryLane = lazy(() => import('./memory-lane'));
 
@@ -29,29 +26,4 @@ export function useMemoryLaneOpener(source: LaneSource) {
       </Suspense>
     ) : null,
   };
-}
-
-export function EnterMemoryLane({
-  source,
-  app = null,
-  ...props
-}: { source: LaneSource; app?: string | null } & Omit<ButtonProps, 'onClick' | 'children'>) {
-  const { open, lane } = useMemoryLaneOpener(source);
-  return (
-    <>
-      <Button
-        variant="outline"
-        size="sm"
-        className="ml-enter"
-        data-ml-enter=""
-        disabled={!source.history}
-        onClick={(event) => open(app, event.currentTarget)}
-        {...props}
-      >
-        <MemoryLaneTile size={18} />
-        <span>Enter {MEMORY_LANE}</span>
-      </Button>
-      {lane}
-    </>
-  );
 }

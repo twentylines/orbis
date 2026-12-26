@@ -1,4 +1,3 @@
-import { createContext, useContext } from 'react';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import type { GoBack, HistoryCheck, HistoryFolder, HistorySpot, searchMoment, TakenFile } from '../history/history-api';
 import type { History } from './lane-model';
@@ -33,14 +32,6 @@ export type LaneSource = {
     options: { credentials?: BackupCredentials; signal: AbortSignal; onProgress: (taken: TakenFile) => void; onError: (message: string) => void },
   ) => Promise<unknown>;
 };
-
-export const LaneSourceContext = createContext<LaneSource | null>(null);
-
-export function useLaneSource() {
-  const source = useContext(LaneSourceContext);
-  if (!source) throw new Error('Memory Lane needs a source.');
-  return source;
-}
 
 /** The name an app had, also after it was removed. */
 export function nameFromUrn(urn: string) {

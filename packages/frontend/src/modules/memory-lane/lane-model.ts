@@ -233,8 +233,6 @@ export function safetyOf(check: HistoryCheck) {
   return { warning: warnings.join(' ') || WITHOUT_SAFETY, notes: check.notes.filter((note) => /^Not included/i.test(note)) };
 }
 
-export const restoreRunning = (restore: Restore | null | undefined) => restore?.status === 'running';
-
 // ---------- place ----------
 
 /** A folder on the drive Orbis runs from is refused until the person agrees. A disk that is set up but not connected is never offered. */

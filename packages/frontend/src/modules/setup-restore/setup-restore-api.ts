@@ -27,9 +27,7 @@ const review = type({
   media: 'boolean',
 });
 const job = type({ job: restoreJobSchema.or('null') });
-export type OpenedHistory = typeof history.infer;
 export type HistoryMoment = typeof moment.infer;
-export type HistoryReview = typeof review.infer;
 
 async function ask<T>(action: string, body: object, schema: (value: unknown) => T | type.errors, signal?: AbortSignal) {
   const answer = await requestJson(`/api/system-backups/setup/${action}`, { body, signal, refused: backupRefusal });

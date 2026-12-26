@@ -11,7 +11,7 @@ import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { prefersReducedMotion } from '@/desktop/motion-setting';
 import { SettingsWorkspace } from './settings-workspace';
-import { HttpsSettings } from '../containers/https-settings';
+import { SecureAccessSetup } from '../components/secure-access/secure-access';
 import { httpsSetupVisible } from '@/desktop/secure-access';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { SettingsSaveProvider } from './settings-save';
@@ -207,7 +207,11 @@ export default function SettingsPage() {
                 updates: serverPanel('updates'),
                 backups: serverPanel('backups'),
                 'time-machine': null,
-                https: <HttpsSettings />,
+                https: (
+                  <div className="card-body settings-https" id="setting-https-setup">
+                    <SecureAccessSetup />
+                  </div>
+                ),
                 security: (
                   <Suspense fallback={loading}>
                     <Security.Component totpEnabled={Boolean(user.totpEnabled)} username={user.username} />

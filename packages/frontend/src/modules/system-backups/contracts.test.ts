@@ -6,10 +6,10 @@ import {
   savedBackupEligible,
   importJobSchema,
   parseBackupResponse,
-  progressPercent,
   restoreStatusSchema,
   type ImportJob,
 } from './contracts';
+import { progressPercent } from './format-backup';
 
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const reviewed: ImportJob = {

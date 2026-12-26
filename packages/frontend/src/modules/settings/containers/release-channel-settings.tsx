@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { compare, valid } from 'semver';
+import { compare, valid } from '@/lib/semver-lite';
 import { Button } from '@/components/ui/Button';
 import {
   Dialog,

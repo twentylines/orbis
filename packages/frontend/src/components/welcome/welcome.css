@@ -592,15 +592,3 @@ body:has(.orbis-theme) .orbis-setup :is(button, summary):focus-visible {
 .desktop-auth-setup[data-desktop-mode="light"] {
   --setup-glass-tint: 86%;
 }
-
-.orbis-setup-disabled {
-  display: grid;
-  justify-items: center;
-  gap: 1rem;
-  filter: grayscale(1);
-  opacity: 0.65;
-}
-.orbis-setup-disabled,
-.orbis-setup-disabled * {
-  cursor: not-allowed;
-}

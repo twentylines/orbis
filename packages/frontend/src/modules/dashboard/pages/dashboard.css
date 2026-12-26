@@ -100,30 +100,11 @@
   outline: 3px solid var(--desktop-focus);
   outline-offset: 2px;
 }
-.workspace-editor-sync,
 .workspace-section-heading p,
 .workspace-attention p {
   margin: 0;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
-}
-.workspace-pin-list {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
-}
-.workspace-pin-list button {
-  container: orbis-pin / inline-size;
-  display: grid;
-  column-gap: 9px;
-  min-width: 0;
-  text-align: left;
-  grid-template-columns: 28px minmax(0, 1fr) 16px;
-  align-items: center;
-}
-.workspace-pin-list button span:not(.app-logo) {
-  min-width: 0;
-  overflow-wrap: anywhere;
 }
 .workspace-all-hidden,
 .workspace-get-started {
@@ -607,11 +588,6 @@
   background: #658872;
   border-radius: inherit;
 }
-@container orbis-pin (max-width: 10em) {
-  .workspace-pin-list button > span:not(.app-logo) {
-    grid-column: 1 / -1;
-  }
-}
 .workspace-operations,
 .workspace-attention {
   padding: 28px;
@@ -646,8 +622,7 @@
   font-size: 0.8125rem;
 }
 .workspace-all-hidden p,
-.workspace-apps .workspace-section-heading p,
-.workspace-pin-list button > svg {
+.workspace-apps .workspace-section-heading p {
   color: var(--desktop-muted);
 }
 .workspace-app .docker-health,
@@ -814,9 +789,6 @@
   }
 }
 @media (max-width: 900px) {
-  .workspace-pin-list {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
   .workspace-widget-activity .workspace-metrics {
     grid-template-columns: 1fr;
   }
@@ -831,7 +803,6 @@
   .workspace-get-started h3 {
     font-size: 1.25rem;
   }
-  .workspace-pin-list,
   .workspace-grid {
     grid-template-columns: 1fr;
   }
