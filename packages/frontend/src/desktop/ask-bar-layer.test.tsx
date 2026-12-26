@@ -32,13 +32,13 @@ const settle = () =>
   act(() => {
     while (frames.length) frames.shift()?.(performance.now());
   });
-const layer = (first?: string) => (
+const layer = (first?: string, open = true) => (
   <div className="desktop-system-bar">
     <AskBarLayer
       {...{
         first,
         resumes: { all: [], checked: 0, first: undefined },
-        open: true,
+        open,
         onOpen: vi.fn(),
         onClose: vi.fn(),
         onNews: vi.fn(),
@@ -120,6 +120,21 @@ it('stands there at full height after a reload, and is remembered only while it 
   expect(sessionStorage.getItem('orbis-ask-open:1')).toBe('c1');
   unmount();
   expect(sessionStorage.getItem('orbis-ask-open:1')).toBeNull();
+});
+
+it('animates a manual opening after closing a conversation before it finished loading on reload', () => {
+  state.ask = { ...idle, current: 'c1', loading: true } as unknown as Partial<Ask>;
+  state.tall = 300;
+  const { rerender } = render(layer('c1'));
+  settle();
+  rerender(layer('c1', false));
+  settle();
+  state.ask = { ...idle, current: 'c1' } as unknown as Partial<Ask>;
+  rerender(layer('c1'));
+  expect(document.querySelector<HTMLElement>('.ask-bar')?.style.getPropertyValue('--ask-left')).toBe('0.0000');
+  expect(height()).toBe(0);
+  settle();
+  expect(height()).toBe(300);
 });
 
 it.each([

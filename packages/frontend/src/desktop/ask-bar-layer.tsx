@@ -404,6 +404,7 @@ export function AskBarLayer({
       wake();
       return () => cancelAnimationFrame(later);
     }
+    stands.current = false;
     input.current?.blur();
     setPicking((now) => (now ? 'closing' : now));
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
