@@ -123,7 +123,7 @@ type Place = { userId: number; sessionId: string; conversation?: string };
 
 export class Standby {
   revision = 0;
-  private waiting?: { id: string; place: Place; startup: Startup; stop: AbortController; prefix?: string };
+  private waiting?: { id: string; place: Place; startup: Startup; stop: AbortController; prefix?: string; facts?: boolean };
 
   constructor(private readonly connected: (place: Place) => boolean) {}
 
@@ -173,10 +173,11 @@ export class Standby {
     );
   }
 
-  continuation(place: Place, startup: Startup, question: string, history: () => string | undefined) {
+  /** What was read of the server for an earlier answer is only outweighed by a new reading, so `facts` says whether there is one. */
+  continuation(place: Place, startup: Startup, question: string, facts: boolean, history: () => string | undefined) {
     const revision = this.revision;
     const prefix = this.matches(place, startup) ? this.waiting?.prefix : undefined;
-    const next = prefix && question.startsWith(prefix) ? question.slice(prefix.length) : undefined;
+    const next = prefix && (facts || !this.waiting?.facts) && question.startsWith(prefix) ? question.slice(prefix.length) : undefined;
     if (prefix && !next) this.cancel();
     return {
       next,
@@ -186,7 +187,7 @@ export class Standby {
         if (!prefix) return false;
         if (response.destroyed) return false;
         response.once('error', () => stop.abort());
-        this.waiting = { id, place, startup, stop, prefix };
+        this.waiting = { id, place, startup, stop, prefix, facts };
         const end = Date.now() + 120_000;
         const watch = setInterval(() => {
           if (Date.now() >= end || !this.current(place)) stop.abort();

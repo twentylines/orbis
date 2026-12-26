@@ -560,6 +560,29 @@ it('sends only the new words to a retained answer and keeps the full fallback un
   expect(endedIdle).toBe(true);
 });
 
+it('starts afresh when what an earlier answer knew of the server has no newer reading', async () => {
+  await enable();
+  const snapshot = vi.fn<() => string | undefined>(() => 'Photos running');
+  Object.assign(app.get(AssistantService), { overview: { snapshot } });
+  let kept = 0;
+  program = async (_, say, gone) => {
+    say({ text: 'Plain.' });
+    kept += 1;
+    say({ done: true, kept: `spare-${kept}` });
+    await gone;
+  };
+  const { id } = await ask('First');
+  await ended(id);
+  await ask('Second', id);
+  await ended(id);
+  expect(questions[1]?.next).toContain('Photos running');
+  snapshot.mockReturnValue(undefined);
+  await ask('Third', id);
+  await ended(id);
+  expect(questions[2]?.next).toBeUndefined();
+  expect(questions[2]?.question).not.toContain('Photos running');
+});
+
 it('disconnects a parked answer when access changes', async () => {
   await enable();
   let gone = false;
@@ -2440,6 +2463,44 @@ it.each(['stays', 'is lowered'] as const)('runs an automatic action once after i
   await service.recover(Number(new URL(base).port));
   await vi.waitFor(() => expect(service['held'].has(id)).toBe(false), { timeout: 5500 });
   expect(received).toHaveBeenCalledTimes(mode === 'stays' ? 1 : 0);
+});
+
+it('runs one of two equal automatic requests that arrive together', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    await Promise.all([1, 2].map(() => use(key, 'control_app', { app: 'photos:store', action: 'restart' }).catch(() => undefined)));
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))).toHaveLength(1);
+  await vi.waitFor(() => expect(app.get(AssistantService)['held'].has(id)).toBe(false), { timeout: 5500 });
+  expect(received).toHaveBeenCalledTimes(1);
+});
+
+it('does not restart Orbis when the mode is lowered while the restart is being reserved', async () => {
+  await enable();
+  await send('POST', '/unattended', { allow: true });
+  const service = app.get(AssistantService);
+  const rollout = service['rollout'];
+  const reserve = rollout.reserve.bind(rollout);
+  vi.spyOn(rollout, 'reserve').mockImplementationOnce(async (...given) => {
+    const [entry] = service['held'].values();
+    const conversation = await entry?.conversation;
+    if (conversation) await service['setMode'](conversation, 'ask');
+    return reserve(...given);
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'restart_orbis').catch(() => undefined);
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Restart Orbis', program: 'claude:anna', mode: 'unattended' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]).toMatchObject({ isAutomatic: true, state: 'failed' });
+  expect(received).not.toHaveBeenCalled();
+  expect((await app.get(ClusterStateService).read()).rollout).toBeUndefined();
 });
 
 it('draws and replaces a view in place, returns corrections and keeps only a short description in history', async () => {

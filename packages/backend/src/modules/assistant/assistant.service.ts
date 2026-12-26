@@ -1197,7 +1197,7 @@ export class AssistantService implements OnModuleDestroy {
         !run.resuming && !conversation.memory && !message.parts.length && conversation.mode !== 'full' && conversation.mode !== 'unattended';
       const keep =
         place && clean
-          ? this.standby.continuation({ ...place, conversation: conversation.id }, startup, request.question, () => {
+          ? this.standby.continuation({ ...place, conversation: conversation.id }, startup, request.question, !!snapshot, () => {
               if (
                 !clean ||
                 stop.signal.aborted ||
@@ -1760,16 +1760,6 @@ export class AssistantService implements OnModuleDestroy {
     const { id } = card;
     if (stop.signal.aborted) throw new ToolError('This conversation has ended.');
     if (
-      message.parts.some(
-        (p) =>
-          p.type === 'action' &&
-          p.server?.id === card.server?.id &&
-          p.approval?.revision === card.approval?.revision &&
-          ['waiting', 'running'].includes(p.state),
-      )
-    )
-      throw new ToolError('This request has already been shown. Do not repeat it.');
-    if (
       suggestion.remote &&
       suggestion.tool === 'run_on_server' &&
       message.parts.some(
@@ -1777,8 +1767,6 @@ export class AssistantService implements OnModuleDestroy {
       )
     )
       throw new ToolError(unknownCommand);
-    if ((run.previous?.actions ?? 0) + message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
-      throw new ToolError('The job reached its limit. Ask again to continue.');
     if (Buffer.byteLength(JSON.stringify([conversation, suggestion, card])) > maximumConversation)
       throw new ToolError('This conversation is full. Start a new one.');
     if (this.covered.has(suggestion) || automatic(await this.currentMode(conversation), card, suggestion, conversation.always ?? [])) {
@@ -1791,6 +1779,19 @@ export class AssistantService implements OnModuleDestroy {
     // An automatic action outlives the answer, so it holds the conversation itself. Without that its progress would no longer be saved.
     await this.hold(conversation.id, conversation.userId, async (current) => {
       if (current !== conversation || stop.signal.aborted) throw new ToolError('This conversation has ended.');
+      // Nothing may wait between here and the push, or two equal requests at once would both run.
+      if (
+        message.parts.some(
+          (p) =>
+            p.type === 'action' &&
+            p.server?.id === card.server?.id &&
+            p.approval?.revision === card.approval?.revision &&
+            ['waiting', 'running'].includes(p.state),
+        )
+      )
+        throw new ToolError('This request has already been shown. Do not repeat it.');
+      if ((run.previous?.actions ?? 0) + message.parts.filter((p) => p.type === 'action').length >= maximumSuggestions)
+        throw new ToolError('The job reached its limit. Ask again to continue.');
       if (isSerious(card, suggestion)) card.isSerious = true;
       else delete card.isSerious;
       conversation.suggestions[id] = suggestion;
@@ -2221,6 +2222,8 @@ ${JSON.stringify({ requested, outcomes })}`;
           )
             throw new ToolError('The paired request changed or expired.');
         }
+        if (suggestion.automatic && !this.covered.has(suggestion) && !automatic(await this.currentMode(conversation), action, suggestion, []))
+          throw new ToolError('Permissions changed.');
         signal.throwIfAborted();
         dispatched = true;
         const send = () => this.remote(suggestion, action.id, 'execute', action.approval?.revision, values);
@@ -2290,6 +2293,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         throw new ToolError('This request was stopped.');
       await this.rollout.reserve(action.id, suggestion, api, port);
       if (root) await this.checkRoot(conversation);
+      if (!(await permitted()) || suggestion.stop) throw new ToolError('This request was stopped.');
       signal.throwIfAborted();
       dispatched = true;
       start = Date.now();
