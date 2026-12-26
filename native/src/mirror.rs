@@ -730,6 +730,7 @@ mod tests {
         fs::remove_dir(lab.from.join("app/cache")).unwrap();
         fs::write(lab.from.join("app/cache"), "a file now").unwrap();
         assert!(lab.mirror.verify(&mut quiet).is_err());
+        let _number_stays_taken = File::open(lab.to.join("app/one")).unwrap();
         lab.pass();
         lab.last();
         assert_eq!(lab.number("app/two"), two, "what did not change is not copied again");

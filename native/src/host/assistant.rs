@@ -757,7 +757,7 @@ impl Assistant {
             && (program.id != CLAUDE.id || serde_json::from_str::<Value>(&status).is_ok_and(|s| s["loggedIn"] == true));
         if !locked {
             listen(&mut errors, &mut said);
-            return Err(refuse(crate::command::last_words(&said)));
+            return Err(refuse(not_locked(&said)));
         }
         Ok(if good {
             json!({ "state": "ready", "reason": "", "plan": running.sign_in.plan() })
@@ -1098,12 +1098,21 @@ impl Assistant {
                 }
                 let words = crate::command::last_words(&said);
                 return Ok(Some(match reader.last.take() {
-                    _ if !locked => ("blocked", words),
+                    _ if !locked => ("blocked", not_locked(&said)),
                     Some(last) => last,
                     None => (failure(&words), words),
                 }));
             }
         }
+    }
+}
+
+fn not_locked(said: &[u8]) -> String {
+    let words = crate::command::last_words(said);
+    if words.is_empty() {
+        "This server did not start the closed-off space for the program.".to_owned()
+    } else {
+        words
     }
 }
 
@@ -1443,9 +1452,23 @@ pub mod tests {
 
     pub fn can_lock() -> bool {
         let works = unsafe { libc::geteuid() } >= 1000
-            && systemd("systemd-run", &["--wait", "--quiet", "--pipe", "true"]).is_some();
+            && systemd(
+                "systemd-run",
+                &[
+                    "--wait",
+                    "--quiet",
+                    "--pipe",
+                    "--property=TemporaryFileSystem=/tmp",
+                    "true",
+                ],
+            )
+            .is_some();
         if !works {
-            eprintln!("Not checked: this account has no systemd of its own.");
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "The tests of the AI programs need systemd and namespaces."
+            );
+            eprintln!("Not checked: this account cannot close off a program.");
         }
         works
     }
@@ -1587,6 +1610,7 @@ pub mod tests {
         let first = install(b"\x7fELF one");
         let (.., copy) = assistant.approved(&first).unwrap();
         assert_eq!(fs::read(&copy).unwrap(), b"\x7fELF one");
+        std::thread::sleep(Duration::from_millis(20));
         fs::write(&file, b"\x7fELF bad").unwrap();
         assert!(assistant.approved(&first).is_err());
         assert_eq!(fs::read(&copy).unwrap(), b"\x7fELF one");

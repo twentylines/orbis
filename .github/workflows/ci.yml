@@ -81,6 +81,7 @@ jobs:
       fail-fast: false
       matrix:
         runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        part: [host, power-cuts]
     runs-on: ${{ matrix.runner }}
     defaults:
       run:
@@ -95,10 +96,21 @@ jobs:
             ~/.cargo/registry
             native/target
           key: host-${{ matrix.runner }}-${{ hashFiles('native/Cargo.lock', 'native/rust-toolchain.toml') }}
-      - run: cargo fmt --check
-      - run: cargo clippy --all-targets --locked
-      - run: cargo test --locked
+      - name: Cut the power at every step
+        if: matrix.part == 'power-cuts'
+        run: |
+          TMPDIR=/dev/shm cargo test --locked --lib whole::
+      - if: matrix.part == 'host'
+        run: cargo fmt --check
+      - if: matrix.part == 'host'
+        run: cargo clippy --all-targets --locked
+      - if: matrix.part == 'host'
+        # Ubuntu keeps ordinary accounts from closing off a program. The real Host is root and may.
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          cargo test --locked -- --skip whole::
       - name: Install, update, break and recover over real containers
+        if: matrix.part == 'host'
         run: |
           command -v podman || { sudo apt-get update && sudo apt-get install --yes podman; }
           proxy="docker.io/library/$(jq --raw-output .proxy ../scripts/release/images.json)"
