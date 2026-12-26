@@ -194,7 +194,7 @@ body:has(.orbis-theme) .orbis-dialog-content.recovery-scene {
 
 .recovery-scene[data-variant] .recovery-scene-content {
   --desktop-accent: color-mix(in srgb, var(--desktop-preset-tint) 72%, white);
-  width: min(100%, 29rem);
+  width: min(100% - 48px, 29rem);
   gap: 1rem;
   font-family: system-ui, sans-serif;
   padding: 0;
