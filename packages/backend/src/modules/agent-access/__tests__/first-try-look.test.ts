@@ -127,6 +127,27 @@ it('a darker copy with rounder buttons, in whichever order it is tried', async (
   expect((await desk.themes.installed()).themes.map(({ id }) => id)).toEqual(['orbis-xp', onto.id]);
 });
 
+it('copies the scheme that shows, without the letters of the other ones', async () => {
+  const css = ':root { --letters: #ffffff; } :root[scheme="olive"] { --letters: #f0f4e0; } :root[scheme="grey"] { --letters: #10131f; }';
+  const schemes = [
+    { id: 'olive', name: 'Olive green', tokens: { accent: '#667440' } },
+    { id: 'grey', name: 'Grey', tokens: { accent: '#5a6fa8' } },
+  ];
+  await desk.installTheme({ schemes }, { 'theme.css': Buffer.from(css) });
+  const cloned = async (name: string) => {
+    const { id } = await desk.use('clone_theme', { from: 'orbis-xp', name });
+    return (await desk.drafts.texts(String(id), 'draft')).files;
+  };
+  const plain = await cloned('Plain');
+  expect(plain['theme.css']).toContain('#ffffff');
+  expect(plain['theme.css']).not.toMatch(/scheme|#f0f4e0|#10131f/);
+  expect(JSON.parse(plain['theme.json'] ?? '')).not.toHaveProperty('schemes');
+  await desk.use('choose_look', { look: 'Orbis XP', scheme: 'Olive green' });
+  const olive = await cloned('Olive night');
+  expect(olive['theme.css']).toContain('#f0f4e0');
+  expect(JSON.parse(olive['theme.json'] ?? '').tokens.accent).toBe('#667440');
+});
+
 it('a name that a theme and a preset share means the theme', async () => {
   await save({ preset: 'graphite' });
   worked(await desk.use('change_colours', { colour: '#7c3aed', name: 'Orbis XP' }));

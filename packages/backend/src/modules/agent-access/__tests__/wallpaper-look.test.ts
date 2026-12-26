@@ -212,10 +212,9 @@ it.each(['Orbis XP', 'Orbis 2000'])('puts the photo and colours inside a separat
   releasePicture(1, wallpaper);
 });
 
-it('recolours a file clone that wears one of its schemes in a new copy, and takes that back', async () => {
-  await desk.installTheme({ schemes: [{ id: 'olive', name: 'Olive', tokens: { accent: '#6b7a2f' } }] });
-  const { id, digest } = await desk.use('clone_theme', { from: 'orbis-xp', name: 'Quiet' });
-  await desk.drafts.approve(String(id), String(digest));
+it('recolours an own copy that wears one of its schemes in a new copy, and takes that back', async () => {
+  const id = 'orbis-xp-copy';
+  await desk.installTheme({ id, name: 'Quiet', schemes: [{ id: 'olive', name: 'Olive', tokens: { accent: '#6b7a2f' } }] });
   await desk.use('choose_look', { look: 'Quiet', scheme: 'Olive' });
   const changed = await desk.use('change_colours', { colour: '#7a1f3d' });
   expect(changed).toMatchObject({ verified: true, changed: true });

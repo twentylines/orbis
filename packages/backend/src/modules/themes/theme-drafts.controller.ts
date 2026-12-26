@@ -63,7 +63,8 @@ export class ThemeDraftsController {
   clone(@Body() body: unknown) {
     if (!isRecord(body) || !themeIdSchema.allows(body.from) || typeof body.name !== 'string' || !body.name.trim() || body.name.length > 40)
       throw new BadRequestException('Choose an installed theme and a name up to 40 characters.');
-    return this.drafts.clone(body.from, body.name.trim());
+    if (body.scheme != null && typeof body.scheme !== 'string') throw new BadRequestException('Choose a colour scheme of this theme.');
+    return this.drafts.clone(body.from, body.name.trim(), body.scheme ?? null);
   }
 
   @Get('drafts')

@@ -1,7 +1,7 @@
 import { KeyedQueue } from '@/common/keyed-queue';
 import { absent, readPrivateFile } from '@/common/read-private-file';
 import { syncDirectory } from '@/common/sync-directory';
-import { isThemeCopy, nameOfCopy } from '@runtipi/common/schemas/theme/recolour';
+import { copyTheme, isThemeCopy, nameOfCopy } from '@runtipi/common/schemas/theme/recolour';
 import { sameJson, sha256Hex } from '@/common/values';
 import { writePrivateFile } from '@/common/write-private-file';
 import { ConfigurationService } from '@/core/config/configuration.service';
@@ -79,7 +79,8 @@ export class ThemeDraftsService {
     return bytes;
   }
 
-  async clone(from: string, name: string) {
+  /** Like every copy it has the colours that are on the screen, without the other schemes of the theme. */
+  async clone(from: string, name: string, scheme: string | null = null) {
     const known = await this.store.installed();
     if (known.state === 'unknown') throw new ServiceUnavailableException(known.reason);
     const theme = known.themes.find((one) => one.id === from);
@@ -91,8 +92,10 @@ export class ThemeDraftsService {
       taken.map((one) => one.id),
     );
     const files = await readPackage((await this.package(from, 'installed')).bytes);
-    const original = JSON.parse(Buffer.from(files.get('theme.json') ?? '').toString());
-    files.set('theme.json', Buffer.from(JSON.stringify({ ...original, id, name }, null, 2)));
+    const [json = '', css = ''] = ['theme.json', 'theme.css'].map((file) => Buffer.from(files.get(file) ?? '').toString());
+    const copy = copyTheme({ json, css }, { id, name, scheme });
+    files.set('theme.json', Buffer.from(copy.json));
+    if (css) files.set('theme.css', Buffer.from(copy.css));
     return this.save(files, 'ai', undefined, true);
   }
 

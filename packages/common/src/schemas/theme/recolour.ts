@@ -159,8 +159,8 @@ function shiftFor(from: Palette, to: Palette, second: number | undefined): Shift
     if (!colour) return value;
     const [lightness, chroma, hue] = lchOf(colour.rgb);
     if (role === 'state' && chroma > strong && hueDistance(hue, red) < 0.45) return value;
-    // The black screen behind a chart is no ink, which would turn white.
-    if (isBack && isNight && lightness < 0.3 && chroma < 0.03) return value;
+    // The black screen behind a chart and a shadow are no ink, which would turn white.
+    if (isBack && isNight && lightness < 0.3 && chroma < 0.08) return value;
     const isOther = isSecond([lightness, chroma, hue], from);
     if (isOther && isLeft)
       return role === 'state' || (role === 'other' && isWarm(hue)) ? value : written([lightness + depth, chroma * other, beside], colour.alpha);
@@ -223,7 +223,7 @@ const recolourBody = (body: string, shift: Shift, roleOf: (name: string) => Role
       if (at < 0) return declaration;
       const name = declaration.slice(0, at).replace(/\/\*[\s\S]*?\*\//g, '');
       const isText = /^\s*(?:color|fill|--[-\w]*(?:ink|text)[-\w]*)\s*$/i.test(name);
-      const isBack = /^\s*(?:background[-\w]*|--[-\w]*back[-\w]*)\s*$/i.test(name);
+      const isBack = /^\s*(?:background[-\w]*|(?:box-|text-)shadow|(?:backdrop-)?filter|--[-\w]*(?:back|shadow|shade)[-\w]*)\s*$/i.test(name);
       const role = roleOf(name.trim().toLowerCase());
       return declaration.slice(0, at + 1) + declaration.slice(at + 1).replace(literal, (found) => shift(found, isText, role, isBack));
     })

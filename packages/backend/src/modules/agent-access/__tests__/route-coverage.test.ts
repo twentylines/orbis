@@ -81,7 +81,7 @@ const direct: Record<string, string[]> = {
   install_store_theme: ['POST themes/catalogue/:id'],
   remove_theme: ['DELETE themes/:id'],
   publish_theme: ['POST themes/publishing/:id/request'],
-  clone_theme: ['POST themes/drafts/clone'],
+  clone_theme: ['GET themes/mine', 'POST themes/drafts/clone'],
   save_theme_draft: ['POST themes/drafts'],
   install_theme: ['POST themes/drafts/:id/approve'],
   discard_theme_draft: ['DELETE themes/drafts/:id'],
