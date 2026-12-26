@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import React from 'react';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Input } from './Input';
 
 describe('Input', () => {
@@ -154,5 +154,28 @@ describe('Input', () => {
 
     // assert
     expect(input).toHaveAttribute('placeholder', 'Test Placeholder');
+  });
+
+  describe('typed characters', () => {
+    afterEach(() => vi.unstubAllGlobals());
+
+    it.each([
+      { browser: 'Chromium', type: 'text', drawn: true },
+      { browser: 'Chromium', type: 'password', drawn: true },
+      { browser: 'Firefox', type: 'text', drawn: true },
+      { browser: 'Firefox', type: 'password', drawn: false },
+    ])('draws the characters of a $type field in $browser: $drawn', ({ browser, type, drawn }) => {
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      );
+      vi.stubGlobal('CSS', { supports: (property: string) => property !== '-moz-appearance' || browser === 'Firefox' });
+      const { container } = render(<Input name="test-input" label="Test Label" type={type} animateCharacters />);
+      fireEvent.input(screen.getByLabelText('Test Label'), { target: { value: 'maple' } });
+      expect(container.querySelectorAll('.orbis-character-clip')).toHaveLength(drawn ? 1 : 0);
+    });
   });
 });

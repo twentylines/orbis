@@ -93,7 +93,7 @@ function useTaskPillMotion(pill: TaskPill | null) {
       if (!current && open.value === 0 && open.target === 0) return;
       room = pillRoom(element);
       if (current && room && ruler.current) {
-        const next = taskPillWidths(Math.ceil(ruler.current.offsetWidth), room.closed, room.available);
+        const next = taskPillWidths(Math.ceil(ruler.current.getBoundingClientRect().width), room.closed, room.available);
         if (open.value < 0.05) width.snap(next.label);
         else width.target = next.label;
         wide = next.open;
