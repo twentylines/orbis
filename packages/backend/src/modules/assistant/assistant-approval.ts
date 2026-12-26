@@ -247,14 +247,19 @@ export async function approval(
     (tool === 'install_theme' && rows.some((r) => r.label === 'Installed version' && !r.value.startsWith('None → '))) ||
     (dataLoss && input.action !== 'restore_settings_backup') ||
     (!named && !power && agentTools[tool]?.destructive === true);
-  const downtime = Boolean(power) || restart || input.action === 'stop' || ['back_up_app', 'uninstall_app', 'remove_docker_app'].includes(tool);
+  const downtime =
+    Boolean(power) ||
+    restart ||
+    input.action === 'stop' ||
+    (['back_up_app', 'back_up_to_memory_lane'].includes(tool) && plan.downtime !== false) ||
+    ['uninstall_app', 'remove_docker_app'].includes(tool);
   const warnings: string[] = [];
   if (disconnect) warnings.push('You may lose the connection. Reopen this conversation when Orbis returns.');
   if (tool === 'update_all_apps') warnings.push('Your apps are not available for a moment.');
   else if (tool === 'uninstall_app' || tool === 'remove_docker_app') warnings.push(`${target.name} stops and is removed.`);
   else if (input.action === 'stop') warnings.push(`${target.name} stops until you start it again.`);
+  else if (tool === 'back_up_to_memory_lane' && downtime) warnings.push('All running apps stop during the backup.');
   else if (downtime && !power) warnings.push(`${target.name} is not available ${restart ? 'for a moment' : 'while this runs'}.`);
-  if (tool === 'back_up_to_memory_lane') warnings.push('Each app stops for a moment while it is saved.');
   if (input.action === 'memory_lane_restore_app') warnings.push('The app stops for a moment.');
   const lost = details.some(({ label, value }) => label === 'Safety copy' && value.startsWith('None'));
   if (lost) warnings.push('There is no way back. Orbis cannot make a safety copy, so what is there now is lost for good.');

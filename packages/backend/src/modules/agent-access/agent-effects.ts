@@ -33,7 +33,7 @@ import {
 
 type Input = Record<string, unknown>;
 export type Effect = { label: string; value: string };
-type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | LookPlan> | Effect[];
+type Effects = (input: Input, api: AgentApi) => Promise<Effect[] | (LookPlan & { downtime?: boolean })> | Effect[];
 
 const row = (label: string, value: unknown): Effect => ({ label, value: shown(value) });
 export const shown = (value: unknown): string => {
@@ -275,11 +275,15 @@ export const agentEffects: Record<string, Effects> = {
   },
   back_up_app: async (input, api) => {
     const { app } = await installed(input, api);
-    return [
-      row('App', input.app),
-      row('While it runs', 'The app stops for the backup'),
-      row('Backups that are kept', kept(await backupLimit(app, api))),
-    ];
+    const downtime = app.status !== 'stopped';
+    return {
+      downtime,
+      effects: [
+        row('App', input.app),
+        row('While it runs', downtime ? 'The app stops for the backup' : 'The app is already stopped'),
+        row('Backups that are kept', kept(await backupLimit(app, api))),
+      ],
+    };
   },
   refresh_app_stores: () => [row('Installed apps', 'Stay as they are')],
   control_docker_app: async (input, api) => [
@@ -428,12 +432,13 @@ async function seenBy(tool: string, input: Input, api: AgentApi): Promise<unknow
 }
 
 /** What a person decides about: everything they see, and what exactly it is about. */
-export type Plan = { effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
+export type Plan = { downtime?: boolean; effects: Effect[]; targets: Target[]; seen?: string; look?: LookChange };
 
 export async function planOf(tool: string, input: Input, api: AgentApi): Promise<Plan> {
   const describe = agentEffects[tool];
   if (!describe) throw new ToolError('Orbis cannot show what this would do, so it cannot be suggested.');
   const [described, targets, seen] = await Promise.all([describe(input, api), targetsOf(tool, input, api), seenBy(tool, input, api)]);
   const { effects, look } = Array.isArray(described) ? { effects: described, look: undefined } : described;
-  return { effects, targets, ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
+  const downtime = Array.isArray(described) ? undefined : described.downtime;
+  return { effects, targets, ...(downtime !== undefined && { downtime }), ...(typeof seen === 'string' && { seen }), ...(look && { look }) };
 }

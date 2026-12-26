@@ -258,7 +258,10 @@ async function search(input: Input, api: AgentApi) {
   for (const moment of range) {
     if (Date.now() > end) break;
     try {
-      const answer = (await api.post(`${route}/search`, {}, { moment: moment.id, name: input.name, limit: 100 })) as { items: Item[]; more: boolean };
+      const answer = (await api.post(`${route}/search`, {}, { moment: moment.id, name: input.name, limit: 100, ...(only && { app: only }) })) as {
+        items: Item[];
+        more: boolean;
+      };
       looked += 1;
       more ||= answer.more;
       for (const item of answer.items) {
@@ -290,6 +293,7 @@ async function search(input: Input, api: AgentApi) {
   const files = [...found.values()];
   return {
     searched_moments: looked,
+    incomplete: more || looked !== range.length || files.length > 50,
     of: range.length,
     ...(looked + skipped.length < range.length && { not_searched: 'Time ran out before the older ones. Search them with when.' }),
     ...(skipped.length && { problems: skipped.slice(0, 3) }),
@@ -297,7 +301,10 @@ async function search(input: Input, api: AgentApi) {
     files: files.slice(0, 50),
     ...(files.length > 50 && { left_out: files.length - 50 }),
     ...(!files.length && {
-      message: `No file with "${input.name}" in its name was found there. Names inside of app data only; try a shorter part of the name or more days.`,
+      message:
+        more || looked !== range.length
+          ? 'Search was incomplete. Try a more specific name or choose one moment.'
+          : `No file with "${input.name}" in its name was found there. Names inside of app data only; try a shorter part of the name or more days.`,
     }),
   };
 }
@@ -469,17 +476,22 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
   },
 };
 
-export const memoryLaneEffects: Record<string, (input: Input, api: AgentApi) => Promise<Effect[]>> = {
+export const memoryLaneEffects: Record<string, (input: Input, api: AgentApi) => Promise<Effect[] | { effects: Effect[]; downtime: boolean }>> = {
   back_up_to_memory_lane: async (_input, api) => {
     const lane = await readLane(api);
     requireReady(lane);
     const last = newestFirst(lane.moments)[0];
-    return [
-      { label: 'Backs up', value: 'Orbis and every app' },
-      { label: 'While it runs', value: 'Each app stops for a moment' },
-      { label: 'Folder', value: lane.place.folder ?? 'The usual place next to Orbis' },
-      { label: 'Last backup', value: words(last?.at ?? null, lane.zone) ?? 'None' },
-    ];
+    const { installed } = (await api.get('/apps/installed')) as { installed: { app: { status: string } }[] };
+    const downtime = installed.some(({ app }) => app?.status !== 'stopped');
+    return {
+      downtime,
+      effects: [
+        { label: 'Backs up', value: 'Orbis and every app' },
+        { label: 'While it runs', value: downtime ? 'All running apps stop during the backup' : 'No apps are running' },
+        { label: 'Folder', value: lane.place.folder ?? 'The usual place next to Orbis' },
+        { label: 'Last backup', value: words(last?.at ?? null, lane.zone) ?? 'None' },
+      ],
+    };
   },
   schedule_memory_lane: async (input, api) => {
     const lane = await readLane(api);
