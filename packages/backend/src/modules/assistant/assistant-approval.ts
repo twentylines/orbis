@@ -41,16 +41,29 @@ function permissions(text: unknown, access: AssistantApproval['access']) {
     for (const entry of list(service.volumes)) {
       if (typeof entry === 'string') access.folders.push(words(entry));
       else if (isRecord(entry))
-        access.folders.push(words(`${entry.source ?? 'Volume'} → ${entry.target} (${entry.read_only ? 'read only' : 'read and write'})`));
+        access.folders.push(
+          words(
+            `${entry.source ?? entry.hostPath ?? 'Volume'} → ${entry.target ?? entry.containerPath} (${entry.read_only || entry.readOnly ? 'read only' : 'read and write'})`,
+          ),
+        );
       else access.complete = false;
     }
-    for (const port of list(service.ports)) {
+    for (const port of [...list(service.ports), ...list(service.addPorts)]) {
       if (typeof port === 'string' || typeof port === 'number') access.network.push(words(String(port)));
-      else if (isRecord(port)) access.network.push(words(`${port.host_ip ?? 'All interfaces'}:${port.published} → ${port.target}`));
-      else access.complete = false;
+      else if (isRecord(port)) {
+        const protocol = port.protocol ?? (port.udp ? (port.tcp ? 'tcp+udp' : 'udp') : undefined);
+        access.network.push(
+          words(
+            `${port.host_ip ?? port.interface ?? 'All interfaces'}:${port.published ?? port.hostPort ?? 'automatic'} → ${port.target ?? port.containerPort}${protocol ? `/${protocol}` : ''}`,
+          ),
+        );
+      } else access.complete = false;
     }
-    if (service.network_mode) access.network.push(words(String(service.network_mode)));
-    if (service.privileged || service.devices || service.cap_add || service.extends || service.volumes_from) access.complete = false;
+    const mode = service.network_mode ?? service.networkMode;
+    if (mode) access.network.push(words(String(mode)));
+    if (service.privileged) access.privileged = true;
+    if (service.privileged || service.devices || service.cap_add || service.capAdd || service.extends || service.volumes_from)
+      access.complete = false;
   }
   return compose;
 }

@@ -1,3 +1,4 @@
+import { accessRows } from './access-rows';
 import { RootCommands } from '../assistant/root-commands';
 import {
   IconActivity,
@@ -156,7 +157,7 @@ function Permission({
   const app = subject?.app;
   const Glyph = glyphOf(`${approval?.tool ?? ''} ${target?.kind ?? ''}`);
   const [always, setAlways] = useState(false);
-  const access = approval ? [...approval.access.network, ...approval.access.folders, ...approval.access.addresses] : [];
+  const access = approval ? accessRows(approval.access) : [];
   const effects = approval?.effects.warnings ?? [];
   const open = state === 'waiting' || action.reviewing;
   const isDrawn = hasPreview(approval?.look);
@@ -218,9 +219,16 @@ function Permission({
           {access.length ? (
             <div>
               <dt part="facts.name">Access</dt>
-              <dd part="facts.value">
-                {access.join(', ')}
-                {approval?.access.complete === false ? ', and maybe more' : ''}
+              <dd part="facts.value" className="ask-access">
+                {access.map(({ text, names, warning }) =>
+                  warning ? (
+                    <strong key={text}>{text}</strong>
+                  ) : names.length ? (
+                    <Counted key={text} text={text} names={names} />
+                  ) : (
+                    <span key={text}>{text}</span>
+                  ),
+                )}
               </dd>
             </div>
           ) : null}

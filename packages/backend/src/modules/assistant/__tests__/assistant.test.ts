@@ -2829,3 +2829,25 @@ it('reads a folder on a paired server without measuring this server', async () =
   expect(exchange.mock.calls[0]?.[1]).toMatchObject({ tool: 'disk_use', input: { folder: '/srv', depth: 1 } });
   expect(asked).not.toContain('/v1/disk-use');
 });
+
+it('keeps privileged access and exact mounts on the reviewed install', async () => {
+  await enable();
+  const service = {
+    privileged: true,
+    networkMode: 'host',
+    addPorts: [{ hostPort: 53, containerPort: 53, udp: true }],
+    volumes: [{ hostPath: '/var/run/docker.sock', containerPath: '/socket', readOnly: true }, '/srv/data:/data'],
+  };
+  vi.spyOn(app.get(MarketplaceService), 'getSourceDockerComposeYaml').mockResolvedValue(fromAny({ content: { services: [service] } }));
+  program = async ({ key }, say) => {
+    await use(key, 'install_app', { app: 'music:store', repository, settings: {} });
+    say({ done: true });
+  };
+  const { id } = await ask('Install Music');
+  expect(actions(await ended(id))[0]?.approval?.access).toMatchObject({
+    privileged: true,
+    complete: false,
+    network: ['All interfaces:53 → 53/udp', 'host', '8300'],
+    folders: ['/var/run/docker.sock → /socket (read only)', '/srv/data:/data'],
+  });
+});

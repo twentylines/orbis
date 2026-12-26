@@ -878,6 +878,14 @@ form.ask-view {
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+.ask-permission dd.ask-access {
+  display: grid;
+  gap: 6px;
+  max-height: none;
+}
+.ask-access > strong {
+  color: var(--desktop-negative);
+}
 .ask-permission del {
   color: var(--desktop-negative);
   text-decoration: none;
