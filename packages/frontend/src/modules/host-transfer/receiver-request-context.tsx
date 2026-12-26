@@ -14,7 +14,7 @@ const sourceRequestReview = createLazy(
 );
 const SourceRequestReview = sourceRequestReview.Component;
 
-export const emptyRestoreRequests: RestoreRequests = { version: 1, incoming: [], outgoing: [] };
+export const emptyRestoreRequests: RestoreRequests = { version: 2, incoming: [], outgoing: [] };
 export function requestPollingAllowed(visible: boolean, operator: boolean, error: unknown) {
   return visible && operator && !(error instanceof RestoreRequestApiError && [401, 403, 404].includes(error.status));
 }
@@ -143,7 +143,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
     toast(
       (notice) => (
         <span className="receiver-request-notice">
-          <span>A server is requesting an encrypted backup.</span>
+          <span>Another server wants to take over everything from this one.</span>
           <Button
             type="button"
             variant="outline"
@@ -152,7 +152,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
               toast.dismiss(notice.id);
             }}
           >
-            View request
+            Look
           </Button>
         </span>
       ),
@@ -174,7 +174,7 @@ function RequestSession({ instance, operator, children }: { instance: string; op
     snapshot,
     pendingCount: pending.length,
     available: operator && !query.isError,
-    error: query.isError && !unavailable ? 'Restore requests could not be refreshed. Try again.' : null,
+    error: query.isError && !unavailable ? 'Transfers could not be read. Trying again.' : null,
     refresh: () => {
       if (mounted.current && visible && operator && !unavailable) void query.refetch();
     },

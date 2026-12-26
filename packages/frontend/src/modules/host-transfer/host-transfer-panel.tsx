@@ -30,8 +30,8 @@ export function HostTransferPanel(props: Props = {}) {
   if (props.embedded || props.mode === 'receive') return <ReceiverRequestWizard {...props} />;
   return (
     <section className="host-transfer-entry" data-contained={Boolean(props.contained)} aria-labelledby={`${id}-title`}>
-      {props.contained ? <h3 id={`${id}-title`}>Restore from another server</h3> : <h2 id={`${id}-title`}>Restore from another server</h2>}
-      <p>Bring an encrypted Orbis backup across your private network, then review it before restoring.</p>
+      {props.contained ? <h3 id={`${id}-title`}>Move from another server</h3> : <h2 id={`${id}-title`}>Move from another server</h2>}
+      <p>Copy apps, their data and settings from another Orbis server on your network to this one.</p>
       <div className="host-transfer-entry-actions">
         <Button
           type="button"
@@ -61,7 +61,7 @@ export function HostTransferPanel(props: Props = {}) {
           onInteractOutside={(event) => event.preventDefault()}
         >
           <DialogHeader>
-            <DialogTitle>Restore from another server</DialogTitle>
+            <DialogTitle>Move from another server</DialogTitle>
           </DialogHeader>
           <div className="modal-body host-transfer-window-body">
             <ReceiverRequestWizard embedded onActivityChange={reportActivity} onDismiss={() => setOpen(false)} />

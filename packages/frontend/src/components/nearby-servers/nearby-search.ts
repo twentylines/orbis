@@ -72,9 +72,7 @@ export class NearbySearch {
       const single = result.interfaces.length === 1 ? result.interfaces[0] : undefined;
       if (single) return this.scan(single.id);
       this.publish({
-        message: result.interfaces.length
-          ? 'Choose a private LAN interface to search.'
-          : 'No private IPv4 LAN interface is available. Enter the address manually.',
+        message: result.interfaces.length ? 'Choose a network to search.' : 'No home network found. Type the address.',
       });
     });
   }
@@ -90,19 +88,20 @@ export class NearbySearch {
         if (!('candidates' in result)) throw new Error();
         this.publish({
           candidates: result.candidates,
-          message: result.candidates.length ? '' : 'No nearby servers replied. Enter the address manually.',
+          message: result.candidates.length ? '' : 'No other server found. Type its address.',
         });
       },
     );
   }
-  choose(id: string, now = Date.now()) {
+  choose(id: string, plain = false, now = Date.now()) {
     if (!this.visible || this.snapshot.busy) return;
     const candidate = this.snapshot.candidates.find((item) => item.id === id);
     if (!candidate) return;
     if (Date.parse(candidate.expiresAt) <= now) {
-      this.publish({ candidates: [], message: 'Nearby results expired. Refresh, or enter the address manually.' });
+      this.publish({ candidates: [], message: 'This list is old. Search again or type the address.' });
       return;
     }
-    return candidate.kind === 'address' ? undefined : candidate.origin;
+    if (candidate.kind !== 'address') return candidate.origin;
+    return plain ? new URL(`http://${candidate.address}:${candidate.port}`).origin : undefined;
   }
 }

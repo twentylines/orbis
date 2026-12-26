@@ -16,7 +16,7 @@ const availableInterfaces = type({ available: 'true', interfaces: nic.array().at
 const availableCandidates = type({ available: 'true', candidates: candidate.or(addressHint).array().atMostLength(16) });
 export type NearbyCandidate = typeof candidate.infer | typeof addressHint.infer;
 export type NearbyInterface = typeof nic.infer;
-export const nearbyFallback = 'Nearby discovery is unavailable. Enter the server address manually.';
+export const nearbyFallback = 'Other servers cannot be searched for right now. Type the address.';
 
 export function nearbyAddress(value: string) {
   const parts = value.split('.');

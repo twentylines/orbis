@@ -26,7 +26,7 @@ import { useResolvedColourMode } from '@/desktop/colour-mode';
 import { AppLaunchModeChoice } from '@/desktop/app-launch-mode-choice';
 import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-preferences';
 import { visibleThemePresets, presetLabels, presetWallpaperColours } from '@/desktop/wallpaper-presets';
-import { IconArrowLeft, IconCheck, IconDeviceDesktop, IconHistory, IconLayoutDashboard, IconLeaf } from '@tabler/icons-react';
+import { IconArrowLeft, IconCheck, IconDeviceDesktop, IconLayoutDashboard, IconLeaf } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   lazy,
@@ -60,18 +60,18 @@ const setupSlide = {
   exit: (direction: number) => ({ x: `${-direction * 108}%` }),
 };
 const SetupSpace = memo(InterstellarBackdrop);
-const loadSetupBackups = () => import('@/modules/system-backups/system-backups-settings');
+const loadSetupRestore = () => import('@/modules/setup-restore/setup-restore');
 const loadSetupTransfer = () => import('@/modules/host-transfer/host-transfer-panel');
-const SetupBackups = lazy(() => loadSetupBackups().then(({ SystemBackupsSettings }) => ({ default: SystemBackupsSettings })));
+const SetupRestore = lazy(() => loadSetupRestore().then(({ SetupRestoreSteps }) => ({ default: SetupRestoreSteps })));
 const SetupTransfer = lazy(() => loadSetupTransfer().then(({ HostTransferPanel }) => ({ default: HostTransferPanel })));
 
 const setupEntries: { value: NonNullable<SetupEntry>; title: string; text: string; load?: () => Promise<unknown> }[] = [
   { value: 'fresh', title: 'Start fresh', text: 'Choose your server name, appearance and update preferences.' },
-  { value: 'restore', title: 'Restore a backup', text: 'Bring back your saved Orbis settings.', load: loadSetupBackups },
+  { value: 'restore', title: 'Restore a backup', text: 'From a backup disk or a file.', load: loadSetupRestore },
   {
     value: 'transfer',
-    title: 'Transfer a server',
-    text: 'Transfer from Orbis to Orbis over your private network.',
+    title: 'Move from another server',
+    text: 'Copy everything over your home network.',
     load: loadSetupTransfer,
   },
 ];
@@ -130,25 +130,6 @@ export function SetupCustomisation({ draft, onChange }: { draft: DesktopPreferen
         />
       </fieldset>
     </>
-  );
-}
-
-export function SetupTimeMachineStep() {
-  return (
-    <div className="orbis-setup-disabled" title="Time Machine is unavailable in this build">
-      <div className="orbis-setup-time-machine-illustration" aria-hidden="true">
-        <span />
-        <span />
-        <div>
-          <IconDeviceDesktop size={36} stroke={1.5} />
-          <i />
-          <i />
-          <i />
-        </div>
-      </div>
-      <Switch label="Enable Time Machine" checked={false} disabled />
-      <p className="orbis-setup-help">Time Machine is unavailable in this build. Continue setup to finish.</p>
-    </div>
   );
 }
 
@@ -214,6 +195,7 @@ export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactN
   currentStep.current = step;
   const [entry, setEntry] = useState<SetupEntry>(onboardingOrigin === 'runtipi' ? 'migration' : null);
   const [restoreBusy, setRestoreBusy] = useState(false);
+  const restoreBack = useRef<(() => void) | null>(null);
   const [direction, setDirection] = useState(1);
   const [automatic, setAutomatic] = useState(defaultAutomatic);
   const [automaticEdited, setAutomaticEdited] = useState(false);
@@ -446,8 +428,8 @@ export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactN
           progress={
             <header className="orbis-setup-header">
               <div className="orbis-setup-progress-label">
-                <span>{recoveryStep ? (step === 'transfer' ? 'Server transfer' : 'Backup recovery') : 'Setup'}</span>
-                <span>{recoveryStep ? 'Review & restore' : `${position.current} / ${position.total}`}</span>
+                <span>Setup</span>
+                {recoveryStep ? null : <span>{`${position.current} / ${position.total}`}</span>}
               </div>
               {recoveryStep ? null : (
                 <div
@@ -478,24 +460,17 @@ export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactN
                 >
                   <div className="orbis-setup-intro">
                     <h2 id={headingId} tabIndex={-1}>
-                      {step === 'time-machine' ? (
-                        <>
-                          <IconHistory size="1em" aria-hidden="true" />
-                          <span className="orbis-control-label">{setupStepCopy[step].title}</span>
-                        </>
-                      ) : (
-                        setupStepCopy[step].title
-                      )}
+                      {setupStepCopy[step].title}
                     </h2>
                     {setupStepCopy[step].description ? <p>{setupStepCopy[step].description}</p> : null}
                   </div>
                   {step === 'restore' ? (
-                    <Suspense fallback={<output>Loading backup options…</output>}>
-                      <SetupBackups embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
+                    <Suspense fallback={<output>Loading…</output>}>
+                      <SetupRestore onActivityChange={setRestoreBusy} back={restoreBack} />
                     </Suspense>
                   ) : null}
                   {step === 'transfer' ? (
-                    <Suspense fallback={<output>Loading transfer options…</output>}>
+                    <Suspense fallback={<output>Loading…</output>}>
                       <SetupTransfer mode="receive" embedded recoveryScene onActivityChange={setRestoreBusy} onDismiss={() => go('choose', true)} />
                     </Suspense>
                   ) : null}
@@ -733,7 +708,6 @@ export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactN
                             <p>Automatic updates are managed by an operator. You can install available updates from the Updates page.</p>
                           )
                         ) : null}
-                        {step === 'time-machine' ? <SetupTimeMachineStep /> : null}
                         {step === 'ready' ? (
                           <dl className="orbis-setup-review">
                             <ReviewRow label="Server">{name.trim()}</ReviewRow>
@@ -778,49 +752,42 @@ export const Welcome = ({ showSetupPrompt }: { showSetupPrompt: (content: ReactN
               </AnimatePresence>
             </SetupStage>
             {error ? <InlineFeedback className="orbis-setup-error">{error}</InlineFeedback> : null}
-            <footer className="orbis-setup-footer">
-              <Button
-                type="button"
-                variant="ghost"
-                onClick={() => go(previousSetupStep(step, entry))}
-                disabled={previousSetupStep(step, entry) === null || saving || restoreBusy || transitioning}
-              >
-                <IconArrowLeft size={18} aria-hidden="true" />
-                Back
-              </Button>
-              {saving || recoveryStep ? (
-                <div className="orbis-setup-footer-status">
-                  <output aria-live="polite">
-                    {saving
-                      ? savingStep
-                      : step === 'transfer'
-                        ? restoreBusy
-                          ? 'Follow transfer or restore progress above.'
-                          : 'Approve the transfer, then review the received backup.'
-                        : restoreBusy
-                          ? 'Follow the backup progress above.'
-                          : 'Verify the backup before confirming replacement.'}
-                  </output>
-                </div>
-              ) : null}
-              {recoveryStep ? null : (
+            {recoveryStep && restoreBusy ? null : (
+              <footer className="orbis-setup-footer">
                 <Button
-                  type="submit"
-                  form="setup-form"
-                  intent="primary"
-                  disabled={
-                    saving ||
-                    transitioning ||
-                    syncState === 'loading' ||
-                    (step === 'choose' && entry === null) ||
-                    (step === 'server' && !nameValid) ||
-                    ((step === 'updates' || step === 'ready') && !scheduleValid)
-                  }
+                  type="button"
+                  variant="ghost"
+                  className="orbis-setup-back"
+                  onClick={() => (restoreBack.current ? restoreBack.current() : go(previousSetupStep(step, entry)))}
+                  disabled={previousSetupStep(step, entry) === null || saving || transitioning}
                 >
-                  {saving ? 'Saving…' : step === 'ready' ? 'Finish' : 'Continue'}
+                  <IconArrowLeft size={18} aria-hidden="true" />
+                  Back
                 </Button>
-              )}
-            </footer>
+                {saving ? (
+                  <div className="orbis-setup-footer-status">
+                    <output aria-live="polite">{savingStep}</output>
+                  </div>
+                ) : null}
+                {recoveryStep ? null : (
+                  <Button
+                    type="submit"
+                    form="setup-form"
+                    intent="primary"
+                    disabled={
+                      saving ||
+                      transitioning ||
+                      syncState === 'loading' ||
+                      (step === 'choose' && entry === null) ||
+                      (step === 'server' && !nameValid) ||
+                      ((step === 'updates' || step === 'ready') && !scheduleValid)
+                    }
+                  >
+                    {saving ? 'Saving…' : step === 'ready' ? 'Finish' : 'Continue'}
+                  </Button>
+                )}
+              </footer>
+            )}
           </section>
         </AuthLayout>
       </DesktopPreferencesPreview>

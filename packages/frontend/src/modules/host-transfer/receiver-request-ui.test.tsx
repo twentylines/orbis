@@ -16,16 +16,15 @@ import {
   restoreRequestPresentation,
   RestoreRequestNoticeState,
 } from './receiver-request-context';
-import { RestoreRequestApiError } from './receiver-request-api';
-import { ReceiverRequestWizard, receiverRequestHoldsWindow, dismissUnavailableRequest } from './receiver-request-wizard';
+import { type OutgoingRestoreRequest, RestoreRequestApiError } from './receiver-request-api';
+import { ReceiverRequestWizard, receiverRequestHoldsWindow } from './receiver-request-wizard';
 import { SourceRestoreRequests } from './source-restore-requests';
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const incoming = {
-  version: 1 as const,
+  version: 2 as const,
   id,
-  nonce: id,
-  sourceFingerprint: 'a'.repeat(64),
-  destinationFingerprint: 'b'.repeat(64),
+  digits: '482913',
+  message: 'Waiting.',
   status: 'awaiting-approval' as const,
   expiresAt: Date.now() + 60000,
   totalBytes: null,
@@ -58,59 +57,44 @@ function render(child: React.ReactNode, provider = false) {
     client.clear();
   }
 }
-test('receiver source screen starts with discovery/manual HTTPS without code preparation', () => {
-  const markup = render(<ReceiverRequestWizard />);
-  expect(markup).toContain('noValidate=""');
-  expect(markup).toContain('name="sourceOrigin"');
-  expect(markup).toContain('required=""');
-  expect(markup).toContain('Source private HTTPS address');
-  expect(markup.indexOf('name="sourceOrigin"')).toBeLessThan(markup.indexOf('>Refresh</button>'));
-  expect(markup).not.toContain('btn btn-secondary');
-  expect(markup).toContain('Its operator will approve');
-  expect(markup).not.toContain('one-use');
-  expect(markup).not.toContain('Create code');
-  expect(markup).not.toContain('name="code"');
-  expect(markup).toContain('Continue');
+const outgoing = (status: OutgoingRestoreRequest['status'], values: Partial<OutgoingRestoreRequest> = {}): OutgoingRestoreRequest => ({
+  version: 2,
+  id,
+  importId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+  sourceOrigin: 'http://192.168.0.30',
+  digits: '482913',
+  status,
+  expiresAt: Date.now() + 60_000,
+  totalBytes: null,
+  completedBytes: 0,
+  message: 'The old server refused the digits.',
+  requiresReview: true,
+  ...values,
 });
-test('resumable requests stay collapsed and only eligible requests are counted', () => {
-  const outgoing = (requestId: string, status: 'awaiting-source-approval' | 'complete', expiresAt: number) => ({
-    version: 1 as const,
-    id: requestId,
-    importId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
-    sourceOrigin: 'https://source.home.arpa',
-    sourceFingerprint: 'a'.repeat(64),
-    destinationFingerprint: 'b'.repeat(64),
-    status,
-    expiresAt,
-    totalBytes: status === 'complete' ? 52 : null,
-    completedBytes: status === 'complete' ? 52 : 0,
-    message: '',
-    requiresReview: true as const,
-    canStart: false,
-    ...(status === 'complete' ? { encryption: 'source-account-password' as const } : {}),
-  });
-  const markup = render(
-    <RestoreRequestsContext.Provider
-      value={{
-        ...context,
-        snapshot: {
-          ...snapshot,
-          outgoing: [
-            outgoing('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'awaiting-source-approval', Date.now() + 60_000),
-            outgoing('cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'complete', Date.now() + 120_000),
-            outgoing('dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'complete', 1),
-          ],
-        },
-      }}
-    >
+const wizard = (...jobs: OutgoingRestoreRequest[]) =>
+  render(
+    <RestoreRequestsContext.Provider value={{ ...context, snapshot: { ...emptyRestoreRequests, outgoing: jobs } }}>
       <ReceiverRequestWizard />
     </RestoreRequestsContext.Provider>,
   );
-  expect(markup).toContain('Resume (2)');
-  expect(markup).toContain('aria-expanded="false"');
-  expect(markup).toContain('aria-controls=');
-  expect(markup).not.toContain('source.home.arpa');
-  expect(markup).not.toContain('Available until');
+test('a move starts with an address and a password, without certificates or codes', () => {
+  const markup = wizard();
+  expect(markup).toContain('Address of the old server');
+  expect(markup).toContain('name="password"');
+  expect(markup).toContain('Connect');
+  for (const gone of ['HTTPS', 'ertificate', 'ingerprint', 'type="checkbox"']) expect(markup).not.toContain(gone);
+});
+test('a move that is still running is taken up again and shows the number to compare', () => {
+  const markup = wizard(outgoing('awaiting-source-approval'));
+  expect(markup).toContain('aria-label="Number 4 8 2 9 1 3"');
+  expect(markup).toContain('Open Orbis on 192.168.0.30.');
+  expect(markup).not.toContain('name="password"');
+  expect(markup).toContain('>Cancel</button>');
+});
+test('what already arrived can be continued until it expires', () => {
+  const done = { totalBytes: 52, completedBytes: 52, encryption: 'source-account-password' as const };
+  expect(wizard(outgoing('complete', done))).toContain('Already copied from 192.168.0.30');
+  expect(wizard(outgoing('complete', { ...done, expiresAt: 1 }))).not.toContain('Already copied');
 });
 test('one pending request is one normal task badge and real review row, never a duplicate unread alert', () => {
   const markup = render(
@@ -122,8 +106,8 @@ test('one pending request is one normal task badge and real review row, never a 
   expect(markup).toContain('1 pending restore request');
   expect(markup).toContain('>1</span>');
   expect(markup).not.toContain('data-alert="true"');
-  expect(markup).toContain('A destination is waiting for approval');
-  expect(markup).toContain('>View request</button>');
+  expect(markup).toContain('A new server is waiting for you');
+  expect(markup).toContain('>Look</button>');
 });
 test('source requests have no empty setup card', () => {
   const markup = render(
@@ -174,7 +158,7 @@ test.each([401, 403, 404, 503])('successful cached requests followed by %s withh
     </RestoreRequestsContext.Provider>,
   );
   expect(markup).not.toContain('pending restore request');
-  expect(markup).not.toContain('>View request</button>');
+  expect(markup).not.toContain('>Look</button>');
   expect(markup).not.toContain('desktop-task-count');
   expect(requestPollingAllowed(true, true, new RestoreRequestApiError(status))).toBe(status === 503);
   expect(notice.update(before.snapshot, true).request?.id).toBe(id);
@@ -195,58 +179,16 @@ test('seen request IDs are bounded by current records and notices use a real ali
   expect(css).toContain('min-height: 44px');
 });
 
-test('unavailable API releases only the local waiting window and clears credentials without claiming remote cancellation', () => {
-  const waiting = {
-    ...incoming,
-    importId: id,
-    sourceOrigin: 'https://source.home.arpa',
-    status: 'awaiting-source-approval' as const,
-    message: 'Waiting.',
-    requiresReview: true as const,
-    canStart: false,
-  };
+test('a server that stopped answering releases the window and shows no password field', () => {
+  const waiting = outgoing('awaiting-source-approval');
   expect(receiverRequestHoldsWindow(waiting, false, true)).toBe(true);
   expect(receiverRequestHoldsWindow(waiting, true, false)).toBe(false);
-  let password = 'local credential';
-  let aborted = false;
-  let active = true;
-  let closed = false;
-  expect(
-    dismissUnavailableRequest(
-      false,
-      () => {
-        password = '';
-        aborted = true;
-      },
-      (value) => {
-        active = value;
-      },
-      () => {
-        closed = true;
-      },
-    ),
-  ).toBe(true);
-  expect({ password, aborted, active, closed }).toEqual({ password: '', aborted: true, active: false, closed: true });
-  expect(
-    dismissUnavailableRequest(
-      true,
-      () => {
-        throw new Error('Must use authenticated cancellation');
-      },
-      undefined,
-      undefined,
-    ),
-  ).toBe(false);
+  expect(receiverRequestHoldsWindow(outgoing('failed'), false, true)).toBe(false);
   const markup = render(
     <RestoreRequestsContext.Provider value={{ ...context, snapshot: emptyRestoreRequests, pendingCount: 0, available: false }}>
       <ReceiverRequestWizard />
     </RestoreRequestsContext.Provider>,
   );
-  expect(markup).toContain('remote cancellation has not been confirmed');
-  expect(markup).toContain('>Cancel</button>');
+  expect(markup).toContain('>Close</button>');
   expect(markup).not.toContain('name="password"');
-  expect(markup).not.toContain('name="totpCode"');
-  expect(markup).not.toContain('Continue');
-  const source = readFileSync(new URL('./receiver-request-wizard.tsx', import.meta.url), 'utf8');
-  expect(source).toContain("stage !== 'review'");
 });

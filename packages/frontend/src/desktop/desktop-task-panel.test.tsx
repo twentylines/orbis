@@ -165,11 +165,10 @@ test('a failed task shows its reason and the matching part of the app log', () =
 
 test('incoming restore controls remain mounted for actual cancellation and transfer progress', () => {
   const request: IncomingRestoreRequest = {
-    version: 1,
+    version: 2,
     id: task('running').id,
-    nonce: task('running', 2).id,
-    sourceFingerprint: 'a'.repeat(64),
-    destinationFingerprint: 'b'.repeat(64),
+    digits: '482913',
+    message: '',
     status: 'exporting',
     expiresAt: Date.now() + 60000,
     completedBytes: 0,
@@ -178,7 +177,7 @@ test('incoming restore controls remain mounted for actual cancellation and trans
   };
   const requests = {
     authority: {},
-    snapshot: { version: 1 as const, incoming: [request], outgoing: [] },
+    snapshot: { version: 2 as const, incoming: [request], outgoing: [] },
     pendingCount: 0,
     available: true,
     error: null,

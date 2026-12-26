@@ -1,0 +1,17 @@
+.transfer-digits {
+  display: flex;
+  justify-content: center;
+  gap: 0.4em;
+  padding: 24px 20px;
+  border-radius: 17px;
+  background: var(--desktop-code-background);
+  color: var(--desktop-ink);
+  font-size: clamp(2.2rem, 9vw, 3.4rem);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  letter-spacing: 0.06em;
+}
+.transfer-digits > span {
+  margin-right: -0.06em;
+}

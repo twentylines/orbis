@@ -12,7 +12,7 @@ import {
 import { Children, createElement, isValidElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ColourModeChoice } from '@/desktop/colour-mode-choice';
-import { SetupCustomisation, SetupTimeMachineStep } from './welcome';
+import { SetupCustomisation } from './welcome';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { defaultDesktopPreferences, type DesktopPreferences } from '@/desktop/preferences';
 
@@ -30,16 +30,16 @@ test('fresh setup combines colour and wallpaper in one customisation step and re
     visited.push(next);
     next = nextSetupStep(next, 'fresh');
   }
-  expect(visited).toEqual(['choose', 'server', 'customisation', 'performance', 'updates', 'time-machine', 'ready']);
+  expect(visited).toEqual(['choose', 'server', 'customisation', 'performance', 'updates', 'ready']);
   expect(visited).toEqual([...freshSetupSteps]);
   expect(visited.slice(1).map((step) => previousSetupStep(step))).toEqual(visited.slice(0, -1));
 });
 
 test('installer-detected Runtipi migration starts at customisation and never returns to fresh setup choices', () => {
-  expect(migrationSetupSteps).toEqual(['customisation', 'performance', 'updates', 'time-machine', 'ready']);
+  expect(migrationSetupSteps).toEqual(['customisation', 'performance', 'updates', 'ready']);
   expect(previousSetupStep('customisation', 'migration')).toBeNull();
   for (const [index, step] of migrationSetupSteps.entries()) {
-    expect(setupPosition(step, 'migration')).toEqual({ current: index + 1, total: 5 });
+    expect(setupPosition(step, 'migration')).toEqual({ current: index + 1, total: 4 });
     expect(nextSetupStep(step, 'migration')).toBe(migrationSetupSteps[index + 1] ?? null);
     expect(setupCanFinish(step, 'migration')).toBe(step === 'ready');
   }
@@ -53,7 +53,7 @@ test('back from restore returns to the choice and never skips into the fresh com
   expect(nextSetupStep('restore', 'restore')).toBeNull();
   expect(previousSetupStep('choose')).toBeNull();
   expect(previousSetupStep('server')).toBe('choose');
-  expect(previousSetupStep('ready')).toBe('time-machine');
+  expect(previousSetupStep('ready')).toBe('updates');
 });
 
 test('restore and failed or incomplete setup cannot acknowledge fresh onboarding', () => {
@@ -67,15 +67,15 @@ test('restore and failed or incomplete setup cannot acknowledge fresh onboarding
 
 test('every fresh step has copy and a stable bounded position for directional transitions', () => {
   for (const [index, step] of freshSetupSteps.entries()) {
-    expect(setupPosition(step)).toEqual({ current: index + 1, total: 7 });
+    expect(setupPosition(step)).toEqual({ current: index + 1, total: 6 });
     expect(setupStepCopy[step].title.length).toBeGreaterThan(0);
     if (step !== 'ready') expect(setupStepCopy[step].description.length).toBeGreaterThan(0);
   }
   expect(setupPosition('restore')).toEqual({ current: 2, total: 2 });
   expect(setupPosition('transfer')).toEqual({ current: 2, total: 2 });
   expect(setupStepCopy.restore.title).not.toContain('Ready');
-  expect(setupStepCopy.transfer.title).toBe('Transfer a server');
-  expect(setupStepCopy.transfer.description).toContain('Orbis to Orbis');
+  expect(setupStepCopy.transfer.title).toBe('Move from another server');
+  expect(setupStepCopy.transfer.description).toContain('Orbis server');
   expect(setupStepCopy.ready).toEqual({ title: 'Ready', description: '' });
 });
 
@@ -99,18 +99,6 @@ function elements(node: ReactNode): ReactElement<Record<string, unknown>>[] {
     isValidElement<Record<string, unknown>>(child) ? [child, ...elements(child.props.children as ReactNode)] : [],
   );
 }
-
-test('Time Machine stays off and setup can continue without a capture', () => {
-  const control = elements(SetupTimeMachineStep()).find((element) => element.type === Switch);
-  expect(control?.props).toMatchObject({ checked: false, disabled: true });
-  expect(control?.props.onCheckedChange).toBeUndefined();
-  const html = renderToStaticMarkup(createElement(SetupTimeMachineStep));
-  expect(html).toContain('aria-checked="false"');
-  expect(html).toContain('unavailable in this build');
-  expect(nextSetupStep('updates', 'fresh')).toBe('time-machine');
-  expect(nextSetupStep('time-machine', 'fresh')).toBe('ready');
-  expect(previousSetupStep('ready', 'fresh')).toBe('time-machine');
-});
 
 test('actual customisation handlers preserve the saved draft and leave custom wallpaper controls in Settings', () => {
   const draft: DesktopPreferences = {

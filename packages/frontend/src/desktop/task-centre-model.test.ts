@@ -93,14 +93,13 @@ test('elapsed time is not invented for missing timestamps or stale active record
 
 test('expiry is unconfirmed transfer state, not proof that a backup worker stopped or completed', () => {
   const requests: RestoreRequests = {
-    version: 1,
+    version: 2,
     incoming: [
       {
-        version: 1,
+        version: 2,
         id: task(1).id,
-        nonce: task(2).id,
-        sourceFingerprint: 'a'.repeat(64),
-        destinationFingerprint: 'b'.repeat(64),
+        digits: '482913',
+        message: '',
         status: 'exporting',
         expiresAt: at - 1,
         completedBytes: 0,

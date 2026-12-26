@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import {
   createRestoreRequest,
   approveRestoreRequest,
-  startRestoreRequest,
   readRestoreRequests,
   RestoreRequestApiError,
   RestoreRequestScope,
@@ -14,25 +13,22 @@ import {
 import { type } from 'arktype';
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const incoming: IncomingRestoreRequest = {
-  version: 1,
+  version: 2,
   id,
-  nonce: id,
-  sourceFingerprint: 'a'.repeat(64),
-  destinationFingerprint: 'b'.repeat(64),
+  digits: '482913',
+  message: 'Waiting for approval.',
   status: 'awaiting-approval',
   expiresAt: Date.now() + 60000,
   totalBytes: null,
   completedBytes: 0,
 };
-const { nonce: _nonce, ...incomingFields } = incoming;
 const outgoing = {
-  ...incomingFields,
+  ...incoming,
   importId: id,
   sourceOrigin: 'https://source.home.arpa',
   status: 'awaiting-source-approval' as const,
   message: 'Waiting for source approval.',
   requiresReview: true as const,
-  canStart: true,
 };
 async function withFetch(response: Response, action: (calls: { url: string; init?: RequestInit }[]) => Promise<void>) {
   const original = globalThis.fetch;
@@ -49,40 +45,35 @@ async function withFetch(response: Response, action: (calls: { url: string; init
 }
 test('receiver requests use local fresh credentials and no code or source-password field', async () => {
   await withFetch(Response.json(outgoing), async (calls) => {
-    await createRestoreRequest(outgoing.sourceOrigin, { password: 'local-only' }, null);
+    await createRestoreRequest(outgoing.sourceOrigin, { password: 'local-only' });
     expect(calls[0]?.url).toBe('/api/system-backups/transfers/requests');
     expect(calls[0]?.init).toMatchObject({ method: 'POST', credentials: 'same-origin', cache: 'no-store', redirect: 'error' });
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ sourceOrigin: outgoing.sourceOrigin, confirmRequest: true, password: 'local-only' });
   });
 });
-test('source approval binds destination fingerprint and explicit account encryption, with fresh local MFA', async () => {
+test('an approval carries the digits that were compared and a fresh sign-in', async () => {
   await withFetch(Response.json(incoming), async (calls) => {
-    await approveRestoreRequest(incoming, { password: 'source-only', totpCode: '123456' }, 'source-account-password', undefined);
+    await approveRestoreRequest(incoming, { password: 'source-only', totpCode: '123456' });
     expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({
       password: 'source-only',
       totpCode: '123456',
-      destinationFingerprint: incoming.destinationFingerprint,
-      encryption: 'source-account-password',
+      digits: '482913',
     });
   });
 });
-test('public certificate trust remains explicit and is never inferred from discovery', async () => {
-  await expect(
-    createRestoreRequest(outgoing.sourceOrigin, { password: 'local' }, { pem: 'public-only', sha256: 'a'.repeat(64), confirmed: false }),
-  ).rejects.toThrow('Compare the certificate fingerprint');
-  await expect(createRestoreRequest('http://192.168.1.2', { password: 'local' }, null)).rejects.toThrow();
-});
-test('fingerprint start contains neither archive password nor account credentials', async () => {
+test('a server without HTTPS can be asked by its bare address', async () => {
   await withFetch(Response.json(outgoing), async (calls) => {
-    await startRestoreRequest(outgoing);
-    expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ sourceFingerprint: outgoing.sourceFingerprint, confirmReceive: true });
+    await createRestoreRequest('192.168.0.30', { password: 'local-only' });
+    expect(JSON.parse(String(calls[0]?.init?.body)).sourceOrigin).toBe('http://192.168.0.30');
   });
 });
 test('strict payloads reject secret fields, fake completion and invalid action paths', () => {
   for (const value of [
     { ...outgoing, token: 'forbidden' },
-    { ...outgoing, status: 'complete', totalBytes: 100, completedBytes: 90, encryption: 'source-account-password', canStart: false },
-    { ...outgoing, status: 'receiving', canStart: true, totalBytes: 100, encryption: 'source-account-password' },
+    { ...outgoing, status: 'complete', totalBytes: 100, completedBytes: 90, encryption: 'source-account-password' },
+    { ...outgoing, status: 'receiving', totalBytes: 100 },
+    { ...outgoing, digits: '48291' },
+    { ...outgoing, version: 1 },
   ])
     expect(outgoingRestoreSchema(value)).toBeInstanceOf(type.errors);
   for (const path of ['/incoming/../approve', `/outgoing/${id}/approve`, `/incoming/${id}/start`, `/incoming/${id}/approve?token=secret`])
@@ -96,6 +87,11 @@ test.each([
     await expect(readRestoreRequests()).rejects.toThrow(copy);
   });
 });
+test('the reason of the server is shown as it is', async () => {
+  await withFetch(Response.json({ message: 'Update the other server first.' }, { status: 426 }), async () => {
+    await expect(readRestoreRequests()).rejects.toThrow('Update the other server first.');
+  });
+});
 test('unsupported old APIs and malformed or oversized responses fail boundedly', async () => {
   await withFetch(new Response('Unavailable', { status: 404 }), async () => {
     await expect(readRestoreRequests()).rejects.toBeInstanceOf(RestoreRequestApiError);
@@ -103,8 +99,8 @@ test('unsupported old APIs and malformed or oversized responses fail boundedly',
   await withFetch(new Response('x'.repeat(128 * 1024 + 1)), async () => {
     await expect(readRestoreRequests()).rejects.toThrow('could not be read');
   });
-  await withFetch(Response.json({ version: 1, incoming: [], outgoing: [], token: 'private' }), async () => {
-    await expect(readRestoreRequests()).rejects.toThrow('could not be verified');
+  await withFetch(Response.json({ version: 2, incoming: [], outgoing: [], token: 'private' }), async () => {
+    await expect(readRestoreRequests()).rejects.toThrow('could not be checked');
   });
 });
 test('deferred account/session/host/unmount work cannot update a replacement authority', async () => {
@@ -127,9 +123,10 @@ test('deferred account/session/host/unmount work cannot update a replacement aut
     expect(boundary).toBeTruthy();
   }
 });
-test('source addresses reject insecure schemes and URL credential or path data', () => {
+test('an address is only a server, never a sign-in, a path or another scheme', () => {
   for (const value of [
-    'http://192.168.1.1',
+    '',
+    'two words',
     'https://user:password@192.168.1.1',
     'https://192.168.1.1/path',
     'https://192.168.1.1/?code=value',
@@ -138,4 +135,6 @@ test('source addresses reject insecure schemes and URL credential or path data',
   ])
     expect(() => sourceOrigin(value)).toThrow();
   expect(sourceOrigin(' https://source.example.test:8443/ ')).toBe('https://source.example.test:8443');
+  expect(sourceOrigin('orbis.local')).toBe('http://orbis.local');
+  expect(sourceOrigin('192.168.0.30:8080')).toBe('http://192.168.0.30:8080');
 });
