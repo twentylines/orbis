@@ -36,6 +36,7 @@ mod control;
 mod install;
 mod login;
 mod models;
+mod standby;
 mod steering;
 
 const UNITS: &str = "orbis-assistant-";
@@ -314,13 +315,11 @@ impl Drop for Turn<'_> {
 }
 
 /// What the program should do once it is locked in. It arrives as its input, where no other account can read it.
+#[derive(Clone, PartialEq)]
 struct Job {
     login: bool,
     file: PathBuf,
     arguments: Vec<String>,
-    /// Where the key works. It never reaches the program itself.
-    orbis: String,
-    key: String,
     rules: String,
     question: String,
 }
@@ -333,8 +332,18 @@ struct Running {
     errors_done: bool,
     unit: String,
     own: bool,
-    _gate: Option<Gate>,
+    listener: Option<TcpListener>,
+    gate: Option<Gate>,
     sign_in: SignIn,
+}
+
+impl Running {
+    fn connect(&mut self, ways: Ways) -> io::Result<()> {
+        if let Some(listener) = self.listener.take() {
+            self.gate = Some(Gate::open(listener, ways)?);
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Running {
@@ -632,6 +641,7 @@ pub struct Assistant {
     reach: fn(&str) -> io::Result<TcpStream>,
     answering: AtomicUsize,
     known: Mutex<Known>,
+    standby: Mutex<Option<standby::Spare>>,
     hashed: Mutex<HashMap<PathBuf, Installed>>,
 }
 
@@ -658,6 +668,7 @@ impl Assistant {
             reach: gate::company,
             answering: AtomicUsize::new(0),
             known: Mutex::default(),
+            standby: Mutex::default(),
             hashed: Mutex::default(),
         }
     }
@@ -746,18 +757,22 @@ impl Assistant {
     /// Asks the program itself whether it is signed in, behind the same lock as later. It ends with the connection too.
     pub fn signed_in(&self, body: &Value, stream: &UnixStream) -> io::Result<Value> {
         let id = body["program"].text();
-        let (program, account, file) = self.approved(body)?;
+        let standby = crate::guard::is_identifier(body["standby"].text());
+        if standby && (!standby::room() || self.answering.load(Ordering::SeqCst) != 0) {
+            return Err(refuse("No room for an idle program."));
+        }
+        let (program, account, file, found) = self.approved(body)?;
         let key = format!(
             "{id} {} {:?}",
             body["sha256"].text(),
             stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
         );
         let known = files::locked(&self.known).get(&key).cloned();
-        Ok(match known {
+        let answer = match known {
             Some((at, answer)) if at.elapsed() < Duration::from_secs(30) => answer,
             _ => {
                 let no = |state: &str, reason: String| json!({ "state": state, "reason": reason });
-                let answer = match self.check(program, &account, file, stream) {
+                let answer = match self.check(program, &account, file.clone(), stream) {
                     Ok(answer) => answer,
                     Err(error) if error.kind() == io::ErrorKind::ConnectionAborted => return Err(error),
                     Err(error) if error.kind() == io::ErrorKind::NotFound => no("signed-out", String::new()),
@@ -766,7 +781,11 @@ impl Assistant {
                 files::locked(&self.known).insert(key, (Instant::now(), answer.clone()));
                 answer
             }
-        })
+        };
+        if standby && answer["state"] == "ready" {
+            self.prepare(body, stream, program, &account, file, found);
+        }
+        Ok(answer)
     }
 
     fn check(&self, program: &Program, account: &Account, file: PathBuf, stream: &UnixStream) -> io::Result<Value> {
@@ -777,8 +796,6 @@ impl Assistant {
                 login: false,
                 file,
                 arguments: program.check.iter().map(|word| (*word).to_owned()).collect(),
-                orbis: String::new(),
-                key: String::new(),
                 rules: String::new(),
                 question: String::new(),
             },
@@ -828,6 +845,27 @@ impl Assistant {
     }
 
     fn start(&self, program: &Program, account: &Account, job: Job) -> io::Result<Running> {
+        let mut running = self.launch(program, account, &job)?;
+        let names = if job.login && account.id == 0 && program.id == CLAUDE.id {
+            &[
+                "api.anthropic.com",
+                "platform.claude.com",
+                "claude.ai",
+                "console.anthropic.com",
+            ]
+        } else {
+            program.names
+        };
+        running.connect(Ways {
+            names,
+            orbis: String::new(),
+            key: String::new(),
+            reach: self.reach,
+        })?;
+        Ok(running)
+    }
+
+    fn launch(&self, program: &Program, account: &Account, job: &Job) -> io::Result<Running> {
         let login = job.login && account.id == 0;
         let sign_in = if login {
             SignIn::empty(program.sign_in, &account.home)?
@@ -920,7 +958,8 @@ impl Assistant {
             errors_done: false,
             unit,
             own: self.own,
-            _gate: None,
+            listener: None,
+            gate: None,
             sign_in,
         };
         line.set_read_timeout(Some(Duration::from_secs(30)))?;
@@ -935,24 +974,7 @@ impl Assistant {
                 running.input = Some(UnixStream::from(take_over(&line, &mut [0])?));
             }
             running.sign_in.watch(folder);
-            running._gate = Some(Gate::open(
-                TcpListener::from(listener),
-                Ways {
-                    names: if login && program.id == CLAUDE.id {
-                        &[
-                            "api.anthropic.com",
-                            "platform.claude.com",
-                            "claude.ai",
-                            "console.anthropic.com",
-                        ]
-                    } else {
-                        program.names
-                    },
-                    orbis: job.orbis,
-                    key: job.key,
-                    reach: self.reach,
-                },
-            )?);
+            running.listener = Some(TcpListener::from(listener));
         }
         Ok(running)
     }
@@ -976,7 +998,7 @@ impl Assistant {
     }
 
     /// Only exactly the program that Core has checked is ever started.
-    fn approved(&self, body: &Value) -> io::Result<(&'static Program, Account, PathBuf)> {
+    fn approved(&self, body: &Value) -> io::Result<(&'static Program, Account, PathBuf, Installed)> {
         let (program, account, found) = self.chosen(body["program"].text())?;
         let changed = || refuse("This AI program was changed meanwhile. Try again.");
         if found.hash != body["sha256"].text() {
@@ -999,11 +1021,12 @@ impl Assistant {
                 return Err(changed());
             }
         }
-        Ok((program, account, copy))
+        Ok((program, account, copy, found))
     }
 
     /// A copy that is in use stays until its program ends.
     fn forget(&self, program: &str) {
+        self.discard();
         for path in children(&self.copies) {
             if path.to_string_lossy().contains(&format!("/{program}-")) {
                 let _ = fs::remove_file(path);
@@ -1013,6 +1036,7 @@ impl Assistant {
 
     /// Frees the space of programs that nobody uses any more.
     pub fn reset(&self) -> io::Result<Value> {
+        self.discard();
         let _one = files::locked(&self.copying);
         if self.copies.try_exists()? {
             fs::remove_dir_all(&self.copies)?;
@@ -1029,39 +1053,71 @@ impl Assistant {
         json!({ "cleared": true })
     }
 
+    fn job(
+        &self,
+        body: &Value,
+        program: &Program,
+        account: &Account,
+        file: PathBuf,
+        summary: bool,
+        live: bool,
+    ) -> (Job, bool) {
+        let (extra, fallback) = self.selection(body, program, account);
+        let mut arguments = program.arguments(summary, live);
+        arguments.splice(1..1, extra);
+        (
+            Job {
+                login: false,
+                file,
+                arguments,
+                rules: body["rules"].text().to_owned(),
+                question: if live {
+                    String::new()
+                } else {
+                    body["question"].text().to_owned()
+                },
+            },
+            fallback,
+        )
+    }
+
     /// Passes the answer on while it is made. It ends with the connection of whoever asked.
     pub fn answer(&self, body: &Value, stream: &mut UnixStream) -> io::Result<()> {
         let turn = Turn(&self.answering);
         if turn.0.fetch_add(1, Ordering::SeqCst) >= AT_ONCE {
             return Err(refuse("Two answers are being written already. Wait for one of them."));
         }
-        let (program, account, file) = self.approved(body)?;
+        let (program, account, file, found) = self.approved(body)?;
         let known = format!(
             "{} {} {:?}",
             body["program"].text(),
             body["sha256"].text(),
             stamp(&account.home.join(program.sign_in.folder).join(program.sign_in.file)).ok()
         );
-        let (extra, fallback) = self.selection(body, program, &account);
         let summary = body["key"].text().is_empty();
         let live = !summary && body["live"] == true;
-        let mut arguments = program.arguments(summary, live);
         let claude = program.id == CLAUDE.id;
-        arguments.splice(1..1, extra);
-        let job = Job {
-            login: false,
-            file,
-            arguments,
-            orbis: (self.address)(),
+        let (job, fallback) = self.job(body, program, &account, file, summary, live);
+        let ways = || Ways {
+            names: program.names,
+            orbis: if summary { String::new() } else { (self.address)() },
             key: body["key"].text().to_owned(),
-            rules: body["rules"].text().to_owned(),
-            question: if live {
-                String::new()
-            } else {
-                body["question"].text().to_owned()
-            },
+            reach: self.reach,
         };
-        let mut running = self.start(program, &account, job)?;
+        let spare = if live && !fallback {
+            self.take_spare(body, program, &account, &job, &found)
+        } else {
+            self.discard();
+            None
+        };
+        let mut running = match spare.and_then(|mut running| running.connect(ways()).ok().map(|()| running)) {
+            Some(running) => running,
+            _ => {
+                let mut running = self.launch(program, &account, &job)?;
+                running.connect(ways())?;
+                running
+            }
+        };
         stream.set_write_timeout(Some(Duration::from_secs(10)))?;
         stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nConnection: close\r\n\r\n")?;
         let mut say = |value: Value| stream.write_all(format!("{value}\n").as_bytes());
@@ -1464,6 +1520,7 @@ pub mod tests {
             hashed: Mutex::default(),
             answering: AtomicUsize::new(0),
             known: Mutex::default(),
+            standby: Mutex::default(),
         };
         (assistant, home)
     }
@@ -1727,7 +1784,7 @@ pub mod tests {
             json!({ "program": "claude:anna", "sha256": found["sha256"] })
         };
         let first = install(b"\x7fELF one");
-        let (.., copy) = assistant.approved(&first).unwrap();
+        let (_, _, copy, _) = assistant.approved(&first).unwrap();
         assert_eq!(fs::read(&copy).unwrap(), b"\x7fELF one");
         std::thread::sleep(Duration::from_millis(20));
         fs::write(&file, b"\x7fELF bad").unwrap();
@@ -1745,7 +1802,7 @@ pub mod tests {
         assert!(children(&assistant.copies).is_empty());
 
         let third = install(b"\x7fELF three");
-        let (.., copy) = assistant.approved(&third).unwrap();
+        let (_, _, copy, _) = assistant.approved(&third).unwrap();
         fs::remove_file(&copy).unwrap();
         fs::write(&copy, b"\x7fELF cut").unwrap();
         assert_eq!(

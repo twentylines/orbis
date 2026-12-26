@@ -16,8 +16,6 @@ impl Assistant {
             Job {
                 file,
                 arguments: args.split_whitespace().map(str::to_owned).collect(),
-                orbis: String::new(),
-                key: String::new(),
                 rules: String::new(),
                 login,
                 question: String::new(),

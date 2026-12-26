@@ -98,6 +98,7 @@ impl Assistant {
             .into_iter()
             .find(|p| p.id == body["program"])
             .ok_or_else(|| refuse("Unknown program."))?;
+        self.discard();
         let _one = self
             .installing
             .try_lock()
