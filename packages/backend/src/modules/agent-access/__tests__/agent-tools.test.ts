@@ -135,7 +135,7 @@ it.each([
       `App: ${urn}`,
       'Port open on this network: 8080 → None',
       'Local address: None → demo-store.home.test',
-      'Password: Hidden → new',
+      'Password: Hidden → [hidden]',
       'Everything else: Stays as it is',
       'Used: After the next restart of the app',
     ],

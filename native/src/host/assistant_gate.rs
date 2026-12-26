@@ -132,7 +132,7 @@ impl Ways {
             "user-agent",
         ];
         let request = Request::read(stream, QUESTION, deadline)?;
-        if request.path != TOOLS || !request.query.is_empty() {
+        if self.key.is_empty() || request.path != TOOLS || !request.query.is_empty() {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         let mut head = format!(
@@ -152,7 +152,7 @@ impl Ways {
         let mut orbis = TcpStream::connect_timeout(&address, Duration::from_secs(5))?;
         let _line = Line::hold(lines, &orbis)?;
         orbis.write_all(&[head.as_bytes(), &request.body].concat())?;
-        orbis.set_read_timeout(Some(Duration::from_secs(120)))?;
+        orbis.set_read_timeout(Some(Duration::from_secs(1000)))?;
         // From here on an error is only the end of the answer.
         let _ = io::copy(&mut orbis, stream);
         Ok(())

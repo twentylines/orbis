@@ -1,3 +1,6 @@
+import { Secrets } from './assistant-secrets';
+import type { EncryptionService } from '@/core/encryption/encryption.service';
+import type { AssistantMode } from '@runtipi/common/schemas/assistant';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { KeyedQueue } from '@/common/keyed-queue';
@@ -8,7 +11,7 @@ import { writePrivateFile } from '@/common/write-private-file';
 import type { Plan } from '../agent-access/agent-effects';
 import type { AssistantChoice, AssistantFavourite, AssistantConversation } from '@runtipi/common/schemas/assistant';
 
-export const maximumConversation = 1024 * 1024;
+export const maximumConversation = 8 * 1024 * 1024;
 export const maximumConversations = 50;
 
 export type Suggestion = {
@@ -19,16 +22,31 @@ export type Suggestion = {
   stage?: 'approved' | 'dispatching' | 'task' | 'review' | 'resume';
   task?: string;
   stop?: boolean;
+  personal?: boolean;
+  transfer?: boolean;
+  automatic?: boolean;
+  backup?: boolean;
   review?: Plan['effects'];
 };
 export type SavedConversation = AssistantConversation & {
   version: 1;
   userId: number;
-  /** What each open suggestion would do. Only the server ever reads this. */
+  memory?: { through: string; text: string };
+  queuedChoices?: Record<string, AssistantChoice>;
+  always?: string[];
+  fullAt?: number;
+  secrets?: Secrets;
   suggestions: Record<string, Suggestion>;
 };
 /** The installation that a person allowed, down to the exact file. */
 export type ChosenProgram = { id: string; sha256: string; ready?: boolean };
+type Preferences = {
+  windows?: Record<string, number>;
+  choice?: AssistantChoice;
+  favourites: AssistantFavourite[];
+  mode?: AssistantMode;
+  fullAt?: number;
+};
 type Settings = {
   version: 1;
   /** New each time it is switched on, and gone when it is off. A suggestion counts only in its own era. */
@@ -57,7 +75,10 @@ const parsed = (text: string): unknown => {
 export class AssistantStore {
   private readonly writes = new KeyedQueue();
 
-  constructor(private readonly state: () => string) {}
+  constructor(
+    private readonly state: () => string,
+    private readonly encryption: EncryptionService,
+  ) {}
 
   private folder = () => path.join(this.state(), 'assistant');
   private file = (id: string) => path.join(this.folder(), `${id}.json`);
@@ -113,10 +134,7 @@ export class AssistantStore {
     });
   }
 
-  preferences(
-    userId: number,
-    edit?: (saved: { choice?: AssistantChoice; favourites: AssistantFavourite[] }) => { choice?: AssistantChoice; favourites: AssistantFavourite[] },
-  ) {
+  preferences(userId: number, edit?: (saved: Preferences) => Preferences) {
     const id = `preferences-${userId}`;
     return this.writes.run(id, async () => {
       const file = await readPrivateFile(this.file(id), { maximum: 65536 }).catch(absent);
@@ -128,7 +146,10 @@ export class AssistantStore {
           ? { program: data.choice.program, model: data.choice.model, effort: data.choice.effort }
           : undefined;
       const favourites = isRecord(data) && Array.isArray(data.favourites) ? data.favourites.filter(valid) : [];
-      const saved = { ...(choice && { choice }), favourites };
+      const mode = isRecord(data) && (data.mode === 'auto' || data.mode === 'full') ? data.mode : 'ask';
+      const fullAt = isRecord(data) && typeof data.fullAt === 'number' ? data.fullAt : undefined;
+      const windows = isRecord(data) && isRecord(data.windows) ? (data.windows as Record<string, number>) : undefined;
+      const saved: Preferences = { windows, ...(choice && { choice }), favourites, mode, fullAt };
       if (!edit) return saved;
       const next = edit(saved);
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
@@ -137,13 +158,17 @@ export class AssistantStore {
     });
   }
 
-  read(id: string, userId: number): Promise<SavedConversation | null> {
+  read(id: string, userId: number, withSecrets = true): Promise<SavedConversation | null> {
     if (!UUID_V4.test(id)) return Promise.resolve(null);
     return this.writes.run(id, async () => {
       const file = await readPrivateFile(this.file(id), { maximum: maximumConversation * 2 }).catch(absent);
       if (!file) return null;
       const saved: unknown = JSON.parse(file.bytes.toString());
-      return isConversation(saved) && saved.userId === userId ? saved : null;
+      if (!isConversation(saved) || saved.id !== id || saved.userId !== userId) return null;
+      if (!withSecrets) return saved;
+      const privateFile = await readPrivateFile(`${this.file(id)}.private`, { maximum: 12 * 1024 * 1024 }).catch(absent);
+      saved.secrets = new Secrets(privateFile ? this.encryption.decrypt(privateFile.bytes.toString(), `assistant:${userId}:${id}`) : undefined);
+      return saved;
     });
   }
 
@@ -164,7 +189,7 @@ export class AssistantStore {
   async list(userId: number) {
     const names = await fs.readdir(this.folder()).catch((error) => absent(error) ?? []);
     const ids = names.flatMap((name) => (name.endsWith('.json') ? [name.slice(0, -5)] : []));
-    const found = await Promise.all(ids.map((id) => this.read(id, userId).catch(() => null)));
+    const found = await Promise.all(ids.map((id) => this.read(id, userId, false).catch(() => null)));
     return found
       .filter((item) => item !== null)
       .sort((a, b) => b.updatedAt - a.updatedAt)
@@ -174,12 +199,26 @@ export class AssistantStore {
   save(conversation: SavedConversation) {
     return this.writes.run(conversation.id, async () => {
       await fs.mkdir(this.folder(), { recursive: true, mode: 0o700 });
-      await writePrivateFile(this.file(conversation.id), JSON.stringify(conversation));
+      const { secrets, ...data } = conversation;
+      if (secrets?.dirty) {
+        const encrypted = this.encryption.encrypt(secrets.serialize(), `assistant:${conversation.userId}:${conversation.id}`);
+        secrets.dirty = false;
+        try {
+          await writePrivateFile(`${this.file(conversation.id)}.private`, encrypted);
+        } catch (error) {
+          secrets.dirty = true;
+          throw error;
+        }
+      }
+      await writePrivateFile(this.file(conversation.id), JSON.stringify(data));
     });
   }
 
   remove(id: string) {
-    return this.writes.run(id, () => fs.rm(this.file(id), { force: true }));
+    return this.writes.run(id, async () => {
+      await fs.rm(`${this.file(id)}.private`, { force: true });
+      await fs.rm(this.file(id), { force: true });
+    });
   }
 
   settled = (id: string) => this.writes.settled(id);

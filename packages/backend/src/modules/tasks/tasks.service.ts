@@ -3,6 +3,7 @@ import { isPrivateDirectory, readPrivateFile, isMissing } from '@/common/read-pr
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { ConfigurationService } from '@/core/config/configuration.service';
+import { privateOutput } from '@/common/private-output';
 import { LoggerService } from '@/core/logger/logger.service';
 import { BadRequestException, ConflictException, Injectable, ServiceUnavailableException, type OnModuleInit } from '@nestjs/common';
 import { taskRecordSchema, type TaskAction, type TaskHistory, type TaskRecord } from '@runtipi/common/schemas';
@@ -230,9 +231,9 @@ export class TasksService implements OnModuleInit {
   /** Settings and command output only get here through the filters of task-failure.ts. */
   private explain(task: TaskRecord, failure?: TaskFailure) {
     const error = failureReason(failure?.error);
-    if (error) task.error = error;
+    if (error) task.error = privateOutput(error);
     else delete task.error;
-    if (failure?.log) task.log = failure.log;
+    if (failure?.log) task.log = privateOutput(failure.log);
     else if (task.action !== 'update') delete task.log;
   }
 

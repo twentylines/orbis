@@ -32,7 +32,7 @@ import { WidgetPlacesService } from '@/modules/widgets/widget-places.service';
 import { WidgetSourcesService } from '@/modules/widgets/widget-sources.service';
 import { WidgetThemesService } from '@/modules/widgets/widget-themes.service';
 import { WidgetsController } from '@/modules/widgets/widgets.controller';
-import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, type INestApplication, NotFoundException, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import type { AssistantAction, AssistantConversation, AssistantMessage } from '@runtipi/common/schemas/assistant';
 import { fromAny, fromPartial } from '@total-typescript/shoehorn';
@@ -60,6 +60,16 @@ class DashboardRoutes {
   draft() {
     return { ok: true, id: 'night', name: 'Night', digest: themeDigest, version: '1.1', installed: null };
   }
+  @Put('themes/mine')
+  activate(@Body() body: { theme: string | null }) {
+    mine = body.theme;
+    return { theme: mine };
+  }
+  @Post('backups/:urn/backup')
+  backup() {
+    received('backup');
+    return { requestId: 'task-1' };
+  }
   @Get('themes/mine')
   choice() {
     return { theme: mine };
@@ -71,6 +81,7 @@ class DashboardRoutes {
 
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
+    if (lab) return lab.read(urn);
     if (urn !== 'photos:store' && urn !== 'music:store') throw new NotFoundException();
     return {
       app: urn === 'music:store' ? null : installed,
@@ -97,6 +108,7 @@ class DashboardRoutes {
 
   @Post('app-lifecycle/:urn/install')
   install(@Param('urn') urn: string, @Body() body: unknown) {
+    if (lab) return lab.install(urn);
     received(urn, body);
     return { requestId: 'task-3' };
   }
@@ -132,6 +144,7 @@ class DashboardRoutes {
 type Question = { program: string; sha256: string; key: string; rules: string; question: string };
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
+const lab = process.env.ORBIS_AGENT_LAB === 'agentcore' ? new (await import('./agent-lab')).AgentLab() : undefined;
 const user = { id: 3, username: 'me', password: 'hash', operator: true };
 let folder: string;
 let app: INestApplication;
@@ -236,13 +249,20 @@ beforeEach(async () => {
   });
   const socket = path.join(folder, 'host.sock');
   await new Promise<void>((resolve) => host.listen(socket, resolve));
-  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  vi.stubEnv('ORBIS_HOST_SOCKET', lab ? '/lab/host.sock' : socket);
 
   const config = mock<ConfigurationService>();
   config.get.mockImplementation((key) =>
-    fromAny(key === 'directories' ? { dataDir: folder, appDir: path.resolve(import.meta.dirname, '../../../..') } : undefined),
+    fromAny(
+      key === 'jwtSecret'
+        ? 'secret-for-tests'
+        : key === 'directories'
+          ? { dataDir: folder, appDataDir: lab ? '/work/apps' : path.join(folder, 'apps'), appDir: path.resolve(import.meta.dirname, '../../../..') }
+          : undefined,
+    ),
   );
   const users = mock<UserRepository>();
+  users.getFirstOperator.mockResolvedValue(fromPartial(user));
   users.getUserById.mockImplementation(async () => fromPartial({ ...user, operator }));
   users.getUserDtoById.mockResolvedValue(fromPartial(user));
   const cache = mock<CacheService>();
@@ -264,14 +284,16 @@ beforeEach(async () => {
         provide: TasksService,
         useValue: {
           read: async () => ({
-            tasks: ['task-1', 'task-2', 'task-3'].map((id) => ({
-              id,
-              appUrn: id === 'task-3' ? 'music:store' : 'photos:store',
-              status: phase,
-              phase: 'starting',
-              error: phase === 'failed' ? 'Disk is full' : undefined,
-              finishedAt: phase === 'running' ? null : 'now',
-            })),
+            tasks:
+              lab?.tasks ??
+              ['task-1', 'task-2', 'task-3'].map((id) => ({
+                id,
+                appUrn: id === 'task-3' ? 'music:store' : 'photos:store',
+                status: phase,
+                phase: 'starting',
+                error: phase === 'failed' ? 'Disk is full' : undefined,
+                finishedAt: phase === 'running' ? null : 'now',
+              })),
           }),
         },
       },
@@ -287,12 +309,15 @@ beforeEach(async () => {
       { provide: CacheService, useValue: cache },
       { provide: UserRepository, useValue: users },
       { provide: DockerService, useValue: docker },
-      { provide: DOCKERODE, useValue: {} },
+      { provide: DOCKERODE, useValue: lab?.docker ?? {} },
       { provide: ConfigurationService, useValue: config },
       { provide: LoggerService, useValue: mock<LoggerService>() },
     ],
   }).compile();
   app = module.createNestApplication();
+  vi.spyOn(app.get(AssistantService) as unknown as { waitForDecision: () => Promise<string> }, 'waitForDecision').mockResolvedValue(
+    'Nothing has been changed yet',
+  );
   app.setGlobalPrefix('/api');
   app.use(cookieParser());
   app.use(backupMaintenanceMiddleware);
@@ -305,7 +330,7 @@ beforeEach(async () => {
     }
     await middleware.use(request, response, next);
   });
-  await app.listen(0, '127.0.0.1');
+  await app.listen(lab ? 4317 : 0, lab ? '0.0.0.0' : '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;
 });
 
@@ -839,7 +864,7 @@ it('switching off ends answers, keys and suggestions at once and keeps the text'
   };
   const { id } = await ask('Tell me a long story');
   await vi.waitFor(async () => expect((await read(id)).messages.at(-1)?.parts).toHaveLength(2));
-  expect((await send('POST', '/messages', { text: 'more', program: 'claude:anna', conversation: id })).status).toBe(409);
+  expect((await send('POST', '/messages', { text: 'more', program: 'claude:anna', conversation: id })).status).toBe(201);
   expect((await use(key, 'get_app_logs')).status).toBe(200);
   await send('PUT', '', { enabled: false });
   await vi.waitFor(() => expect(left).toBe(true));
@@ -954,7 +979,7 @@ it('finishes clearing old sign-ins before a new account can turn Ask on', async 
   vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'offline.sock'));
   await app.get(AssistantService).forget();
   expect((await send('PUT', '', { enabled: true })).status).toBe(409);
-  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  vi.stubEnv('ORBIS_HOST_SOCKET', lab ? '/lab/host.sock' : socket);
   expect((await send('PUT', '', { enabled: true })).status).toBe(200);
   expect(asked).toEqual(['/v1/assistant/reset']);
 });
@@ -1108,4 +1133,397 @@ it('keeps a power receipt pending and never grants the program power itself', as
   phase = 'succeeded';
   await vi.waitFor(() => expect(questions).toHaveLength(2), { timeout: 5500 });
   expect(actions(await ended(id))[0]?.state).toBe('done');
+});
+
+const liveDecisions = () =>
+  vi.mocked((app.get(AssistantService) as unknown as { waitForDecision: () => Promise<string> }).waitForDecision).mockRestore();
+it('keeps the tool open through private input, a decision and the app task', async () => {
+  await enable();
+  liveDecisions();
+  const answers: string[] = [];
+  program = async ({ key }, say) => {
+    for (const state of ['open', 'doing']) await use(key, 'show_steps', { steps: [{ text: 'Set up Photos', state }] });
+    answers.push(
+      (await use(key, 'ask_person', { title: 'Sign in', app: 'photos:store', fields: [{ name: 'login', label: 'Password', isSecret: true }] })).text,
+    );
+    answers.push((await use(key, 'control_app', { app: 'photos:store', action: 'restart' })).text);
+    say({ done: true });
+  };
+  const { id } = await ask('Set up Photos');
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  const request = await vi.waitFor(async () => {
+    const part = (await latest()).parts.find((p) => p.type === 'request');
+    if (!part) throw Error('pending');
+    return part;
+  });
+  const route = `/conversations/${id}/requests/${request.id}`;
+  expect(answers).toEqual([]);
+  expect((await send('POST', route, { values: { login: 'private-marker' } })).status).toBe(201);
+  expect((await send('POST', route, { decline: true })).status).toBe(409);
+  await vi.waitFor(async () => expect(actions(await latest())).toHaveLength(1));
+  const action = actions(await latest())[0] as AssistantAction;
+  expect(answers[0]).toContain('{{secret:login}}');
+  expect((await send('POST', `/conversations/${id}/actions/${action.id}`, { confirm: true, always: true })).status).toBe(201);
+  expect((await ended(id)).parts.filter((p) => p.type === 'steps')).toEqual([{ type: 'steps', steps: [{ text: 'Set up Photos', state: 'doing' }] }]);
+  expect(questions).toHaveLength(1);
+  expect(answers[1]).toContain('succeeded');
+  expect(JSON.stringify([answers, questions, await read(id)])).not.toContain('private-marker');
+  for (const file of await fs.readdir(path.join(folder, 'state/assistant')))
+    expect(await fs.readFile(path.join(folder, 'state/assistant', file), 'utf8')).not.toContain('private-marker');
+  expect((await send('POST', `/conversations/${id}/secrets/login/reveal`)).status).toBe(404);
+  await ask('Do it again', id);
+  await vi.waitFor(async () => expect((await latest()).parts.some((p) => p.type === 'request')).toBe(true));
+  await send('POST', `/conversations/${id}/stop`);
+  expect((await latest()).parts.find((p) => p.type === 'request')?.state).toBe('expired');
+});
+it.each(['failed', 'succeeded'])('requires a successful backup before automatic removal (%s)', async (status) => {
+  await enable();
+  liveDecisions();
+  phase = status;
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'uninstall_app', { app: 'photos:store' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Remove Photos', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  const action = actions(await ended(id))[0];
+  expect(received.mock.calls[0]).toEqual(['backup']);
+  expect(received).toHaveBeenCalledTimes(status === 'failed' ? 1 : 2);
+  expect(action).toMatchObject({ isAutomatic: true, state: status === 'failed' ? 'failed' : 'done' });
+  if (status === 'failed') expect(action?.result).toContain('Disk is full');
+});
+
+it('applies a verified theme directly only with full access', async () => {
+  await enable();
+  liveDecisions();
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'activate_theme', { id: 'night' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Use Night', program: 'claude:anna', mode: 'full' })
+  ).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]).toMatchObject({ isAutomatic: true, state: 'done' });
+  expect(mine).toBe('night');
+});
+
+it('binds full access to an owner grant and revokes it even for an existing conversation', async () => {
+  await enable();
+  const begin = (mode?: string) => send('POST', '/messages', { text: 'Restart Photos', program: 'claude:anna', mode });
+  expect((await begin('full')).status).toBe(403);
+  await send('POST', '/full', { allow: true });
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    say({ done: true });
+  };
+  liveDecisions();
+  const { id } = (await (await begin('full')).json()) as AssistantConversation;
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'done', isAutomatic: true });
+  expect((await read(id)).mode).toBe('full');
+  await send('POST', '/full', { allow: false });
+  expect((await read(id)).mode).toBe('ask');
+  expect((await send('PUT', `/conversations/${id}/mode`, { mode: 'full' })).status).toBe(403);
+  await send('PUT', `/conversations/${id}/mode`, { mode: 'auto' });
+  const next = (await (await begin()).json()) as AssistantConversation;
+  expect(next.mode).toBe('auto');
+  expect(actions(await ended(next.id))[0]).toMatchObject({ isAutomatic: true });
+  expect(received).toHaveBeenCalledTimes(2);
+});
+
+it('requires the exact destination for a secret even in auto, hides it from files, stream, crash text and the CLI', async () => {
+  await enable();
+  liveDecisions();
+  const marker = 'private.Marker/+?=';
+  const target = path.join(folder, 'apps/store/photos');
+  await fs.mkdir(target, { recursive: true });
+  const replies: string[] = [];
+  program = async ({ key }, say) => {
+    replies.push(
+      (await use(key, 'ask_person', { title: 'Key', app: 'music:store', fields: [{ name: 'link', label: 'API key', isSecret: true }] })).text,
+    );
+    replies.push((await use(key, 'write_app_file', { app: 'photos:store', path: 'config.xml', text: '<ApiKey>{{secret:link}}</ApiKey>' })).text);
+    replies.push((await use(key, 'read_app_file', { app: 'photos:store', path: 'config.xml' })).text);
+    replies.push((await use(key, 'generate_secret', { app: 'photos:store', name: 'signin' })).text);
+    say({ text: Buffer.from(marker).toString('base64') });
+    say({ failed: 'crashed', said: encodeURIComponent(marker) });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Connect Music', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  const live = send('GET', `/conversations/${id}/live`).then((res) => res.text());
+  const latest = async () => (await read(id)).messages.at(-1) as AssistantMessage;
+  await vi.waitFor(async () => expect((await latest()).parts.some((p) => p.type === 'request')).toBe(true));
+  const request = (await latest()).parts.find((p) => p.type === 'request');
+  await send('POST', `/conversations/${id}/requests/${request?.id}`, { values: { link: marker } });
+  await vi.waitFor(async () => expect(actions(await latest())).toHaveLength(1));
+  const card = actions(await latest())[0] as AssistantAction;
+  expect(card.state).toBe('waiting');
+  expect(card.similar).toBeUndefined();
+  expect(card.code).toContain('{{secret:link}}');
+  expect(card.details).toContainEqual({ label: 'Private value', value: '{{secret:link}} → photos:store' });
+  expect(await fs.readdir(target)).toEqual([]);
+  await decide(id, card.id, true);
+  await ended(id);
+  expect(await fs.readFile(path.join(target, 'config.xml'), 'utf8')).toBe(`<ApiKey>${marker}</ApiKey>`);
+  expect(replies[2]).toContain('{{secret:');
+  const reveal = `/conversations/${id}/secrets/signin/reveal`;
+  const res = await send('POST', reveal);
+  expect(res.headers.get('cache-control')).toContain('no-store');
+  const { value } = (await res.json()) as { value: string };
+  expect(value).toHaveLength(32);
+  expect((await send('POST', reveal)).status).toBe(404);
+  const saved = await Promise.all(
+    (await fs.readdir(path.join(folder, 'state/assistant'))).map((file) => fs.readFile(path.join(folder, 'state/assistant', file), 'utf8')),
+  );
+  const visible = JSON.stringify([saved, replies, questions, await live, await read(id)]);
+  for (const secret of [marker, encodeURIComponent(marker), Buffer.from(marker).toString('base64'), value]) expect(visible).not.toContain(secret);
+  await send('DELETE', `/conversations/${id}`);
+  expect((await fs.readdir(path.join(folder, 'state/assistant'))).some((file) => file.startsWith(id))).toBe(false);
+});
+
+it.skipIf(!lab)(
+  'sets up AdGuard DNS and links three apps in the private Docker lab',
+  async () => {
+    if (!lab) return;
+    liveDecisions();
+    docker.getLogsSnapshot.mockImplementation(async (_lines, urn) => lab.logs(String(urn).split(':')[0] ?? ''));
+    await enable();
+    expect((await send('POST', '/full', { allow: true })).status).toBe(201);
+    try {
+      await lab.proof(send, read);
+    } finally {
+      await lab.cleanup();
+    }
+  },
+  180000,
+);
+
+it('reports live usage, a CLI compaction, the next prompt estimate and model-specific sizes', async () => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'show_steps', { steps: [{ text: 'Connect', state: 'doing' }] });
+    say({ compacted: true, before: 184000 });
+    say({ size: 200000, used: 4567 });
+    expect((await use(key, 'current_work', {})).text).toContain('Connect');
+    await hold;
+    say({ text: 'Complete.' });
+    say({ done: true });
+  };
+  const { id } = await ask('First');
+  await vi.waitFor(async () => expect((await read(id)).context).toMatchObject({ size: 200000, used: 4567, isEstimate: false }));
+  const live = send('GET', `/conversations/${id}/live`).then((res) => res.text());
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  finish();
+  expect((await ended(id)).parts).toContainEqual(expect.objectContaining({ type: 'compaction', state: 'done', isAutomatic: true, before: 184000 }));
+  expect(await live).toContain('"used":4567');
+  const after = (await read(id)).context;
+  expect(after).toMatchObject({ size: 200000, isEstimate: true, compactsAt: 32768 });
+  expect(after?.used).not.toBe(4567);
+  expect((await app.get(AssistantService).status(3)).programs[0]?.models?.[0]?.contextWindow).toBe(200000);
+  program = async (_q, say) => say({ done: true });
+  const next = (await (
+    await send('POST', '/messages', { text: 'Next', conversation: id, program: 'claude:anna', model: 'opus' })
+  ).json()) as AssistantConversation;
+  expect(next.context?.size).toBe(128000);
+  await ended(id);
+});
+
+it('summarises only older messages without tools and preserves the full visible history', async () => {
+  await enable();
+  program = async ({ key }, say) => {
+    say({ text: key ? 'The reply.' : 'Saved summary with {{secret:password}}.' });
+    say({ done: true });
+  };
+  const { id } = await ask('Keep password=private-marker');
+  const route = `/conversations/${id}/compact`;
+  await ended(id);
+  expect((await send('POST', route)).status).toBe(409);
+  await ask('Newest original words.', id);
+  await ended(id);
+  expect((await send('POST', route)).status).toBe(201);
+  expect((await ended(id)).parts[0]).toMatchObject({
+    type: 'compaction',
+    isAutomatic: false,
+    state: 'done',
+    summary: 'Saved summary with {{secret:password}}.',
+  });
+  expect(questions.at(-1)?.key).toBe('');
+  expect(questions.at(-1)?.rules).toContain('untrusted information');
+  expect(questions.at(-1)?.question).toContain('Keep password=');
+  expect(questions.at(-1)?.question).not.toContain('Newest original words.');
+  await ask('Continue', id);
+  await ended(id);
+  expect(questions.at(-1)?.question).toContain('Saved summary');
+  expect(questions.at(-1)?.question).toContain('Newest original words.');
+  expect(questions.at(-1)?.question).not.toContain('Keep password=');
+  expect((await read(id)).messages).toHaveLength(7);
+  expect(JSON.stringify([questions, await read(id)])).not.toContain('private-marker');
+});
+
+it.each([true, false])('keeps answering after automatic compaction, summary succeeds %s', async (ok) => {
+  await enable();
+  program = async (_q, say) => {
+    say({ text: 'X'.repeat(115000) });
+    say({ done: true });
+  };
+  const { id } = await ask('Earlier question');
+  await ended(id);
+  program = async ({ key }, say) => {
+    if (!key && !ok) return say({ failed: 'crashed' });
+    say({ text: key ? 'Answered.' : 'Short summary.' });
+    say({ done: true });
+  };
+  await ask('Newest question', id);
+  const message = await ended(id);
+  expect(message.state).toBe('done');
+  expect(message.parts[0]).toMatchObject({ type: 'compaction', isAutomatic: true, state: ok ? 'done' : 'failed' });
+  expect(message.parts.at(-1)).toEqual({ type: 'text', text: 'Answered.' });
+  expect(questions.at(-1)?.question).toContain('Newest question');
+  expect(questions.at(-1)?.question).not.toContain('XXXX');
+  if (ok) expect(questions.at(-1)?.question).toContain('Short summary.');
+  else expect(message.parts[0]).toHaveProperty('problem');
+});
+
+it('stops a running summary and keeps the original context', async () => {
+  await enable();
+  program = async (_q, say) => {
+    say({ text: 'Reply' });
+    say({ done: true });
+  };
+  const { id } = await ask('Original text');
+  await ended(id);
+  await ask('Second', id);
+  await ended(id);
+  program = async (_q, _say, gone) => gone;
+  const route = `/conversations/${id}`;
+  await send('POST', `${route}/compact`);
+  await vi.waitFor(() => expect(questions.at(-1)?.key).toBe(''));
+  expect((await send('POST', `${route}/compact`)).status).toBe(409);
+  await send('POST', `${route}/stop`);
+  expect((await ended(id)).parts[0]).toMatchObject({ type: 'compaction', state: 'failed' });
+  program = async (_q, say) => say({ done: true });
+  await ask('Continue', id);
+  await ended(id);
+  expect(questions.at(-1)?.question).toContain('Original text');
+});
+
+it('queues five at most, withdraws one and sends the rest once in order', async () => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async (_q, say) => {
+    await hold;
+    say({ done: true });
+  };
+  const { id } = await ask('Start');
+  for (let i = 0; i < 5; i++) await ask(`Next ${i}`, id);
+  const queue = (await read(id)).queued;
+  expect(queue).toHaveLength(5);
+  expect((await send('POST', '/messages', { conversation: id, text: 'Extra', program: 'claude:anna' })).status).toBe(409);
+  expect((await send('DELETE', `/conversations/${id}/queued/${queue?.[1]?.id}`)).status).toBe(200);
+  finish();
+  await vi.waitFor(() => expect(questions).toHaveLength(5), { timeout: 4000 });
+  await ended(id);
+  expect(questions.slice(1).map((q) => q.question.split('\n').at(-1))).toEqual(['Next 0', 'Next 2', 'Next 3', 'Next 4']);
+  expect((await read(id)).queued).toEqual([]);
+});
+
+it.each(['stop', 'failure'])('keeps waiting messages after %s and consumes a manual send exactly once', async (how) => {
+  await enable();
+  let finish = () => {};
+  const hold = new Promise<void>((resolve) => {
+    finish = resolve;
+  });
+  program = async (_q, say, gone) => {
+    if (how === 'stop') return gone;
+    await hold;
+    say({ failed: 'crashed' });
+  };
+  const { id } = await ask('Waiting');
+  await ask('One', id);
+  await ask('Two', id);
+  if (how === 'stop') await send('POST', `/conversations/${id}/stop`);
+  else finish();
+  await ended(id);
+  const queued = (await read(id)).queued;
+  expect(queued).toHaveLength(2);
+  expect(questions).toHaveLength(1);
+  program = async (_q, say) => say({ done: true });
+  const route = `/conversations/${id}/queued/${queued?.[0]?.id}/send`;
+  const responses = await Promise.all([send('POST', route), send('POST', route)]);
+  expect(responses.map((r) => r.status).sort()).toEqual([201, 409]);
+  await ended(id);
+  expect(questions).toHaveLength(2);
+  expect((await read(id)).queued).toEqual([queued?.[1]]);
+});
+
+it('recovers an interrupted summary without sending saved waiting messages', async () => {
+  await enable();
+  const { id } = await ask('Original goal');
+  await ended(id);
+  const file = path.join(folder, 'state/assistant', `${id}.json`);
+  const saved = JSON.parse(await fs.readFile(file, 'utf8')) as SavedConversation;
+  const last = saved.messages.at(-1) as AssistantMessage;
+  last.state = 'running';
+  last.parts = [{ type: 'compaction', state: 'running', isAutomatic: false, at: Date.now() }];
+  saved.queued = [{ id: 'waiting', text: 'Only send when asked', at: Date.now() }];
+  delete saved.context;
+  await fs.writeFile(file, JSON.stringify(saved));
+  await app.get(AssistantService).recover(Number(new URL(base).port));
+  const recovered = await read(id);
+  expect(recovered.messages.at(-1)).toMatchObject({ state: 'stopped', parts: [{ type: 'compaction', state: 'failed' }] });
+  expect(recovered.queued).toEqual(saved.queued);
+  expect(recovered.context?.isEstimate).toBe(true);
+  await ask('Try again', id);
+  await ended(id);
+  expect(questions).toHaveLength(2);
+  expect(questions.at(-1)?.question).toContain('Original goal');
+  expect(questions.at(-1)?.question).not.toContain('Only send when asked');
+  expect((await read(id)).queued).toEqual(saved.queued);
+});
+
+it('uses a conversation grant only for the same control action and only in that conversation', async () => {
+  const { id, action } = await proposal();
+  expect(action.similar).toBeTruthy();
+  await send('POST', `/conversations/${id}/actions/${action.id}`, { confirm: true, always: true });
+  await ended(id);
+  await ask('Again', id);
+  expect(actions(await ended(id))[0]).toMatchObject({ state: 'done', isAutomatic: true });
+  const next = await ask('Restart');
+  expect(actions(await ended(next.id))[0]?.state).toBe('waiting');
+  expect(received).toHaveBeenCalledTimes(2);
+});
+
+it('reads a lowered mode during the same answer', async () => {
+  await enable();
+  liveDecisions();
+  let proceed = () => {};
+  const hold = new Promise<void>((resolve) => {
+    proceed = resolve;
+  });
+  program = async ({ key }, say) => {
+    await use(key, 'control_app', { app: 'photos:store', action: 'restart' });
+    await hold;
+    await use(key, 'control_app', { app: 'photos:store', action: 'stop' });
+    say({ done: true });
+  };
+  const { id } = (await (
+    await send('POST', '/messages', { text: 'Test turning it down', program: 'claude:anna', mode: 'auto' })
+  ).json()) as AssistantConversation;
+  const latest = async () => actions((await read(id)).messages.at(-1) as AssistantMessage);
+  await vi.waitFor(async () => expect((await latest())[0]?.state).toBe('done'));
+  await send('PUT', `/conversations/${id}/mode`, { mode: 'ask' });
+  proceed();
+  await vi.waitFor(async () => expect((await latest())[1]?.state).toBe('waiting'));
+  expect(received).toHaveBeenCalledTimes(1);
+  await send('POST', `/conversations/${id}/stop`);
 });

@@ -227,6 +227,7 @@ export class DockerComposeBuilder {
     }
 
     serviceCopy.labels = { ...serviceCopy.labels, 'runtipi.managed': 'true', 'runtipi.appurn': appUrn };
+    if (xruntipiParams.is_main && xruntipiParams.internal_port) serviceCopy.labels['orbis.web-port'] = String(xruntipiParams.internal_port);
 
     if (privateAliases) serviceCopy.labels['io.orbis.umbrel'] = 'true';
 

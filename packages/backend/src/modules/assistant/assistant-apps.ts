@@ -1,0 +1,245 @@
+import { Writable } from 'node:stream';
+import { finished } from 'node:stream/promises';
+import { isIP } from 'node:net';
+import type Dockerode from 'dockerode';
+import { enterBackupMutation } from '@/common/backup-maintenance';
+import { revisionOf } from '@/common/revision';
+import type { AgentApi } from '../agent-access/agent-api';
+import type { Plan } from '../agent-access/agent-effects';
+import { readApp } from '../agent-access/agent-tools';
+import { ToolError } from '../agent-access/agent-input';
+import type { InsideTool } from './assistant-dialog';
+import { appFile } from './assistant-files';
+import { appRequest, endpoints, select, type Input } from './assistant-network';
+import { serverCommand } from './assistant-host';
+import type { Secrets } from './assistant-secrets';
+
+const app = { type: 'string', pattern: '^[a-zA-Z0-9_-]+:[a-zA-Z0-9_-]+$' } as const;
+const path = { type: 'string', maxLength: 2048 } as const;
+const service = { type: 'string', maxLength: 128 } as const;
+const text = { type: 'string', maxLength: 1048576 } as const;
+const object = { type: 'object' } as const;
+const command = {
+  command: { type: 'string', pattern: '\\S', maxLength: 8192 },
+  stdin: { type: 'string', maxLength: 65536 },
+  timeout: { type: 'integer', minimum: 1, maximum: 120 },
+} as const;
+const commands = 'Seconds default to 30, maximum 120. Only stdin may contain secret references. Never put passwords in commands.';
+export const appTools: Record<string, InsideTool> = {
+  app_places: {
+    description: 'Find service names, shared network addresses and ports, web status and top level files for an installed app.',
+    input: { app },
+    required: ['app'],
+  },
+  app_request: {
+    description:
+      'HTTP to one service. Defaults to GET on its main port. No redirects. Cookies stay with this app. Send one of json, form or body. GET and HEAD only read.',
+    input: {
+      app,
+      service,
+      port: { type: 'integer', minimum: 1, maximum: 65535 },
+      method: { type: 'string', enum: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'] },
+      path,
+      headers: object,
+      body: text,
+      form: object,
+      json: object,
+    },
+    required: ['app', 'path'],
+  },
+  list_app_files: { description: 'List files in a relative folder of the app data directory.', input: { app, path }, required: ['app'] },
+  read_app_file: { description: 'Read a relative UTF-8 app data file up to 1 MiB.', input: { app, path }, required: ['app', 'path'] },
+  write_app_file: {
+    description:
+      'Atomically replace up to 1 MiB of app text and keep an old copy. Stop the app first if it writes the file. Restart to reload configuration.',
+    input: { app, path, text },
+    required: ['app', 'path', 'text'],
+  },
+  run_in_app: {
+    description: `Run a shell command inside one running service. ${commands}`,
+    input: { app, service, user: { type: 'string', pattern: '^[a-zA-Z0-9_-]+(:[a-zA-Z0-9_-]+)?$' }, ...command },
+    required: ['app', 'command'],
+  },
+  run_on_server: {
+    description: `Run a root command on the server through the Host. Never change Orbis itself, accounts or security controls. ${commands}`,
+    input: command,
+    required: ['command'],
+  },
+};
+export const isAppTool = (tool: string) => Object.hasOwn(appTools, tool);
+export const isRead = (tool: string, input: Input) =>
+  ['app_places', 'read_app_file', 'list_app_files'].includes(tool) ||
+  (tool === 'app_request' && ['GET', 'HEAD'].includes(String(input.method ?? 'GET')));
+export const appTitles: Record<string, string> = {
+  app_places: 'App addresses',
+  app_request: 'Request to app',
+  read_app_file: 'Read file',
+  list_app_files: 'List files',
+  write_app_file: 'Write app file',
+  run_in_app: 'Run in app',
+  run_on_server: 'Run as root on server',
+};
+export function commandCode(input: Input) {
+  if (input.command) return String(input.command) + (input.stdin === undefined ? '' : `\n\nStandard input:\n${input.stdin}`);
+  return JSON.stringify(input, null, 2);
+}
+
+const wrapper = `IFS= read -r data || exit 125
+command -v setsid >/dev/null && command -v base64 >/dev/null || exit 125
+printf %s "$data" | base64 -d | setsid sh -c "$1" &
+job=$!
+exec 3<&0
+( read -r cancel <&3; kill -KILL -"$job" 2>/dev/null ) &
+guard=$!
+wait "$job"
+status=$?
+kill "$guard" 2>/dev/null
+exit "$status"`;
+
+async function execute(docker: Dockerode, id: string, input: Input, signal: AbortSignal) {
+  const exec = await docker.getContainer(id).exec({
+    Cmd: ['sh', '-c', wrapper, 'orbis', String(input.command)],
+    User: input.user as string | undefined,
+    AttachStdin: true,
+    AttachStdout: true,
+    AttachStderr: true,
+  });
+  signal.throwIfAborted();
+  const stream = await exec.start({ hijack: true, stdin: true });
+  let output = '';
+  const capture = new Writable({
+    write(bytes, _, next) {
+      if (output.length <= 60000) output += bytes.toString();
+      next();
+    },
+  });
+  docker.modem.demuxStream(stream, capture, capture);
+  const stop = () => {
+    stream.end('stop\n');
+    setTimeout(() => stream.destroy(), 1000).unref();
+  };
+  signal.addEventListener('abort', stop, { once: true });
+  try {
+    const done = finished(stream, { writable: false });
+    if (signal.aborted) stream.end();
+    else stream.write(`${Buffer.from(String(input.stdin ?? '')).toString('base64')}\n`);
+    await done;
+    signal.throwIfAborted();
+    const { ExitCode } = await exec.inspect();
+    return { exit: ExitCode, output: output.slice(0, 60000), cut: output.length > 60000 };
+  } finally {
+    signal.removeEventListener('abort', stop);
+    stream.destroy();
+  }
+}
+
+export class AppTools {
+  constructor(
+    private readonly docker: Dockerode,
+    private readonly root: string,
+    private readonly ip: string,
+    private readonly settings?: { localDomain?: string; sslPort?: number },
+  ) {}
+  async plan(tool: string, input: Input, api: AgentApi, signal: AbortSignal): Promise<Plan> {
+    if (
+      typeof input.command === 'string' &&
+      (/\{\{secret:|\0/.test(input.command) ||
+        /(?:\borbis\b|runtipi|sentinel|assistant\.json|docker\.sock|host\.sock|userdel|deluser|system-reset)/i.test(input.command))
+    )
+      throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
+    if (tool === 'run_on_server') return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
+    const app = String(input.app);
+    const found = await readApp(api, app);
+    if (!found.app || found.info.urn !== app || found.app.status === 'missing') throw new ToolError('Install this app first.');
+    const targets = [{ app, id: Number(found.app.id), createdAt: Number(found.app.createdAt) }];
+    const effects = [{ label: 'App', value: app }];
+    if (tool === 'write_app_file' || (isRead(tool, input) && tool !== 'app_request'))
+      return { targets, effects: [...effects, { label: 'File', value: String(input.path ?? '') }] };
+    const place = select(await endpoints(this.docker, app, Number(found.app.port ?? found.info.port), signal), input.service);
+    effects.push({ label: 'Container', value: place.name });
+    if (tool === 'run_in_app') {
+      const inspection = await this.docker.getContainer(place.id).inspect();
+      if (place.wide || inspection.HostConfig.Privileged || inspection.HostConfig.PidMode === 'host' || inspection.HostConfig.CapAdd?.length)
+        throw new ToolError('Commands are unavailable for containers with host privileges.');
+      effects.push({ label: 'User', value: String(input.user ?? 'Container default') });
+    } else
+      effects.push({ label: 'Request', value: `${input.method ?? 'GET'} ${place.name}:${input.port ?? place.main ?? place.ports[0]}${input.path}` });
+    return { targets, effects, seen: revisionOf(place) };
+  }
+
+  async run(tool: string, input: Input, api: AgentApi, secrets: Secrets, stop: AbortSignal, confirmed?: Plan) {
+    const release = enterBackupMutation('assistant app tool');
+    if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
+    try {
+      signal.throwIfAborted();
+      if (tool === 'run_on_server') return await serverCommand(input, signal);
+      const app = String(input.app);
+      const found = await readApp(api, app);
+      const target = confirmed?.targets[0];
+      if (
+        !found.app ||
+        found.info.urn !== app ||
+        found.app.status === 'missing' ||
+        (target && (target.id !== Number(found.app.id) || target.createdAt !== Number(found.app.createdAt)))
+      )
+        throw new ToolError('Check the current installation first.');
+      signal.throwIfAborted();
+      if (tool.endsWith('_file') || tool === 'list_app_files')
+        return await appFile(this.root, app, String(input.path ?? ''), tool, signal, input.text as string | undefined);
+      const port = Number(found.app.port ?? found.info.port);
+      const places = await endpoints(this.docker, app, port, signal);
+      if (tool === 'app_places') {
+        const main = places.find((p) => p.main) ?? (places.length === 1 ? places[0] : undefined);
+        const status =
+          main?.running && main.ip
+            ? await appRequest(main, { path: '/', method: 'HEAD' }, new Map(), AbortSignal.any([signal, AbortSignal.timeout(3000)])).catch(() => null)
+            : null;
+        const files = await appFile(this.root, app, '', 'list_app_files', signal).catch(() => null);
+        const tls = this.settings?.sslPort;
+        const suffix = String(found.info.url_suffix ?? '');
+        const local = this.settings?.localDomain;
+        const domain =
+          found.app.exposed && found.app.domain
+            ? found.app.domain
+            : found.app.exposedLocal && local
+              ? `${found.app.localSubdomain || app.replace(':', '-')}.${local}`
+              : undefined;
+        const host = isIP(this.ip) === 6 ? `[${this.ip}]` : this.ip;
+        const address = domain
+          ? `https://${domain}${tls && tls !== 443 ? `:${tls}` : ''}${suffix}`
+          : !found.app.enableAuth && (found.app.openPort || found.info.dynamic_config === false) && isIP(this.ip) && port
+            ? `${found.info.https ? 'https' : 'http'}://${host}:${port}${suffix}`
+            : undefined;
+        return {
+          address,
+          main: main?.main,
+          status: status?.status ?? null,
+          services: places.map(({ service, name, ports, ip, running }) => ({
+            service,
+            name,
+            running,
+            ports,
+            addresses: ip ? ports.map((p) => `${name}:${p}`) : [],
+          })),
+          files,
+        };
+      }
+      const place = select(places, input.service);
+      if (confirmed?.seen && revisionOf(place) !== confirmed.seen) throw new ToolError('The container changed. Check app_places.');
+      signal.throwIfAborted();
+      if (tool === 'run_in_app') return await execute(this.docker, place.id, input, signal);
+      if (tool !== 'app_request') throw new ToolError('Unknown app operation.');
+      return await appRequest(place, input, secrets.cookies(`${app}/${found.app.id}/${found.app.createdAt}`), signal);
+    } catch (error) {
+      if (signal.aborted)
+        throw new ToolError(
+          stop.aborted ? 'Stopped. Check the target before trying again.' : 'The operation timed out. Check the target before trying again.',
+        );
+      if (error instanceof ToolError) throw error;
+      throw new ToolError('The operation did not finish. Check the service, path and port.');
+    } finally {
+      release();
+    }
+  }
+}

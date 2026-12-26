@@ -1,3 +1,4 @@
+import { isAppTool, commandCode } from './assistant-apps';
 import { isPower, powerActions } from './assistant-power';
 import { castAppUrn } from '@/common/helpers/app-helpers';
 import type { MarketplaceService } from '../marketplace/marketplace.service';
@@ -120,6 +121,7 @@ export async function approval(
       access.complete = false;
     }
     if (tool === 'install_app') {
+      if (info.catalog_format === 'umbrel') suggestion.personal = true;
       access.complete = false;
       const source = await marketplace.getSourceDockerComposeYaml(castAppUrn(input.app)).catch(() => null);
       if (source?.content) {
@@ -190,6 +192,9 @@ export async function approval(
     return { label: words(label), value: safe };
   });
 
+  for (const name of new Set([...JSON.stringify(input).matchAll(/\{\{secret:([\w-]+)\}\}/g)].map((match) => match[1]))) {
+    details.push({ label: 'Private value', value: `{{secret:${name}}} → ${input.app ?? 'Server'}` });
+  }
   access.addresses = [...new Set(access.addresses)];
   access.network = [...new Set(access.network)];
   const changes = details
@@ -240,6 +245,7 @@ export async function approval(
     type: 'action',
     id,
     title,
+    ...(isAppTool(tool) ? { code: commandCode(input) } : {}),
     subject: subject ? { ...subject, name: words(subject.name) } : undefined,
     details,
     destructive: Boolean(power) || irreversible,

@@ -1,3 +1,5 @@
+import { DockerModule } from '../docker/docker.module';
+import { EncryptionModule } from '@/core/encryption/encryption.module';
 import { MarketplaceModule } from '../marketplace/marketplace.module';
 import { AssistantToolsController } from './assistant-tools.controller';
 import { UserModule } from '../user/user.module';
@@ -10,7 +12,7 @@ import { AssistantController } from './assistant.controller';
 import { AssistantService } from './assistant.service';
 
 @Module({
-  imports: [MarketplaceModule, TasksModule, UserModule, AuthModule, AgentAccessModule, SSEModule],
+  imports: [DockerModule, EncryptionModule, MarketplaceModule, TasksModule, UserModule, AuthModule, AgentAccessModule, SSEModule],
   controllers: [AssistantController, AssistantToolsController],
   providers: [AssistantService],
   exports: [AssistantService],

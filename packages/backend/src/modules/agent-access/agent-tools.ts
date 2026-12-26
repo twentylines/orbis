@@ -30,6 +30,8 @@ type Context = {
   seen?: string;
   /** Whether Ask Orbis runs this, and not the key of another AI app. */
   inside?: boolean;
+  privateText?: (text: string) => string;
+  privateValue?: (name: string, value: string) => string;
   logs: (lines: number, app?: AppUrn) => Promise<{ text: string; truncated: boolean }>;
   wait: (milliseconds: number) => Promise<void>;
 };
@@ -313,15 +315,21 @@ export const agentTools: Record<string, Tool> = {
     description: 'One app, installed or from a store: description, its settings and the fields it accepts. Secret values are hidden.',
     input: { app },
     required: ['app'],
-    run: async (input, { api }) => {
+    run: async (input, { api, privateValue }) => {
       const found = await readApp(api, input.app);
       const fields = found.info.form_fields ?? [];
       const config = found.app?.config;
+      const settings = isRecord(config) ? hideSecretSettings(config, fields) : undefined;
+      if (privateValue && settings && isRecord(config))
+        for (const [name, hidden] of Object.entries(settings)) {
+          const value = config[name];
+          if (hidden === HIDDEN && typeof value === 'string') settings[name] = privateValue(name, value);
+        }
       return {
         ...summary(found),
         installed: Boolean(found.app),
         repository: found.metadata.repository,
-        ...(isRecord(config) ? { settings: hideSecretSettings(config, fields) } : {}),
+        ...(settings ? { settings } : {}),
         fields,
         defaultPort: found.info.port,
         ...pick(found.info, [
@@ -345,9 +353,16 @@ export const agentTools: Record<string, Tool> = {
     title: 'App logs',
     description: 'The last log lines of an app, or of Orbis itself when no app is given. What Orbis recognises as secret is hidden.',
     input: { app, lines: { type: 'integer', minimum: 1, maximum: 1000 } },
-    run: async (input, { logs }) => {
+    run: async (input, { logs, privateText }) => {
       const { text, truncated } = await logs(Number(input.lines ?? 100), input.app as AppUrn | undefined);
-      return { log: hidePaths(hideSensitiveLines(stripVTControlCharacters(text))), truncated };
+      const plain = stripVTControlCharacters(text);
+      const safe = privateText
+        ? privateText(plain)
+            .split('\n')
+            .map((line) => (line.includes('{{secret:') ? line : hideSensitiveLines(line)))
+            .join('\n')
+        : hideSensitiveLines(plain);
+      return { log: hidePaths(safe), truncated };
     },
   },
   search_apps: {

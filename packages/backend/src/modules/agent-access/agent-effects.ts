@@ -129,7 +129,10 @@ export const agentEffects: Record<string, Effects> = {
     return [
       row('App', input.app),
       row('Version', info.version),
-      ...appSettings(form, String(input.app), info, general).map(({ label, value }) => ({ label, value })),
+      ...appSettings(form, String(input.app), info, general).map(({ label, value, field }) => ({
+        label,
+        value: field && hidesSetting(field) && value !== 'Made by Orbis' ? '[hidden]' : value,
+      })),
     ];
   },
   control_app: async (input, api) => {
@@ -167,7 +170,12 @@ export const agentEffects: Record<string, Effects> = {
     const changed = (after ?? []).flatMap(({ label, value, field }, index) => {
       const same = field ? shown(saved[field.env_variable]) === shown(next[field.env_variable]) : before?.[index]?.value === value;
       if (same) return [];
-      return [{ label, value: `${field && hidesSetting(field) ? 'Hidden' : before?.[index]?.value} → ${value}` }];
+      return [
+        {
+          label,
+          value: `${field && hidesSetting(field) ? 'Hidden' : before?.[index]?.value} → ${field && hidesSetting(field) ? '[hidden]' : value}`,
+        },
+      ];
     });
     if (!changed.length) throw new ToolError('These settings are already like this.');
     return [row('App', input.app), ...changed, row('Everything else', 'Stays as it is'), row('Used', 'After the next restart of the app')];

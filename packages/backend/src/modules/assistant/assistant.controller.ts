@@ -12,7 +12,11 @@ import { requirePerson } from '../agent-access/agent-access.controller';
 import { AuthGuard } from '../auth/auth.guard';
 import { AssistantService } from './assistant.service';
 
+const modes = "'ask' | 'auto' | 'full'" as const;
+class AssistantModeDto extends createArkDto(type({ mode: modes }).onUndeclaredKey('reject'), { name: 'AssistantModeDto' }) {}
+class AssistantFullDto extends createArkDto(type({ allow: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantFullDto' }) {}
 const askSchema = type({
+  'mode?': modes,
   'conversation?': UUID_V4,
   'model?': '1 <= string <= 128',
   'effort?': '1 <= string <= 128',
@@ -21,7 +25,9 @@ const askSchema = type({
 }).onUndeclaredKey('reject');
 class AskAssistantDto extends createArkDto(askSchema, { name: 'AskAssistantDto', input: true }) {}
 class AssistantSettingsDto extends createArkDto(type({ enabled: 'boolean' }).onUndeclaredKey('reject'), { name: 'AssistantSettingsDto' }) {}
-class DecideAssistantActionDto extends createArkDto(type({ confirm: 'boolean' }).onUndeclaredKey('reject'), { name: 'DecideAssistantActionDto' }) {}
+class DecideAssistantActionDto extends createArkDto(type({ confirm: 'boolean', 'always?': 'boolean' }).onUndeclaredKey('reject'), {
+  name: 'DecideAssistantActionDto',
+}) {}
 
 class ChooseAssistantProgramDto extends createArkDto(type({ program: 'string <= 80', use: 'boolean' }).onUndeclaredKey('reject'), {
   name: 'ChooseAssistantProgramDto',
@@ -121,6 +127,42 @@ export class AssistantController {
     return { removed: true };
   }
 
+  @Post('full')
+  full(@Req() request: Request, @Body() body: AssistantFullDto) {
+    return this.assistant.full(person(request), body.allow);
+  }
+
+  @Put('conversations/:id/mode')
+  mode(@Req() request: Request, @Param('id') id: string, @Body() body: AssistantModeDto) {
+    return this.assistant.mode(person(request), id, body.mode);
+  }
+
+  @Post('conversations/:id/requests/:request')
+  answer(@Req() request: Request, @Param('id') id: string, @Param('request') key: string, @Body() body: unknown) {
+    return this.assistant.respond(person(request), request.socket.localPort ?? 3000, id, key, body);
+  }
+
+  @Post('conversations/:id/secrets/:name/reveal')
+  @Header('Cache-Control', 'private, no-store')
+  reveal(@Req() request: Request, @Param('id') id: string, @Param('name') name: string) {
+    return this.assistant.reveal(person(request), id, name);
+  }
+
+  @Post('conversations/:id/compact')
+  compact(@Req() request: Request, @Param('id') id: string) {
+    return this.assistant.compact(person(request), id, request.socket.localPort ?? 3000);
+  }
+
+  @Delete('conversations/:id/queued/:queued')
+  cancelQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
+    return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, false);
+  }
+
+  @Post('conversations/:id/queued/:queued/send')
+  sendQueued(@Req() request: Request, @Param('id') id: string, @Param('queued') key: string) {
+    return this.assistant.queued(person(request), id, key, request.socket.localPort ?? 3000, true);
+  }
+
   @Post('messages')
   @Throttle({ default: { limit: 20, ttl: 60_000 } })
   askAssistant(@Req() request: Request, @Body() body: AskAssistantDto) {
@@ -135,7 +177,7 @@ export class AssistantController {
 
   @Post('conversations/:id/actions/:action')
   decideAssistantAction(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
-    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm);
+    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, false, body.always);
   }
 
   @Post('conversations/:id/actions/:action/reviewed')
