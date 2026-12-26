@@ -3,7 +3,11 @@ import { expect, mock } from 'bun:test';
 import { PreferenceSession } from './preference-save-queue';
 import { usePreferenceNameDraft } from './preference-name-draft';
 import { act, useState } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
+import { addPreset, deletePreset, editPreset, renamePreset } from '@runtipi/common/schemas/colour-presets';
 import { useWorkspaceSortable } from './workspace-sortable';
+const notices: React.ReactElement<{ children: React.ReactElement<{ onClick: () => void }>[] }>[] = [];
 const events = new EventTarget();
 const documentEvents = new EventTarget();
 // React mounts its real provider/hooks; the null-output host does not model browser layout.
@@ -82,14 +86,14 @@ mock.module('@/components/startup/startup-boundary', () => ({
   },
 }));
 mock.module('react-hot-toast', () => ({
-  default: {
+  default: Object.assign((notice: React.ReactElement<{ children: React.ReactElement<{ onClick: () => void }>[] }>) => notices.push(notice), {
     error() {
       return undefined;
     },
     dismiss() {
       return undefined;
     },
-  },
+  }),
 }));
 mock.module('react-router', () => ({ useLocation: () => ({ pathname: '/dashboard' }) }));
 let session = new PreferenceSession(true);
@@ -157,6 +161,7 @@ type RequestRecord = {
   fields: string | null;
   reset: string | null;
   workspace: string | null;
+  colours: string | null;
 };
 const requests: RequestRecord[] = [];
 let server = structuredClone(defaultDesktopPreferences);
@@ -180,7 +185,9 @@ let onboardingComplete =
 let generation: string | null = null;
 let layoutCapability = ['workspace-capable-backend', 'workspace-capability-downgrade'].includes(process.argv[2] ?? '');
 let intercept: ((r: RequestRecord) => Promise<Response> | undefined) | undefined;
+const coloursHeader = () => ({ 'X-Orbis-Colours-Revision': JSON.stringify([server.preset, server.colours]) });
 function applyPreferencePut(r: RequestRecord) {
+  if (r.colours && r.colours !== coloursHeader()['X-Orbis-Colours-Revision']) return new Response('', { status: 412 });
   const payload = JSON.parse(r.body);
   if (payload.appearance?.wallpaperUnsplash === null && r.selection !== (server.appearance.wallpaperUnsplash ?? 'none'))
     return new Response('', { status: 409 });
@@ -197,7 +204,7 @@ function applyPreferencePut(r: RequestRecord) {
     }
     server = next as typeof server;
   }
-  return Response.json(server);
+  return Response.json(server, { headers: coloursHeader() });
 }
 Object.assign(globalThis, {
   fetch: async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -211,6 +218,7 @@ Object.assign(globalThis, {
       fields: new Headers(init?.headers).get('X-Orbis-Preference-Fields'),
       reset: new Headers(init?.headers).get('X-Orbis-Preference-Reset'),
       workspace: new Headers(init?.headers).get('X-Orbis-Workspace-Revision'),
+      colours: new Headers(init?.headers).get('X-Orbis-Colours-Revision'),
     };
     requests.push(r);
     const result = intercept?.(r);
@@ -228,6 +236,7 @@ Object.assign(globalThis, {
     return Response.json(server, {
       headers: {
         'X-Orbis-Reset-Generation': generation ?? 'none',
+        ...coloursHeader(),
         ...(layoutCapability ? { 'X-Orbis-Preference-Capabilities': 'workspace-layout-v1 toolbar-order-v1' } : {}),
       },
     });
@@ -286,6 +295,11 @@ const switchSession = async () => {
     render();
   });
 };
+const namesIn = ({ colours }: Pick<typeof server, 'colours'>) => colours.presets.map(({ name }) => name).sort();
+const addPresetTo = ({ colours }: Pick<typeof server, 'colours'>, name: string) => ({
+  colours: addPreset(colours, { name, base: 'frost', ...builtInPalettes('frost') }).colours,
+});
+const settled = () => act(async () => void (await Bun.sleep(800)));
 const scenarios: Record<string, () => Promise<void>> = {
   'appearance-search-autosave': async () => {
     const oled = () => appearanceToggles['oled-dark-mode'];
@@ -614,6 +628,62 @@ const scenarios: Record<string, () => Promise<void>> = {
     });
     expect(puts().at(-1)?.fields).toBe('appearance.dockPins workspace.showAllApps');
     expect(server).toMatchObject({ density: 'comfortable', appearance: { dockPins: pinnedApps }, workspace: { pinnedApps, showAllApps: true } });
+  },
+  'two-clients-own-presets': async () => {
+    const add = (id: string, name: string) => client(id).update(addPresetTo(client(id).preferences, name));
+    await act(async () => {
+      add('first', 'Violet');
+      add('second', 'Moss');
+      client('second').update({ density: 'compact' });
+    });
+    await settled();
+    expect(namesIn(server)).toEqual(['Moss', 'Violet']);
+    expect(server.density).toBe('compact');
+    expect(namesIn(client('second').preferences)).toEqual(['Moss', 'Violet']);
+    await act(async () => window.dispatchEvent(new Event('orbis-desktop-preferences-changed')));
+    await act(async () => {
+      const [first, second] = [client('first'), client('second')];
+      first.update({ colours: deletePreset(first.preferences.colours, 'violet') });
+      second.update({ colours: renamePreset(second.preferences.colours, 'moss', 'Fern').colours });
+    });
+    await settled();
+    expect(namesIn(server)).toEqual(['Fern']);
+    expect(notices).toEqual([]);
+  },
+  'two-clients-same-preset': async () => {
+    const accent = (id: string, value: string) => {
+      const { preferences, update } = client(id);
+      update({ colours: editPreset(preferences.colours, 'violet', { light: { accent: value } }).colours });
+    };
+    const accents = () => [server, client('second').preferences].map(({ colours }) => colours.presets[0]?.light.accent);
+    server = { ...server, ...addPresetTo(server, 'Violet') };
+    await act(async () => window.dispatchEvent(new Event('orbis-desktop-preferences-changed')));
+    await act(async () => accent('first', '#112233'));
+    await settled();
+    await act(async () => accent('second', '#445566'));
+    await settled();
+    expect(accents()).toEqual(['#112233', '#112233']);
+    expect(notices).toHaveLength(1);
+    const [text, action] = notices[0]?.props.children ?? [];
+    expect(renderToStaticMarkup(text)).toBe('<p>“Violet” was also changed somewhere else. You now see that version.</p>');
+    await act(async () => action?.props.onClick());
+    await settled();
+    expect(accents()).toEqual(['#445566', '#445566']);
+    expect(notices).toHaveLength(1);
+  },
+  'unconfirmed-preset': async () => {
+    intercept = (request) => {
+      if (request.method !== 'PUT') return undefined;
+      applyPreferencePut(request);
+      return Promise.reject(new Error('The answer got lost.'));
+    };
+    await act(async () => controls.update(addPresetTo(controls.preferences, 'Violet')));
+    await settled();
+    intercept = undefined;
+    await act(async () => controls.update({ colours: renamePreset(controls.preferences.colours, 'violet', 'Plum').colours }));
+    await settled();
+    expect(namesIn(server)).toEqual(['Plum']);
+    expect(notices).toEqual([]);
   },
   'unconfirmed-save': async () => {
     intercept = (request) => {

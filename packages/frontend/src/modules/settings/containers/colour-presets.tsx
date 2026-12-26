@@ -1,4 +1,4 @@
-import { colourPresetLabels, type Palette } from '@runtipi/common/schemas/colour-palette';
+import { colourPresetLabels, type Palette, type PaletteMode, readablePalette } from '@runtipi/common/schemas/colour-palette';
 import { automaticName, maximumOwnPresets, maximumPresetName, type OwnPreset } from '@runtipi/common/schemas/colour-presets';
 import { type CSSProperties, type RefObject, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -11,7 +11,10 @@ import { type ColourPresets, useColourPresets } from '@/desktop/use-colour-prese
 import { type Choice, More } from '@/modules/themes/library/theme-actions';
 import { PaletteEditor } from './palette-editor';
 
-const swatch = (palette: Palette) => ({ '--swatch-tint': palette.accent, background: palette.surface }) as CSSProperties;
+const swatch = (chosen: Palette, mode: PaletteMode) => {
+  const { palette } = readablePalette(chosen, mode);
+  return { '--swatch-tint': palette.accent, background: palette.surface } as CSSProperties;
+};
 
 /** The presets somebody made, beside the built-in ones. */
 export function OwnPresetCards({ presets }: { presets: ColourPresets }) {
@@ -26,8 +29,8 @@ export function OwnPresetCards({ presets }: { presets: ColourPresets }) {
       onClick={() => presets.choose(preset)}
     >
       <span className="appearance-swatch" aria-hidden="true">
-        <span style={swatch(preset.light)} />
-        <span style={swatch(preset.dark)} />
+        <span style={swatch(preset.light, 'light')} />
+        <span style={swatch(preset.dark, 'dark')} />
       </span>
       <strong part="list.item.label">{preset.name}</strong>
       <small part="list.item.detail">From {colourPresetLabels[preset.base]}</small>
@@ -121,8 +124,7 @@ export function ColourPresetActions() {
   const menu = useRef<HTMLButtonElement>(null);
   const [question, setQuestion] = useState<(Question & { open: boolean }) | null>(null);
   const close = () => setQuestion((current) => current && { ...current, open: false });
-  const isFull = presets.presets.length >= maximumOwnPresets;
-  const { own } = presets;
+  const { own, isFull } = presets;
   const ask = (next: Question) => () => setQuestion({ ...next, open: true });
   const choices: Choice[] = [
     ...(own ? [['Rename', ask({ kind: 'rename', preset: own })] as Choice] : []),
@@ -138,7 +140,11 @@ export function ColourPresetActions() {
         </Button>
         <More name={presets.name} button={menu} disabled={false} choices={choices} />
       </div>
-      {isFull ? <p>You have {maximumOwnPresets} own presets. Delete one to add another.</p> : null}
+      {isFull ? (
+        <p>
+          You have {maximumOwnPresets} own presets. Delete one {own ? 'to add another' : 'to change these colours or to add another'}.
+        </p>
+      ) : null}
       <Dialog modal={false} open={question?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
         {question ? (
           <Ask key={question.kind} question={question} anchor={question.kind === 'new' ? main : menu} presets={presets} onClose={close} />
@@ -152,12 +158,14 @@ export function ColourPresetEditor() {
   const { resolvedMode } = useDesktopPreferences();
   const presets = useColourPresets();
   return (
-    <PaletteEditor
-      palettes={presets.palettes}
-      usual={presets.usual}
-      shownMode={resolvedMode}
-      source={presets.own?.id ?? presets.name}
-      onChange={presets.edit}
-    />
+    <div className="colour-preset-editor" inert={!presets.canEdit}>
+      <PaletteEditor
+        palettes={presets.palettes}
+        usual={presets.usual}
+        shownMode={resolvedMode}
+        source={presets.own?.id ?? presets.name}
+        onChange={presets.edit}
+      />
+    </div>
   );
 }

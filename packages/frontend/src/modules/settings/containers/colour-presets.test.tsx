@@ -1,3 +1,4 @@
+import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { act, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
@@ -105,4 +106,27 @@ it('adds, renames and deletes own presets', async () => {
   expect(shown.colours.presets.map(({ name }) => name)).toEqual(['Evening']);
   expect(shown.colours.chosen).toBeNull();
   expect(shown.preset).toBe('graphite');
+});
+
+it('leaves the colours of a built-in preset alone when there is no room for a copy', () => {
+  const { colours, ...rest } = state.value as DesktopPreferences;
+  const full = Array.from({ length: 24 }, (_, index) => ({
+    id: `p-${index}`,
+    name: `P ${index}`,
+    base: 'frost',
+    wallpaper: 'frost',
+    ...builtInPalettes('frost'),
+  }));
+  state.value = { ...rest, colours: { ...colours, presets: full } };
+  render(<Page />);
+  const editor = () => hex().closest('.colour-preset-editor') as HTMLElement;
+  expect(editor().hasAttribute('inert')).toBe(true);
+  expect(screen.getAllByText(/24 own presets/).map((line) => line.textContent)).toEqual([
+    'You have 24 own presets. Delete one to change these colours or to add another.',
+  ]);
+  fireEvent.change(hex(), { target: { value: '#7c3aed' } });
+  expect((state.value as DesktopPreferences).colours.presets).toEqual(full);
+  fireEvent.click(screen.getByText('P 3'));
+  expect(editor().hasAttribute('inert')).toBe(false);
+  screen.getByText('You have 24 own presets. Delete one to add another.');
 });

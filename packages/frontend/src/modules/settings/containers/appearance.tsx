@@ -7,6 +7,7 @@ import { WallpaperSettings } from './wallpaper-settings';
 import { useColourPresets } from '@/desktop/use-colour-presets';
 import { OwnPresetCards } from './colour-presets';
 import { ColourSettings, MaterialSettings } from './material-settings';
+import { joinedOwnColours, PresetProblem } from '@runtipi/common/schemas/colour-presets';
 import { preferenceCacheLimit } from '@/desktop/appearance-cache';
 import { AppOpeningSettings } from '@/desktop/app-opening-settings';
 import { presetLabels, presetWallpaperPreviews, visibleThemePresets } from '@/desktop/wallpaper-presets';
@@ -163,11 +164,12 @@ export const Appearance = () => {
       const value: unknown = JSON.parse(await file.text());
       if (!isPreferences(value)) throw new Error('Invalid appearance settings');
       const imported = normalisePreferences(value);
-      update({ ...imported, appearance: { ...imported.appearance, wallpaperImage: null } });
+      const colours = joinedOwnColours(preferences.colours, value.colours);
+      update({ ...imported, colours, appearance: { ...imported.appearance, wallpaperImage: null } });
       setWallpaperSettingsRevision((revision) => revision + 1);
       setName(value.serverName);
-    } catch {
-      setMessage('This file does not contain valid appearance settings.');
+    } catch (error) {
+      setMessage(error instanceof PresetProblem ? error.message : 'This file does not contain valid appearance settings.');
     }
   };
 

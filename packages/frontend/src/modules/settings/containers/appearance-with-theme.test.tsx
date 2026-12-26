@@ -1,21 +1,25 @@
+import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
+import type { OwnPreset } from '@runtipi/common/schemas/colour-presets';
 import { lookParts, type LookPart } from '@runtipi/common/schemas/theme/decides';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router';
 import { afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { setLook, type ThemeOfLook } from '@/modules/themes/active-look';
 import { searchSettings, settingApplies, settingsCatalogue } from '../helpers/settings-catalogue';
+import { defaultDesktopPreferences } from '@/desktop/preferences';
 import { Appearance } from './appearance';
 
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true }, userSettings: { advancedSettings: true } }) }));
 vi.mock('@/context/user-context', () => ({ useUserContext: () => ({ isLoggedIn: true, sessionAbortSignal: new AbortController().signal }) }));
+const kept = vi.hoisted(() => ({ presets: [] as OwnPreset[], update: vi.fn() }));
 vi.mock('@/desktop/preferences', async (load) => {
   const module = await load<typeof import('@/desktop/preferences')>();
   const display = () => ({
-    preferences: module.defaultDesktopPreferences,
+    preferences: { ...module.defaultDesktopPreferences, colours: { chosen: null, presets: kept.presets } },
     resolvedMode: 'light',
     syncState: 'saved',
-    update: () => undefined,
+    update: kept.update,
     updateAppearance: () => undefined,
   });
   return { ...module, useDesktopDisplay: display, useDesktopPreferences: display };
@@ -98,4 +102,34 @@ it('search does not offer what the theme decides', () => {
   expect(searchSettings('wallpaper', access)[0]?.id).toBe('wallpaper');
   expect(searchSettings('wallpaper', { ...access, decided: new Set<LookPart>(['wallpaper']) }).some(({ look }) => look === 'wallpaper')).toBe(false);
   expect(searchSettings('theme', { ...access, decided: new Set(every) }).map(({ id }) => id)).toContain('theme-packs');
+});
+
+const ownPresets = (count: number, name: string): OwnPreset[] =>
+  Array.from({ length: count }, (_, index) => ({
+    id: `${name.toLowerCase()}-${index}`,
+    name: `${name} ${index}`,
+    base: 'frost',
+    wallpaper: 'frost',
+    ...builtInPalettes('frost'),
+  }));
+function importFile(settings: object) {
+  const file = new File([], 'look.json');
+  Object.defineProperty(file, 'text', { value: async () => JSON.stringify(settings) });
+  fireEvent.change(open().querySelector('input[type="file"][accept*="json"]') as HTMLElement, { target: { files: [file] } });
+}
+
+it('keeps the own presets when an older appearance file is imported', async () => {
+  kept.presets = ownPresets(2, 'Mine');
+  const { colours: _colours, ...older } = { ...defaultDesktopPreferences, preset: 'ocean' as const };
+  importFile(older);
+  await waitFor(() => expect(kept.update).toHaveBeenCalled());
+  expect(kept.update.mock.lastCall?.[0]).toMatchObject({ preset: 'ocean', colours: { chosen: null, presets: kept.presets } });
+});
+
+it('imports nothing when the presets of the file do not fit, and says which ones', async () => {
+  kept.update.mockClear();
+  kept.presets = ownPresets(20, 'Mine');
+  importFile({ ...defaultDesktopPreferences, colours: { chosen: null, presets: ownPresets(5, 'File') } });
+  await screen.findByText('There is no room for Mine 19. You can keep up to 24 own presets. Delete 1 first. Nothing was changed.');
+  expect(kept.update).not.toHaveBeenCalled();
 });
