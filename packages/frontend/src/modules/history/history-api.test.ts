@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { checkMoment, goBack, moveHistory, readHistory, searchMoment, takeOut } from './history-api';
+import { cancelRestore, checkMoment, goBack, moveHistory, readHistory, searchMoment, takeOut } from './history-api';
 
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const reviewId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -127,6 +127,15 @@ test('a folder on the same drive is only sent with the agreement', async () => {
   expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({ folder: '/srv/moments', credentials });
   await moveHistory('/srv/moments', credentials, true);
   expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ folder: '/srv/moments', credentials, acceptSameDisk: true });
+});
+
+test('a put back is stopped on the restores route, with the password when one was typed', async () => {
+  answers(Response.json({ restore: null }, { status: 202 }), Response.json({ restore: null }, { status: 202 }));
+  await cancelRestore(id);
+  await cancelRestore(id, { password: 'secret', totpCode: '123456' });
+  expect(calls.map(({ url }) => url)).toEqual([`/api/system-backups/restores/${id}/cancel`, `/api/system-backups/restores/${id}/cancel`]);
+  expect(JSON.parse(String(calls[0]?.init?.body))).toEqual({});
+  expect(JSON.parse(String(calls[1]?.init?.body))).toEqual({ password: 'secret', totpCode: '123456' });
 });
 
 test('a file nobody wants any more ends on the server, and a failed one says why', async () => {

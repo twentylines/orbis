@@ -146,6 +146,14 @@ export const goBack = ({ moment, app, path, reviewId, acceptWithoutSafety, crede
     confirmation: 'replace',
     credentials,
   });
+/** Stops a put back while it can still be stopped; the server then goes back to how it was. */
+export const cancelRestore = async (id: string, credentials?: BackupCredentials) => {
+  await requestJson(`/api/system-backups/restores/${encodeURIComponent(id)}/cancel`, {
+    body: credentials ?? {},
+    refused: backupRefusal,
+    unreadable: 'The server response could not be read. Refresh and try again.',
+  });
+};
 export const readRecoveryKey = async (credentials: BackupCredentials) => (await ask(keySchema, '/key', credentials)).key;
 /** `end` is the last group of the key, which shows that it was really written down. */
 export const confirmRecoveryKey = (end: string) => ask(historySchema, '/key/saved', { end });

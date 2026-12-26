@@ -22,8 +22,10 @@ export type LaneSource = {
   check: (target: { moment: string; path?: string; app?: string }) => Promise<HistoryCheck>;
   goBack: (request: GoBack) => Promise<unknown>;
   addMoment: () => Promise<History>;
-  /** Stops a run that adds a moment, or a restore while it still can be stopped. */
+  /** Stops a run that adds a moment. */
   cancel: (id: string) => Promise<unknown>;
+  /** Stops a put back while it can still be stopped. */
+  cancelRestore: (id: string, credentials?: BackupCredentials) => Promise<unknown>;
   search?: typeof searchMoment;
   readFolder: (spot: HistorySpot, signal?: AbortSignal) => Promise<HistoryFolder>;
   takeOut: (

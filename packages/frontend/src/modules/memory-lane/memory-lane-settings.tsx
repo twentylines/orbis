@@ -24,7 +24,7 @@ import { useOrbisLaneSource } from './orbis-lane-source';
 import { markRestoreSeen, restoreSeen } from './restore-notice';
 
 type History = Extract<HistorySnapshot, { available: true }>;
-type Fold = 'schedule' | 'place' | 'key';
+type Fold = 'schedule' | 'place' | 'key' | 'stop';
 type Tone = 'danger' | 'warning' | undefined;
 type Status = { tone: Tone; text: string; tail?: string; value?: string; action?: { label: string; run: () => void } };
 
@@ -88,6 +88,15 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     actions.add.mutate(undefined, { onError: (error) => setFeedback(reason(error)) });
   };
   const cancel = (id: string) => actions.cancel.mutate(id, { onError: (error) => setFeedback(reason(error)) });
+  const stopped = (id: string) => {
+    markRestoreSeen(id);
+    setSeen(id);
+  };
+  const stopRestore = (id: string) => {
+    setFeedback(null);
+    if (source.proof.restore) setFold('stop');
+    else actions.cancelRestore.mutate({ id }, { onSuccess: () => stopped(id), onError: (error) => setFeedback(reason(error)) });
+  };
 
   const status = ((): Status => {
     if (query.isPending) return { tone: undefined, text: 'Reading the history…' };
@@ -138,7 +147,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         tone: undefined,
         text: `Putting back ${subject ?? 'the whole server'}`,
         value: restore.percent === null ? undefined : `${restore.percent}%`,
-        action: restore.canCancel ? { label: 'Cancel', run: () => cancel(restore.id) } : undefined,
+        action: restore.canCancel ? { label: 'Cancel', run: () => stopRestore(restore.id) } : undefined,
       };
     if (history.keySaved === false) return { tone: undefined, text: 'The recovery key is not saved yet.' };
     const last = moments[0];
@@ -273,6 +282,18 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
               <PlaceDialog history={history} onDone={close} />
             </PressedDialogContent>
           </Dialog>
+          <Dialog open={fold === 'stop' && history.restore?.status === 'running' && history.restore.canCancel} onOpenChange={(on) => !on && close()}>
+            <PressedDialogContent size="sm" hideClose className="mls-dialog">
+              {history.restore ? (
+                <StopDialog
+                  id={history.restore.id}
+                  subject={restoreSubject(source.appName, history.restore.app, history.restore.path) ?? 'the whole server'}
+                  onDone={close}
+                  onStopped={stopped}
+                />
+              ) : null}
+            </PressedDialogContent>
+          </Dialog>
           <Dialog open={fold === 'key'} onOpenChange={(on) => !on && close()}>
             <PressedDialogContent size="sm" hideClose className="mls-dialog">
               <KeyDialog history={history} onDone={close} />
@@ -373,6 +394,51 @@ function Foot({
         {label}
       </Button>
     </DialogFooter>
+  );
+}
+
+function StopDialog({ id, subject, onDone, onStopped }: { id: string; subject: string; onDone: () => void; onStopped: (id: string) => void }) {
+  const { cancelRestore } = useHistoryActions();
+  const refusal = useRefusal();
+  const formId = useId();
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    refusal.clear();
+    cancelRestore.mutate(
+      { id, credentials: credentialsOf(event.currentTarget) },
+      {
+        onSuccess: () => {
+          onStopped(id);
+          onDone();
+        },
+        onError: refusal.fail,
+      },
+    );
+  };
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>Stop putting back</DialogTitle>
+      </DialogHeader>
+      <DialogDescription>
+        <form id={`${formId}-form`} className="mls-form" onSubmit={submit}>
+          <p className="mls-quiet">Orbis stops putting back {subject} and leaves it as it was before.</p>
+          <BackupAccountFields id={`${formId}-account`} label="Account password" disabled={cancelRestore.isPending} problem={refusal.account} />
+          {refusal.problem ? (
+            <p className="mls-problem" role="alert">
+              {refusal.problem}
+            </p>
+          ) : null}
+        </form>
+      </DialogDescription>
+      <Foot
+        form={`${formId}-form`}
+        busy={cancelRestore.isPending}
+        label={cancelRestore.isPending ? 'Stopping…' : 'Stop'}
+        cancel="Keep going"
+        onCancel={onDone}
+      />
+    </>
   );
 }
 

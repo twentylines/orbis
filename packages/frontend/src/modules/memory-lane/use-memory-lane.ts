@@ -24,6 +24,8 @@ export type LaneView = 'lane' | 'inside' | 'files';
 /** Travel along the lane. Position 0 is now, 1 the newest moment, and so on. */
 export const travelSpring = () => new Spring(0, 300, 2 * 0.8 * Math.sqrt(300));
 
+type Stopping = { busy: boolean; proof: boolean; problem: string | null };
+const notStopping: Stopping = { busy: false, proof: false, problem: null };
 const message = (error: unknown) => (error instanceof Error && error.message ? error.message : 'This did not work. Try again.');
 
 /**
@@ -177,6 +179,9 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   );
 
   const credentialsRef = useRef<BackupCredentials | undefined>(undefined);
+  /** Kept while the put back runs, so that it can be stopped without typing the password again. */
+  const restoreProof = useRef<BackupCredentials | undefined>(undefined);
+  const [stopping, setStopping] = useState<Stopping>(notStopping);
   const goBack = useCallback(async () => {
     const state = sheetRef.current;
     if (state?.step !== 'going') return;
@@ -194,6 +199,8 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const confirm = useCallback(
     async (credentials?: BackupCredentials) => {
       credentialsRef.current = credentials;
+      restoreProof.current = credentials;
+      setStopping(notStopping);
       setAccount(null);
       const state = apply({ type: 'confirm', now: Date.now(), addFirst, operator: source.operator });
       if (state?.step === 'going') return goBack();
@@ -240,6 +247,8 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     const state = sheetRef.current;
     if (state && !canClose(state)) return false;
     if (state?.step === 'adding') void stopAdding();
+    restoreProof.current = undefined;
+    setStopping(notStopping);
     sheetRef.current = null;
     setSheet(null);
     return true;
@@ -256,8 +265,35 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       : null;
   const finished = ownRestore && ownRestore.status !== 'running' ? ownRestore.id : null;
   useEffect(() => {
-    if (finished) markRestoreSeen(finished);
+    if (!finished) return;
+    markRestoreSeen(finished);
+    restoreProof.current = undefined;
   }, [finished]);
+
+  const stoppable = ownRestore?.status === 'running' && ownRestore.canCancel ? ownRestore.id : null;
+  const cancelRestore = useCallback(
+    async (typed?: BackupCredentials) => {
+      if (!stoppable) return;
+      const credentials = typed?.password ? typed : restoreProof.current;
+      if (source.proof.restore && !credentials?.password) {
+        setStopping({ busy: false, proof: true, problem: null });
+        setAccount({ field: 'password', message: 'Type your account password to stop putting back.' });
+        return;
+      }
+      setAccount(null);
+      setStopping((was) => ({ ...was, busy: true, problem: null }));
+      try {
+        await source.cancelRestore(stoppable, credentials);
+        setStopping((was) => ({ ...was, busy: false }));
+      } catch (error) {
+        const field = accountProblem(error);
+        if (field) restoreProof.current = undefined;
+        setAccount(field);
+        setStopping((was) => ({ busy: false, proof: was.proof || field !== null, problem: field ? null : message(error) }));
+      }
+    },
+    [stoppable, source],
+  );
 
   return {
     source,
@@ -293,7 +329,9 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     stopAdding,
     closeSheet,
     restore: ownRestore,
-    cancelRestore: () => (ownRestore?.canCancel ? source.cancel(ownRestore.id) : Promise.resolve()),
+    cancelRestore,
+    /** Stopping a put back: busy, whether it needs the password typed again, and why it did not stop. */
+    stopping,
     leave: options.onLeave,
   };
 }

@@ -4,6 +4,7 @@ import {
   addMoment,
   beginNewHistory,
   cancelHistoryWork,
+  cancelRestore,
   checkMoment,
   chooseSchedule,
   confirmRecoveryKey,
@@ -65,6 +66,10 @@ export function useHistoryActions() {
     /** Its answer says what `goBack` would replace, and until when that may be used. */
     check: useMutation({ mutationFn: ({ moment, app, path }: { moment: string; app?: string; path?: string }) => checkMoment(moment, app, path) }),
     goBack: useMutation({ mutationFn: (request: GoBack) => goBack(request), ...settled }),
+    cancelRestore: useMutation({
+      mutationFn: ({ id, credentials }: { id: string; credentials?: BackupCredentials }) => cancelRestore(id, credentials),
+      onSettled: () => client.invalidateQueries({ queryKey: key, exact: true }),
+    }),
   };
 }
 

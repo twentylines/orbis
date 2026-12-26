@@ -4,6 +4,8 @@ import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
+import type { AccountProblem } from '../system-backups/backup-account-fields';
+import type { BackupCredentials } from '../system-backups/backup-api';
 import { canClose, needsUnsafe, replacedApps, safetyOf, targetsOf, type PutBack } from './lane-model';
 import { baseName, dayLabelLower, list, size, time, weekdayDate, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
@@ -88,6 +90,39 @@ function CheckFacts({
   );
 }
 
+function proofOf(form: FormData): BackupCredentials | undefined {
+  const password = form.get('password');
+  const code = form.get('totpCode');
+  if (typeof password !== 'string' || !password) return undefined;
+  return { password, ...(typeof code === 'string' && code ? { totpCode: code } : {}) };
+}
+
+function Proof({ code, account }: { code: boolean; account: AccountProblem | null }) {
+  return (
+    <div className="ml-proof">
+      <Input
+        name="password"
+        label="Your account password"
+        type="password"
+        autoComplete="current-password"
+        maxLength={1024}
+        error={account?.field === 'password' ? account.message : undefined}
+      />
+      {code ? (
+        <Input
+          name="totpCode"
+          label="Authentication code"
+          inputMode="numeric"
+          autoComplete="one-time-code"
+          pattern="[0-9]{6}"
+          maxLength={6}
+          error={account?.field === 'totp' ? account.message : undefined}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 function confirmButtonLabel(state: PutBack, name: string, retry: boolean) {
   if (state.step === 'ready' || retry) return state.target.path ? 'Put back' : state.target.app ? `Put back ${name}` : 'Put back whole server';
   if (state.step === 'adding') return 'Adding a moment…';
@@ -129,16 +164,12 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
       void lane.runCheck();
       return;
     }
-    const form = new FormData(event.currentTarget);
-    const password = form.get('password');
-    const code = form.get('totpCode');
-    if (proof && (typeof password !== 'string' || !password)) {
+    const typed = proofOf(new FormData(event.currentTarget));
+    if (proof && !typed) {
       lane.setAccount({ field: 'password', message: 'Type your account password to put this back.' });
       return;
     }
-    void lane.confirm(
-      proof && typeof password === 'string' ? { password, ...(typeof code === 'string' && code ? { totpCode: code } : {}) } : undefined,
-    );
+    void lane.confirm(proof ? typed : undefined);
   };
   const checkState =
     step === 'ready' || step === 'adding' || step === 'going' || step === 'started'
@@ -340,29 +371,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                   ) : null}
                 </>
               ) : null}
-              {proof && (step === 'ready' || step === 'going' || retry) ? (
-                <div className="ml-proof">
-                  <Input
-                    name="password"
-                    label="Your account password"
-                    type="password"
-                    autoComplete="current-password"
-                    maxLength={1024}
-                    error={account?.field === 'password' ? account.message : undefined}
-                  />
-                  {source.proof.code ? (
-                    <Input
-                      name="totpCode"
-                      label="Authentication code"
-                      inputMode="numeric"
-                      autoComplete="one-time-code"
-                      pattern="[0-9]{6}"
-                      maxLength={6}
-                      error={account?.field === 'totp' ? account.message : undefined}
-                    />
-                  ) : null}
-                </div>
-              ) : null}
+              {proof && (step === 'ready' || step === 'going' || retry) ? <Proof code={source.proof.code} account={account} /> : null}
               {state.step === 'refused' && !(account && proof) ? (
                 <p className="ml-problem" role="alert">
                   <IconAlertTriangle size={16} aria-hidden="true" />
@@ -392,6 +401,13 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
                   </span>
                 </p>
               ) : null}
+              {restore?.status === 'running' && lane.stopping.proof ? <Proof code={source.proof.code} account={account} /> : null}
+              {restore?.status === 'running' && lane.stopping.problem ? (
+                <p className="ml-problem" role="alert">
+                  <IconAlertTriangle size={16} aria-hidden="true" />
+                  <span>{lane.stopping.problem}</span>
+                </p>
+              ) : null}
               {restore?.status === 'running' ? (
                 <div className="ml-progress" role="progressbar" aria-label="Putting back" aria-valuenow={restore.percent ?? undefined}>
                   <span style={{ transform: `scaleX(${(restore.percent ?? 0) / 100})` }} data-unknown={restore.percent === null ? '' : undefined} />
@@ -408,8 +424,13 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           </Button>
         ) : state.step === 'started' ? (
           restore?.status === 'running' && restore.canCancel ? (
-            <Button type="button" data-cancel onClick={() => void lane.cancelRestore()}>
-              Cancel
+            <Button
+              type="button"
+              data-cancel
+              disabled={lane.stopping.busy}
+              onClick={(event) => void lane.cancelRestore(event.currentTarget.form ? proofOf(new FormData(event.currentTarget.form)) : undefined)}
+            >
+              {lane.stopping.busy ? 'Stopping…' : 'Cancel'}
             </Button>
           ) : null
         ) : (

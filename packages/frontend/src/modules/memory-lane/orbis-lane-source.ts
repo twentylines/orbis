@@ -27,6 +27,7 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
   const goBack = actions.goBack.mutateAsync;
   const add = actions.add.mutateAsync;
   const cancel = actions.cancel.mutateAsync;
+  const cancelRestore = actions.cancelRestore.mutateAsync;
   return useMemo(
     () => ({
       loading: history.isPending && operator,
@@ -56,10 +57,25 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
         return next;
       },
       cancel: (id) => cancel(id),
+      cancelRestore: (id, credentials) => cancelRestore({ id, credentials }),
       search: searchMoment,
       readFolder,
       takeOut,
     }),
-    [data, history.error, history.isPending, operator, security.data, user?.totpEnabled, preferences.serverName, names, check, goBack, add, cancel],
+    [
+      data,
+      history.error,
+      history.isPending,
+      operator,
+      security.data,
+      user?.totpEnabled,
+      preferences.serverName,
+      names,
+      check,
+      goBack,
+      add,
+      cancel,
+      cancelRestore,
+    ],
   );
 }
