@@ -1,6 +1,7 @@
 use super::*;
 
 mod repair;
+pub(crate) use repair::cleanup;
 
 const HALF: usize = 20_000;
 
@@ -62,6 +63,9 @@ fn arguments(
         "KillMode=control-group",
         "TimeoutStopSec=1",
         "BindsTo=orbis-host.service",
+        "After=orbis-host.service",
+        "StartLimitBurst=1",
+        "StartLimitIntervalSec=180",
         "NoNewPrivileges=yes",
         "PrivateDevices=yes",
         "PrivateIPC=yes",
@@ -94,7 +98,7 @@ fn arguments(
     ] {
         property(setting);
     }
-    property(&format!("RuntimeMaxSec={seconds}"));
+    property(&format!("RuntimeMaxSec={}", seconds + 2));
     if !ports {
         property("PrivateNetwork=yes");
     }
@@ -124,7 +128,7 @@ fn arguments(
         property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP CAP_CHOWN CAP_FOWNER");
     } else {
         property("ProtectSystem=strict");
-        property("LimitFSIZE=64K");
+        property(&format!("LimitFSIZE={}", repair::LIMIT + 1));
         property("CapabilityBoundingSet=CAP_SYS_ADMIN CAP_SETPCAP");
     }
     if let Some(edit) = edit {
@@ -139,6 +143,9 @@ fn arguments(
             .to_owned(),
     );
     args.push("command-work".into());
+    if edit.is_some() && !direct {
+        args.push("edit".into());
+    }
     if direct {
         let mut words = command.split_ascii_whitespace();
         args.push(words.next().unwrap().to_owned());
@@ -163,12 +170,13 @@ impl Output {
     }
 
     fn finish(self, exit: i32) -> Value {
-        let mut output = String::from_utf8_lossy(&self.bytes).into_owned();
-        if self.cut {
+        let output = if self.cut {
             let start = String::from_utf8_lossy(&self.bytes[..HALF]);
             let end = String::from_utf8_lossy(&self.bytes[HALF..]);
-            output = format!("{start}\n[Middle of output omitted]\n{end}");
-        }
+            format!("{start}\n[Middle of output omitted]\n{end}")
+        } else {
+            String::from_utf8_lossy(&self.bytes).into_owned()
+        };
         json!({"exit":exit,"output":output,"cut":self.cut})
     }
 }
@@ -183,11 +191,9 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
     if mode == Access::Root {
         reserve(config)?;
     }
-    let unit = format!(
-        "orbis-command-{:x}.service",
-        u128::from_ne_bytes(crate::auth::random()?)
-    );
-    let edit = repair::prepare(body, mode, &unit)?;
+    let id = format!("{:032x}", u128::from_ne_bytes(crate::auth::random()?));
+    let unit = format!("orbis-command-{id}.service");
+    let edit = repair::prepare(body, mode, &config.state, &id)?;
     let (args, shell) = arguments(config, body, &unit, edit.as_ref())?;
     let mut input = Vec::new();
     if shell {
@@ -196,6 +202,7 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
         input.extend_from_slice(script);
     }
     input.extend_from_slice(body["stdin"].text().as_bytes());
+    let deadline = Instant::now() + Duration::from_secs(body["timeout"].as_u64().unwrap_or(30));
     let mut command = Command::new("systemd-run");
     command.args(args);
     let mut child = if crate::systemd::enforced() {
@@ -208,17 +215,24 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
             .spawn()?
     };
     let mut pipe = child.stdin.take().unwrap();
-    std::thread::spawn(move || {
-        let _ = pipe.write_all(&input);
-    });
+    let sent = std::thread::spawn(move || pipe.write_all(&input));
     let (mut out, mut err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let mut descriptors = [out.as_raw_fd(), err.as_raw_fd(), stream.as_raw_fd()];
     let mut output = Output::default();
-    let deadline = Instant::now() + Duration::from_secs(body["timeout"].as_u64().unwrap_or(30) + 3);
+    let change = repair::change(body["command"].text());
+    let check = || {
+        if Instant::now() >= deadline {
+            return Err(refuse("The command reached its time limit."));
+        }
+        if ready([-1, -1, stream.as_raw_fd()], Duration::ZERO)[2] {
+            return Err(refuse("The command was stopped."));
+        }
+        Ok(())
+    };
     let result = (|| loop {
         let events = ready(descriptors, Duration::from_millis(50));
-        if events[2] || Instant::now() > deadline {
-            return Err(refuse("The command was stopped or reached its time limit."));
+        if events[2] || Instant::now() >= deadline {
+            check()?;
         }
         if mode == Access::Root {
             reserve(config)?;
@@ -237,13 +251,20 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
         if descriptors[..2] == [-1, -1]
             && let Some(status) = child.try_wait()?
         {
-            let mut answer = output.finish(status.code().unwrap_or(-1));
-            if status.success()
-                && let Some(edit) = edit
-            {
-                answer["backup"] = edit.save(config)?.into();
+            if let Some(edit) = edit {
+                if edit.copy.metadata()?.len() > repair::LIMIT {
+                    return Err(refuse("The file would exceed 64 KiB. The original is unchanged."));
+                }
+                if status.success() {
+                    if !matches!(sent.join(), Ok(Ok(()))) {
+                        return Err(refuse(
+                            "The repair did not receive all its input. The original is unchanged.",
+                        ));
+                    }
+                    break Ok((0, Some(edit.save(&config.state, check)?)));
+                }
             }
-            return Ok(answer);
+            break Ok((status.code().unwrap_or(-1), None));
         }
     })();
     if result.is_err() {
@@ -252,11 +273,36 @@ pub(crate) fn run(config: &Config, body: &Value, stream: &UnixStream) -> io::Res
         let _ = crate::systemd::run(
             "systemctl",
             &["kill", "--signal=SIGKILL", &unit],
-            Duration::from_secs(5),
+            Duration::from_secs(2),
         );
-        let _ = crate::systemd::run("systemctl", &["stop", &unit], Duration::from_secs(5));
+        let _ = crate::systemd::run("systemctl", &["stop", &unit], Duration::from_secs(2));
     }
-    result
+    let mut hints = Vec::new();
+    let mut answer = match result {
+        Ok((exit, backup)) => {
+            let mut answer = output.finish(exit);
+            if let Some(path) = backup {
+                answer["backup"] = path.into();
+            }
+            answer
+        }
+        Err(error) => {
+            hints.push(super::super::reason(&error));
+            let mut answer = output.finish(-1);
+            if error.kind() != io::ErrorKind::InvalidInput || change.is_some() || mode == Access::Root {
+                answer["uncertain"] = true.into();
+            }
+            answer
+        }
+    };
+    if let Some((verb, name)) = change {
+        let interrupted = (answer["uncertain"] == true).then(|| answer["output"].text());
+        hints.push(repair::report(verb, &name, interrupted));
+    }
+    if !hints.is_empty() {
+        answer["hint"] = hints.join(" ").into();
+    }
+    Ok(answer)
 }
 
 fn system(result: libc::c_long) -> io::Result<()> {
@@ -353,7 +399,9 @@ fn isolate(shell: bool) -> io::Result<()> {
 
 pub fn work() -> io::Result<()> {
     let mut args = std::env::args().skip(2);
-    if let Some(program) = args.next() {
+    let program = args.next();
+    let editing = program.as_deref() == Some("edit");
+    if let Some(program) = program.filter(|_| !editing) {
         let path = match program.as_str() {
             "systemctl" => "/usr/bin/systemctl",
             "ss" if Path::new("/usr/bin/ss").exists() => "/usr/bin/ss",
@@ -382,7 +430,7 @@ pub fn work() -> io::Result<()> {
         .env_clear()
         .env("PATH", "/usr/sbin:/usr/bin:/sbin:/bin")
         .env("LC_ALL", "C.UTF-8")
-        .arg("-c")
+        .arg(if editing { "-ec" } else { "-c" })
         .arg(std::str::from_utf8(&script).map_err(|_| io::ErrorKind::InvalidData)?)
         .exec())
 }
@@ -424,7 +472,7 @@ mod tests {
             assert!(access(&body).is_err());
         }
         for mode in [Access::Read, Access::Repair, Access::Root] {
-            assert!(repair::prepare(&json!({"file":"/etc/sudoers"}), mode, "test").is_err());
+            assert!(repair::prepare(&json!({"file":"/etc/sudoers"}), mode, Path::new("/unused"), "test").is_err());
         }
         let dir = crate::fake::Folder::new("isolated-command");
         let mut config = Config::from(&dir.join("missing"));
@@ -435,11 +483,13 @@ mod tests {
         assert!(shell);
         for required in [
             "KillMode=control-group",
+            "StartLimitBurst=1",
+            "After=orbis-host.service",
             "PrivateNetwork=yes",
             "PrivateDevices=yes",
             "ProtectSystem=strict",
             "MemoryMax=256M",
-            "RuntimeMaxSec=30",
+            "RuntimeMaxSec=32",
             "SystemCallFilter=~socket socketpair connect",
         ] {
             assert!(args.iter().any(|s| s == required), "{required}");
