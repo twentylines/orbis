@@ -8,7 +8,7 @@ import { ClusterPlatformAccessService } from './cluster-platform-access';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterSyncService } from './cluster-sync.service';
 import { ClusterService } from './cluster.service';
-import { privateAddress } from './cluster-transport';
+import { privateAddress, privateLanRequired } from './cluster-transport';
 
 @Injectable()
 export class ClusterIngress {
@@ -26,7 +26,7 @@ export class ClusterIngress {
       assertPrivateTransferPeer(request, [...this.config.get('traefik').trustedProxyIps, ...own], true, privateAddress);
       return (request.ip ?? '').replace(/^::ffff:/i, '');
     } catch {
-      throw new ForbiddenException('Use a private LAN connection.');
+      throw new ForbiddenException(privateLanRequired);
     }
   }
 }

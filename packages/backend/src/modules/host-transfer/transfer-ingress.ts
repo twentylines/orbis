@@ -7,6 +7,25 @@ import { privateTransferAddress } from './transfer-transport';
 
 const composeLabel = 'com.docker.compose.';
 const normalized = (address: string) => address.replace(/^::ffff:/i, '');
+type Container = Dockerode.ContainerInspectInfo;
+
+const bind = (container: Container, destination: string) =>
+  container.Mounts.find((mount) => mount.Type === 'bind' && mount.Destination === destination)?.Source;
+
+function sameInstallation(core: Container, proxy: Container, root: string) {
+  const compose = join(root, 'docker-compose.yml');
+  const here = (container: Container) => {
+    const labels = container.Config.Labels;
+    return labels[`${composeLabel}project.working_dir`] === root && labels[`${composeLabel}project.config_files`]?.split(',').includes(compose);
+  };
+  const source = bind(proxy, '/etc/traefik');
+  if (here(core) && here(proxy) && bind(core, '/data/docker-compose.yml') === compose && source === join(root, 'traefik')) return true;
+
+  // An adopted installation can keep the live Traefik directory under its previous root.
+  return (
+    core.Name === '/runtipi' && proxy.Name === '/runtipi-reverse-proxy' && !!source && isAbsolute(source) && source === bind(core, '/data/traefik')
+  );
+}
 
 @Injectable()
 export class TransferIngress {
@@ -67,14 +86,10 @@ export class TransferIngress {
               !container.State.Paused &&
               labels?.[`${composeLabel}project`] === project &&
               labels?.[`${composeLabel}service`] === service &&
-              labels?.[`${composeLabel}oneoff`]?.toLowerCase() === 'false' &&
-              labels?.[`${composeLabel}project.working_dir`] === root &&
-              labels?.[`${composeLabel}project.config_files`]?.split(',').includes(join(root, 'docker-compose.yml'))
+              labels?.[`${composeLabel}oneoff`]?.toLowerCase() === 'false'
             );
           };
-          const mount = (container: Dockerode.ContainerInspectInfo, source: string, destination: string) =>
-            container.Mounts.some((value) => value.Type === 'bind' && value.Source === source && value.Destination === destination);
-          if (!owned(core, 'runtipi') || !mount(core, join(root, 'docker-compose.yml'), '/data/docker-compose.yml')) return [];
+          if (!owned(core, 'runtipi')) return [];
           const filters = (label: string) => JSON.stringify({ label: [`${composeLabel}project=${project}`, label] });
           const [proxies, networks] = await Promise.all([
             this.docker.listContainers({
@@ -105,7 +120,7 @@ export class TransferIngress {
             proxy.Id !== proxyId ||
             network.Id !== networkId ||
             !owned(proxy, 'runtipi-reverse-proxy') ||
-            !mount(proxy, join(root, 'traefik'), '/etc/traefik') ||
+            !sameInstallation(core, proxy, root) ||
             network.Driver !== 'bridge' ||
             network.Scope !== 'local' ||
             network.Labels?.[`${composeLabel}project`] !== project ||

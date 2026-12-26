@@ -559,5 +559,16 @@
   "APP_JOB_FINISHING": "Finishing or recovering the application. Cancellation is unavailable.",
   "APP_JOB_UNAVAILABLE": "Operation status is unavailable. Check Task Centre before retrying.",
   "APP_JOB_STALE": "Showing the last reported state. Reconnecting…",
-  "DASHBOARD_MEMORY_ESTIMATED": "estimated"
+  "DASHBOARD_MEMORY_ESTIMATED": "estimated",
+  "ASK_QUEUED": "Sent when this is done",
+  "ASK_QUEUED_LEFT": "Not sent yet",
+  "ASK_QUEUED_SENDING": "Sending now…",
+  "ASK_QUEUED_STEER": "Steer",
+  "ASK_QUEUED_SEND": "Send",
+  "ASK_QUEUED_REMOVE": "Remove",
+  "ASK_CALL_OK": "Needs your OK",
+  "ASK_CALL_ANSWER": "Has a question",
+  "ASK_CALL_COUNT": "{{number}} waiting",
+  "ASK_CALL_OPEN": "Open",
+  "ASK_CALL_REPLY": "Answer"
 }

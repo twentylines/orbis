@@ -20,6 +20,8 @@ export const modelsOf = (program: AssistantProgram): AssistantModel[] =>
 export const readyPrograms = (status: AssistantStatus | undefined) =>
   status?.programs.filter(({ state, chosen }) => state === 'ready' && chosen) ?? [];
 
+export const nameOf = ({ program, model }: Pick<UsableChoice, 'program' | 'model'>) => (model.id === 'default' ? program.name : model.name);
+
 const key = (userId: number) => `orbis-ask-choice:${userId}`;
 export function savedChoice(userId: number): AssistantChoice | undefined {
   try {
@@ -37,6 +39,31 @@ export function saveChoice(userId: number, choice: AssistantChoice) {
     localStorage.setItem(key(userId), JSON.stringify(choice));
   } catch {
     // It still holds for this visit.
+  }
+}
+
+type Offer = Pick<AssistantStatus, 'programs' | 'choice' | 'mode'>;
+const offerKey = (userId: number) => `orbis-ask-offer:${userId}`;
+/** What could be chosen last, to name the model while the AI tools are read or cannot be read. */
+export function savedOffer(userId: number): Offer | undefined {
+  try {
+    const saved: Offer | null = JSON.parse(localStorage.getItem(offerKey(userId)) ?? 'null');
+    return saved?.programs.every(({ id, name, models }) => id && name && models?.every((model) => model.name && Array.isArray(model.efforts)))
+      ? saved
+      : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function saveOffer(userId: number, { choice, mode, ...status }: AssistantStatus) {
+  const programs = readyPrograms(status).map((program) => {
+    const { id, name, company } = program;
+    return { id, name, company, models: modelsOf(program), state: 'ready', chosen: true, hint: '' };
+  });
+  try {
+    if (programs.length) localStorage.setItem(offerKey(userId), JSON.stringify({ programs, choice, mode }));
+  } catch {
+    // The model then has no name until the AI tools were read.
   }
 }
 

@@ -46,10 +46,12 @@ const answered = { answered: 'Answered', declined: 'Skipped', expired: 'Too old 
 /** Something only the person knows. What is typed into a private box goes to Orbis and never to the AI. */
 export function Request({
   request,
+  isBare,
   pending,
   onAnswer,
 }: {
   request: AssistantRequest;
+  isBare?: boolean;
   pending: boolean;
   onAnswer: (request: AssistantRequest, answer: RequestAnswer) => Promise<void>;
 }) {
@@ -71,7 +73,7 @@ export function Request({
   };
   const direct = options.length > 0 && !isMultiple && !fields.length;
   return (
-    <section part="chat.permission" className="ask-permission" aria-label={title}>
+    <section part={isBare ? undefined : 'chat.permission'} className="ask-permission" aria-label={title}>
       <div className="ask-permission-top">
         <span className="ask-icon">
           {subject?.app ? (

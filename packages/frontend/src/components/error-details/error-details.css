@@ -1,0 +1,93 @@
+.error-details {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.error-details > p {
+  margin: 0;
+}
+.error-details-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 16px;
+}
+.error-details-row:empty {
+  display: none;
+}
+.error-details-row > .error-details-copy {
+  margin-inline-start: auto;
+}
+.error-details-row > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  color: inherit;
+  background: none;
+  font: inherit;
+  font-weight: 600;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.error-details-row > button:hover {
+  text-decoration: underline;
+}
+.error-details-row > button:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 0;
+}
+.error-details-fold {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 0fr;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    margin 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.error-details-fold[data-open] {
+  grid-template-rows: 1fr;
+}
+.error-details-fold > pre {
+  box-sizing: border-box;
+  min-height: 0;
+  max-height: calc(10lh + 16px);
+  margin: 0;
+  padding: 0 10px;
+  overflow: hidden auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  border: 0;
+  border-radius: 10px;
+  color: inherit;
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  font-family: var(--orbis-font-mono, ui-monospace, monospace);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.5;
+  text-align: start;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.error-details-fold > pre::before,
+.error-details-fold > pre::after {
+  display: block;
+  height: 8px;
+  content: "";
+}
+@media (pointer: coarse) {
+  .error-details-row > button {
+    min-height: 44px;
+  }
+}
+html[data-orbis-motion="reduced"] .error-details-fold {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .error-details-fold {
+    transition: none;
+  }
+}

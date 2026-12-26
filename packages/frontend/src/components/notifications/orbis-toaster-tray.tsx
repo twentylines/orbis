@@ -5,6 +5,7 @@ import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { IconAlertCircle, IconAlertTriangle, IconCheck, IconLoader2, IconX } from '@tabler/icons-react';
 import { OrbisMotionConfig } from '@/desktop/motion-config';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
+import { noticeText } from './notice-text';
 
 const spring = { type: 'spring', stiffness: 440, damping: 30, mass: 0.92 } as const;
 const retract = {
@@ -92,7 +93,7 @@ function NotificationCard({
   const present = useIsPresent();
   const alert = item.type === 'error' || item.ariaProps.role === 'alert';
   const kind = item.type;
-  const message = item.type === 'prompt' ? item.message : resolveValue(item.message, item);
+  const { message, named } = noticeText(kind, item.type === 'prompt' ? item.message : resolveValue(item.message, item));
   useEffect(() => {
     if (!present || kind === 'loading' || kind === 'prompt') return;
     if (kind === 'error') publishThemeSound('notification.error');
@@ -143,11 +144,7 @@ function NotificationCard({
           </span>
         )}
       </motion.span>
-      <motion.div
-        {...contentMotion}
-        {...(typeof message === 'string' ? { part: 'notification.text' } : undefined)}
-        className="orbis-notification-message"
-      >
+      <motion.div {...contentMotion} {...named} className="orbis-notification-message">
         {message}
       </motion.div>
       {item.type === 'prompt' ? (

@@ -496,7 +496,7 @@
   line-height: 1.5;
   overflow-wrap: break-word;
 }
-.task-centre-details > p {
+.task-centre-details > :is(p, .error-details) {
   margin: 0 0 16px;
   line-height: 1.6;
   overflow-wrap: break-word;
@@ -521,6 +521,13 @@
   margin: 0;
   min-width: 0;
   overflow-wrap: anywhere;
+}
+.task-centre-view .error-details-row {
+  gap: 8px;
+  margin-top: 8px;
+}
+.task-centre-view .error-details-fold[data-open] {
+  margin-top: 8px;
 }
 .task-centre-detail-actions {
   display: flex;

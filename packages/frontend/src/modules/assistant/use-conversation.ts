@@ -4,28 +4,39 @@ import { useCallback, useEffect, useState } from 'react';
 import { openDashboardEventStream } from '@/lib/dashboard-event-stream';
 import { requestJson } from '@/lib/dashboard-json';
 import { useRefusal } from '@/lib/use-refusal';
+import { waitingIn } from '../ask/ask-waiting';
 import { choiceMayDiffer } from '../themes/theme-choice';
 import { assistantKey } from './assistant-access';
 
+/** A line without a word for this long may be dead without having said so. Every new one starts with the whole answer so far. */
+const quietAfter = 20_000;
 const conversationKey = (id: string | null) => [...assistantKey, 'conversation', id];
 
 export function withMessage(conversation: AssistantConversation, message: AssistantMessage): AssistantConversation {
   return { ...conversation, messages: conversation.messages.map((one) => (one.id === message.id ? message : one)) };
 }
 
-export const withLive = (conversation: AssistantConversation, { message, context, queued }: AssistantLive): AssistantConversation => ({
-  ...(message ? withMessage(conversation, message) : conversation),
+export const withLive = (
+  conversation: AssistantConversation,
+  { message, messages = conversation.messages, context, queued, steerable }: AssistantLive,
+): AssistantConversation => ({
+  ...(message ? withMessage({ ...conversation, messages }, message) : { ...conversation, messages }),
   ...(context ? { context } : {}),
   ...(queued ? { queued } : {}),
+  ...(steerable === undefined ? {} : { steerable }),
 });
+
+const isTracking = (conversation: AssistantConversation | undefined) =>
+  conversation?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running')) ?? false;
 
 /** Follows one conversation while the panel is open. The answer itself is written on the server either way. */
 export function useConversation(id: string | null, open: boolean) {
   const client = useQueryClient();
   const refused = useRefusal();
   const [attempt, setAttempt] = useState(0);
-  // An answer that is still being written is followed even while nobody looks.
-  const active = open || client.getQueryData<AssistantConversation>(conversationKey(id))?.messages.at(-1)?.state === 'running';
+  // An answer that is still being written or waits for the person is followed even while nobody looks, and read once to know whether it is.
+  const known = client.getQueryData<AssistantConversation>(conversationKey(id));
+  const active = open || !known || known.messages.at(-1)?.state === 'running' || isTracking(known) || waitingIn(known.messages.at(-1)).length > 0;
   const query = useQuery({
     queryKey: conversationKey(id),
     queryFn: ({ signal }) =>
@@ -33,8 +44,9 @@ export function useConversation(id: string | null, open: boolean) {
     enabled: active && id !== null,
     retry: false,
     refetchInterval: ({ state }) =>
-      state.data?.messages.some(({ parts }) => parts.some((part) => part.type === 'action' && part.state === 'running'))
-        ? 3000
+      isTracking(state.data) || waitingIn(state.data?.messages.at(-1)).length
+        ? // It may be answered on another device.
+          3000
         : // The next question goes out by itself after an answer that ended well.
           state.data?.queued?.length && state.data.messages.at(-1)?.state === 'done'
           ? 1500
@@ -48,16 +60,24 @@ export function useConversation(id: string | null, open: boolean) {
     if (!active || !running || !id) return;
     const queryKey = conversationKey(id);
     let timer: number | undefined;
+    let quiet: number | undefined;
     const refresh = (wait: number) => {
       close();
+      window.clearTimeout(quiet);
       window.clearTimeout(timer);
       timer = window.setTimeout(() => {
         void client.invalidateQueries({ queryKey }).finally(() => setAttempt((count) => count + 1));
       }, wait);
     };
+    const listen = () => {
+      window.clearTimeout(quiet);
+      quiet = window.setTimeout(() => refresh(0), quietAfter);
+    };
+    const back = () => document.visibilityState === 'visible' && refresh(0);
     const close = openDashboardEventStream(new URL(`/api/assistant/conversations/${id}/live`, window.location.origin), {
       open: () => undefined,
       event: (event) => {
+        listen();
         const live = JSON.parse(event.data) as AssistantLive;
         client.setQueryData<AssistantConversation>(queryKey, (old) => old && withLive(old, live));
         // The end of the answer ends this effect, so what follows it is read without its timer.
@@ -67,12 +87,17 @@ export function useConversation(id: string | null, open: boolean) {
       },
       error: () => refresh(2000),
     });
+    listen();
+    document.addEventListener('visibilitychange', back);
+    window.addEventListener('online', back);
     return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.removeEventListener('online', back);
+      window.clearTimeout(quiet);
       window.clearTimeout(timer);
       close();
     };
   }, [active, running, id, client, attempt]);
 
-  const tracking = query.data?.messages.some((m) => m.parts.some((p) => p.type === 'action' && p.state === 'running'));
-  return { ...query, running: running || Boolean(tracking), show };
+  return { ...query, running: running || isTracking(query.data), show };
 }

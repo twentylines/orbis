@@ -327,34 +327,44 @@ button.ask-row[data-side] {
 .ask-question[data-waits] {
   opacity: 0.62;
 }
+.ask-question[data-moves] {
+  animation: ask-join 560ms var(--ask-bounce);
+}
+:is(.ask-question, .ask-waiting)[data-moves="follows"] {
+  animation: ask-follow 560ms var(--ask-bounce);
+}
 .ask-waiting {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  justify-self: end;
-  gap: 6px;
-  margin: -8px 0 0;
+  justify-content: end;
+  gap: 8px;
+  margin: -6px 0 0;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
 }
 .ask-waiting button {
-  display: grid;
-  place-items: center;
-  min-width: 28px;
   height: 28px;
   padding: 0 10px;
   border: 0;
   border-radius: 9px;
   background: var(--ask-fill);
-  color: var(--desktop-ink);
+  color: var(--desktop-muted);
   font: inherit;
   font-weight: 650;
-}
-.ask-waiting button[data-icon] {
-  width: 28px;
-  padding: 0;
+  transition: opacity 200ms ease;
 }
 .ask-waiting button:enabled:hover {
   background: var(--ask-mark-fill);
+  color: var(--desktop-ink);
+}
+.ask-waiting button[data-yes],
+.ask-waiting button[data-yes]:enabled:hover {
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+}
+.ask-waiting button:disabled {
+  opacity: 0.5;
 }
 .ask-compaction {
   display: grid;
@@ -742,9 +752,10 @@ output.ask-compaction::after,
   padding-inline-start: 7px;
   overflow-wrap: anywhere;
 }
-.ask-steps > span[data-said] {
+.ask-reason {
   padding-inline-start: 44px;
   color: var(--desktop-muted);
+  font-size: 0.875rem;
 }
 .ask-steps svg {
   flex: none;
@@ -853,6 +864,11 @@ output.ask-compaction::after,
 .ask-options > button:enabled:hover,
 .ask-options > button[aria-pressed="true"] {
   background: var(--ask-mark-fill);
+}
+:root[data-orbis-theme] .ask-options > button {
+  height: auto;
+  min-height: 0;
+  padding-block: 5px;
 }
 .ask-options .ask-row-text > small {
   white-space: normal;
@@ -1104,7 +1120,7 @@ output.ask-compaction::after,
   color: var(--desktop-negative);
   font-size: 0.8125rem;
 }
-:is(.ask-layer, .ask-models) :is(button, [tabindex]):focus-visible {
+:is(.ask-layer, .ask-models, .ask-call) :is(button, [tabindex]):focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: -2px;
 }
@@ -1160,6 +1176,18 @@ output.ask-compaction::after,
     opacity: 1;
   }
 }
+@keyframes ask-join {
+  from {
+    opacity: 0.62;
+    translate: 0 var(--ask-from);
+    scale: 0.94;
+  }
+}
+@keyframes ask-follow {
+  from {
+    translate: 0 var(--ask-from);
+  }
+}
 @keyframes ask-word {
   from {
     opacity: 0;
@@ -1170,17 +1198,20 @@ output.ask-compaction::after,
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  :is(.ask-layer, .ask-models) *,
-  :is(.ask-layer, .ask-models) *::after {
+  :is(.ask-layer, .ask-models, .ask-call) *,
+  :is(.ask-layer, .ask-models, .ask-call) *::after {
     animation: none;
     transition: none;
   }
 }
-:root[data-orbis-motion="reduced"] :is(.ask-layer, .ask-models) :is(*, *::after) {
+:root[data-orbis-motion="reduced"] :is(.ask-layer, .ask-models, .ask-call) :is(*, *::after) {
   animation: none;
   transition: none;
 }
 @media (hover: none) and (pointer: coarse) {
+  .ask-waiting button {
+    height: 36px;
+  }
   .ask-row kbd {
     display: none;
   }

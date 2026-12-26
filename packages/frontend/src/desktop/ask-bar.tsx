@@ -1,10 +1,14 @@
 import { IconSearch } from '@tabler/icons-react';
+import type { AssistantReport } from '@runtipi/common/schemas/assistant';
 import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
+import { useTranslation } from 'react-i18next';
 import { useAppContext } from '@/context/app-context';
 import { createLazy } from '@/lib/lazy-component';
 import { useIdlePreload } from '@/lib/idle-preload';
+import { keptConversation } from '@/modules/ask/ask-kept';
 import { AskMark } from '@/modules/ask/ask-mark';
-import { assistantEvent, assistantQuestion } from '@/modules/assistant/assistant-access';
+import { useResumes } from '@/modules/ask/use-resumes';
+import { assistantEvent, assistantQuestion, assistantReport } from '@/modules/assistant/assistant-access';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 
 const layer = createLazy(
@@ -13,28 +17,35 @@ const layer = createLazy(
 );
 
 /** What the bar was opened for. The number tells two equal wishes apart. */
-export type AskWish = { count: number; scope: 'all' | 'apps'; text: string };
+export type AskWish = { count: number; scope: 'all' | 'apps'; text: string; report?: AssistantReport };
 
-export type AskNews = { text: string; working: boolean };
+const unasked: AskWish = { count: 0, scope: 'all', text: '' };
+
+export type AskNews = { text: string; working: boolean /** What it asks waits out of sight. */; answer?: boolean };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
 export function AskBar() {
   const { user, assistantReady } = useAppContext();
+  const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
-  const [wish, setWish] = useState<AskWish>();
-  const [open, setOpen] = useState(false);
+  // A reload of the page leaves the bar as it was.
+  const [first] = useState(() => (assistantReady && user.operator ? keptConversation('open', user.id) : undefined));
+  const resumes = useResumes();
+  const [wished, setWish] = useState<AskWish>();
+  const wish = wished ?? (first || resumes ? unasked : undefined);
+  const [open, setOpen] = useState(first !== undefined);
   const [news, setNews] = useState<AskNews>();
   const early = useRef('');
   useIdlePreload(layer.preload, !wish);
 
-  const show = useCallback((scope: AskWish['scope'], text = '') => {
-    setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text }));
+  const show = useCallback((scope: AskWish['scope'], text = '', report?: AssistantReport) => {
+    setWish((before) => ({ count: (before?.count ?? 0) + 1, scope, text, report }));
     setOpen(true);
   }, []);
   const close = useCallback(() => setOpen(false), []);
   useEffect(() => {
     const search = (event: Event) => show(commandSearchScope(event) === 'apps' ? 'apps' : 'all');
-    const ask = (event: Event) => show('all', assistantQuestion(event));
+    const ask = (event: Event) => show('all', assistantQuestion(event), assistantReport(event));
     const shortcut = (event: KeyboardEvent) => {
       if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k') return;
       event.preventDefault();
@@ -67,6 +78,7 @@ export function AskBar() {
       >
         {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
         <span>{news ? news.text : assistantReady && user.operator ? 'Search or ask' : 'Search'}</span>
+        {news?.answer ? <b className="ask-answer">{t('ASK_CALL_REPLY')}</b> : null}
         <kbd>⌘/Ctrl K</kbd>
       </button>
       {wish ? (
@@ -83,7 +95,17 @@ export function AskBar() {
             />
           }
         >
-          <Layer trigger={trigger} wish={wish} early={early} open={open} onClose={close} onNews={setNews} />
+          <Layer
+            trigger={trigger}
+            wish={wish}
+            first={first}
+            resumes={resumes}
+            early={early}
+            open={open}
+            onOpen={() => show('all')}
+            onClose={close}
+            onNews={setNews}
+          />
         </Suspense>
       ) : null}
     </>
