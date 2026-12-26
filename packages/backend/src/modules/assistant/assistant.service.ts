@@ -132,8 +132,14 @@ type Run = {
   message: AssistantMessage;
   changed: Subject<void>;
   stop: AbortController;
+  actions: AbortController;
   over: Promise<void>;
 };
+function cancelRun(run: Run) {
+  run.actions.abort();
+  run.stop.abort();
+}
+
 type Asked = {
   mode?: AssistantMode;
   model?: string;
@@ -211,7 +217,7 @@ export class AssistantService implements OnModuleDestroy {
   private async stopAll(which: (run: Run) => boolean = () => true) {
     this.era += 1;
     const running = [...this.runs.values()].filter(which);
-    for (const run of running) run.stop.abort();
+    for (const run of running) cancelRun(run);
     await Promise.all(running.map((run) => run.over));
   }
 
@@ -797,7 +803,8 @@ export class AssistantService implements OnModuleDestroy {
   async stop(id: string, userId: number) {
     await this.hold(id, userId, async (current) => {
       for (const item of current.queued ?? []) this.waiting.delete(item.id);
-      this.runs.get(id)?.stop.abort();
+      const run = this.runs.get(id);
+      if (run) cancelRun(run);
       for (const [key, suggestion] of Object.entries(current.suggestions)) {
         suggestion.stop = true;
         if (suggestion.remote) void this.remote(suggestion, key, 'stop').catch(() => undefined);
@@ -827,7 +834,7 @@ export class AssistantService implements OnModuleDestroy {
     });
     const run = this.runs.get(id);
     if (run?.conversation.userId !== userId) return;
-    run.stop.abort();
+    cancelRun(run);
     await run.over;
   }
 
@@ -1064,6 +1071,7 @@ export class AssistantService implements OnModuleDestroy {
             message,
             changed: new Subject(),
             stop: new AbortController(),
+            actions: new AbortController(),
             over: Promise.resolve(),
           };
           this.runs.set(conversation.id, run);
@@ -1241,7 +1249,8 @@ export class AssistantService implements OnModuleDestroy {
       const advance = finished && !stop.signal.aborted;
       if (!advance) for (const item of conversation.queued ?? []) this.waiting.delete(item.id);
       grant.revoke();
-      stop.abort();
+      if (advance) stop.abort();
+      else cancelRun(run);
       if (finished) message.problem = undefined;
       message.state = finished ? 'done' : message.problem ? 'failed' : 'stopped';
       delete message.now;
@@ -1877,6 +1886,7 @@ ${JSON.stringify({ requested, outcomes })}`;
       message,
       changed: new Subject(),
       stop: new AbortController(),
+      actions: new AbortController(),
       over: Promise.resolve(),
       port,
     };
@@ -2068,7 +2078,7 @@ ${JSON.stringify({ requested, outcomes })}`;
     const signal = AbortSignal.any([
       stop.signal,
       this.life.signal,
-      this.runs.get(conversation.id)?.stop.signal ?? stop.signal,
+      this.runs.get(conversation.id)?.actions.signal ?? stop.signal,
       ...(root && !suggestion.remote ? [this.rootAccess.signal] : []),
     ]);
     try {
@@ -2202,7 +2212,7 @@ ${JSON.stringify({ requested, outcomes })}`;
         if (input.remove_backups) throw new ToolError('Keep the safety backup. Remove backups separately.');
         await this.runner.backup(userId, action, suggestion, port, () => this.save(conversation), signal);
       }
-      if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.stop.signal.aborted)
+      if (!(await permitted()) || suggestion.stop || this.runs.get(conversation.id)?.actions.signal.aborted)
         throw new ToolError('This request was stopped.');
       await this.rollout.reserve(action.id, suggestion, api, port);
       if (root) await this.checkRoot(conversation);
