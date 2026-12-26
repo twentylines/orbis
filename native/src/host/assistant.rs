@@ -148,7 +148,7 @@ impl Program {
             settings.retain(|arg| !arg.starts_with("mcp_servers.") && !arg.starts_with("features.code_mode="));
         }
         if live {
-            settings.push("web_search=\"live\"".to_owned());
+            settings.push("web_search=\"cached\"".to_owned());
             return std::iter::once("app-server".to_owned())
                 .chain(settings.into_iter().flat_map(|one| ["-c".to_owned(), one]))
                 .collect();
@@ -159,7 +159,7 @@ impl Program {
             .map(str::to_owned)
             .chain([
                 "--web-search".to_owned(),
-                if summary { "disabled" } else { "live" }.to_owned(),
+                if summary { "disabled" } else { "cached" }.to_owned(),
             ])
             .chain(settings.into_iter().flat_map(|one| ["-c".to_owned(), one]))
             .chain(["-".to_owned()])
@@ -1871,7 +1871,7 @@ pub mod tests {
         let tools = CLAUDE.arguments(false, false).join(" ");
         assert!(tools.contains("--tools=WebSearch ") && !tools.contains("WebFetch"));
         assert!(!CLAUDE.arguments(true, false).join(" ").contains("WebSearch"));
-        assert!(CODEX.arguments(false, false).join(" ").contains("--web-search live"));
+        assert!(CODEX.arguments(false, false).join(" ").contains("--web-search cached"));
         assert!(CODEX.arguments(true, false).join(" ").contains("--web-search disabled"));
         let mut reader = Reader::default();
         let init = json!({"type":"system","subtype":"init","tools":["WebSearch","mcp__orbis__current_work"]});
