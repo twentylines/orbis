@@ -43,6 +43,8 @@ const hills: InstalledTheme = {
   look: { id: 'hills', name: 'Hills', version: '1.0.0', api: 1, url: '/look.json' },
   update: null,
 };
+const share = (more = {}) =>
+  answers.set('GET /api/themes/publishing', () => Response.json({ available: true, damagedKey: false, sent: [], waiting: [], themes: [], ...more }));
 const installed = (...themes: InstalledTheme[]) =>
   answers.set('GET /api/themes', () => Response.json({ manage: user.operator, problem: null, themes }));
 const show = (page: React.ReactNode) =>
@@ -67,6 +69,7 @@ const offered = async (menu: string) => {
 const scrolled = vi.fn();
 beforeEach(() => {
   Element.prototype.scrollIntoView = scrolled;
+  share({ available: false });
   answers.set('GET /api/themes/catalogue', () => Response.json({ available: false, problem: null, themes: [] }));
   answers.set('GET /api/themes/sign-in', () => Response.json({ theme: null, mode: null, scheme: null, look: null }));
 });
@@ -341,4 +344,104 @@ test('the updates page lists newer themes for operators, and says why one could 
   show(<Rows />);
   await waitFor(() => expect(asked).toContain('GET /api/themes'));
   expect(screen.queryByRole('link')).toBeNull();
+});
+
+const digest = 'd'.repeat(64);
+const toPublish = {
+  id: 'hills',
+  name: 'Hills',
+  version: '1.0.0',
+  previous: null,
+  notes: '',
+  size: 2048,
+  files: [{ name: 'theme.json', bytes: 2048 }],
+  pictures: [],
+  left: [],
+  stays: '',
+  found: [],
+  problems: [],
+  hints: [],
+  digest,
+};
+const submission = { digest, at: 1, download: '', submit: 'https://github.com/someone/store/issues/new' };
+const confirm = async (name: string) => {
+  const button = (await screen.findByRole('button', { name })) as HTMLButtonElement;
+  await waitFor(() => expect(button.disabled).toBe(false));
+  fireEvent.click(button);
+};
+
+test('a theme is published as a file for the page of the store, exactly as it was seen', async () => {
+  const bodies: unknown[] = [];
+  installed(hills);
+  share();
+  answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json(toPublish));
+  answers.set('POST /api/themes/publishing/hills', (init) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ submission, next: 'Make a settings backup now.' });
+  });
+  answers.set(`GET /api/themes/publishing/files/${digest}`, () => new Response('zip'));
+  const open = vi.spyOn(window, 'open').mockReturnValue(null);
+  URL.createObjectURL = vi.fn(() => 'blob:theme');
+  URL.revokeObjectURL = vi.fn();
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
+  await choose('Hills', 'Publish');
+  await confirm('Publish');
+  await screen.findByText('Make a settings backup now.');
+  expect(bodies).toEqual([{ digest, notes: '', personal: false }]);
+  expect(open).not.toHaveBeenCalled();
+  await confirm('Save file and open store');
+  expect(open).toHaveBeenCalledWith(submission.submit, '_blank', 'noopener,noreferrer');
+  expect(URL.createObjectURL).toHaveBeenCalledTimes(1);
+  open.mockRestore();
+});
+
+test('what looks private needs a yes of its own, and a problem leaves nothing to press', async () => {
+  installed(hills);
+  share();
+  const found = [{ file: 'home.html', line: 3, text: '192.168.0.10', what: 'an address at home' }];
+  answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json({ ...toPublish, found }));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
+  await choose('Hills', 'Publish');
+  await screen.findByText(/192\.168\.0\.10/);
+  const publish = screen.getByRole('button', { name: 'Publish' }) as HTMLButtonElement;
+  expect(publish.disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText('Publish it anyway'));
+  expect(publish.disabled).toBe(false);
+  press('Not now');
+  answers.set('POST /api/themes/publishing/hills/prepare', () => Response.json({ ...toPublish, problems: ['Say who made it.'] }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  await choose('Hills', 'Publish');
+  await screen.findByText('Say who made it.');
+  expect(screen.queryByRole('button', { name: 'Publish' })).toBeNull();
+});
+
+test('what an AI app asks to publish is shown as it asked, and can be declined', async () => {
+  installed(hills);
+  share({ waiting: [{ id: 'hills', by: 'Claude' }] });
+  answers.set('GET /api/themes/publishing/hills/request', () => Response.json({ ...toPublish, by: 'Claude' }));
+  show(<ThemeStore />);
+  await screen.findByText('Claude asks to publish it.');
+  await choose('Hills', 'Publish');
+  await screen.findByText('Claude asks. Then everybody can install it.');
+  await confirm('Decline');
+  await waitFor(() => expect(asked).toContain('DELETE /api/themes/publishing/hills/request'));
+  expect(asked).not.toContain('POST /api/themes/publishing/hills');
+});
+
+test('only what is public can be withdrawn', async () => {
+  installed(hills);
+  share({ themes: [{ id: 'hills', name: 'Hills', versions: [{ version: '1.0.0', withdrawn: null }] }] });
+  answers.set('POST /api/themes/publishing/hills/withdraw', () => Response.json({}));
+  show(<ThemeStore />);
+  await screen.findByText('Hills');
+  await waitFor(() => expect(asked).toContain('GET /api/themes/publishing'));
+  expect(await offered('Hills')).toEqual(['Publish', 'Withdraw', 'Download', 'Remove']);
+  await choose('Hills', 'Withdraw');
+  fireEvent.change(await screen.findByLabelText('Why? Everybody can read this.'), { target: { value: 'Broken on phones' } });
+  await confirm('Withdraw');
+  await screen.findByText('The withdrawal was sent to the theme store.');
 });

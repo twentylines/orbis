@@ -1,5 +1,5 @@
 import { IconArrowLeft } from '@tabler/icons-react';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import { useDockBack } from '@/desktop/dock-back';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
@@ -8,7 +8,7 @@ import { useStorePreview } from '@/modules/app/pages/store-preview-context';
 import { storeReturnPath } from '@/modules/app/pages/store-preview-navigation';
 import '@/modules/app/containers/app-workspace/app-workspace.css';
 import { inStore, ThemeButtons, useThemeActions } from './theme-actions';
-import { ThemePicture } from './theme-picture';
+import { Pictures } from './theme-picture';
 import './themes.css';
 
 /** The page of one theme, laid out like the page of an app. */
@@ -95,38 +95,6 @@ export function ThemeDetails({ id }: { id: string }) {
       ) : (
         <p part="empty">This theme is not available. Go back to the Store to see the others.</p>
       )}
-    </div>
-  );
-}
-
-function Pictures({ name, urls }: { name: string; urls: string[] }) {
-  const strip = useRef<HTMLElement>(null);
-  const [current, setCurrent] = useState(0);
-  const show = (index: number) => {
-    setCurrent(index);
-    if (strip.current) strip.current.scrollLeft = index * strip.current.clientWidth;
-  };
-  return (
-    <div className="theme-gallery">
-      <section
-        ref={strip}
-        className="theme-gallery-strip"
-        aria-label={`Pictures of ${name}`}
-        onScrollEnd={({ currentTarget: { scrollLeft, clientWidth } }) => clientWidth && setCurrent(Math.round(scrollLeft / clientWidth))}
-      >
-        {urls.map((url) => (
-          <ThemePicture key={url} url={url} />
-        ))}
-      </section>
-      {urls.length > 1 ? (
-        <div className="theme-gallery-choices">
-          {urls.map((url, index) => (
-            <button key={url} type="button" aria-label={`Picture ${index + 1}`} aria-pressed={index === current} onClick={() => show(index)}>
-              <ThemePicture url={url} />
-            </button>
-          ))}
-        </div>
-      ) : null}
     </div>
   );
 }

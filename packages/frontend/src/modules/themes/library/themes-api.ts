@@ -1,5 +1,6 @@
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
 import type { Message } from '@runtipi/common/schemas/theme/messages';
+import type { ThemeSent, ThemeDelivery, ThemeSubmission } from '@runtipi/common/schemas/theme/publishing';
 import { limits } from '@runtipi/common/schemas/theme/registry';
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import { useCallback, useRef, useState } from 'react';
@@ -37,6 +38,35 @@ export type StoreTheme = {
   installed: string | null;
   newest: (Offer & { date: string; notes: string; bytes: number; engine: string; orbis?: string }) | null;
   problem: string | null;
+};
+type Finding = { file: string; line: number; text: string; what: string };
+/** Everything that would be public. `digest` stands for exactly this. */
+export type ThemeToPublish = {
+  id: string;
+  name: string;
+  version: string;
+  previous: string | null;
+  publisher?: { name: string };
+  licence?: string;
+  notes: string;
+  size: number;
+  files: { name: string; bytes: number }[];
+  pictures: string[];
+  left: string[];
+  stays: string;
+  found: Finding[];
+  problems: string[];
+  hints: string[];
+  digest: string;
+  /** The AI app that asks for it. */
+  by?: string;
+};
+export type ThemePublishing = {
+  available: boolean;
+  damagedKey: boolean;
+  sent: ThemeSent[];
+  waiting: { id: string; by: string }[];
+  themes: { id: string; name: string; versions: { version: string; withdrawn: string | null }[] }[];
 };
 type Installed = { manage: boolean; problem: string | null; themes: InstalledTheme[] };
 type Store = { available: boolean; problem: string | null; themes: StoreTheme[] };
@@ -102,6 +132,17 @@ export function useStoreThemes() {
     },
   };
 }
+/** What this server publishes in the theme store, and what waits there. */
+export function useThemePublishing(manages: boolean) {
+  const { user } = useAppContext();
+  const enabled = useWindowVisible() && manages;
+  return useQuery({
+    queryKey: [...all, 'publishing', user.id],
+    queryFn: ({ signal }) => ask<ThemePublishing>('/publishing', { signal }),
+    enabled,
+    staleTime: 60_000,
+  });
+}
 export function useSignInTheme(enabled: boolean) {
   const { user } = useAppContext();
   return useQuery({ queryKey: [...all, 'sign-in', user.id], queryFn: ({ signal }) => readChoice('sign-in', signal), enabled, staleTime: 30_000 });
@@ -152,6 +193,18 @@ export const themeRequests = {
   repair: () => ask<unknown>('/repair', send('POST')),
   remove: (id: string) => ask<unknown>(`/${encodeURIComponent(id)}`, send('DELETE')),
   signIn: (choice: SentChoice) => ask<unknown>('/sign-in', send('PUT', choice)),
+};
+
+const publishing = (id: string, action = '') => `/publishing/${encodeURIComponent(id)}${action}`;
+export const publishRequests = {
+  prepare: (id: string, notes?: string) => ask<ThemeToPublish>(publishing(id, '/prepare'), send('POST', { notes })),
+  asked: (id: string) => ask<ThemeToPublish>(publishing(id, '/request')),
+  decline: (id: string) => ask<unknown>(publishing(id, '/request'), send('DELETE')),
+  publish: ({ id, digest }: ThemeToPublish, notes: string, personal: boolean) =>
+    ask<ThemeDelivery & { next: string | null }>(publishing(id), send('POST', { digest, notes, personal })),
+  withdraw: (id: string, reason: string) => ask<ThemeDelivery>(publishing(id, '/withdraw'), send('POST', { reason })),
+  file: async ({ digest }: ThemeSubmission) => (await reach(`/publishing/files/${digest}`)).blob(),
+  newKey: () => ask<unknown>('/publishing/key/replace', send('POST')),
 };
 
 export const usable = (theme: InstalledTheme) => Boolean(theme.look) && !theme.withdrawn;

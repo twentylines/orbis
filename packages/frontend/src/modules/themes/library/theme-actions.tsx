@@ -1,6 +1,6 @@
 import { formatMessage } from '@runtipi/common/schemas/theme/messages';
 import { IconDots } from '@tabler/icons-react';
-import { useRef, useState, type RefObject } from 'react';
+import { Suspense, useRef, useState, type RefObject } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
@@ -8,6 +8,7 @@ import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogCont
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { createLazy, useOpenedOnce } from '@/lib/lazy-component';
 import {
   themeRequests,
   usable,
@@ -15,10 +16,15 @@ import {
   useShownTheme,
   useStoreThemes,
   useThemeChanges,
+  useThemePublishing,
   type InstalledTheme,
   type StoreTheme,
 } from './themes-api';
 
+const publishDialog = createLazy(
+  () => import('./theme-publish'),
+  ({ PublishTheme }) => PublishTheme,
+);
 export type Choice = [label: string, run: () => void];
 export type AnyTheme = InstalledTheme | StoreTheme;
 export const inStore = (theme: AnyTheme): theme is StoreTheme => 'newest' in theme;
@@ -34,6 +40,14 @@ export function useThemeActions() {
   const [removal, setRemoval] = useState<{ theme: InstalledTheme; open: boolean } | null>(null);
   const anchor = useRef<HTMLButtonElement | null>(null);
   const manage = installed.data?.manage === true;
+  const publishing = useThemePublishing(manage).data;
+  const [sharing, setSharing] = useState<{ id: string; name: string; way: 'publish' | 'withdraw'; open: boolean } | null>(null);
+  const shared = useOpenedOnce(sharing !== null);
+  const isPublic = (id: string) => publishing?.themes.some((one) => one.id === id && one.versions.some(({ withdrawn }) => !withdrawn));
+  const share = ({ id, name }: AnyTheme, way: 'publish' | 'withdraw') => {
+    setMessage('');
+    setSharing({ id, name, way, open: true });
+  };
   const close = () => setRemoval((current) => current && { ...current, open: false });
   const change = async (name: string, action: () => Promise<unknown>, done: string) => {
     setMessage('');
@@ -58,26 +72,36 @@ export function useThemeActions() {
       () => void update(theme, using).then((done) => done && setMessage(`${theme.name} was updated.`)),
     ];
   };
+  const withdrawal = (theme: AnyTheme): Choice[] => (isPublic(theme.id) ? [['Withdraw', () => share(theme, 'withdraw')]] : []);
   const restFor = (theme: AnyTheme, menu: RefObject<HTMLButtonElement | null>): Choice[] =>
-    inStore(theme) || !manage
-      ? []
-      : [
-          ...(theme.source === 'file' ? [['Download', () => void run('download', () => themeRequests.download(theme))] as Choice] : []),
-          [
-            'Remove',
-            () => {
-              anchor.current = menu.current;
-              setMessage('');
-              setRemoval({ theme, open: true });
-            },
-          ],
-        ];
+    manage
+      ? inStore(theme)
+        ? withdrawal(theme)
+        : [
+            ...(theme.source === 'file' && publishing?.available ? [['Publish', () => share(theme, 'publish')] as Choice] : []),
+            ...withdrawal(theme),
+            ...(theme.source === 'file' ? [['Download', () => void run('download', () => themeRequests.download(theme))] as Choice] : []),
+            [
+              'Remove',
+              () => {
+                anchor.current = menu.current;
+                setMessage('');
+                setRemoval({ theme, open: true });
+              },
+            ],
+          ]
+      : [];
   /** Why a theme cannot be used, or that a newer version waits. */
   const noticeFor = (theme: AnyTheme) => {
     if (inStore(theme)) return theme.problem;
     if (theme.withdrawn)
       return shown?.id === theme.id ? `Withdrawn. ${theme.withdrawn} Select “Use Default” to switch now.` : `Switched off: ${theme.withdrawn}`;
-    return theme.problem ?? (theme.update && shown?.id === theme.id ? `Version ${theme.update.version} is ready.` : null);
+    if (theme.problem) return theme.problem;
+    const asked = publishing?.waiting.find(({ id }) => id === theme.id);
+    if (asked) return `${asked.by} asks to publish it.`;
+    const sent = publishing?.sent.find(({ id, action }) => id === theme.id && action === 'publish');
+    if (sent) return `Version ${sent.versions[0]} waits for the theme store.`;
+    return theme.update && shown?.id === theme.id ? `Version ${theme.update.version} is ready.` : null;
   };
   const said = problem ? (
     <InlineFeedback>
@@ -91,36 +115,52 @@ export function useThemeActions() {
     </InlineFeedback>
   ) : null;
   const question = (
-    <Dialog modal={false} open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
-      {removal ? (
-        <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning">
-          <DialogHeader>
-            <DialogTitle>Remove {removal.theme.name}?</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>Everybody who uses it gets the Default look.</DialogDescription>
-          <ActionConfirmationChoices
-            confirmLabel="Remove"
-            cancelLabel="Cancel"
-            onCancel={close}
-            onConfirm={() => {
-              close();
-              const { theme } = removal;
-              void change(
-                `remove ${theme.id}`,
-                async () => {
-                  if (shown?.id === theme.id) {
-                    const { returnToOrbis } = await import('../loader/theme-loader');
-                    if (!(await returnToOrbis())) throw new Error('Nothing was removed.');
-                  }
-                  await themeRequests.remove(theme.id);
-                },
-                `${theme.name} was removed.`,
-              );
+    <>
+      <Dialog modal={false} open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
+        {removal ? (
+          <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning">
+            <DialogHeader>
+              <DialogTitle>Remove {removal.theme.name}?</DialogTitle>
+            </DialogHeader>
+            <DialogDescription>Everybody who uses it gets the Default look.</DialogDescription>
+            <ActionConfirmationChoices
+              confirmLabel="Remove"
+              cancelLabel="Cancel"
+              onCancel={close}
+              onConfirm={() => {
+                close();
+                const { theme } = removal;
+                void change(
+                  `remove ${theme.id}`,
+                  async () => {
+                    if (shown?.id === theme.id) {
+                      const { returnToOrbis } = await import('../loader/theme-loader');
+                      if (!(await returnToOrbis())) throw new Error('Nothing was removed.');
+                    }
+                    await themeRequests.remove(theme.id);
+                  },
+                  `${theme.name} was removed.`,
+                );
+              }}
+            />
+          </AnchoredDialogContent>
+        ) : null}
+      </Dialog>
+      {shared && sharing ? (
+        <Suspense>
+          <publishDialog.Component
+            {...sharing}
+            open={visible && sharing.open}
+            key={`${sharing.way} ${sharing.id}`}
+            publishing={publishing}
+            onClose={(done) => {
+              if (done) setMessage(done);
+              setSharing((current) => current && { ...current, open: false });
             }}
           />
-        </AnchoredDialogContent>
+        </Suspense>
       ) : null}
-    </Dialog>
+    </>
   );
   return { installed, store, shown, manage, busy, run, use, change, problem, said, message, setMessage, mainFor, restFor, noticeFor, question };
 }

@@ -1,0 +1,105 @@
+body .theme-publish.orbis-dialog-content :is(.modal-header, .modal-footer) {
+  padding-inline: var(--orbis-dialog-gutter);
+}
+.theme-publish.orbis-dialog-content[data-size="xl"] {
+  max-width: 1040px;
+}
+.theme-publish-body[data-pictures] {
+  grid-template-columns: minmax(0, 1.5fr) minmax(16rem, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+.theme-publish-words {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  font-size: 0.875rem;
+  line-height: 1.5;
+}
+.theme-publish-words :is(p, dl, dd, ul, ol) {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.theme-publish-words dl {
+  display: grid;
+  gap: 10px;
+}
+.theme-publish-words dl > div {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  align-items: baseline;
+}
+.theme-publish-words :is(dt, small, .theme-publish-hint, details p) {
+  color: var(--desktop-muted);
+  font-size: inherit;
+  font-weight: 400;
+}
+.theme-publish-words dd {
+  font-weight: 650;
+}
+.theme-publish-words dd > small {
+  margin-inline-start: 6px;
+}
+.theme-publish-notes {
+  display: grid;
+  gap: 8px;
+}
+.theme-publish-notes > .form-label {
+  margin: 0;
+}
+.theme-publish-notes > textarea {
+  resize: vertical;
+}
+.theme-publish-warning {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-warning) 14%, transparent);
+}
+.theme-publish-warning > p {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 10px;
+}
+.theme-publish-warning > p > svg {
+  height: 1lh;
+  color: var(--desktop-warning);
+}
+.theme-publish-warning .orbis-checkbox {
+  margin: 0;
+}
+.theme-publish-words ol {
+  display: grid;
+  gap: 10px;
+  padding-inline-start: 1.25rem;
+}
+.theme-publish-words summary {
+  width: fit-content;
+  font-weight: 650;
+  cursor: pointer;
+}
+.theme-publish-words details > :not(summary) {
+  margin-top: 10px;
+}
+.theme-publish-words ul {
+  display: grid;
+  gap: 6px;
+  max-height: 14rem;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+.theme-publish-words li:has(> small) {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.theme-publish-words li > small {
+  flex: none;
+}
+@media (max-width: 760px) {
+  .theme-publish-body[data-pictures] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
