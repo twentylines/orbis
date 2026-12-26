@@ -161,12 +161,15 @@ body:has(.orbis-theme) .orbis-dialog-content.docker-app-removal[data-presentatio
   outline: 2px solid var(--desktop-focus);
   outline-offset: -3px;
 }
-.docker-app-removal .docker-app-removal-summary {
+.orbis-dialog-content.docker-app-removal .docker-app-removal-summary {
   padding: 0;
   border: 0;
 }
 .docker-app-review-body {
   margin-top: 24px;
+}
+.docker-app-review-body > .workspace-message {
+  margin: 0 0 24px;
 }
 .docker-app-reviewed + .docker-app-reviewed {
   margin-top: 24px;

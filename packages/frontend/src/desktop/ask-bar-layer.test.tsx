@@ -6,6 +6,7 @@ import { AskBarLayer } from './ask-bar-layer';
 const state = vi.hoisted(() => ({ ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
 vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
 vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
+vi.mock('@/modules/ask/ask-watch', () => ({ useWatched: () => ({ watchers: [], asking: [] }) }));
 vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
@@ -36,7 +37,7 @@ const layer = (first?: string) => (
     <AskBarLayer
       {...{
         first,
-        resumes: undefined,
+        resumes: { all: [], checked: 0, first: undefined },
         open: true,
         onOpen: vi.fn(),
         onClose: vi.fn(),

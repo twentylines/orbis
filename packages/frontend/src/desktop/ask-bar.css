@@ -19,6 +19,8 @@
   --ask-bounce: var(--orbis-bounce);
   /* The text of the field and of the rows starts in one column. */
   --ask-text: 64px;
+  /* So do the marks, the icons of the rows and the conversation. */
+  --ask-edge: 20px;
   position: fixed;
   inset: 0;
   z-index: 101;
@@ -55,7 +57,10 @@
 }
 .ask-layer[data-open] .ask-glide {
   border-color: rgb(255 255 255 / 8%);
-  transition: border-color 200ms ease;
+  background: transparent;
+  transition:
+    border-color 200ms ease,
+    background-color 200ms ease;
 }
 .ask-rest {
   position: absolute;
@@ -82,6 +87,8 @@
   position: absolute;
   top: calc((var(--bar-height) - var(--mark-size)) / 2);
   left: var(--mark-left);
+  /* Its drawing begins at 3 of 28. */
+  translate: calc((var(--ask-edge) - var(--mark-size) * 3 / 28 - var(--mark-left)) * var(--ask-left, 0));
 }
 .ask-bar-mark[data-new] {
   opacity: clamp(0, var(--ask-left, 0), 1);
@@ -92,7 +99,7 @@
   inset: 0;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   padding: 0 var(--field-inset) 0 var(--ask-text);
   opacity: clamp(0, (var(--ask-left, 0) - 0.35) / 0.55, 1);
 }
@@ -182,11 +189,25 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 0 11px;
+  min-width: 0;
+  padding: 0 8px;
   background: none;
   font-size: 0.875rem;
   font-weight: 600;
   white-space: nowrap;
+}
+.ask-pick > svg,
+.ask-pick .ask-provider {
+  flex: none;
+}
+.ask-pick-model {
+  display: flex;
+  gap: 0.28em;
+}
+.ask-pick-model > span {
+  max-width: 13em;
+  overflow-x: clip;
+  text-overflow: ellipsis;
 }
 .ask-pick:disabled {
   opacity: 0.5;
@@ -194,15 +215,21 @@
 .ask-pick:enabled:is(:hover, [aria-expanded="true"]) {
   background: color-mix(in srgb, var(--desktop-chrome-ink) 13%, transparent);
 }
-.ask-pick > :is(span, em),
+.ask-pick :is(.ask-pick-model > span, em),
 .ask-context-more :is(small, button),
 .ask-context > button > span {
   text-box: trim-both cap alphabetic;
 }
 .ask-pick em {
-  color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
+  color: color-mix(in srgb, var(--desktop-chrome-ink) 68%, transparent);
   font-style: normal;
-  font-weight: 550;
+  transition: color 200ms ease;
+}
+.ask-pick:is(:hover, [aria-expanded="true"]) em {
+  color: color-mix(in srgb, var(--desktop-chrome-ink) 86%, transparent);
+}
+.ask-pick > em {
+  margin-inline-start: 7px;
 }
 .ask-pick > svg {
   color: var(--orbis-chrome-muted, var(--desktop-chrome-ink));
@@ -219,7 +246,7 @@
   flex: none;
   align-items: center;
   height: 40px;
-  margin-inline-end: -4px;
+  margin-inline-end: -8px;
   border-radius: 13px;
   color: var(--desktop-chrome-ink);
   font-size: 0.875rem;
@@ -242,7 +269,7 @@
   align-items: center;
   gap: 8px;
   height: 40px;
-  padding: 0 10px;
+  padding: 0 8px;
   border-radius: 13px;
   font-variant-numeric: tabular-nums;
 }
@@ -379,10 +406,14 @@
   position: relative;
   padding: 8px;
 }
+.ask-content > .ask-chat {
+  padding-inline: 12px;
+  padding-block-end: 12px;
+}
 .ask-tools {
   position: absolute;
   top: var(--ask-tools, 16px);
-  left: 18px;
+  left: var(--ask-edge);
   z-index: 1;
   display: flex;
   gap: 6px;
@@ -418,7 +449,7 @@
   .ask-query:has(+ [data-open]) > input::placeholder {
     opacity: 0;
   }
-  .ask-pick :is(em, .ask-pick-name) {
+  .ask-pick :is(em, .ask-pick-model) {
     display: none;
   }
   .ask-query {

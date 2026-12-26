@@ -155,11 +155,11 @@ export class AppLifecycleCommandFactory {
       case 'install':
         return new InstallAppCommand(this.moduleRef, this.docker, eventData.requestId, ownership);
       case 'start':
-        return new StartAppCommand(this.moduleRef, this.docker);
+        return new StartAppCommand(this.moduleRef, this.docker, eventData.requestId);
       case 'stop':
         return new StopAppCommand(this.moduleRef, this.docker);
       case 'restart':
-        return new RestartAppCommand(this.moduleRef, this.docker);
+        return new RestartAppCommand(this.moduleRef, this.docker, eventData.requestId);
       case 'uninstall':
         return new UninstallAppCommand(this.moduleRef, this.docker, eventData.removeBackups ?? false);
       case 'reset':

@@ -14,7 +14,8 @@ import { ToolError } from '../agent-access/agent-input';
 import type { InsideTool } from './assistant-dialog';
 import { appFile } from './assistant-files';
 import { appRequest, endpoints, select, type Input } from './assistant-network';
-import { serverCommand } from './assistant-host';
+import { commandPlan, repairFiles } from './assistant-command';
+import { HostProblem, serverCommand } from './assistant-host';
 import { dangerousRequest } from './assistant-policy';
 import type { Secrets } from './assistant-secrets';
 
@@ -65,9 +66,20 @@ export const appTools: Record<string, InsideTool> = {
     required: ['app', 'command'],
   },
   run_on_server: {
-    description: `Run a root command on the server through the Host. Never change Orbis itself, accounts or security controls. ${commands}`,
-    input: command,
-    required: ['command'],
+    description: `Run an exact non-interactive command on this server. Start with read, e.g. ss -lntup, journalctl -n 50 or systemctl status SERVICE. Run systemctl alone. For service changes use systemctl --show-transaction restart NAME.service (or start, stop, reload) so Orbis can identify the queued job. Repair supports start, stop, reload or restart of one ordinary service, or writes to one listed file (set file, redirect directly, no rename, 64 KiB maximum, shell stops on errors). Keeps the last 20 file backups in total. Root requires Full access, Commands as root and individual approval in Ask Orbis. No network, Docker socket, Orbis data or power controls. Use app tools for containers. ${commands}`,
+    input: {
+      ...command,
+      access: { type: 'string', enum: ['read', 'repair', 'root'] },
+      reason: { type: 'string', pattern: '\\S', maxLength: 320 },
+      changes: {
+        type: 'string',
+        pattern: '\\S',
+        maxLength: 512,
+        description: 'Required for repair and root. Describe the expected change and risks.',
+      },
+      file: { type: 'string', enum: repairFiles },
+    },
+    required: ['command', 'access', 'reason'],
   },
 };
 export const isAppTool = (tool: string) => Object.hasOwn(appTools, tool);
@@ -81,7 +93,8 @@ export const appTitles: Record<string, string> = {
   list_app_files: 'List files',
   write_app_file: 'Write app file',
   run_in_app: 'Run in app',
-  run_on_server: 'Run as root on server',
+  run_on_server: 'Run a server command',
+  disk_overview: 'Disks and partitions',
 };
 export function commandCode(input: Input) {
   if (input.command) return String(input.command) + (input.stdin === undefined ? '' : `\n\nStandard input:\n${input.stdin}`);
@@ -159,6 +172,7 @@ export class AppTools {
     private readonly settings?: { localDomain?: string; sslPort?: number },
   ) {}
   async plan(tool: string, input: Input, api: AgentApi, stop: AbortSignal): Promise<Plan> {
+    if (tool === 'run_on_server') return commandPlan(input);
     const signal = AbortSignal.any([stop, AbortSignal.timeout(15_000)]);
     if (
       typeof input.command === 'string' &&
@@ -168,11 +182,6 @@ export class AppTools {
         ))
     )
       throw new ToolError('Use stdin for private values. Server accounts and Orbis controls are protected.');
-    if (tool === 'run_on_server') {
-      if (!process.env.ORBIS_HOST_SOCKET?.startsWith('/'))
-        throw new ToolError('The Orbis host service is not connected. Use get_server for diagnostics.');
-      return { targets: [], effects: [{ label: 'Access', value: 'Root on the server' }] };
-    }
     const app = String(input.app);
     const found = await interruptible(signal, () => readApp(api, app));
     if (!found.app || found.info.urn !== app || found.app.status === 'missing') throw new ToolError('Install this app first.');
@@ -196,7 +205,7 @@ export class AppTools {
   }
 
   async run(tool: string, input: Input, api: AgentApi, secrets: Secrets, stop: AbortSignal, confirmed?: Plan) {
-    const signal = AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
+    const signal = tool === 'run_on_server' ? stop : AbortSignal.any([stop, AbortSignal.timeout(Number(input.timeout ?? 30) * 1000 + 1000)]);
     const release = enterBackupMutation('assistant app tool');
     if (!release) throw new ToolError('Orbis is finishing another operation. Try again shortly.');
     let leave: (() => Promise<void>) | undefined;
@@ -258,10 +267,12 @@ export class AppTools {
       if (tool !== 'app_request') throw new ToolError('Unknown app operation.');
       return await appRequest(place, input, secrets.cookies(`${app}/${found.app.id}/${found.app.createdAt}`), signal);
     } catch (error) {
+      if (error instanceof HostProblem) throw error;
       if (signal.aborted)
         throw new ToolError(
           stop.aborted ? 'Stopped. Check the target before trying again.' : 'The operation timed out. Check the target before trying again.',
         );
+      if (tool === 'run_on_server') throw new HostProblem('The Host did not confirm the result. Check the server before trying again.');
       if (error instanceof AppHeldException) throw new ToolError(error.message);
       if (error instanceof ToolError) throw error;
       throw new ToolError('The operation did not finish. Check the service, path and port.');

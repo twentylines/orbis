@@ -155,6 +155,8 @@ type RequestRecord = {
   generation: string | null;
   selection: string | null;
   fields: string | null;
+  reset: string | null;
+  workspace: string | null;
 };
 const requests: RequestRecord[] = [];
 let server = structuredClone(defaultDesktopPreferences);
@@ -207,6 +209,8 @@ Object.assign(globalThis, {
       generation: new Headers(init?.headers).get('X-Orbis-Reset-Generation'),
       selection: new Headers(init?.headers).get('X-Orbis-Unsplash-Selection'),
       fields: new Headers(init?.headers).get('X-Orbis-Preference-Fields'),
+      reset: new Headers(init?.headers).get('X-Orbis-Preference-Reset'),
+      workspace: new Headers(init?.headers).get('X-Orbis-Workspace-Revision'),
     };
     requests.push(r);
     const result = intercept?.(r);
@@ -632,6 +636,34 @@ const scenarios: Record<string, () => Promise<void>> = {
       await Bun.sleep(350);
     });
     expect(server.density).toBe('comfortable');
+  },
+  'failed-save-of-others': async () => {
+    const failures = [
+      () => Promise.resolve(new Response('', { status: 400 })),
+      () => Promise.resolve(new Response('', { status: 502 })),
+      () => Promise.reject(new Error('Nothing arrived.')),
+    ];
+    for (const [at, failure] of failures.entries()) {
+      intercept = (request) => (request.method === 'PUT' ? failure() : undefined);
+      await act(async () => {
+        await expect(controls.commit({ serverName: `Mine ${at}` })).rejects.toThrow();
+      });
+      intercept = undefined;
+      server = { ...server, serverName: `Theirs ${at}` };
+      await act(async () => {
+        await controls.commit({ density: at % 2 ? 'comfortable' : 'compact' });
+      });
+      expect(puts().at(-1)?.fields).toBe('density');
+      expect(server.serverName).toBe(`Theirs ${at}`);
+    }
+  },
+  'said-with-a-save': async () => {
+    await act(async () => {
+      await controls.commit({ workspace: { ...controls.preferences.workspace, showAllApps: true } }, {}, 'seen');
+    });
+    expect(puts().at(-1)).toMatchObject({ fields: 'workspace.showAllApps', workspace: 'seen', reset: null });
+    await act(async () => controls.reset());
+    expect(puts().at(-1)).toMatchObject({ fields: null, workspace: null, reset: 'all' });
   },
   'two-clients-reset': async () => {
     await act(async () => {

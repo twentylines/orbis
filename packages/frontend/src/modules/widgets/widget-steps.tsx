@@ -38,11 +38,14 @@ export function useWidgetSteps(first?: WidgetStep) {
 export function WidgetSteps({
   steps,
   onLeave,
+  onUse,
   digest,
 }: {
   digest?: string | undefined;
   steps: ReturnType<typeof useWidgetSteps>;
   onLeave: (used: boolean) => void;
+  /** Runs right before the widget is approved, and can refuse it. */
+  onUse?: () => Promise<void>;
 }) {
   const { step, go, openFiles, error, refresh, used } = steps;
   return (
@@ -69,6 +72,7 @@ export function WidgetSteps({
         <WidgetReview
           digest={digest}
           id={step.id}
+          onUse={onUse}
           onEdit={() => openFiles(() => loadFiles(step.id, 'draft'))}
           onDone={() => {
             used(step.id);

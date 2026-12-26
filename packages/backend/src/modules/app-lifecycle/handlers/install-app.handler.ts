@@ -1,3 +1,5 @@
+import { releasePorts } from '../../docker/published-ports';
+import { AppPorts } from '../services/app-ports';
 import { hasPendingDockerAdoption } from '../../docker-apps/docker-adoption-journal';
 import { readFreshInstallResult } from '../install-result';
 import { requestInputHash } from '../commands/update-app-command';
@@ -11,7 +13,7 @@ import { AsyncMutex } from '@/utils/mutex/async-mutex';
 import { APP_ASYNC_MUTEX } from '@/utils/mutex/mutex.module';
 import { AppStoreRepository, appStoreIdentity } from '@/modules/app-stores/app-store.repository';
 import { appStoreLockKey } from '@/modules/app-stores/app-store-lock';
-import { ConflictException, HttpStatus, Inject, Injectable } from '@nestjs/common';
+import { ConflictException, HttpStatus, Inject, Injectable, Optional } from '@nestjs/common';
 import type { AppUrn } from '@runtipi/common/types';
 import { type } from 'arktype';
 import { AppsRepository, newInstallation, type InstallAppReservation } from '../../apps/apps.repository';
@@ -66,6 +68,7 @@ export class InstallAppHandler {
     private readonly config: ConfigurationService,
     private readonly logger: LoggerService,
     private readonly jobs: AppJobService,
+    @Optional() private readonly ports?: AppPorts,
   ) {}
 
   async execute(appUrn: AppUrn, params?: InstallAppParams): Promise<HandlerResult> {
@@ -93,7 +96,10 @@ export class InstallAppHandler {
       await this.forgetOrphan(appUrn);
       await this.requireNoInstallHold(appUrn);
       const request = { requestId, owner: this.owner, skipRun };
-      const createdApp = await this.reserveApp(appUrn, parsedForm, request, params);
+      const createdApp = await this.reserveApp(appUrn, parsedForm, request, params).catch((error) => {
+        releasePorts(requestId);
+        throw error;
+      });
       if (!createdApp) return await this.appState.start(appUrn, { requestId, ...origin });
 
       const finished = this.appEventsQueue
@@ -116,7 +122,7 @@ export class InstallAppHandler {
         })
         .catch(() => this.statusManager.emitEvent({ appUrn, event: 'install_error', error: 'The app install outcome could not be confirmed.' }));
 
-      return { requestId, finished };
+      return { requestId, finished: finished.finally(() => releasePorts(requestId)) };
     } finally {
       releaseApp?.();
       release();
@@ -319,6 +325,7 @@ export class InstallAppHandler {
           if (app.migrationsBaselined) throw new ConflictException('Review the existing app storage before installing this app again.');
           const appInfo = await this.marketplaceService.getAppInfoFromAppStoreOrInstalled(appUrn);
           if (!appInfo) throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
+          await this.ports?.choose(appUrn, appInfo, parsedForm, 'install', request.requestId);
           await this.validationService.validateInstallSettings(appUrn, appInfo, parsedForm, app.id);
           return await reserveInstallRequest(this.config.get('directories').dataDir, appUrn, request, async () => {
             const reserved = await this.appRepository.reserveCustomDraft(app, {
@@ -369,6 +376,7 @@ export class InstallAppHandler {
         throw new TranslatableError('APP_ERROR_APP_NOT_FOUND', { id: appUrn }, HttpStatus.NOT_FOUND);
       }
 
+      await this.ports?.choose(appUrn, appInfo, parsedForm, 'install', request.requestId);
       await this.validationService.validateInstallSettings(appUrn, appInfo, parsedForm);
 
       return await reserveInstallRequest(this.config.get('directories').dataDir, appUrn, request, () =>

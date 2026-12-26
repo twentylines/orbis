@@ -142,7 +142,7 @@ beforeEach(() => {
       );
       return Response.json(status);
     }
-    if (url === '/api/assistant/running') return Response.json({ conversation: running });
+    if (url === '/api/assistant/running') return Response.json({ conversations: running ? [running] : [] });
     if (url === '/api/assistant') {
       await slow;
       return Response.json(status);
@@ -245,6 +245,19 @@ it('sends an error once, in a conversation of its own, and keeps what was being 
   await waitFor(() => expect(streams).toHaveLength(2));
   press();
   expect(sent('POST', '/messages')).toHaveLength(2);
+});
+
+it('asks about every change after an error, whatever was allowed before, and tells two tasks with the same error apart', async () => {
+  status = { ...status, mode: 'full', allowsFull: true };
+  show();
+  await waitFor(() => expect(screen.getByRole('button', { name: /^Model/ })).toBeEnabled());
+  const press = (taskId: string) => act(() => fillAskWindow('Port in use', { report: { action: 'Install Immich', taskId } }));
+  press('t1');
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(1));
+  await waitFor(() => expect(streams).toHaveLength(1));
+  press('t2');
+  await waitFor(() => expect(sent('POST', '/messages')).toHaveLength(2));
+  for (const [, init] of sent('POST', '/messages')) expect(JSON.parse(String(init?.body)).mode).toBe('ask');
 });
 
 it('takes a question during an answer, and follows it when the server sends it', async () => {

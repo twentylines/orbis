@@ -7,7 +7,8 @@ import type { WidgetPlacesService } from './widget-places.service';
 
 const pieceBytes = 4 * 1024 * 1024;
 const stateSchema = type({
-  formatVersion: '1',
+  /** The published build passes over 2. It would take all widgets away for a backup that has none. */
+  formatVersion: '1 | 2',
   /** The contents below as JSON, cut into pieces. */
   pieces: type(SHA256).array().atMostLength(24),
   /** How many widgets and places somebody finds in there. */
@@ -51,7 +52,7 @@ export async function exportWidgets(
     pieces.push(id);
     assets.set(id, data);
   }
-  return { state: { formatVersion: 1, pieces, items }, assets: [...assets].map(([id, data]) => ({ id, data })) };
+  return { state: { formatVersion: items ? 1 : 2, pieces, items }, assets: [...assets].map(([id, data]) => ({ id, data })) };
 }
 
 function goodPlaces(saved: Record<string, unknown>): StoredWidgetPlaces['places'] {

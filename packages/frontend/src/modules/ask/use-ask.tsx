@@ -95,7 +95,7 @@ export function useAsk({
   const { rows: found, asks, pending, nameOf, launchOf, appPath } = useAskRows(text, scope, open && view === 'search', open && view === 'chat');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
-  const { deciding, setBusy, decide, answer } = useDecisions(id, conversation);
+  const { deciding, setBusy, decide, claim, answer } = useDecisions(id, conversation);
   const status = useQuery({ ...assistantStatus, enabled: open && ai, staleTime: 30_000 });
   const list = useQuery({
     queryKey: listKey,
@@ -137,7 +137,6 @@ export function useAsk({
 
   const messages = data?.messages ?? [];
   const queued = data?.queued ?? [];
-  const mode = wishedMode ?? data?.mode ?? status.data?.mode ?? last?.mode ?? 'ask';
   const ask = useMutation({
     meta: { invalidates: false },
     mutationFn: async ({ question, conversation: into, context }: Question) => {
@@ -149,7 +148,7 @@ export function useAsk({
           program: choice.program.id,
           model: choice.model.id,
           effort: choice.effort,
-          mode: context ? (wishedMode ?? status.data?.mode ?? 'ask') : mode,
+          mode: context ? 'ask' : mode,
           text: question,
         },
         timeout: 30_000,
@@ -172,6 +171,8 @@ export function useAsk({
       void client.invalidateQueries({ queryKey: assistantKey });
     },
   });
+  // An error can hold words of an app, so its conversation starts with the mode that asks about everything.
+  const mode = wishedMode ?? data?.mode ?? (ask.variables?.context && !id ? 'ask' : (status.data?.mode ?? last?.mode ?? 'ask'));
   const stop = useMutation({
     meta: { invalidates: false },
     mutationFn: () => requestJson(`/api/assistant/conversations/${id}/stop`, { method: 'POST', timeout: 20_000, refused }),
@@ -310,17 +311,18 @@ export function useAsk({
     );
   };
 
-  const reported = useRef<{ question: string; id?: string }>(undefined);
+  const reported = useRef<{ key: string; id?: string }>(undefined);
   const [due, setDue] = useState<Question>();
   /** Sends an error in a conversation of its own. Pressed again while the answer is written, it only goes back there. */
   const report = (question: string, context: AssistantReport) => {
     const { current: before } = reported;
+    const key = JSON.stringify([question, context.app, context.taskId, context.page]);
     const known = before?.id && client.getQueryData<AssistantConversation>([...assistantKey, 'conversation', before.id]);
-    if (before?.question === question && (!before.id || (known && known.messages.at(-1)?.state === 'running'))) {
+    if (before?.key === key && (!before.id || (known && known.messages.at(-1)?.state === 'running'))) {
       if (before.id && before.id !== id) openConversation(before.id);
       return;
     }
-    reported.current = { question };
+    reported.current = { key };
     setDue({ question, context });
   };
   // biome-ignore lint/correctness/useExhaustiveDependencies: It goes out once, as soon as there is somebody to ask.
@@ -328,6 +330,7 @@ export function useAsk({
     if (!due || ask.isPending || !(choice || missing)) return;
     setDue(undefined);
     fresh();
+    setWishedMode(undefined);
     setView('chat');
     if (choice) {
       setSent({ text: due.question, from: 0 });
@@ -533,6 +536,7 @@ export function useAsk({
     takeBack: (message: AssistantQueued) => release.mutate({ message, how: 'remove' }),
     deciding,
     decide: (action: AssistantAction, confirm: boolean, always?: boolean) => decide.mutate({ action, confirm, always }),
+    claim,
     answer,
     reveal,
     mode,

@@ -56,7 +56,7 @@ const extras: { right: Right; field: string; label: string; hint: string; onlyFu
     right: 'server-commands',
     field: 'serverCommands',
     label: 'Run commands on this server',
-    hint: 'Runs them as administrator, so it can change anything.',
+    hint: 'Can inspect the server, repair supported files and restart services. Full root commands require Ask Orbis.',
     onlyFull: true,
   },
 ];

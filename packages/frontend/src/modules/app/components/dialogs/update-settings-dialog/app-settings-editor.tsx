@@ -1,3 +1,6 @@
+import { portChanges } from '@/desktop/port-changes';
+import { isTaskHistory } from '@/desktop/tasks-validators';
+import { readJson } from '@/lib/dashboard-json';
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import { useChangedElsewhere } from '@/desktop/changed-elsewhere';
 import { useUnsavedWork } from '@/desktop/page-frame';
@@ -54,8 +57,13 @@ export function AppSettingsEditor({
   const updateConfig = useMutation({
     meta: { invalidates: appDetailsChanged(info.urn) },
     ...updateAppSettingsMutation(),
-    onSuccess: () => {
-      toast.success(t('APP_UPDATE_CONFIG_SUCCESS'));
+    onSuccess: async (saved) => {
+      const history =
+        saved?.requestId &&
+        (await readJson('/api/tasks', AbortSignal.timeout(650), 'Task history is unavailable', 'no-store').catch(() => undefined));
+      const task = isTaskHistory(history) && history.tasks.find((item) => item.id === saved.requestId && item.appUrn === info.urn);
+      const notice = task && portChanges(task.portChanges, info.name);
+      toast.success([t('APP_UPDATE_CONFIG_SUCCESS'), notice].filter(Boolean).join(' '));
       onSaved();
     },
   });

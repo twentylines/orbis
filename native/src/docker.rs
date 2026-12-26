@@ -63,6 +63,10 @@ fn taken_port(message: &str) -> Option<u16> {
     }
     let start = [
         "failed to bind host port for ",
+        "failed to bind host port ",
+        "listen udp4 ",
+        "listen udp6 ",
+        "listen udp ",
         "Bind for ",
         "listen tcp4 ",
         "listen tcp6 ",
@@ -171,6 +175,10 @@ impl Docker {
     pub fn log_driver(&self) -> Option<String> {
         let info = self.get("/info", 20).ok()?;
         info["LoggingDriver"].as_str().map(str::to_owned)
+    }
+
+    pub(crate) fn running(&self) -> io::Result<Value> {
+        self.get("/containers/json", 1)
     }
 
     pub fn list(&self) -> io::Result<Vec<Container>> {

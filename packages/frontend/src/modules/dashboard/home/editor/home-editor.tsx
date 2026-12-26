@@ -23,7 +23,7 @@ import { contentOf, watchTiles } from '../home-room';
 import { createFrames } from './frames';
 import { type AppChoice, type DrawerHandle, type DrawerPlace, HomeDrawer, type Piece } from './home-drawer';
 import { appEntry, createHomeGestures, glideApps, type HomeGestures, type HomeModel, type Offer, type Target, without } from './home-gestures';
-import { type HalfSaved, keepDraft, type SavedHome, textOf, useHomeSave } from './home-save';
+import { changedMeanwhile, type HalfSavedHome, keepDraft, type SavedHome, textOf, useHomeSave, wasRefused } from './home-save';
 import { createHomeStage, type HomeStage } from './home-stage';
 import { useHomeKeys } from './home-keys';
 import { type Choice, TileBar, type TileTools } from './tile-bar';
@@ -79,7 +79,7 @@ export function HomeEditor(props: HomeEditorProps) {
   const cancel = useRef<HTMLButtonElement>(null);
   const now = useRef(draft);
   const base = useRef(saved);
-  const half = useRef<HalfSaved>(undefined);
+  const half = useRef<HalfSavedHome>({});
   /** While Home is saved, nothing may change that the save would not know about. */
   const locked = useRef(false);
   const [past, setPast] = useState<HomeDraft[]>(draft === start ? [] : [start]);
@@ -494,9 +494,10 @@ export function HomeEditor(props: HomeEditorProps) {
       setSaving(false);
     }
   };
+  const isHalfSaved = () => Object.keys(half.current).length > 0;
   /** Saving may have stopped between the two places it writes to. */
   const leave = async () => {
-    if (half.current) await save.takeBack(half.current);
+    if (isHalfSaved()) await save.takeBack(half.current);
     if (newer) {
       keep(start);
       show(start);
@@ -509,30 +510,41 @@ export function HomeEditor(props: HomeEditorProps) {
     void hold(leave);
   };
   const finish = async (over = false) => {
-    if (!changed && !half.current) return end('Nothing was changed.');
+    if (!changed && !isHalfSaved()) return end('Nothing was changed.');
     await hold(async () => {
       if (!changed) return leave();
       setWords('Saving Home.');
       const next = savedHome(now.current, view, columns, base.current.places.order);
-      const server = await save.read();
-      const ours = (part: keyof SavedHome) => half.current && textOf(server[part]) === textOf(half.current.sent[part]);
-      const known = (part: keyof SavedHome) => textOf(server[part]) === textOf(base.current[part]) || ours(part);
-      if (!over && !(known('places') && known('workspace'))) {
+      const ask = (server: SavedHome) => {
         setNewer(server);
-        return setReplacing(true);
-      }
-      half.current = {
-        before: {
-          places: ((ours('places') && half.current) || { before: server }).before.places,
-          workspace: ((ours('workspace') && half.current) || { before: server }).before.workspace,
-        },
-        sent: next,
+        setReplacing(true);
       };
-      if (textOf(next.places) !== textOf(server.places)) {
-        await save.sendWidgets(next.places);
-        base.current = { ...server, places: next.places };
+      const server = await save.read();
+      const ours = (part: keyof SavedHome) => half.current[part]?.sent.some((sent) => textOf(sent) === textOf(server[part]));
+      const known = (part: keyof SavedHome) => textOf(server[part]) === textOf(base.current[part]) || ours(part);
+      if (!over && !(known('places') && known('workspace'))) return ask(server);
+      const write = async <Part extends keyof SavedHome>(part: Part, send: () => Promise<unknown>) => {
+        const earlier = half.current;
+        const { before, sent } = (ours(part) && half.current[part]) || { before: server[part], sent: [] };
+        half.current = { ...half.current, [part]: { before, sent: [...sent, next[part]] } };
+        try {
+          await send();
+          half.current = { ...half.current, [part]: { before, sent: [next[part]] } };
+        } catch (error) {
+          if (wasRefused(error)) half.current = earlier;
+          throw error;
+        }
+      };
+      try {
+        if (textOf(next.places) !== textOf(server.places)) {
+          await write('places', () => save.sendWidgets(next.places));
+          base.current = { workspace: server.workspace, places: next.places };
+        }
+        await write('workspace', () => save.sendWorkspace(next.workspace, server));
+      } catch (error) {
+        if (!changedMeanwhile(error)) throw error;
+        return ask(await save.read());
       }
-      await save.sendWorkspace(next.workspace, server.workspace);
       end('Home saved.');
     });
   };
@@ -780,7 +792,7 @@ export function HomeEditor(props: HomeEditorProps) {
         aria-disabled={waiting}
         onClick={() => {
           if (locked.current) return;
-          if (changed || half.current) setAsking(true);
+          if (changed || isHalfSaved()) setAsking(true);
           else end('Nothing was changed.');
         }}
       >

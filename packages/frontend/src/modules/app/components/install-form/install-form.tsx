@@ -1,3 +1,5 @@
+import { portChanges } from '@/desktop/port-changes';
+import { reviewPorts, type PortReview } from './port-review';
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import type { AppContextDto, GetRandomPortResponse } from '@/api-client';
 import { getRandomPortMutation } from '@/api-client/@tanstack/react-query.gen';
@@ -84,6 +86,35 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     } = useForm<FormValues>({
       defaultValues: formDefaults,
     });
+    const submission = React.useRef<AbortController | undefined>(undefined);
+    const [review, setReview] = React.useState<PortReview>({});
+    useEffect(() => {
+      if (targetSettings) return;
+      let timer: ReturnType<typeof setTimeout>;
+      let controller: AbortController | undefined;
+      const check = () => {
+        submission.current?.abort();
+        controller?.abort();
+        clearTimeout(timer);
+        timer = setTimeout(async () => {
+          const current = new AbortController();
+          controller = current;
+          const result = await reviewPorts(info.urn, getValues(), current.signal);
+          if (!current.signal.aborted) setReview(result);
+        }, 180);
+      };
+      check();
+      const subscription = watch(check);
+      return () => {
+        clearTimeout(timer);
+        controller?.abort();
+        submission.current?.abort();
+        subscription.unsubscribe();
+      };
+    }, [info.urn, getValues, watch, targetSettings]);
+    const typed = dirtyFields.port && review.field === 'port' && review.port;
+    const conflict = review.error || (typed ? t('APP_PORT_TRY', { from: getValues('port'), to: typed }) : undefined);
+    const notice = conflict || portChanges(review.notices, info.name, true);
     const edited = Object.keys(dirtyFields).length > 0;
     useEffect(() => onDirtyChange?.(edited), [edited, onDirtyChange]);
     useUnsavedWork(edited && !onDirtyChange && !loading);
@@ -239,7 +270,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       </>
     );
 
-    const validate = (values: FormValues) => {
+    const validate = async (values: FormValues) => {
       const validationErrors = validateAppConfig(values, formFields);
       let focusFirst = true;
 
@@ -251,6 +282,15 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       }
 
       if (Object.keys(validationErrors).length === 0) {
+        if (!targetSettings) {
+          submission.current?.abort();
+          const current = new AbortController();
+          submission.current = current;
+          const checked = await reviewPorts(info.urn, values, current.signal);
+          if (current.signal.aborted) return;
+          setReview(checked);
+          if (checked.error || (dirtyFields.port && checked.field === 'port' && checked.port)) return;
+        }
         onSubmit(values);
       }
     };
@@ -295,6 +335,11 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
         id={formId}
         aria-busy={loading}
       >
+        {notice ? (
+          <p className="form-text mb-4" role={conflict ? 'alert' : 'status'}>
+            {notice}
+          </p>
+        ) : null}
         {requiresAuth ? (
           <p className="form-text mb-4">
             This app uses Orbis sign-in. Access it through a local or public domain. Direct access to the web port is disabled.

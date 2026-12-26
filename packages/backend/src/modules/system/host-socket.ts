@@ -3,6 +3,7 @@ import path from 'node:path';
 
 type Endpoint =
   | '/v1/status'
+  | '/v1/listeners'
   | '/v1/app-windows'
   | '/v1/telemetry'
   | '/v1/processes'
@@ -16,6 +17,7 @@ type Endpoint =
   | '/sentinel/api/v1/system-readings';
 
 const patience: Partial<Record<Endpoint, number>> = {
+  '/v1/listeners': 1200,
   '/sentinel/api/v1/system-readings': 550,
   '/v1/tailscale/status': 6000,
   '/v1/tailscale/apps': 20_000,

@@ -485,6 +485,11 @@
   border-radius: 14px;
   background: color-mix(in srgb, currentColor 12%, transparent);
 }
+@media (min-width: 761px) {
+  .desktop-os-operation > .system-update-progress:not([data-state="failed"], [data-state="interrupted"]) .host-job-icon {
+    margin-inline: 7px;
+  }
+}
 .system-update-progress:is([data-state="failed"], [data-state="interrupted"]) .host-job-icon {
   color: var(--desktop-negative);
 }
@@ -1104,7 +1109,7 @@ p.desktop-host-package-versions {
 .desktop-critical-update {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 12px 16px;
   min-width: 0;
 }
 .desktop-update-app-info {

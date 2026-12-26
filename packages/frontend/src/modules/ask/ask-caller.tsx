@@ -1,4 +1,4 @@
-import { Suspense, useState } from 'react';
+import { Suspense } from 'react';
 import { createLazy } from '@/lib/lazy-component';
 import { useLookedAt } from './ask-window';
 import { useResumes } from './use-resumes';
@@ -8,15 +8,14 @@ const notice = createLazy(
   ({ AskNotice }) => AskNotice,
 );
 
-/** For themes with windows: watches the conversation while the window of the assistant is closed or minimised. */
+/** For themes with windows: watches the conversations nobody sees while the window of the assistant is closed, minimised or shows another one. */
 export function AskCaller() {
-  const resumes = useResumes();
+  const { all, first, checked } = useResumes();
   const looked = useLookedAt();
-  const [id, setId] = useState<string>();
-  if (resumes && resumes !== id) setId(resumes);
-  return id && id !== looked ? (
+  const ids = [...new Set(first ? [first, ...all] : all)].filter((id) => id !== looked);
+  return ids.length ? (
     <Suspense fallback={null}>
-      <notice.Component key={id} id={id} />
+      <notice.Component ids={ids} checked={checked} />
     </Suspense>
   ) : null;
 }

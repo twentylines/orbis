@@ -1,3 +1,5 @@
+import { PortBusy } from '../../docker/published-ports';
+import { AppPorts } from '../services/app-ports';
 import { allowExisting } from '@/common/write-private-file';
 import { AppJobService } from '../services/app-job.service';
 import { completeFreshInstall } from './resume-fresh-install';
@@ -19,7 +21,7 @@ import { DockerComposeBuilder } from '../../docker/builders/compose.builder';
 import { FreshAppStorage, freshInstallCandidate } from '../../docker/app-fresh-storage';
 import { AppUpdateStage } from '../../docker/app-update-stage';
 import { keepsRunning } from '../../docker/restart-loops';
-import { stopAppContainers } from '../../docker/app-containers';
+import { cleanPreviousInstall, stopAppContainers } from '../../docker/app-containers';
 import { AppStorageWitnessError } from '../../host-updates/app-storage-observation';
 import { MarketplaceService } from '../../marketplace/marketplace.service';
 import { SubnetManagerService } from '../../network/subnet-manager.service';
@@ -62,6 +64,7 @@ export async function installFreshApp(input: {
   appUrn: AppUrn;
   requestId: string;
   ownership: InstallRequestOwnership;
+  retried?: boolean;
   form: AppEventFormInput;
   report: (phase: TaskPhase, percent?: number) => Promise<void>;
   error: (error: unknown) => Promise<{ success: false; message: string }>;
@@ -108,6 +111,10 @@ export async function installFreshApp(input: {
   };
   try {
     const { app, ledger } = await freshOwner();
+    await cleanPreviousInstall(input.docker, input.appUrn, async () => {
+      await freshOwner();
+      if (!(await freshInstallCandidate(freshPaths))) throw fail();
+    });
     await input.report('preparing');
     changed = true;
     await directory(paths.appInstalledDir, 0o750);
@@ -151,7 +158,15 @@ export async function installFreshApp(input: {
     const environment = await input.moduleRef.get(AppHelpers, { strict: false }).renderAppEnv(input.appUrn, info, input.form);
     const subnet = await subnets.planUpdateSubnet(input.appUrn, app.subnet);
     await stage.recordFreshSubnet(subnet);
-    const builder = await DockerComposeBuilder.forApp(input.docker, input.form, config.get('internalIp'), files.getAppPaths(input.appUrn).appDataDir);
+    const builder = await DockerComposeBuilder.forApp(
+      input.docker,
+      input.form,
+      config.get('internalIp'),
+      files.getAppPaths(input.appUrn).appDataDir,
+      undefined,
+      undefined,
+      process.env.ORBIS_HOST_SOCKET ? (await files.getUserEnv(input.appUrn))?.content : undefined,
+    );
     await stage.stageTarget(builder.getDockerCompose(compose, input.form, input.appUrn, subnet, config.get('architecture'), info), environment);
     const targetMigrationIds = await files.getAppMigrationIds(input.appUrn, stage.targetDirectory);
     const controller = new AbortController();
@@ -260,6 +275,30 @@ export async function installFreshApp(input: {
       message: `App ${input.appUrn} installed successfully${input.form.skipRun ? ' (skipped run)' : ''}`,
     };
   } catch (error) {
+    if (error instanceof PortBusy && stage && !input.retried && !(await stage.read()).context) {
+      const info = await files.getInstalledAppInfo(input.appUrn, stage.targetDirectory);
+      const app = await owned();
+      const form = { ...input.form };
+      if (
+        info &&
+        (await input.moduleRef.get(AppPorts, { strict: false }).choose(input.appUrn, info, form, 'install', input.requestId, stage.targetDirectory))
+      ) {
+        await stage.restoreMetadata();
+        await plan?.release();
+        await storage?.close();
+        await stage.close();
+        stage = undefined;
+        storage = undefined;
+        plan = undefined;
+        const config = { ...form };
+        delete config.skipRun;
+        await repository.updateSettingsIfCurrent(app, { port: form.port ?? app.port, config });
+        Object.assign(input.form, form);
+        const retried = await installFreshApp({ ...input, retried: true });
+        if (!retried) throw fail();
+        return retried;
+      }
+    }
     // No rollback/deletion can manufacture a fresh baseline after an uncertain SQL or first-start effect.
     return { ...(await input.error(refused ?? error)), statePreserved: !changed };
   } finally {

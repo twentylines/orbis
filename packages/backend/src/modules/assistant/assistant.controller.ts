@@ -37,6 +37,11 @@ class DecideAssistantActionDto extends createArkDto(type({ confirm: 'boolean', '
   name: 'DecideAssistantActionDto',
 }) {}
 
+class ReviewedAssistantActionDto extends createArkDto(type({ confirm: 'boolean', 'claim?': UUID_V4 }).onUndeclaredKey('reject'), {
+  name: 'ReviewedAssistantActionDto',
+}) {}
+class ClaimAssistantReviewDto extends createArkDto(type({ 'claim?': UUID_V4 }).onUndeclaredKey('reject'), { name: 'ClaimAssistantReviewDto' }) {}
+
 class ChooseAssistantProgramDto extends createArkDto(type({ program: 'string <= 80', use: 'boolean' }).onUndeclaredKey('reject'), {
   name: 'ChooseAssistantProgramDto',
 }) {}
@@ -135,7 +140,7 @@ export class AssistantController {
   @Get('running')
   @Header('Cache-Control', 'private, no-store')
   async runningConversation(@Req() request: Request) {
-    return { conversation: await this.assistant.running(person(request)) };
+    return { conversations: await this.assistant.running(person(request)) };
   }
 
   @Get('conversations')
@@ -165,6 +170,17 @@ export class AssistantController {
       await this.auth.verifySensitiveAction(id, body.password, body.totpCode);
     }
     return this.assistant.full(id, body.allow, 'unattended');
+  }
+
+  @Post('root')
+  @Throttle({ default: { limit: 10, ttl: 60000 } })
+  async root(@Req() request: Request, @Body() body: AssistantUnattendedDto) {
+    const id = person(request);
+    if (body.allow) {
+      if (!body.password) throw new ForbiddenException('Confirm your password first.');
+      await this.auth.verifySensitiveAction(id, body.password, body.totpCode);
+    }
+    return this.assistant.root(id, body.allow);
   }
 
   @Post('full')
@@ -242,8 +258,13 @@ export class AssistantController {
   }
 
   @Post('conversations/:id/actions/:action/reviewed')
-  reviewed(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: DecideAssistantActionDto) {
-    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, true);
+  reviewed(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: ReviewedAssistantActionDto) {
+    return this.assistant.decide(person(request), request.socket.localPort ?? 3000, id, action, body.confirm, true, false, undefined, body.claim);
+  }
+
+  @Post('conversations/:id/actions/:action/claim')
+  claimReview(@Req() request: Request, @Param('id') id: string, @Param('action') action: string, @Body() body: ClaimAssistantReviewDto) {
+    return this.assistant.claim(person(request), id, action, body.claim);
   }
 
   @Sse('conversations/:id/live')

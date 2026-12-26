@@ -15,6 +15,8 @@ import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { isComposingInput } from '@/lib/keyboard-input';
 import { AskCall } from '@/modules/ask/ask-call';
+import { type Asking, useWatched } from '@/modules/ask/ask-watch';
+import type { useResumes } from '@/modules/ask/use-resumes';
 import { AskChat } from '@/modules/ask/ask-chat';
 import { AskContext } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
@@ -93,6 +95,8 @@ function measure(trigger: HTMLElement): Place | null {
   };
 }
 
+const none: readonly Asking[] = [];
+
 /** The question on its way from the field to its place in the conversation. */
 type Flight = { ghost: HTMLElement; bubble: HTMLElement; from: DOMRect; size: number; x: Spring; y: Spring };
 
@@ -111,7 +115,7 @@ export function AskBarLayer({
   wish: AskWish;
   /** The page was loaded again while this conversation was open. */
   first: string | undefined;
-  resumes: string | undefined;
+  resumes: ReturnType<typeof useResumes>;
   /** What was typed while this was still loading. */
   early: RefObject<string>;
   open: boolean;
@@ -141,15 +145,36 @@ export function AskBarLayer({
   /** The height this conversation already had. */
   const reached = useRef(0);
   const flight = useRef<Flight>(undefined);
-  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes });
+  const ask = useAsk({ open: open && shown, scope: wish.scope, onLeave: onClose, first, resumes: resumes.first });
   const { working, waits, step, view } = ask;
   const { t } = useTranslation();
   const [asking, setAsking] = useState(false);
-  const [asked] = ask.waiting;
+  const { watchers, asking: elsewhere } = useWatched(
+    resumes.all.filter((one) => one !== ask.current),
+    resumes.checked,
+  );
+  const waitingFor: Asking[] = [
+    ...(waits && ask.current
+      ? [
+          {
+            conversation: ask.current,
+            waiting: ask.waiting,
+            problem: ask.problem,
+            deciding: ask.deciding,
+            onDecide: ask.decide,
+            onClaim: ask.claim,
+            onAnswer: ask.answer,
+          },
+        ]
+      : []),
+    ...elsewhere,
+  ];
+  const [asked] = waitingFor.flatMap(({ waiting }) => waiting);
   const call = !asking && asked ? asked.title : t(asked?.type === 'request' ? 'ASK_CALL_ANSWER' : 'ASK_CALL_OK');
-  const answer = waits && !asking;
-  const news = open || view !== 'chat' || !ask.isLoaded ? undefined : waits ? call : working ? (step ?? 'Working on it') : 'Answer ready';
-  useEffect(() => onNews(news ? { text: news, working: working && !waits, answer } : undefined), [news, working, waits, answer, onNews]);
+  const answer = asked !== undefined && !asking;
+  const news = open ? undefined : asked ? call : view !== 'chat' || !ask.isLoaded ? undefined : working ? (step ?? 'Working on it') : 'Answer ready';
+  const isWorking = working && asked === undefined;
+  useEffect(() => onNews(news ? { text: news, working: isWorking, answer } : undefined), [news, isWorking, answer, onNews]);
   const { user } = useAppContext();
   const looked = open && view === 'chat' ? ask.current : null;
   useEffect(() => {
@@ -298,7 +323,8 @@ export function AskBarLayer({
     if (!motion || !inner) return;
     const chat = now.view === 'chat';
     const question = [...inner.querySelectorAll<HTMLElement>('.ask-question:not([data-waits])')].at(-1);
-    const beside = `${question?.offsetTop ?? 16}px`;
+    // The buttons are 32 px high and stand on the line that the first line of the question stands on.
+    const beside = `${question ? question.offsetTop + (Math.min(question.offsetHeight, 40) - 32) / 2 : 16}px`;
     const before = inner.style.getPropertyValue('--ask-tools');
     if (before !== beside) {
       inner.style.setProperty('--ask-tools', beside);
@@ -357,6 +383,8 @@ export function AskBarLayer({
     early.current = '';
     if (wish.report) report(wish.text, wish.report);
     else if (text) write(text);
+    // The small field said that another conversation waits.
+    else if (!shown && !waits && elsewhere[0]) ask.openConversation(elsewhere[0].conversation);
   }, [wish, open]);
 
   useLayoutEffect(() => {
@@ -516,17 +544,9 @@ export function AskBarLayer({
   if (!shown || !place)
     return (
       <>
+        {watchers}
         {removal}
-        <AskCall
-          field={trigger}
-          waiting={!open && waits ? ask.waiting : []}
-          problem={ask.problem}
-          deciding={ask.deciding}
-          onDecide={ask.decide}
-          onAnswer={ask.answer}
-          onOpen={onOpen}
-          onShow={setAsking}
-        />
+        <AskCall field={trigger} asking={open ? none : waitingFor} onOpen={onOpen} onShow={setAsking} />
       </>
     );
 
@@ -743,6 +763,7 @@ export function AskBarLayer({
                 openerOf={ask.openerOf}
                 onPage={ask.openPage}
                 onDecide={ask.decide}
+                onClaim={ask.claim}
                 onAnswer={ask.answer}
                 onSend={ask.sendNow}
                 onSteer={ask.steer}

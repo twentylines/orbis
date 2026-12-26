@@ -32,7 +32,7 @@ export function AskBar() {
   const [first] = useState(() => (assistantReady && user.operator ? keptConversation('open', user.id) : undefined));
   const resumes = useResumes();
   const [wished, setWish] = useState<AskWish>();
-  const wish = wished ?? (first || resumes ? unasked : undefined);
+  const wish = wished ?? (first || resumes.first ? unasked : undefined);
   const [open, setOpen] = useState(first !== undefined);
   const [news, setNews] = useState<AskNews>();
   const early = useRef('');
@@ -85,14 +85,16 @@ export function AskBar() {
         <Suspense
           fallback={
             // A phone only shows its keyboard for a field that got the focus inside the tap itself.
-            <input
-              ref={(field) => field?.focus({ preventScroll: true })}
-              className="visually-hidden"
-              aria-label="Search Orbis"
-              onChange={(event) => {
-                early.current = event.target.value;
-              }}
-            />
+            open && wished ? (
+              <input
+                ref={(field) => field?.focus({ preventScroll: true })}
+                className="visually-hidden"
+                aria-label="Search Orbis"
+                onChange={(event) => {
+                  early.current = event.target.value;
+                }}
+              />
+            ) : null
           }
         >
           <Layer

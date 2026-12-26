@@ -14,6 +14,11 @@ const flag = { type: 'boolean' } as const;
 export type InsideTool = { description: string; input: ToolInput; required: string[] };
 export const dialogs: Record<string, InsideTool> = {
   ...appTools,
+  disk_overview: {
+    description: 'Read local disks, partitions, sizes, filesystem types, labels, UUIDs and mount points. Missing metadata means unknown.',
+    input: {},
+    required: [],
+  },
   open_page: {
     description:
       'Request an Orbis page for work that needs the person’s device, including passkeys, authenticator setup and file transfers. Never supply a URL.',

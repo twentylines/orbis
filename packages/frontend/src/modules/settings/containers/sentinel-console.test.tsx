@@ -494,7 +494,7 @@ test.each([
   window.location.hash = hash;
   const { view, close } = await unlockedWith({ job: null });
   try {
-    expect(window.location.hash).toBe('');
+    await waitFor(() => expect(window.location.hash).toBe(''));
     const dialog = within(view.getByRole('dialog', { name }));
     expect(dialog.getAllByRole('button').filter((button) => (button as HTMLButtonElement).disabled)).toHaveLength(waiting);
     expect(sent(hash.slice(1))).toEqual([]);

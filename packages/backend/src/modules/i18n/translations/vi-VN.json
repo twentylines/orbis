@@ -521,6 +521,7 @@
   "ASK_CALL_OK": "Cần bạn đồng ý",
   "ASK_CALL_ANSWER": "Có câu hỏi",
   "ASK_CALL_COUNT": "{{number}} đang chờ",
+  "ASK_CALL_LATER": "Để sau",
   "ASK_CALL_OPEN": "Mở",
   "ASK_CALL_REPLY": "Trả lời"
 }

@@ -1,3 +1,4 @@
+import { lastPortChange } from '@/desktop/port-changes';
 import { useStorePreview } from '../../pages/store-preview-context';
 import { nextStorePreviewHistory, type StorePreviewHistory } from '../../pages/store-preview-navigation';
 import { workingStates } from '@/desktop/app-task';
@@ -44,6 +45,7 @@ function OwnWorkspace({ info, app, metadata, logo }: Props) {
   const [, setParams] = useSearchParams();
   const containers = useContainerTelemetry('health', Boolean(app && app.status !== 'missing'));
   const tasks = useTasks();
+  const notice = app ? lastPortChange(tasks.data?.tasks, info.urn, info.name, app.port) : undefined;
   const active = tasks.data?.tasks.filter((task) => task.appUrn === info.urn && taskIsActive(task)) ?? [];
   const storeId = info.urn.split(':')[1];
   const fromStore = location.pathname.startsWith('/app-store/');
@@ -95,6 +97,11 @@ function OwnWorkspace({ info, app, metadata, logo }: Props) {
       </header>
       {app && workingStates.includes(app.status) ? <AppJobProgress key={`${user.id}:${info.urn}`} owner={String(user.id)} appUrn={info.urn} /> : null}
       {app && (app.status === 'running' || app.status === 'stopped') ? <UnfinishedUpdate appUrn={info.urn} name={info.name} /> : null}
+      {notice ? (
+        <div className="app-workspace-notices">
+          <span>{notice}</span>
+        </div>
+      ) : null}
       <dl className="app-workspace-facts">
         <div>
           <dt>{t('APP_DETAILS_VERSION')}</dt>

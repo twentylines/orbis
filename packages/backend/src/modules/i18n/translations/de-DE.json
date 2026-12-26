@@ -521,6 +521,7 @@
   "ASK_CALL_OK": "Wartet auf dein OK",
   "ASK_CALL_ANSWER": "Hat eine Frage",
   "ASK_CALL_COUNT": "{{number}} warten",
+  "ASK_CALL_LATER": "Später",
   "ASK_CALL_OPEN": "Öffnen",
   "ASK_CALL_REPLY": "Antworten"
 }
