@@ -97,7 +97,15 @@ export function useAsk({
   const seenPages = useRef<{ of?: string; ids: string[] }>(undefined);
   const ai = assistantReady === true && user.operator === true && scope === 'all';
 
-  const { rows: found, asks, pending, nameOf, launchOf, appPath } = useAskRows(text, scope, open && view === 'search', open && view === 'chat');
+  const {
+    rows: found,
+    asks,
+    pending,
+    nameOf,
+    names,
+    launchOf,
+    appPath,
+  } = useAskRows(text, scope, open && view === 'search', open && view === 'chat');
   const conversation = useConversation(ai ? id : null, open);
   const { data, running, show } = conversation;
   const { deciding, setBusy, decide, claim, answer } = useDecisions(id, conversation);
@@ -476,6 +484,7 @@ export function useAsk({
     /** The rows for these words are not complete yet. */
     pending,
     nameOf,
+    names,
     /** Opens an app that is ready to be used. */
     openerOf: (app: string) => {
       const request = launchOf(app);

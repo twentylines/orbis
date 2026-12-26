@@ -29,7 +29,7 @@ import type {
   AssistantQueued,
   AssistantRequest,
 } from '@runtipi/common/schemas/assistant';
-import { Fragment, type ReactNode, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, memo, type ReactNode, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { ErrorDetails } from '@/components/error-details/error-details';
 import { readErrorQuestion } from '@/components/error-details/error-question';
@@ -378,7 +378,8 @@ const blocksOf = (parts: readonly AssistantPart[]) =>
 export const stepOf = (message: AssistantMessage | undefined) =>
   message?.parts.flatMap((part) => (part.type === 'steps' ? part.steps : [])).find(({ state }) => state === 'doing')?.text;
 
-function Answer({
+/** An answer that is over is not drawn again while the next one is written. */
+const Answer = memo(function Answer({
   message,
   deciding,
   nameOf,
@@ -400,6 +401,8 @@ function Answer({
   onAnswer: Given;
   onReply: (text: string) => Promise<boolean>;
   reveal: (name: string) => Promise<string>;
+  /** What nameOf and openerOf answer, so that a new answer draws the answer again. */
+  names: string;
 }) {
   const { parts, state, problem } = message;
   const running = state === 'running';
@@ -492,7 +495,7 @@ function Answer({
       ) : null}
     </article>
   );
-}
+});
 
 function Handed({ summary, error }: { summary: string; error: string }) {
   const { open, press } = useUnfold();
@@ -574,6 +577,7 @@ export function AskChat({
   onReply,
   onTakeBack,
   reveal,
+  names = '',
 }: {
   messages: readonly AssistantMessage[];
   /** Questions that wait for the end of the answer. */
@@ -598,28 +602,31 @@ export function AskChat({
   onReply: (text: string) => Promise<boolean>;
   onTakeBack: (message: AssistantQueued) => void;
   reveal: (name: string) => Promise<string>;
+  /** Changes whenever what nameOf and openerOf answer may change. */
+  names?: string;
 }) {
   const chat = useJoining(messages, queued);
+  const latest = useRef({ nameOf, openerOf, onPage, onDecide, onClaim, onAnswer, onReply, reveal });
+  latest.current = { nameOf, openerOf, onPage, onDecide, onClaim, onAnswer, onReply, reveal };
+  const calls = useMemo(
+    () => ({
+      nameOf: (app: string) => latest.current.nameOf(app),
+      openerOf: (app: string) => latest.current.openerOf(app),
+      onPage: (page: AssistantPage) => latest.current.onPage(page),
+      onDecide: (action: AssistantAction, confirm: boolean, always?: boolean) => latest.current.onDecide(action, confirm, always),
+      onClaim: (action: AssistantAction) => latest.current.onClaim(action),
+      onAnswer: (request: AssistantRequest, answer: RequestAnswer) => latest.current.onAnswer(request, answer),
+      onReply: (text: string) => latest.current.onReply(text),
+      reveal: (name: string) => latest.current.reveal(name),
+    }),
+    [],
+  );
   return (
     <div ref={chat} part="chat" className="ask-chat" role="log" aria-label="Conversation">
       {/* The place in the conversation is the key, so a question stays the same element when the server answers. */}
       {[...messages, ...queued, ...(sent ? [sent] : [])].map((message, index) => {
         if (typeof message !== 'string' && 'role' in message && message.role === 'assistant')
-          return (
-            <Answer
-              key={message.id}
-              message={message}
-              deciding={deciding}
-              nameOf={nameOf}
-              openerOf={openerOf}
-              onPage={onPage}
-              onDecide={onDecide}
-              onClaim={onClaim}
-              onAnswer={onAnswer}
-              onReply={onReply}
-              reveal={reveal}
-            />
-          );
+          return <Answer key={message.id} message={message} deciding={deciding} names={names} {...calls} />;
         const waits = typeof message !== 'string' && 'text' in message ? message : undefined;
         const isHeld = waits || (typeof message === 'string' && messages.at(-1)?.state === 'running');
         return (
