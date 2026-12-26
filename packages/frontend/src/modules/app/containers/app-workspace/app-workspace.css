@@ -67,9 +67,6 @@
   width: 100%;
   max-width: 360px;
 }
-.app-workspace-controls-paired {
-  align-items: center;
-}
 .app-workspace > .app-job-progress {
   margin-block: 0 28px;
 }
@@ -152,7 +149,6 @@
   white-space: normal;
   margin: 12px 20px 24px;
 }
-.app-workspace-controls-paired,
 .app-backup-actions {
   display: flex;
   flex-wrap: wrap;
