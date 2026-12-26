@@ -25,8 +25,6 @@ export type SetupRestoreJob = {
   percent: number | null;
 };
 export type RequestEncryption = 'source-account-password' | 'separate-passphrase';
-export type TransferRequest = SetupCredentials & { sourceOrigin: string; confirmRequest: true };
-export type TransferApproval = SetupCredentials & { digits: string; encryption?: RequestEncryption; passphrase?: string };
 type TransferEnd = 'complete' | 'rejected' | 'cancelled' | 'expired' | 'failed';
 type TransferProgress = {
   version: 2;
@@ -49,7 +47,3 @@ export type OutgoingTransfer = TransferProgress & {
   requiresReview: true;
 };
 export type TransferRequests = { version: 2; incoming: IncomingTransfer[]; outgoing: OutgoingTransfer[] };
-export type SetupHistoryFind = { folder?: string };
-export type SetupHistories = { folders: string[] };
-export type SetupRestoreProgress = { id: string };
-export type SetupRestoreResult = { job: SetupRestoreJob | null };

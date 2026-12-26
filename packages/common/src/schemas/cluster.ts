@@ -7,7 +7,6 @@ export type ClusterChange = {
   mainId?: string;
   replaceLostMain?: string;
 };
-export type ClusterAddress = { url: string };
 export type ClusterAssistantAccess = { assistantFrom: AssistantFrom };
 export type ClusterServer = {
   id: string;

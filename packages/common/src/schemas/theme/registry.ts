@@ -1361,8 +1361,6 @@ export type ActionName = keyof typeof actions;
 /** What the box of power.html is there for. */
 export const endings = ['log-out', 'suspend-orbis', 'restart', 'turn-off'] as const satisfies readonly ActionName[];
 export type Ending = (typeof endings)[number];
-/** They only work where there is a window around them. */
-export const windowActions: readonly ActionName[] = ['minimise-window', 'maximise-window', 'restore-window', 'close-window'];
 /** Orbis itself is not there while these templates show, so nothing else would work. */
 export const sessionActions: readonly ActionName[] = ['open-sentinel'];
 

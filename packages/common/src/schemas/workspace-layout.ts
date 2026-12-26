@@ -15,8 +15,6 @@ export const workspaceLayoutSchema = type({
   }),
 }).onUndeclaredKey('reject');
 
-/** The views of Home that can stand differently: beside a column of its own, in one block, and on a phone. */
-export const homeViews = ['wide', 'middle', 'phone'] as const;
 export const maximumHomeTiles = 64;
 export const homeTileName = /^(?:applications|activity|storage|attention|w:[a-z0-9]{8,32})$/;
 /** Tiles in the order they are read. They fall up until they meet something, so only their column is kept. `w` is there for a card that is wider than its size. */

@@ -16,6 +16,5 @@ export const serviceSchema = serviceSchemaV2;
 export const dynamicComposeSchema = dynamicComposeSchemaV2;
 
 export type DynamicCompose = typeof dynamicComposeSchema.infer;
-export type ServiceInput = typeof serviceSchema.inferIn;
 export type Service = typeof serviceSchema.infer;
 export type DependsOn = Service['dependsOn'];

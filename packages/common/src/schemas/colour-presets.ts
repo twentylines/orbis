@@ -319,10 +319,6 @@ export function shownColours(current: ColourChoice): string {
 }
 
 export const presetNames = (colours?: OwnColours) => [...(colours?.presets.map(({ name }) => name) ?? []), ...visibleColourPresets.map(presetName)];
-export const isChanged = (own: OwnPreset) => {
-  const usual = builtInPalettes(own.base);
-  return !samePalette(own.light, usual.light) || !samePalette(own.dark, usual.dark);
-};
 
 export const paletteLabels: Record<PaletteKey, string> = {
   accent: 'Main colour',

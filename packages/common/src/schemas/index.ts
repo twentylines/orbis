@@ -11,8 +11,6 @@ export {
   type AppInfo,
   type AppInfoInput,
   type FormField,
-  type FieldType,
-  type RandomEncoding,
   type AppCategory,
 } from './app-info.js';
 export { appJobSchema, appJobResponseSchema, type AppJob } from './app-job.js';
@@ -42,7 +40,6 @@ export {
   serviceSchema,
   MIN_SCHEMA_VERSION,
   CURRENT_SCHEMA_VERSION,
-  type ServiceInput,
   type DependsOn,
   type Service,
   type DynamicCompose,
