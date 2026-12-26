@@ -322,9 +322,6 @@ impl<'a> Saver<'a> {
 
     /// One unreadable file must not cost all the others.
     fn problem(&mut self, path: &Path, error: &io::Error) {
-        if error.kind() == io::ErrorKind::NotFound {
-            return;
-        }
         self.unread += 1;
         if self.problems.len() < MOST_PROBLEMS {
             self.problems.push(format!("{}: {error}", path.display()));
@@ -449,7 +446,7 @@ impl<'a> Saver<'a> {
             node.size = info.len();
             let known = old.filter(|old| old.same(&node) && info.ctime() < self.since);
             let known = known.filter(|old| {
-                let has = |piece: io::Result<Id>| piece.is_ok_and(|piece| self.repository.has(Kind::Data, &piece));
+                let has = |piece: io::Result<Id>| piece.is_ok_and(|piece| self.repository.reusable(&piece));
                 old.pieces().all(has)
             });
             if let Some(known) = known {

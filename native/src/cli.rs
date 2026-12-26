@@ -70,6 +70,7 @@ pub fn version(config: &Config) -> String {
 
 /// The installed version, from its own package or from the settings of an older one.
 pub fn installed(root: &Path) -> String {
+    #[cfg(not(test))]
     if let Ok(package) = Package::open(&Place::default().current()) {
         return package.manifest.version;
     }

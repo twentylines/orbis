@@ -502,3 +502,50 @@ fn restic_understands_the_history() {
     assert_eq!(seen(&root.join("back")), seen(&from));
     assert!(repository.has(Kind::Tree, &id(&theirs.tree).unwrap()));
 }
+
+#[test]
+fn a_damaged_pack_cannot_be_reused_just_because_the_source_is_unchanged() {
+    let root = Folder::new("history-cached");
+    let (from, at) = (root.join("app"), root.join("history"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("same"), noise(10_000, 7)).unwrap();
+    let mut repo = Repository::create(&at, SECRET).unwrap();
+    let mut first = save(&mut repo, &from, None).unwrap();
+    keep(&mut repo, first).unwrap();
+    drop(repo);
+    let pack = files::items(at.join("data"))
+        .flat_map(|item| files::items(item.path()))
+        .max_by_key(|pack| pack.metadata().unwrap().len())
+        .unwrap()
+        .path();
+    let mut bytes = fs::read(&pack).unwrap();
+    bytes[0] ^= 1;
+    fs::write(&pack, bytes).unwrap();
+    File::open(&pack)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(1))
+        .unwrap();
+    first.since += 60;
+    let mut repo = Repository::work_on(&at, SECRET).unwrap();
+    let saved = save(&mut repo, &from, Some(first)).unwrap();
+    keep(&mut repo, saved).unwrap();
+    restore(&repo, &data(&repo, &saved.tree), &root.join("back"));
+    assert_eq!(seen(&root.join("back")), seen(&from));
+}
+
+#[test]
+fn a_file_lost_during_the_final_pass_makes_the_copy_incomplete() {
+    let root = Folder::new("history-vanished");
+    let from = root.join("app");
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("file"), "important").unwrap();
+    let mut repo = Repository::create(&root.join("history"), SECRET).unwrap();
+    let vanish = |path: &Path| {
+        fs::remove_file(path).unwrap();
+        false
+    };
+    let mut progress = |_| Ok(());
+    let mut saver = Saver::new(&mut repo, &vanish, &mut progress);
+    saver.save(&[("data", Root::Path(&from))], None, false).unwrap();
+    assert_eq!(saver.unread, 1);
+}

@@ -60,6 +60,7 @@ const restoreSteps: Record<string, string> = {
   prepare: 'Getting ready.',
   open: 'Reading the data from that time. The app keeps running.',
   stop: 'Stopping the app.',
+  safety: 'Saving a safety moment before replacing your data.',
   replace: 'Putting the data in place.',
 };
 
