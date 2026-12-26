@@ -1,106 +1,144 @@
 .host-integrations {
   display: grid;
-  gap: 1.5rem;
+  gap: 16px;
 }
-
-.host-integrations > :is(.tailscale-access-settings, .docker-integration, .orbis-integration) {
+.integration {
+  --integration-icon: 40px;
+  --integration-gap: 12px;
+  --integration-text: calc(var(--integration-icon) + var(--integration-gap));
   display: grid;
-  gap: 1rem;
+  gap: 16px;
   min-inline-size: 0;
   margin: 0;
-  padding: clamp(1rem, 3vw, 1.5rem);
-  border: 1px solid var(--desktop-line);
-  border-radius: 1rem;
+  padding: clamp(16px, 2.5cqi, 24px);
+  border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
 }
-
-.docker-integration > *,
+.integration > :not(.integration-head, .assistant-tools) {
+  min-inline-size: 0;
+  margin: 0;
+  margin-inline-start: var(--integration-text);
+}
+.integration-head {
+  display: grid;
+  grid-template-columns: var(--integration-icon) minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: var(--integration-gap);
+}
+.integration-icon {
+  display: grid;
+  place-items: center;
+  inline-size: var(--integration-icon);
+  block-size: var(--integration-icon);
+  flex: none;
+  border-radius: 11px;
+}
+:root[data-orbis-theme] .integration {
+  --integration-icon: 24px;
+}
+.integration-icon > svg {
+  max-inline-size: 100%;
+}
+:root:not([data-orbis-theme]) .integration-head > .integration-icon {
+  background: color-mix(in srgb, var(--desktop-accent) 11%, transparent);
+  color: var(--desktop-accent);
+}
+.host-integrations .integration-head > h2 {
+  margin: 0;
+  font-size: 1.125rem;
+  line-height: 1.4;
+}
+.integration-head > p {
+  grid-column: 2 / -1;
+  max-inline-size: 72ch;
+  margin: 2px 0 0;
+  color: var(--desktop-muted);
+  line-height: 1.5;
+  text-wrap: pretty;
+}
+.integration .orbis-switch.form-check {
+  --switch-label-gap: 0px;
+  flex: none;
+  margin: 0;
+}
+.integration-list {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.integration-list > li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-block-size: 68px;
+  padding-block: 12px;
+  border-block-start: 1px solid var(--desktop-line);
+}
+.integration-list > li > div:first-child {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-inline-size: 0;
+}
+.integration-list > li > :not(div) {
+  flex: none;
+}
+.integration-list :is(strong, small),
+.integration dd,
+.integration-address {
+  overflow-wrap: anywhere;
+}
+.integration-list :is(strong, small) {
+  line-height: 1.45;
+}
+.integration small,
+.integration-note {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+}
+.integration small[data-ended] {
+  color: var(--desktop-warning);
+}
+.integration-note {
+  line-height: 1.5;
+}
+.integration > .integration-note + .integration-note {
+  margin-block-start: -12px;
+}
+.integration > .integration-list + .integration-note {
+  margin-block-start: -6px;
+}
+.docker-tailscale-inventory {
+  display: grid;
+  gap: 8px;
+}
 .docker-tailscale-inventory > * {
   margin: 0;
 }
-
-.host-integrations dd,
-.docker-tailscale-list :is(strong, small) {
-  overflow-wrap: anywhere;
+.docker-tailscale-inventory h3 {
+  font-size: 1em;
 }
-
-.host-integrations dd a {
+.integration dd a {
+  display: inline;
+  min-height: 0;
   padding: 0;
   text-decoration: none;
   color: var(--desktop-accent);
 }
-
-.docker-tailscale-inventory {
-  display: grid;
-}
-
-.docker-tailscale-inventory h3 {
-  font-size: 1em;
-}
-
-.docker-tailscale-list {
-  padding: 0;
-  list-style: none;
-}
-
-.docker-tailscale-list li {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  align-items: start;
-  gap: 0.5rem 1.25rem;
-  padding-block: 0.75rem;
-  border: 0;
-}
-
-.docker-tailscale-list li > div {
-  display: grid;
-  flex: 1 1 14rem;
-  min-inline-size: 0;
-  gap: 0.2rem;
-}
-
-.docker-tailscale-list small {
-  color: var(--desktop-muted);
-}
-
-.host-integrations h2 {
-  display: flex;
-  align-items: center;
-  gap: 0.65rem;
-  line-height: 1.4;
-}
-.host-integrations h2 > svg {
-  flex: none;
-  width: 1.65rem;
-  height: 1.65rem;
-  color: var(--desktop-accent);
-}
-.host-integrations .tailscale-access-facts {
-  margin: 0;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15rem), 1fr));
-  gap: 1.15rem 1.5rem;
-  padding-block: 0.5rem;
-  border: 0;
+.integration .tailscale-access-facts {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
+  gap: 16px 24px;
   font-variant-numeric: tabular-nums;
 }
-.host-integrations .tailscale-access-facts dt {
-  font-size: 0.85em;
+.integration .tailscale-access-facts dt {
+  font-size: 0.8125rem;
 }
-.host-integrations .tailscale-access-facts dd {
-  margin: 0;
-  line-height: 1.55;
+.integration .tailscale-access-facts dd {
+  line-height: 1.5;
   text-wrap: pretty;
 }
-.host-integrations p {
-  max-width: 72ch;
-}
-.host-integrations .tailscale-access-facts a {
-  min-height: 0;
-  display: inline;
-}
-.host-integrations .docker-tailscale-inventory {
-  gap: 0.3rem;
-}
-.host-integrations .tailscale-access-actions {
+.integration .tailscale-access-actions {
   align-items: center;
 }

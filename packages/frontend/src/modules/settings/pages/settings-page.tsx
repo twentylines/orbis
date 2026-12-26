@@ -26,7 +26,7 @@ import {
   type SettingEntry,
   type SettingsSection,
 } from '../helpers/settings-catalogue';
-import { openSettingReview, revealSetting } from '../helpers/reveal-setting';
+import { holdSetting, openSettingReview, revealSetting } from '../helpers/reveal-setting';
 
 const loadUserSettings = () => import('../containers/user-settings').then((module) => ({ default: module.UserSettingsContainer }));
 const loadSecurity = () => import('../containers/security').then((module) => ({ default: module.SecurityContainer }));
@@ -109,6 +109,7 @@ export default function SettingsPage() {
     // What a theme draws stands beside this page, not inside of it.
     const element = root.current?.closest<HTMLElement>('.desktop-main[data-drawn]') ?? root.current;
     if (!element || !allowedTarget || !visible || navigating || revealGeneration.current !== location.key) return;
+    let release: (() => void) | undefined;
     const reveal = () => {
       const requestedReview = allowedTarget.review?.id === reviewAction;
       if (requestedReview && reviewedLocation.current === location.key) return true;
@@ -117,9 +118,10 @@ export default function SettingsPage() {
         if (!openSettingReview(element, allowedTarget, reviewAction)) return false;
         reviewedLocation.current = location.key;
       }
+      release = holdSetting(element, allowedTarget);
       return true;
     };
-    if (reveal()) return;
+    if (reveal()) return () => release?.();
     const observer = new MutationObserver(() => {
       if (revealGeneration.current === location.key && reveal()) observer.disconnect();
     });
@@ -128,6 +130,7 @@ export default function SettingsPage() {
     return () => {
       observer.disconnect();
       window.clearTimeout(timeout);
+      release?.();
     };
   }, [allowedTarget, visible, navigating, location.key, reviewAction]);
 

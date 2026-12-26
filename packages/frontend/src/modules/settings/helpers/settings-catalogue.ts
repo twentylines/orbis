@@ -11,7 +11,7 @@ export const settingsSections = [
   { id: 'security', label: 'Security', detail: 'Account and sign-in' },
   { id: 'https', label: 'HTTPS', detail: 'Private secure access' },
   { id: 'cluster', label: 'Cluster', detail: 'Paired servers and sync' },
-  { id: 'integrations', label: 'Integrations', detail: 'Tailscale and Docker' },
+  { id: 'integrations', label: 'Integrations', detail: 'AI, GitHub, Tailscale and Docker' },
   { id: 'logs', label: 'Logs', detail: 'Server diagnostics' },
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
@@ -445,7 +445,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
   },
   {
     id: 'orbis-integration',
-    label: 'AI apps',
+    label: 'Other AI apps',
     section: 'integrations',
     anchor: 'setting-orbis-integration',
     aliases: 'orbis mcp ai agent claude codex cursor chatgpt connect key token access',
@@ -456,7 +456,7 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     label: 'Assistant',
     section: 'integrations',
     anchor: 'setting-assistant',
-    focus: '[role="switch"]',
+    focus: '[role="switch"]:not(:disabled)',
     aliases: 'ai assistant chat question conversation claude codex',
     operator: true,
   },
