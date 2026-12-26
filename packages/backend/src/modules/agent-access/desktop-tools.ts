@@ -8,7 +8,7 @@ import type { AgentApi } from './agent-api';
 import type { Effect } from './agent-effects';
 import { type ToolInput, ToolError } from './agent-input';
 import type { Tool } from './agent-tools';
-import { learnColours } from './look-state';
+import { learnColours, lookSeen, undoLook } from './look-state';
 import { lookChanging, lookReading } from './look-tools';
 import {
   barsView,
@@ -787,7 +787,7 @@ const tools: Record<string, Omit<Tool, 'access'>> = {
   ),
 };
 
-export type LookPlan = { effects: Effect[]; look?: LookChange };
+export type LookPlan = { effects: Effect[]; look?: LookChange; seen?: string };
 export async function describeLook(api: AgentApi, desk: Desk, next: State, note?: string): Promise<LookPlan> {
   if (!next.copy) await learnColours(api, desk, next.theme).catch(() => undefined);
   const checked = checkedState(next, desk);
@@ -799,6 +799,7 @@ export async function describeLook(api: AgentApi, desk: Desk, next: State, note?
       ...(note ? [{ label: 'Used', value: note }] : []),
     ],
     ...(Object.keys(look).length && { look }),
+    ...((checked.copy || undoLook(desk, checked)) && { seen: lookSeen(desk, checked) }),
   };
 }
 

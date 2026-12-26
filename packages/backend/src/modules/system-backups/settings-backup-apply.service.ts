@@ -4,6 +4,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ConflictException, Injectable } from '@nestjs/common';
 import type { Request } from 'express';
+import { PresetProblem } from '@runtipi/common/schemas/colour-presets';
 import { settingsBackupRestoreSelectionSchema } from '@runtipi/common/schemas/settings-backup';
 import { settingsBackupRestoreJobSchema } from '@runtipi/common/schemas/settings-backup-import';
 import { settingsSchema } from '@/app.dto';
@@ -73,7 +74,7 @@ export class SettingsBackupApplyService {
       stage: state.phase,
       needsRecovery,
       canRollback: !terminal,
-      ...(state.phase === 'complete' && state.notes ? { notes: state.notes } : {}),
+      ...(terminal && state.notes?.length ? { notes: state.notes } : {}),
     });
   }
   async status(ownerId: number) {
@@ -123,8 +124,8 @@ export class SettingsBackupApplyService {
       bytes.fill(0);
     }
   }
-  private async undo(transaction: SettingsBackupTransaction) {
-    await transaction.rollback(AbortSignal.timeout(15 * 60_000), () => this.restoreRuntime(transaction));
+  private async undo(transaction: SettingsBackupTransaction, notes?: string[]) {
+    await transaction.rollback(AbortSignal.timeout(15 * 60_000), () => this.restoreRuntime(transaction), notes);
   }
   private async run(
     initial: SettingsBackupTransaction,
@@ -184,13 +185,18 @@ export class SettingsBackupApplyService {
         await transaction.complete();
       });
       setSettingsRestoreRecoveryRequired(false);
-    } catch {
+    } catch (error) {
+      const reason = error instanceof PresetProblem ? (error.message.match(/.{1,400}(?:\s|$)/g) ?? []) : [];
       try {
         if (!lease) throw fail();
         const current = await SettingsBackupTransaction.active(this.dataDir());
         if (!current || current.state.id !== initial.state.id) throw fail();
         transaction = current;
-        if (!finished(transaction.state.phase)) await this.undo(transaction);
+        if (!finished(transaction.state.phase))
+          await this.undo(
+            transaction,
+            reason.map((note) => note.trim()),
+          );
         setSettingsRestoreRecoveryRequired(false);
       } catch {
         setSettingsRestoreRecoveryRequired(true);

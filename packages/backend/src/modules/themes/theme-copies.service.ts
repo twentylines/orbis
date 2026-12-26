@@ -8,7 +8,7 @@ import { builtInPalettes } from '@runtipi/common/schemas/colour-palette';
 import { type PaletteChange, readableChange } from '@runtipi/common/schemas/colour-presets';
 import { decidedBy } from '@runtipi/common/schemas/theme/decides';
 import type { ThemeManifest } from '@runtipi/common/schemas/theme/manifest';
-import { copyTheme, isThemeCopy, nameOfCopy, type Palettes, recolourTheme, themePalettes } from '@runtipi/common/schemas/theme/recolour';
+import { copyTheme, inBoth, isThemeCopy, nameOfCopy, type Palettes, recolourTheme, themePalettes } from '@runtipi/common/schemas/theme/recolour';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { readPackage, writePackage } from './theme-files';
@@ -18,6 +18,7 @@ import { ThemeStoreService } from './theme-store.service';
 type Texts = { json: string; css: string };
 /** What the copy was before its colours were edited. `digests` are the packages made from it. */
 type Original = Texts & { digests: string[] };
+const changed = () => new ConflictException('This theme changed meanwhile. Look at it again.');
 const maximumOriginal = 4 * 1024 * 1024;
 const usual = builtInPalettes('graphite');
 const modes = ['light', 'dark'] as const;
@@ -101,7 +102,9 @@ export class ThemeCopiesService {
     const { manifest, css } = loaded;
     const { mode, parts } = decidedBy(manifest, { css, scheme, windows: false });
     const isCopy = isThemeCopy(theme);
-    const now = themePalettes(manifest, scheme, usual);
+    const shown = themePalettes(manifest, scheme, usual);
+    // A theme that looks the same by day and by night has one palette, which can change from light to dark.
+    const now = mode ? { light: shown[mode], dark: shown[mode] } : shown;
     return {
       id,
       name: theme.name,
@@ -115,17 +118,19 @@ export class ThemeCopiesService {
     };
   }
 
-  /** The colours that are on the screen come along, whichever scheme they belong to. */
-  copy(id: string, scheme: string | null = null) {
+  /** The colours that are on the screen come along, whichever scheme they belong to. Nothing is installed when it is not what somebody saw. */
+  copy(id: string, scheme: string | null = null, seen: { as?: string; digest?: string } = {}) {
     return this.writes.run('copies', async () => {
       const { theme, themes } = await this.installed(id);
+      if (seen.digest && theme.digest !== seen.digest) throw changed();
       const { files, texts } = await this.files(theme);
       const named = nameOfCopy(
         theme,
         themes.map((entry) => entry.id),
       );
-      await this.store.install(this.withTexts(files, copyTheme(texts, { ...named, scheme })), 'file');
-      return named;
+      if (seen.as && named.id !== seen.as) throw new ConflictException('Another copy was made meanwhile. Look at your themes again.');
+      const made = await this.store.install(this.withTexts(files, copyTheme(texts, { ...named, scheme })), 'file');
+      return { ...named, digest: made.theme.digest };
     });
   }
 
@@ -138,18 +143,15 @@ export class ThemeCopiesService {
   /** What a change would show, also for a theme that would be copied first. */
   async planned(id: string, change: PaletteChange, scheme: string | null = null) {
     const before = await this.colours(id, scheme);
-    const [only] = before.modes;
-    const single = before.modes.length === 1 && only ? change[only] : undefined;
-    const wanted = before.modes.length === 1 ? { light: single, dark: single } : change;
-    const { palettes: after, fixes } = readableChange(before.palettes, wanted as PaletteChange, true);
-    return { before, after, fixes: fixes.filter(({ mode }) => before.modes.includes(mode)) };
+    const { palettes: after } = readableChange(before.palettes, before.modes.length === 1 ? inBoth(change, before.modes[0]) : change, true);
+    return { before, after };
   }
 
   recolour(id: string, change: PaletteChange, expected?: string) {
     return this.writes.run('copies', async () => {
       const { after, before } = await this.planned(id, change);
       if (!before.isCopy) throw new ConflictException(`${before.name} stays as it is. Make an editable copy of it first.`);
-      if (expected && before.digest !== expected) throw new ConflictException('This theme changed meanwhile. Look at it again.');
+      if (expected && before.digest !== expected) throw changed();
       const { theme } = await this.installed(id);
       const original = await this.original(theme);
       const { files } = await this.files(theme);

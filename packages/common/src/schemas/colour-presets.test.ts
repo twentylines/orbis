@@ -4,11 +4,15 @@ import { builtInPalettes, colourPresets, palettesFrom, paletteKeys, paletteVaria
 import {
   addPreset,
   choosePreset,
+  chosenPalettes,
   deletePreset,
+  editPreset,
   editShown,
   findPreset,
   isOwnColours,
+  joinedOwnColours,
   maximumOwnPresets,
+  mergedChoice,
   noOwnColours,
   type OwnColours,
   presetNames,
@@ -130,5 +134,78 @@ describe('own presets', () => {
     expect(bad({ name: ' ' })).toBe(false);
     expect(bad({ base: 'nothing' })).toBe(false);
     expect(bad({ id: '../1' })).toBe(false);
+  });
+  it('keeps the names of the built-in ones for them', () => {
+    const { colours, preset } = addPreset(noOwnColours, { name: 'Graphite!', base: 'ocean', ...purple });
+    expect(preset).toMatchObject({ id: 'graphite-2', name: 'Graphite!' });
+    for (const words of ['Graphite', 'graphite', 'my graphite preset']) expect(findPreset(colours, words)).toBe('graphite');
+    expect(findPreset(colours, 'graphite!')).toBe(preset);
+    expect(addPreset(noOwnColours, { name: 'Stone', base: 'ocean', ...purple }).preset.name).toBe('Stone 2');
+    // Made before the names were kept.
+    const old = { chosen: null, presets: [{ ...preset, id: 'graphite', name: 'Graphite' }] };
+    expect(findPreset(old, 'Graphite')).toBe('graphite');
+  });
+  it('shows what can be read and lets an editor go on from what was chosen', () => {
+    const [made] = own().presets;
+    if (!made) throw new Error('No preset');
+    const pale = { ...made, light: { ...made.light, text: made.light.surface } };
+    const current = { preset: 'graphite' as const, colours: { chosen: made.id, presets: [pale] } };
+    expect(chosenPalettes(current).light).toEqual(pale.light);
+    expect(shownPalettes(current).light).toEqual(readablePalette(pale.light, 'light').palette);
+    expect(shownPalettes(current).light.text).not.toBe(pale.light.text);
+  });
+});
+
+const many = (count: number, name = 'Kept') => {
+  let colours = noOwnColours;
+  for (let at = 1; at <= count; at += 1) colours = addPreset(colours, { name: `${name} ${at}`, base: 'frost', ...purple }).colours;
+  return colours;
+};
+const named = ({ presets }: OwnColours) => presets.map(({ name }) => name);
+
+describe('presets from a file', () => {
+  it('stand beside the ones it does not know', () => {
+    const now = own('Violet');
+    expect(named(joinedOwnColours(now))).toEqual(['Violet']);
+    const file = { chosen: 'other', presets: [{ ...(own().presets[0] as OwnColours['presets'][number]), id: 'other', name: 'Violet' }] };
+    expect(joinedOwnColours(now, file)).toMatchObject({ chosen: 'other', presets: [{ id: 'other' }, { id: 'violet', name: 'Violet 2' }] });
+  });
+  it('are refused with the names of those that do not fit', () => {
+    expect(() => joinedOwnColours(own('Violet'), many(maximumOwnPresets))).toThrow('There is no room for Violet.');
+  });
+});
+
+describe('two windows that change presets', () => {
+  const start = { preset: 'graphite' as const, colours: own('Violet') };
+  const add = (name: string, from = start) => {
+    const added = addPreset(from.colours, { name, base: 'ocean', ...purple });
+    return choosePreset({ ...from, colours: added.colours }, added.preset);
+  };
+  const paint = (accent: string) => ({ ...start, colours: editPreset(start.colours, 'violet', { light: { accent } }).colours });
+  it('both keep what they did', () => {
+    const both = mergedChoice(start, add('One'), add('Two'));
+    expect(named(both.colours)).toEqual(['Violet', 'Two', 'One']);
+    expect(both).toMatchObject({ preset: 'ocean', colours: { chosen: 'one' }, clashes: [] });
+    const alike = mergedChoice(start, add('One'), choosePreset(add('One'), 'frost'));
+    expect(named(alike.colours)).toEqual(['Violet', 'One']);
+    const edited = mergedChoice(start, paint('#112233'), choosePreset(start, 'ocean'));
+    expect(edited).toMatchObject({ preset: 'ocean', colours: { chosen: null, presets: [{ light: { accent: '#112233' } }] }, clashes: [] });
+  });
+  it('give two new presets of one name two names', () => {
+    const mine = { ...add('One'), colours: editPreset(add('One').colours, 'one', { dark: { accent: '#abcdef' } }).colours };
+    const both = mergedChoice(start, mine, add('One'));
+    expect(named(both.colours)).toEqual(['Violet', 'One', 'One 2']);
+    expect(both.colours.chosen).toBe('one-2');
+    expect(isOwnColours(both.colours)).toBe(true);
+  });
+  it('ask only when both changed the same preset', () => {
+    expect(mergedChoice(start, paint('#112233'), paint('#445566'))).toMatchObject({
+      clashes: ['Violet'],
+      colours: { presets: [{ light: { accent: '#112233' } }] },
+    });
+    const gone = { ...start, colours: deletePreset(start.colours, 'violet') };
+    expect(mergedChoice(start, gone, paint('#445566'))).toMatchObject({ clashes: ['Violet'], colours: { presets: [] } });
+    expect(mergedChoice(start, start, gone)).toMatchObject({ clashes: [], colours: { chosen: null, presets: [] } });
+    expect(mergedChoice(start, paint('#112233'), paint('#112233')).clashes).toEqual([]);
   });
 });

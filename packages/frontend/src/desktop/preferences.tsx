@@ -5,6 +5,7 @@ import { useLook } from '@/modules/themes/active-look';
 import { applyAppearanceRuntime } from './appearance-runtime';
 import { ownColourVariables, paintOwnColours, rememberOwnColours } from './own-colours';
 import { isOwnColours, noOwnColours, type OwnColours } from '@runtipi/common/schemas/colour-presets';
+import { askWhichColours, type ColoursKept, joinedChoice } from './colour-clash';
 import { transitionAppearance } from './theme-motion';
 import { MotionPreferences } from './motion-preferences';
 import { createContext, useLayoutEffect, useContext, useEffect, useRef, useState, type PropsWithChildren, useMemo, useCallback } from 'react';
@@ -268,6 +269,7 @@ function savePayload(value: DesktopPreferences, capabilities: WorkspaceCapabilit
 }
 
 const LOAD_NOTICE = 'desktop-preferences-load';
+const COLOURS_REVISION = 'X-Orbis-Colours-Revision';
 
 function onboardingStatus(value: unknown) {
   if (!value || typeof value !== 'object' || !('complete' in value) || typeof value.complete !== 'boolean') throw new Error('Invalid setup status');
@@ -322,7 +324,12 @@ async function loadServerPreferences(signal: AbortSignal) {
   const status = onboardingStatus(setup.value);
   const generation = preferences.headers.get('X-Orbis-Reset-Generation');
   if (generation !== null && generation !== (status.generation ?? 'none')) throw new Error('Preference generation changed');
-  return { value: preferences.value, status, capabilities: preferences.headers.get('X-Orbis-Preference-Capabilities') };
+  return {
+    value: preferences.value,
+    status,
+    capabilities: preferences.headers.get('X-Orbis-Preference-Capabilities'),
+    colours: preferences.headers.get(COLOURS_REVISION),
+  };
 }
 
 function mergeAppearance(previous: DesktopAppearance, patch: Partial<DesktopAppearance>): DesktopAppearance {
@@ -347,6 +354,8 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const currentPreferences = useRef(preferences);
   /** What the server is known to hold. Only what differs from it is saved, so other windows and the assistant keep what they changed. */
   const serverPreferences = useRef(preferences);
+  /** Which state of the chosen preset and the own presets `serverPreferences` holds. An older server does not say. */
+  const coloursRevision = useRef<string | null>(null);
   /** Fields that the server took although its answer got lost. The next save names them again. */
   const unconfirmedFields = useRef<string[]>([]);
   /** A save without an answer. The server can hold either state of these fields until it is asked. */
@@ -425,51 +434,93 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     () => isCurrentSession() && isLoggedIn && loadedSession.current === sessionEpoch && resetGeneration.current !== undefined,
     [isCurrentSession, isLoggedIn, sessionEpoch],
   );
-  const acceptServerPreferences = useCallback((value: DesktopPreferences) => {
+  const acceptServerPreferences = useCallback((value: DesktopPreferences, colours: string | null) => {
     serverPreferences.current = value;
+    coloursRevision.current = colours;
     unconfirmedFields.current = [];
     unclear.current = null;
+  }, []);
+  const askServer = useCallback(async () => {
+    const { value, colours } = await loadServerPreferences(AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(10_000)])).catch(() => {
+      throw new Error('Orbis did not answer. Try again.');
+    });
+    return { value: normalisePreferences(value), colours };
+  }, [sessionAbortSignal]);
+  const acceptServerColours = useCallback(({ preset, colours }: DesktopPreferences, revision: string | null) => {
+    serverPreferences.current = { ...serverPreferences.current, preset, colours };
+    coloursRevision.current = revision;
   }, []);
   const settleUnclear = useCallback(async () => {
     const sent = unclear.current;
     if (!sent) return;
-    const { value } = await loadServerPreferences(AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(10_000)])).catch(() => {
-      throw new Error('Orbis did not answer. Try again.');
-    });
+    const { value, colours } = await askServer();
     if (sent !== unclear.current) return;
-    unconfirmedFields.current = sameFields(sent.fields, sent.value, normalisePreferences(value));
+    unconfirmedFields.current = sameFields(sent.fields, sent.value, value);
+    if (sameFields(['preset', 'colours'], sent.value, value).length === 2) acceptServerColours(value, colours);
     unclear.current = null;
-  }, [sessionAbortSignal]);
+  }, [askServer, acceptServerColours]);
+  const recordEdits = useCallback((keys: string[]) => {
+    revision.current += 1;
+    for (const key of keys) fieldEdits.current.set(key as keyof DesktopPreferences, revision.current);
+  }, []);
+  /** Puts what was changed here on top of what somebody else saved meanwhile, and shows both. */
+  const joinColours = useCallback(
+    async (mine: DesktopPreferences) => {
+      const start = serverPreferences.current;
+      const { value: theirs, colours } = await askServer();
+      if (colours === coloursRevision.current) return null;
+      const { shown, clashes, kept } = joinedChoice(start, mine, theirs);
+      const show = (from: ColoursKept, to: ColoursKept) => replacePreferences((now) => ({ ...now, ...joinedChoice(from, now, to).kept }));
+      acceptServerColours(theirs, colours);
+      show(mine, shown);
+      if (clashes.length)
+        askWhichColours(clashes, () => {
+          if (!isCurrentSession()) return;
+          recordEdits(['preset', 'colours']);
+          replacePreferences((now) => ({ ...now, ...joinedChoice(shown, kept, now).kept }));
+        });
+      return { ...mine, ...shown };
+    },
+    [askServer, acceptServerColours, isCurrentSession, recordEdits, replacePreferences],
+  );
   const putPreferences = useCallback(
     async (
       value: DesktopPreferences,
       generation: string | null | undefined,
       options: { keepalive?: boolean; fields?: string[]; whole?: boolean | undefined; workspaceRevision?: string | undefined } = {},
     ) => {
-      const fields = options.fields && [...new Set([...options.fields, ...unconfirmedFields.current])];
-      const sent = { value, fields: fields ?? changedFields(value, serverPreferences.current) };
-      unclear.current = sent;
-      const response = await dashboardFetch('/api/desktop-preferences', {
-        method: 'PUT',
-        credentials: 'include',
-        keepalive: options.keepalive,
-        signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Orbis-Reset-Generation': generation ?? 'none',
-          ...(fields && { 'X-Orbis-Preference-Fields': fields.join(' ') || 'none' }),
-          ...(options.whole && { 'X-Orbis-Preference-Reset': 'all' }),
-          ...(options.workspaceRevision && { 'X-Orbis-Workspace-Revision': options.workspaceRevision }),
-        },
-        body: JSON.stringify(savePayload(value, capabilityRef.current)),
-      });
-      if (sent === unclear.current && generation === resetGeneration.current) {
-        if (response.ok) acceptServerPreferences(value);
-        else if (response.status < 500) unclear.current = null;
+      const named = options.fields && [...options.fields, ...unconfirmedFields.current];
+      const hasColours = !named || named.includes('preset') || named.includes('colours');
+      let next = value;
+      for (let attempt = 0; ; attempt++) {
+        const colours = hasColours ? coloursRevision.current : null;
+        const fields = named && [...new Set([...named, ...(colours ? ['preset', 'colours'] : [])])];
+        const sent = { value: next, fields: fields ?? changedFields(next, serverPreferences.current) };
+        unclear.current = sent;
+        const response = await dashboardFetch('/api/desktop-preferences', {
+          method: 'PUT',
+          credentials: 'include',
+          keepalive: options.keepalive,
+          signal: AbortSignal.any([sessionAbortSignal, AbortSignal.timeout(20_000)]),
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Orbis-Reset-Generation': generation ?? 'none',
+            ...(fields && { 'X-Orbis-Preference-Fields': fields.join(' ') || 'none' }),
+            ...(options.whole && { 'X-Orbis-Preference-Reset': 'all' }),
+            ...(options.workspaceRevision && { 'X-Orbis-Workspace-Revision': options.workspaceRevision }),
+            ...(colours && { [COLOURS_REVISION]: colours }),
+          },
+          body: JSON.stringify(savePayload(next, capabilityRef.current)),
+        });
+        const isMine = sent === unclear.current && generation === resetGeneration.current;
+        if (isMine && response.ok) acceptServerPreferences(next, response.headers.get(COLOURS_REVISION));
+        else if (isMine && response.status < 500) unclear.current = null;
+        const joined = isMine && response.status === 412 && colours && attempt < 3 ? await joinColours(next) : null;
+        if (!joined) return response;
+        next = joined;
       }
-      return response;
     },
-    [acceptServerPreferences, sessionAbortSignal],
+    [acceptServerPreferences, joinColours, sessionAbortSignal],
   );
   const requireUnchanged = (session: boolean, generation: string | null | undefined, subject: string) => {
     if (!session) throw new Error('Your session changed. Reload your settings before saving.');
@@ -508,6 +559,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     revision.current = 0;
     fieldEdits.current.clear();
     acknowledgedRevision.current = 0;
+    coloursRevision.current = null;
     unconfirmedFields.current = [];
     unclear.current = null;
     resetGeneration.current = undefined;
@@ -616,14 +668,14 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     setSyncState('loading');
     setLoadError(false);
     readServerPreferences(AbortSignal.any([controller.signal, sessionAbortSignal]), loadAttempt === 0 && !requiresFreshRestore)
-      .then(({ value, status, capabilities }) => {
+      .then(({ value, status, capabilities, colours }) => {
         if (disposed || controller.signal.aborted || !isCurrentSession()) return;
         if (revision.current === loadRevision && canReplace) {
           acknowledgedRevision.current = loadRevision;
           const next = normalisePreferences(value);
-          acceptServerPreferences(next);
+          acceptServerPreferences(next, colours);
           replacePreferences(next);
-        }
+        } else if (colours) coloursRevision.current ??= 'unknown';
         acceptCapabilities(capabilities);
         loadedSession.current = sessionEpoch;
         resetGeneration.current = status.generation;
@@ -679,7 +731,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       waiting = false;
       const currentRevision = revision.current;
       try {
-        const { value, status, capabilities } = await readServerPreferences(
+        const { value, status, capabilities, colours } = await readServerPreferences(
           AbortSignal.any([controller.signal, sessionAbortSignal, AbortSignal.timeout(10_000)]),
         );
         if (!disposed && canSave()) {
@@ -702,7 +754,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
           setOnboardingOrigin(status.origin);
           if (reset || (revision.current === currentRevision && acknowledgedRevision.current === currentRevision)) {
             const next = normalisePreferences(value);
-            acceptServerPreferences(next);
+            acceptServerPreferences(next, colours);
             replacePreferences((previous) => (JSON.stringify(previous) === JSON.stringify(next) ? previous : next));
           }
         }
@@ -805,16 +857,15 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
     };
   }, [preferences, serverReady, saveQueue, canSave, isCurrentSession, putPreferences, settleUnclear]);
 
-  const recordEdits = (keys: string[]) => {
-    revision.current += 1;
-    for (const key of keys) fieldEdits.current.set(key as keyof DesktopPreferences, revision.current);
+  const edited = (keys: string[]) => {
+    recordEdits(keys);
     setSyncState(isLoggedIn ? (serverReady ? 'saving' : syncState === 'loading' ? 'loading' : 'error') : 'local');
   };
 
   const update = (value: Partial<DesktopPreferences>) => {
     if (!canEdit() || completingSetup.current) return;
     if (!isPreferences({ ...currentPreferences.current, ...value })) return;
-    recordEdits(Object.keys(value));
+    edited(Object.keys(value));
     replacePreferences((previous) => {
       const next = { ...previous, ...value };
       if (value.appearance) next.appearance = { ...value.appearance, wallpaperUnsplash: previous.appearance.wallpaperUnsplash };
@@ -864,6 +915,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
           ),
         );
         const updated = { ...previous, ...patch };
+        for (const key of ['preset', 'colours'] as const) if (key in patch) Object.assign(updated, { [key]: serverPreferences.current[key] });
         if (value.appearance) {
           updated.appearance = {
             ...updated.appearance,
@@ -898,13 +950,13 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
       void commitPatch(clean, { whole: true }).catch(() => undefined);
       return;
     }
-    recordEdits(Object.keys(defaultDesktopPreferences));
+    edited(Object.keys(defaultDesktopPreferences));
     replacePreferences(clean);
   };
 
   const updateAppearance = (value: Partial<DesktopAppearance>) => {
     if (!canEdit() || completingSetup.current || !isDesktopAppearance(value)) return;
-    recordEdits(['appearance']);
+    edited(['appearance']);
     const { wallpaperUnsplash: _selection, ...appearance } = value;
     replacePreferences((previous) => ({ ...previous, appearance: mergeAppearance(previous.appearance, appearance) }));
   };
@@ -912,7 +964,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   const updateWindow = (id: DesktopWindowId, value: DesktopWindowState) => {
     if (!canEdit() || completingSetup.current) return;
     if (!isDesktopWindows({ [id]: value })) return;
-    recordEdits(['windows']);
+    edited(['windows']);
     replacePreferences((previous) => ({ ...previous, windows: { ...previous.windows, [id]: value } }));
   };
 

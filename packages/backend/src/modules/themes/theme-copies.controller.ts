@@ -7,7 +7,7 @@ import { ThemeCopiesService } from './theme-copies.service';
 import { ThemeLocalGuard } from './themes.guard';
 
 const scheme = type('0 < string <= 60 | null');
-const copySchema = type({ 'scheme?': scheme }).onUndeclaredKey('reject');
+const copySchema = type({ 'scheme?': scheme, 'as?': '0 < string <= 60', 'digest?': SHA256 }).onUndeclaredKey('reject');
 const coloursSchema = type({ colours: paletteChangeSchema, 'digest?': SHA256 }).onUndeclaredKey('reject');
 
 @Controller('themes')
@@ -27,7 +27,7 @@ export class ThemeCopiesController {
   copy(@Param('id') id: string, @Body() body: unknown) {
     const given = copySchema(body ?? {});
     if (given instanceof type.errors) throw new BadRequestException('Name one of the colour schemes of this theme, or none.');
-    return this.copies.copy(id, given.scheme ?? null);
+    return this.copies.copy(id, given.scheme ?? null, given);
   }
 
   @Put(':id/colours')

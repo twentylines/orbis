@@ -95,23 +95,30 @@ function towards(from: string, to: string, enough: (colour: string) => boolean) 
   return to;
 }
 
+/** Letters moved as little as it takes to read them on everything that lies behind them. */
+export function readableOn(letters: string, behind: readonly string[], least: number) {
+  const worst = (colour: string) => Math.min(...behind.map((under) => contrast(colour, under)));
+  return towards(letters, worst(white) > worst(black) ? white : black, (colour) => worst(colour) >= least);
+}
+
 /**
  * Nothing is refused: what could not be read is moved as little as it needs. The light colours keep light panels and the dark
- * ones dark panels. A theme decides that itself, so it has no mode here, and its bars and background carry no text of a page.
+ * ones dark panels. A theme decides that itself, so it has no mode here. Its background carries no text of a page, and its bars
+ * only if `raisedText` says so.
  */
-export function readablePalette(chosen: Palette, mode?: PaletteMode): { palette: Palette; fixes: PaletteFix[] } {
+export function readablePalette(chosen: Palette, mode?: PaletteMode, raisedText = mode !== undefined): { palette: Palette; fixes: PaletteFix[] } {
   const palette = { ...chosen };
   const isDark = mode ? mode === 'dark' : contrast(white, chosen.surface) > contrast(black, chosen.surface);
   const far = isDark ? white : black;
   const near = isDark ? black : white;
   palette.surface = towards(chosen.surface, near, (colour) => contrast(far, colour) >= (mode ? 9 : 6));
-  if (mode)
-    for (const key of ['raised', 'background'] as const) palette[key] = towards(chosen[key], palette.surface, (colour) => contrast(far, colour) >= 8);
-  const behind = mode ? [palette.surface, palette.raised] : [palette.surface];
-  const reads = (least: number) => (colour: string) => behind.every((under) => contrast(colour, under) >= least);
-  palette.text = towards(chosen.text, far, reads(5.2));
-  palette.muted = towards(chosen.muted, far, reads(4.65));
-  palette.accent = towards(chosen.accent, far, reads(3));
+  for (const key of ['raised', 'background'] as const)
+    if (mode || (key === 'raised' && raisedText))
+      palette[key] = towards(chosen[key], palette.surface, (colour) => contrast(far, colour) >= (mode ? 8 : 6));
+  const behind = raisedText ? [palette.surface, palette.raised] : [palette.surface];
+  palette.text = readableOn(chosen.text, behind, 5.2);
+  palette.muted = readableOn(chosen.muted, behind, 4.65);
+  palette.accent = readableOn(chosen.accent, behind, 3);
   const fixes = paletteKeys.flatMap((key) =>
     palette[key].toLowerCase() === chosen[key].toLowerCase() ? [] : [{ key, from: chosen[key], to: palette[key] }],
   );
