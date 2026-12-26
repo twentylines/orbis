@@ -181,7 +181,7 @@ export class AppPorts {
       const field =
         holder.port === main && form.openPort
           ? 'port'
-          : info.form_fields.find((f) => /(?:^|_)PORT$/.test(f.env_variable) && Number(form[f.env_variable] ?? f.default) === holder.port)
+          : info.form_fields?.find((f) => /(?:^|_)PORT$/.test(f.env_variable) && Number(form[f.env_variable] ?? f.default) === holder.port)
               ?.env_variable;
       const next = field && !Object.hasOwn(changes, field) && nextPort(holder.port, bindings, all);
       if (next && field) {

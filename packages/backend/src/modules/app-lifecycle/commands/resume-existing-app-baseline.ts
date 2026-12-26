@@ -69,12 +69,12 @@ export async function resumeExistingAppBaseline(input: {
     const saved = state.updateSettings?.values;
     if (!saved) throw recovery();
     if (saved.port !== undefined && saved.port !== (targetForm.port ?? info.port)) targetForm.port = saved.port;
-    for (const { env_variable: key } of info.form_fields)
+    for (const { env_variable: key } of info.form_fields ?? [])
       if (/(?:^|_)PORT$/.test(key) && typeof saved.config[key] === 'number') targetForm[key] = saved.config[key];
     await keepSavedPasswords(info, targetForm, async () => ({ content: await fs.readFile(target.env, 'utf8') }));
     await input.moduleRef.get(AppValidationService, { strict: false }).validateUpdateConfigSettings(input.appUrn, info, targetForm, app.id);
     const settings = appUpdateSettings(info, input.form, targetForm);
-    if (!state.updateSettings || JSON.stringify(state.updateSettings) !== JSON.stringify(settings)) throw recovery();
+    if (!state.updateSettings || requestInputHash(state.updateSettings) !== requestInputHash(settings)) throw recovery();
     await verifyExistingAppBaseline(proof, input.stage);
     await input.stage.recordContext({
       appId: app.id,
@@ -82,7 +82,7 @@ export async function resumeExistingAppBaseline(input: {
       fromVersion: app.version,
       toVersion: info.tipi_version,
       requestInputSha256: binding.requestInputSha256,
-      settings,
+      settings: state.updateSettings,
       authoritySha256: binding.authoritySha256,
       previousLedger,
       targetMigrationIds,
