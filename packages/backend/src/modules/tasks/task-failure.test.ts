@@ -86,7 +86,8 @@ it('keeps a reason short, plain and free of secrets', () => {
   expect(failureReason(' ')).toBeUndefined();
   const long = failureReason('ß😀'.repeat(400), {});
   expect(long).toHaveLength(600);
-  expect(long).toMatch(/…$/);
+  expect(long).toMatch(/^[^…]{200}…[^…]{399}$/);
+  expect(failureReason(`Install failed: ${'x'.repeat(2000)} port 53 is taken`)).toMatch(/^Install failed: x+…x+ port 53 is taken$/);
 });
 
 it('hides secrets before it cuts a log down to its newest whole lines', () => {
