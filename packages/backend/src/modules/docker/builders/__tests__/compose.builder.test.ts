@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import yaml from 'yaml';
 import type Dockerode from 'dockerode';
+import { publishedPorts } from '../../published-ports';
 import { DockerComposeBuilder } from '../compose.builder';
 import { createAppUrn } from '@/common/helpers/app-helpers';
 import type { DynamicComposeSchemaYaml } from '@runtipi/common/schemas';
@@ -691,6 +692,7 @@ volumes:
     network_mode: host
     ports:
       - "8080:80"
+      - "1053:53/udp"
     x-runtipi:
       is_main: true
       internal_port: 80
@@ -698,6 +700,9 @@ volumes:
 
       const result = build(doc);
       expect(result.services.web.ports).toEqual([]);
+      const ports = publishedPorts(result);
+      expect(ports).toContainEqual({ address: '', protocol: 'udp', port: 53, end: 53 });
+      expect(ports.some((p) => p.port === 1053 || p.port === 8080)).toBe(false);
     });
   });
 

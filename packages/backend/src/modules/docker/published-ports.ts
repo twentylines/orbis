@@ -24,7 +24,10 @@ export function publishedPorts(compose: unknown, declared: number[] = []): Bindi
     const entries = Array.isArray(service.ports) ? [...service.ports] : [];
     if (host) {
       const main = isRecord(service.labels) && service.labels['orbis.web-port'];
-      entries.push(...(Array.isArray(service.expose) ? service.expose : []), ...(main ? [main] : declared));
+      if (Array.isArray(service['x-orbis-host-ports'])) entries.push(...service['x-orbis-host-ports']);
+      if (Array.isArray(service.expose)) entries.push(...service.expose);
+      if (main) entries.push(main);
+      else if (!entries.length) entries.push(...declared);
     }
     for (const entry of entries) {
       const match = !isRecord(entry) && /^(?:(?:(\[[^\]]+\]|[^:]+):)?(\d+(?:-\d+)?):)?(\d+(?:-\d+)?)(?:\/(tcp|udp))?$/.exec(String(entry));

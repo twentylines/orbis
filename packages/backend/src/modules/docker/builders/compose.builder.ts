@@ -229,6 +229,7 @@ export class DockerComposeBuilder {
 
     if (service.network_mode) {
       serviceCopy.networks = {} as NormalizedComposeService['networks'];
+      if (service.network_mode === 'host' && serviceCopy.ports?.length) serviceCopy['x-orbis-host-ports'] = serviceCopy.ports;
       serviceCopy.ports = [];
     } else {
       if (hasMultipleServices) {
