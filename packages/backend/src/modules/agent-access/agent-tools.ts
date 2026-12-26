@@ -303,6 +303,13 @@ export async function subjectOf(input: Input, api: AgentApi): Promise<{ name: st
   return undefined;
 }
 
+export async function findStore(id: unknown, api: AgentApi) {
+  const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string; name: string; url: string; enabled: boolean }[] };
+  const found = appStores.find(({ slug }) => slug === id);
+  if (!found) throw new ToolError('This app store is no longer there. Read list_app_stores again.');
+  return found;
+}
+
 type SavedLink = {
   id: number;
   title: string;
@@ -976,19 +983,32 @@ export const agentTools: Record<string, Tool> = {
     destructive: true,
     run: async (input, { api, seen }) => {
       const urn = input.app;
-      if (input.compose !== undefined || input.env !== undefined) {
-        const saved = (await api.get('/user-config/:urn', { urn })) as { dockerCompose: string | null; appEnv: string | null; revision?: string };
-        const text = (edited: unknown, current: string | null) =>
-          edited === undefined ? (current ?? '') : restoreSecretLines(String(edited), current ?? '');
+      const read = async () => {
+        const saved = (await api.get('/user-config/:urn', { urn })) as {
+          dockerCompose: string | null;
+          appEnv: string | null;
+          isEnabled: boolean;
+          revision?: string;
+        };
+        return { compose: saved.dockerCompose ?? '', env: saved.appEnv ?? '', enabled: saved.isEnabled, revision: saved.revision };
+      };
+      const before = await read();
+      const wanted: Input = {};
+      for (const key of ['compose', 'env'] as const) if (input[key] !== undefined) wanted[key] = restoreSecretLines(String(input[key]), before[key]);
+      if (input.enabled !== undefined) wanted.enabled = input.enabled;
+      if (!Object.keys(wanted).length) throw new ToolError('Give compose, env or enabled.');
+      if (input.compose !== undefined || input.env !== undefined)
         await api.put(
           '/user-config/:urn',
           { urn },
-          { dockerCompose: text(input.compose, saved.dockerCompose), appEnv: text(input.env, saved.appEnv) },
-          ifMatch(seen ?? saved.revision),
+          { dockerCompose: wanted.compose ?? before.compose, appEnv: wanted.env ?? before.env },
+          ifMatch(seen ?? before.revision),
         );
-      } else if (input.enabled === undefined) throw new ToolError('Give compose, env or enabled.');
       if (input.enabled !== undefined) await api.post('/user-config/:urn/:state', { urn, state: input.enabled ? 'enable' : 'disable' });
-      return { saved: true };
+      const checked = await readBack(wanted, before, read);
+      const current = checked.current;
+      if (isRecord(current)) for (const key of ['compose', 'env']) if (typeof current[key] === 'string') current[key] = hideSecretLines(current[key]);
+      return { ...checked, restartRequired: checked.changed };
     },
   },
   create_custom_app: {
@@ -1059,7 +1079,12 @@ export const agentTools: Record<string, Tool> = {
     description: 'Connect another app store by its Git address. Its apps can then be installed on this server.',
     input: { name: { type: 'string', maxLength: 16 }, url: { type: 'string', maxLength: 2048 } },
     required: ['name', 'url'],
-    run: (input, { api }) => api.post('/marketplace/create', {}, input),
+    run: async (input, { api }) => {
+      const store = await api.post('/marketplace/create', {}, input);
+      const id = isRecord(store) ? store.slug : undefined;
+      const checked = await readBack(input, {}, () => findStore(id, api));
+      return { ...(isRecord(store) ? store : {}), ...checked };
+    },
   },
   change_app_store: {
     access: 'full',
@@ -1067,7 +1092,18 @@ export const agentTools: Record<string, Tool> = {
     description: 'Rename an app store or switch it on or off.',
     input: { store: { type: 'string', maxLength: 100 }, name: { type: 'string', maxLength: 16 }, enabled: { type: 'boolean' } },
     required: ['store'],
-    run: ({ store, ...changes }, { api }) => api.patch('/marketplace/:id', { id: store }, changes),
+    run: async ({ store, ...changes }, { api }) => {
+      if (!Object.keys(changes).length) throw new ToolError('Choose a name or enabled state.');
+      const before = await findStore(store, api);
+      const result = await api.patch('/marketplace/:id', { id: store }, changes);
+      const checked = await readBack(changes, before, () => findStore(store, api));
+      return {
+        ...(isRecord(result) ? result : {}),
+        ...checked,
+        ...(checked.verified &&
+          checked.changed && { undo: { tool: 'change_app_store', arguments: { store, ...pick(before, Object.keys(changes)) } } }),
+      };
+    },
   },
   remove_app_store: {
     access: 'full',
@@ -1076,7 +1112,14 @@ export const agentTools: Record<string, Tool> = {
     input: { store: { type: 'string', maxLength: 100 } },
     required: ['store'],
     destructive: true,
-    run: (input, { api }) => api.remove('/marketplace/:id', { id: input.store }),
+    run: async (input, { api }) => {
+      const result = await api.remove('/marketplace/:id', { id: input.store });
+      const checked = await readBack({ present: false }, { present: true }, async () => {
+        const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string }[] };
+        return { present: appStores.some((s) => s.slug === input.store) };
+      });
+      return { ...(isRecord(result) ? result : {}), ...checked };
+    },
   },
   review_docker_app_removal: {
     access: 'full',

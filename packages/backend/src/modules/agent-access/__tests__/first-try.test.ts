@@ -200,7 +200,13 @@ it('uses the independent Orbis schedule without moving the daily app update time
     expect(path).toBe('/api/host-updates/automatic');
     if (method === 'PUT') {
       sent(body);
-      Object.assign(automatic, body);
+      const { orbisSchedule, orbis, schedule } = body as {
+        orbisSchedule: { time: string };
+        orbis: typeof automatic.settings.orbis;
+        schedule: typeof automatic.settings.schedule;
+      };
+      automatic.orbisSchedule = orbisSchedule;
+      automatic.settings = { orbis, schedule };
     }
     return structuredClone(automatic);
   });
@@ -231,4 +237,29 @@ it('refuses a missing private proof, invalid daily rule and unconfirmed preview 
   }
   expect(suggest).not.toHaveBeenCalled();
   expect(writes).not.toHaveBeenCalled();
+});
+
+it('returns an undo for a verified store change and keeps hidden values out of override results', async () => {
+  const { ask } = conversation();
+  const store = { slug: 'store', name: 'Media', enabled: true };
+  const overrides = { dockerCompose: null, appEnv: 'PASSWORD=fixture-hidden\nTZ=UTC', isEnabled: true };
+  vi.mocked(AgentApi.prototype.call).mockImplementation(async (method, path, body) => {
+    if (method === 'PATCH') Object.assign(store, body);
+    if (method === 'PUT') Object.assign(overrides, body);
+    if (path === '/api/marketplace/all') return { appStores: [{ ...store }] };
+    if (method === 'GET') return { ...overrides };
+    return { success: true };
+  });
+  agent.rights = ['app-operations'];
+  try {
+    const change = JSON.parse(await ask('change_app_store', { store: 'store', enabled: false }));
+    expect(change.verified).toBe(true);
+    expect(JSON.parse(await ask(change.undo.tool, change.undo.arguments)).current).toEqual({ enabled: true });
+    const edited = await ask('set_app_overrides', { app: 'jellyfin:store', env: 'PASSWORD=[hidden]\nTZ=Europe/London' });
+    expect(edited).not.toContain('fixture-hidden');
+    expect(overrides.appEnv).toBe('PASSWORD=fixture-hidden\nTZ=Europe/London');
+    expect(JSON.parse(edited).verified).toBe(true);
+  } finally {
+    agent.rights = [];
+  }
 });

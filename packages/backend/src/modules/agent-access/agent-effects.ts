@@ -20,6 +20,7 @@ import {
   changedLink,
   changedSettings,
   customApp,
+  findStore,
   readApp,
   readDockerApp,
   readLink,
@@ -100,13 +101,6 @@ async function findBackup(input: Input, api: AgentApi) {
     if (found) return [row('Backup', found.id), row('Made', moment(found.date))];
     if (page >= lastPage) throw new ToolError('This backup is no longer there. Read list_app_backups again.');
   }
-}
-
-async function findStore(id: unknown, api: AgentApi) {
-  const { appStores } = (await api.get('/marketplace/all')) as { appStores: { slug: string; name: string; url: string; enabled: boolean }[] };
-  const found = appStores.find(({ slug }) => slug === id);
-  if (!found) throw new ToolError('This app store is no longer there. Read list_app_stores again.');
-  return found;
 }
 
 type Automatic = { settings: { orbis: { enabled: boolean }; apps?: { enabled: boolean }; schedule: { time: string } } };
@@ -373,15 +367,17 @@ export const agentEffects: Record<string, Effects> = {
     if (typeof input.name === 'string' && !input.name.trim()) throw new ToolError('Choose a non-empty store name.');
     const store = await findStore(input.store, api);
     if (input.name === undefined && input.enabled === undefined) throw new ToolError('Give a new name, or enabled.');
+    if ((input.name ?? store.name) === store.name && (input.enabled ?? store.enabled) === store.enabled)
+      throw new ToolError('Nothing changed because this store already has these settings.');
     return [
-      row('Address', store.url),
+      row('Address', hidePaths(store.url)),
       change('Name', store.name, input.name ?? store.name),
       change('Switched on', store.enabled, input.enabled ?? store.enabled),
     ];
   },
   remove_app_store: async (input, api) => {
     const store = await findStore(input.store, api);
-    return [row('Name', store.name), row('Address', store.url)];
+    return [row('Name', store.name), row('Address', hidePaths(store.url))];
   },
   remove_docker_app: () => [],
   install_system_updates: () => [row('Installed', 'Right after you confirm')],
