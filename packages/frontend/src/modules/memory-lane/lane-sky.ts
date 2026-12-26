@@ -88,14 +88,15 @@ export class LaneSky {
       if (alpha < 0.04) continue;
       const bucket = alpha > 0.6 ? 2 : alpha > 0.3 ? 1 : 0;
       const tail = g.P / (g.P + Math.max(z + streak, -g.P * 0.6));
-      buckets[bucket]?.push([
-        x,
-        y,
-        g.vpx + (star.x + dx * 1.6) * tail,
-        g.vpy + (star.y + dy * 1.6) * tail,
-        clamp(star.size * near, 0.45, 2.2),
-        star.tint,
-      ]);
+      let tx = g.vpx + (star.x + dx * 1.6) * tail - x;
+      let ty = g.vpy + (star.y + dy * 1.6) * tail - y;
+      const length = Math.hypot(tx, ty);
+      const most = (g.phone ? 26 : 44) * star.rate;
+      if (length > most) {
+        tx *= most / length;
+        ty *= most / length;
+      }
+      buckets[bucket]?.push([x, y, x + tx, y + ty, clamp(star.size * near, 0.45, 2.2), star.tint]);
     }
     const streaking = Math.abs(v * g.G * 1.25 * 0.05) > 2;
     buckets.forEach((stars, bucket) => {
