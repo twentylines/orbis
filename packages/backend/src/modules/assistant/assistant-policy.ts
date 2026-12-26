@@ -1,3 +1,4 @@
+import { isThemeCopy } from '@runtipi/common/schemas/theme/recolour';
 import { actionFor } from '../agent-access/orbis-actions';
 import { onlyLook } from '../agent-access/desktop-changes';
 import { isRecord } from '@/common/values';
@@ -20,6 +21,7 @@ export function dangerousRequest(input: Record<string, unknown>) {
 }
 
 export function requiresConfirmation({ tool, input, transfer, remote, plan }: Suggestion) {
+  if (plan.look?.photo || (tool === 'install_theme' && isThemeCopy({ id: String(input.id), source: 'file' }))) return true;
   if (remote) return remote.requiresConfirmation !== false;
   if (tool === 'install_app' && plan.seen) return true;
   if (tool === 'back_up_to_memory_lane' || tool === 'publish_theme' || (tool === 'update_app' && input.accessConfirmation)) return true;

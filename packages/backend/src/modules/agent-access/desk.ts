@@ -264,6 +264,7 @@ export function lookChange(before: State, after: State, desk: Desk): LookChange 
   const windows = change(windowsView);
   const colours = change(colourState);
   const parts = {
+    photo: after.photo,
     // A new name alone is nothing to look at.
     colours: colours && !same(colours.before.modes, colours.after.modes) && Object.keys(colours.after.modes).length ? colours : undefined,
     windows: windows && { ...windows, screen },
@@ -554,7 +555,7 @@ const partNames: [RegExp, string][] = [
 const partName = (path: readonly PropertyKey[]) => partNames.find(([known]) => known.test(path.join('.')))?.[1] ?? path.join('.');
 
 /** Only together do these make sense, so a later choice for one of them keeps all of them. */
-const together = [['wallpaperMode'], ['wallpaperPreset'], ['wallpaper']];
+const together = [['wallpaperMode'], ['wallpaperPreset'], ['wallpaper'], ['appearance', 'wallpaperImage']];
 const startsWith = (path: readonly unknown[], start: readonly string[]) => start.every((key, index) => path[index] === key);
 /** Leaves out of an undo what somebody changed since the edit it takes back. */
 function stillOurs(sent: Record<string, unknown>, cleared: readonly string[][], expected: Record<string, unknown>, now: object) {
@@ -664,6 +665,7 @@ export async function saveDesk(api: AgentApi, desk: Desk, next: State, note?: st
   // A look is kept in several places. One half of a change would be worse than none.
   const back: (() => Promise<unknown>)[] = [];
   try {
+    if (wanted.photo && !wanted.copy?.image) await api.post('/desktop-preferences/wallpaper/web', {}, { image: wanted.photo.image });
     await saveThemeColours(api, desk, wanted, back);
     if (!same(wanted.home, desk.home)) {
       const { revision } = await saveHome(wanted.home, desk.homeRevision);

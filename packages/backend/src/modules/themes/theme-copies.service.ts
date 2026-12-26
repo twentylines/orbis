@@ -168,7 +168,11 @@ export class ThemeCopiesService {
     const own = original
       ? (JSON.parse(original.json) as Partial<ThemeManifest>).wallpaper
       : (manifest.schemes.find(({ id }) => id === scheme)?.wallpaper ?? manifest.wallpaper);
-    const all = original ? (original.wallpapers ?? []) : themePictures(manifest);
+    const all = original ? [...(original.wallpapers ?? [])] : themePictures(manifest);
+    if (own && !all.some((one) => one.wallpaper === own) && assets.has(own)) {
+      const { accent, background } = themePalettes(manifest, scheme, usual).light;
+      all.splice(0, all.length, { name: 'Wallpaper', wallpaper: own, accent, background });
+    }
     if (!own || !all.length) return {};
     // A theme only hands out what it uses itself, so the other pictures come from the theme that the copy was made from.
     const known = await this.store.installed();
@@ -178,7 +182,7 @@ export class ThemeCopiesService {
   }
 
   /** The colours that are on the screen come along, whichever scheme they belong to. Nothing is installed when it is not what somebody saw. */
-  copy(id: string, scheme: string | null = null, seen: { as?: string; digest?: string } = {}) {
+  copy(id: string, scheme: string | null = null, seen: { as?: string; digest?: string; name?: string } = {}, picture?: Buffer) {
     return this.writes.run('copies', async () => {
       const { theme, themes } = await this.installed(id);
       if (seen.digest && theme.digest !== seen.digest) throw changed();
@@ -188,7 +192,14 @@ export class ThemeCopiesService {
         themes.map((entry) => entry.id),
       );
       if (seen.as && named.id !== seen.as) throw new ConflictException('Another copy was made meanwhile. Look at your themes again.');
-      const made = await this.store.install(this.withTexts(files, copyTheme(texts, { ...named, scheme })), 'file');
+      if (seen.name) named.name = seen.name;
+      const copy = copyTheme(texts, { ...named, scheme });
+      if (picture) {
+        const wallpaper = `assets/wallpaper-${sha256Hex(picture).slice(0, 24)}.jpg`;
+        files.set(wallpaper, picture);
+        copy.json = JSON.stringify({ ...JSON.parse(copy.json), wallpaper }, null, 2);
+      }
+      const made = await this.store.install(this.withTexts(files, copy), 'file');
       return { ...named, digest: made.theme.digest };
     });
   }

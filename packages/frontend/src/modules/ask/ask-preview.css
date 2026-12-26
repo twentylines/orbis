@@ -112,8 +112,13 @@
 }
 .ask-permission .ask-beside dd {
   overflow: visible;
+  overflow-wrap: anywhere;
   font-size: 0.9375rem;
   font-variant-numeric: tabular-nums;
+}
+.ask-beside dd a {
+  color: inherit;
+  text-underline-offset: 3px;
 }
 .ask-beside dd b {
   font-weight: 650;

@@ -1,5 +1,5 @@
 import { type ColourPreset, colourPresets, visibleColourPresets } from '@runtipi/common/schemas/colour-palette';
-import type { WallpaperColours } from './wallpaper-palette';
+import type { WallpaperColours } from '@runtipi/common/schemas/wallpaper-palette';
 
 export const themePresets = colourPresets;
 export type ThemePreset = ColourPreset;

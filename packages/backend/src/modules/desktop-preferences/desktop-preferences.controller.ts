@@ -54,6 +54,13 @@ export class DesktopPreferencesController {
     response.send(data);
   }
 
+  @Post('wallpaper/web')
+  savePicture(@Req() request: Request, @Body('image') image: string) {
+    if (!request.user?.id) throw new UnauthorizedException();
+    if (typeof image !== 'string' || !/^[a-f0-9]{64}$/.test(image)) throw new BadRequestException('Choose a wallpaper from the search.');
+    return this.wallpapers.savePicture(request.user.id, image);
+  }
+
   @Post('wallpaper')
   @UseInterceptors(FileInterceptor('image', { limits: { fileSize: WALLPAPER_LIMIT, files: 1, fields: 0, parts: 2 } }))
   uploadWallpaper(@Req() request: Request, @UploadedFile() file?: { buffer: Buffer }) {

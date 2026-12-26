@@ -3,7 +3,7 @@ import { drawnWindow, type LookChange } from '@runtipi/common/schemas/look-chang
 /** What the card is called. It comes from what Orbis worked out, not from the words of the model. */
 export function lookTitle(look: LookChange | undefined, input: Record<string, unknown>): { title?: string; subject?: { name: string; app: string } } {
   if (!look) return {};
-  const parts = Object.keys(look);
+  const parts = Object.keys(look).filter((part) => part !== 'photo');
   const back = input.undo === true ? ' back' : '';
   if (look.colours) {
     const { before, after } = look.colours;
@@ -26,6 +26,6 @@ export function lookTitle(look: LookChange | undefined, input: Record<string, un
     if (!moved || centred) return { subject, title: `Change the size of ${name}` };
     return { subject, title: `Move ${name} to the ${middle < 0.4 ? 'left' : middle > 0.6 ? 'right' : 'middle'}` };
   }
-  if (look.wallpaper) return { title: back ? 'Put the wallpaper back' : 'Change the wallpaper' };
+  if (look.wallpaper || look.photo) return { title: back ? 'Put the wallpaper back' : 'Change the wallpaper' };
   return back ? { title: 'Put the desktop back' } : {};
 }

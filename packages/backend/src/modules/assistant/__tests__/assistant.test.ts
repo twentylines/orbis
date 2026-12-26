@@ -1,3 +1,4 @@
+import * as wallpaperSearch from '../../desktop-preferences/wallpaper-search';
 import { agentTools } from '../../agent-access/agent-tools';
 import { turn } from '../assistant-text';
 import { ThemePublishingService } from '../../themes/theme-publishing.service';
@@ -1375,6 +1376,32 @@ it.each(['full', 'unattended'])('requires personal approval for a local theme in
   await decide(id, String(card?.id), true);
   expect(service.publish).toHaveBeenCalledExactlyOnceWith('night', { version: 'draft', notes: undefined }, { digest: 'b'.repeat(64) }, 'me', 3);
   expect(actions(await ended(id))[0]?.result).toContain(login ? '/issues/1' : '/api/download');
+});
+
+it('releases the staged picture when a wallpaper card is declined', async () => {
+  await enable();
+  const wallpaper = `web-${randomUUID()}`;
+  const photo = {
+    id: wallpaper,
+    image: 'a'.repeat(64),
+    title: 'Trees',
+    author: 'Ada',
+    source: 'https://commons.wikimedia.org/wiki/Special:Redirect/page/42',
+    licence: 'CC BY 4.0',
+    colours: { themeColour: '#116622', accent: '#228833' },
+  };
+  vi.spyOn(wallpaperSearch, 'preparePicture').mockResolvedValue(photo);
+  const release = vi.spyOn(wallpaperSearch, 'releasePicture');
+  program = async ({ key }, say) => {
+    await use(key, 'set_wallpaper', { wallpaper });
+    say({ done: true });
+  };
+  const { id } = await ask('Use this wallpaper');
+  const cards = actions(await ended(id));
+  expect(cards).toMatchObject([{ state: 'waiting', approval: { look: { photo } } }]);
+  program = async (_, say) => say({ done: true });
+  await decide(id, String(cards[0]?.id), false);
+  expect(release).toHaveBeenCalledWith(3, wallpaper);
 });
 
 it('asks again if somebody changed the theme draft before yes', async () => {

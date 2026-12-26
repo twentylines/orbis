@@ -1,3 +1,4 @@
+import { naming } from './look-tools';
 import { isRecord } from '@/common/values';
 import { themeTopics } from '@runtipi/common/schemas/theme/guide';
 import type { AgentApi } from './agent-api';
@@ -36,6 +37,16 @@ const readPack = (api: AgentApi, input: Item) =>
   api.get('/themes/packages/:id/files', { id: input.id }, { version: String(input.version ?? 'installed') }) as Promise<Pack>;
 
 export const themeTools: Record<string, Tool> = {
+  clone_theme: {
+    access: 'full',
+    prepares: true,
+    title: 'Make a separate theme draft',
+    description:
+      'Only when colours and wallpaper cannot do it. Copy every file of an installed theme to a new draft. Read the copy with get_theme version draft. Use check_theme and save_theme_draft with onto {id,version:"draft"} and replaces from the copy, then install_theme for review before choose_look.',
+    input: { from: id, ...naming },
+    required: ['from'],
+    run: async ({ from, name }, { api }) => api.post('/themes/drafts/clone', {}, { from, name }),
+  },
   list_themes: {
     access: 'view',
     title: 'Themes',

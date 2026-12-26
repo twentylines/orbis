@@ -8,6 +8,7 @@
     "typeCheck": false,
     "builder": "swc",
     "assets": [
+      { "include": "**/wallpaper-jpeg.mjs", "watchAssets": true },
       {
         "include": "./src/core/database/migrations/*.sql",
         "outDir": "./dist/assets/migrations",

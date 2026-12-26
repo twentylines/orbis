@@ -96,3 +96,15 @@ const orbisCli = await Bun.build({
 });
 if (!orbisCli.success) throw new AggregateError(orbisCli.logs, 'Orbis CLI build failed');
 await assertNoPrivateBuildPaths(orbisCli.outputs);
+
+const wallpaper = await Bun.build({
+  entrypoints: ['./src/modules/desktop-preferences/wallpaper-jpeg.mjs'],
+  outdir: './dist',
+  naming: 'wallpaper-jpeg.mjs',
+  target: 'node',
+  format: 'esm',
+  env: 'disable',
+  minify: true,
+});
+if (!wallpaper.success) throw new AggregateError(wallpaper.logs, 'Wallpaper decoder build failed');
+await assertNoPrivateBuildPaths(wallpaper.outputs);

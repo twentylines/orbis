@@ -171,3 +171,14 @@ it('keeps sensitive access in sight and folds only the ordinary mappings', () =>
   fireEvent.click(screen.getByRole('button', { name: 'Its own app folder', expanded: false }));
   expect(card.textContent).toContain(own);
 });
+
+it('shows the reviewed local picture and its source beside the palettes', () => {
+  const image = 'a'.repeat(64);
+  const source = 'https://commons.wikimedia.org/wiki/Special:Redirect/page/42';
+  const card = show({ colours, photo: { id: 'web-1', title: 'Autumn hills', author: 'Ada', licence: 'CC BY 4.0', source, image } });
+  expect(card.querySelectorAll('.look-tile')).toHaveLength(2);
+  expect(screen.getByAltText('Autumn hills').getAttribute('src')).toBe(`/api/desktop-preferences/wallpaper?version=${image}&refresh=0`);
+  expect(card.textContent).toContain('Ada');
+  expect(card.textContent).toContain('CC BY 4.0');
+  expect(screen.getByRole('link', { name: 'Wikimedia Commons' }).getAttribute('href')).toBe(source);
+});
