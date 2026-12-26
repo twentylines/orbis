@@ -12,8 +12,12 @@ function describe(schema: unknown): unknown {
   };
 }
 
+export function schemaOf(schema: Type<unknown>) {
+  return describe(schema.in.toJsonSchema({ fallback: ({ base }) => base }));
+}
+
 export function fieldsOf(schema: Type<unknown>) {
-  const described = describe(schema.in.toJsonSchema({ fallback: ({ base }) => base }));
+  const described = schemaOf(schema);
   return isRecord(described) && isRecord(described.properties) ? described.properties : {};
 }
 

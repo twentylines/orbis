@@ -1,3 +1,5 @@
+import { CreateAppStoreBodyDto, UpdateAppStoreBodyDto } from '../marketplace/dto/marketplace.dto';
+import { validate } from './tool-fields';
 import { serverChanges } from './server-settings';
 import { desktopChanges } from './desktop-changes';
 import { decidedParts } from './full-tools';
@@ -128,7 +130,9 @@ export const agentEffects: Record<string, Effects> = {
   run_orbis_action: actionEffects,
   set_server_settings: async (input, api) => {
     const current = await readSettings(api);
-    return Object.entries(serverChanges(input, current)).map(([key, value]) =>
+    const changes = Object.entries(serverChanges(input, current)).filter(([key, value]) => value !== current[key]);
+    if (!changes.length) throw new ToolError('Nothing changed because these settings are already saved.');
+    return changes.map(([key, value]) =>
       change(settingLabels[key] ?? key, typeof current[key] === 'string' ? hidePaths(current[key]) : current[key], value),
     );
   },
@@ -194,6 +198,17 @@ export const agentEffects: Record<string, Effects> = {
   },
   change_app_settings: async (input, api) => {
     const [{ info, saved, next }, general] = await Promise.all([changedSettings(input, api), readSettings(api)]);
+    if (['port', 'openPort', 'domain', 'exposed', 'localSubdomain', 'exposedLocal'].some((key) => next[key] !== saved[key])) {
+      for (const { app, info } of await installedApps(api)) {
+        if (!app || info.urn === input.app) continue;
+        if (next.openPort && next.port && app.openPort && app.port === next.port)
+          throw new ToolError(`This port is in use by ${info.urn}. Choose another port.`);
+        if (next.exposed && next.domain && app.exposed && app.domain === next.domain)
+          throw new ToolError(`This domain is in use by ${info.urn}. Choose another domain.`);
+        if (next.exposedLocal && next.localSubdomain && app.exposedLocal && app.localSubdomain === next.localSubdomain)
+          throw new ToolError(`This local name is in use by ${info.urn}. Choose another local name.`);
+      }
+    }
     const [before, after] = [saved, next].map((form) => appSettings(form, String(input.app), info, general));
     const changed = (after ?? []).flatMap(({ label, value, field }, index) => {
       const same = field ? shown(saved[field.env_variable]) === shown(next[field.env_variable]) : before?.[index]?.value === value;
@@ -226,6 +241,7 @@ export const agentEffects: Record<string, Effects> = {
     ];
   },
   set_app_automatic_updates: async (input, api) => {
+    if ((input.mode === 'own time') !== (input.time !== undefined)) throw new ToolError('Give a time only together with the mode "own time".');
     const [found, { settings }] = (await Promise.all([
       api.get('/host-updates/automatic/apps/:urn', { urn: input.app }),
       api.get('/host-updates/automatic'),
@@ -304,7 +320,7 @@ export const agentEffects: Record<string, Effects> = {
       ['Daily time for system packages', system.settings.schedule?.time, input.system_time],
     ] as const;
     const changed = rows.filter(([, now, next]) => next !== undefined && next !== now);
-    if (!changed.length) throw new ToolError('This is already set like this.');
+    if (!changed.length) throw new ToolError('Nothing changed because this schedule is already saved.');
     return [...changed.map(([label, now, next]) => change(label, now, next)), row('Everything else', 'Stays as it is')];
   },
   save_widget_draft: ({ files }) => [
@@ -347,8 +363,14 @@ export const agentEffects: Record<string, Effects> = {
     return [row('App', input.app), ...(await findBackup(input, api)), row('Current app data', 'Is replaced'), row('Backup first', false)];
   },
   delete_app_backup: async (input, api) => [row('App', input.app), ...(await findBackup(input, api)), row('App data', 'Stays')],
-  add_app_store: (input) => [row('Name', input.name), row('Address', input.url), row('Its apps', 'Can be installed on this server')],
+  add_app_store: (input) => {
+    validate(CreateAppStoreBodyDto.schema, input, 'Supply the store name and Git URL.');
+    if (typeof input.url !== 'string' || hidePaths(input.url) !== input.url) throw new ToolError('Choose a Git address without private credentials.');
+    return [row('Name', input.name), row('Address', input.url), row('Its apps', 'Can be installed on this server')];
+  },
   change_app_store: async (input, api) => {
+    validate(UpdateAppStoreBodyDto.schema, input, 'Supply name or enabled.');
+    if (typeof input.name === 'string' && !input.name.trim()) throw new ToolError('Choose a non-empty store name.');
     const store = await findStore(input.store, api);
     if (input.name === undefined && input.enabled === undefined) throw new ToolError('Give a new name, or enabled.');
     return [

@@ -2,7 +2,10 @@ import { appContext, appStatus } from './addresses';
 import type { InstalledApp } from './agent-tools';
 import { matchesAction } from './action-search';
 import { taskAttentionKey, taskAttentionLedgerSchema, type TaskRecord } from '@runtipi/common/schemas/task-history';
-import { validate } from './tool-fields';
+import { type Type } from 'arktype';
+import { appUpdateRuleSchema } from '../host-updates/automatic-updates.model';
+import { readBack } from './read-back';
+import { schemaOf, validate } from './tool-fields';
 import { normalizeNewUsername } from '../auth/username';
 import { createCustomAppSchema, updateCustomAppSchema, updateAppMetadataDto } from '../custom-apps/dto/custom-apps.dto';
 import { FinishUpdateBody } from '../app-lifecycle/dto/app-lifecycle.dto';
@@ -18,6 +21,13 @@ import { dashboardActions, type Action } from './dashboard-actions';
 import type { AgentApi } from './agent-api';
 import { revisionOf } from '@/common/revision';
 
+const schemas: Record<string, Type<unknown>> = {
+  save_app_schedule: appUpdateRuleSchema,
+  finish_update: FinishUpdateBody.schema,
+  create_custom_app: createCustomAppSchema,
+  update_custom_app: updateCustomAppSchema,
+  custom_app_metadata: updateAppMetadataDto,
+};
 const read = (route: string, ...query: string[]): Action => ({ method: 'GET', route, query });
 const post = (route: string, body?: string): Action => ({ method: 'POST', route, body });
 const put = (route: string, body: string): Action => ({ method: 'PUT', route, body });
@@ -70,8 +80,15 @@ export const actions: Record<string, Action> = {
   nearby_status: read('/nearby-discovery'),
   nearby_interfaces: read('/nearby-discovery/interfaces'),
   nearby_scan: post('/nearby-discovery/scan', '{interface} from nearby_interfaces'),
-  nearby_policy: post('/nearby-discovery/policy', '{enabled: boolean}'),
-  drive_test: post('/host-updates/drives/test', '{id, kind: short|extended|abort} from get_server drives'),
+  nearby_policy: { ...post('/nearby-discovery/policy'), fields: { enabled: { type: 'boolean' } }, required: ['enabled'] },
+  drive_test: {
+    ...post('/host-updates/drives/test'),
+    fields: {
+      id: { type: 'string', description: 'Drive ID from get_server drives' },
+      kind: { type: 'string', enum: ['short', 'extended', 'abort'] },
+    },
+    required: ['id', 'kind'],
+  },
   review_drive_tools: post('/host-updates/drives/tools/plan'),
   install_drive_tools: post('/host-updates/drives/tools/apply', '{planId} from review_drive_tools'),
   package_changes: read('/host-updates/packages/changelog', 'name'),
@@ -80,10 +97,15 @@ export const actions: Record<string, Action> = {
   release_channels: read('/system/orbis-release-channels'),
   release_history: read('/system/orbis-release-history', 'installed', 'target', 'channel'),
   release_compatibility: read('/host-updates/release-compatibility', 'tag'),
-  change_channel: put(
-    '/host-updates/channel',
-    '{channel: stable|nightly, revision, acknowledgeNightly?: true} from release_channels. Nightly is Preview.',
-  ),
+  change_channel: {
+    fields: {
+      channel: { type: 'string', enum: ['stable', 'nightly'] },
+      revision: { type: 'string', maxLength: 64 },
+      acknowledgeNightly: { type: 'boolean' },
+    },
+    required: ['channel', 'revision'],
+    ...put('/host-updates/channel', '{channel: stable|nightly, revision, acknowledgeNightly?: true} from release_channels. Nightly is Preview.'),
+  },
   review_stable: post('/host-updates/channel/stable/plan', '{force?: boolean}'),
   install_stable: post(
     '/host-updates/channel/stable/apply',
@@ -215,10 +237,22 @@ function prepare(input: Input, inside: boolean) {
     data.version ??= 1;
     validate(taskAttentionLedgerSchema, data, 'Use keys from task_alerts.');
   }
-  if (name === 'finish_update') validate(FinishUpdateBody.schema, data, 'Use the requestId and back choice returned by unfinished_update.');
-  if (name === 'create_custom_app') validate(createCustomAppSchema, data, 'Supply a name and Orbis Compose config.');
-  if (name === 'update_custom_app') validate(updateCustomAppSchema, data, 'Use a complete Orbis Compose config with services.');
-  if (name === 'custom_app_metadata') validate(updateAppMetadataDto, data, 'Supply data as a JSON string.');
+  const schema = schemas[name];
+  if (schema) validate(schema, data, `Send body as ${action.body}.`);
+  if (name === 'custom_app_metadata') {
+    try {
+      if (!isRecord(JSON.parse(String(data.data)))) throw new Error();
+    } catch {
+      throw new ToolError('Send data as a JSON object encoded as text.');
+    }
+  }
+  if (name === 'change_channel' && data.channel === 'nightly' && data.acknowledgeNightly !== true)
+    throw new ToolError('Review the Preview warning before sending acknowledgeNightly set to true.');
+  if (['change_username', 'change_password', 'finish_two_factor', 'disable_two_factor'].includes(name)) {
+    const missing = action.privateFields?.filter((field) => !proof[field]);
+    if (missing?.length)
+      throw new ToolError(`Use ask_person with forAction ${name} for ${missing.join(', ')}. Send the returned private references in proof.`);
+  }
   if (name === 'update_app_config') {
     try {
       parse(String(data.config));
@@ -243,11 +277,23 @@ async function accountPolicy(api: AgentApi, values: Input, proof: unknown) {
     if (before[key] && !values[key] && (!isRecord(proof) || !proof.password))
       throw new ToolError('Use ask_person with forAction set_account_security for the password before relaxing authentication.');
   }
+  return before;
 }
 
 export async function actionEffects(input: Input, api: AgentApi) {
   const { name, action, params, data } = prepare(input, true);
   if (name === 'set_account_security') await accountPolicy(api, data, input.proof);
+  if (name === 'change_channel') {
+    const current = await api.get('/system/orbis-release-channels');
+    if (!isRecord(current) || current.revision !== data.revision) throw new ToolError('Read release_channels again and send its current revision.');
+    if (current.current === data.channel) throw new ToolError('Nothing changed because this channel is already selected.');
+    if (current.requiresStableInstall && data.channel === 'stable') throw new ToolError('Review the Stable installation with review_stable first.');
+  }
+  if (name === 'save_app_schedule') {
+    const current = await api.get('/host-updates/automatic/apps/:urn', params);
+    if (isRecord(current) && current.available === false && data.mode !== 'disabled')
+      throw new ToolError('Choose an installed store app with available automatic updates.');
+  }
   const rows = [{ label: 'Action', value: name.replaceAll('_', ' ') }];
   for (const [label, value] of Object.entries({ ...params, ...data })) {
     rows.push({ label, value: label === 'base64' ? `File digest ${revisionOf(value)}` : typeof value === 'string' ? value : JSON.stringify(value) });
@@ -323,7 +369,12 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
           params: parameters(definition.route),
           query: definition.query,
           body: definition.body,
-          bodySchema: definition.fields && Object.keys(definition.fields).length ? objectSchema(definition.fields, definition.required) : undefined,
+          bodySchema:
+            search && schemas[action]
+              ? schemaOf(schemas[action])
+              : definition.fields && Object.keys(definition.fields).length
+                ? objectSchema(definition.fields, definition.required)
+                : undefined,
           privateFields: definition.privateFields,
           humanRequired: definition.human,
           confirmationRequired: !safeRead(definition),
@@ -347,7 +398,7 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
     run: async (input, { api, inside, resolveProof }) => {
       const { name, action, path, data, proof, params } = prepare(input, !!inside);
       const values = { ...data };
-      if (name === 'set_account_security') await accountPolicy(api, values, proof);
+      const previous = name === 'set_account_security' ? await accountPolicy(api, values, proof) : undefined;
 
       if (Object.keys(proof).length) {
         if (!resolveProof) throw new ToolError('Ask for private values in Orbis.');
@@ -375,7 +426,24 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
           }),
         };
       }
+      const verify: Record<string, { path: string; wanted: Input }> = {
+        nearby_policy: { path: '/nearby-discovery', wanted: { enabled: data.enabled } },
+        change_channel: { path: '/system/orbis-release-channels', wanted: { current: data.channel } },
+        save_app_schedule: { path: action.route, wanted: { rule: data } },
+        set_account_security: {
+          path: action.route,
+          wanted: {
+            requireCaptureAuthentication: values.requireCaptureAuthentication,
+            requireRestoreAuthentication: values.requireRestoreAuthentication,
+          },
+        },
+      };
+      const check = verify[name];
+      const read = async () => (check ? api.get(check.path, params) : null);
+      const before = previous ?? (await read());
+      if (check && !isRecord(before)) throw new ToolError('Read the current settings before trying again.');
       const result = await api.call(action.method, path, body);
+      if (check && isRecord(before)) return { ...(isRecord(result) ? result : {}), ...(await readBack(check.wanted, before, read)) };
       if (name === 'guest_apps' && isRecord(result) && Array.isArray(result.installed)) {
         const context = await appContext(api);
         return (result.installed as InstalledApp[]).map((found) => ({
