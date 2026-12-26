@@ -1,3 +1,5 @@
+import { gt, valid } from 'semver';
+import { appContext, appStatus, desktopContext, serverNetwork } from './addresses';
 import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
 import { isRecord } from '@/common/values';
@@ -98,7 +100,11 @@ const settings = {
 } as const;
 
 export type AppField = Partial<FormField> & Pick<FormField, 'env_variable' | 'type'>;
-export type InstalledApp = { app: Input | null; info: Input & { form_fields?: AppField[] }; metadata: Input };
+export type InstalledApp = {
+  app: Input | null;
+  info: Input & { form_fields?: AppField[]; url_suffix?: string; dynamic_config?: boolean; https?: boolean; port?: number };
+  metadata: Input;
+};
 export const readApp = async (api: AgentApi, urn: unknown) => (await api.get('/apps/:urn', { urn })) as InstalledApp;
 
 export const pick = (value: unknown, keys: readonly string[]) =>
@@ -114,11 +120,17 @@ export function requireKnownSettings(values: unknown, info: InstalledApp['info']
   return given;
 }
 
-function summary({ app: installed, info, metadata }: InstalledApp) {
+export function summary(found: InstalledApp, context: Awaited<ReturnType<typeof appContext>>) {
+  const { app: installed, info, metadata } = found;
   return {
     app: info.urn,
     name: info.name,
+    ...appStatus(found, context),
     ...pick(installed, [
+      'isVisibleOnGuestDashboard',
+      'ignoredVersion',
+      'templateUrn',
+      'maxBackups',
       'status',
       'version',
       'pendingRestart',
@@ -131,7 +143,10 @@ function summary({ app: installed, info, metadata }: InstalledApp) {
       'enableAuth',
     ]),
     latestVersion: metadata.latestVersion,
-    updateAvailable: Boolean(installed) && Number(metadata.latestVersion) > Number(installed?.version),
+    latestDockerVersion: metadata.latestDockerVersion,
+    installedVersion: info.version,
+    updateAvailable:
+      Boolean(installed) && installed?.ignoredVersion !== metadata.latestVersion && Number(metadata.latestVersion) > Number(installed?.version),
   };
 }
 
@@ -204,7 +219,7 @@ const updateTarget = (api: AgentApi, { performBackup = true, version, latestVers
   );
 
 export async function readSettings(api: AgentApi) {
-  const answer = (await api.call('GET', '/api/app-context', undefined, { 'x-orbis-context': 'desktop' })) as { userSettings: Input };
+  const answer = await desktopContext(api);
   return answer.userSettings;
 }
 
@@ -295,24 +310,35 @@ export const agentTools: Record<string, Tool> = {
     access: 'view',
     title: 'Server status',
     description:
-      'Orbis version and server details. Choose what to read: load (CPU, memory, disk), processes, sensors, drives, containers or software.',
+      'Server IP, addresses (LAN, local HTTPS, own domain, Tailscale), HTTPS setup and Orbis version. Choose what to read: load (CPU, memory, disk), processes, sensors, drives, containers or software.',
     input: { show: { type: 'array', maxItems: 6, items: { type: 'string', enum: Object.keys(system) } } },
     run: async ({ show }, { api }) => {
       const parts = (show ?? ['load']) as (keyof typeof system)[];
-      const [orbis, ...values] = await Promise.all([api.get('/system/build'), ...parts.map((part) => api.get(system[part]))]);
-      return { orbis, ...Object.fromEntries(parts.map((part, index) => [part, values[index]])) };
+      const [orbis, network, ...values] = await Promise.all([
+        api.get('/system/build'),
+        serverNetwork(api).catch(() => ({ networkUnavailable: true })),
+        ...parts.map((part) => api.get(system[part]).catch(() => ({ unavailable: true }))),
+      ]);
+      return { orbis, ...network, ...Object.fromEntries(parts.map((part, index) => [part, values[index]])) };
     },
   },
   list_apps: {
     access: 'view',
     title: 'Installed apps',
-    description: 'All installed apps with status, address settings and available updates.',
-    run: async (_input, { api }) => ((await api.get('/apps/installed')) as { installed: InstalledApp[] }).installed.map(summary),
+    description:
+      'Installed apps with ready URLs by network (including outside via Tailscale), state, last failure or stop and updates. Filter by name or name:store.',
+    input: { search: { type: 'string', maxLength: 160 } },
+    run: async ({ search }, { api }) => {
+      const [result, context] = await Promise.all([api.get('/apps/installed'), appContext(api)]);
+      return (result as { installed: InstalledApp[] }).installed
+        .filter(({ info }) => !search || [info.name, info.urn].some((name) => String(name).toLowerCase().includes(String(search).toLowerCase())))
+        .map((found) => summary(found, context));
+    },
   },
   get_app: {
     access: 'view',
     title: 'App details',
-    description: 'One app, installed or from a store: description, its settings and the fields it accepts. Secret values are hidden.',
+    description: 'One app with addresses, reachability, version, description, settings and accepted fields. Secret values are hidden.',
     input: { app },
     required: ['app'],
     run: async (input, { api, privateValue }) => {
@@ -326,13 +352,22 @@ export const agentTools: Record<string, Tool> = {
           if (hidden === HIDDEN && typeof value === 'string') settings[name] = privateValue(name, value);
         }
       return {
-        ...summary(found),
+        ...(found.app
+          ? summary(found, await appContext(api))
+          : { app: found.info.urn, name: found.info.name, latestVersion: found.metadata.latestVersion, addresses: [] }),
         installed: Boolean(found.app),
         repository: found.metadata.repository,
         ...(settings ? { settings } : {}),
         fields,
         defaultPort: found.info.port,
         ...pick(found.info, [
+          'catalog_format',
+          'release_notes',
+          'author',
+          'https',
+          'url_suffix',
+          'dynamic_config',
+          'no_gui',
           'short_desc',
           'description',
           'categories',
@@ -441,9 +476,12 @@ export const agentTools: Record<string, Tool> = {
   get_updates: {
     access: 'view',
     title: 'Updates',
-    description: 'The Orbis version, a newer release if there is one, automatic update settings and whether the server needs a restart.',
+    description: 'Orbis updates, installed and latest versions, active jobs, channel, schedules and restart state.',
     run: async (_input, { api }) => {
       const routes = {
+        build: '/system/build',
+        channel: '/system/orbis-release-channels',
+        packages: '/host-updates/packages/job',
         orbis: '/host-updates/status',
         latest: '/system/orbis-release',
         automatic: '/host-updates/automatic',
@@ -456,7 +494,13 @@ export const agentTools: Record<string, Tool> = {
           await api.get(route).catch((error: unknown) => ({ unavailable: error instanceof Error ? error.message : 'No answer' })),
         ]),
       );
-      return Object.fromEntries(answers);
+      const result = Object.fromEntries(answers);
+      const current = result.build?.version;
+      const release = result.latest;
+      return {
+        orbisUpdateAvailable: valid(current) && valid(release?.tag) ? Boolean(release.imageManifestUrl && gt(release.tag, current)) : null,
+        ...result,
+      };
     },
   },
   list_system_updates: {
