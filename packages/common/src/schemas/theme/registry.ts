@@ -109,7 +109,7 @@ export const modules = {
   'settings.customise': settings('Customisation', 'Colours and workspace.'),
   'settings.store': settings('Store', 'Sources and app updates.'),
   'settings.updates': settings('Updates', 'Releases and schedules.'),
-  'settings.backups': settings('Backup & recovery', 'Archives and transfers.'),
+  'settings.backups': settings('Memory Lane', 'Moments, backups and transfers.'),
   'settings.time-machine': settings('Time Machine', 'Saved restore points.'),
   'settings.security': settings('Security', 'Account and sign-in.'),
   'settings.https': settings('HTTPS', 'Private secure access.'),
