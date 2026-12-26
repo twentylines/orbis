@@ -94,12 +94,6 @@ export function canRestore(job: ImportJob, now: number): boolean {
   );
 }
 
-export function formatBackupBytes(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  const power = Math.min(4, Math.floor(Math.log(bytes) / Math.log(1024)));
-  return `${(bytes / 1024 ** power).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${['B', 'KiB', 'MiB', 'GiB', 'TiB'][power]}`;
-}
-
 export const importRunning = (job: ImportJob) => ['uploading', 'reviewing', 'preparing'].includes(job.status);
 export function backupPollingInterval(snapshot: BackupSnapshot | undefined, visible: boolean): number | false {
   if (!visible) return false;

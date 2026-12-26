@@ -10,6 +10,9 @@ import {
   settingsBackupRestoreJobSchema,
 } from '@runtipi/common/schemas/settings-backup-import';
 import { parseBackupResponse } from './contracts';
+import { SettingsBundleApiError } from './settings-bundle-error';
+
+export { SettingsBundleApiError };
 import { safeBackupError, type BackupCredentials } from './backup-api';
 
 const root = '/api/system-backups/settings-bundles';
@@ -24,15 +27,6 @@ const downloadSchema = type({
   sha256,
 });
 const limit = 256 * 1024;
-export class SettingsBundleApiError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-    public readonly reason?: 'password' | 'totp',
-  ) {
-    super(message);
-  }
-}
 function path(value: string) {
   if (value === '' || value === '/imports' || value === '/restores') return root + value;
   const match = value.match(/^\/(?:([^/]+)\/(?:remove|download-info)|imports\/([^/]+)\/(?:file|review|restore|remove)|restores\/([^/]+)\/rollback)$/);

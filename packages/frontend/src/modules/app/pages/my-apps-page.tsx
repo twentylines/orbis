@@ -19,11 +19,6 @@ const addLinkDialog = createLazy(
   (module) => module.AddLinkDialog,
 );
 const AddLinkDialog = addLinkDialog.Component;
-const clusterApps = createLazy(
-  () => import('@/desktop/cluster-views'),
-  (module) => module.ClusterApps,
-);
-const ClusterApps = clusterApps.Component;
 const pairedServerApps = createLazy(
   () => import('@/desktop/cluster-views'),
   (module) => module.PairedServerApps,
@@ -45,6 +40,7 @@ import { selectLibraryApps } from '@/desktop/app-library';
 import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-controls';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCluster, type ClusterServer } from '@/desktop/cluster';
+import { ClusterApps, preloadClusterViews } from '@/desktop/cluster-view';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 import { ShownModules, useShownModules } from '@/desktop/shown-modules';
 import { appsSection, appsSections } from './apps-sections';
@@ -58,14 +54,9 @@ import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 
 export default () => {
   const cluster = useCluster();
-  useIdlePreload(clusterApps.preload, (cluster.data?.servers.length ?? 0) > 1);
+  useIdlePreload(preloadClusterViews, (cluster.data?.servers.length ?? 0) > 1);
   const paired = usePairedServers();
-  if (cluster.selectedServer && !cluster.selectedServer.local)
-    return (
-      <Suspense fallback={null}>
-        <ClusterApps />
-      </Suspense>
-    );
+  if (cluster.selectedServer && !cluster.selectedServer.local) return <ClusterApps />;
   // A member has no server switcher, so the apps of its admin server are always below its own.
   return <LocalApps paired={cluster.merged || cluster.data?.role === 'member' ? paired : []} />;
 };

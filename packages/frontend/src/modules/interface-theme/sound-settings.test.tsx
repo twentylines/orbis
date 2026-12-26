@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { sounds } from '@runtipi/common/schemas/theme/registry';
+import { sounds } from '@runtipi/common/schemas/theme/basics';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, test, vi } from 'vitest';
 import { SoundList, soundLabels } from './sound-settings';

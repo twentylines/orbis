@@ -1,4 +1,4 @@
-import { sounds, type SoundName } from '@runtipi/common/schemas/theme/registry';
+import { sounds, type SoundName } from '@runtipi/common/schemas/theme/basics';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 

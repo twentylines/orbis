@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconPlayerStop } from '@tabler/icons-react';
 import { useTranslation } from 'react-i18next';
-import { appJobResponseSchema } from '@runtipi/common/schemas/app-job';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { cancelAppJob, getAppJob } from '@/api-client/sdk.gen';
 import { Button } from '@/components/ui/Button';
@@ -84,7 +83,10 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
     queryKey: ['app-job', owner, appUrn],
     enabled: visible,
     queryFn: async ({ signal }) => {
-      const result = await getAppJob({ path: { urn: appUrn }, signal, throwOnError: true });
+      const [{ appJobResponseSchema }, result] = await Promise.all([
+        import('@runtipi/common/schemas/app-job'),
+        getAppJob({ path: { urn: appUrn }, signal, throwOnError: true }),
+      ]);
       const parsed = appJobResponseSchema.assert(result.data);
       if (parsed.job && parsed.job.appUrn !== appUrn) throw new Error('Operation identity changed.');
       clock.current.observe(Date.parse(result.response.headers.get('date') ?? ''));

@@ -1,4 +1,4 @@
-import { iconOrders, type IconOrder } from '@runtipi/common/schemas/theme/registry';
+import { iconOrders, type IconOrder } from '@runtipi/common/schemas/theme/basics';
 import type { WidgetRow } from '@runtipi/common/schemas/widgets';
 import { useSyncExternalStore } from 'react';
 
