@@ -7,6 +7,7 @@ import type { AppUrn } from '@runtipi/common/types';
 import deepmerge from 'deepmerge';
 import type Dockerode from 'dockerode';
 import * as yaml from 'yaml';
+import { keptFromContainers } from '../container-labels';
 import { TraefikLabelsBuilder } from './traefik-labels.builder';
 
 /**
@@ -142,16 +143,16 @@ type UmbrelRuntime = { requires_auth?: boolean; requires_https?: boolean; public
 const appNetwork = () => process.env.RUNTIPI_DOCKER_NETWORK || 'runtipi_tipi_main_network';
 
 /** Everything in these folders carries the label that containers may use. */
-const ownFolder = /^\$(?:\{(?:APP_DATA_DIR|ROOT_FOLDER_HOST)\}|(?:APP_DATA_DIR|ROOT_FOLDER_HOST)\b)(?!.*\/\.\.(?:\/|$))/;
+const ownFolder = /^\$(?:\{APP_DATA_DIR\}|APP_DATA_DIR\b)(?!.*\/\.\.(?:\/|$))/;
 
-/** Files or devices of the server that the app names itself. */
-function usesServerFiles(service: unknown) {
+/** Files or devices of the server beyond the data of the app. What people move into the media folder keeps its label. */
+function usesServerFiles(service: unknown, dataToo: boolean) {
   if (!isRecord(service)) return false;
   if (Array.isArray(service.devices) && service.devices.length) return true;
   if (!Array.isArray(service.volumes)) return false;
   return service.volumes.some((volume: unknown) => {
     const source = isRecord(volume) ? volume.type === 'bind' && volume.source : typeof volume === 'string' && volume.includes(':') && volume;
-    return typeof source === 'string' && /^[/$~.]/.test(source) && !ownFolder.test(source);
+    return typeof source === 'string' && /^[/$~.]/.test(source) && (dataToo || !ownFolder.test(source));
   });
 }
 
@@ -177,15 +178,15 @@ function readServices(compose: string | null | undefined): Record<string, unknow
 
 export class DockerComposeBuilder {
   /** With SELinux, Docker keeps containers from files and devices of the server that carry other labels, even if the app names them. */
-  private selinux?: { overrides: Record<string, unknown> };
+  private selinux?: { overrides: Record<string, unknown>; dataToo: boolean };
 
   constructor(private readonly lanAddress?: string) {}
 
   // A loopback-default bridge otherwise turns "Open port" into a host-only
   // listener. Limit the extra binding to this Orbis installation's LAN IP.
-  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, userCompose?: string | null) {
+  static async forApp(docker: Dockerode, form: AppEventFormInput, address: string, dataDir: string, userCompose?: string | null) {
     const builder = await DockerComposeBuilder.forAddress(docker, form, address);
-    if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose) };
+    if (await dockerUsesSELinux(docker)) builder.selinux = { overrides: readServices(userCompose), dataToo: await keptFromContainers(dataDir) };
     return builder;
   }
 
@@ -358,7 +359,7 @@ export class DockerComposeBuilder {
       const own = this.selinux?.overrides[serviceName];
       if (
         this.selinux &&
-        (usesServerFiles(built) || usesServerFiles(own)) &&
+        [built, own].some((service) => usesServerFiles(service, this.selinux?.dataToo === true)) &&
         !chosenLabel(built.security_opt) &&
         !(isRecord(own) && chosenLabel(own.security_opt))
       )

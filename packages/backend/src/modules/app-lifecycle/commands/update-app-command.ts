@@ -113,6 +113,7 @@ export class UpdateAppCommand extends AppLifecycleCommand {
         this.docker,
         targetForm,
         config.get('internalIp'),
+        appFilesManager.getAppPaths(appUrn).appDataDir,
         (await appFilesManager.getUserComposeFile(appUrn))?.content,
       );
       const subnet = await subnetManager.planUpdateSubnet(appUrn, installed.subnet);

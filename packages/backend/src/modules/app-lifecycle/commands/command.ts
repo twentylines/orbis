@@ -90,6 +90,7 @@ export class AppLifecycleCommand {
         this.docker,
         form,
         configService.get('internalIp'),
+        appFilesManager.getAppPaths(appUrn).appDataDir,
         (await appFilesManager.getUserComposeFile(appUrn))?.content,
       );
       const subnet = await subnetManager.allocateSubnet(appUrn);

@@ -346,6 +346,7 @@ it('runs the real request factory and update command through the actual V2 file 
       {
         getInstalledAppInfo: async () => ({ tipi_version: 2 }),
         getUserComposeFile: async () => ({ path: '', content: null }),
+        getAppPaths: () => ({ appInstalledDir: '', appDataDir: '/none' }),
         prepareAppData: async () => async () => undefined,
         getAppMigrationIds: async () => [],
         getSourceDockerComposeYaml: async () => ({
