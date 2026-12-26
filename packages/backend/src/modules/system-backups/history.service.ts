@@ -148,10 +148,15 @@ export class HistoryService {
   }
 
   async read() {
-    const { capabilities } = await this.host.status();
-    // An Orbis on the server that is older than this dashboard.
-    if (!capabilities?.includes('history.v1')) return { available: false as const };
-    return this.describe(await this.host.history<HostHistory>(''));
+    let history: HostHistory;
+    try {
+      history = await this.host.history<HostHistory>('');
+    } catch (error) {
+      const { capabilities } = await this.host.status();
+      if (!capabilities?.includes('history.v1')) return { available: false as const };
+      throw error;
+    }
+    return this.describe(history);
   }
 
   async start(owner: number) {

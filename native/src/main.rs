@@ -101,6 +101,9 @@ fn run_backup(arguments: &[String]) -> Outcome {
         root: root.clone(),
         patience: Duration::from_secs(300),
     };
+    if action == "read-history" {
+        return Ok(orbis::history::reader::serve(&restorer)?);
+    }
     if action == "inspect" {
         let wanted: serde_json::Value = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
         let selected: orbis::history::recovery::Selection = serde_json::from_value(wanted["source"].clone())?;

@@ -158,6 +158,38 @@ fn everything_comes_back_as_it_was() {
 }
 
 #[test]
+fn stable_files_skip_chunking_and_a_missing_pack_forces_a_read() {
+    let root = Folder::new("reuse");
+    let (from, at) = (root.join("app"), root.join("history"));
+    fs::create_dir(&from).unwrap();
+    fs::write(from.join("a"), "unchanged").unwrap();
+    let mut repository = Repository::create(&at, SECRET).unwrap();
+    let mut first = save(&mut repository, &from, None).unwrap();
+    repository.flush().unwrap();
+    first.since += 60;
+    let repeat = |repository: &mut Repository| {
+        let mut progress = Vec::new();
+        let next = Saver::new(repository, &|_| false, &mut |bytes| {
+            progress.push(bytes);
+            Ok(())
+        })
+        .save(&[("data", Root::Path(&from))], Some(first), false)
+        .unwrap();
+        assert_eq!(next.tree, first.tree);
+        progress
+    };
+    assert_eq!(repeat(&mut repository), [9]);
+    drop(repository);
+    for dir in files::items(at.join("data")) {
+        for pack in files::items(dir.path()) {
+            fs::remove_file(pack.path()).unwrap();
+        }
+    }
+    let mut repository = Repository::work_on(&at, SECRET).unwrap();
+    assert_eq!(repeat(&mut repository), [9, 9]);
+}
+
+#[test]
 fn only_what_changed_is_read_again() {
     let root = Folder::new("history");
     let (from, at) = (root.join("app"), root.join("history"));

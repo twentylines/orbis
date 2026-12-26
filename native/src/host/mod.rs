@@ -103,7 +103,7 @@ impl Host {
         let _ = crate::files::directory(state, 0o700);
         let backups = config.root.as_deref().map(|root| {
             let docker = Docker::context(&config.context);
-            Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone())
+            Backups::new(root, config.state.clone(), docker, Box::new(Systemd), program.clone()).with_reader()
         });
         let restart = Restart::new(state, Box::new(Systemd));
         let app_data = config.root.as_deref().map(|root| {
@@ -166,6 +166,9 @@ impl Host {
             )
         {
             self.disk_use.stop();
+            if let Some(backups) = &self.backups {
+                backups.stop_reading();
+            }
         }
         let answer = |value: Value| answered(200, Ok(value));
         let body = request.json().unwrap_or_default();

@@ -95,6 +95,10 @@ impl Spot {
 /// What is in this directory. Without a path these are the places that can be opened.
 pub fn list(root: &Path, state: &Path, spot: &Spot) -> io::Result<Value> {
     let moment = Moment::open(root, state, &spot.moment)?;
+    contents(&moment, spot)
+}
+
+pub(super) fn contents(moment: &Moment, spot: &Spot) -> io::Result<Value> {
     let nodes = if spot.path.is_empty() {
         let mut nodes = tree::list(&moment.repository, moment.tree(spot.app.as_deref())?)?;
         nodes.retain(|node| {
@@ -103,7 +107,7 @@ pub fn list(root: &Path, state: &Path, spot: &Spot) -> io::Result<Value> {
         });
         nodes
     } else {
-        let node = spot.find(&moment)?;
+        let node = spot.find(moment)?;
         if node.kind != "dir" {
             return Err(refuse("This is a file."));
         }
@@ -126,6 +130,12 @@ pub fn list(root: &Path, state: &Path, spot: &Spot) -> io::Result<Value> {
 
 pub fn search(root: &Path, state: &Path, request: &Value) -> io::Result<Value> {
     let until = Instant::now() + Duration::from_secs(5);
+    let (query, limit) = query(request)?;
+    let moment = Moment::open(root, state, request["moment"].as_str().unwrap_or_default())?;
+    matches(&moment, request["app"].as_str(), &query, limit, until)
+}
+
+pub(super) fn query(request: &Value) -> io::Result<(String, usize)> {
     let limit = request["limit"]
         .as_u64()
         .filter(|value| (1..=100).contains(value))
@@ -135,14 +145,7 @@ pub fn search(root: &Path, state: &Path, request: &Value) -> io::Result<Value> {
         .map(str::trim)
         .filter(|name| !name.is_empty() && name.len() <= 1024 && !name.contains('/'))
         .ok_or_else(|| refuse("Enter part of a file name."))?;
-    let moment = Moment::open(root, state, request["moment"].as_str().unwrap_or_default())?;
-    matches(
-        &moment,
-        request["app"].as_str(),
-        &query.to_lowercase(),
-        limit as usize,
-        until,
-    )
+    Ok((query.to_lowercase(), limit as usize))
 }
 
 pub(crate) fn matches(

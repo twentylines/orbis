@@ -5,7 +5,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
@@ -53,6 +53,7 @@ const DELAY: Duration = Duration::from_secs(24 * 3600);
 const REFRESH: Duration = Duration::from_secs(300);
 /// After this many packs their list is saved, so that a cut does not cost the whole work.
 const LISTED: usize = 32;
+const PIECES: usize = 64 << 10;
 /// How long it takes to try a key, as a power of two. Restic reads it from the key file.
 const COST: u8 = if cfg!(test) { 4 } else { 15 };
 
@@ -70,7 +71,90 @@ fn now() -> String {
     moment::write(time.as_secs() as i64, time.subsec_nanos())
 }
 
+#[derive(Clone)]
 struct Master([u8; 64]);
+
+struct Unlocked {
+    secret: Id,
+    file: Id,
+    master: Master,
+}
+
+#[derive(Default)]
+pub(super) struct Reading {
+    unlocked: Option<Unlocked>,
+    source: Option<((u64, u64), String, Id)>,
+    snapshots: BTreeMap<String, Snapshot>,
+    indexes: Vec<String>,
+    trees_only: bool,
+    packs: Vec<Id>,
+    known: [HashMap<Id, Spot>; 2],
+}
+
+impl Reading {
+    pub(super) fn enter(&mut self, at: &Path, secret: &str) -> io::Result<Repository> {
+        let repository = Repository::enter_with(at, secret, &mut self.unlocked)?;
+        repository.others(false)?;
+        let source = (repository.identity, repository.id.clone(), sha(&repository.master.0));
+        if self.source.as_ref() != Some(&source) {
+            self.source = Some(source);
+            self.snapshots.clear();
+            self.indexes.clear();
+            self.packs.clear();
+            self.known = Default::default();
+        }
+        Ok(repository)
+    }
+
+    pub(super) fn snapshots(
+        &mut self,
+        repository: &Repository,
+        verify: Option<&str>,
+    ) -> io::Result<&BTreeMap<String, Snapshot>> {
+        let current = names(&repository.at.join("snapshots"))?;
+        self.snapshots.retain(|name, snapshot| {
+            current.binary_search(name).is_ok() && verify.is_none_or(|run| snapshot.tag("run:") != Some(run))
+        });
+        for name in current {
+            if let std::collections::btree_map::Entry::Vacant(entry) = self.snapshots.entry(name) {
+                match repository.read("snapshots", entry.key()) {
+                    Ok(snapshot) => {
+                        entry.insert(snapshot);
+                    }
+                    Err(error) if error.kind() == io::ErrorKind::InvalidData => {}
+                    Err(error) => return Err(error),
+                }
+            }
+        }
+        Ok(&self.snapshots)
+    }
+
+    pub(super) fn load(&mut self, repository: &mut Repository, preview: bool) -> io::Result<()> {
+        let indexes = names(&repository.at.join("index"))?;
+        if indexes == self.indexes && (!preview || !self.trees_only) {
+            repository.packs = std::mem::take(&mut self.packs);
+            repository.known = std::mem::take(&mut self.known);
+        } else {
+            self.known = Default::default();
+            self.packs.clear();
+            let mode = if preview { Load::Preview } else { Load::Browse };
+            repository.load(&indexes, mode)?;
+            self.trees_only = !preview && repository.known[Kind::Data as usize].len() >= PIECES;
+            if self.trees_only {
+                repository.known[Kind::Data as usize] = HashMap::new();
+            }
+            self.indexes = indexes;
+        }
+        Ok(())
+    }
+
+    pub(super) fn finish(&mut self, mut repository: Repository) -> io::Result<()> {
+        repository.connected()?;
+        self.packs = std::mem::take(&mut repository.packs);
+        self.known = std::mem::take(&mut repository.known);
+        Ok(())
+    }
+}
 
 impl Master {
     fn new() -> io::Result<Self> {
@@ -133,13 +217,15 @@ impl Master {
 
     fn open(&self, mut sealed: Vec<u8>) -> Option<Vec<u8>> {
         let length = sealed.len().checked_sub(32)?;
-        let tag = sealed.split_off(length + 16);
-        let mut data = sealed.split_off(16);
-        if !bool::from(self.tag(&sealed, &data).ct_eq(&tag)) {
+        let (start, rest) = sealed.split_at_mut(16);
+        let (data, tag) = rest.split_at_mut(length);
+        if !bool::from(self.tag(start, data).ct_eq(tag)) {
             return None;
         }
-        self.stream(&sealed, &mut data);
-        Some(data)
+        self.stream(start, data);
+        sealed.copy_within(16..16 + length, 0);
+        sealed.truncate(length);
+        Some(sealed)
     }
 }
 
@@ -245,6 +331,13 @@ fn lock(directory: &File, exclusive: bool) -> io::Result<()> {
     })
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Load {
+    Verify,
+    Preview,
+    Browse,
+}
+
 pub struct Repository {
     directory: File,
     pub(super) identity: (u64, u64),
@@ -335,10 +428,17 @@ fn write(at: &Path, place: &str, name: &str, data: &[u8]) -> io::Result<()> {
 }
 
 pub fn read_small(path: &Path) -> io::Result<Vec<u8>> {
-    if fs::metadata(path)?.len() > LIMIT {
+    let file = File::open(path)?;
+    let size = file.metadata()?.len();
+    if size > LIMIT {
         return Err(invalid(DAMAGED));
     }
-    fs::read(path)
+    let mut data = Vec::with_capacity(size as usize);
+    file.take(LIMIT + 1).read_to_end(&mut data)?;
+    if data.len() as u64 > LIMIT {
+        return Err(invalid(DAMAGED));
+    }
+    Ok(data)
 }
 
 /// A new key file for the same history.
@@ -361,20 +461,40 @@ fn key_file(at: &Path, master: &Master, secret: &str) -> io::Result<()> {
     write(at, "keys", &hex(sha(text.as_bytes())), text.as_bytes())
 }
 
-fn unlock(at: &Path, secret: &str) -> io::Result<Master> {
-    let keys = match names(&at.join("keys")) {
+fn unlock(at: &Path, secret: &str, cached: &mut Option<Unlocked>) -> io::Result<Master> {
+    let mut keys = match names(&at.join("keys")) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(refuse(ABSENT)),
         keys => keys?,
     };
+    if let Some(saved) = cached.as_ref()
+        && let Ok(index) = keys.binary_search(&hex(saved.file))
+    {
+        keys.swap(0, index);
+    }
+    let secret_id = sha(secret.as_bytes());
     let open = |name: &String| -> Option<Master> {
-        let file: Value = serde_json::from_slice(&read_small(&at.join("keys").join(name)).ok()?).ok()?;
+        let bytes = read_small(&at.join("keys").join(name)).ok()?;
+        let file_id = sha(&bytes);
+        if let Some(saved) = cached.as_ref()
+            && saved.file == file_id
+            && bool::from(saved.secret.ct_eq(&secret_id))
+        {
+            return Some(saved.master.clone());
+        }
+        let file: Value = serde_json::from_slice(&bytes).ok()?;
         let cost = file["N"]
             .as_u64()
             .filter(|cost| cost.is_power_of_two() && *cost <= 1 << 20)?;
         let small = |key: &str| file[key].as_u64().filter(|value| (1..=16).contains(value));
         let costs = scrypt::Params::new(cost.ilog2() as u8, small("r")? as u32, small("p")? as u32, 32).ok()?;
         let key = Master::of(secret, &unbase64(file["salt"].as_str()?)?, costs).ok()?;
-        Master::load(&serde_json::from_slice(&key.open(unbase64(file["data"].as_str()?)?)?).ok()?)
+        let master = Master::load(&serde_json::from_slice(&key.open(unbase64(file["data"].as_str()?)?)?).ok()?)?;
+        *cached = Some(Unlocked {
+            secret: secret_id,
+            file: file_id,
+            master: master.clone(),
+        });
+        Some(master)
     };
     keys.iter().find_map(open).ok_or_else(|| invalid(WRONG))
 }
@@ -450,11 +570,15 @@ impl Repository {
 
     /// Enough to see which snapshots there are, without remembering where every piece is.
     pub fn enter(at: &Path, secret: &str) -> io::Result<Self> {
+        Self::enter_with(at, secret, &mut None)
+    }
+
+    fn enter_with(at: &Path, secret: &str, cached: &mut Option<Unlocked>) -> io::Result<Self> {
         let location = at.to_owned();
         let directory = File::open(at)?;
         lock(&directory, false)?;
         let at = PathBuf::from(format!("/proc/self/fd/{}", directory.as_raw_fd()));
-        let master = unlock(&at, secret)?;
+        let master = unlock(&at, secret, cached)?;
         let info = directory.metadata()?;
         let mut repository = Self {
             identity: (info.dev(), info.ino()),
@@ -476,7 +600,7 @@ impl Repository {
             here: here(),
             stored: 0,
         };
-        let config: Value = repository.document(&read_small(&repository.at.join("config"))?)?;
+        let config: Value = repository.document(read_small(&repository.at.join("config"))?)?;
         if config["version"] != 2 {
             return Err(refuse("This history was made by a newer or much older program."));
         }
@@ -502,22 +626,32 @@ impl Repository {
 
     /// Reads where everything is.
     fn refresh(&mut self) -> io::Result<()> {
+        self.load(&names(&self.at.join("index"))?, Load::Verify)
+    }
+
+    fn load(&mut self, indexes: &[String], mode: Load) -> io::Result<()> {
         self.packs.clear();
         self.known = Default::default();
         self.bad.clear();
         self.changed.clear();
         self.double.clear();
         let mut numbers: HashMap<Id, u32> = HashMap::new();
-        for name in names(&self.at.join("index"))? {
+        for name in indexes {
             self.alive()?;
-            let indexed = fs::metadata(self.at.join("index").join(&name))?.modified()?;
-            let index: Index = self.read("index", &name)?;
+            let indexed = (mode == Load::Verify)
+                .then(|| fs::metadata(self.at.join("index").join(name))?.modified())
+                .transpose()?;
+            let index: Index = self.read("index", name)?;
             for pack in index.packs {
                 let pack_id = id(&pack.id)?;
                 let new = self.packs.len() as u32;
                 let number = *numbers.entry(pack_id).or_insert(new);
                 if number == new {
                     self.packs.push(pack_id);
+                }
+                if number == new
+                    && let Some(indexed) = indexed
+                {
                     let end = pack
                         .blobs
                         .iter()
@@ -544,12 +678,17 @@ impl Repository {
                     };
                     let kind = if piece.kind == "tree" { Kind::Tree } else { Kind::Data };
                     let piece = id(&piece.id)?;
+                    if mode == Load::Browse && kind == Kind::Data && self.known[Kind::Data as usize].len() >= PIECES {
+                        continue;
+                    }
                     let other = self.known[kind as usize].insert(piece, spot);
                     if let Some(other) = other.filter(|other| other.pack != number) {
                         if self.piece(kind, &piece).is_err() {
                             self.known[kind as usize].insert(piece, other);
                         }
-                        self.double.push((kind, piece));
+                        if mode == Load::Verify {
+                            self.double.push((kind, piece));
+                        }
                     }
                 }
             }
@@ -658,8 +797,8 @@ impl Repository {
         }
     }
 
-    fn document<T: DeserializeOwned>(&self, sealed: &[u8]) -> io::Result<T> {
-        let plain = self.master.open(sealed.to_vec()).ok_or_else(|| invalid(DAMAGED))?;
+    fn document<T: DeserializeOwned>(&self, sealed: Vec<u8>) -> io::Result<T> {
+        let plain = self.master.open(sealed).ok_or_else(|| invalid(DAMAGED))?;
         let plain = match plain.first() {
             Some(2) => {
                 let mut text = Vec::new();
@@ -677,7 +816,7 @@ impl Repository {
         if hex(sha(&sealed)) != name {
             return Err(invalid(DAMAGED));
         }
-        self.document(&sealed)
+        self.document(sealed)
     }
 
     fn write(&mut self, place: &str, value: &impl Serialize) -> io::Result<String> {
@@ -690,7 +829,7 @@ impl Repository {
         Ok(name)
     }
 
-    fn connected(&self) -> io::Result<()> {
+    pub(super) fn connected(&self) -> io::Result<()> {
         let disk = self.directory.metadata()?;
         let now = fs::metadata(&self.location)?;
         if (disk.dev(), disk.ino()) != (now.dev(), now.ino()) {
@@ -737,7 +876,7 @@ impl Repository {
         pack.data.extend(sealed);
         pack.pieces.push((id, spot));
         self.known[kind as usize].insert(id, spot);
-        if pack.data.len() >= PACK {
+        if pack.data.len() >= PACK || pack.pieces.len() >= PIECES {
             self.close(kind)?;
         }
         Ok(id)
@@ -780,7 +919,7 @@ impl Repository {
             id: name,
             blobs: pieces.iter().map(piece).collect(),
         });
-        if self.waiting.len() >= LISTED {
+        if self.waiting.len() >= LISTED || self.waiting.iter().map(|pack| pack.blobs.len()).sum::<usize>() >= PIECES {
             self.note()?;
         }
         self.alive()

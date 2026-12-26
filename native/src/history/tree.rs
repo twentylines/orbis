@@ -210,6 +210,7 @@ impl Node {
     fn same(&self, new: &Self) -> bool {
         self.kind == new.kind
             && self.content.is_some()
+            && self.device_id == new.device_id
             && (self.size, self.inode, &self.mtime, &self.ctime) == (new.size, new.inode, &new.mtime, &new.ctime)
     }
 }
@@ -341,13 +342,13 @@ impl<'a> Saver<'a> {
         }
         let began = files::clock().as_secs() as i64;
         self.since = before.map_or(i64::MIN, |before| before.since - LAG);
-        let old = match before {
+        let mut old = match before {
             Some(before) => self.nodes(&before.tree),
             None => HashMap::new(),
         };
         let mut nodes = Vec::new();
         for (name, root) in roots {
-            let old = old.get(*name);
+            let old = old.remove(&quote(OsStr::new(name)));
             match root {
                 Root::Path(path) => nodes.extend(self.node(&files::real(path), OsStr::new(name), old)?),
                 Root::Text(text) => {
@@ -367,12 +368,12 @@ impl<'a> Saver<'a> {
                 }
             }
         }
+        nodes.sort_by_cached_key(|node| unquote(&node.name));
         let tree = self.tree(nodes)?;
         Ok(Before { tree, since: began })
     }
 
-    fn tree(&mut self, mut nodes: Vec<Node>) -> io::Result<Id> {
-        nodes.sort_by_cached_key(|node| unquote(&node.name));
+    fn tree(&mut self, nodes: Vec<Node>) -> io::Result<Id> {
         let mut text = serde_json::to_vec(&Tree { nodes })?;
         text.push(b'\n');
         self.repository.add(Kind::Tree, &text)
@@ -384,7 +385,7 @@ impl<'a> Saver<'a> {
         nodes.into_iter().map(|node| (node.name.clone(), node)).collect()
     }
 
-    fn node(&mut self, path: &Path, name: &OsStr, old: Option<&Node>) -> io::Result<Option<Node>> {
+    fn node(&mut self, path: &Path, name: &OsStr, old: Option<Node>) -> io::Result<Option<Node>> {
         let looked = fs::symlink_metadata(path).and_then(|info| Ok((attributes(path)?, info)));
         let (extended, info) = match looked {
             Ok(found) => found,
@@ -402,23 +403,27 @@ impl<'a> Saver<'a> {
         if kind.is_dir() {
             node.kind = "dir".to_owned();
             node.mode |= DIRECTORY;
-            let mut names = match fs::read_dir(path).and_then(Iterator::collect::<io::Result<Vec<_>>>) {
+            let mut names = match fs::read_dir(path).and_then(|items| {
+                items
+                    .map(|item| item.map(|item| item.file_name()))
+                    .collect::<io::Result<Vec<_>>>()
+            }) {
                 Ok(names) => names,
                 Err(error) => {
                     self.problem(path, &error);
                     return Ok(None);
                 }
             };
-            names.sort_by_key(fs::DirEntry::file_name);
-            let known = match old.and_then(|old| old.subtree().ok()) {
+            names.sort_unstable();
+            let mut known = match old.and_then(|old| old.subtree().ok()) {
                 Some(tree) => self.nodes(&tree),
                 None => HashMap::new(),
             };
-            let mut nodes = Vec::new();
-            for item in names {
-                let (path, name) = (item.path(), item.file_name());
+            let mut nodes = Vec::with_capacity(names.len());
+            for name in names {
+                let path = path.join(&name);
                 if !(self.skip)(&path) {
-                    nodes.extend(self.node(&path, &name, known.get(&quote(&name)))?);
+                    nodes.extend(self.node(&path, &name, known.remove(&quote(&name)))?);
                 }
             }
             node.subtree = Some(hex(self.tree(nodes)?));
@@ -453,7 +458,7 @@ impl<'a> Saver<'a> {
                 old.pieces().all(has)
             });
             if let Some(known) = known {
-                node.content.clone_from(&known.content);
+                node.content = known.content;
                 self.bytes += node.size;
             } else {
                 match self.contents(path)? {

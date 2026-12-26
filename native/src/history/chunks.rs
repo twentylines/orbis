@@ -29,7 +29,7 @@ impl Chunker {
         });
         Self {
             gear: Box::new(gear),
-            buffer: vec![0; MOST * 2],
+            buffer: Vec::new(),
         }
     }
 
@@ -51,6 +51,9 @@ impl Chunker {
         mut source: impl Read,
         mut take: impl FnMut(&[u8]) -> io::Result<()>,
     ) -> io::Result<io::Result<u64>> {
+        if self.buffer.is_empty() {
+            self.buffer = vec![0; MOST * 2];
+        }
         let (mut from, mut to, mut over, mut bytes) = (0, 0, false, 0);
         loop {
             while !over && to - from < MOST {

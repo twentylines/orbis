@@ -124,6 +124,11 @@ it('says what there is and what is going on', async () => {
   photos.bytes = 652;
   expect((await get()).body.moments[0].apps[0].bytes).toBe(652);
   expect(asked()).toEqual([]);
+  expect(host.status).not.toHaveBeenCalled();
+  const unavailable = new Error('History failed');
+  host.history.mockRejectedValueOnce(unavailable);
+  await expect(app.get(HistoryService).read()).rejects.toBe(unavailable);
+  host.history.mockRejectedValueOnce(new Error('Unknown route'));
   host.status.mockResolvedValue({ capabilities: [] });
   expect((await get().expect(200)).body).toEqual({ available: false });
   owner = 3;
