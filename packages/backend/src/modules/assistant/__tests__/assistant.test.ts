@@ -71,6 +71,7 @@ class DashboardRoutes {
 
   @Get('apps/:urn')
   read(@Param('urn') urn: string) {
+    if (lab) return lab.read(urn);
     if (urn !== 'photos:store' && urn !== 'music:store') throw new NotFoundException();
     return {
       app: urn === 'music:store' ? null : installed,
@@ -97,6 +98,7 @@ class DashboardRoutes {
 
   @Post('app-lifecycle/:urn/install')
   install(@Param('urn') urn: string, @Body() body: unknown) {
+    if (lab) return lab.install(urn);
     received(urn, body);
     return { requestId: 'task-3' };
   }
@@ -132,6 +134,7 @@ class DashboardRoutes {
 type Question = { program: string; sha256: string; key: string; rules: string; question: string };
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
+const lab = process.env.ORBIS_AGENT_LAB === 'agentcore' ? new (await import('./agent-lab')).AgentLab() : undefined;
 const user = { id: 3, username: 'me', password: 'hash', operator: true };
 let folder: string;
 let app: INestApplication;
@@ -236,7 +239,7 @@ beforeEach(async () => {
   });
   const socket = path.join(folder, 'host.sock');
   await new Promise<void>((resolve) => host.listen(socket, resolve));
-  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  vi.stubEnv('ORBIS_HOST_SOCKET', lab ? '/lab/host.sock' : socket);
 
   const config = mock<ConfigurationService>();
   config.get.mockImplementation((key) =>
@@ -244,7 +247,7 @@ beforeEach(async () => {
       key === 'jwtSecret'
         ? 'secret-for-tests'
         : key === 'directories'
-          ? { dataDir: folder, appDataDir: path.join(folder, 'apps'), appDir: path.resolve(import.meta.dirname, '../../../..') }
+          ? { dataDir: folder, appDataDir: lab ? '/work/apps' : path.join(folder, 'apps'), appDir: path.resolve(import.meta.dirname, '../../../..') }
           : undefined,
     ),
   );
@@ -271,14 +274,16 @@ beforeEach(async () => {
         provide: TasksService,
         useValue: {
           read: async () => ({
-            tasks: ['task-1', 'task-2', 'task-3'].map((id) => ({
-              id,
-              appUrn: id === 'task-3' ? 'music:store' : 'photos:store',
-              status: phase,
-              phase: 'starting',
-              error: phase === 'failed' ? 'Disk is full' : undefined,
-              finishedAt: phase === 'running' ? null : 'now',
-            })),
+            tasks:
+              lab?.tasks ??
+              ['task-1', 'task-2', 'task-3'].map((id) => ({
+                id,
+                appUrn: id === 'task-3' ? 'music:store' : 'photos:store',
+                status: phase,
+                phase: 'starting',
+                error: phase === 'failed' ? 'Disk is full' : undefined,
+                finishedAt: phase === 'running' ? null : 'now',
+              })),
           }),
         },
       },
@@ -294,7 +299,7 @@ beforeEach(async () => {
       { provide: CacheService, useValue: cache },
       { provide: UserRepository, useValue: users },
       { provide: DockerService, useValue: docker },
-      { provide: DOCKERODE, useValue: {} },
+      { provide: DOCKERODE, useValue: lab?.docker ?? {} },
       { provide: ConfigurationService, useValue: config },
       { provide: LoggerService, useValue: mock<LoggerService>() },
     ],
@@ -315,7 +320,7 @@ beforeEach(async () => {
     }
     await middleware.use(request, response, next);
   });
-  await app.listen(0, '127.0.0.1');
+  await app.listen(lab ? 4317 : 0, lab ? '0.0.0.0' : '127.0.0.1');
   base = `http://127.0.0.1:${(app.getHttpServer().address() as AddressInfo).port}/api`;
 });
 
@@ -964,7 +969,7 @@ it('finishes clearing old sign-ins before a new account can turn Ask on', async 
   vi.stubEnv('ORBIS_HOST_SOCKET', path.join(folder, 'offline.sock'));
   await app.get(AssistantService).forget();
   expect((await send('PUT', '', { enabled: true })).status).toBe(409);
-  vi.stubEnv('ORBIS_HOST_SOCKET', socket);
+  vi.stubEnv('ORBIS_HOST_SOCKET', lab ? '/lab/host.sock' : socket);
   expect((await send('PUT', '', { enabled: true })).status).toBe(200);
   expect(asked).toEqual(['/v1/assistant/reset']);
 });
@@ -1233,3 +1238,20 @@ it('requires the exact destination for a secret even in auto, hides it from file
   await send('DELETE', `/conversations/${id}`);
   expect((await fs.readdir(path.join(folder, 'state/assistant'))).some((file) => file.startsWith(id))).toBe(false);
 });
+
+it.skipIf(!lab)(
+  'sets up AdGuard DNS and links three apps in the private Docker lab',
+  async () => {
+    if (!lab) return;
+    liveDecisions();
+    docker.getLogsSnapshot.mockImplementation(async (_lines, urn) => lab.logs(String(urn).split(':')[0] ?? ''));
+    await enable();
+    expect((await send('POST', '/full', { allow: true })).status).toBe(201);
+    try {
+      await lab.proof(send, read);
+    } finally {
+      await lab.cleanup();
+    }
+  },
+  180000,
+);
