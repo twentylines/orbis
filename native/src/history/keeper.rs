@@ -993,7 +993,15 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     run.backup.step = "database".to_owned();
     run.backup.done = run.done;
     run.backup.total = Some(run.done);
-    let mut plan = worker.plan(run.backup, &run.data, Some(&database))?.verified()?;
+    let mut missing_database = None;
+    let mut plan = match worker.plan(run.backup, &run.data, Some(&database))?.verified() {
+        Ok(plan) => plan,
+        Err(error) if stopped.is_some() => {
+            missing_database = Some(error);
+            worker.plan(run.backup, &run.data, None)?
+        }
+        Err(error) => return Err(error),
+    };
     if let Some(running) = stopped {
         for app in &mut plan.summary.apps {
             app.running = running.contains(&app.urn);
@@ -1004,20 +1012,35 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     if pause.is_some() {
         store.save(run.backup)?;
     }
-    let dump = database.dump(&run.backup.id, false)?;
     let inner = places(&plan, &run.data)?;
-    let skip = |path: &Path| path != dump && (own(path) || inner.contains(path));
     let mut roots = run.of_orbis()?;
-    roots.push((DUMP.to_owned(), dump.clone()));
+    let dump = match database.dump(&run.backup.id, false) {
+        Ok(path) => {
+            roots.push((DUMP.to_owned(), path.clone()));
+            Some(path)
+        }
+        Err(error) if stopped.is_some() => {
+            missing_database = Some(error);
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let skip = |path: &Path| Some(path) != dump.as_deref() && (own(path) || inner.contains(path));
     let summary = serde_json::to_vec(&plan.summary)?;
     let orbis = run.read(&roots, &[(SUMMARY, &summary)], &skip, known.get(&None).copied(), false);
-    let _ = fs::remove_file(&dump);
+    if let Some(path) = dump {
+        let _ = fs::remove_file(path);
+    }
     // What describes the apps is read. From here on only their own data has to stand still.
     let mut waiting: Vec<&str> = plan.stages.iter().map(String::as_str).collect();
     if let Some(pause) = &pause {
         pause.only(None, &waiting)?;
     }
-    let (orbis, orbis_roots) = (orbis?, roots);
+    let (mut orbis, orbis_roots) = (orbis?, roots);
+    if let Some(error) = missing_database {
+        orbis.unread += 1;
+        orbis.notes.push(format!("Could not be read: {error}"));
+    }
 
     run.backup.step = "apps".to_owned();
     let mut parts = Parts::default();

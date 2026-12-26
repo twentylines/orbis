@@ -61,6 +61,14 @@ const APPS: &str = "state/restored-apps.json";
 
 /// While this empty file exists, the dashboard keeps everything off that belongs to accounts from before the restore.
 const ACCOUNTS: &str = "state/accounts-replaced";
+const SAFETY: &str = "history-safety.json";
+
+fn forget_warning(state: &Path) {
+    let warning = state.join(SAFETY);
+    if fs::remove_file(&warning).is_ok() {
+        let _ = files::sync_name(&warning);
+    }
+}
 
 /// Lets the dashboard start the restored apps. Until this is certain, the restore is not over. `apps` is what the record
 /// says about them, should the list itself be damaged.
@@ -103,6 +111,7 @@ pub fn finish(docker: &Docker, record: &mut Record) -> io::Result<()> {
         }
         return record.settle();
     }
+    forget_warning(record.directory());
     // The containers of the old apps are gone, so the new ones can take their names.
     let root = extra.get("root").and_then(Value::as_str);
     release(Path::new(root.ok_or(io::ErrorKind::InvalidData)?), extra.get("apps"))?;
@@ -202,7 +211,7 @@ pub enum Source<'a> {
     File(&'a Backup, &'a Key),
     /// A moment in the history.
     Moment(&'a str),
-    WithoutRoom(&'a str),
+    WithoutSafety(&'a str),
     External(&'a str, &'a crate::history::recovery::Selection),
 }
 
@@ -361,7 +370,7 @@ impl Restorer<'_> {
         let state = &self.place.state;
         let mut record = self.claim(match source {
             Source::File(backup, _) => &backup.id,
-            Source::Moment(id) | Source::WithoutRoom(id) | Source::External(id, _) => id,
+            Source::Moment(id) | Source::WithoutSafety(id) | Source::External(id, _) => id,
         })?;
         let id = record.change.id.clone();
         if let (Source::Moment(moment), Some(app)) = (source, record.change.extra.get("app")) {
@@ -374,7 +383,7 @@ impl Restorer<'_> {
         let result = record.carry_out(self.docker, self.units, open, |record, found| {
             self.go_ahead(record)?;
             backup::give_way(&self.root, self.docker, self.units);
-            self.change(record, found, matches!(source, Source::Moment(_)))?;
+            self.change(record, found, source)?;
             // From here on nothing is taken back, so it has to survive a power cut.
             let written = record.change.written.clone();
             record.complete(&Vec::from_iter(written.iter().map(PathBuf::as_path)))
@@ -418,14 +427,17 @@ impl Restorer<'_> {
         record.step("open", Duration::from_secs(3600))?;
         let summary = match source {
             Source::File(backup, key) => self.open_file(record, backup, key, &near, &apps, &data)?,
-            Source::Moment(id) | Source::WithoutRoom(id) => self.open_moment(
+            Source::Moment(id) | Source::WithoutSafety(id) => self.open_moment(
                 record,
                 Moment::open(&self.root, &self.place.state, id)?,
                 &near,
                 &apps,
                 &data,
+                source,
             )?,
-            Source::External(id, selected) => self.open_moment(record, selected.open(id)?, &near, &apps, &data)?,
+            Source::External(id, selected) => {
+                self.open_moment(record, selected.open(id)?, &near, &apps, &data, source)?
+            }
         };
         self.prepare(record, near, apps, data, summary)
     }
@@ -493,13 +505,20 @@ impl Restorer<'_> {
             let data = backup::app_data(self.docker, &self.root)?;
             let at = crate::history::keeper::place(&self.root)?;
             let needs = [(&*self.root, orbis), (&*data, apps), (&*at, room)];
-            if let Err(error) = require_spaces(&needs) {
-                if error.kind() != io::ErrorKind::StorageFull {
-                    return Err(error);
-                }
+            let warning = match files::load::<String>(&self.place.state.join(SAFETY), 64 << 10) {
+                Some(reason) => Some(format!("Orbis could not save everything on this server. {reason} If you continue, any data Orbis cannot save will be lost.")),
+                None => match require_spaces(&needs) {
+                    Ok(()) => None,
+                    Err(error) if error.kind() == io::ErrorKind::StorageFull => Some(
+                        "There is not enough space for a safety moment. If you continue, any data Orbis cannot save will be lost.".to_owned()
+                    ),
+                    Err(error) => return Err(error),
+                },
+            };
+            if let Some(warning) = warning {
                 review["withoutSafety"] = true.into();
                 if let Some(notes) = review["notes"].as_array_mut() {
-                    notes.push("There is not enough space for a safety moment. If you continue, you will lose the changes made since this moment.".into());
+                    notes.push(warning.into());
                 }
             }
         }
@@ -561,6 +580,15 @@ impl Restorer<'_> {
         }
     }
 
+    fn failed_safety(&self, source: &Source, error: io::Error) -> io::Result<()> {
+        let _ = files::save(&self.place.state.join(SAFETY), &error.to_string());
+        if matches!(source, Source::WithoutSafety(_)) {
+            Ok(())
+        } else {
+            Err(error)
+        }
+    }
+
     fn open_moment(
         &self,
         record: &mut Record,
@@ -568,13 +596,26 @@ impl Restorer<'_> {
         near: &Path,
         apps: &Path,
         data: &Path,
+        source: &Source,
     ) -> io::Result<Summary> {
         let (summary, total) = self.fits(&moment, data)?;
         self.make_room(record, &[near, apps])?;
         moment.unpack(near, apps, &mut |done| self.show(record, done, total))?;
         let (dump, database) = (near.join(DUMP), Database::of(self.docker, &self.root)?);
         record.write(|change| change.copies.push(database.outside.join(TRIAL_FILE)))?;
-        database.trial(fs::metadata(&dump)?.len(), |to| fs::copy(&dump, to).map(drop))?;
+        if let Err(error) = database.trial(fs::metadata(&dump)?.len(), |to| fs::copy(&dump, to).map(drop)) {
+            if matches!(source, Source::External(..)) {
+                return Err(error);
+            }
+            record.write(|change| change.copies.push(database.outside.join(".orbis-apps.json")))?;
+            let Err(current) = database.installed() else {
+                return Err(error);
+            };
+            self.failed_safety(
+                source,
+                refuse(format!("The current database could not be read. {current}")),
+            )?;
+        }
         Ok(summary)
     }
 
@@ -885,18 +926,24 @@ impl Restorer<'_> {
         Ok(())
     }
 
-    fn change(&self, record: &mut Record, found: &Found, safety: bool) -> io::Result<()> {
+    fn change(&self, record: &mut Record, found: &Found, source: &Source) -> io::Result<()> {
         let id = record.change.id.clone();
         let orbis = Orbis::new(self.docker, self.units, Some(self.root.clone()), &self.place.state, 30);
         orbis.stop_other_updates(&id);
+        let safety = matches!(source, Source::Moment(_) | Source::WithoutSafety(_));
         let mut writers = Vec::new();
+        let mut restart = Vec::new();
         for name in [CORE, DATABASE, PROXY] {
             let there = own(self.docker, name, &self.root)?;
             let there =
                 there.ok_or_else(|| refuse(format!("{} is missing. Install Orbis again first.", called(name))))?;
             writers.push(there["Id"].text().to_owned());
+            if there["State"]["Running"] == true {
+                restart.push(name.to_owned());
+            }
         }
         writers.pop();
+        restart.sort_by_key(|name| name != DATABASE);
         // Apps and what they consist of, as they are now.
         let look = |record: &mut Record| -> io::Result<Vec<String>> {
             let apps = Vec::from_iter(backup::apps(self.docker)?.into_values().flatten());
@@ -909,9 +956,7 @@ impl Restorer<'_> {
             record.write(|change| {
                 change.undo = vec![
                     Undo::StartContainers { names: live },
-                    Undo::StartContainers {
-                        names: [DATABASE, CORE, PROXY].map(str::to_owned).to_vec(),
-                    },
+                    Undo::StartContainers { names: restart.clone() },
                 ];
                 // Docker brings some of them back by itself when the server restarts, and they write to the same places.
                 change.writers = [&writers[..], &all].concat();
@@ -942,7 +987,10 @@ impl Restorer<'_> {
                 change.copies.push(postgres.join(format!(".orbis-{id}.dump")));
             })?;
             record.step("safety", Duration::from_secs(3600))?;
-            crate::history::keeper::before(&self.worker(), &id, &running)?;
+            match crate::history::keeper::before(&self.worker(), &id, &running) {
+                Ok(()) => forget_warning(&self.place.state),
+                Err(error) => self.failed_safety(source, error)?,
+            }
         }
         backup::stop_all(self.docker, &writers[1..])?;
 

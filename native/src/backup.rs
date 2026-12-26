@@ -395,7 +395,7 @@ impl<'a> Database<'a> {
         Ok((format!("{}/{name}", self.inside), self.outside.join(name)))
     }
 
-    fn installed(&self) -> io::Result<BTreeSet<String>> {
+    pub(crate) fn installed(&self) -> io::Result<BTreeSet<String>> {
         let (inside, outside) = self.exchange(".orbis-apps.json")?;
         let query =
             "SELECT coalesce(json_agg(json_build_array(app_name, app_store_slug, status)), '[]') FROM public.app";

@@ -350,12 +350,16 @@ impl Server {
 
     /// Puts something back, from a backup or from the history.
     fn put(&self, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
+        self.attempt("a", id, app, source)
+    }
+
+    fn attempt(&self, attempt: &str, id: &str, app: Option<&str>, source: &Source) -> io::Result<()> {
         let mut extra = json!({ "kind": "restore", "backup": id, "root": self.root });
         if let Some(app) = app {
             extra["app"] = app.into();
         }
         let turn = Turn::take(&self.place.state, Duration::from_secs(1))?.unwrap();
-        drop(turn.begin(Change::new("a", None, "1.0.0", extra))?);
+        drop(turn.begin(Change::new(attempt, None, "1.0.0", extra))?);
         self.restorer().run(source)
     }
 
@@ -2486,7 +2490,78 @@ fn continuing_without_space_requires_a_warning_in_the_review() {
             .each()
             .any(|note| note.text().contains("not enough space"))
     );
-    server.put(&run.id, None, &Source::WithoutRoom(&run.id)).unwrap();
+    server.put(&run.id, None, &Source::WithoutSafety(&run.id)).unwrap();
     assert_eq!(server.album(), "before");
-    assert_eq!(server.backups().history()["moments"].each().count(), 1);
+    assert_eq!(server.backups().history()["moments"].each().count(), 2);
+}
+
+fn failed_safety(server: &Server, problem: &str) -> String {
+    let run = remember(server, |id| server.worker().run("history", id));
+    server.fill("after");
+    server.write("app-data/store/later/file", "after");
+    server.write("state/settings.json", r#"{"port":2}"#);
+    match problem {
+        "notes" => fs::remove_dir_all(server.root.join("app-data/store/notes")).unwrap(),
+        "dump unavailable" => server.fake.refuse("pg_dump", problem),
+        "cannot start" => {
+            server.docker.stop(DATABASE, 1).unwrap();
+            server.fake.refuse(DATABASE, problem);
+            let refused = server.fake.refused.clone();
+            let old = server.root.join("data/postgres/table");
+            server.on_call(move |call| {
+                if call == format!("start {DATABASE}") && !old.exists() {
+                    refused.lock().unwrap().remove(DATABASE);
+                }
+            });
+        }
+        _ => {
+            let drafts = server.root.join("backups/history/unfinished");
+            fs::remove_dir(&drafts).unwrap();
+            fs::write(drafts, "unwritable").unwrap();
+        }
+    }
+    let before = server.see();
+    let reason = server
+        .attempt("first", &run.id, None, &Source::Moment(&run.id))
+        .unwrap_err()
+        .to_string();
+    assert!(reason.contains(problem), "{reason}");
+    same(&before, &server.see(), &reason);
+    let review = server.restorer().look(&run.id, None).unwrap();
+    assert_eq!(review["withoutSafety"], true, "{review}");
+    assert!(
+        review["notes"].each().any(|note| note.text().contains(&reason)),
+        "{review}"
+    );
+    run.id
+}
+
+#[test]
+fn a_failed_safety_copy_allows_a_reviewed_second_try() {
+    for problem in ["notes", "dump unavailable", "cannot start", "File exists"] {
+        let server = Server::new("history-retry");
+        let id = failed_safety(&server, problem);
+        server.put(&id, None, &Source::WithoutSafety(&id)).unwrap();
+        server.assert_restored();
+        assert_ne!(server.restorer().look(&id, None).unwrap()["withoutSafety"], true);
+        if problem != "File exists" {
+            let kept = server.backups().history()["moments"].clone();
+            let safety = kept.each().find(|m| m["why"] == "before" && m["id"] == "a").unwrap();
+            assert_eq!(safety["whole"], false);
+            assert!(
+                safety["parts"]
+                    .each()
+                    .any(|p| p["app"] == "photos:store" && p["complete"] == true)
+            );
+        }
+    }
+}
+
+#[test]
+fn a_reviewed_retry_can_be_cut_anywhere() {
+    fn retry(server: &Server) -> Work<'_> {
+        let id = failed_safety(server, "dump unavailable");
+        Box::new(move || server.put(&id, None, &Source::WithoutSafety(&id)))
+    }
+    everywhere("retry", retry, Server::assert_restored);
 }

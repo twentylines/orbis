@@ -112,7 +112,7 @@ fn run_backup(arguments: &[String]) -> Outcome {
     }
     let key = worker.key(id)?;
     if action == "go-back" && key == b"no-room" {
-        return Ok(restorer.run(&Source::WithoutRoom(id))?);
+        return Ok(restorer.run(&Source::WithoutSafety(id))?);
     }
     if action == "go-back" && key != b"-" {
         return Ok(restorer.run(&Source::External(id, &serde_json::from_slice(&key)?))?);
