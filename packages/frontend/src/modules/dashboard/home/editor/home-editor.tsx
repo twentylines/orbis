@@ -352,12 +352,14 @@ export function HomeEditor(props: HomeEditorProps) {
       const { left, widths } = stage.current?.room ?? { left: [], widths: [] };
       const width = fit * (2 * unit + gap) + 2 * pad;
       const top = Math.max(home.top, screen.top + gap);
-      const dock = page ? undefined : document.querySelector('.desktop-dock')?.getBoundingClientRect();
+      const start = home.left + (left.at(-1) ?? 0) + (widths.at(-1) ?? 0) - width;
+      const dock = page ? undefined : document.querySelector('.desktop-dock-main')?.getBoundingClientRect();
+      const floor = dock && dock.right + gap <= start ? dock.bottom : screen.bottom - gap;
       Object.assign(element.style, {
-        left: `${home.left + (left.at(-1) ?? 0) + (widths.at(-1) ?? 0) - width - origin.left}px`,
+        left: `${start - origin.left}px`,
         top: `${top - origin.top}px`,
         width: `${width}px`,
-        height: `${(dock?.bottom ?? screen.bottom - gap) - top}px`,
+        height: `${floor - top}px`,
         translate: `${shut * (width + 60)}px 0`,
       });
       element.style.setProperty('--home-under', `${pad}px`);

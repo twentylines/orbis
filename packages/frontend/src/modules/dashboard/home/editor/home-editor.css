@@ -1,6 +1,10 @@
 .home-face .workspace-widget-content {
   display: block;
 }
+/* What moves below glass has it blurred again in every frame. */
+.workspace[data-editing] :is(.workspace-activity, .workspace-activity::before, .workspace-activity::after) {
+  animation-play-state: paused;
+}
 /* While Home is being changed its glass follows the tiles. At rest it is the fixed glass of the page. */
 .workspace[data-editing] [data-home-tile] {
   border-radius: var(--widget-radius, 24px);
@@ -356,6 +360,7 @@
   justify-self: stretch;
   overflow: clip;
   border-radius: calc(24px * var(--home-fit));
+  text-align: start;
 }
 .home-face::after {
   content: "";

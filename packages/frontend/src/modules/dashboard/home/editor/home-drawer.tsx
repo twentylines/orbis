@@ -35,13 +35,13 @@ const Face = memo(function Face({ piece: { body, card, size, wide }, place: { fi
   useLayoutEffect(() => {
     const element = inner.current;
     if (!element) return;
-    const measure = () => setHeight(Math.min(element.offsetHeight || unit, 2 * unit + gap));
+    const measure = () => setHeight(Math.min(element.offsetHeight || unit, card ? 2 * unit + gap : Number.POSITIVE_INFINITY));
     measure();
     if (typeof ResizeObserver === 'undefined') return;
     const watch = new ResizeObserver(measure);
     watch.observe(element);
     return () => watch.disconnect();
-  }, [unit, gap]);
+  }, [card, unit, gap]);
   return (
     <span className="home-face" style={{ height: height * fit, '--home-fit': fit } as CSSProperties}>
       <span
