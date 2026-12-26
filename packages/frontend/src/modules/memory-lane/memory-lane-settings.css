@@ -12,7 +12,6 @@
 }
 
 .mls-pin,
-.mls-fold,
 .mls-moments,
 .mls-older {
   box-sizing: border-box;
@@ -158,24 +157,59 @@
   }
 }
 
-.mls-fold {
-  padding: 12px;
-}
-.mls-fold-body,
-.mls-inline {
+.mls-form {
   display: grid;
   gap: 12px;
   min-width: 0;
   margin: 0;
 }
-.mls-fold-body .mb-3 {
+.mls-form .mb-3 {
   margin-bottom: 0;
 }
+.mls-link {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desktop-accent, currentColor);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.mls-key-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
 .mls-choice {
+  --orbis-selection-fill: color-mix(in srgb, var(--desktop-accent) 24%, var(--desktop-surface));
+  --orbis-selection-radius: 9px;
   display: flex;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 4px;
   justify-self: start;
+  padding: 4px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+}
+.mls-choice > button {
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--desktop-muted);
+  font: inherit;
+  font-size: 0.875rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+.mls-choice > button[aria-pressed="true"] {
+  color: var(--desktop-ink);
+}
+.mls-choice > button:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 2px;
 }
 .mls-fields {
   display: flex;
@@ -213,25 +247,23 @@
   color: var(--desktop-negative);
   font-size: 0.875rem;
 }
-.mls-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-}
-.mls-actions-start {
-  justify-content: flex-start;
-}
 .mls-key {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 12px;
-  padding: 12px;
+  align-items: center;
+  min-height: 40px;
+  box-sizing: border-box;
+  padding: 8px 12px;
   border-radius: 12px;
   background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
   font-family: var(--tblr-font-monospace, ui-monospace, monospace);
   font-size: 1rem;
   letter-spacing: 0.04em;
   user-select: all;
+}
+.mls-key-row .mls-key {
+  flex: 1;
 }
 
 .mls-moments {

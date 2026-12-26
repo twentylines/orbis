@@ -47,14 +47,14 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml *::after {
   box-sizing: border-box;
 }
-.ml :is(h1, h2, h3, p, ul, ol, dl, dd) {
+.ml :is(h1, h2, h3, p, ul, ol, dl, dd):not(.ml-now-copy *) {
   margin: 0;
   padding: 0;
 }
-.ml :is(ul, ol) {
+.ml :is(ul, ol):not(.ml-now-copy *) {
   list-style: none;
 }
-.ml button {
+.ml button:not(.ml-now-copy *) {
   font: inherit;
   color: inherit;
 }
@@ -86,11 +86,14 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-haze {
   position: absolute;
   inset: 0;
-  background: radial-gradient(
-    circle at var(--ml-vpx) var(--ml-vpy),
-    color-mix(in srgb, var(--ml-tint) 16%, transparent),
-    transparent min(46vw, 520px)
-  );
+  background:
+    radial-gradient(circle at var(--ml-vpx) var(--ml-vpy), rgb(var(--ml-rim-rgb) / 16%), transparent 90px),
+    radial-gradient(
+      ellipse 60% 52% at var(--ml-vpx) var(--ml-vpy),
+      color-mix(in srgb, var(--ml-tint) 13%, transparent),
+      color-mix(in srgb, var(--ml-tint) 4%, transparent) 55%,
+      transparent
+    );
 }
 .ml-vp {
   position: absolute;
@@ -125,9 +128,14 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   height: var(--ml-h);
   overflow: hidden;
   border-radius: var(--ml-radius);
-  background: rgb(8 12 12 / 62%);
-  box-shadow: 0 34px 70px -28px rgb(0 0 0 / 95%);
+  background: #0b0f0f;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 50%),
+    0 10px 22px -10px rgb(0 0 0 / 75%),
+    0 46px 80px -34px rgb(0 0 0 / 92%);
   contain: layout paint;
+}
+.ml[data-moving="1"] .ml-card {
   will-change: transform, opacity;
 }
 .ml-card::after {
@@ -136,30 +144,38 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   inset: 0;
   z-index: 3;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 15%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
   pointer-events: none;
+  transition: opacity 240ms ease-out;
 }
-.ml-card[data-now] {
-  background: #0b0f0f;
+.ml:is([data-entering], [data-leaving]) .ml-card[data-now] {
+  box-shadow: none;
+}
+.ml:is([data-entering], [data-leaving]) .ml-card[data-now]::after {
+  opacity: 0;
+  transition: none;
 }
 .ml-rim {
   position: absolute;
   inset: 0;
   z-index: 4;
   border-radius: inherit;
-  box-shadow: inset 0 0 0 1.5px rgb(var(--ml-rim-rgb) / 62%);
+  background: linear-gradient(180deg, rgb(var(--ml-rim-rgb) / 9%), transparent 18%);
+  box-shadow:
+    inset 0 1px 0 rgb(var(--ml-rim-rgb) / 42%),
+    inset 0 0 0 1px rgb(var(--ml-rim-rgb) / 16%);
   opacity: 0;
   pointer-events: none;
 }
-.ml-card[data-front]:not([data-now]) .ml-rim {
-  opacity: 1;
+.ml-card[data-now] .ml-rim {
+  display: none;
 }
 .ml-dim {
   position: absolute;
   inset: 0;
   z-index: 2;
   border-radius: inherit;
-  background: #000;
+  background: color-mix(in srgb, var(--ml-tint) 10%, #050808);
   opacity: 0;
   pointer-events: none;
 }
@@ -173,17 +189,6 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   transform: scale(var(--ml-k));
   transform-origin: 0 0;
   pointer-events: none;
-}
-.ml-colour {
-  opacity: 0;
-  visibility: hidden;
-}
-.ml-card[data-alive] .ml-colour {
-  opacity: 1;
-  visibility: visible;
-}
-.ml-card[data-alive] .ml-line {
-  opacity: 0;
 }
 .ml-now-copy {
   position: absolute;
@@ -601,13 +606,12 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   padding: 0;
 }
 
-/* ---------- inside a moment: the desktop lifts into layers ---------- */
+/* ---------- inside a moment: the front desktop zooms to the whole screen ---------- */
 .ml-inside {
   position: absolute;
   inset: 0;
   z-index: 3;
   overflow: hidden;
-  perspective: 1400px;
   pointer-events: none;
   visibility: hidden;
 }
@@ -617,43 +621,19 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   top: 0;
   width: var(--ml-vw);
   height: var(--ml-vh);
-  transform-origin: 0 0;
-}
-.ml-inside-tilt {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-}
-.ml-ly {
-  position: absolute;
-  inset: 0;
-  transform-style: preserve-3d;
-}
-.ml-ly[data-l="wall"] {
   overflow: hidden;
   border-radius: calc(var(--ml-radius) / var(--ml-k) * (1 - var(--ml-dive, 0)));
+  transform-origin: 0 0;
 }
-.ml-ly[data-l="wall"] :is(.ml-s-bar, .ml-s-body, .ml-s-dock),
-.ml-ly:not([data-l="wall"]) .ml-s-wall,
-.ml-ly[data-l="panels"] :is(.ml-s-bar, .ml-s-dock, .ml-s-hi, .ml-s-date),
-.ml-ly[data-l="panels"] .ml-s-panel > *,
-.ml-ly[data-l="icons"] :is(.ml-s-bar, .ml-s-dock),
-.ml-ly[data-l="bars"] .ml-s-body {
-  visibility: hidden;
+.ml[data-moving="1"] .ml-inside-cam {
+  will-change: transform;
 }
-.ml-ly[data-l="icons"] .ml-s-panel {
-  border-color: transparent;
-  background: none;
-}
-.ml-ly[data-l="panels"] .ml-s-panel {
-  box-shadow: 0 24px 48px -20px rgb(0 0 0 / 70%);
-}
-.ml-ly[data-l="wall"]::after {
+.ml-inside-cam::after {
   content: "";
   position: absolute;
   inset: 0;
   background: #000;
-  opacity: calc(var(--ml-dive, 0) * 0.22);
+  opacity: calc(var(--ml-dive, 0) * 0.32);
 }
 
 /* ---------- head ---------- */
@@ -720,7 +700,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 
 /* ---------- controls ---------- */
 .ml-btn,
-.ml .btn {
+.ml .btn:not(.ml-now-copy *) {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -737,29 +717,29 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   box-shadow: none;
 }
 .ml-btn:hover:not(:disabled),
-.ml .btn:hover:not(:disabled) {
+.ml .btn:not(.ml-now-copy *):hover:not(:disabled) {
   background: rgb(238 243 241 / 11%);
   color: var(--ml-ink);
 }
-.ml .btn:disabled {
+.ml .btn:not(.ml-now-copy *):disabled {
   opacity: 0.45;
   cursor: default;
 }
-.ml .btn-primary {
+.ml .btn-primary:not(.ml-now-copy *) {
   border-color: transparent;
   background: var(--ml-action);
   color: var(--ml-action-ink);
 }
-.ml .btn-primary:hover:not(:disabled) {
+.ml .btn-primary:not(.ml-now-copy *):hover:not(:disabled) {
   background: color-mix(in srgb, var(--ml-action) 88%, white);
   color: var(--ml-action-ink);
 }
-.ml .btn-danger {
+.ml .btn-danger:not(.ml-now-copy *) {
   border-color: transparent;
   background: var(--ml-danger-fill);
   color: #fff;
 }
-.ml .btn-danger:hover:not(:disabled) {
+.ml .btn-danger:not(.ml-now-copy *):hover:not(:disabled) {
   background: color-mix(in srgb, var(--ml-danger-fill) 88%, white);
   color: #fff;
 }
@@ -785,7 +765,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   opacity: 0.35;
   cursor: default;
 }
-.ml :is(button, input, [tabindex="0"]):focus-visible {
+.ml :is(button, input, [tabindex="0"]):not(.ml-now-copy *):focus-visible {
   outline: 2px solid var(--ml-rim);
   outline-offset: 2px;
 }
@@ -808,7 +788,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   position: absolute;
   top: var(--ml-top);
   right: 24px;
-  bottom: 24px;
+  height: var(--ml-h);
   z-index: 10;
   display: flex;
   flex-direction: column;
@@ -986,6 +966,10 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   font-size: 12px;
 }
 .ml .ml-menu {
+  transition:
+    clip-path var(--ml-spring-ms) var(--ml-spring),
+    transform var(--ml-spring-ms) var(--ml-spring),
+    opacity 120ms ease-out;
   z-index: 20;
   display: grid;
   gap: 2px;
@@ -996,6 +980,19 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   background: var(--ml-surface);
   color: var(--ml-ink);
   box-shadow: 0 24px 48px -16px rgb(0 0 0 / 90%);
+}
+@starting-style {
+  .ml .ml-menu[data-state="open"] {
+    opacity: 0;
+    clip-path: inset(0 round 14px);
+    transform: scale(0.6);
+  }
+}
+.ml .ml-menu[data-state="closed"] {
+  opacity: 0;
+  clip-path: inset(0 round 14px);
+  transform: scale(0.8);
+  transition-duration: 140ms;
 }
 .ml .ml-menu .dropdown-item {
   display: flex;
@@ -1018,7 +1015,19 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 @keyframes ml-panel-in {
   from {
     opacity: 0;
-    transform: translateX(28px);
+    transform: translateX(36px) scale(0.985);
+  }
+  40% {
+    opacity: 1;
+  }
+}
+@keyframes ml-step-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  40% {
+    opacity: 1;
   }
 }
 @keyframes ml-rise {
@@ -1049,7 +1058,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   right: 24px;
   bottom: 24px;
   width: 440px;
-  animation: ml-panel-in 0.32s cubic-bezier(0.16, 0.84, 0.24, 1.04) 0.18s backwards;
+  animation: ml-panel-in var(--ml-spring-ms) var(--ml-spring) 0.16s backwards;
+  transform-origin: 100% 50%;
 }
 .ml-files {
   top: 64px;
@@ -1429,7 +1439,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   bottom: 12px;
   width: 468px;
   margin: 0;
-  animation: ml-panel-in 0.32s cubic-bezier(0.16, 0.84, 0.24, 1.04);
+  transform-origin: 100% 100%;
+  animation: ml-panel-in var(--ml-spring-ms) var(--ml-spring);
 }
 .ml-sheet-head h2 {
   font-size: 22px;
@@ -1447,6 +1458,10 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-step {
   padding: 14px 0 16px;
   border-top: 1px solid var(--ml-line);
+}
+.ml-step[data-new] {
+  transform-origin: 100% 100%;
+  animation: ml-step-in var(--ml-spring-ms) var(--ml-spring) backwards;
 }
 .ml-step-head {
   display: flex;
@@ -1628,7 +1643,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml-proof .form-label {
   color: var(--ml-muted);
 }
-.ml .form-control {
+.ml .form-control:not(.ml-now-copy *) {
   border-color: var(--ml-line-strong);
   background: rgb(238 243 241 / 4%);
   color: var(--ml-ink);
@@ -1690,7 +1705,6 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 }
 .ml[data-phone="1"] .ml-rail {
   right: 8px;
-  bottom: 16px;
   width: 30px;
   align-items: center;
   gap: 6px;
@@ -1764,7 +1778,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   translate: none;
   border-radius: 22px 22px 0 0;
   border-bottom: 0;
-  animation: ml-rise 0.32s cubic-bezier(0.16, 0.84, 0.24, 1.02);
+  animation: ml-rise var(--ml-spring-ms) var(--ml-spring);
 }
 .ml[data-phone="1"] .ml-contents {
   max-height: 66%;

@@ -1,5 +1,5 @@
 export type SkyGeometry = { vw: number; vh: number; phone: boolean; P: number; G: number; vpx: number; vpy: number };
-type Star = { x: number; y: number; z: number; m: number; tint: boolean };
+type Star = { x: number; y: number; z: number; m: number; size: number; rate: number; tint: boolean };
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
 
@@ -25,21 +25,36 @@ export class LaneSky {
 
   resize(geometry: SkyGeometry) {
     this.geometry = geometry;
-    this.ratio = Math.min(1.5, window.devicePixelRatio || 1);
+    this.ratio = Math.min(2, window.devicePixelRatio || 1);
     this.canvas.width = Math.round(geometry.vw * this.ratio);
     this.canvas.height = Math.round(geometry.vh * this.ratio);
-    const count = geometry.phone ? 170 : 330;
     this.depth = geometry.P * 6;
     let seed = 7;
     const random = () => {
       seed = (seed * 16807) % 2147483647;
       return seed / 2147483647;
     };
-    this.stars = Array.from({ length: count }, () => {
-      const angle = random() * Math.PI * 2;
-      const radius = (geometry.phone ? 60 : 110) + random() ** 0.7 * (geometry.phone ? 900 : 1700);
-      return { x: Math.cos(angle) * radius, y: Math.sin(angle) * radius, z: random() * this.depth, m: 0.5 + random() * 0.9, tint: random() < 0.18 };
-    });
+    // Three depths of stars: fine dust that barely moves, a middle field, and a few near stars that pass by quickly.
+    const layers = [
+      { count: geometry.phone ? 160 : 380, size: [0.45, 0.8], rate: 0.25, light: [0.3, 0.6] },
+      { count: geometry.phone ? 110 : 240, size: [0.6, 1.1], rate: 0.7, light: [0.45, 0.9] },
+      { count: geometry.phone ? 36 : 70, size: [0.9, 1.5], rate: 1.25, light: [0.6, 1.1] },
+    ];
+    this.stars = layers.flatMap((layer) =>
+      Array.from({ length: layer.count }, () => {
+        const angle = random() * Math.PI * 2;
+        const radius = (geometry.phone ? 40 : 70) + random() ** 0.75 * (geometry.phone ? 900 : 1700);
+        return {
+          x: Math.cos(angle) * radius,
+          y: Math.sin(angle) * radius,
+          z: random() * this.depth,
+          m: (layer.light[0] as number) + random() * ((layer.light[1] as number) - (layer.light[0] as number)),
+          size: (layer.size[0] as number) + random() * ((layer.size[1] as number) - (layer.size[0] as number)),
+          rate: layer.rate,
+          tint: random() < 0.16,
+        };
+      }),
+    );
     this.last = '';
   }
 
@@ -59,10 +74,10 @@ export class LaneSky {
     const dy = pointer.y * (g.phone ? 6 : 14);
     const Z = this.depth;
     const moved = still ? 0 : travel * g.G * 1.25;
-    const streak = clamp(v * g.G * 1.25 * 0.05, -g.P * 0.9, g.P * 0.9);
     const buckets: [number, number, number, number, number, boolean][][] = [[], [], []];
     for (const star of this.stars) {
-      const z = ((((star.z - moved) % Z) + Z) % Z) - g.P * 0.4;
+      const streak = clamp(v * g.G * 1.25 * 0.05 * star.rate, -g.P * 0.9, g.P * 0.9);
+      const z = ((((star.z - moved * star.rate) % Z) + Z) % Z) - g.P * 0.4;
       const near = g.P / (g.P + z);
       if (near > 5) continue;
       const x = g.vpx + (star.x + dx * 1.6) * near;
@@ -78,27 +93,39 @@ export class LaneSky {
         y,
         g.vpx + (star.x + dx * 1.6) * tail,
         g.vpy + (star.y + dy * 1.6) * tail,
-        clamp(star.m * 1.5 * near, 0.9, 2.6),
+        clamp(star.size * near, 0.45, 2.2),
         star.tint,
       ]);
     }
-    const streaking = Math.abs(streak) > 2;
+    const streaking = Math.abs(v * g.G * 1.25 * 0.05) > 2;
     buckets.forEach((stars, bucket) => {
-      const alpha = [0.4, 0.68, 0.95][bucket] as number;
+      const alpha = [0.38, 0.66, 0.92][bucket] as number;
       if (streaking) {
         ctx.lineCap = 'round';
         ctx.strokeStyle = `rgb(235 242 240 / ${alpha})`;
-        for (const [x, y, x0, y0, width] of stars) {
-          ctx.lineWidth = width;
+        for (const thin of [true, false]) {
+          ctx.lineWidth = thin ? 0.7 : 1.4;
           ctx.beginPath();
-          ctx.moveTo(x0, y0);
-          ctx.lineTo(x, y);
+          for (const [x, y, x0, y0, width] of stars) {
+            if (width < 1 !== thin) continue;
+            ctx.moveTo(x0, y0);
+            ctx.lineTo(x, y);
+          }
           ctx.stroke();
         }
       } else {
-        for (const [x, y, , , width, tint] of stars) {
-          ctx.fillStyle = tint ? `rgb(${this.tint} / ${alpha})` : `rgb(235 242 240 / ${alpha})`;
-          ctx.fillRect(x - width / 2, y - width / 2, width, width);
+        for (const tinted of [false, true]) {
+          ctx.fillStyle = tinted ? `rgb(${this.tint} / ${alpha})` : `rgb(235 242 240 / ${alpha})`;
+          ctx.beginPath();
+          for (const [x, y, , , width, tint] of stars) {
+            if (tint !== tinted) continue;
+            if (width < 1.2) ctx.rect(x - width / 2, y - width / 2, width, width);
+            else {
+              ctx.moveTo(x + width / 2, y);
+              ctx.arc(x, y, width / 2, 0, Math.PI * 2);
+            }
+          }
+          ctx.fill();
         }
       }
     });
@@ -118,9 +145,9 @@ export class LaneSky {
       const oy = g.vpy + dy * scale;
       const nearFade = clamp((z + front) / front, 0, 1);
       const farFade = clamp(1 - (z + front) / span, 0, 1) ** 1.7;
-      const alpha = 0.5 * nearFade * farFade * spread;
+      const alpha = 0.34 * nearFade * farFade * spread;
       if (alpha < 0.008) continue;
-      ctx.lineWidth = clamp(1.1 * scale, 0.6, 2.6);
+      ctx.lineWidth = clamp(0.8 * scale, 0.5, 1.8);
       ctx.strokeStyle = `rgb(${this.tint} / ${alpha.toFixed(3)})`;
       ctx.beginPath();
       ctx.arc(ox, oy, r, 0, Math.PI * 2);
@@ -129,7 +156,7 @@ export class LaneSky {
       const angle = Math.PI * 0.5 + Math.sin(which * 0.9) * 1.05 + which * 0.33;
       ctx.fillStyle = `rgb(${this.tint} / ${Math.min(1, alpha * 2.2).toFixed(3)})`;
       ctx.beginPath();
-      ctx.arc(ox + Math.cos(angle) * r, oy + Math.sin(angle) * r, clamp(3 * scale, 1, 6), 0, Math.PI * 2);
+      ctx.arc(ox + Math.cos(angle) * r, oy + Math.sin(angle) * r, clamp(2.2 * scale, 0.8, 4.5), 0, Math.PI * 2);
       ctx.fill();
     }
   }

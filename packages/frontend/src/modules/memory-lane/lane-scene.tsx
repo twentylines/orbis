@@ -53,21 +53,13 @@ function measure(vw: number, vh: number) {
   };
 }
 
-const BEHIND = 1;
-const AHEAD = 5;
-const BLOOM_MS = 360;
+const BEHIND = 2;
+const AHEAD = 7;
+/** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
+const TRAVEL = 240;
+const OPEN: [number, number] = [240, 29];
 
-function blob(cx: number, cy: number, r: number, phase: number, n = 48) {
-  const points: string[] = [];
-  for (let k = 0; k < n; k++) {
-    const a = (k / n) * Math.PI * 2;
-    const f = 1 + 0.13 * Math.sin(3 * a + phase) + 0.08 * Math.sin(5 * a + phase * 1.7) + 0.045 * Math.sin(9 * a + phase * 2.3);
-    points.push(`${(cx + Math.cos(a) * r * f).toFixed(1)}px ${(cy + Math.sin(a) * r * f).toFixed(1)}px`);
-  }
-  return `polygon(${points.join(',')})`;
-}
-
-/** A spring drawn as a CSS easing, for the one movement the browser plays by itself: the desktop shrinking into the lane. */
+/** A spring drawn as a CSS easing, for what the browser plays by itself: the desktop shrinking into the lane, panels and steps. */
 function springEasing(stiffness: number, damping: number): [string, number] {
   let x = 0;
   let v = 0;
@@ -85,6 +77,8 @@ function springEasing(stiffness: number, damping: number): [string, number] {
   for (let i = 1; i < 40; i++) steps.push((points[Math.floor((i / 40) * points.length)] ?? 1).toFixed(4));
   return [`linear(0, ${steps.join(', ')}, 1)`, Math.round(t * 1000)];
 }
+
+const [PANEL_EASING, PANEL_MS] = springEasing(300, 2 * 0.78 * Math.sqrt(300));
 
 const stopKey = (stop: Stop) => (stop.kind === 'now' ? 'now' : stop.moment.id);
 
@@ -119,6 +113,20 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
     const main = document.querySelector<HTMLElement>('#root .desktop-main');
     const inner = copy.querySelector<HTMLElement>('.desktop-main');
     if (main && inner) inner.style.transform = `translateY(${-main.scrollTop}px)`;
+    // The copy sits inside the lane, so it takes over what the page inherits around it and nothing from the lane.
+    const around = getComputedStyle(live.parentElement ?? document.body);
+    for (const name of [
+      'font-family',
+      'font-size',
+      'line-height',
+      'color',
+      'letter-spacing',
+      'color-scheme',
+      '-webkit-font-smoothing',
+      'user-select',
+    ])
+      element.style.setProperty(name, around.getPropertyValue(name));
+    element.dataset.bsTheme = live.closest('[data-bs-theme]')?.getAttribute('data-bs-theme') ?? 'light';
     element.replaceChildren(copy);
     setCloned(true);
   }, []);
@@ -144,53 +152,55 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
 
 type CardProps = {
   lane: MemoryLaneController;
+  source: MemoryLaneController['source'];
+  scope: string | null;
   stop: Stop;
   index: number;
   phone: boolean;
-  colour: boolean;
   register: (index: number, element: HTMLDivElement | null) => void;
 };
 const tickY = (at: number, total: number, height: number) => height - 6 - (at / Math.max(1, total - 1)) * (height - 12);
 
-const frontTransform = (geo: Geometry) => `translate(${geo.left}px, ${geo.top}px) scale(${geo.k.toFixed(4)})`;
+const frontTransform = (geo: Geometry) => `translate(${geo.left}px, ${geo.top}px) scale(${geo.k.toFixed(5)})`;
+/** The corner of the front slot, in the unscaled size of the page that shrinks into it. */
+const cornerOf = (element: HTMLElement, geo: Geometry) =>
+  (Number.parseFloat(getComputedStyle(element).getPropertyValue('--ml-radius')) || 14) / geo.k;
 
-const Card = memo(function Card({ lane, stop, index, phone, colour, register }: CardProps) {
-  const { source } = lane;
-  const apps = useMemo(() => shotApps(stop, source.history), [stop, source.history]);
-  const shot = (line: boolean) => (
-    <LaneShot
-      stop={stop}
-      apps={apps}
-      phone={phone}
-      line={line}
-      scope={lane.scope}
-      serverName={source.serverName}
-      appName={source.appName}
-      appIcon={source.appIcon}
-    />
-  );
-  return (
-    <div
-      className="ml-card"
-      data-i={index}
-      data-now={stop.kind === 'now' ? '' : undefined}
-      ref={(element) => register(index, element)}
-      aria-hidden="true"
-      style={{ zIndex: 1000 - index }}
-    >
-      {stop.kind === 'now' ? (
-        <NowShot lane={lane} phone={phone} />
-      ) : (
-        <>
-          <div className="ml-layer ml-line">{shot(true)}</div>
-          {colour ? <div className="ml-layer ml-colour">{shot(false)}</div> : null}
-        </>
-      )}
-      <span className="ml-dim" />
-      <span className="ml-rim" />
-    </div>
-  );
-});
+const Card = memo(
+  function Card({ lane, source, scope, stop, index, phone, register }: CardProps) {
+    const apps = useMemo(() => shotApps(stop, source.history), [stop, source.history]);
+    return (
+      <div
+        className="ml-card"
+        data-i={index}
+        data-now={stop.kind === 'now' ? '' : undefined}
+        ref={(element) => register(index, element)}
+        aria-hidden="true"
+        style={{ zIndex: 1000 - index }}
+      >
+        {stop.kind === 'now' ? (
+          <NowShot lane={lane} phone={phone} />
+        ) : (
+          <div className="ml-layer">
+            <LaneShot
+              stop={stop}
+              apps={apps}
+              phone={phone}
+              line={false}
+              scope={scope}
+              serverName={source.serverName}
+              appName={source.appName}
+              appIcon={source.appIcon}
+            />
+          </div>
+        )}
+        <span className="ml-dim" />
+        <span className="ml-rim" />
+      </div>
+    );
+  },
+  (a, b) => a.source === b.source && a.scope === b.scope && a.stop === b.stop && a.index === b.index && a.phone === b.phone,
+);
 
 function stopLabel(lane: MemoryLaneController, stop: Stop) {
   const { source } = lane;
@@ -217,7 +227,6 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const track = useRef<HTMLDivElement>(null);
   const inside = useRef<HTMLDivElement>(null);
   const insideCam = useRef<HTMLDivElement>(null);
-  const insideTilt = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<number, HTMLDivElement>());
   const laneRef = useRef(lane);
   laneRef.current = lane;
@@ -236,8 +245,6 @@ export function LaneScene({ lane }: LaneSceneProps) {
     dragging: false,
     dragAt: 0,
     near: -1,
-    bloomed: -1,
-    blooms: [] as Animation[],
     snapTimer: 0,
     sky: null as LaneSky | null,
     leaving: false,
@@ -255,30 +262,26 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const geometryRef = useRef(g);
   geometryRef.current = g;
 
+  /** Opening a moment is one zoom: the front desktop grows from its slot to the whole screen, and back. */
   const renderDive = useCallback((d: number) => {
     const element = inside.current;
     const cam = insideCam.current;
-    const tilt = insideTilt.current;
-    if (!element || !cam || !tilt) return;
+    if (!element || !cam) return;
     if (d <= 0.001) {
-      if (element.style.visibility !== 'hidden') element.style.visibility = 'hidden';
+      if (element.style.visibility !== 'hidden') {
+        element.style.visibility = 'hidden';
+        cam.style.transform = '';
+      }
       return;
     }
     if (element.style.visibility !== 'visible') element.style.visibility = 'visible';
     const geo = geometryRef.current;
-    const ease = smooth(0, 1, Math.min(1, d));
-    const end = 1.04;
-    const scale = geo.k + (end - geo.k) * d;
-    const tx = geo.left + ((geo.vw - geo.vw * end) / 2 - geo.left) * d;
-    const ty = geo.top + ((geo.vh - geo.vh * end) / 2 - geo.top) * d;
-    cam.style.transform = `translate(${tx.toFixed(1)}px, ${ty.toFixed(1)}px) scale(${scale.toFixed(4)})`;
-    const lift = smooth(0.55, 1, d);
-    const gap = geo.phone ? 14 : 30;
-    tilt.style.transform = `rotateX(${(-motion.current.pointer.cy * 3 * lift).toFixed(2)}deg) rotateY(${(motion.current.pointer.cx * 4 * lift).toFixed(2)}deg)`;
-    tilt.querySelectorAll<HTMLElement>('.ml-ly').forEach((layer, at) => {
-      layer.style.transform = `translateZ(${(at * gap * lift).toFixed(1)}px)`;
-    });
-    element.style.setProperty('--ml-dive', ease.toFixed(3));
+    const settled = d >= 0.9995;
+    const scale = settled ? 1 : geo.k + (1 - geo.k) * d;
+    const tx = settled ? 0 : geo.left * (1 - d);
+    const ty = settled ? 0 : geo.top * (1 - d);
+    cam.style.transform = settled ? 'none' : `translate(${tx.toFixed(2)}px, ${ty.toFixed(2)}px) scale(${scale.toFixed(5)})`;
+    element.style.setProperty('--ml-dive', Math.min(1, d).toFixed(4));
   }, []);
 
   const ticks = useRef<HTMLElement[]>([]);
@@ -305,97 +308,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const cursor = track.current?.querySelector<HTMLElement>('.ml-cur');
     const height = track.current?.clientHeight ?? 0;
     if (cursor && height)
-      cursor.style.transform = `translateY(${tickY(Math.max(0, Math.min(laneRef.current.count - 1, c)), laneRef.current.count, height).toFixed(1)}px)`;
+      cursor.style.transform = `translateY(${tickY(Math.max(0, Math.min(laneRef.current.count - 1, c)), laneRef.current.count, height).toFixed(2)}px)`;
   }, []);
 
-  const stopBlooms = useCallback(() => {
-    for (const animation of motion.current.blooms) animation.cancel();
-    motion.current.blooms = [];
-  }, []);
-  const bloom = useCallback(
-    (at: number) => {
-      const card = cards.current.get(at);
-      motion.current.bloomed = at;
-      if (!card) return;
-      const colourLayer = card.querySelector<HTMLElement>('.ml-colour');
-      const lineLayer = card.querySelector<HTMLElement>('.ml-line');
-      stopBlooms();
-      card.setAttribute('data-alive', '');
-      if (!colourLayer || !lineLayer || reducedRef.current) return;
-      const geo = geometryRef.current;
-      const rect = card.getBoundingClientRect();
-      const inside = motion.current.pointer.x !== 0 || motion.current.pointer.y !== 0;
-      const px = inside ? Math.min(1, Math.max(0, ((motion.current.pointer.x + 1) / 2) * geo.vw - rect.left) / rect.width) : 0.28;
-      const py = inside ? Math.min(1, Math.max(0, ((motion.current.pointer.y + 1) / 2) * geo.vh - rect.top) / rect.height) : 0.3;
-      const ox = px * geo.vw;
-      const oy = py * geo.vh;
-      const far = Math.max(
-        ...[
-          [0, 0],
-          [geo.vw, 0],
-          [0, geo.vh],
-          [geo.vw, geo.vh],
-        ].map(([x, y]) => Math.hypot((x as number) - ox, (y as number) - oy)),
-      );
-      const radius = far / 0.72;
-      const phase = (at * 1.37) % 6.28;
-      motion.current.blooms = [
-        colourLayer.animate(
-          [
-            { clipPath: blob(ox, oy, 3, phase) },
-            { clipPath: blob(ox, oy, radius * 0.42, phase + 0.9), offset: 0.5 },
-            { clipPath: blob(ox, oy, radius, phase + 1.8) },
-          ],
-          { duration: BLOOM_MS, easing: 'cubic-bezier(.33,.3,.3,1)' },
-        ),
-        lineLayer.animate([{ opacity: 1 }, { opacity: 0.55, offset: 0.4 }, { opacity: 0.55, offset: 0.62 }, { opacity: 0 }], {
-          duration: BLOOM_MS * 2.3,
-          easing: 'linear',
-        }),
-      ];
-    },
-    [stopBlooms],
-  );
-  const drain = useCallback(
-    (at: number) => {
-      const card = cards.current.get(at);
-      motion.current.bloomed = -1;
-      stopBlooms();
-      if (!card) return;
-      card.removeAttribute('data-alive');
-      if (reducedRef.current) return;
-      const colourLayer = card.querySelector<HTMLElement>('.ml-colour');
-      const lineLayer = card.querySelector<HTMLElement>('.ml-line');
-      if (colourLayer && lineLayer)
-        motion.current.blooms = [
-          colourLayer.animate(
-            [
-              { opacity: 1, visibility: 'visible' },
-              { opacity: 0, visibility: 'visible' },
-            ],
-            { duration: 150, easing: 'ease-out' },
-          ),
-          lineLayer.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 150, easing: 'ease-out' }),
-        ];
-    },
-    [stopBlooms],
-  );
-
-  // ---------- the colour of a moment arrives once it is in front ----------
-  const alive = useCallback(() => {
-    const { travel, view } = laneRef.current;
-    const near = Math.round(travel.target);
-    const settled =
-      !motion.current.dragging &&
-      !motion.current.entering &&
-      !motion.current.leaving &&
-      view === 'lane' &&
-      Math.abs(travel.target - travel.value) < 0.06 &&
-      near === motion.current.near;
-    if (motion.current.bloomed !== -1 && (motion.current.bloomed !== motion.current.near || Math.abs(travel.value - motion.current.bloomed) > 0.12))
-      drain(motion.current.bloomed);
-    if (settled && motion.current.bloomed !== motion.current.near) bloom(motion.current.near);
-  }, [bloom, drain]);
   // ---------- one frame ----------
   const render = useCallback(() => {
     const geo = geometryRef.current;
@@ -413,10 +328,14 @@ export function LaneScene({ lane }: LaneSceneProps) {
       let opacity = 1;
       if (depth < 0) opacity = Math.max(0, 1 + depth / 0.34);
       else if (depth > 4.9) opacity = Math.max(0, 1 - (depth - 4.9) / 1.6);
-      card.style.transform = `translate3d(0, 0, ${(-depth * geo.G * e).toFixed(2)}px)`;
-      card.style.opacity = opacity.toFixed(3);
-      const dim = card.lastElementChild?.previousElementSibling as HTMLElement | null;
-      if (dim) dim.style.opacity = (depth <= 0 ? 0 : Math.min(0.72, depth * 0.13 + (depth > 0.05 ? 0.06 : 0)) * e).toFixed(3);
+      const z = -depth * geo.G * e;
+      card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
+      card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
+      const far = Math.max(0, depth) * e;
+      const dim = card.children[1] as HTMLElement | undefined;
+      const rim = card.children[2] as HTMLElement | undefined;
+      if (dim) dim.style.opacity = (far <= 0.001 ? 0 : Math.min(0.66, 0.05 + far * 0.12)).toFixed(3);
+      if (rim) rim.style.opacity = Math.max(0, 1 - Math.abs(depth) * 2.2).toFixed(3);
     }
     if (stage.current) stage.current.style.opacity = d > 0 ? (1 - smooth(0.25, 0.6, d)).toFixed(3) : '';
     const chrome = d > 0 ? (1 - smooth(0, 0.35, d)).toFixed(3) : '';
@@ -441,8 +360,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (near !== laneRef.current.index) laneRef.current.setIndex(near);
     }
     renderRail(c);
-    alive();
-  }, [renderDive, renderRail, alive]);
+  }, [renderDive, renderRail]);
 
   // ---------- the loop: it only runs while something moves ----------
   const tick = useCallback(
@@ -484,7 +402,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   }, [tick]);
 
   const goTo = useCallback(
-    (to: number, stiffness = 300) => {
+    (to: number, stiffness = TRAVEL) => {
       const { goTo: move, travel, view, back } = laneRef.current;
       if (view !== 'lane') back();
       const was = Math.round(travel.value);
@@ -523,14 +441,14 @@ export function LaneScene({ lane }: LaneSceneProps) {
     }
     motion.current.spread.snap(0);
     render();
-    const [easing, duration] = springEasing(240, 29);
+    const [easing, duration] = springEasing(...OPEN);
     app.classList.add('ml-lift');
     element.dataset.entering = '';
     motion.current.held = [
       app.animate(
         [
-          { transformOrigin: '0 0', transform: 'none' },
-          { transformOrigin: '0 0', transform: frontTransform(geo) },
+          { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
+          { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
         ],
         { duration, easing, fill: 'forwards' },
       ),
@@ -551,7 +469,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.held = [app.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1, fill: 'forwards' })];
       app.setAttribute('inert', '');
       motion.current.entering = false;
-      if (laneRef.current.start) goTo(laneRef.current.start, 220);
+      if (laneRef.current.start) goTo(laneRef.current.start);
       else kick();
     };
     motion.current.held[0]?.finished.then(done, () => undefined);
@@ -595,15 +513,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
       kick();
       window.setTimeout(() => {
         const geo = geometryRef.current;
-        const [easing, duration] = springEasing(240, 29);
+        const [easing, duration] = springEasing(...OPEN);
         for (const animation of motion.current.held) animation.cancel();
+        element.dataset.leaving = '';
         app.removeAttribute('inert');
         app.classList.add('ml-lift');
         motion.current.held = [
           app.animate(
             [
-              { transformOrigin: '0 0', transform: frontTransform(geo) },
-              { transformOrigin: '0 0', transform: 'none' },
+              { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
+              { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
             ],
             { duration, easing, fill: 'forwards' },
           ),
@@ -619,8 +538,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     };
     if (travel.value > 4) travel.snap(3);
     travel.target = 0;
-    travel.stiffness = 420;
-    travel.damping = 2 * 0.8 * Math.sqrt(420);
+    travel.stiffness = TRAVEL;
+    travel.damping = 2 * 0.8 * Math.sqrt(TRAVEL);
     if (travel.value < 0.02 && motion.current.dive.value < 0.01) collapse();
     else {
       motion.current.onSettle = collapse;
@@ -676,12 +595,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const { target, notch } = wheelTravel({ y: event.deltaY, x: event.deltaX, mode: event.deltaMode }, travel.target, total);
       window.clearTimeout(motion.current.snapTimer);
       if (notch || reducedRef.current) {
-        goTo(Math.round(target), 300);
+        goTo(Math.round(target));
         return;
       }
-      laneRef.current.goTo(Math.round(target), 520);
+      laneRef.current.goTo(Math.round(target), TRAVEL);
       travel.target = target;
-      motion.current.snapTimer = window.setTimeout(() => goTo(Math.round(travel.target), 300), 130);
+      motion.current.snapTimer = window.setTimeout(() => goTo(Math.round(travel.target)), 130);
       kick();
     };
     const onPointer = (event: PointerEvent) => {
@@ -736,7 +655,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const to = keyTarget(event.key, travel.target, total);
       if (to !== null) {
         event.preventDefault();
-        goTo(to, event.repeat ? 420 : 300);
+        goTo(to);
         return;
       }
       if ((event.key === 'Enter' || event.key === ' ') && (event.target === element || event.target === track.current)) {
@@ -792,7 +711,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     drag.current = null;
     if (was) {
       motion.current.dragAt = performance.now();
-      goTo(flickTarget(lane.travel.value, lane.travel.velocity, count), 280);
+      goTo(flickTarget(lane.travel.value, lane.travel.velocity, count));
       return;
     }
     if (event?.type === 'pointerup') {
@@ -845,6 +764,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     '--ml-vpy': `${g.vpy}px`,
     '--ml-p': `${g.P}px`,
     '--ml-rail': `${g.rail}px`,
+    '--ml-spring': PANEL_EASING,
+    '--ml-spring-ms': `${PANEL_MS}ms`,
   } as CSSProperties;
   const scopeName = lane.scope ? source.appName(lane.scope) : null;
   const restore = source.history?.restore;
@@ -890,7 +811,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
           {shown.map((at) => {
             const stop = stops[at] as Stop;
             return (
-              <Card key={stopKey(stop)} lane={lane} stop={stop} index={at} phone={g.phone} colour={Math.abs(at - index) <= 1} register={register} />
+              <Card key={stopKey(stop)} lane={lane} source={source} scope={lane.scope} stop={stop} index={at} phone={g.phone} register={register} />
             );
           })}
         </div>
@@ -904,24 +825,18 @@ export function LaneScene({ lane }: LaneSceneProps) {
         />
         <div className="ml-inside" ref={inside} aria-hidden="true">
           <div className="ml-inside-cam" ref={insideCam}>
-            <div className="ml-inside-tilt" ref={insideTilt}>
-              {insideStop
-                ? (['wall', 'panels', 'icons', 'bars'] as const).map((name) => (
-                    <div className="ml-ly" data-l={name} key={name}>
-                      <LaneShot
-                        stop={insideStop}
-                        apps={insideApps}
-                        phone={g.phone}
-                        line={false}
-                        scope={lane.scope}
-                        serverName={source.serverName}
-                        appName={source.appName}
-                        appIcon={source.appIcon}
-                      />
-                    </div>
-                  ))
-                : null}
-            </div>
+            {insideStop ? (
+              <LaneShot
+                stop={insideStop}
+                apps={insideApps}
+                phone={g.phone}
+                line={false}
+                scope={lane.scope}
+                serverName={source.serverName}
+                appName={source.appName}
+                appIcon={source.appIcon}
+              />
+            ) : null}
           </div>
         </div>
         <header className="ml-head ml-chrome">
@@ -1003,7 +918,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             onPointerUp={() => {
               if (!scrub.current) return;
               scrub.current = false;
-              goTo(Math.round(lane.travel.target), 320);
+              goTo(Math.round(lane.travel.target));
             }}
             onPointerCancel={() => {
               scrub.current = false;
@@ -1014,7 +929,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
                   <i
                     key={stopKey(stop)}
                     className="ml-tick"
-                    style={{ top: `${tickY(at, count, trackHeight).toFixed(1)}px` }}
+                    style={{ top: `${Math.round(tickY(at, count, trackHeight))}px` }}
                     data-on={at === index ? '' : undefined}
                     data-amber={stop.kind === 'moment' && (stop.shape.incomplete.length || stop.shape.cutShort) ? '' : undefined}
                     data-small={stop.kind === 'moment' && stop.shape.single ? '' : undefined}
@@ -1028,7 +943,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
                     <span
                       key={`${at}-${text}`}
                       className="ml-lab"
-                      style={{ top: `${tickY(at, count, trackHeight).toFixed(1)}px`, opacity: away < 1.6 ? 0 : away < 2.6 ? away - 1.6 : 1 }}
+                      style={{ top: `${Math.round(tickY(at, count, trackHeight))}px`, opacity: away < 1.6 ? 0 : away < 2.6 ? away - 1.6 : 1 }}
                     >
                       {text}
                     </span>
@@ -1039,7 +954,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
               <span className="ml-cur-text">{currentStop ? railLabel(currentStop) : ''}</span>
             </span>
             {hover !== null && hover !== index && trackHeight && stops[hover] ? (
-              <span className="ml-hov" style={{ transform: `translateY(${tickY(hover, count, trackHeight).toFixed(1)}px)` }}>
+              <span className="ml-hov" style={{ transform: `translateY(${Math.round(tickY(hover, count, trackHeight))}px)` }}>
                 {railLabel(stops[hover] as Stop)}
               </span>
             ) : null}

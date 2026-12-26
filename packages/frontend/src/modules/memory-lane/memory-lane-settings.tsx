@@ -1,7 +1,10 @@
 import './memory-lane-settings.css';
-import { IconAlertTriangle, IconCheck, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer } from '@tabler/icons-react';
+import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer } from '@tabler/icons-react';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
+import { Grow } from '@/components/ui/Grow/Grow';
 import { Input } from '@/components/ui/Input';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
@@ -53,8 +56,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const foldId = useId();
   const data = query.data;
   const history = data?.available ? data : undefined;
-
-  const toggle = (next: Fold) => setFold((now) => (now === next ? null : next));
+  const close = () => setFold(null);
   const backUp = () => {
     setFeedback(null);
     actions.add.mutate(undefined, { onError: (error) => setFeedback(reason(error)) });
@@ -143,9 +145,8 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       variant="outline"
       className="mls-chip"
       data-tone={amber ? 'amber' : undefined}
-      aria-expanded={fold === id}
-      aria-controls={`${foldId}-${id}`}
-      onClick={() => toggle(id)}
+      aria-haspopup="dialog"
+      onClick={() => setFold(id)}
     >
       <Icon size={16} aria-hidden="true" />
       <span>{label}</span>
@@ -209,16 +210,24 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         )}
       </section>
 
-      {history && fold ? (
-        <section
-          id={`${foldId}-${fold}`}
-          className="mls-fold"
-          aria-label={{ schedule: 'Schedule', place: 'Where moments are kept', key: 'Recovery key' }[fold]}
-        >
-          {fold === 'schedule' ? <ScheduleFold history={history} /> : null}
-          {fold === 'place' ? <PlaceFold history={history} /> : null}
-          {fold === 'key' ? <KeyFold history={history} /> : null}
-        </section>
+      {history ? (
+        <>
+          <Dialog open={fold === 'schedule'} onOpenChange={(on) => !on && close()}>
+            <PressedDialogContent size="sm" hideClose className="mls-dialog">
+              <ScheduleDialog history={history} onDone={close} />
+            </PressedDialogContent>
+          </Dialog>
+          <Dialog open={fold === 'place'} onOpenChange={(on) => !on && close()}>
+            <PressedDialogContent size="sm" hideClose className="mls-dialog">
+              <PlaceDialog history={history} onDone={close} />
+            </PressedDialogContent>
+          </Dialog>
+          <Dialog open={fold === 'key'} onOpenChange={(on) => !on && close()}>
+            <PressedDialogContent size="sm" hideClose className="mls-dialog">
+              <KeyDialog history={history} onDone={close} />
+            </PressedDialogContent>
+          </Dialog>
+        </>
       ) : null}
 
       {history ? (
@@ -281,95 +290,125 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   );
 }
 
-function ScheduleFold({ history }: { history: History }) {
+function Foot({
+  form,
+  busy,
+  label,
+  onCancel,
+  cancel = 'Cancel',
+  disabled = false,
+}: {
+  form?: string;
+  busy: boolean;
+  label: string;
+  onCancel: () => void;
+  cancel?: string | null;
+  disabled?: boolean;
+}) {
+  return (
+    <DialogFooter>
+      {cancel ? (
+        <Button data-cancel type="button" variant="outline" onClick={onCancel} disabled={busy}>
+          {cancel}
+        </Button>
+      ) : null}
+      <Button type="submit" form={form} intent="primary" disabled={busy || disabled}>
+        {label}
+      </Button>
+    </DialogFooter>
+  );
+}
+
+function ScheduleDialog({ history, onDone }: { history: History; onDone: () => void }) {
   const { schedule: save } = useHistoryActions();
-  const [saved, setSaved] = useState(false);
+  const [draft, setDraft] = useState<HistorySchedule>(history.schedule);
   const [problem, setProblem] = useState<string | null>(null);
-  const current = history.schedule;
-  const hhmm = `${String(current.hour).padStart(2, '0')}:${String(current.minute).padStart(2, '0')}`;
-  const choose = (change: Partial<HistorySchedule>) => {
-    setSaved(false);
-    setProblem(null);
-    save.mutate({ ...current, ...change }, { onSuccess: () => setSaved(true), onError: (error) => setProblem(reason(error)) });
-  };
+  const hhmm = `${String(draft.hour).padStart(2, '0')}:${String(draft.minute).padStart(2, '0')}`;
   const clock = useTimeField({
     value: hhmm,
     format: '24h',
     onChange: (value) => {
       if (!value) return;
-      const [hour, minute] = value.split(':').map(Number);
-      if (hour !== current.hour || minute !== current.minute) choose({ hour, minute });
+      const [hour = 0, minute = 0] = value.split(':').map(Number);
+      setDraft((was) => ({ ...was, hour, minute }));
     },
   });
   const id = useId();
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setProblem(null);
+    save.mutate(draft, { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
+  };
   return (
-    <div className="mls-fold-body">
-      <SelectionGroup className="mls-choice" role="group" aria-label="How often">
-        {(
-          [
-            ['never', 'Off'],
-            ['day', 'Daily'],
-            ['week', 'Weekly'],
-          ] as const
-        ).map(([every, label]) => (
-          <button
-            key={every}
-            part="button"
-            type="button"
-            aria-pressed={current.every === every}
-            disabled={save.isPending}
-            onClick={() => choose({ every })}
-          >
-            <span className="orbis-control-label">{label}</span>
-          </button>
-        ))}
-      </SelectionGroup>
-      {current.every === 'never' ? null : (
-        <div className="mls-fields">
-          {current.every === 'week' ? (
-            <label className="mls-field" htmlFor={`${id}-day`}>
-              <span className="form-label">Day</span>
-              <select
-                id={`${id}-day`}
-                className="form-select"
-                value={current.day}
+    <>
+      <DialogHeader>
+        <DialogTitle>Schedule</DialogTitle>
+      </DialogHeader>
+      <DialogDescription>
+        <form id={`${id}-form`} className="mls-form" onSubmit={submit}>
+          <SelectionGroup className="mls-choice" role="group" aria-label="How often">
+            {(
+              [
+                ['never', 'Off'],
+                ['day', 'Daily'],
+                ['week', 'Weekly'],
+              ] as const
+            ).map(([every, label]) => (
+              <button
+                key={every}
+                part="button"
+                type="button"
+                aria-pressed={draft.every === every}
                 disabled={save.isPending}
-                onChange={(event) => choose({ day: Number(event.target.value) })}
+                onClick={() => setDraft((was) => ({ ...was, every }))}
               >
-                {weekdays.map((name, day) => (
-                  <option key={name} value={day}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
+                <span className="orbis-control-label">{label}</span>
+              </button>
+            ))}
+          </SelectionGroup>
+          <Grow open={draft.every !== 'never'} step={draft.every}>
+            <div className="mls-fields">
+              {draft.every === 'week' ? (
+                <label className="mls-field" htmlFor={`${id}-day`}>
+                  <span className="form-label">Day</span>
+                  <select
+                    id={`${id}-day`}
+                    className="form-select"
+                    value={draft.day}
+                    disabled={save.isPending}
+                    onChange={(event) => setDraft((was) => ({ ...was, day: Number(event.target.value) }))}
+                  >
+                    {weekdays.map((name, day) => (
+                      <option key={name} value={day}>
+                        {name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+              <TimeField control={clock} label="Time" id={`${id}-time`} disabled={save.isPending} />
+            </div>
+          </Grow>
+          <p className="mls-quiet">
+            {draft.every === 'never' ? 'Moments are only added by hand and before updates.' : 'Apps keep running while a moment is saved.'}
+          </p>
+          {problem ? (
+            <p className="mls-problem" role="alert">
+              {problem}
+            </p>
           ) : null}
-          <TimeField control={clock} label="Time" id={`${id}-time`} disabled={save.isPending} />
-        </div>
-      )}
-      <p className="mls-quiet" aria-live="polite">
-        {problem ? (
-          <span className="mls-problem">{problem}</span>
-        ) : saved ? (
-          <>
-            <IconCheck size={14} aria-hidden="true" /> Saved{history.next ? `. Next moment ${nextLabel(history.next)}.` : '.'}
-          </>
-        ) : history.next ? (
-          `Next moment ${nextLabel(history.next)}.`
-        ) : (
-          'Moments are only added by hand and before updates.'
-        )}
-      </p>
-    </div>
+        </form>
+      </DialogDescription>
+      <Foot form={`${id}-form`} busy={save.isPending} label={save.isPending ? 'Saving…' : 'Save'} onCancel={onDone} />
+    </>
   );
 }
 
-function PlaceFold({ history }: { history: History }) {
+function PlaceDialog({ history, onDone }: { history: History; onDone: () => void }) {
   const { move } = useHistoryActions();
   const { place } = history;
   const [where, setWhere] = useState<'orbis' | 'folder'>(place.folder ? 'folder' : 'orbis');
   const [problem, setProblem] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
   const id = useId();
   const keyFirst = where === 'folder' && history.keySaved === false;
   const submit = (event: FormEvent<HTMLFormElement>) => {
@@ -377,72 +416,68 @@ function PlaceFold({ history }: { history: History }) {
     const form = event.currentTarget;
     const folder = where === 'folder' ? String(new FormData(form).get('folder') ?? '').trim() : null;
     setProblem(null);
-    setDone(false);
-    move.mutate(
-      { folder, credentials: credentialsOf(form) },
-      {
-        onSuccess: () => {
-          setDone(true);
-          form.reset();
-        },
-        onError: (error) => setProblem(reason(error)),
-      },
-    );
+    move.mutate({ folder, credentials: credentialsOf(form) }, { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
   };
   return (
-    <form className="mls-fold-body" onSubmit={submit}>
-      <p className="mls-line">
-        <strong>{place.folder ?? 'Next to Orbis'}</strong>
-        {place.freeBytes === null ? null : <span> · {size(place.freeBytes)} free</span>}
-      </p>
-      {place.state === 'away' ? <p className="mls-quiet">The disk is away. New moments wait until it is back.</p> : null}
-      {place.state === 'wrong' ? <p className="mls-warn">Another history is on this disk. Choose another folder.</p> : null}
-      {place.state === 'full' ? <p className="mls-warn">This disk is full. Choose another folder or free some space.</p> : null}
-      {place.sameDisk && place.folder ? (
-        <p className="mls-warn">This folder is on the same drive as Orbis. It will not help if that drive fails.</p>
-      ) : null}
-      <SelectionGroup className="mls-choice" role="group" aria-label="Where to keep moments">
-        <button part="button" type="button" aria-pressed={where === 'orbis'} onClick={() => setWhere('orbis')}>
-          <span className="orbis-control-label">Next to Orbis</span>
-        </button>
-        <button part="button" type="button" aria-pressed={where === 'folder'} onClick={() => setWhere('folder')}>
-          <span className="orbis-control-label">In a folder</span>
-        </button>
-      </SelectionGroup>
-      {where === 'folder' ? (
-        <Input
-          name="folder"
-          id={`${id}-folder`}
-          label="Folder on another disk"
-          placeholder="/mnt/backup"
-          defaultValue={place.folder ?? ''}
-          required
-          maxLength={4096}
-          disabled={move.isPending || keyFirst}
-        />
-      ) : null}
-      {keyFirst ? (
-        <p className="mls-warn">Save the recovery key first. Without it a disk with moments cannot be opened on another server.</p>
-      ) : (
-        <BackupAccountFields id={`${id}-account`} label="Account password" disabled={move.isPending} />
-      )}
-      <p className="mls-quiet">Nothing is moved. Moments from before stay where they are and come back when you choose that place again.</p>
-      {problem ? <p className="mls-problem">{problem}</p> : null}
-      {done ? (
-        <p className="mls-quiet" aria-live="polite">
-          <IconCheck size={14} aria-hidden="true" /> Saved.
-        </p>
-      ) : null}
-      <div className="mls-actions">
-        <Button type="submit" size="sm" intent="primary" disabled={move.isPending || keyFirst}>
-          {move.isPending ? 'Saving…' : 'Save place'}
-        </Button>
-      </div>
-    </form>
+    <>
+      <DialogHeader>
+        <DialogTitle>Where moments are kept</DialogTitle>
+      </DialogHeader>
+      <DialogDescription>
+        <form id={`${id}-form`} className="mls-form" onSubmit={submit}>
+          <p className="mls-line">
+            <strong>{place.folder ?? 'Next to Orbis'}</strong>
+            {place.freeBytes === null ? null : <span> · {size(place.freeBytes)} free</span>}
+          </p>
+          {place.state === 'away' ? <p className="mls-quiet">The disk is away. New moments wait until it is back.</p> : null}
+          {place.state === 'wrong' ? <p className="mls-warn">Another history is on this disk. Choose another folder.</p> : null}
+          {place.state === 'full' ? <p className="mls-warn">This disk is full. Choose another folder or free some space.</p> : null}
+          {place.sameDisk && place.folder ? (
+            <p className="mls-warn">This folder is on the same drive as Orbis. It will not help if that drive fails.</p>
+          ) : null}
+          <SelectionGroup className="mls-choice" role="group" aria-label="Where to keep moments">
+            <button part="button" type="button" aria-pressed={where === 'orbis'} onClick={() => setWhere('orbis')}>
+              <span className="orbis-control-label">Next to Orbis</span>
+            </button>
+            <button part="button" type="button" aria-pressed={where === 'folder'} onClick={() => setWhere('folder')}>
+              <span className="orbis-control-label">In a folder</span>
+            </button>
+          </SelectionGroup>
+          <Grow step={keyFirst ? 'key' : where}>
+            <div className="mls-form">
+              {where === 'folder' ? (
+                <Input
+                  name="folder"
+                  id={`${id}-folder`}
+                  label="Folder on another disk"
+                  placeholder="/mnt/backup"
+                  defaultValue={place.folder ?? ''}
+                  required
+                  maxLength={4096}
+                  disabled={move.isPending || keyFirst}
+                />
+              ) : null}
+              {keyFirst ? (
+                <p className="mls-warn">Save the recovery key first. Without it a disk with moments cannot be opened on another server.</p>
+              ) : (
+                <BackupAccountFields id={`${id}-account`} label="Account password" disabled={move.isPending} />
+              )}
+            </div>
+          </Grow>
+          <p className="mls-quiet">Nothing is moved. Moments from before stay where they are and come back when you choose that place again.</p>
+          {problem ? (
+            <p className="mls-problem" role="alert">
+              {problem}
+            </p>
+          ) : null}
+        </form>
+      </DialogDescription>
+      <Foot form={`${id}-form`} busy={move.isPending} label={move.isPending ? 'Saving…' : 'Save'} onCancel={onDone} disabled={keyFirst} />
+    </>
   );
 }
 
-function KeyFold({ history }: { history: History }) {
+function KeyDialog({ history, onDone }: { history: History; onDone: () => void }) {
   const { keySaved, unlock, beginNew } = useHistoryActions();
   const [key, setKey] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
@@ -450,81 +485,90 @@ function KeyFold({ history }: { history: History }) {
   const [copied, setCopied] = useState(false);
   const [fresh, setFresh] = useState(false);
   const id = useId();
+  const form = `${id}-form`;
+  const alert = problem ? (
+    <p className="mls-problem" role="alert">
+      {problem}
+    </p>
+  ) : null;
 
   if (history.locked) {
-    const submitUnlock = (event: FormEvent<HTMLFormElement>) => {
+    const submit = (event: FormEvent<HTMLFormElement>) => {
       event.preventDefault();
-      const form = event.currentTarget;
-      const recoveryKey = String(new FormData(form).get('recoveryKey') ?? '').trim();
+      const data = event.currentTarget;
       setProblem(null);
-      unlock.mutate({ recoveryKey, credentials: credentialsOf(form) }, { onError: (error) => setProblem(reason(error)) });
+      if (fresh) beginNew.mutate(credentialsOf(data), { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
+      else
+        unlock.mutate(
+          { recoveryKey: String(new FormData(data).get('recoveryKey') ?? '').trim(), credentials: credentialsOf(data) },
+          { onSuccess: onDone, onError: (error) => setProblem(reason(error)) },
+        );
     };
-    const submitNew = (event: FormEvent<HTMLFormElement>) => {
-      event.preventDefault();
-      setProblem(null);
-      beginNew.mutate(credentialsOf(event.currentTarget), { onError: (error) => setProblem(reason(error)) });
-    };
-    return fresh ? (
-      <form className="mls-fold-body" onSubmit={submitNew}>
-        <p className="mls-line">
-          <strong>Start a new history</strong>
-        </p>
-        <p className="mls-quiet">Nothing is deleted. The old history stays on the disk and opens again with its key.</p>
-        <BackupAccountFields id={`${id}-new`} label="Account password" disabled={beginNew.isPending} />
-        {problem ? <p className="mls-problem">{problem}</p> : null}
-        <div className="mls-actions">
-          <Button type="button" size="sm" variant="outline" onClick={() => setFresh(false)} disabled={beginNew.isPending}>
-            Back
-          </Button>
-          <Button type="submit" size="sm" intent="primary" disabled={beginNew.isPending}>
-            {beginNew.isPending ? 'Starting…' : 'Start a new history'}
-          </Button>
-        </div>
-      </form>
-    ) : (
-      <form className="mls-fold-body" onSubmit={submitUnlock}>
-        <p className="mls-quiet">This server lost the key of its history. Type the recovery key you saved to open the moments again.</p>
-        <Input
-          name="recoveryKey"
-          id={`${id}-key`}
-          label="Recovery key"
-          autoComplete="off"
-          spellCheck={false}
-          required
-          maxLength={512}
-          disabled={unlock.isPending}
+    const busy = unlock.isPending || beginNew.isPending;
+    return (
+      <>
+        <DialogHeader>
+          <DialogTitle>{fresh ? 'Start a new history?' : 'Unlock Memory Lane'}</DialogTitle>
+        </DialogHeader>
+        <DialogDescription>
+          <form id={form} className="mls-form" onSubmit={submit}>
+            <Grow step={fresh ? 'new' : 'unlock'}>
+              {fresh ? (
+                <div className="mls-form">
+                  <p className="mls-quiet">Nothing is deleted. The old history stays on the disk and opens again with its key.</p>
+                  <BackupAccountFields id={`${id}-new`} label="Account password" disabled={busy} />
+                </div>
+              ) : (
+                <div className="mls-form">
+                  <p className="mls-quiet">This server lost the key of its history. Type the recovery key you saved to open the moments again.</p>
+                  <Input
+                    name="recoveryKey"
+                    id={`${id}-key`}
+                    label="Recovery key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    required
+                    maxLength={512}
+                    disabled={busy}
+                  />
+                  <BackupAccountFields id={`${id}-unlock`} label="Account password" disabled={busy} />
+                  <button type="button" className="mls-link" onClick={() => setFresh(true)} disabled={busy}>
+                    Start a new history instead
+                  </button>
+                </div>
+              )}
+            </Grow>
+            {alert}
+          </form>
+        </DialogDescription>
+        <Foot
+          form={form}
+          busy={busy}
+          label={fresh ? (busy ? 'Starting…' : 'Start new') : busy ? 'Unlocking…' : 'Unlock'}
+          cancel={fresh ? 'Back' : 'Cancel'}
+          onCancel={fresh ? () => setFresh(false) : onDone}
         />
-        <BackupAccountFields id={`${id}-unlock`} label="Account password" disabled={unlock.isPending} />
-        {problem ? <p className="mls-problem">{problem}</p> : null}
-        <div className="mls-actions">
-          <Button type="button" size="sm" variant="ghost" onClick={() => setFresh(true)} disabled={unlock.isPending}>
-            Start a new history…
-          </Button>
-          <Button type="submit" size="sm" intent="primary" disabled={unlock.isPending}>
-            {unlock.isPending ? 'Unlocking…' : 'Unlock'}
-          </Button>
-        </div>
-      </form>
+      </>
     );
   }
 
-  const show = async (event: FormEvent<HTMLFormElement>) => {
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    const data = event.currentTarget;
     setProblem(null);
-    setReading(true);
-    try {
-      setKey(await readRecoveryKey(credentialsOf(event.currentTarget)));
-    } catch (error) {
-      setProblem(reason(error));
-    } finally {
-      setReading(false);
+    if (!key) {
+      setReading(true);
+      try {
+        setKey(await readRecoveryKey(credentialsOf(data)));
+      } catch (error) {
+        setProblem(reason(error));
+      } finally {
+        setReading(false);
+      }
+      return;
     }
-  };
-  const confirm = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    const end = String(new FormData(event.currentTarget).get('end') ?? '').trim();
-    setProblem(null);
-    keySaved.mutate(end, { onError: (error) => setProblem(reason(error)) });
+    if (history.keySaved) return onDone();
+    keySaved.mutate(String(new FormData(data).get('end') ?? '').trim(), { onSuccess: onDone, onError: (error) => setProblem(reason(error)) });
   };
   const copy = async () => {
     if (!key) return;
@@ -536,63 +580,60 @@ function KeyFold({ history }: { history: History }) {
     }
   };
   const groups = key?.replace(/[^0-9a-z]/gi, '').match(/.{1,4}/g) ?? [];
+  const busy = reading || keySaved.isPending;
   return (
-    <div className="mls-fold-body">
-      <p className="mls-quiet">
-        {history.keySaved
-          ? 'The key is saved. It opens every moment, also on another server. You can show it again.'
-          : 'Write the key down and keep it safe. Without it, nobody can open the moments if this server is lost.'}
-      </p>
-      {key ? (
-        <>
-          <output className="mls-key" aria-label="Recovery key">
-            {groups.map((group, at) => (
-              <span key={`${at}-${group}`}>{group}</span>
-            ))}
-          </output>
-          <div className="mls-actions mls-actions-start">
-            <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
-              {copied ? 'Copied' : 'Copy'}
-            </Button>
-          </div>
-        </>
-      ) : (
-        <form className="mls-inline" onSubmit={show}>
-          <BackupAccountFields id={`${id}-show`} label="Account password" disabled={reading} />
-          <div className="mls-actions">
-            <Button
-              type="submit"
-              size="sm"
-              variant={history.keySaved ? 'outline' : 'default'}
-              intent={history.keySaved ? undefined : 'primary'}
-              disabled={reading}
-            >
-              {reading ? 'Reading…' : 'Show key'}
-            </Button>
-          </div>
+    <>
+      <DialogHeader>
+        <DialogTitle>Recovery key</DialogTitle>
+      </DialogHeader>
+      <DialogDescription>
+        <form id={form} className="mls-form" onSubmit={(event) => void submit(event)}>
+          <p className="mls-quiet">
+            {history.keySaved
+              ? 'The key opens every moment, also on another server.'
+              : 'Write the key down and keep it safe. Without it, nobody can open the moments if this server is lost.'}
+          </p>
+          <Grow step={key ? 'shown' : 'ask'}>
+            {key ? (
+              <div className="mls-form">
+                <div className="mls-key-row">
+                  <output className="mls-key" aria-label="Recovery key">
+                    {groups.map((group, at) => (
+                      <span key={`${at}-${group}`}>{group}</span>
+                    ))}
+                  </output>
+                  <Button type="button" size="sm" variant="outline" onClick={() => void copy()}>
+                    {copied ? 'Copied' : 'Copy'}
+                  </Button>
+                </div>
+                {history.keySaved ? null : (
+                  <Input
+                    name="end"
+                    id={`${id}-end`}
+                    label="Last four characters of the key"
+                    autoComplete="off"
+                    spellCheck={false}
+                    minLength={4}
+                    maxLength={4}
+                    required
+                    disabled={busy}
+                  />
+                )}
+              </div>
+            ) : (
+              <BackupAccountFields id={`${id}-show`} label="Account password" disabled={busy} />
+            )}
+          </Grow>
+          {alert}
         </form>
-      )}
-      {history.keySaved ? null : (
-        <form className="mls-inline" onSubmit={confirm}>
-          <Input
-            name="end"
-            id={`${id}-end`}
-            label="Last four characters of the key"
-            autoComplete="off"
-            spellCheck={false}
-            minLength={4}
-            maxLength={4}
-            required
-            disabled={keySaved.isPending}
-          />
-          <div className="mls-actions">
-            <Button type="submit" size="sm" intent={key ? 'primary' : undefined} variant={key ? 'default' : 'outline'} disabled={keySaved.isPending}>
-              {keySaved.isPending ? 'Saving…' : 'I saved it'}
-            </Button>
-          </div>
-        </form>
-      )}
-      {problem ? <p className="mls-problem">{problem}</p> : null}
-    </div>
+      </DialogDescription>
+      <Foot
+        form={form}
+        busy={busy}
+        label={key ? (history.keySaved ? 'Done' : keySaved.isPending ? 'Saving…' : 'I saved it') : reading ? 'Reading…' : 'Show key'}
+        cancel={key && history.keySaved ? null : 'Cancel'}
+        onCancel={onDone}
+      />
+    </>
   );
 }

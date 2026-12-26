@@ -1,4 +1,4 @@
-import { IconAlertTriangle, IconCheck, IconChevronDown, IconClockHour4, IconX } from '@tabler/icons-react';
+import { IconAlertTriangle, IconCheck, IconChevronDown, IconClockHour4 } from '@tabler/icons-react';
 import { useEffect, useId, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/Button';
 import { Input } from '@/components/ui/Input';
@@ -141,9 +141,6 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
             {weekdayDate(moment.at)} · <span className="ml-num">{time(moment.at)}</span> · {whyLabel(moment, source.appName)}
           </p>
         </div>
-        <button type="button" className="ml-ibtn" aria-label="Close" disabled={!closing} onClick={() => lane.closeSheet()}>
-          <IconX size={18} aria-hidden="true" />
-        </button>
       </header>
       <div className="ml-sheet-body">
         <section className="ml-step" data-state="done">
@@ -251,7 +248,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           </div>
         </section>
         {confirming ? (
-          <section className="ml-step" data-state="current">
+          <section className="ml-step" data-state="current" data-new="">
             <div className="ml-step-head">
               <Mark state="current" number={3} />
               <h3>Confirm</h3>
@@ -324,7 +321,7 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           </section>
         ) : null}
         {state.step === 'started' ? (
-          <section className="ml-step" data-state={restore?.status === 'rolled-back' ? 'warn' : 'current'} aria-live="polite">
+          <section className="ml-step" data-state={restore?.status === 'rolled-back' ? 'warn' : 'current'} data-new="" aria-live="polite">
             <div className="ml-step-head">
               <Mark state={restore?.status === 'succeeded' ? 'done' : 'current'} number={3} />
               <h3>{restore?.status === 'succeeded' ? 'Done' : restore?.status === 'rolled-back' ? 'Not put back' : 'Putting back'}</h3>
@@ -349,12 +346,12 @@ export function PutBackSheet({ lane, phone }: { lane: MemoryLaneController; phon
           </Button>
         ) : state.step === 'started' ? (
           restore?.status === 'running' && restore.canCancel ? (
-            <Button type="button" onClick={() => void lane.cancelRestore()}>
+            <Button type="button" data-cancel onClick={() => void lane.cancelRestore()}>
               Cancel
             </Button>
           ) : null
         ) : (
-          <Button type="button" disabled={!closing} onClick={() => lane.closeSheet()}>
+          <Button type="button" data-cancel disabled={!closing} onClick={() => lane.closeSheet()}>
             Cancel
           </Button>
         )}

@@ -428,7 +428,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
         ) : null}
         <span className="ml-space" />
         {taking ? (
-          <Button type="button" onClick={() => taking.controller.abort()}>
+          <Button type="button" data-cancel onClick={() => taking.controller.abort()}>
             Cancel
           </Button>
         ) : null}
