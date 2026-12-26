@@ -9,13 +9,13 @@ import { AppTabIndicator } from './app-tab-indicator';
 import { openFromLink, useOpensInTab, type ClusterApp } from './paired-apps';
 
 /** An app of the chosen servers on Home. One click opens it, or shows why it cannot be opened from here. */
-export function HomeAppTile({ app, serverName, editing = false }: { app: ClusterApp; serverName?: string; editing?: boolean }) {
+export function HomeAppTile({ app, serverName }: { app: ClusterApp; serverName?: string }) {
   const openApp = useAppLauncher();
   const opensInTab = useOpensInTab()(app);
   const { entry, request, path, stale, updateAvailable, logoUrl } = app;
   const { name, urn } = entry.info;
   const { t } = useTranslation();
-  const launch = (event: React.MouseEvent<HTMLAnchorElement>) => (editing ? event.preventDefault() : openFromLink(event, openApp, request));
+  const launch = (event: React.MouseEvent<HTMLAnchorElement>) => openFromLink(event, openApp, request);
   const running = !stale && entry.app.status === 'running';
   const health = running && app.docker && appHealthSnapshot(app.docker.data, urn, app.docker.stale);
   const warning = health && !['healthy', 'running', 'unknown'].includes(health.state) ? health : undefined;
@@ -24,7 +24,6 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
     <>
       <Link
         draggable={false}
-        tabIndex={editing ? -1 : undefined}
         to={request?.launchUrl ?? path}
         target={request ? '_blank' : undefined}
         rel={request ? 'noopener noreferrer' : undefined}
@@ -53,11 +52,9 @@ export function HomeAppTile({ app, serverName, editing = false }: { app: Cluster
           </span>
         </span>
       </Link>
-      {editing ? null : (
-        <Link className="workspace-app-manage" to={path} aria-label={`Manage ${name}${serverName ? ` on ${serverName}` : ''}`}>
-          <IconSettings size={17} aria-hidden="true" />
-        </Link>
-      )}
+      <Link className="workspace-app-manage" to={path} aria-label={`Manage ${name}${serverName ? ` on ${serverName}` : ''}`}>
+        <IconSettings size={17} aria-hidden="true" />
+      </Link>
     </>
   );
 }

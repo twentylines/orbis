@@ -2,7 +2,7 @@ import { resolveTemplate, type TemplateScope, type ViewNode } from '@runtipi/com
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { ApprovedWidget, WidgetContent } from '@runtipi/common/schemas/widgets';
 import { IconAlertTriangle } from '@tabler/icons-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { memo, type ReactNode, useMemo, useState } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
 import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
@@ -179,8 +179,8 @@ export function WidgetMessage({
   );
 }
 
-function LiveWidget({ content, size, assets }: Pick<ViewProps, 'size' | 'assets'> & { content: ApprovedWidget }) {
-  const { scope, ...state } = useWidgetScope(content, size);
+function LiveWidget({ content, size, only, assets }: Pick<ViewProps, 'size' | 'assets'> & { content: ApprovedWidget; only?: string | undefined }) {
+  const { scope, ...state } = useWidgetScope(content, size, only);
   const { id, name, icon } = content.manifest;
   if (state.state === 'ready' || state.state === 'stale')
     return <WidgetView content={content} size={size} scope={scope} assets={assets} stale={state.state === 'stale' ? state : undefined} />;
@@ -192,8 +192,8 @@ const noFiles: string[] = [];
 export const useWidgetFiles = (id: string, digest = '', paths = noFiles) =>
   useFileAddresses(`/api/widgets/own/${encodeURIComponent(id)}/files/${digest}/`, digest ? paths : noFiles);
 
-/** A widget by its name, with its own reading, its own failures and nothing else on the page depending on it. */
-export function Widget({ id, size }: { id: string; size: WidgetSize }) {
+/** A widget by its name, with its own reading, its own failures and nothing else on the page depending on it. `only` is the one entry it shows. */
+export const Widget = memo(function Widget({ id, size, only }: { id: string; size: WidgetSize; only?: string | undefined }) {
   const content = useWidgetContent(id);
   const { data } = content;
   const assets = useWidgetFiles(id, data?.digest, data?.assets);
@@ -224,7 +224,7 @@ export function Widget({ id, size }: { id: string; size: WidgetSize }) {
       resetKeys={[data.digest, size]}
       fallback={<WidgetMessage id={id} name={name} icon={icon} size={size} state="failed" reason="This widget could not be drawn." />}
     >
-      <LiveWidget content={data} size={size} assets={assets} />
+      <LiveWidget content={data} size={size} only={only} assets={assets} />
     </ErrorBoundary>
   );
-}
+});

@@ -631,7 +631,7 @@ it('brings widgets and places back, and leaves the approval of an address to a p
   await put(7, place('newer'));
   expect(await restoreDashboard()).toEqual({
     status: 'succeeded',
-    notes: ['These widgets read from an address, so they wait until you approve them again under Add widget: rate.'],
+    notes: ['These widgets read from an address, so they wait until you approve them again on Home, under Edit Home and Add: rate.'],
   });
   const list = await widgets.list(true);
   const found = (id: string) => list.find((entry) => entry.id === id);
@@ -659,7 +659,7 @@ it('never lets a backup approve an address, and loses neither the version in use
   await widgets.saveDraft(widgetFiles('rate', `<p>Next</p>${price}`), 'person');
   await backup();
   await widgets.remove('rate');
-  expect((await restoreDashboard()).notes).toEqual([expect.stringContaining('approve them again under Add widget: rate')]);
+  expect((await restoreDashboard()).notes).toEqual([expect.stringContaining('approve them again on Home, under Edit Home and Add: rate')]);
   await expect(widgets.source('rate')).rejects.toThrow('was not approved on this server yet');
   await expect(widgets.content('rate')).rejects.toThrow('was not approved on this server yet');
   expect((await widgets.files('rate', 'active')).digest).toBe(approved.active.digest);
@@ -688,7 +688,7 @@ it('leaves out one broken widget, and makes one that does not pass any more a dr
     status: 'succeeded',
     notes: [
       'These widgets are damaged in the backup and were left out: broken, forged.',
-      'These widgets read from an address, so they wait until you approve them again under Add widget: good.',
+      'These widgets read from an address, so they wait until you approve them again on Home, under Edit Home and Add: good.',
       'These widgets do not fit this version of Orbis and are drafts now: old.',
     ],
   });

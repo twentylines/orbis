@@ -202,10 +202,10 @@ function Chart({ block, own }: { block: DrawnBlock; own: Own }) {
 }
 
 const numerals = [
-  [12, 101, 43],
-  [3, 167, 107.5],
-  [6, 101, 172],
-  [9, 35, 107.5],
+  [12, 101, 38],
+  [3, 171, 107.5],
+  [6, 101, 177],
+  [9, 31, 107.5],
 ];
 const Dial = () => (
   <svg viewBox="0 0 202 202" aria-hidden="true">

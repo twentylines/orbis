@@ -1,4 +1,4 @@
-import { toolbarOrderSchema, workspaceLayoutSchema } from '@runtipi/common/schemas/workspace-layout';
+import { homeGridSchema, toolbarOrderSchema, workspaceLayoutSchema } from '@runtipi/common/schemas/workspace-layout';
 import { type } from 'arktype';
 import { createArkDto } from 'nestjs-arktype';
 import { appLaunchSchema, desktopAppearanceSchema, desktopWindowsSchema } from '@runtipi/common/schemas';
@@ -8,6 +8,7 @@ const widgetId = type.enumerated('applications', 'activity', 'storage', 'attenti
 const widgetList = widgetId.array().narrow((items) => items.length <= 4 && new Set(items).size === items.length);
 const workspace = type({
   'layout?': workspaceLayoutSchema,
+  'grid?': homeGridSchema,
   order: widgetList,
   hidden: widgetList,
   wide: widgetList,

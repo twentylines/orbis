@@ -538,6 +538,12 @@ const named = {
     essential: true,
   },
   'dialog.close': { about: 'Closes the dialog.', essential: true },
+  gallery: {
+    about: 'The panel beside Home while it is edited: everything that can be added, with a search field.',
+    pieces: ['title'],
+    essential: true,
+  },
+  'gallery.item': { about: 'One tile, widget or app in it, with its name.', essential: true },
   'dialog.backdrop': { about: 'The shade between a dialog and what is behind it.' },
 
   button: {

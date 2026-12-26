@@ -1,5 +1,4 @@
 import { SystemToolbar } from '@/desktop/system-toolbar';
-import { workspaceEditingEvent } from '@/desktop/workspace-layout';
 import { useStartupComplete } from '@/components/startup/startup-boundary';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useUserContext } from '@/context/user-context';
@@ -30,6 +29,7 @@ import { useDockScroll } from '@/desktop/use-dock-scroll';
 import { useNavigationPreload, useNavigationWarmup } from '@/desktop/navigation-warmup';
 import { OrbisUpdateIcon, OrbisUpdateNotice } from '@/desktop/orbis-update-notice';
 import { useDockBackEntry, useDockBackHost } from '@/desktop/dock-back';
+import { useDockInUse } from '@/desktop/dock-tools';
 import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { usePageScrollRestoration } from '@/desktop/page-scroll';
 import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
@@ -122,19 +122,11 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   useEscapeBack(!requiresOnboarding && !loggingOff);
   useTabFocus();
   const dock = useRef<HTMLElement>(null);
-  const corner = dockStyle(preferences.appearance) === 'corner';
-  const mode = corner ? 'corner' : dockMode(preferences.appearance);
+  const tools = useDockInUse();
+  const corner = !tools && dockStyle(preferences.appearance) === 'corner';
+  const mode = tools ? 'expanded' : corner ? 'corner' : dockMode(preferences.appearance);
   const dockScroll = useDockScroll(dock, location.pathname + location.search, !requiresOnboarding && !loggingOff, mode);
   useDockCorner(dock, corner && !dockScroll.collapsed, dockScroll.collapse);
-  useLayoutEffect(() => {
-    const receive = (event: Event) => {
-      const editing = Boolean((event as CustomEvent<boolean>).detail);
-      desktop.current?.toggleAttribute('data-workspace-editing', editing);
-      if (dock.current) dock.current.inert = editing;
-    };
-    window.addEventListener(workspaceEditingEvent, receive);
-    return () => window.removeEventListener(workspaceEditingEvent, receive);
-  }, []);
   useDockStartupReveal(desktop, !requiresOnboarding);
   const startupComplete = useStartupComplete();
   const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
@@ -239,7 +231,8 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       iconOnly: mode === 'auto',
       back: dockBack,
       sections: sectionMenu.sections?.items.length ?? 0,
-      open: sectionMenu.open,
+      open: sectionMenu.open && !tools,
+      tools,
     },
     {
       onHot: (index) => {
@@ -369,6 +362,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 data-scroll-collapsed={dockScroll.collapsed || undefined}
                 data-scroll-top={dockScroll.canScrollToTop || undefined}
                 data-back={dockBack || undefined}
+                data-tools={tools || undefined}
               >
                 <DockGlass />
                 <DockMain

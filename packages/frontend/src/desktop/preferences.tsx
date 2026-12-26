@@ -41,6 +41,8 @@ import {
   unavailableWorkspaceCapabilities,
   preferencePayload,
   type ToolbarActionId,
+  readHomeGrid,
+  type HomeGrid,
   type WorkspaceLayout,
   type WorkspaceCapabilities,
 } from './workspace-layout';
@@ -64,6 +66,7 @@ export type WorkspacePreferences = {
   pinnedApps: string[];
   showAllApps: boolean;
   layout?: WorkspaceLayout;
+  grid?: HomeGrid;
 };
 
 export type DesktopPreferences = {
@@ -157,6 +160,19 @@ export const isPreferences = (value: unknown): value is StoredDesktopPreferences
   );
 };
 
+export const normaliseWorkspace = (value: StoredWorkspacePreferences | undefined): WorkspacePreferences => {
+  const grid = readHomeGrid(value?.grid);
+  return {
+    order: value?.order ?? [...widgetIds],
+    hidden: value?.hidden ?? [],
+    wide: value?.wide ?? ['applications'],
+    pinnedApps: value?.pinnedApps ?? [],
+    showAllApps: value?.showAllApps ?? false,
+    ...(value?.layout && { layout: value.layout }),
+    ...(grid && { grid }),
+  };
+};
+
 export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPreferences => ({
   ...defaultDesktopPreferences,
   serverName: value.serverName,
@@ -174,14 +190,7 @@ export const normalisePreferences = (value: StoredDesktopPreferences): DesktopPr
   hiddenStoreRecommendationCategories: value.hiddenStoreRecommendationCategories ?? [],
   appearance: normaliseDesktopAppearance(value.appearance),
   mode: value.mode ?? (value.preset === 'graphite' ? 'dark' : 'system'),
-  workspace: {
-    order: value.workspace?.order ?? [...widgetIds],
-    hidden: value.workspace?.hidden ?? [],
-    wide: value.workspace?.wide ?? ['applications'],
-    pinnedApps: value.workspace?.pinnedApps ?? [],
-    showAllApps: value.workspace?.showAllApps ?? false,
-    ...(value.workspace?.layout ? { layout: value.workspace.layout } : {}),
-  },
+  workspace: normaliseWorkspace(value.workspace),
 });
 
 function readPreferenceCache() {
