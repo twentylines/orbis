@@ -707,6 +707,9 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
     min-width: 40px;
     padding: 0;
   }
+  .desktop-search-trigger {
+    position: relative;
+  }
   .desktop-search-trigger > .ask-answer {
     position: absolute;
     top: 5px;

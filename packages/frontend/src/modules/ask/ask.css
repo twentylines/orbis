@@ -338,7 +338,6 @@ button.ask-row[data-side] {
   flex-wrap: wrap;
   align-items: center;
   justify-content: end;
-  justify-self: end;
   gap: 8px;
   margin: -6px 0 0;
   color: var(--desktop-muted);
@@ -865,6 +864,11 @@ output.ask-compaction::after,
 .ask-options > button:enabled:hover,
 .ask-options > button[aria-pressed="true"] {
   background: var(--ask-mark-fill);
+}
+:root[data-orbis-theme] .ask-options > button {
+  height: auto;
+  min-height: 0;
+  padding-block: 5px;
 }
 .ask-options .ask-row-text > small {
   white-space: normal;

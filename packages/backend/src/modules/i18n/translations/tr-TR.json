@@ -521,7 +521,6 @@
   "ASK_CALL_OK": "Onayınızı bekliyor",
   "ASK_CALL_ANSWER": "Bir sorusu var",
   "ASK_CALL_COUNT": "{{number}} bekliyor",
-  "ASK_CALL_LATER": "Sonra",
   "ASK_CALL_OPEN": "Aç",
   "ASK_CALL_REPLY": "Yanıtla"
 }

@@ -520,7 +520,6 @@
   "ASK_CALL_OK": "Potřebuje váš souhlas",
   "ASK_CALL_ANSWER": "Má otázku",
   "ASK_CALL_COUNT": "Čeká: {{number}}",
-  "ASK_CALL_LATER": "Později",
   "ASK_CALL_OPEN": "Otevřít",
   "ASK_CALL_REPLY": "Odpovědět"
 }

@@ -520,7 +520,6 @@
   "ASK_CALL_OK": "بانتظار موافقتك",
   "ASK_CALL_ANSWER": "لديه سؤال",
   "ASK_CALL_COUNT": "في الانتظار: {{number}}",
-  "ASK_CALL_LATER": "لاحقًا",
   "ASK_CALL_OPEN": "فتح",
   "ASK_CALL_REPLY": "أجب"
 }

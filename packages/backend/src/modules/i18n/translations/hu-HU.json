@@ -521,7 +521,6 @@
   "ASK_CALL_OK": "Jóváhagyásra vár",
   "ASK_CALL_ANSWER": "Kérdése van",
   "ASK_CALL_COUNT": "{{number}} várakozik",
-  "ASK_CALL_LATER": "Később",
   "ASK_CALL_OPEN": "Megnyitás",
   "ASK_CALL_REPLY": "Válasz"
 }

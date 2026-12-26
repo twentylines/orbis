@@ -521,7 +521,6 @@
   "ASK_CALL_OK": "Потрібна ваша згода",
   "ASK_CALL_ANSWER": "Є запитання",
   "ASK_CALL_COUNT": "Очікують: {{number}}",
-  "ASK_CALL_LATER": "Пізніше",
   "ASK_CALL_OPEN": "Відкрити",
   "ASK_CALL_REPLY": "Відповісти"
 }

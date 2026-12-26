@@ -535,7 +535,6 @@
   "ASK_CALL_OK": "Needs your OK",
   "ASK_CALL_ANSWER": "Has a question",
   "ASK_CALL_COUNT": "{{number}} waiting",
-  "ASK_CALL_LATER": "Later",
   "ASK_CALL_OPEN": "Open",
   "ASK_CALL_REPLY": "Answer"
 }
