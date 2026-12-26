@@ -257,6 +257,7 @@ export async function loadTheme(
       categories: presentation.categories ?? 'cards',
       theme: {
         name: manifest.name,
+        isReviewed: choice.look.isReviewed === true,
         identity: `${choice.look.url} ${scheme ?? ''}`,
         mode,
         decides,

@@ -1284,7 +1284,7 @@ it.each(['approved', 'dispatching'] as const)('recovers a durable %s decision wi
   expect(actions(await ended(id))[0]?.state).toBe(stage === 'approved' ? 'done' : 'unsure');
 });
 
-it.fails('does not start an approved change that Orbis finds more than an hour later', async () => {
+it('does not start an approved change that Orbis finds more than an hour later', async () => {
   const { id, action } = await proposal();
   const service = app.get(AssistantService);
   await vi.waitFor(() => expect(service['held'].has(id)).toBe(false));

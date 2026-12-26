@@ -4,7 +4,7 @@ import { forgetFirstScreen } from './first-screen/first-screen';
 import { noteOperator, staysPlain, type Who } from './active-look';
 import { expectedKey, readExpected } from './expected-theme';
 
-export type LookAddress = { id: string; name: string; version: string; api: number; url: string };
+export type LookAddress = { id: string; name: string; version: string; api: number; url: string; isReviewed?: boolean };
 export type ThemeChoice = {
   theme: string | null;
   mode: ColourMode | null;

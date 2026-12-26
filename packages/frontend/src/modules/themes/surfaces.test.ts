@@ -102,6 +102,7 @@ const surfaces: Record<string, Surface> = {
   'modules/system-backups/system-backups-settings.tsx': { inside: 'components/recovery-progress/recovery-scene.tsx' },
   'modules/system-reset/reset-blackout.tsx': { parts: ['shutdown'] },
   'modules/themes/loader/paint.ts': reads,
+  'modules/themes/loader/plain-question.ts': { unseen: 'Asks before something risky in a theme from outside the store, which must not restyle it.' },
   'modules/themes/loader/theme-page.tsx': guard,
   'modules/themes/session/session-cover-host.tsx': guard,
   'modules/themes/session/session-screen.tsx': { parts: ['skip', 'notice'], template: 'shutdown' },

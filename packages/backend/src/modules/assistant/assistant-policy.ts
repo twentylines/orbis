@@ -20,6 +20,19 @@ export function dangerousRequest(input: Record<string, unknown>) {
   return dangerous(request);
 }
 
+const readers =
+  /^(?:ls|cat|head|tail|grep|egrep|fgrep|wc|df|du|ps|id|whoami|date|uname|stat|find|pwd|uptime|free|printenv|readlink|realpath|cut|tr|jq|test|true)(?=\s|$)/;
+/** Only what cannot write, send or start anything. Everything else inside an app is for a person in Auto. */
+export function onlyReads(command: string) {
+  const text = command.replace(/\s2>(?:&1|\/dev\/null)(?=\s|$)/g, ' ');
+  if (/[<>`$\\\r\n(){}]/.test(text)) return false;
+  return text.split(/&&|\|\||[;|]/).every((part) => {
+    const words = part.replace(/["']/g, '').trim();
+    if (/^find\s.*\s-(?:exec|ok|delete|fprint|fls)/.test(words) || /^date\s+(?:.*\s)?(?:-\w*s|--s|\d)/.test(words)) return false;
+    return readers.test(words) && !words.includes('&');
+  });
+}
+
 export function requiresConfirmation({ tool, input, transfer, remote, plan }: Suggestion) {
   if (tool === 'install_theme' && isThemeCopy({ id: String(input.id), source: 'file' })) return true;
   if (tool === 'run_on_server' && (input.access !== 'read' || transfer || input.stdin !== undefined)) return true;
@@ -108,8 +121,8 @@ export function automatic(mode: AssistantMode, action: AssistantAction, suggesti
     default:
       return false;
   }
-  action.similar = action.title;
-  return mode === 'auto' || always.includes(similarity(suggestion));
+  action.similar = tool === 'run_in_app' ? 'this exact command' : action.title;
+  return (mode === 'auto' && (tool !== 'run_in_app' || onlyReads(String(input.command)))) || always.includes(similarity(suggestion));
 }
 
 export function similarity({ tool, input, plan }: Suggestion) {
@@ -125,6 +138,8 @@ export function similarity({ tool, input, plan }: Suggestion) {
     input.method,
     input.path,
     input.command,
+    input.user,
+    ...(tool === 'app_request' ? [input.json, input.form, input.body, input.headers] : []),
     isRecord(input.settings) ? Object.keys(input.settings).sort() : undefined,
   ]);
 }

@@ -1774,6 +1774,10 @@ export class AssistantService implements OnModuleDestroy {
             else if (suggestion.stage === 'review') {
               if (await applied(action, this.api(port, userId)).catch(() => false))
                 await this.finishReview(conversation, message, action, suggestion, port, true);
+            } else if (suggestion.stage === 'approved' && action.at + suggestionLife <= Date.now()) {
+              action.state = 'expired';
+              delete conversation.suggestions[key];
+              await this.save(conversation);
             } else if (suggestion.stage === 'approved') await this.execute(conversation, message, action, suggestion, port);
             else await this.resume(conversation, message, port);
           }

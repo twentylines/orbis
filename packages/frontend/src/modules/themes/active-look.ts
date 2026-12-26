@@ -19,6 +19,8 @@ import type { LaneSceneProps } from '../memory-lane/lane-scene';
 
 export type ThemeOfLook = {
   name: string;
+  /** From the signed store. A file or a copy can carry any style. */
+  isReviewed?: boolean;
   /** Changes whenever other colours apply. */
   identity: string;
   /** Null follows the choice in Settings. */

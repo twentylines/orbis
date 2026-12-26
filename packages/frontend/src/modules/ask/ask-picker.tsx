@@ -14,7 +14,7 @@ import type { AssistantChoice, AssistantFavourite, AssistantMode, AssistantProgr
 import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { ProviderMark } from '@/modules/widgets/provider-mark';
-import { effortName, modelsOf, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
+import { modeWarnings, effortName, modelsOf, modes, modesFor, nameOf, type UsableChoice } from './ask-models';
 import { usePour } from './use-pour';
 
 export function AskModelButton({
@@ -66,24 +66,12 @@ export function AskModelButton({
   );
 }
 
-const warnings = {
-  full: {
-    title: 'It works without asking',
-    text: 'It can change and delete apps on this server by itself. Repairs and commands as root still ask you.',
-    allow: 'Allow full access',
-  },
-  unattended: {
-    title: 'It works without asking, on all your servers',
-    text: 'It can change and delete apps here and on paired servers by itself, also while you are away. Repairs and commands as root still ask you.',
-    allow: 'Allow unattended',
-  },
-};
 /** Unfolds under the list the first time one of these is chosen, and keeps its words while it folds away. */
-function ModeWarning({ wants, onAllow, onCancel }: { wants: keyof typeof warnings | undefined; onAllow: () => void; onCancel: () => void }) {
+function ModeWarning({ wants, onAllow, onCancel }: { wants: keyof typeof modeWarnings | undefined; onAllow: () => void; onCancel: () => void }) {
   const [shown, setShown] = useState(wants);
   if (wants && wants !== shown) setShown(wants);
   if (!shown) return null;
-  const { title, text, allow } = warnings[shown];
+  const { title, text, allow } = modeWarnings[shown];
   return (
     <div className="ask-warning-room" data-open={Boolean(wants) || undefined} inert={!wants}>
       <div>

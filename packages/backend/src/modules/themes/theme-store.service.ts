@@ -49,12 +49,16 @@ export type Current = Choice & { look: ReturnType<typeof lookAddress> | null; pr
 
 export const filesUrl = (digest: string, file: string) => `/api/themes/files/${digest}/${file}`;
 const lookName = (hash: string) => `look.${hash}.json`;
-export const lookAddress = ({ digest }: Pick<InstalledTheme, 'digest'>, { manifest: { id, name, version, api }, lookHash }: LoadedTheme) => ({
+export const lookAddress = (
+  { digest, source }: { digest: string; source?: InstalledTheme['source'] },
+  { manifest: { id, name, version, api }, lookHash }: LoadedTheme,
+) => ({
   id,
   name,
   version,
   api,
   url: filesUrl(digest, lookName(lookHash)),
+  isReviewed: source === 'catalogue',
 });
 const damaged = 'Its files are damaged. An operator has to install it again.';
 const unaccepted = 'It does not pass the check of this Orbis. Install a newer version of the theme.';

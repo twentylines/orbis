@@ -25,7 +25,7 @@ import { useAppStoreState } from '@/stores/app-store';
 import { assistantKey, assistantStatus } from '../assistant/assistant-access';
 import { useConversation } from '../assistant/use-conversation';
 import { dropConversation, keepConversation } from './ask-kept';
-import { readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
+import { modeWarnings, readyPrograms, saveChoice, savedChoice, savedOffer, saveOffer, usableChoice } from './ask-models';
 import { stepOf } from './ask-chat';
 import { waitingIn } from './ask-waiting';
 import type { AskAct, AskRow, KnownApp } from './ask-row';
@@ -33,6 +33,7 @@ import type { Doable } from './use-ask-doing';
 import { useAskDoing } from './use-ask-doing';
 import { useAskRows, type AskScope } from './use-ask-rows';
 import { useDecisions } from './use-decisions';
+import { sureInAnyTheme } from '../themes/loader/plain-question';
 
 const listKey = [...assistantKey, 'conversations'];
 const suggestion = 'What is using my disk?';
@@ -544,7 +545,10 @@ export function useAsk({
     allowsFull: status.data?.allowsFull === true,
     allowsUnattended: status.data?.allowsUnattended === true,
     paired: Boolean(cluster?.data?.others?.length),
-    chooseMode: changeMode.mutate,
+    chooseMode: async (next: AssistantMode) => {
+      const warning = (next === 'full' || next === 'unattended') && mode !== next ? modeWarnings[next] : undefined;
+      if (!warning || (await sureInAnyTheme({ title: warning.title, warnings: [warning.text], yes: warning.allow }))) changeMode.mutate(next);
+    },
     stop: () => stop.mutate(),
     stopping: stop.isPending,
     problem: (

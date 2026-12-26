@@ -79,3 +79,16 @@ export function usableChoice(programs: readonly AssistantProgram[], wishes: read
   return program && model ? { program, model, effort: 'default' } : undefined;
 }
 export type UsableChoice = NonNullable<ReturnType<typeof usableChoice>>;
+
+export const modeWarnings = {
+  full: {
+    title: 'It works without asking',
+    text: 'It can change and delete apps on this server by itself. Repairs and commands as root still ask you.',
+    allow: 'Allow full access',
+  },
+  unattended: {
+    title: 'It works without asking, on all your servers',
+    text: 'It can change and delete apps here and on paired servers by itself, also while you are away. Repairs and commands as root still ask you.',
+    allow: 'Allow unattended',
+  },
+};
