@@ -234,7 +234,17 @@ class DashboardRoutes {
   }
 }
 
-type Question = { standby?: string; live: boolean; program: string; sha256: string; key: string; rules: string; question: string };
+type Question = {
+  keep?: boolean;
+  next?: string;
+  standby?: string;
+  live: boolean;
+  program: string;
+  sha256: string;
+  key: string;
+  rules: string;
+  question: string;
+};
 type Program = (question: Question, say: (event: unknown) => void, gone: Promise<void>) => Promise<void>;
 
 const lab = process.env.ORBIS_AGENT_LAB === 'agentcore' ? new (await import('./agent-lab')).AgentLab() : undefined;
@@ -350,7 +360,11 @@ beforeEach(async () => {
       if (reserve) return reserve(requestBody, response);
     } else {
       const expected = said?.body && Object.keys(said.body);
-      if (route === '/v1/assistant/answer' && requestBody.standby) expected?.push('standby');
+      if (route === '/v1/assistant/answer') {
+        if (requestBody.standby) expected?.push('standby');
+        if (requestBody.keep) expected?.push('keep');
+        if (requestBody.next) expected?.push('next');
+      }
       if (!said || String(sent) !== String(expected)) misunderstood.push(`${route} ${sent}`);
     }
     if (route !== '/v1/assistant/answer') {
@@ -516,6 +530,74 @@ const ended = (id: string) =>
 const actions = (message: AssistantMessage) => message.parts.filter((part): part is AssistantAction => part.type === 'action');
 const decide = (id: string, action: string, confirm: boolean, headers = session as Record<string, string>) =>
   send('POST', `/conversations/${id}/actions/${action}`, { confirm }, headers);
+
+it('sends only the new words to a retained answer and keeps the full fallback under a new key', async () => {
+  await enable();
+  const close = Promise.withResolvers<void>();
+  let endedIdle = false;
+  program = async ({ standby }, say, gone) => {
+    say({ text: 'Plain.' });
+    if (standby === 'previous') {
+      close.resolve();
+      say({ done: true });
+    } else {
+      say({ done: true, kept: 'previous' });
+      await Promise.race([gone, close.promise]);
+      endedIdle = true;
+    }
+  };
+  const { id } = await ask('First');
+  await ended(id);
+  expect(questions[0]?.keep).toBe(true);
+  expect(endedIdle).toBe(false);
+  expect((await use(String(questions[0]?.key), 'list_apps')).status).toBe(401);
+  await ask('Second', id);
+  await ended(id);
+  expect(questions[1]?.standby).toBe('previous');
+  expect(questions[1]?.question).toContain('First');
+  expect(questions[1]?.next).toBe('The new message of the user:\nSecond');
+  expect(questions[1]?.key).not.toBe(questions[0]?.key);
+  expect(endedIdle).toBe(true);
+});
+
+it('disconnects a parked answer when access changes', async () => {
+  await enable();
+  let gone = false;
+  program = async (_, say, closed) => {
+    say({ text: 'Plain.' });
+    say({ done: true, kept: 'previous' });
+    await closed;
+    gone = true;
+  };
+  const { id } = await ask('First');
+  await ended(id);
+  expect(gone).toBe(false);
+  await send('PUT', `/conversations/${id}/mode`, { mode: 'auto' });
+  await vi.waitFor(() => expect(gone).toBe(true));
+});
+
+it('discards original program output that was masked and sends only the masked history on a fresh start', async () => {
+  await enable();
+  const secret = 'test-secret-abcdef1234';
+  let gone = false;
+  program = async (_, say, closed) => {
+    say({ text: secret });
+    say({ done: true, kept: 'unsafe' });
+    await closed;
+    gone = true;
+  };
+  const { id } = await ask(`password: ${secret}`);
+  const message = await ended(id);
+  expect(JSON.stringify(message)).not.toContain(secret);
+  await vi.waitFor(() => expect(gone).toBe(true));
+  program = async (_, say) => say({ done: true });
+  await ask('Again', id);
+  await ended(id);
+  expect(questions[1]?.standby).not.toBe('unsafe');
+  expect(questions[1]?.next).toBeUndefined();
+  expect(questions[1]?.question).toContain('{{secret:');
+  expect(JSON.stringify(questions)).not.toContain(secret);
+});
 
 it('starts without a question or key, ties the next start to that conversation and drops it on a settings change', async () => {
   await enable();
