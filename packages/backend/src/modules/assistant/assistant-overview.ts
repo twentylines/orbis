@@ -1,0 +1,141 @@
+import { Injectable, type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
+import { tap } from 'rxjs';
+import type { Request } from 'express';
+import { taskAttentionKey, type TaskRecord } from '@runtipi/common/schemas/task-history';
+import { isRecord } from '@/common/values';
+import { ConfigurationService } from '@/core/config/configuration.service';
+import { appStatus, serverAddresses } from '../agent-access/addresses';
+import { hideSecretsDeep } from '../agent-access/agent-secrets';
+import { pick, type InstalledApp } from '../agent-access/agent-tools';
+
+const paths = new Set([
+  '/apps/installed',
+  '/desktop-preferences',
+  '/themes/mine',
+  '/system-backups',
+  '/tasks',
+  '/tasks/attention',
+  '/host-updates/status',
+  '/system/platform-access',
+  '/system/platform-access/apps',
+]);
+type Sample = { at: number; value: unknown };
+type Values = Record<string, unknown>;
+const rows = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
+
+function project(path: string, value: Values) {
+  switch (path) {
+    case '/apps/installed':
+      return rows(value.installed)
+        .slice(0, 31)
+        .map(({ app, info, metadata }) => ({
+          app: pick(app, [
+            'status',
+            'openPort',
+            'port',
+            'domain',
+            'exposed',
+            'exposedLocal',
+            'enableAuth',
+            'ignoredVersion',
+            'version',
+            'pendingRestart',
+          ]),
+          info: pick(info, ['urn', 'name', 'port', 'dynamic_config', 'url_suffix', 'https', 'no_gui']),
+          metadata: pick(metadata, ['localSubdomain', 'latestVersion']),
+        }));
+    case '/desktop-preferences':
+      return pick(value, ['preset', 'mode', 'serverName', 'density']);
+    case '/themes/mine':
+      return pick(value, ['theme', 'mode', 'scheme']);
+    case '/system-backups':
+      return (
+        rows(value.jobs)
+          .filter((job) => job.status === 'succeeded')
+          .map((job) => job.createdAt)
+          .sort()
+          .at(-1) ?? null
+      );
+    case '/tasks':
+      return rows(value.tasks).flatMap((task) => {
+        const key = taskAttentionKey(task as TaskRecord);
+        return key ? [{ key, ...pick(task, ['appUrn', 'action', 'status']) }] : [];
+      });
+    case '/tasks/attention':
+      return value.keys;
+    case '/host-updates/status':
+      return pick(value, ['available', 'currentTag', 'coreState', 'restartRequired']);
+    case '/system/platform-access':
+      return pick(value, ['state', 'dashboard', 'dashboardUrl']);
+    case '/system/platform-access/apps':
+      return value.apps;
+  }
+}
+
+@Injectable()
+export class AssistantOverview implements NestInterceptor {
+  private readonly samples = new Map<number, Map<string, Sample>>();
+  constructor(private readonly config: ConfigurationService) {}
+  intercept(context: ExecutionContext, next: CallHandler) {
+    const request = context.switchToHttp().getRequest<Request>();
+    if (request.method !== 'GET' || request.user?.operator !== true || request.authMethod !== 'session') return next.handle();
+    const path = request.path.replace(/^\/api\//, '/');
+    if (!paths.has(path)) return next.handle();
+    const id = request.user.id;
+    return next.handle().pipe(
+      tap((value) => {
+        if (!isRecord(value)) return;
+        const samples = this.samples.get(id) ?? new Map<string, Sample>();
+        samples.set(path, { at: Date.now(), value: project(path, value) });
+        this.samples.set(id, samples);
+      }),
+    );
+  }
+  clear() {
+    this.samples.clear();
+  }
+  read(id: number) {
+    const samples = this.samples.get(id);
+    const get = (path: string) => {
+      const sample = samples?.get(path);
+      return sample && Date.now() - sample.at < 300000 ? sample.value : undefined;
+    };
+    const settings = this.config.get('userSettings');
+    const apps = get('/apps/installed') as InstalledApp[] | undefined;
+    const routes = get('/system/platform-access/apps');
+    const seen = get('/tasks/attention');
+    const alerts = get('/tasks');
+    const summary = {
+      server: serverAddresses(settings, get('/system/platform-access')).map((item) => item.url),
+      look: get('/desktop-preferences'),
+      theme: get('/themes/mine'),
+      lastSuccessfulServerBackup: get('/system-backups'),
+      updates: get('/host-updates/status'),
+      ...(Array.isArray(alerts) && {
+        warnings: rows(alerts)
+          .filter((alert) => !Array.isArray(seen) || !seen.includes(alert.key))
+          .slice(0, 5)
+          .map(({ appUrn, action, status }) => [appUrn, action, status]),
+      }),
+      ...(apps && {
+        apps: apps.slice(0, 30).map((found) => {
+          const { app, info, metadata } = found;
+          const { addresses } = appStatus(found, { settings, routes: isRecord(routes) ? routes : {}, tasks: new Map() });
+          return [
+            info.urn,
+            app?.status,
+            addresses.find((item) => item.reachable !== false)?.url,
+            ...(app?.pendingRestart ? ['restart pending'] : []),
+            ...(Number(app?.version) < Number(metadata.latestVersion) && app?.ignoredVersion !== metadata.latestVersion ? ['update'] : []),
+          ];
+        }),
+        moreApps: apps.length > 30,
+      }),
+    };
+    while (summary.apps?.length && Buffer.byteLength(JSON.stringify(summary)) > 4400) {
+      summary.apps.pop();
+      summary.moreApps = true;
+    }
+    return hideSecretsDeep(summary);
+  }
+}

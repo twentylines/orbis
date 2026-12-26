@@ -36,7 +36,8 @@ export const dialogs: Record<string, InsideTool> = {
     required: ['title', 'template'],
   },
   current_work: {
-    description: 'Recover the current mode and steps after context compaction.',
+    description:
+      'Current mode, steps and recent dashboard data including server, apps, look, last backup, warnings and updates where cached. Missing data is unknown.',
     input: {},
     required: [],
   },
