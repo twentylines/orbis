@@ -7,6 +7,8 @@ import type { Route } from './+types/root';
 import { prepareAuthRedirect, routeSession, type SessionSeed } from './lib/route-session';
 import './api-client-config';
 import stylesheet from './app.css?url';
+import controls from './styles/controls.css?url';
+import core from './styles/core.css?url';
 import { Providers } from './components/providers/providers';
 import { FallbackSurface } from './components/error/error-page';
 import { ConfirmationDialog } from './desktop/confirmation';
@@ -34,6 +36,7 @@ import { operationPrepaintBootstrap } from './components/recovery-progress/opera
 
 export const links: Route.LinksFunction = () => [
   { rel: 'preload', href: '/fonts/source-sans-3-variable.woff2', as: 'font', type: 'font/woff2', crossOrigin: 'anonymous' },
+  { rel: 'stylesheet', href: core },
   { rel: 'stylesheet', href: stylesheet },
   { rel: 'icon', type: 'image/svg+xml', href: '/icons/orbis.svg?v=c1eb491eafa0' },
   { rel: 'apple-touch-icon', sizes: '180x180', href: '/icons/apple-touch-icon.png?v=c1eb491eafa0' },
@@ -178,6 +181,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <meta name="viewport" content="width=device-width, initial-scale=1.0" />
         <Meta />
         <Links />
+        <link rel="stylesheet" href={controls} />
       </head>
       <body part="session">
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: Static code measures the viewport gutter before the loading scene is painted. */}
