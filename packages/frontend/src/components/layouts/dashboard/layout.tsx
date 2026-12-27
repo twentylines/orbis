@@ -10,7 +10,6 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
 import { AskBar } from '@/desktop/ask-bar';
-import { DefaultBar } from '@/desktop/bar/default-bar';
 import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
@@ -101,8 +100,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const { user } = useAppContext();
   const { preferences, resolvedMode, update, requiresOnboarding } = useDesktopPreferences();
   const decided = useDecided();
-  // A theme that only paints was made for the bar it knows.
-  const isPainted = Boolean(useLook()?.theme);
   const location = useLocation();
   const matches = useMatches();
   const routeNavigation = useNavigation();
@@ -137,7 +134,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const startupComplete = useStartupComplete();
   const preloadNavigation = useNavigationPreload(startupComplete && !requiresOnboarding && !loggingOff);
   const warmNavigation = useNavigationWarmup(preloadNavigation);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Another look brings another bar to measure.
   useLayoutEffect(() => {
     if (requiresOnboarding) return;
     const element = dock.current;
@@ -213,7 +209,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       if (previousBar) root.style.setProperty(barProperty, previousBar);
       else root.style.removeProperty(barProperty);
     };
-  }, [requiresOnboarding, isPainted]);
+  }, [requiresOnboarding]);
   const hasPageHeading = hasOwnHeading(matches);
   usePageScrollRestoration(!requiresOnboarding);
   useSectionMotion(!requiresOnboarding);
@@ -286,60 +282,56 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
               data-desktop-wallpaper={preferences.wallpaper}
             >
               <DesktopWallpaper />
-              {isPainted ? (
-                <header className="desktop-system-bar">
-                  <span className="desktop-system-material" aria-hidden="true" />
-                  <Link
-                    to="/dashboard"
-                    state={{ workspaceEntrance: true }}
-                    className="desktop-brand"
-                    aria-label="Orbis workspace"
-                    onClick={(event) => {
-                      if (location.pathname === '/dashboard' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
-                        event.preventDefault();
-                    }}
-                  >
-                    <OrbisLogo size={28} />
-                    <span className="desktop-product">Orbis</span>
-                    <span className="desktop-server-name">
-                      <ClusterServerLabel />
-                    </span>
-                  </Link>
-                  <span className="desktop-current" aria-current="page">
-                    <span className="desktop-current-label">{sectionLabel}</span>
+              <header className="desktop-system-bar">
+                <span className="desktop-system-material" aria-hidden="true" />
+                <Link
+                  to="/dashboard"
+                  state={{ workspaceEntrance: true }}
+                  className="desktop-brand"
+                  aria-label="Orbis workspace"
+                  onClick={(event) => {
+                    if (location.pathname === '/dashboard' && !event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey)
+                      event.preventDefault();
+                  }}
+                >
+                  <OrbisLogo size={28} />
+                  <span className="desktop-product">Orbis</span>
+                  <span className="desktop-server-name">
+                    <ClusterServerLabel />
                   </span>
-                  <SystemToolbar
-                    actions={{
-                      mode: decided.has('mode') ? null : (
-                        <button
-                          type="button"
-                          className="desktop-mode-toggle"
-                          aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
-                          aria-pressed={resolvedMode === 'dark'}
-                          onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
-                        >
-                          {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
-                        </button>
-                      ),
-                      tasks: <DesktopTaskLink />,
-                      battery: <HostBatteryIndicator />,
-                      search: <AskBar />,
-                      connection: (
-                        <>
-                          <ClusterConnection />
-                          <ClusterSwitcher />
-                          <TailscaleAccessControl />
-                        </>
-                      ),
-                      logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
-                    }}
-                  >
-                    <OrbisUpdateNotice />
-                  </SystemToolbar>
-                </header>
-              ) : (
-                <DefaultBar page={current?.dockLabel ?? sectionLabel} leaving={!isLoggedIn || loggingOff} onLogout={() => void handleLogout()} />
-              )}
+                </Link>
+                <span className="desktop-current" aria-current="page">
+                  <span className="desktop-current-label">{sectionLabel}</span>
+                </span>
+                <SystemToolbar
+                  actions={{
+                    mode: decided.has('mode') ? null : (
+                      <button
+                        type="button"
+                        className="desktop-mode-toggle"
+                        aria-label={`Switch to ${resolvedMode === 'dark' ? 'light' : 'dark'} mode`}
+                        aria-pressed={resolvedMode === 'dark'}
+                        onClick={() => update({ mode: resolvedMode === 'dark' ? 'light' : 'dark' })}
+                      >
+                        {resolvedMode === 'dark' ? <IconSun size={20} aria-hidden="true" /> : <IconMoon size={20} aria-hidden="true" />}
+                      </button>
+                    ),
+                    tasks: <DesktopTaskLink />,
+                    battery: <HostBatteryIndicator />,
+                    search: <AskBar />,
+                    connection: (
+                      <>
+                        <ClusterConnection />
+                        <ClusterSwitcher />
+                        <TailscaleAccessControl />
+                      </>
+                    ),
+                    logout: <DesktopLogoutButton disabled={!isLoggedIn || loggingOff} onClick={() => void handleLogout()} />,
+                  }}
+                >
+                  <OrbisUpdateNotice />
+                </SystemToolbar>
+              </header>
               <main
                 className="desktop-main"
                 id="desktop-content"
