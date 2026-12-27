@@ -5,7 +5,7 @@ import { LoggerService } from '@/core/logger/logger.service';
 import { ConflictException, Injectable } from '@nestjs/common';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN.js';
 import { assertUmbrelRuntimeAccess, UMBREL_CHANGED } from '../../app-stores/umbrel-catalog';
 import { AppsRepository } from '../../apps/apps.repository';
 import { appFormSchema } from '../dto/app-lifecycle.dto';
@@ -38,7 +38,7 @@ export class AppValidationService {
       throw new TranslatableError('APP_ERROR_DOMAIN_REQUIRED_IF_EXPOSE_APP');
     }
 
-    if (domain && !validator.isFQDN(domain)) {
+    if (domain && !isFQDN(domain)) {
       throw new TranslatableError('APP_ERROR_DOMAIN_NOT_VALID', { domain });
     }
   }

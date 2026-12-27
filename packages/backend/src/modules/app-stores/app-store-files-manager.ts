@@ -167,12 +167,13 @@ export class AppStoreFilesManager {
   }
 
   private async getAppInfoFromDirectory(appUrn: AppUrn, appDirectory: string, includeDescription = true) {
-    if (await this.isUmbrelPackage(appDirectory)) {
-      const { info } = await this.getUmbrelMetadata(appUrn, appDirectory, true);
-      return includeDescription ? info : { ...info, description: '' };
+    if (path.dirname(appDirectory) !== this.getRepoRoot()) {
+      const info = await readPackageInfo(this, appUrn, appDirectory, includeDescription);
+      if (info !== undefined) return info?.available === false ? null : info;
+      if (!(await this.filesystem.isFile(path.join(appDirectory, 'umbrel-app.yml')))) return;
     }
-    const info = await readPackageInfo(this, appUrn, appDirectory, includeDescription);
-    return info?.available === false ? null : info;
+    const { info } = await this.getUmbrelMetadata(appUrn, appDirectory, true);
+    return includeDescription ? info : { ...info, description: '' };
   }
 
   public async getAppInfoFromAppStore(appUrn: AppUrn, { includeDescription = true } = {}) {
@@ -322,29 +323,22 @@ export class AppStoreFilesManager {
 
   public async getAvailableAppUrns() {
     const nativeFolder = this.getAppStoreFolder();
-    const appsRepoFolder = !this.isOfficialUmbrelStore() && (await this.filesystem.isDirectory(nativeFolder)) ? nativeFolder : this.getRepoRoot();
+    const native = !this.isOfficialUmbrelStore() && (await this.filesystem.isDirectory(nativeFolder));
+    const appsRepoFolder = native ? nativeFolder : this.getRepoRoot();
 
-    if (!(await this.filesystem.isDirectory(appsRepoFolder))) {
+    if (!native && !(await this.filesystem.isDirectory(appsRepoFolder))) {
       this.logger.error(`Apps repo ${this.storeConfig.slug} not found. Make sure your repo is configured correctly.`);
       return [];
     }
 
-    const appsDir = await this.filesystem.listFiles(appsRepoFolder);
-    const skippedDirs = ['__tests__'];
-
-    const validApps = await Promise.all(
-      appsDir
-        .filter((app) => !skippedDirs.includes(app))
-        .map(async (app) => {
-          const appPath = path.join(appsRepoFolder, app);
-          const isDir = await this.filesystem.isDirectory(appPath);
-          if (!isDir) return null;
-          if (appsRepoFolder !== nativeFolder && !/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(app)) return null;
-          if (appsRepoFolder !== nativeFolder && !(await this.filesystem.isFile(path.join(appPath, 'umbrel-app.yml')))) return null;
-          return app;
-        }),
-    );
-
+    const folders = (await this.filesystem.listDirectories(appsRepoFolder)).filter((app) => app !== '__tests__');
+    const validApps = native
+      ? folders
+      : await Promise.all(
+          folders
+            .filter((app) => /^[a-z0-9]+(?:[-_][a-z0-9]+)*$/.test(app))
+            .map(async (app) => ((await this.filesystem.isFile(path.join(appsRepoFolder, app, 'umbrel-app.yml'))) ? app : null)),
+        );
     const urns = validApps.filter((app): app is string => app !== null).map((app) => `${app}:${this.storeConfig.slug}` as AppUrn);
     if (this.umbrelMetadata.size) {
       const present = new Set(urns);

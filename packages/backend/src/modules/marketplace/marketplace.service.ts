@@ -2,7 +2,7 @@ import type { SearchAppsDto } from './dto/marketplace.dto';
 import type { Architecture } from '@/common/constants';
 import { extractAppUrn } from '@/common/helpers/app-helpers';
 import { minimumVersionProblem, UNREADABLE_MINIMUM } from '@/common/minimum-version';
-import { notEmpty, pLimit } from '@/common/helpers/file-helpers';
+import { notEmpty } from '@/common/helpers/file-helpers';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { FilesystemService } from '@/core/filesystem/filesystem.service';
 import { LoggerService } from '@/core/logger/logger.service';
@@ -18,6 +18,7 @@ type AppList = Awaited<ReturnType<InstanceType<typeof MarketplaceService>['getAl
 type AppSource = { app: AppList[number]; storeId: string; store: string; refusal?: string };
 type SourceGroups = { groups: AppSource[][]; byUrn: Map<string, AppSource[]>; lookalikes: Set<string> };
 
+const catalogueLifetime = 15 * 60_000;
 const sortApps = (a: AppList[number], b: AppList[number]) => a.urn.localeCompare(b.urn);
 /** An app that cannot run here is only listed when it is installed or someone looks for it, with the reason in its details. */
 const installable = (app: AppList[number]) => app.compatibility?.supported !== false;
@@ -35,6 +36,13 @@ const filterApp =
     return app.supported_architectures.includes(architecture);
   };
 
+function searchScore(match: ReturnType<typeof createSearchMatcher>, app: AppList[number]) {
+  const dns = ['adguard', 'adguard-home', 'pihole', 'pi-hole'].includes(app.id);
+  const terms = dns ? 'adblock dns ad blocker filtering' : '';
+  const details = `${terms} ${app.short_desc} ${app.categories.join(' ')} ${app.urn} ${app.description ?? ''}`;
+  return Math.max(match(app.name, details), dns && app.id.startsWith('adguard') ? match('AdGuard Home', details) : 0);
+}
+
 @Injectable()
 export class MarketplaceService {
   private stores: Map<string, AppStoreFilesManager> = new Map();
@@ -46,6 +54,7 @@ export class MarketplaceService {
     expiresAt: number;
   };
   private catalogueRefresh?: Promise<void>;
+  private catalogueExpiry?: NodeJS.Timeout;
   private initialization = 0;
   private initialized = 0;
 
@@ -88,6 +97,7 @@ export class MarketplaceService {
       if (!result.success) this.logger.warn(`Using cached app stores after refresh failed: ${result.message}`);
     }
     if (initialization !== this.initialization) return;
+    this.clearCatalogue();
     this.stores = nextStores;
     this.initialized = initialization;
 
@@ -96,6 +106,16 @@ export class MarketplaceService {
 
   public getCatalogueRevision() {
     return `${this.initialized}:${this.appStoreService.getCatalogueRevision()}`;
+  }
+
+  private clearCatalogue() {
+    clearTimeout(this.catalogueExpiry);
+    this.catalogueExpiry = undefined;
+    this.catalogue = undefined;
+  }
+
+  onModuleDestroy() {
+    this.clearCatalogue();
   }
 
   private getStoreFromUrn(appUrn: AppUrn, stores = this.stores) {
@@ -145,13 +165,14 @@ export class MarketplaceService {
   private async getAllAppFromStores(stores: Map<string, AppStoreFilesManager>) {
     const appUrns = await this.getAvailableAppUrns(stores);
 
-    const limit = pLimit(10);
-    const apps = await Promise.all(
-      appUrns.map(async (appUrn) => {
-        return limit(() => {
+    const pending = appUrns.entries();
+    const apps = new Array<Awaited<ReturnType<AppStoreFilesManager['getAppInfoFromAppStore']>>>(appUrns.length);
+    await Promise.all(
+      Array.from({ length: Math.min(10, appUrns.length) }, async () => {
+        for (const [index, appUrn] of pending) {
           const { store } = this.getStoreFromUrn(appUrn, stores);
-          return store.getAppInfoFromAppStore(appUrn, { includeDescription: false });
-        });
+          apps[index] = await store.getAppInfoFromAppStore(appUrn, { includeDescription: false });
+        }
       }),
     );
 
@@ -192,7 +213,10 @@ export class MarketplaceService {
       const scanned = await this.getAllAppFromStores(stores);
       const apps = this.filterApps(scanned);
       if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) {
-        this.catalogue = { apps, sources: this.groupSources(scanned), stores, revision, expiresAt: Date.now() + 15 * 60 * 1000 };
+        this.clearCatalogue();
+        this.catalogue = { apps, sources: this.groupSources(scanned), stores, revision, expiresAt: Date.now() + catalogueLifetime };
+        this.catalogueExpiry = setTimeout(() => this.clearCatalogue(), catalogueLifetime);
+        this.catalogueExpiry.unref();
       }
     } catch (error) {
       if (stores === this.stores && revision === this.appStoreService.getCatalogueRevision()) throw error;
@@ -273,38 +297,29 @@ export class MarketplaceService {
     const listed = new Set<string>(apps.map(({ urn }) => urn));
     const installed = new Set(await this.appStoreService.getInstalledAppUrns());
 
-    let results = groups.flatMap((sources) => {
-      const offered = sources.filter((source) => listed.has(source.app.urn) && (!storeId || source.storeId === storeId));
-      const [first] = offered;
-      if (!first) return [];
+    const match = search?.trim() ? createSearchMatcher(search) : undefined;
+    const offered = (source: AppSource) => listed.has(source.app.urn) && (!storeId || source.storeId === storeId);
+    const results = [];
+    for (const sources of groups) {
+      const first = sources.find(offered);
+      if (!first) continue;
       const shown = (!storeId && sources.find(({ app }) => installed.has(app.urn))) || first;
-      // The place in the list follows the group, so that an installation does not move the app.
       const runs = installable(shown.app) || installed.has(shown.app.urn);
-      return [{ shown, runs, place: first.app, members: offered.includes(shown) ? offered : [...offered, shown], sources }];
-    });
+      if (!match && !runs) continue;
+      if (category && !sources.some((source) => (source === shown || offered(source)) && source.app.categories.some((name) => name === category)))
+        continue;
 
-    if (category) {
-      results = results.filter(({ members }) => members.some(({ app }) => app.categories.some((c) => c === category)));
+      let score = 0;
+      if (match) {
+        for (const source of sources) {
+          if (source === shown || offered(source)) score = Math.max(score, searchScore(match, source.app));
+        }
+        if (!score) continue;
+      }
+      // The place in the list follows the group, so that an installation does not move the app.
+      results.push({ shown, runs, place: first.app, score, sources });
     }
-
-    if (search?.trim()) {
-      const match = createSearchMatcher(search);
-      results = results
-        .map((result) => ({
-          result,
-          score: Math.max(
-            ...result.members.map(({ app }) => {
-              const dns = ['adguard', 'adguard-home', 'pihole', 'pi-hole'].includes(app.id);
-              const terms = dns ? 'adblock dns ad blocker filtering' : '';
-              const details = `${terms} ${app.short_desc} ${app.categories.join(' ')} ${app.urn} ${app.description ?? ''}`;
-              return Math.max(match(app.name, details), dns && app.id.startsWith('adguard') ? match('AdGuard Home', details) : 0);
-            }),
-          ),
-        }))
-        .filter(({ score }) => score > 0)
-        .sort((a, b) => Number(b.result.runs) - Number(a.result.runs) || b.score - a.score || sortApps(a.result.place, b.result.place))
-        .map(({ result }) => result);
-    } else results = results.filter(({ runs }) => runs).sort((a, b) => sortApps(a.place, b.place));
+    results.sort((a, b) => Number(b.runs) - Number(a.runs) || b.score - a.score || sortApps(a.place, b.place));
 
     const found = cursor ? results.findIndex(({ sources }) => sources.some(({ app }) => app.urn === cursor)) : 0;
     const start = found < 0 ? results.length : found;

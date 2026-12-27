@@ -9,7 +9,8 @@ import { EnvUtils } from '@/modules/env/env.utils';
 import { ConflictException, HttpStatus, Injectable, InternalServerErrorException } from '@nestjs/common';
 import { type } from 'arktype';
 import dotenv from 'dotenv';
-import validator from 'validator';
+import isIP from 'validator/lib/isIP.js';
+import isIPRange from 'validator/lib/isIPRange.js';
 import { validationDiagnostic } from '@/common/helpers/validation-diagnostics';
 import { appDataBase, backupBeforeAppUpdateAtStartup, hasPreparedStartupEnvironment } from '@/common/helpers/env-helpers';
 import { readCliSecret } from '@/common/helpers/permissions-helpers';
@@ -71,7 +72,7 @@ export const runtimeUserSettingsSchema = settingsSchema
   .onDeepUndeclaredKey('reject');
 
 export const isValidIpOrCidr = (value: string) => {
-  return validator.isIP(value) || validator.isIPRange(value);
+  return isIP(value) || isIPRange(value);
 };
 
 export const parseTrustedProxyIps = (value: string) => {

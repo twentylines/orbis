@@ -1,7 +1,12 @@
 import { isRecord } from '@/common/values';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { type } from 'arktype';
-import validator from 'validator';
+import isEmail from 'validator/lib/isEmail.js';
+import isFQDN from 'validator/lib/isFQDN.js';
+import isIP from 'validator/lib/isIP.js';
+import isNumeric from 'validator/lib/isNumeric.js';
+import isURL from 'validator/lib/isURL.js';
+import matchesPattern from 'validator/lib/matches.js';
 import type { AppInfo } from '@runtipi/common/schemas';
 import type { AppUrn } from '@runtipi/common/types';
 import { castAppUrn, extractAppUrn } from '@/common/helpers/app-helpers';
@@ -187,19 +192,19 @@ export class ClusterInstallService {
       let valid = true;
       if (field.type === 'number') {
         valid =
-          validator.isNumeric(content) &&
+          isNumeric(content) &&
           Number.isFinite(Number(content)) &&
           (field.min === undefined || Number(content) >= field.min) &&
           (field.max === undefined || Number(content) <= field.max);
       } else if (field.type === 'text' || field.type === 'password') {
         valid = content.length >= (field.min ?? 0) && content.length <= (field.max ?? (field.type === 'password' ? 100 : 64 * 1024));
-      } else if (field.type === 'email') valid = validator.isEmail(content);
-      else if (field.type === 'fqdn') valid = validator.isFQDN(content);
-      else if (field.type === 'ip') valid = validator.isIP(content);
-      else if (field.type === 'fqdnip') valid = validator.isFQDN(content) || validator.isIP(content);
-      else if (field.type === 'url') valid = validator.isURL(content);
+      } else if (field.type === 'email') valid = isEmail(content);
+      else if (field.type === 'fqdn') valid = isFQDN(content);
+      else if (field.type === 'ip') valid = isIP(content);
+      else if (field.type === 'fqdnip') valid = isFQDN(content) || isIP(content);
+      else if (field.type === 'url') valid = isURL(content);
       if (field.options?.length && !field.options.some((option) => option.value === content)) valid = false;
-      if (field.regex && !validator.matches(content, field.regex)) valid = false;
+      if (field.regex && !matchesPattern(content, field.regex)) valid = false;
       if (!valid) throw new BadRequestException(`Check ${label}.`);
     }
     return parsed;

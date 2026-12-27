@@ -83,6 +83,93 @@ describe('Docker telemetry', () => {
     ]);
   });
 
+  it('classifies finished helpers across inspection order, restart policies, OOM exits, unmanaged containers, and pre-label Umbrel apps', async () => {
+    const docker = mock<Dockerode>();
+    const apps = mock<AppsRepository>();
+    apps.getApps.mockResolvedValue([]);
+    const legacyPrefix = 'umbrel_d42269c90e6f4616f4e6_';
+    const exited = (id: string, labels: Record<string, string>, extra: { state?: Record<string, unknown>; policy?: string } = {}) => ({
+      Id: id,
+      Names: [`/${id}`],
+      State: 'exited',
+      Labels: labels,
+      inspected: {
+        State: { Status: 'exited', Running: false, Restarting: false, Dead: false, OOMKilled: false, ExitCode: 0, ...extra.state },
+        Config: { Labels: labels, Env: ['SECRET=should-not-be-retained'] },
+        HostConfig: extra.policy === undefined ? {} : { RestartPolicy: { Name: extra.policy } },
+      },
+    });
+    const baseLabels = (service: string, extra: Record<string, string> = {}) => ({
+      'com.docker.compose.service': service,
+      'com.docker.compose.project': 'demo_store',
+      'io.orbis.umbrel': 'true',
+      'runtipi.appurn': 'demo:store',
+      ...extra,
+    });
+    const webLabels = baseLabels('web', {
+      'com.docker.compose.depends_on': [
+        'after:service_completed_successfully:false',
+        'always:service_completed_successfully:false',
+        'before:service_completed_successfully:false',
+        'oom:service_completed_successfully:false',
+        'unmanaged:service_completed_successfully:false',
+      ].join(','),
+    });
+    const legacyMigrationLabels = {
+      'runtipi.managed': 'true',
+      'runtipi.appurn': 'affine:hist',
+      'com.docker.compose.project': 'affine_hist',
+      'com.docker.compose.service': `${legacyPrefix}migration`,
+    };
+    const legacyWebLabels = {
+      'runtipi.managed': 'true',
+      'runtipi.appurn': 'affine:hist',
+      'com.docker.compose.project': 'affine_hist',
+      'com.docker.compose.service': `${legacyPrefix}web`,
+      'com.docker.compose.depends_on': `${legacyPrefix}migration:service_completed_successfully:false`,
+    };
+    const unmanagedLabels = {
+      'com.docker.compose.service': 'unmanaged',
+      'com.docker.compose.project': 'demo_store',
+      'io.orbis.umbrel': 'true',
+    };
+    const all = [
+      exited('before', baseLabels('before'), { policy: 'on-failure' }),
+      exited('always', baseLabels('always'), { policy: 'always' }),
+      exited('oom', baseLabels('oom'), { state: { OOMKilled: true } }),
+      exited('unmanaged', unmanagedLabels),
+      exited('legacy-migration', legacyMigrationLabels),
+      {
+        Id: 'web',
+        Names: ['/web'],
+        State: 'running',
+        Labels: webLabels,
+        inspected: { State: { Status: 'running', Running: true }, Config: { Labels: webLabels }, HostConfig: {} },
+      },
+      {
+        Id: 'legacy-web',
+        Names: ['/legacy-web'],
+        State: 'running',
+        Labels: legacyWebLabels,
+        inspected: { State: { Status: 'running', Running: true }, Config: { Labels: legacyWebLabels }, HostConfig: {} },
+      },
+      exited('after', baseLabels('after')),
+    ];
+    docker.listContainers.mockResolvedValue(all as never);
+    docker.getContainer.mockImplementation((id) => ({ inspect: async () => all.find(({ Id }) => Id === id)?.inspected }) as never);
+    const { containers } = await new ContainerTelemetryService(docker, apps).read('health');
+    expect(containers.map(({ name, finished }) => [name, finished])).toEqual([
+      ['after', true],
+      ['always', undefined],
+      ['before', true],
+      ['legacy-migration', true],
+      ['legacy-web', undefined],
+      ['oom', undefined],
+      ['unmanaged', undefined],
+      ['web', undefined],
+    ]);
+  });
+
   it('uses Docker CPU deltas and excludes reclaimable file cache on both cgroup layouts', () => {
     expect(containerUsage(statistics())).toMatchObject({
       cpuPercent: 5,

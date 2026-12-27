@@ -1,9 +1,9 @@
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN.js';
 
 export const supportsPublicCertificate = (domain?: string) =>
   Boolean(
     domain &&
-      validator.isFQDN(domain) &&
+      isFQDN(domain) &&
       !/(?:^|\.)(?:example\.(?:com|org|net)|lan|local|localdomain|internal|invalid|test|example|localhost|home\.arpa)$/i.test(domain),
   );
 

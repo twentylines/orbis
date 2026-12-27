@@ -9,8 +9,7 @@ const COMPLETED = 'service_completed_successfully';
 const key = (labels: Labels, service = labels?.['com.docker.compose.service']) => `${labels?.['com.docker.compose.project']}/${service}`;
 
 /** The helpers that other containers of the same app wait for until they are done. */
-export function awaitedHelpers(containers: Labels[]) {
-  const awaited = new Set<string>();
+export function awaitedHelpers(containers: Labels[], awaited = new Set<string>()) {
   for (const labels of containers) {
     const dependencies = labels?.['com.docker.compose.depends_on'];
     if (!labels || !dependencies?.includes(COMPLETED)) continue;
@@ -35,14 +34,17 @@ export function awaitedHelpers(containers: Labels[]) {
   return awaited;
 }
 
+type Inspection = Pick<Dockerode.ContainerInspectInfo, 'State' | 'Config'> & Partial<Dockerode.ContainerInspectInfo>;
+
+export function completedService({ State, Config, HostConfig }: Inspection) {
+  if (!HostConfig || State.Status !== 'exited' || State.ExitCode !== 0 || State.Running || State.Restarting || State.Dead || State.OOMKilled) return;
+  if (['no', 'on-failure'].includes(HostConfig.RestartPolicy?.Name || 'no')) return key(Config.Labels);
+}
+
 /** A helper that others wait for ended well, and Docker does not start it again. Any other container that ended is missing. */
-export function hasFinished(
-  { State, Config, HostConfig }: Pick<Dockerode.ContainerInspectInfo, 'State' | 'Config'> & Partial<Dockerode.ContainerInspectInfo>,
-  awaited: ReadonlySet<string>,
-) {
-  if (!HostConfig || State.Status !== 'exited' || State.ExitCode !== 0 || State.Running || State.Restarting || State.Dead || State.OOMKilled)
-    return false;
-  return awaited.has(key(Config.Labels)) && ['no', 'on-failure'].includes(HostConfig.RestartPolicy?.Name || 'no');
+export function hasFinished(container: Inspection, awaited: ReadonlySet<string>) {
+  const service = completedService(container);
+  return service !== undefined && awaited.has(service);
 }
 
 export function hasHelpers(compose: unknown) {

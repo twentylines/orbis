@@ -191,6 +191,19 @@ describe('one result per app', () => {
     expect(await urns(service, { search: 'karakeep', storeId: 'umbrel' })).toEqual(['karakeep:umbrel']);
   });
 
+  it('matches a category and a search term from different offers without leaking either into a store filter', async () => {
+    const installed = ['karakeep:umbrel'];
+    const service = await store(
+      [app('hoarder', 'runtipi', 'Hoarder', { categories: ['data'] }), umbrel('karakeep', 'Karakeep', [], { categories: ['social'] })],
+      installed,
+    );
+    const filter = { category: 'data', search: 'karakeep' };
+    expect(await urns(service, filter)).toEqual(['karakeep:umbrel']);
+    for (const storeId of ['runtipi', 'umbrel']) expect(await urns(service, { ...filter, storeId })).toEqual([]);
+    installed.length = 0;
+    expect(await urns(service, filter)).toEqual(['hoarder:runtipi']);
+  });
+
   it('says which source is installed, and keeps one that works beside an installed one that does not', async () => {
     const service = await store([adguard, umbrel('adguard-home', 'AdGuard Home', ['It needs a device.'])], ['adguard-home:umbrel']);
     const [result] = (await service.searchApps({ search: 'adguard' })).data;

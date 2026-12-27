@@ -17,7 +17,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import dotenv from 'dotenv';
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN.js';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { LoggerService } from '@/core/logger/logger.service';
 import { Injectable, InternalServerErrorException, ServiceUnavailableException } from '@nestjs/common';
@@ -133,7 +133,7 @@ function repairHopelessTls(effective: unknown, appUrn: AppUrn, legacy = false) {
       if (legacy) {
         const host = /^Host\(`([^`]+)`\)$/.exec(rule)?.[1];
         if (!host || prefix !== `traefik.http.routers.${appUrn.split(':')[0]}.`) continue;
-        if (validator.isFQDN(host) && !/^(?:example\.(?:com|org|net))$|\.(?:lan|local|invalid|test|localhost|home\.arpa)$/i.test(host)) continue;
+        if (isFQDN(host) && !/^(?:example\.(?:com|org|net))$|\.(?:lan|local|invalid|test|localhost|home\.arpa)$/i.test(host)) continue;
       } else {
         const hosts = ruleHosts(rule);
         const names = hosts.filter(supportsPublicCertificate);

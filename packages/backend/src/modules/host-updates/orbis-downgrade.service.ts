@@ -2,7 +2,7 @@ import { sha256Hex, IMAGE_ID } from '@/common/values';
 import { BadRequestException, Injectable } from '@nestjs/common';
 import { sql } from 'drizzle-orm';
 import { lt, valid } from 'semver';
-import validator from 'validator';
+import isEmail from 'validator/lib/isEmail.js';
 import { isPublishedOrbisReleaseTag, isStableOrbisReleaseTag } from '@runtipi/common/schemas/orbis-release-channel';
 import { DatabaseService } from '@/core/database/database.service';
 import { HostUpdatesService, type HostUpdatePlan } from './host-updates.service';
@@ -138,7 +138,7 @@ export class OrbisDowngradeService {
     const accountState: unknown[] = [];
     if (downgrading && !manifest.usernames) {
       const accounts = await this.database.db.execute<{ id: number; username: unknown }>(sql`SELECT id, username FROM "user" ORDER BY id LIMIT 4097`);
-      if (accounts.rows.length > 4096 || accounts.rows.some(({ username }) => typeof username !== 'string' || !validator.isEmail(username))) {
+      if (accounts.rows.length > 4096 || accounts.rows.some(({ username }) => typeof username !== 'string' || !isEmail(username))) {
         if (!forced) {
           throw incompatibleDowngrade(
             'This release requires email sign-in. Change username-only account identifiers to email addresses in Settings → Security before downgrading.',

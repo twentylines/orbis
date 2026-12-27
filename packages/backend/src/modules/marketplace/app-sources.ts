@@ -88,16 +88,33 @@ function likeness(a: Identity, b: Identity) {
  * of one store always stay apart. Apps with the same name that are not joined are returned as `lookalikes`.
  */
 export function groupSameApps<App extends CatalogueApp>(apps: App[]): { groups: App[][]; lookalikes: Set<AppUrn> } {
+  const first = apps[0];
+  if (!first) return { groups: [], lookalikes: new Set() };
+  const store = extractAppUrn(first.urn).appStoreId;
+  if (apps.every((app) => extractAppUrn(app.urn).appStoreId === store)) return { groups: apps.map((app) => [app]), lookalikes: new Set() };
+
   const entries = apps.map((app) => ({ app, ...identity(app) }));
   const buckets = new Map<string, typeof entries>();
   for (const entry of entries) {
-    for (const key of [`id ${entry.known}`, `name ${entry.name}`]) buckets.set(key, [...(buckets.get(key) ?? []), entry]);
+    for (const key of [`id ${entry.known}`, `name ${entry.name}`]) {
+      const bucket = buckets.get(key);
+      if (bucket) bucket.push(entry);
+      else buckets.set(key, [entry]);
+    }
   }
 
-  const pairs = [...buckets.values()]
-    .flatMap((bucket) => bucket.flatMap((a, index) => bucket.slice(index + 1).map((b) => ({ a, b, score: likeness(a, b) }))))
-    .filter(({ score }) => score)
-    .sort((x, y) => y.score - x.score);
+  const pairs = [];
+  for (const bucket of buckets.values()) {
+    for (const [index, a] of bucket.entries()) {
+      for (let j = index + 1; j < bucket.length; j++) {
+        const b = bucket[j];
+        if (!b) continue;
+        const score = likeness(a, b);
+        if (score) pairs.push({ a, b, score });
+      }
+    }
+  }
+  pairs.sort((x, y) => y.score - x.score);
 
   const groupOf = new Map(entries.map((entry) => [entry, [entry]]));
   for (const { a, b } of pairs) {

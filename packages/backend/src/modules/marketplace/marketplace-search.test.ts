@@ -100,6 +100,28 @@ function catalogueFixture() {
 }
 
 describe('catalogue scan reuse', () => {
+  it('drops idle catalogues without rescanning or expiring a newer revision early', async () => {
+    vi.useFakeTimers();
+    const { service, advanceRevision } = catalogueFixture();
+    const scan = vi.spyOn(service, 'getAvailableAppUrns').mockResolvedValue([]);
+    try {
+      await service.getAvailableApps();
+      vi.advanceTimersByTime(60_000);
+      advanceRevision();
+      const current = await service.getAvailableApps();
+      vi.advanceTimersByTime(14 * 60_000);
+      expect(await service.getAvailableApps()).toBe(current);
+      vi.advanceTimersByTime(60_000);
+      expect(service).toHaveProperty('catalogue', undefined);
+      expect(scan).toHaveBeenCalledTimes(2);
+      await service.getAvailableApps();
+      expect(scan).toHaveBeenCalledTimes(3);
+    } finally {
+      service.onModuleDestroy();
+      vi.useRealTimers();
+    }
+  });
+
   it('shares one scan across eight cold reads and caches a valid empty snapshot', async () => {
     const { service } = catalogueFixture();
     const scan = vi.spyOn(service, 'getAvailableAppUrns').mockResolvedValue([]);

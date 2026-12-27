@@ -15,7 +15,7 @@ import { isRecord } from '@/common/values';
 import type { FormField } from '@runtipi/common/schemas';
 import { guideTopics } from '@runtipi/common/schemas/theme/widget-guide';
 import type { AppUrn } from '@runtipi/common/types';
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN.js';
 import { appFormSchema } from '../app-lifecycle/dto/app-lifecycle.dto';
 import { EditLinkBodyDto, LinkBodyDto } from '../links/dto/links.dto';
 import { readBack } from './read-back';
@@ -180,7 +180,7 @@ export function requireKnownSettings(values: unknown, info: InstalledApp['info']
     if (given[key] !== undefined && !Number.isInteger(given[key])) issues.push(`${key} must be a whole number.`);
   const next = { ...saved, ...given };
   if (next.exposed && !next.domain) issues.push('An internet address needs a domain.');
-  if (next.domain && !validator.isFQDN(String(next.domain))) issues.push('Use a domain like photos.example.org without a protocol or port.');
+  if (next.domain && !isFQDN(String(next.domain))) issues.push('Use a domain like photos.example.org without a protocol or port.');
   if (info.exposable === false && (next.exposed || next.exposedLocal || next.enableAuth)) issues.push('This app cannot be served through the proxy.');
   if (info.force_expose && !next.exposed) issues.push('This app needs exposed and a domain.');
   for (const field of info.form_fields ?? []) {

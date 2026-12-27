@@ -11,7 +11,7 @@ import { UserRepository } from '@/modules/user/user.repository';
 import { HttpStatus, Injectable, UnauthorizedException } from '@nestjs/common';
 import type { Request } from 'express';
 import { SESSION_COOKIE_NAME } from '@/common/constants';
-import validator from 'validator';
+import isFQDN from 'validator/lib/isFQDN.js';
 import type { LoginBody, RegisterBody } from './dto/auth.dto';
 import { AuthAttemptBudget } from './auth-attempt-budget';
 import { SessionManager } from './session.manager';
@@ -53,7 +53,7 @@ export class AuthService {
   }
 
   public getCookieDomain(domain?: string) {
-    if (!domain || !validator.isFQDN(domain)) {
+    if (!domain || !isFQDN(domain)) {
       return undefined;
     }
 

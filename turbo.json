@@ -4,12 +4,12 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*", "!src/**/*.test.ts", "!src/**/*.test.tsx"],
       "outputs": ["dist/"]
     },
     "bundle": {
       "dependsOn": ["build", "^bundle"],
-      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*", "!src/**/*.test.ts", "!src/**/*.test.tsx"],
       "outputs": ["dist/"]
     },
     "tsc": {

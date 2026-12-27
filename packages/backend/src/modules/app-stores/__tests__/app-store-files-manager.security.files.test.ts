@@ -61,6 +61,20 @@ describe('AppStoreFilesManager file security', () => {
     if (root) await fs.promises.rm(root, { recursive: true, force: true });
   });
 
+  it('lists only real app folders and checks each native manifest once per read', async () => {
+    const apps = path.join(directories.dataDir, 'repos', 'evil', 'apps');
+    await writeFile(path.join(apps, 'demo', 'config.json'), JSON.stringify(validAppConfig));
+    await writeFile(path.join(apps, 'demo', 'umbrel-app.yml'), 'invalid');
+    await writeFile(path.join(apps, 'README'), 'catalogue');
+    await fs.promises.mkdir(path.join(apps, '__tests__'));
+    await fs.promises.symlink(path.join(apps, 'demo'), path.join(apps, 'alias'));
+    expect(await manager.getAvailableAppUrns()).toEqual(['demo:evil']);
+    const checks = vi.spyOn(manager.filesystem, 'isFile');
+    const info = await manager.getAppInfoFromAppStore('demo:evil' as AppUrn, { includeDescription: false });
+    expect(info?.name).toBe('Demo');
+    expect(checks.mock.calls).toEqual([[path.join(apps, 'demo', 'config.json')]]);
+  });
+
   it('hides an app that its store withdrew, but not from the server that has it installed', async () => {
     const urn = 'demo:evil' as AppUrn;
     for (const directory of [path.join('repos', 'evil', 'apps', 'demo'), path.join('apps', 'evil', 'demo')])

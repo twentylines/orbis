@@ -207,6 +207,19 @@ export class FilesystemService {
     }
   }
 
+  async listDirectories(dirPath: string): Promise<string[]> {
+    try {
+      const entries = await fs.promises.readdir(this.getSafeFilePath(dirPath), { withFileTypes: true });
+      return entries.filter((entry) => entry.isDirectory()).map((entry) => entry.name);
+    } catch {
+      const directories: string[] = [];
+      for (const name of await this.listFiles(dirPath)) {
+        if (await this.isDirectory(path.join(dirPath, name))) directories.push(name);
+      }
+      return directories;
+    }
+  }
+
   async isDirectory(dirPath: string): Promise<boolean> {
     try {
       return (await fs.promises.lstat(this.getSafeFilePath(dirPath))).isDirectory();
