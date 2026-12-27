@@ -1,16 +1,16 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Ask } from '@/modules/ask/use-ask';
-import { AskBarLayer, pickerPlace } from './ask-bar-layer';
+import { AskBarLayer } from './ask-bar-layer';
 
-const state = vi.hoisted(() => ({ ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
+const state = vi.hoisted(() => ({ reduced: true, ask: {} as Partial<Ask>, tall: 0, resized: (): void => undefined }));
 vi.mock('@/modules/ask/use-ask', () => ({ useAsk: () => state.ask }));
 vi.mock('@/modules/ask/ask-chat', () => ({ AskChat: () => null }));
 vi.mock('@/modules/ask/ask-watch', () => ({ useWatched: () => ({ watchers: [], asking: [] }) }));
 vi.mock('@/modules/ask/ask-ring', () => ({ AskRing: () => null }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1 } }) }));
 vi.mock('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
-vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => true }));
+vi.mock('./motion-setting', () => ({ prefersReducedMotion: () => state.reduced }));
 
 const opus = { program: { id: 'claude:1', name: 'Claude Code' }, model: { id: 'opus', name: 'Opus', efforts: [] }, effort: 'default' };
 const idle = {
@@ -32,9 +32,10 @@ const settle = () =>
   act(() => {
     while (frames.length) frames.shift()?.(performance.now());
   });
-const layer = (first?: string, open = true) => (
+const layer = (first?: string, open = true, one = false) => (
   <div className="desktop-system-bar">
     <AskBarLayer
+      one={one}
       {...{
         first,
         resumes: { all: [], checked: 0, first: undefined },
@@ -55,6 +56,7 @@ beforeEach(() => {
   document.body.innerHTML = '<div class="desktop-system-bar"><button id="trigger"></button></div>';
   sessionStorage.clear();
   frames.length = 0;
+  state.reduced = true;
   vi.stubGlobal('requestAnimationFrame', (run: FrameRequestCallback) => frames.push(run));
   vi.stubGlobal('cancelAnimationFrame', () => undefined);
   vi.stubGlobal(
@@ -235,18 +237,58 @@ it.each([
   expect(room.scrollTop).toBe(3010 - (window.innerHeight - 16));
 });
 
-it('opens the model picker where it fits on a phone, and lets it scroll inside the screen', () => {
-  const phone = { isPhone: true, right: 382, width: 390, top: 0, bottom: 844 };
-  const low = pickerPlace({ top: 790, bottom: 814, right: 370 }, phone);
-  expect(low.isUp).toBe(true);
-  expect(low.top - low.room).toBeGreaterThanOrEqual(8);
-  const high = pickerPlace({ top: 120, bottom: 144, right: 370 }, phone);
-  expect(high.isUp).toBe(false);
-  expect(high.top + high.room).toBeLessThanOrEqual(844 - 8);
-  const keyboard = pickerPlace({ top: 400, bottom: 424, right: 370 }, { ...phone, bottom: 444 });
-  expect(keyboard.isUp).toBe(true);
-  expect(keyboard.top - keyboard.room).toBeGreaterThanOrEqual(8);
-  const short = pickerPlace({ top: 150, bottom: 174, right: 900 }, { isPhone: false, right: 900, width: 1200, top: 0, bottom: 320 });
-  expect(short.top + (short.isUp ? 0 : short.room)).toBeLessThanOrEqual(312);
-  expect(short.room).toBeLessThan(350);
+it('opens and closes the single bar immediately with reduced motion', () => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 220;
+  const { rerender } = render(layer(undefined, true, true));
+  const bar = document.querySelector('#trigger')?.parentElement;
+  expect(bar).toHaveAttribute('data-ask', 'one');
+  settle();
+  expect(height()).toBe(220);
+  rerender(layer(undefined, false, true));
+  settle();
+  expect(document.querySelector('.ask-piece')).toBeNull();
+  expect(bar).not.toHaveAttribute('data-ask');
+});
+
+it('reverses the single bar in place while it is opening', () => {
+  state.ask = { ...idle } as unknown as Partial<Ask>;
+  state.tall = 220;
+  state.reduced = false;
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+  let now = performance.now();
+  const frame = () => {
+    now += 1000 / 60;
+    act(() => frames.splice(0).forEach((run) => void run(now)));
+  };
+  const { rerender } = render(layer(undefined, true, true));
+  expect(height()).toBe(0);
+  for (let i = 0; i < 6; i++) frame();
+  const before = height();
+  expect(before).toBeGreaterThan(0);
+  expect(before).toBeLessThan(220);
+  rerender(layer(undefined, false, true));
+  expect(height()).toBe(before);
+  frame();
+  expect(Math.abs(height() - before)).toBeLessThan(60);
+  for (let i = 0; i < 90 && frames.length; i++) frame();
+  expect(document.querySelector('.ask-piece')).toBeNull();
+});
+
+it('points to the selected result and lets the keyboard and pointer choose in the single bar', () => {
+  const run = vi.fn();
+  const move = vi.fn();
+  const rows = [
+    { id: 'jelly', label: 'Jellyfin', icon: null, act: { kind: 'go', path: '/jellyfin' } },
+    { id: 'ask', label: 'Ask Orbis about “jelly”', icon: null, act: { kind: 'ask' } },
+  ];
+  state.ask = { ...idle, view: 'search', text: 'jelly', rows, selected: 0, run, move } as unknown as Partial<Ask>;
+  render(layer(undefined, true, true));
+  settle();
+  const input = screen.getByRole('combobox');
+  expect(document.getElementById(input.getAttribute('aria-activedescendant') ?? '')).toBe(screen.getByRole('option', { name: 'Jellyfin' }));
+  fireEvent.keyDown(input, { key: 'ArrowDown' });
+  expect(move).toHaveBeenCalledWith(1);
+  fireEvent.click(screen.getByRole('option', { name: 'Ask Orbis about “jelly”' }));
+  expect(run).toHaveBeenCalledWith(1);
 });

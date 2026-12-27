@@ -9,7 +9,6 @@ import { keptConversation } from '@/modules/ask/ask-kept';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { useResumes } from '@/modules/ask/use-resumes';
 import { assistantEvent, assistantQuestion, assistantReport } from '@/modules/assistant/assistant-access';
-import { BarFieldFace, useFieldFace } from './bar/bar-field-face';
 import { commandSearchEvent, commandSearchScope } from './command-search-event';
 
 const layer = createLazy(
@@ -27,26 +26,18 @@ export type AskNews = {
   working: boolean;
   /** What it asks waits out of sight. */
   answer?: boolean;
-  /** A word at the end of the field. */
-  side?: string;
-  /** When the answer that is being written began. */
-  since?: number;
 };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
 export function AskBar({
-  card = false,
   one = false,
 }: {
-  /** The field grows into a card of its own instead of filling the bar. */
-  card?: boolean;
   /** The bar and what grows out of it are one piece of glass with one ring of light. */
   one?: boolean;
 }) {
   const { user, assistantReady } = useAppContext();
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
-  const seat = useRef<HTMLSpanElement>(null);
   // A reload of the page leaves the bar as it was.
   const [first] = useState(() => (assistantReady && user.operator ? keptConversation('open', user.id) : undefined));
   const resumes = useResumes();
@@ -82,34 +73,24 @@ export function AskBar({
   }, [open, show, close]);
 
   const rest = assistantReady && user.operator ? 'Search or ask' : 'Search';
-  const face = useFieldFace(news, open, rest);
   const Layer = layer.Component;
   return (
     <>
       <button
         ref={trigger}
         type="button"
-        className={card ? 'bar-field' : 'desktop-search-trigger'}
-        aria-label={card ? (face.mark ? `Orbis: ${face.text}` : 'Search Orbis') : news ? `Orbis: ${news.text}` : 'Search Orbis'}
+        className="desktop-search-trigger"
+        aria-label={news ? `Orbis: ${news.text}` : 'Search Orbis'}
         data-news={news ? (news.working ? 'working' : 'waiting') : undefined}
         aria-expanded={open}
         onPointerEnter={layer.preload}
         onFocus={layer.preload}
         onClick={() => show('all')}
       >
-        {card ? (
-          <>
-            <BarFieldFace {...face} />
-            <span ref={seat} className="bar-ring-seat" />
-          </>
-        ) : (
-          <>
-            {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
-            <span>{news ? news.text : rest}</span>
-            {news?.answer ? <b className="ask-answer">{t('ASK_CALL_REPLY')}</b> : null}
-            <kbd>⌘/Ctrl K</kbd>
-          </>
-        )}
+        {news ? <AskMark size={20} lit={news.working} /> : <IconSearch size={20} aria-hidden="true" />}
+        <span>{news ? news.text : rest}</span>
+        {news?.answer ? <b className="ask-answer">{t('ASK_CALL_REPLY')}</b> : null}
+        <kbd>⌘/Ctrl K</kbd>
       </button>
       {wish ? (
         <Suspense
@@ -138,7 +119,6 @@ export function AskBar({
             onClose={close}
             onNews={setNews}
             one={one}
-            card={card ? { seat, face: <BarFieldFace {...face} />, isResting: !face.mark } : undefined}
           />
         </Suspense>
       ) : null}
