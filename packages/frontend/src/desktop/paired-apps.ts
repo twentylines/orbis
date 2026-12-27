@@ -62,7 +62,11 @@ export const pairedContainersQuery = (server: ClusterServer, visible: boolean) =
 
 export const serverAppsQuery = ({ id: serverId, pairing }: ClusterServer) => ({
   queryKey: ['cluster-server', serverId, 'apps', pairing],
-  queryFn: () => clusterRequest<ServerApps>(`/servers/${encodeURIComponent(serverId)}/read/apps`),
+  queryFn: async (): Promise<ServerApps> => {
+    // The apps of this server are shown in the same list, so an answer of another version must not break it.
+    const answer = await clusterRequest<Partial<ServerApps> | null>(`/servers/${encodeURIComponent(serverId)}/read/apps`);
+    return { ...answer, installed: answer?.installed ?? [], addresses: answer?.addresses ?? {} };
+  },
   refetchIntervalInBackground: false,
   staleTime: 29_000,
 });

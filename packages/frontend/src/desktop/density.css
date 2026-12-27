@@ -34,7 +34,7 @@
   padding-block: 12px;
 }
 
-.desktop[data-desktop-density="compact"] :is(.desktop-installed-grid, .cluster-catalogue-grid) {
+.desktop[data-desktop-density="compact"] .desktop-installed-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 17em), 1fr));
   gap: 10px;
 }
@@ -48,7 +48,7 @@
 .desktop[data-desktop-density="compact"] .desktop-view-app :is(.app-tile > .card-body, .button-tile .card-body) {
   padding: 12px;
 }
-.desktop[data-desktop-density="compact"] :is(.cluster-catalogue-tile, .docker-app-card) {
+.desktop[data-desktop-density="compact"] .docker-app-card {
   padding: 16px;
   gap: 12px;
 }

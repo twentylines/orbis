@@ -124,6 +124,18 @@ it('shows the apps of every server in one library, says where each is, and narro
   expect(await page.findByText('2 of 2 apps')).toBeVisible();
 });
 
+const music = app('Music');
+it.each([{ installed: [{ ...music, info: { ...music.info, no_gui: false } }] }, {}, null])(
+  'keeps the own apps when a server answers in another form: %j',
+  async (answer) => {
+    client.setQueryData(getInstalledAppsQueryKey(), { installed: [app('Photos')] });
+    answers.apps = answer;
+    const page = view(<MyApps />);
+    await waitFor(() => expect(client.getQueryData(key('apps'))).toBeDefined());
+    expect(page.getByText('Photos')).toBeVisible();
+  },
+);
+
 it('looks as it always did without a paired server', () => {
   client.setQueryData(getInstalledAppsQueryKey(), { installed: [app('Photos')] });
   const page = view(<MyApps />, pair());
