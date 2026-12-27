@@ -23,7 +23,7 @@ import { UpdateDownloadButton } from './update-download-button';
 
 type InstalledApp = ServerApps['installed'][number];
 type Plan = { planId: string; targetTag: string };
-type PairedRelease = { build: { version: string }; release: OrbisRelease | null | undefined };
+type PairedRelease = { build: { version: string } | null; release: OrbisRelease | null | undefined };
 
 const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
@@ -61,7 +61,7 @@ export function usePairedUpdates() {
       queryKey: [releaseKey, server.id, server.pairing],
       queryFn: async () => {
         const [build, release] = await Promise.all([
-          read<{ version: string }>(server.id, 'build'),
+          read<PairedRelease['build']>(server.id, 'build'),
           read<OrbisRelease | null>(server.id, 'release').catch(() => undefined),
         ]);
         return { build, release };
@@ -103,7 +103,7 @@ export function usePairedUpdates() {
       update: status,
       updateReadAt: reading?.dataUpdatedAt,
     });
-    const version = found?.data?.build.version;
+    const version = found?.data?.build?.version;
     const release = found?.data?.release;
     const waiting = release && version && release.tag !== version ? release : undefined;
     const job = status?.job;
