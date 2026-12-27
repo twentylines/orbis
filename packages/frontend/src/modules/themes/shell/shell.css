@@ -409,7 +409,6 @@ body:has(.theme-shell) .desktop-search-query {
 /* However wide a theme makes the title and the tools of an app window, its close button stays inside. */
 :root[data-orbis-theme]:not(#o#o#o) .app-launcher-bar {
   min-width: 0;
-  max-width: 100%;
   box-sizing: border-box;
 }
 :root[data-orbis-theme]:not(#o#o#o) .app-launcher-heading {
