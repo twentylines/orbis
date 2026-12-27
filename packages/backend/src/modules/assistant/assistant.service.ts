@@ -1619,7 +1619,9 @@ export class AssistantService implements OnModuleDestroy {
                 ...(peer && {
                   peer,
                   target: input.source === 'changes' ? this.pairedServer(await this.cluster.read(), server).id : undefined,
+                  place: this.pairedServer(await this.cluster.read(), server).name,
                   remoteView: async (args: Record<string, unknown>) => parsed(await person.paired('read_view', args, server, true)),
+                  remoteApps: async (args: Record<string, unknown>) => parsed(await person.paired('list_apps', args, server, true)),
                   remoteDisk: async (args: Record<string, unknown>) => parsed(await person.paired('disk_use', args, server, true)),
                 }),
               }));

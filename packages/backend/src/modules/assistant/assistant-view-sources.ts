@@ -20,13 +20,16 @@ type Wanted = {
   api: AgentApi;
   message?: AssistantMessage;
   remoteView?: (args: Input) => Promise<unknown>;
+  /** The app list of a paired server, for one that is too old to fill a view. */
+  remoteApps?: (args: Input) => Promise<unknown>;
+  place?: string;
   target?: string;
   folder?: string;
   storage?: string;
   remoteDisk?: (args: Input) => Promise<unknown>;
   peer?: () => Promise<Peer>;
 };
-type Source = { title: string; kind: AnswerKind; read: (wanted: Wanted) => Promise<AnswerViewSource & { title?: string }> };
+type Source = { title: string; kind: AnswerKind; only?: 'running'; read: (wanted: Wanted) => Promise<AnswerViewSource & { title?: string }> };
 
 const shownRows = 6;
 const recordsOf = (value: unknown) => (Array.isArray(value) ? value.filter(isRecord) : []);
@@ -36,11 +39,12 @@ const readTool = async (name: 'list_apps' | 'get_updates' | 'disk_use', input: I
   const value = await agentTools[name]?.run(input, { api, logs: async () => ({ text: '', truncated: false }), wait: async () => undefined });
   return value;
 };
-const appsOf = async ({ app, api }: Wanted) => {
+const appsOf = async ({ app, api, remoteApps }: Wanted) => {
   const query = app ? { search: app } : {};
   const apps: Input[] = [];
   for (;;) {
-    const value = await readTool('list_apps', { ...query, ...(apps.length && { cursor: apps.length }) }, api);
+    const input = { ...query, ...(apps.length && { cursor: apps.length }) };
+    const value = await (remoteApps ? remoteApps(input) : readTool('list_apps', input, api));
     apps.push(...recordsOf(isRecord(value) ? value.apps : value));
     if (apps.length > 100 || (isRecord(value) && (value.partial || Number(value.total) > 100)))
       throw new ToolError('The app list is incomplete. Use list_apps to check the remaining apps.');
@@ -96,12 +100,32 @@ function appRow(app: Input, unhealthy: ReadonlySet<unknown>): AppRow {
   };
 }
 
-async function appStates(wanted: Wanted) {
-  const [apps, telemetry] = await Promise.all([appsOf(wanted), wanted.api.get('/system/containers').catch(() => null)]);
-  if (!apps.length) throw new ToolError(wanted.app ? 'That app is not installed. Read list_apps.' : 'No app is installed yet.');
-  const unhealthy = new Set(
+const unhealthyApps = async ({ api, remoteApps }: Wanted) => {
+  const telemetry = remoteApps ? null : await api.get('/system/containers').catch(() => null);
+  return new Set(
     recordsOf(isRecord(telemetry) ? telemetry.containers : []).flatMap(({ health, appUrn }) => (health === 'unhealthy' ? [appUrn] : [])),
   );
+};
+async function runningApps(wanted: Wanted) {
+  const [apps, unhealthy, docker] = await Promise.all([
+    appsOf(wanted),
+    unhealthyApps(wanted),
+    wanted.app || wanted.remoteApps ? null : wanted.api.get('/docker-apps').catch(() => null),
+  ]);
+  const rows: AppRow[] = [
+    ...apps.filter(({ status }) => status === 'running').map((app) => appRow(app, unhealthy)),
+    ...recordsOf(isRecord(docker) ? docker.apps : [])
+      .filter(({ running, name }) => amount(running) && words(name))
+      .map(({ name }): AppRow => ({ title: words(name), icon: 'container', level: 'success', state: 'Running', line: 'Docker' })),
+  ];
+  if (!rows.length) throw new ToolError('No app is running.');
+  rows.sort((one, other) => one.title.localeCompare(other.title));
+  return answerSource('apps', { running: rows.length, only: 'running', rows: rows.slice(0, 100) });
+}
+
+async function appStates(wanted: Wanted) {
+  const [apps, unhealthy] = await Promise.all([appsOf(wanted), unhealthyApps(wanted)]);
+  if (!apps.length) throw new ToolError(wanted.app ? 'That app is not installed. Read list_apps.' : 'No app is installed yet.');
   const rows = apps.map((app) => appRow(app, unhealthy));
   const order = ({ level, action }: AppRow) => ['error', 'warning', 'success'].indexOf(level) + (action ? 0 : 1);
   rows.sort((one, other) => order(one) - order(other) || one.title.localeCompare(other.title));
@@ -267,6 +291,7 @@ async function storage({ api, folder, storage, remoteDisk }: Wanted) {
 const sources: Record<string, Source> = {
   storage: { title: 'Main disk', kind: 'storage', read: storage },
   apps: { title: 'Apps', kind: 'apps', read: appStates },
+  running: { title: 'Running apps', kind: 'apps', only: 'running', read: runningApps },
   addresses: { title: 'Addresses', kind: 'addresses', read: addresses },
   backups: { title: 'Backups', kind: 'backups', read: backups },
   updates: { title: 'Updates', kind: 'changes', read: updates },
@@ -308,9 +333,15 @@ export async function fillView(name: unknown, wanted: Wanted): Promise<Filled> {
   const source = sourceOf(name);
   if (!source) throw new ToolError(`There is no such source. Use ${viewSources.join(', ')}.`);
   if (wanted.peer && remoteSources.includes(String(name))) {
-    const data = await wanted.remoteView?.({ source: name, ...(wanted.app && { app: wanted.app }) });
+    const data = await wanted.remoteView?.({ source: name, ...(wanted.app && { app: wanted.app }) }).catch(async (error: unknown) => {
+      if (source.kind !== 'apps' || !wanted.remoteApps) throw error;
+      return (await source.read(wanted)).data;
+    });
     if (!isRecord(data)) throw new ToolError('The paired server returned an invalid view.');
-    if (source.kind === 'apps') for (const row of recordsOf(data.rows)) delete row.action;
+    if (source.kind === 'apps') {
+      if (wanted.place) data.place = wanted.place;
+      for (const row of recordsOf(data.rows)) delete row.action;
+    }
     if (source.kind === 'changes') {
       delete data.action;
       delete data.button;

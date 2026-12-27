@@ -33,7 +33,13 @@ export function AnswerCard({ part, onReply }: { part: AssistantView; onReply: (t
       {isPending ? <output className="visually-hidden">{`Reading ${title.toLowerCase()}`}</output> : null}
       <Grow step="">
         <div inert={isPending} aria-hidden={isPending}>
-          <Kind title={title} icon={icon} data={dataOf(isPending ? pendingData(kind) : view)} press={press} onReply={onReply} />
+          <Kind
+            title={title}
+            icon={icon}
+            data={dataOf(isPending ? pendingData(kind, view.values['own.only']) : view)}
+            press={press}
+            onReply={onReply}
+          />
         </div>
       </Grow>
       {question}

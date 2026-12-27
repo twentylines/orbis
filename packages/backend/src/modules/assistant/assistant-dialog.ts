@@ -27,8 +27,12 @@ export const dialogs: Record<string, InsideTool> = {
       'Use source alone to read and draw in one call. For a disk use source "storage", optionally with folder or mount (storage). For custom bars or facts send title, kind and rows. Otherwise read tool.get_widget_guide topic "answer" for templates. Reuse id to replace.',
     input: {
       title: { ...label, maxLength: answerViewLimits.title },
-      source: { type: 'string', enum: viewSources },
-      app: { ...app, description: 'Only this app, for the sources apps and addresses.' },
+      source: {
+        type: 'string',
+        enum: viewSources,
+        description: 'running: only what runs now, with other Docker apps. apps: the state of every app, for problems or stopped ones.',
+      },
+      app: { ...app, description: 'Only this app, for the sources apps, running and addresses.' },
       kind: { type: 'string', enum: writtenKinds },
       rows: {
         type: 'array',

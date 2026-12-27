@@ -365,6 +365,55 @@
   margin-inline-start: auto;
 }
 
+.view-count {
+  color: var(--desktop-muted);
+  font-size: 1.0625rem;
+  font-weight: 560;
+}
+.view-count > b {
+  margin-inline-end: 4px;
+  color: var(--desktop-ink);
+  font-size: 2rem;
+  font-weight: 640;
+  line-height: 1;
+  letter-spacing: -0.03em;
+}
+.view-running {
+  --app-logo-size: 40px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
+  gap: 8px;
+}
+.answer-view .view-running {
+  margin: 0 -10px -10px;
+}
+.view-running > li {
+  min-width: 0;
+  animation: ask-pop 460ms var(--ask-bounce) calc(var(--at) * 22ms) backwards;
+}
+.view-running > li > * {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 60px;
+  padding: 10px;
+  border: 0;
+  border-radius: 16px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.view-running > li > button:hover {
+  background: var(--view-groove);
+}
+.view-running .view-icon {
+  width: 40px;
+  height: 40px;
+  border-radius: 12px;
+}
+
 .view-head:has(+ .view-addresses) {
   --app-logo-size: 40px;
   gap: 14px;

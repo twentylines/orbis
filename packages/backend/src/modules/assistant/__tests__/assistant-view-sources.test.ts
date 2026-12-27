@@ -175,6 +175,40 @@ it('uses a source directly and leaves the figures and rows to the view', async (
   expect(shown).not.toMatch(/\[bar|\[status/);
 });
 
+const docker = {
+  '/docker-apps': {
+    apps: [
+      { id: 'a', name: 'whoami', running: 1 },
+      { id: 'b', name: 'old-blog', running: 0 },
+    ],
+  },
+};
+it('shows nothing but what runs, together with apps that Orbis did not install', async () => {
+  const { rows, view } = await show('running', { routes: docker });
+  expect(rows.map(({ title }) => title)).toEqual(['Photos', 'whoami']);
+  expect(view.values).toMatchObject({ 'own.running': 2, 'own.only': 'running' });
+  await expect(show('running', { routes: { '/apps/installed': { installed: [app('films', 'Films', 'stopped')] } } })).rejects.toThrow(
+    'No app is running',
+  );
+});
+
+it('names the paired server, and reads the app list of one that is too old for the view', async () => {
+  const listed = {
+    apps: [
+      { app: 'films:store', name: 'Films', status: 'stopped' },
+      { app: 'photos:store', name: 'Photos', status: 'running' },
+    ],
+    total: 2,
+  };
+  const remoteApps = async () => listed;
+  const remoteView = async () => Promise.reject(new Error('Update Orbis on that server'));
+  const peer = async () => ({ name: 'Hades', url: 'http://hades' });
+  const more = { api: fromPartial<AgentApi>({}), peer, place: 'Hades', remoteView };
+  const { source } = await fillView('running', { ...more, remoteApps });
+  expect(source.data).toMatchObject({ running: 1, only: 'running', place: 'Hades', rows: [{ title: 'Photos' }] });
+  await expect(fillView('running', more)).rejects.toThrow('Update Orbis');
+});
+
 it('does not lose stopped apps after the first page', async () => {
   const installed = Array.from({ length: 51 }, (_, n) => app(`app${n}`, `App ${n}`, n === 50 ? 'stopped' : 'running'));
   const { rows, view } = await show('apps', { routes: { '/apps/installed': { installed } } });
@@ -190,6 +224,7 @@ it('draws every other paired source from target data without buttons that could 
   const sources = viewSources.filter((name) => !['storage', 'server', 'changes'].includes(name));
   const expected: Record<string, string> = {
     apps: 'Films',
+    running: 'Photos',
     addresses: '10.0.0.2',
     backups: 'Kept',
     updates: 'Films',

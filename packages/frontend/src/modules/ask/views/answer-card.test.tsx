@@ -53,6 +53,24 @@ test('offers one action for an app that needs somebody and only counts the other
   expect(pressed).toHaveBeenCalledWith({ action: 'start-app', target: 'films:store' });
 });
 
+test('shows what runs without its state, and opens only apps of this server', () => {
+  const data = {
+    running: 2,
+    only: 'running' as const,
+    rows: [
+      { title: 'Photos', icon: 'photos:store', level: 'success' as const, state: 'Running' },
+      { title: 'whoami', icon: 'container', level: 'success' as const, state: 'Running', line: 'Docker' },
+    ],
+  };
+  const view = show(part('apps', data));
+  expect(screen.getAllByRole('listitem').map((row) => row.textContent)).toEqual(['Photos', 'whoamiDocker']);
+  fireEvent.click(screen.getByRole('button', { name: 'Open Photos' }));
+  expect(pressed).toHaveBeenCalledWith({ action: 'open-app', target: 'photos:store' });
+  view.rerender(<AnswerCard part={part('apps', { ...data, place: 'Hades' })} onReply={vi.fn()} />);
+  expect(screen.getByText(/running on Hades/)).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
+});
+
 test('keeps the same element while its numbers are read, without words or buttons to reach', () => {
   const full = part('bars', { rows: [{ title: 'Photos', value: 12, share: 100 }] }, { 'rows.value': 'percent' }, 'Processor by app');
   const waiting: AssistantView = { ...full, isPending: true, view: { ...full.view, nodes: [], values: {}, lists: {} } };

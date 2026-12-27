@@ -19,6 +19,7 @@ import type { HistoryService } from '../system-backups/history.service';
 import type { SystemService } from '../system/system.service';
 import type { SavedConversation } from './assistant-store';
 import { showView } from './assistant-view';
+import { fillView } from './assistant-view-sources';
 
 const english = {
   diskFree:
@@ -45,7 +46,8 @@ const english = {
   address:
     /^(?:what is (?:the )?(?:address|url|link) (?:of|for) (.+)|what is (.+)'s (?:address|url|link)|what is (?:the |my )?(server|orbis) (?:address|url))$/,
   installed: /^(?:(?:which|what) apps (?:are installed|do i have installed|have i installed)|installed apps)$/,
-  running: /^(?:(?:which|what) apps are (?:currently )?running|running apps)$/,
+  running:
+    /^(?:(?:which|what) (?:docker )?(?:apps|containers) (?:are )?(?:currently )?running|running (?:docker )?(?:apps|containers)|what is (?:currently )?running(?: on (?:the|my|this) server)?)$/,
   stopped: /^(?:(?:which|what) apps are (?:currently )?stopped|stopped apps)$/,
   updates: /^(?:which|what) apps (?:need (?:updating|an update|updates)|have updates(?: available)?)$/,
   status: /^is (.+?) (?:currently )?running$/,
@@ -73,7 +75,9 @@ function question(text: string): Question | undefined {
     .replace(/^please,? /, '')
     .replace(/,? please$/, '')
     .replace(/ (?:right )?now$/, '')
-    .replace(/^what's /, 'what is ')
+    .replace(/ rn$/, '')
+    .replace(/^(?:what's|whats) /, 'what is ')
+    .replace(' r ', ' are ')
     .replace(/^what is (?:the |my |this )?server's lan address$/, 'what is the lan address of this server')
     .replace(/^what is (?:the |my )?(tailscale|lan) address$/, 'what is the $1 address of this server');
   for (const [kind, pattern] of Object.entries(english)) {
@@ -182,6 +186,7 @@ async function apps(kind: Kind, api: AgentApi): Promise<Answer> {
       return facts('App updates', ...rows.map(({ title, icon }) => ({ title, icon, value: 'Update available' })));
     return { title: 'App updates', source: answerSource('changes', { rows }) };
   }
+  if (kind === 'running') return all.some(({ app }) => app.status === 'running') ? fillView('running', { api }) : undefined;
   const rows = all
     .filter(({ app }) => kind === 'installed' || app.status === kind)
     .map(({ info, app }) => ({ title: info.name, icon: info.urn, value: app.status === 'running' ? 'Running' : 'Stopped' }));
@@ -345,7 +350,7 @@ export async function instantAnswer(
     const last = part?.type === 'text' ? question(part.text) : undefined;
     if (last?.kind === q.kind && last.name === q.name) return false;
   }
-  const signal = AbortSignal.any([stop, AbortSignal.timeout(75)]);
+  const signal = AbortSignal.any([stop, AbortSignal.timeout(q.kind === 'running' ? 1500 : 75)]);
   const api = new AgentApi(port, conversation.userId, { name: 'Assistant', rights: [] }, (text) => text, undefined, signal);
   const answer = await interruptible(signal, () => read(q, api, cluster));
   if (!answer || signal.aborted) return false;

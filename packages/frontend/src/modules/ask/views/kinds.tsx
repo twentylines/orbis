@@ -123,8 +123,50 @@ export function Ranking({ title, icon, data: { rows, text, typeOf } }: KindProps
 
 const words = { start: 'Start', logs: 'Show log' } as const;
 const stripLogos = 12;
-export function Apps({ data: { rows, number }, press }: KindProps) {
-  const all = rows();
+function Running({ data: { rows, number, text }, press }: Pick<KindProps, 'data' | 'press'>) {
+  const [all, place] = [rows(), text('place')];
+  const keys = keysOf(all.map((row) => textOf(row.title)));
+  return (
+    <div className="view-card">
+      <p className="view-count">
+        <b>{number('running') ?? all.length}</b> {place ? `running on ${place}` : 'running'}
+      </p>
+      <ul className="view-running">
+        {all.map((row, index) => {
+          const [urn, title] = [textOf(row.icon), textOf(row.title)];
+          const open = urn.includes(':') && !place ? press({ action: 'open-app', target: urn }) : undefined;
+          const inside = (
+            <>
+              <Picture name={urn} title={title} />
+              <span className="view-name">
+                <b>{title}</b>
+                {row.level !== 'success' ? <small>{textOf(row.state)}</small> : row.line ? <small>{textOf(row.line)}</small> : null}
+              </span>
+            </>
+          );
+          return (
+            <li key={keys[index]} style={vars({ '--at': Math.min(index, 11) })}>
+              {open ? (
+                <button part="button" type="button" aria-label={`Open ${title}`} onClick={open}>
+                  {inside}
+                </button>
+              ) : (
+                <span>{inside}</span>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+export function Apps({ data, press }: KindProps) {
+  return data.text('only') === 'running' ? <Running data={data} press={press} /> : <States data={data} press={press} />;
+}
+
+function States({ data: { rows, number, text }, press }: Pick<KindProps, 'data' | 'press'>) {
+  const [all, place] = [rows(), text('place')];
   const needsNothing = ({ level, action }: WidgetRow) => level === 'success' && !action;
   const listed = all.length === 1 ? all : all.filter((row) => !needsNothing(row));
   const fine = all.length === 1 ? [] : all.filter(needsNothing);
@@ -138,7 +180,9 @@ export function Apps({ data: { rows, number }, press }: KindProps) {
             const [urn, action] = [textOf(row.icon), textOf(row.action) as keyof typeof words | ''];
             const run = action
               ? press({ action: action === 'start' ? 'start-app' : 'app-logs', target: urn })
-              : press({ action: 'open-app', target: urn });
+              : place
+                ? undefined
+                : press({ action: 'open-app', target: urn });
             const label = action ? words[action] : 'Open';
             return (
               <li key={keys[index]}>
@@ -172,7 +216,9 @@ export function Apps({ data: { rows, number }, press }: KindProps) {
       {fine.length ? (
         <div className="view-strip">
           <IconCheck size={20} stroke={2.6} aria-hidden="true" />
-          <b>{running} running</b>
+          <b>
+            {running} running{place ? ` on ${place}` : ''}
+          </b>
           <span role="img" aria-label={fine.map(({ title }) => textOf(title)).join(', ')}>
             {fine.slice(0, stripLogos).map((row) => (
               <Picture key={textOf(row.icon)} name={textOf(row.icon)} title="" />

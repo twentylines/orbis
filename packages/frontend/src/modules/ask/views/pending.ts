@@ -22,8 +22,12 @@ const usual: Record<AnswerKind, { values?: Record<string, WidgetValue>; rows: Wi
     rows: rows(6, { value: 'Some value', icon: 'chart' }),
   },
 };
-export function pendingData(kind: AnswerKind): AnswerView {
-  const { values = {}, rows: given, types = {} } = usual[kind];
+export function pendingData(kind: AnswerKind, only?: WidgetValue): AnswerView {
+  const {
+    values = {},
+    rows: given,
+    types = {},
+  } = only ? { values: { running: 6, only }, rows: rows(6, { icon: 'apps', level: 'success' }) } : usual[kind];
   return {
     kind,
     nodes: [],

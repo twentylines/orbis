@@ -22,9 +22,9 @@ function refusePrivate(title: string, inputs: unknown) {
 }
 
 /** Takes the room of a view at once, while Orbis reads its numbers. */
-export function pendingView(message: AssistantMessage, { title, kind }: { title: string; kind: AnswerKind }) {
+export function pendingView(message: AssistantMessage, { title, kind, only }: { title: string; kind: AnswerKind; only?: string }) {
   if (message.parts.filter((part) => part.type === 'view').length >= 8) return undefined;
-  const view = { kind, nodes: [], data: [], types: { values: {}, lists: {} }, values: {}, lists: {} };
+  const view = { kind, nodes: [], data: [], types: { values: {}, lists: {} }, values: { ...(only && { 'own.only': only }) }, lists: {} };
   const part: AssistantView = { type: 'view', id: randomUUID(), title, at: Date.now(), isPending: true, view };
   message.parts.push(part);
   return part;

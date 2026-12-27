@@ -15,7 +15,8 @@ export type FactRow = { title: string; icon?: string; value: string; unit?: stri
 export type SpecRow = { title: string; icon?: string; value: string };
 export type AnswerData = {
   bars: { detail?: string; rows: BarRow[] };
-  apps: { running: number; rows: AppRow[] };
+  /** `only` leaves out every app that is not running, and `place` is the paired server it is about. */
+  apps: { running: number; only?: 'running'; place?: string; rows: AppRow[] };
   addresses: { name: string; app?: string; rows: AddressRow[] };
   backups: {
     last?: number;
@@ -61,7 +62,7 @@ ${list(`${apart(name, '<part name="line">{value}</part>')}<part name="gauge" kin
   },
   apps: {
     icon: 'apps',
-    template: `<part name="value" value="{own.running}" detail="running"/>
+    template: `<part name="value" value="{own.running}" detail="running"/><if data="own.place"><part name="line">{own.place}</part></if>
 ${list(
   `${apart(name, '<part name="status" tone="{level}">{state}</part>')}${line}
 <if data="action" is="start"><part name="button" action="reply" target="Start {title}">Start</part></if>
@@ -127,7 +128,7 @@ export function answerSource<Kind extends keyof AnswerData>(
 /** A template may name a field that no entry has this time. */
 const fields: { [Kind in keyof AnswerData]: { own?: Plain; rows: Plain } } = {
   bars: { own: { detail: null }, rows: {} },
-  apps: { rows: { line: '', action: '' } },
+  apps: { own: { only: '', place: '' }, rows: { line: '', action: '' } },
   addresses: { rows: { line: '' } },
   backups: { own: { last: null, next: null, line: '', used: null, free: null, incomplete: 0 }, rows: {} },
   changes: { own: { action: '', reply: '', button: '' }, rows: {} },
