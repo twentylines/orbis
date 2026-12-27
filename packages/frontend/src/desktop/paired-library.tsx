@@ -96,7 +96,7 @@ function DockerTile({ app, server, stale, dashboard }: { app: DockerApp; server:
       </div>
     </div>
   );
-  if (!dashboard) return <div className="app-link p-2">{tile}</div>;
+  if (stale || !dashboard) return <div className="app-link p-2">{tile}</div>;
   return (
     <a
       className="app-link p-2"

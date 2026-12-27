@@ -344,3 +344,22 @@ it('checks the build again when a server that was offline on arrival returns', a
   client.setQueryData(key('apps'), { installed: [], addresses: {} });
   await page.findByRole('button', { name: 'Update Orbis on Attic' });
 });
+
+it('keeps offline apps visible without offering a dashboard link or an update', async () => {
+  answers.apps = { installed: [app('Photos', { latestVersion: 2 })], addresses: {}, offline: {} };
+  answers['docker-apps'] = { apps: [{ id: 'notes', name: 'Notes', running: 1, containers: [] }] };
+  const page = view(
+    <>
+      <MyApps />
+      <Routes>
+        <Route path="/apps/servers/:serverId/:storeId/:appId" element={<ClusterAppPreview />} />
+      </Routes>
+    </>,
+    pair(attic),
+    '/apps/servers/attic/store/photos',
+  );
+  await page.findByText(/cannot be reached right now/);
+  await page.findByText('Notes');
+  expect(page.queryAllByRole('link', { name: /Open Attic|opens the dashboard/ })).toHaveLength(0);
+  expect(page.queryByText('MY_APPS_UPDATE_AVAILABLE')).toBeNull();
+});

@@ -72,8 +72,8 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   );
   const navigate = useNavigate();
   const docked = useDockBack(entry && !preview?.split ? 'Back to Apps' : null, () => (preview ? preview.close() : void navigate('/apps')));
-  const dashboard = pairedDashboard(server, inventory.data.addresses, browser);
   const away = Boolean(inventory.isError || inventory.data.offline);
+  const dashboard = away ? undefined : pairedDashboard(server, inventory.data.addresses, browser);
   if (!entry)
     return (
       <UnavailablePreview>

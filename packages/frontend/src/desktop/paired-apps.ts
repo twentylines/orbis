@@ -126,7 +126,7 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
     logoUrl,
     path,
     stale,
-    updateAvailable: app.version < metadata.latestVersion && app.ignoredVersion !== metadata.latestVersion,
+    updateAvailable: !stale && app.version < metadata.latestVersion && app.ignoredVersion !== metadata.latestVersion,
   };
   if (stale || !info.available || app.status !== 'running' || info.no_gui) return result;
   const outside = !server.local && fromOutside(browser);
