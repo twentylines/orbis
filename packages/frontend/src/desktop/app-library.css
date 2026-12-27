@@ -189,3 +189,23 @@ body[data-has-orbis-theme] .app-library-controls button:focus-visible {
     margin-inline-start: 0;
   }
 }
+.app-library-servers.orbis-selection-group {
+  --orbis-selection-radius: 9px;
+  flex-wrap: nowrap;
+  gap: 2px;
+  max-width: 100%;
+  padding: 3px;
+  overflow-x: auto;
+  border: 1px solid var(--desktop-line);
+  border-radius: 12px;
+  background: var(--desktop-surface);
+  scrollbar-width: none;
+}
+body[data-has-orbis-theme] .app-library-controls .app-library-servers > button {
+  flex: none;
+  min-height: 36px;
+  padding: 5px 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+}

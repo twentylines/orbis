@@ -92,6 +92,15 @@
     flex-wrap: nowrap;
     margin-bottom: 8px;
   }
+  .desktop .desktop-route-page .app-library-controls:has(> .app-library-servers) {
+    flex-wrap: wrap;
+  }
+  .app-library-controls > .app-library-servers {
+    flex: 1 1 100%;
+  }
+  body[data-has-orbis-theme] .desktop .app-library-controls .app-library-servers > button {
+    flex: 1 0 auto;
+  }
   .desktop .desktop-route-page .app-library-controls :is(.app-library-find, .app-library-clear, label) {
     flex: none;
   }

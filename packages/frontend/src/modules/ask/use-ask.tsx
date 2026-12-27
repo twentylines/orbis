@@ -16,6 +16,7 @@ import { useLocation, useNavigate } from 'react-router';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { useAppLauncher } from '@/desktop/app-launcher';
+import { serverParam } from '@/desktop/cluster';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { revealDockerCard } from '@/desktop/docker-inventory';
 import { copyText } from '@/lib/clipboard';
@@ -417,10 +418,7 @@ export function useAsk({
         window.open(url, '_blank', 'noopener,noreferrer');
         onLeave();
       },
-      server: ({ id: server }) => {
-        onLeave();
-        cluster?.select(server);
-      },
+      server: ({ id: server }) => go(`/monitor?${serverParam}=${encodeURIComponent(server)}`),
       copy: ({ text: words }) =>
         void copyText(words).then((copied) => setNotice({ id: row.id, detail: copied ? 'Copied' : 'It could not be copied here' })),
       store: ({ query }) => {

@@ -1,0 +1,284 @@
+import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import ClusterAppPreview from '@/modules/app/pages/cluster-app-preview';
+import MyApps from '@/modules/app/pages/my-apps-page';
+import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from '@/modules/updates/pages/paired-updates';
+import { ClusterContext } from './cluster-context';
+import type { Cluster } from './cluster';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+const request = vi.hoisted(() => vi.fn());
+vi.mock('@/lib/dashboard-session-transport', () => ({
+  dashboardFetch: async (url: string, { method, body }: { method: string; body?: string }) => {
+    try {
+      return Response.json((await request(url.replace('/api/cluster', ''), method, body && JSON.parse(body))) ?? null);
+    } catch (error) {
+      return Response.json({ message: (error as Error).message }, { status: 500 });
+    }
+  },
+}));
+vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Library', appLaunch: {} } }) }));
+vi.mock('@/modules/app/components/docker-apps/docker-apps', () => ({ DockerAppsSection: () => null }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true }, userSettings: {} }) }));
+vi.mock('@/components/app-logo/app-logo', () => ({ AppLogo: () => null }));
+
+const local = { id: 'local', name: 'Local', role: 'admin' as const, local: true, url: '' };
+const attic = { id: 'attic', name: 'Attic', pairing: 'one', role: 'member' as const, local: false, url: 'https://attic.local' };
+const cellar = { ...attic, id: 'cellar', name: 'Cellar', url: 'https://cellar.local' };
+const pair = (...servers: (typeof attic)[]): Cluster => ({ id: 'pair', name: 'Pair', localId: 'local', role: 'admin', servers: [local, ...servers] });
+const app = (name: string, more: { status?: string; version?: number; latestVersion?: number } = {}) => ({
+  app: { id: 1, createdAt: 1, status: more.status ?? 'running', version: more.version ?? 1 },
+  info: { name, urn: `${name.toLowerCase()}:store`, available: true, no_gui: true, categories: ['photography'] },
+  metadata: { latestVersion: more.latestVersion ?? 1 },
+});
+const ready = { available: true, enrolled: true, imageMatches: true, currentTag: 'v1', coreState: 'running', coreHealth: 'healthy' };
+const key = (resource: string, server = attic) => ['cluster-server', server.id, resource, server.pairing];
+
+let client: QueryClient;
+let answers: Record<string, unknown>;
+beforeEach(() => {
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
+  client = new QueryClient();
+  client.setQueryData(getInstalledAppsQueryKey(), { installed: [] });
+  client.setQueryData(getLinksQueryKey(), { links: [] });
+  client.setQueryData(['container-telemetry', '/api/system/containers?view=health'], { available: true, containers: [] });
+  answers = {
+    apps: { installed: [], addresses: {} },
+    'docker-apps': { apps: [] },
+    containers: { available: true, containers: [] },
+    build: { version: 'v1' },
+    release: { tag: 'v2', imageManifestUrl: 'manifest' },
+    'update-status': ready,
+  };
+  request.mockImplementation(async (path: string, method?: string, body?: { action: string }) => {
+    const [, , id, , resource = ''] = path.split('/');
+    const name = method === 'POST' ? (body?.action ?? '') : resource;
+    const answer = answers[`${id}/${name}`] ?? answers[name];
+    if (answer instanceof Error) throw answer;
+    return answer;
+  });
+});
+afterEach(() => {
+  cleanup();
+  client.clear();
+  request.mockReset();
+  vi.unstubAllGlobals();
+});
+const view = (page: React.ReactNode, cluster = pair(attic), path = '/') =>
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={[path]}>
+        <ClusterContext.Provider
+          value={{ data: cluster, selectedId: 'local', selectedServer: local, isPending: false, isError: false, refetch: vi.fn() }}
+        >
+          {page}
+        </ClusterContext.Provider>
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+const reads = (resource: string) => request.mock.calls.filter(([path]) => path.endsWith(`/read/${resource}`));
+const commands = () => request.mock.calls.filter(([, method]) => method === 'POST').map(([path, , body]) => [path.split('/')[2], body.action]);
+
+function Updates({ here }: { here?: () => void }) {
+  const updates = usePairedUpdates();
+  return (
+    <>
+      <ul>
+        {updates.apps.map((entry) => (
+          <PairedAppUpdateRow key={`${entry.server.id}/${entry.item.info.urn}`} {...entry} />
+        ))}
+      </ul>
+      <PairedOrbisUpdates updates={updates} updateHere={here} />
+    </>
+  );
+}
+
+it('shows the apps of every server in one library, says where each is, and narrows it to one server', async () => {
+  client.setQueryData(getInstalledAppsQueryKey(), { installed: [app('Photos')] });
+  answers.apps = { installed: [app('Photos'), app('Music')], addresses: {} };
+  const page = view(<MyApps />);
+  await page.findByText('Music');
+  expect(page.getByText('3 of 3 apps')).toBeVisible();
+  const list = within(page.getByTestId('apps-list'));
+  expect(list.getAllByRole('link').map((link) => link.getAttribute('href'))).toEqual([
+    '/apps/servers/attic/store/music',
+    '/apps/store/photos',
+    '/apps/servers/attic/store/photos',
+  ]);
+  expect(list.getAllByText('Attic')).toHaveLength(2);
+  expect(list.getAllByText('Library')).toHaveLength(1);
+
+  fireEvent.click(page.getByRole('radio', { name: 'Library' }));
+  expect(page.getByText('1 of 1 apps')).toBeVisible();
+  expect(page.queryByText('Music')).toBeNull();
+  expect(list.queryByText('Library')).toBeNull();
+  fireEvent.click(page.getByRole('radio', { name: 'Attic' }));
+  expect(await page.findByText('2 of 2 apps')).toBeVisible();
+});
+
+it('looks as it always did without a paired server', () => {
+  client.setQueryData(getInstalledAppsQueryKey(), { installed: [app('Photos')] });
+  const page = view(<MyApps />, pair());
+  expect(page.getByText('1 of 1 apps')).toBeVisible();
+  expect(page.queryByRole('radio')).toBeNull();
+  expect(page.queryByText('Library')).toBeNull();
+  expect(request).not.toHaveBeenCalled();
+});
+
+it('says that a server is away, keeps its last known apps and claims nothing about them', async () => {
+  answers.apps = { installed: [app('Photos')], addresses: {}, offline: {} };
+  answers.containers = { available: true, containers: [{ appUrn: 'photos:store', state: 'running', health: 'healthy' }] };
+  const page = view(<MyApps />);
+  await page.findByText(/You see its last known apps/);
+  expect(page.getByText('Photos')).toBeVisible();
+  expect(page.queryByText('APP_STATUS_RUNNING')).toBeNull();
+  answers.apps = { installed: [app('Photos')], addresses: {} };
+  fireEvent.click(page.getByText('Retry'));
+  await waitFor(() => expect(page.queryByText(/You see its last known apps/)).toBeNull());
+  expect(await page.findByText('APP_STATUS_RUNNING')).toBeVisible();
+});
+
+it('retries the Docker apps alone and never shows an old state as current', async () => {
+  answers['docker-apps'] = new Error('Unavailable');
+  const page = view(<MyApps />);
+  await page.findByText('Unavailable');
+  answers['docker-apps'] = { apps: [{ id: 'photo', name: 'Photos', running: 1, containers: [{ state: 'running' }] }] };
+  fireEvent.click(page.getByText('Retry'));
+  await page.findByText('Running');
+  expect(page.getByText('Docker apps on Attic')).toBeVisible();
+  expect(reads('apps')).toHaveLength(1);
+  answers['docker-apps'] = new Error('Unavailable');
+  await client.invalidateQueries({ queryKey: key('docker-apps') });
+  await page.findByText('Unavailable');
+  expect(page.queryByText('Running')).toBeNull();
+  expect(page.getByText('Photos')).toBeVisible();
+});
+
+it('shares a member reading across its apps and shows partial failures', async () => {
+  const container = { appUrn: 'photos:store', state: 'running', health: 'unhealthy', statsAvailable: true, cpuPercent: 12, memoryBytes: 512 };
+  answers.apps = { installed: [app('Photos'), app('Music')], addresses: {} };
+  answers.containers = { available: true, containers: [container, { ...container, health: 'healthy' }] };
+  const page = view(
+    <>
+      <MyApps />
+      <Routes>
+        <Route path="/apps/servers/:serverId/:storeId/:appId" element={<ClusterAppPreview />} />
+      </Routes>
+    </>,
+    pair(attic),
+    '/apps/servers/attic/store/photos',
+  );
+  await page.findByText('CPU 24%');
+  expect(page.getByText('Memory 1.0 KB')).toBeVisible();
+  expect(page.getAllByText('Unhealthy')).toHaveLength(2);
+  client.setQueryData(key('containers'), { available: true, containers: [container, { ...container, state: 'exited', statsAvailable: false }] });
+  await waitFor(() => expect(page.getAllByText('Partly stopped')).toHaveLength(2));
+  expect(page.queryByText('CPU 24%')).toBeNull();
+  expect(reads('containers')).toHaveLength(1);
+  answers.containers = new Error('Unavailable');
+  await client.invalidateQueries({ queryKey: key('containers') });
+  await page.findByText('Docker unavailable');
+  expect(page.queryByText('Partly stopped')).toBeNull();
+});
+
+it('includes the main server categories in an empty member library without requesting container data', async () => {
+  answers.apps = { installed: [app('Photos')], addresses: {} };
+  const page = view(<MyApps />, {
+    ...pair(),
+    role: 'member',
+    servers: [],
+    admin: { id: 'attic', name: 'Attic', apps: true, pairing: 'one' },
+  });
+  await page.findByText('Photos');
+  expect(page.getByText('1 of 1 apps')).toBeVisible();
+  expect(page.queryByText('No apps in the Orbis library')).toBeNull();
+  fireEvent.keyDown(page.getByLabelText('Category'), { key: 'Enter' });
+  await page.findByText(/photography/i);
+  expect(request.mock.calls.map(([path]) => path)).toEqual(['/servers/attic/read/apps']);
+});
+
+it('updates one app of a paired server, and only where that server allows it', async () => {
+  const installed = [app('Photos', { latestVersion: 2 }), app('Music')];
+  answers.apps = { installed, addresses: {}, actions: ['update'] };
+  answers['cellar/apps'] = { installed, addresses: {} };
+  answers.app = { accepted: true };
+  const page = view(<Updates />, pair(attic, cellar));
+  await page.findByText(/Version 1 to 2 · Cellar/);
+  expect(page.queryByText('Music')).toBeNull();
+  expect(page.queryByRole('button', { name: 'Update Photos on Cellar' })).toBeNull();
+  fireEvent.click(await page.findByRole('button', { name: 'Update Photos on Attic' }));
+  expect(commands()).toEqual([]);
+  fireEvent.click(await page.findByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' }));
+  await waitFor(() => expect(commands()).toEqual([['attic', 'app']]));
+  expect(request.mock.calls.find(([, method]) => method === 'POST')?.[2].payload).toEqual({
+    name: 'Photos',
+    command: { action: 'update', urn: 'photos:store', installation: { id: 1, createdAt: 1 } },
+  });
+});
+
+it('offers no app update of a server that is away', async () => {
+  answers.apps = { installed: [app('Photos', { latestVersion: 2 })], addresses: {}, actions: ['update'], offline: {} };
+  const page = view(<Updates />);
+  await page.findByText(/Offline/);
+  expect(page.queryByText('Photos')).toBeNull();
+});
+
+it('updates Orbis on all servers, the others before this one', async () => {
+  answers['plan-orbis'] = { planId: 'plan', targetTag: 'v2' };
+  answers['apply-orbis'] = {};
+  const here = vi.fn();
+  const page = view(<Updates here={here} />, pair(attic, cellar));
+  await page.findByRole('button', { name: 'Update Orbis on Cellar' });
+  fireEvent.click(page.getByRole('button', { name: 'Update all servers' }));
+  await page.findByText('Attic and Cellar first, then this server. Apps keep running.');
+  expect(commands()).toEqual([]);
+  fireEvent.click(page.getByRole('button', { name: 'Update' }));
+  await waitFor(() => expect(here).toHaveBeenCalledTimes(1));
+  expect(
+    commands()
+      .map((entry) => entry.join(' '))
+      .sort(),
+  ).toEqual(['attic apply-orbis', 'attic plan-orbis', 'cellar apply-orbis', 'cellar plan-orbis']);
+});
+
+it('leaves this server alone when another one refused its update', async () => {
+  answers['plan-orbis'] = new Error('Not enough space');
+  const here = vi.fn();
+  const page = view(<Updates here={here} />);
+  fireEvent.click(await page.findByRole('button', { name: 'Update all servers' }));
+  fireEvent.click(await page.findByRole('button', { name: 'Update' }));
+  await waitFor(() => expect(commands()).toEqual([['attic', 'plan-orbis']]));
+  await waitFor(() => expect(page.getByRole('button', { name: 'Update all servers' })).toBeEnabled());
+  expect(here).not.toHaveBeenCalled();
+});
+
+it('uses the same live reading for the state, the progress and the button', async () => {
+  const page = view(<Updates />);
+  await page.findByRole('button', { name: 'Update Orbis on Attic' });
+  expect(page.queryByRole('button', { name: 'Update all servers' })).toBeNull();
+  client.setQueryData(key('update-status'), { ...ready, job: { state: 'running', message: 'Installing' } });
+  await page.findByText('Installing');
+  expect(page.queryByRole('button', { name: 'Update Orbis on Attic' })).toBeNull();
+  client.setQueryData(key('update-status'), ready);
+  fireEvent.click(await page.findByRole('button', { name: 'Update Orbis on Attic' }));
+  await page.findByRole('dialog', { name: 'Update Orbis on Attic?' });
+  answers['update-status'] = new Error('No response');
+  await client.invalidateQueries({ queryKey: key('update-status') });
+  await page.findByText('Offline');
+  await waitFor(() => expect(page.queryByRole('dialog', { name: 'Update Orbis on Attic?' })).toBeNull());
+  expect(commands()).toEqual([]);
+});
+
+it('shows an interrupted job even without a newer release or a job message', async () => {
+  answers.release = null;
+  answers['update-status'] = { ...ready, job: { state: 'interrupted', targetTag: 'v1' } };
+  await view(<Updates />).findByText(/The last update did not finish/);
+});

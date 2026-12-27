@@ -1,6 +1,6 @@
-import { useId, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconBuildingStore, IconServer, IconSwitchHorizontal } from '@tabler/icons-react';
+import { IconBuildingStore } from '@tabler/icons-react';
 import toast from 'react-hot-toast';
 import { Trans } from 'react-i18next';
 import { Alert, AlertDescription } from '@/components/ui/Alert/Alert';
@@ -14,7 +14,7 @@ import { InstallForm, type FormValues, type InstallSettings } from '@/modules/ap
 import { InstallFormButtons } from '@/modules/app/components/install-form-buttons/install-form-buttons';
 import { AppSourceSwitch, sourceChoices, storeLabel, type AppSourceEntry } from '@/modules/app/components/app-source/app-source';
 import { clusterRequest, useCluster } from './cluster';
-import { ServerSelector } from './cluster-rack';
+import { ServerCards } from './server-cards';
 import { useDesktopDisplay } from './preferences';
 import './cluster-install.css';
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
@@ -63,8 +63,6 @@ export function ClusterInstallDialog({
   // Every server has its own stores. The app is known on this one, and found through its store on any other.
   const [known, setKnown] = useState<{ serverId: string; urn: string; sources: AppSourceEntry[] }>({ serverId, urn: listedUrn, sources });
   const [choice, setChoice] = useState(serverId);
-  const [selecting, setSelecting] = useState(false);
-  const opener = useRef<HTMLButtonElement>(null);
   const formId = useId();
   const target = cluster.data?.servers.find((server) => server.id === choice);
   const targetName = target?.local ? preferences.serverName : (target?.name ?? 'Server unavailable');
@@ -137,123 +135,107 @@ export function ClusterInstallDialog({
   });
   const error = install.error ?? source.error ?? contextQuery.error;
   return (
-    <>
-      <Dialog
-        open={isOpen}
-        onOpenChange={(open) => {
-          if (!open && !install.isPending && !selecting) onClose();
-        }}
-      >
-        <DialogContent className="cluster-install-dialog">
-          <DialogHeader>
-            <DialogTitle>Install {context?.info.name ?? name}</DialogTitle>
-          </DialogHeader>
-          <ScrollArea maxheight={500}>
-            <DialogDescription>
+    <Dialog
+      open={isOpen}
+      onOpenChange={(open) => {
+        if (!open && !install.isPending) onClose();
+      }}
+    >
+      <DialogContent className="cluster-install-dialog">
+        <DialogHeader>
+          <DialogTitle>Install {context?.info.name ?? name}</DialogTitle>
+        </DialogHeader>
+        <ScrollArea maxheight={500}>
+          <DialogDescription>
+            {cluster.data?.role !== 'member' && (cluster.data?.servers.length ?? 0) > 1 ? (
+              <div className="cluster-install-servers">
+                <ServerCards
+                  label="Install on"
+                  selectedId={choice}
+                  disabled={install.isPending}
+                  onSelect={(id) => {
+                    setChoice(id);
+                    install.reset();
+                  }}
+                />
+              </div>
+            ) : null}
+            {urn && choices.length ? (
               <div className="cluster-install-target">
                 <div>
-                  <IconServer size={22} aria-hidden="true" />
+                  <IconBuildingStore size={22} aria-hidden="true" />
                   <span>
-                    <small>Install on</small>
-                    <strong>{targetName}</strong>
+                    <small>From the store</small>
+                    <strong>{storeLabel(choices.find((source) => source.urn === urn)?.store)}</strong>
                   </span>
                 </div>
-                {(cluster.data?.servers.length ?? 0) > 1 && cluster.data?.role !== 'member' ? (
-                  <Button ref={opener} type="button" disabled={install.isPending} onClick={() => setSelecting(true)}>
-                    <IconSwitchHorizontal size={18} aria-hidden="true" /> Change server
-                  </Button>
-                ) : null}
+                <AppSourceSwitch
+                  sources={choices}
+                  urn={urn}
+                  disabled={install.isPending}
+                  onChoose={(next) => {
+                    setKnown({ serverId: choice, urn: next, sources: offered });
+                    install.reset();
+                  }}
+                />
               </div>
-              {urn && choices.length ? (
-                <div className="cluster-install-target">
-                  <div>
-                    <IconBuildingStore size={22} aria-hidden="true" />
-                    <span>
-                      <small>From the store</small>
-                      <strong>{storeLabel(choices.find((source) => source.urn === urn)?.store)}</strong>
-                    </span>
-                  </div>
-                  <AppSourceSwitch
-                    sources={choices}
-                    urn={urn}
-                    disabled={install.isPending}
-                    onChoose={(next) => {
-                      setKnown({ serverId: choice, urn: next, sources: offered });
-                      install.reset();
-                    }}
-                  />
-                </div>
-              ) : null}
-              {context && !installedThere && user.operator && context.info.force_pull ? (
-                <Alert variant="warning">
-                  <AlertDescription>
-                    <Trans i18nKey="APP_INSTALL_FORM_FORCE_PULL_WARNING" values={{ tag: context.info.version }} components={{ code: <code /> }} />
-                  </AlertDescription>
-                </Alert>
-              ) : null}
-              {error ? (
-                <div className="cluster-install-error" role="alert">
-                  <p>{error.message}</p>
-                  <Button
-                    type="button"
-                    onClick={() => {
-                      install.reset();
-                      void source.refetch();
-                      if (choice !== known.serverId) void mapped.refetch();
-                    }}
-                  >
-                    Retry
-                  </Button>
-                </div>
-              ) : null}
-              {!context && !error ? <output>Loading this server’s app configuration…</output> : null}
-              {user.operator ? (
-                cluster.data?.role === 'member' ? (
-                  <p>Install apps from the cluster’s admin server.</p>
-                ) : installedThere ? (
-                  <p>{whyNotAgain(context?.status, targetName)}</p>
-                ) : context && !catalogueInstallAllowed(context.info) ? (
-                  <p>
-                    This app is not available for installation on {targetName}. {context.info.compatibility?.reasons.join(' ')}
-                  </p>
-                ) : context ? (
-                  <InstallForm
-                    key={`${choice}:${context.info.urn}`}
-                    formFields={context.info.form_fields}
-                    info={context.info}
-                    formId={formId}
-                    initialValues={choice === serverId && context.info.urn === listedUrn ? initialValues : undefined}
-                    targetSettings={context.settings}
-                    getTargetPort={() => clusterRequest(`/servers/${encodeURIComponent(choice)}/read/install-port`)}
-                    loading={install.isPending}
-                    onSubmit={(values) => install.mutate(values)}
-                  />
-                ) : null
-              ) : (
-                <p>An operator account is required to install apps on paired servers.</p>
-              )}
-            </DialogDescription>
-          </ScrollArea>
-          {canInstall ? (
-            <DialogFooter>
-              <InstallFormButtons loading={install.isPending} formId={formId} />
-            </DialogFooter>
-          ) : null}
-        </DialogContent>
-      </Dialog>
-      <ServerSelector
-        open={isOpen && selecting}
-        onOpenChange={setSelecting}
-        selectedId={choice}
-        purpose="install"
-        returnFocus={() => opener.current}
-        onSelect={(id) => {
-          if (!install.isPending) {
-            setChoice(id);
-            install.reset();
-          }
-        }}
-      />
-    </>
+            ) : null}
+            {context && !installedThere && user.operator && context.info.force_pull ? (
+              <Alert variant="warning">
+                <AlertDescription>
+                  <Trans i18nKey="APP_INSTALL_FORM_FORCE_PULL_WARNING" values={{ tag: context.info.version }} components={{ code: <code /> }} />
+                </AlertDescription>
+              </Alert>
+            ) : null}
+            {error ? (
+              <div className="cluster-install-error" role="alert">
+                <p>{error.message}</p>
+                <Button
+                  type="button"
+                  onClick={() => {
+                    install.reset();
+                    void source.refetch();
+                    if (choice !== known.serverId) void mapped.refetch();
+                  }}
+                >
+                  Retry
+                </Button>
+              </div>
+            ) : null}
+            {!context && !error ? <output>Loading this server’s app configuration…</output> : null}
+            {user.operator ? (
+              cluster.data?.role === 'member' ? (
+                <p>Install apps from the cluster’s admin server.</p>
+              ) : installedThere ? (
+                <p>{whyNotAgain(context?.status, targetName)}</p>
+              ) : context && !catalogueInstallAllowed(context.info) ? (
+                <p>
+                  This app is not available for installation on {targetName}. {context.info.compatibility?.reasons.join(' ')}
+                </p>
+              ) : context ? (
+                <InstallForm
+                  key={`${choice}:${context.info.urn}`}
+                  formFields={context.info.form_fields}
+                  info={context.info}
+                  formId={formId}
+                  initialValues={choice === serverId && context.info.urn === listedUrn ? initialValues : undefined}
+                  targetSettings={context.settings}
+                  getTargetPort={() => clusterRequest(`/servers/${encodeURIComponent(choice)}/read/install-port`)}
+                  loading={install.isPending}
+                  onSubmit={(values) => install.mutate(values)}
+                />
+              ) : null
+            ) : (
+              <p>An operator account is required to install apps on paired servers.</p>
+            )}
+          </DialogDescription>
+        </ScrollArea>
+        {canInstall ? (
+          <DialogFooter>
+            <InstallFormButtons loading={install.isPending} formId={formId} />
+          </DialogFooter>
+        ) : null}
+      </DialogContent>
+    </Dialog>
   );
 }

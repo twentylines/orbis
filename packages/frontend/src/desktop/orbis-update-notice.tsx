@@ -1,6 +1,5 @@
 import { IconAlertTriangle, IconDownload, IconRefresh } from '@tabler/icons-react';
 import { Link } from 'react-router';
-import { useCluster } from './cluster';
 import { orbisName } from './orbis-version';
 import { useCoreUpdateBusy, useHostUpdateWatch } from './host-update-watch';
 
@@ -24,19 +23,11 @@ export function useOrbisUpdateNotice() {
 }
 
 export function OrbisUpdateNotice() {
-  const cluster = useCluster();
   const notice = useOrbisUpdateNotice();
   if (!notice) return null;
   const { label, busy, critical, warns } = notice;
   return (
-    <Link
-      to="/updates"
-      className={`desktop-update-notice${critical ? ' desktop-update-notice-critical' : ''}`}
-      aria-label={label}
-      onClick={(event) => {
-        if (!event.metaKey && !event.ctrlKey && !event.shiftKey && !event.altKey && cluster.data?.localId) cluster.select(cluster.data.localId);
-      }}
-    >
+    <Link to="/updates" className={`desktop-update-notice${critical ? ' desktop-update-notice-critical' : ''}`} aria-label={label}>
       {busy ? (
         <IconRefresh className="orbis-update-spinning" size={18} aria-hidden="true" />
       ) : warns ? (

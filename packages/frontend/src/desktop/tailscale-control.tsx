@@ -10,14 +10,14 @@ const tailscaleAccessControl = createLazy(
 );
 const TailscaleAccessControlInner = tailscaleAccessControl.Component;
 
-export function TailscaleAccessControl({ place }: { place?: 'bar' | 'menu' }) {
+export function TailscaleAccessControl() {
   const access = usePlatformAccess();
   const available = tailscaleServiceAvailable(access.status);
   useIdlePreload(tailscaleAccessControl.preload, available || access.detected);
   if (!available) return null;
   return (
     <Suspense fallback={null}>
-      <TailscaleAccessControlInner place={place} />
+      <TailscaleAccessControlInner />
     </Suspense>
   );
 }

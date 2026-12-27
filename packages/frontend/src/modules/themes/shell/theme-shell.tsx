@@ -7,7 +7,7 @@ import { useContext, useLayoutEffect, useMemo, useRef, useState, type ComponentT
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { MinimizedApps, useOpenApps, type OpenApp } from '@/desktop/app-launcher';
 import { useAppWindowArea } from '@/desktop/app-window-area';
-import { ClusterConnection, ClusterSwitcher } from '@/desktop/cluster';
+import { ClusterConnection } from '@/desktop/cluster';
 import { CommandSearch } from '@/desktop/command-search';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
 import { TrayFormContext } from '@/desktop/tray-form';
@@ -208,7 +208,6 @@ function TrayControls({
       {listed ? null : <MinimizedApps />}
       <DesktopTaskLink />
       <ClusterConnection />
-      <ClusterSwitcher />
       {logOut ? (
         <button type="button" part="tray.item" data-tray="leave" className="shell-control" aria-label="Log out" onClick={logOut}>
           <span part="tray.item.icon">{form.picture('log-out', <IconLogout stroke={1.75} aria-hidden="true" />)}</span>

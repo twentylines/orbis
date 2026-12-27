@@ -2,7 +2,6 @@ import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
-import { useCluster } from '@/desktop/cluster';
 import { useHostUpdateWatch } from '@/desktop/host-update-watch';
 import { orbisRelease } from '@/desktop/orbis-version';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -10,7 +9,6 @@ import { useCoreDownload } from '@/modules/updates/pages/use-core-download';
 
 export default function SetupUpdatePrompt({ onDone }: { onDone: () => void }) {
   const { offer, packageJob, restart, restartError, departing } = useHostUpdateWatch();
-  const cluster = useCluster();
   const navigate = useNavigate();
   const location = useLocation();
   const visible = useWindowVisible();
@@ -28,7 +26,7 @@ export default function SetupUpdatePrompt({ onDone }: { onDone: () => void }) {
       restart.job?.state !== 'restarting' &&
       !departing,
   );
-  const home = location.pathname === '/dashboard' && !cluster.merged && cluster.selectedServer?.local !== false;
+  const home = location.pathname === '/dashboard';
   const tag = home && visible && available ? release?.tag : undefined;
   useEffect(() => {
     if (dismissed) return;

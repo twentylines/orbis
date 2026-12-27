@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router';
 import * as Tabs from '@radix-ui/react-tabs';
 import { metricHistoryRanges, type MetricHistoryRange } from '@runtipi/common/schemas/metric-history';
 import type { HostTemperature } from '@runtipi/common/schemas/host-sensors';
-import { IconActivity, IconArrowDown, IconArrowUp, IconCpu, IconDatabase, IconDeviceDesktopAnalytics, IconNetwork } from '@tabler/icons-react';
+import { IconArrowDown, IconArrowUp, IconCpu, IconDatabase, IconDeviceDesktopAnalytics, IconNetwork } from '@tabler/icons-react';
 import { useMetricHistory } from '@/desktop/metric-history';
 import { useUnsavedWork } from '@/desktop/page-frame';
 import { MonitorPerformance } from '../components/monitor-performance';
@@ -19,10 +19,9 @@ import { HostDevices } from '../components/host-devices';
 import { useHostReadings } from '../components/host-readings';
 import { DeviceHistoryWorkspace, HistoryHelp } from '../components/host-device-history';
 import { HostSensorsView } from '../components/host-sensors';
-import { useCluster } from '@/desktop/cluster';
-import { ServerRack } from '@/desktop/cluster-rack';
+import { ChosenServer, useCluster } from '@/desktop/cluster';
+import { ServerCards } from '@/desktop/server-cards';
 import { useServerPath } from '@/desktop/cluster-data';
-import { ClusterOverview } from '@/desktop/cluster-view';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { RouteHeaderStatus } from '@/desktop/route-header-status';
 import { SettingsDirtyIndicator } from '@/modules/settings/pages/settings-save';
@@ -185,13 +184,16 @@ function Readings({ children, ...reading }: Reading & { children: (readings: Ret
 }
 
 export default function Monitor() {
-  const { merged } = useCluster();
-  return merged ? <ClusterOverview /> : <ServerMonitor />;
+  return (
+    <ChosenServer>
+      <ServerMonitor />
+    </ChosenServer>
+  );
 }
 
 function ServerMonitor() {
   const visible = useWindowVisible();
-  const { selectedServer, selectedId, data: cluster } = useCluster();
+  const { selectedServer, selectedId, select, data: cluster } = useCluster();
   const { preferences, commit, syncState } = useDesktopPreferences();
   const [logicalEdit, setLogicalEdit] = useState<{ checked: boolean; pending: boolean } | null>(null);
   const saveLogicalProcessors = (checked: boolean) => {
@@ -305,12 +307,7 @@ function ServerMonitor() {
                 </button>
               </div>
             ) : null}
-            <section
-              part="card"
-              className="desktop-host-overview"
-              data-multiple-servers={(cluster?.servers.length ?? 0) > 1}
-              aria-label="Current system readings"
-            >
+            <section part="card" className="desktop-host-overview" aria-label="Current system readings">
               <div className="desktop-host-overview-copy" key={selectedId}>
                 <dl part="facts" className="monitor-summary-grid" aria-busy={telemetry.isPending}>
                   <SummaryStat resource="cpu" Icon={IconCpu} label="CPU" value={cpuPercent} pending={telemetry.isPending}>
@@ -375,15 +372,6 @@ function ServerMonitor() {
                   </div>
                 </dl>
               </div>
-              {(cluster?.servers.length ?? 0) > 1 ? (
-                <div className="monitor-rack-panel">
-                  <span className="monitor-rack-label">
-                    <IconActivity size={15} aria-hidden="true" />
-                    <span className="orbis-control-label">Server selector</span>
-                  </span>
-                  <ServerRack cpu={cpuPercent} memory={memoryPercent} online={telemetry.isPending ? undefined : !telemetry.isError} />
-                </div>
-              ) : null}
             </section>
             <div className="monitor-temperature-strip">
               <dl part="facts">
@@ -636,6 +624,8 @@ function ServerMonitor() {
     ),
     sensors: () => <HostSensorsView />,
   };
+  const serverCards =
+    select && (cluster?.servers.length ?? 0) > 1 ? <ServerCards label="Server to watch" selectedId={selectedId} onSelect={select} /> : null;
   const modules = monitorSections.map(
     ({ value, label, Icon }): PageModule<MonitorSection> => ({
       id: value,
@@ -660,6 +650,7 @@ function ServerMonitor() {
       {shown ? (
         <div className="monitor-sections" data-arranged>
           <div part="page.main" className="monitor-section-panels">
+            {serverCards}
             <ShownModules
               page="monitor"
               shown={shown}
@@ -672,6 +663,7 @@ function ServerMonitor() {
         </div>
       ) : (
         <MonitorWorkspace section={section} onSection={changeSection}>
+          {serverCards}
           {monitorSections.map(({ value }) => (
             <Tabs.Content part="tab.panel" className={panelClasses[value]} key={value} value={value}>
               {panels[value]()}

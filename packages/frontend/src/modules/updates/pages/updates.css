@@ -1118,6 +1118,7 @@ p.desktop-host-package-versions {
   color: inherit;
   text-decoration: none;
 }
+.desktop-update-app-info > .desktop-update-server,
 .desktop-update-app-info > .desktop-update-theme {
   display: grid;
   flex: none;
@@ -1127,6 +1128,12 @@ p.desktop-host-package-versions {
   overflow: hidden;
   border-radius: 10px;
   background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
+}
+.desktop-updates-servers .desktop-updates-app-list {
+  margin-block-end: -0.75rem;
+}
+.desktop-update-app .desktop-update-problem {
+  color: var(--desktop-negative);
 }
 .desktop-update-theme > img {
   width: 100%;

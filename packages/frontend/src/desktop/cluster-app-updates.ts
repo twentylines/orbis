@@ -17,13 +17,5 @@ async function updateServer({ id, name }: { id: string; name: string }): Promise
   }
 }
 
-/** All servers at once, so that a silent one does not hold up the others. Shows every result as soon as it is there. */
-export async function updateAppsOn(servers: { id: string; name: string }[], show: (outcomes: Outcome[]) => void) {
-  const outcomes: Outcome[] = [];
-  await Promise.all(
-    servers.map(async (server, index) => {
-      outcomes[index] = await updateServer(server);
-      show(outcomes.filter(Boolean));
-    }),
-  );
-}
+/** All servers at once, so that a silent one does not hold up the others. */
+export const updateAppsOn = (servers: { id: string; name: string }[]) => Promise.all(servers.map(updateServer));

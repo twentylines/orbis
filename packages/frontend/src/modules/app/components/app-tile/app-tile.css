@@ -31,6 +31,7 @@
 }
 .app-tile-health .appStatus,
 .app-tile-health-warning,
+.app-tile-place,
 .app-tile-notice {
   display: inline-grid;
   grid-template-columns: 0.875rem minmax(0, 1fr);
@@ -49,4 +50,7 @@
 }
 .app-tile-health-warning {
   color: var(--desktop-negative);
+}
+.app-tile-place {
+  color: var(--desktop-muted);
 }

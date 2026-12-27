@@ -1,6 +1,7 @@
 import { Link, useLocation, useNavigate } from 'react-router';
 import { RouteHeaderToolbar } from '@/desktop/route-header-toolbar';
-import { Suspense, useRef } from 'react';
+import { Fragment, Suspense, useRef } from 'react';
+import type { MyAppsDto } from '@/api-client';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { EmptyPage } from '@/components/empty-page/empty-page';
 import type { CustomLink } from '@/types/app.types';
@@ -19,11 +20,6 @@ const addLinkDialog = createLazy(
   (module) => module.AddLinkDialog,
 );
 const AddLinkDialog = addLinkDialog.Component;
-const pairedServerApps = createLazy(
-  () => import('@/desktop/cluster-views'),
-  (module) => module.PairedServerApps,
-);
-const PairedServerApps = pairedServerApps.Component;
 const appClientConnection = createLazy(
   () => import('../components/app-client-connection/app-client-connection'),
   (module) => module.AppClientConnection,
@@ -36,12 +32,13 @@ import { BatchActionsMenu } from '../components/batch-actions-dialog/batch-actio
 import { useContainerTelemetry } from '@/desktop/containers';
 import { DockerAppsSection } from '../components/docker-apps/docker-apps';
 import { useOpenedApps } from '@/desktop/app-launcher';
-import { selectLibraryApps } from '@/desktop/app-library';
+import { selectLibraryApps, type LibraryApp } from '@/desktop/app-library';
 import { AppLibraryControls, useLibraryFilters } from '@/desktop/app-library-controls';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { useCluster, type ClusterServer } from '@/desktop/cluster';
-import { ClusterApps, preloadClusterViews } from '@/desktop/cluster-view';
-import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
+import { PairedAppTile, PairedDockerApps } from '@/desktop/paired-library-view';
+import { PairedServerNote } from '@/desktop/server-state';
+import { useOptionalCluster } from '@/desktop/cluster';
+import { useClusterApps, usePairedServers, type ClusterApp, type ClusterServerApps } from '@/desktop/paired-apps';
 import { ShownModules, useShownModules } from '@/desktop/shown-modules';
 import { appsSection, appsSections } from './apps-sections';
 import { useStorePreview } from './store-preview-context';
@@ -52,16 +49,11 @@ import { appOpeningMode, primaryAppAddress } from '@/desktop/app-opening';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useBlockedAppEmbeds } from '@/desktop/app-embedding';
 
-export default () => {
-  const cluster = useCluster();
-  useIdlePreload(preloadClusterViews, (cluster.data?.servers.length ?? 0) > 1);
-  const paired = usePairedServers();
-  if (cluster.selectedServer && !cluster.selectedServer.local) return <ClusterApps />;
-  // A member has no server switcher, so the apps of its admin server are always below its own.
-  return <LocalApps paired={cluster.merged || cluster.data?.role === 'member' ? paired : []} />;
-};
+type InstalledApp = MyAppsDto['installed'][number];
+const noApps: InstalledApp[] = [];
 
-function LocalApps({ paired }: { paired: ClusterServer[] }) {
+export default function MyApps() {
+  const cluster = useOptionalCluster()?.data;
   const { preferences } = useDesktopDisplay();
   const blockedEmbeds = useBlockedAppEmbeds();
   const { filters, change } = useLibraryFilters();
@@ -97,22 +89,40 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   const navigate = useNavigate();
   const { t } = useTranslation();
 
-  const lists = useClusterApps(paired);
-  const { installed } = apps;
+  const paired = usePairedServers();
+  const everyList = useClusterApps(paired);
+  const servers = paired.length ? [{ id: cluster?.localId ?? 'local', name: preferences.serverName }, ...paired] : [];
+  const only = servers.some(({ id }) => id === filters.server) ? filters.server : '';
+  const here = !only || only === servers[0]?.id;
+  const lists = only ? everyList.filter(({ server }) => server.id === only) : everyList;
+  const installed = here ? apps.installed : noApps;
   const categories = [
-    ...installed.flatMap(({ info }) => info.categories ?? []),
-    ...lists.flatMap(({ apps }) => apps.flatMap(({ entry }) => entry.info.categories ?? [])),
+    ...apps.installed.flatMap(({ info }) => info.categories ?? []),
+    ...everyList.flatMap(({ apps }) => apps.flatMap(({ entry }) => entry.info.categories ?? [])),
   ];
-  const { links: customLinks = [] } = links;
-  const matching = selectLibraryApps(
-    installed.map((entry) => ({
-      key: entry.info.urn,
-      name: entry.info.name,
-      categories: entry.info.categories,
-      installedAt: entry.app.createdAt * 1000,
-      searchText: entry.info.short_desc,
-      entry,
-    })),
+  const customLinks = here ? (links.links ?? []) : [];
+  const matching = selectLibraryApps<LibraryApp & ({ entry: InstalledApp } | { paired: ClusterApp; list: ClusterServerApps })>(
+    [
+      ...installed.map((entry) => ({
+        key: entry.info.urn,
+        name: entry.info.name,
+        categories: entry.info.categories,
+        installedAt: entry.app.createdAt * 1000,
+        searchText: entry.info.short_desc,
+        entry,
+      })),
+      ...lists.flatMap((list) =>
+        list.apps.map((app) => ({
+          key: app.key,
+          name: app.entry.info.name,
+          categories: app.entry.info.categories,
+          installedAt: app.entry.app.createdAt * 1000,
+          searchText: app.server.name,
+          paired: app,
+          list,
+        })),
+      ),
+    ],
     filters,
     opened,
   );
@@ -123,7 +133,7 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   );
 
   const access = usePlatformAccess();
-  const renderApp = ({ info, app, metadata }: (typeof installed)[number]) => {
+  const renderApp = ({ info, app, metadata }: InstalledApp) => {
     const versionIsIgnored = app.ignoredVersion === metadata.latestVersion;
     const updateAvailable = Number(app.version) < Number(metadata.latestVersion) && !versionIsIgnored;
 
@@ -160,6 +170,7 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
           selected={preview?.split === true && preview.selectedUrn === info.urn}
           recentlyInstalled={app.createdAt * 1000 > Date.now() - 7 * 86400000}
           docker={{ data: containers.data, stale: containers.isError }}
+          place={paired.length && !only ? preferences.serverName : undefined}
         />
       </Link>
     );
@@ -183,7 +194,8 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
     );
   };
 
-  const empty = installed.length === 0 && customLinks.length === 0 && !paired.length;
+  const total = installed.length + lists.reduce((sum, list) => sum + list.apps.length, 0);
+  const empty = total === 0 && customLinks.length === 0 && !paired.length;
   const library = (
     <div key="library" className="orbis-managed-apps">
       {empty ? null : (
@@ -207,14 +219,17 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
           </section>
         </RouteHeaderToolbar>
       )}
-      <AppLibraryControls filters={filters} change={change} categories={categories} />
+      <AppLibraryControls filters={{ ...filters, server: only }} change={change} categories={categories} servers={servers} />
       <div className="app-library-meta">
         <output className="app-library-results orbis-control-label">
-          {matching.length} of {installed.length} apps{paired.length ? ` on ${preferences.serverName}` : ''}
+          {matching.length} of {total} apps
           {matchingLinks.length ? ` · ${matchingLinks.length} links` : ''}
         </output>
         {installed.length > 1 ? <BatchActionsMenu /> : null}
       </div>
+      {lists.map((list) => (
+        <PairedServerNote key={list.server.id} list={list} />
+      ))}
       {empty ? (
         <EmptyPage
           title="No apps in the Orbis library"
@@ -241,8 +256,16 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
       ) : (
         <>
           <div className="row row-cards desktop-installed-grid" data-testid="apps-list">
-            {matching.map(({ entry }) => renderApp(entry))}
-            {!paired.length && matching.length === 0 ? (
+            {matching.map((item) =>
+              'entry' in item ? (
+                renderApp(item.entry)
+              ) : (
+                <Suspense key={item.key} fallback={null}>
+                  <PairedAppTile app={item.paired} paired={item.list.paired} place={only ? undefined : item.paired.server.name} />
+                </Suspense>
+              ),
+            )}
+            {matching.length === 0 && !lists.some(({ query }) => query?.isPending) ? (
               <p className="app-library-empty">No apps match these filters. Clear the search or choose another category.</p>
             ) : null}
           </div>
@@ -256,12 +279,16 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
       )}
     </div>
   );
-  const dockerApps = <DockerAppsSection key="docker-apps" filters={filters} target={location.hash} />;
-  const pairedApps = paired.length ? (
-    <Suspense fallback={null}>
-      <PairedServerApps lists={lists} filters={filters} />
-    </Suspense>
-  ) : null;
+  const dockerApps = (
+    <Fragment key="docker-apps">
+      {here ? <DockerAppsSection filters={filters} target={location.hash} /> : null}
+      {lists.length ? (
+        <Suspense fallback={null}>
+          <PairedDockerApps lists={lists} filters={filters} />
+        </Suspense>
+      ) : null}
+    </Fragment>
+  );
   const linkDialog = addLinkOpened ? (
     <Suspense fallback={null}>
       <AddLinkDialog anchor={linkAnchor} isOpen={addLinkDisclosure.isOpen} onClose={() => addLinkDisclosure.close()} />
@@ -269,7 +296,8 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   ) : null;
 
   if (shown) {
-    const parts = { library, docker: dockerApps, paired: pairedApps };
+    // The apps of paired servers stand between the own ones, also for a theme that once placed them alone.
+    const parts = { library, docker: dockerApps, paired: null };
     return (
       <>
         <ShownModules
@@ -292,9 +320,8 @@ function LocalApps({ paired }: { paired: ClusterServer[] }) {
   }
 
   return (
-    <div className={clsx('orbis-app-library', { 'is-empty': !paired.length && installed.length === 0 })}>
-      {!paired.length && installed.length === 0 ? [dockerApps, library] : [library, dockerApps]}
-      {pairedApps}
+    <div className={clsx('orbis-app-library', { 'is-empty': !paired.length && total === 0 })}>
+      {!paired.length && total === 0 ? [dockerApps, library] : [library, dockerApps]}
       {linkDialog}
     </div>
   );

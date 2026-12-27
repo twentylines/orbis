@@ -12,8 +12,6 @@ import { RefreshAppStoresButton } from '@/components/refresh-app-stores/refresh-
 import { Input } from '@/components/ui/Input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
-import { useCluster } from '@/desktop/cluster';
-import { ClusterStore } from '@/desktop/cluster-view';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { DelayedRouteLoading } from '@/desktop/route-loading';
 import { useInfiniteScroll } from '@/lib/hooks/use-infinite-scroll';
@@ -45,12 +43,6 @@ import { catalogueInstallAllowed } from '../helpers/catalogue-compatibility';
 export const AppStorePageSuspense = () => <DelayedRouteLoading label="Loading app catalogue…" />;
 
 export default function AppStorePage() {
-  const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterStore />;
-  return <StoreModules />;
-}
-
-function StoreModules() {
   const { t } = useTranslation();
   const location = useLocation();
   const navigate = useNavigate();

@@ -1,0 +1,115 @@
+.server-cards.orbis-selection-group {
+  --orbis-selection-radius: 18px;
+  --orbis-selection-fill: color-mix(in srgb, var(--desktop-accent) 17%, var(--desktop-content-fill, var(--desktop-surface)));
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 256px), 1fr));
+  gap: 12px;
+  min-width: 0;
+}
+.server-cards .orbis-selection-background {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+}
+body[data-has-orbis-theme] .server-cards > .server-card {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 80px;
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--desktop-ink) 6%, var(--desktop-content-fill, var(--desktop-surface)));
+  box-shadow: inset 0 0 0 1px var(--desktop-line);
+  color: var(--desktop-ink);
+  font: inherit;
+  text-align: start;
+  transition: background 160ms ease;
+}
+body[data-has-orbis-theme] .server-cards[data-selection-ready="true"] > .server-card[data-selection-active="true"] {
+  background: transparent;
+  box-shadow: none;
+}
+body[data-has-orbis-theme] .server-cards > .server-card:hover:not([data-selection-active="true"], :disabled) {
+  background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-content-fill, var(--desktop-surface)));
+}
+body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 2px;
+}
+.server-card > svg {
+  color: var(--desktop-muted);
+}
+.server-card[data-selection-active="true"] > svg {
+  color: var(--desktop-accent);
+}
+.server-card-copy {
+  display: grid;
+  min-width: 0;
+}
+.server-card-copy strong {
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.server-card small {
+  color: var(--desktop-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.server-gauge {
+  display: grid;
+  grid-template-rows: 38px auto;
+  justify-items: center;
+  align-items: center;
+  gap: 2px;
+  min-width: 46px;
+}
+.server-gauge > svg,
+.server-gauge > b {
+  grid-area: 1 / 1;
+}
+.server-gauge > svg {
+  width: 38px;
+  height: 38px;
+  rotate: -90deg;
+}
+.server-gauge circle {
+  fill: none;
+  stroke: color-mix(in srgb, var(--desktop-ink) 13%, transparent);
+  stroke-width: 3;
+}
+.server-gauge circle + circle {
+  stroke: var(--desktop-accent);
+  stroke-dasharray: 100;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 900ms cubic-bezier(0.3, 1.3, 0.5, 1);
+}
+.server-gauge circle[data-empty="true"] {
+  stroke: transparent;
+}
+.server-gauge[data-high="true"] circle + circle {
+  stroke: var(--desktop-negative);
+}
+.server-gauge > b {
+  font-size: 0.75rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+.server-card[data-away] .server-gauge {
+  opacity: 0.45;
+}
+@media (prefers-reduced-motion: reduce) {
+  .server-gauge circle + circle {
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .server-gauge circle + circle {
+    stroke: CanvasText;
+  }
+}

@@ -1,7 +1,7 @@
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import type { AppInfo, AppStatus as AppStatusType } from '@/types/app.types';
-import { IconAlertCircle, IconDownload, IconRotateClockwise, IconSparkles } from '@tabler/icons-react';
+import { IconAlertCircle, IconDownload, IconRotateClockwise, IconServer, IconSparkles } from '@tabler/icons-react';
 import { memo } from 'react';
 import { appHealthSnapshot, sameAppHealth, displayedAppStatus, appMark } from '@/desktop/container-health';
 import { useTranslation } from 'react-i18next';
@@ -21,11 +21,27 @@ type AppTileProps = {
   recentlyInstalled?: boolean;
   opensInTab?: boolean;
   selected?: boolean;
+  /** The paired server this app runs on. */
+  place?: string;
+  /** That server does not answer, so this is what it last said. */
+  away?: boolean;
   docker?: { data?: ContainerTelemetry; stale: boolean };
 };
 
 export const AppTile = memo(
-  function AppTile({ info, logoUrl, status, updateAvailable, pendingRestart, recentlyInstalled, opensInTab, selected, docker }: AppTileProps) {
+  function AppTile({
+    info,
+    logoUrl,
+    status,
+    updateAvailable,
+    pendingRestart,
+    recentlyInstalled,
+    opensInTab,
+    selected,
+    place,
+    away,
+    docker,
+  }: AppTileProps) {
     const { t } = useTranslation();
     const health = appHealthSnapshot(docker?.data, info.urn, docker?.stale);
 
@@ -68,6 +84,12 @@ export const AppTile = memo(
               ) : (
                 <AppStatus status={shown} mark={mark} />
               )}
+              {place ? (
+                <span part="app.detail" className="app-tile-place">
+                  <IconServer size={14} aria-hidden="true" />
+                  <span className="orbis-control-label">{away ? `${place}, offline` : place}</span>
+                </span>
+              ) : null}
             </div>
             {notice ? (
               <span part="status" className="app-tile-notice">
@@ -91,6 +113,8 @@ export const AppTile = memo(
     a.recentlyInstalled === b.recentlyInstalled &&
     a.opensInTab === b.opensInTab &&
     a.selected === b.selected &&
+    a.place === b.place &&
+    a.away === b.away &&
     Boolean(a.docker) === Boolean(b.docker) &&
     sameAppHealth(appHealthSnapshot(a.docker?.data, a.info.urn, a.docker?.stale), appHealthSnapshot(b.docker?.data, b.info.urn, b.docker?.stale)),
 );

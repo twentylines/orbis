@@ -82,6 +82,9 @@
 .desktop-monitor .orbis-selection-group:not(.monitor-section-tab-track) .orbis-selection-background {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 28%, transparent);
 }
+.monitor-section-panels > .server-cards {
+  margin-bottom: 24px;
+}
 .monitor-page-heading {
   gap: 16px 24px;
   margin-bottom: 24px;
@@ -99,8 +102,7 @@
 }
 .desktop-host-overview {
   display: grid;
-  grid-template-columns: minmax(0, 1.7fr) minmax(260px, 0.8fr);
-  align-items: stretch;
+  grid-template-columns: minmax(0, 1fr);
   gap: 24px;
   margin-bottom: 28px;
 }
@@ -228,35 +230,19 @@
   font-variant-numeric: tabular-nums;
   line-height: 1.5;
 }
-.monitor-rack-panel,
 .monitor-summary-stat {
   display: flex;
   flex-direction: column;
   min-width: 0;
   border: 1px solid var(--desktop-line);
 }
-.monitor-rack-panel {
-  justify-content: center;
-  padding: 20px 8px;
-  border-radius: 15px;
-  background: color-mix(in srgb, var(--desktop-preset-tint) 9%, var(--desktop-surface));
-}
 .monitor-summary-stat .monitor-summary-detail,
 .monitor-summary-stat .monitor-summary-interface,
-.monitor-rack-label,
 .desktop-monitor-live-status {
   display: flex;
   align-items: center;
   color: var(--desktop-muted);
   font-size: 0.75rem;
-}
-.monitor-rack-label {
-  justify-content: center;
-  gap: 8px;
-  padding-inline: 16px;
-}
-.monitor-rack-panel .cluster-rack {
-  padding-block: 4px;
 }
 .desktop-monitor-live-status {
   gap: 9px;
@@ -408,14 +394,6 @@
 .desktop-network .desktop-telemetry-pair:first-of-type,
 .desktop-network small {
   margin-top: 9px;
-}
-@container (max-width: 1050px) {
-  .desktop-host-overview {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .monitor-rack-panel {
-    max-width: 100%;
-  }
 }
 @container (max-width: 900px) {
   .desktop-telemetry-grid {
@@ -831,9 +809,6 @@
 }
 
 /* One content scroller keeps the navigation and dock clear on desktop. */
-.desktop-host-overview[data-multiple-servers="false"] {
-  grid-template-columns: minmax(0, 1fr);
-}
 .monitor-summary-stat {
   --monitor-summary-radius: 13px;
   position: relative;

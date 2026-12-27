@@ -21,8 +21,8 @@ vi.mock('./cluster', () => ({
     },
   }),
 }));
-vi.mock('./cluster-rack', () => ({
-  ServerSelector: ({ onSelect }: { onSelect: (id: string) => void }) => (
+vi.mock('./server-cards', () => ({
+  ServerCards: ({ onSelect }: { onSelect: (id: string) => void }) => (
     <button type="button" onClick={() => onSelect('second')}>
       Take Styx
     </button>

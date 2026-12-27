@@ -62,7 +62,6 @@ test.each([undefined, false, true])('the top bar offers only a verified compatib
                 data: undefined,
                 selectedId: 'local',
                 selectedServer: undefined,
-                merged: false,
                 select: () => undefined,
                 isPending: false,
                 isError: false,

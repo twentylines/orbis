@@ -20,8 +20,6 @@ import { useQuery } from '@tanstack/react-query';
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import './dashboard.css';
-import { useCluster } from '@/desktop/cluster';
-import { ClusterHome } from '@/desktop/cluster-view';
 import { HomeAppTile } from '@/desktop/home-app-tile';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { pairedPinIsGone, useClusterApps, usePairedServers } from '@/desktop/paired-apps';
@@ -59,12 +57,6 @@ type Editing = {
 };
 
 export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
-  const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterHome />;
-  return <LocalDashboard focusOnMount={focusOnMount} />;
-}
-
-function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const openApp = useAppLauncher();
   const arrangement = usePageArrangement('home');
   const access = usePlatformAccess();
@@ -115,9 +107,11 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const containers = useContainerTelemetry(statusVisible ? 'home' : 'health', true, containerHealthView);
   const tasks = useTasks();
 
-  const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
   const cluster = useContext(ClusterContext);
-  const pairedLists = useClusterApps(usePairedServers(), { needed: pairedPins || editing });
+  // Whoever may manage the other servers has their apps beside the own ones. A member shows what is pinned of its main server.
+  const sharesApps = workspace.showAllApps && cluster?.data?.role === 'admin';
+  const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
+  const pairedLists = useClusterApps(usePairedServers(), { needed: sharesApps || pairedPins || editing });
   const pairedApps = new Map(pairedLists.flatMap(({ apps }) => apps).map((app) => [app.key, app]));
 
   const { installed, running, attentionApps } = useMemo(() => {
@@ -150,9 +144,12 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
   const activeTasks = tasks.data?.tasks.filter(taskIsActive) ?? [];
 
   const pinned = new Set(workspace.pinnedApps);
-  // Apps of paired servers appear on this Home only when they are pinned.
+  const sharedApps = sharesApps ? [...pairedApps.values()].filter(({ entry }) => entry.info.available) : [];
   const homeIds = homeApps(
-    [...installed.map(({ info }) => info.urn), ...[...pairedApps.keys()].filter((key) => pinned.has(key))].map((urn) => ({ info: { urn } })),
+    [
+      ...installed.map(({ info }) => info.urn),
+      ...[...pairedApps.values()].filter((app) => pinned.has(app.key) || sharedApps.includes(app)).map(({ key }) => key),
+    ].map((urn) => ({ info: { urn } })),
     workspace.pinnedApps,
     workspace.showAllApps,
   ).map(({ info }) => info.urn);
@@ -230,7 +227,10 @@ function LocalDashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
     applications: (
       <section className="workspace-apps" aria-labelledby="workspace-apps-title">
         <div className="workspace-section-heading">
-          <HomeApplicationsHeading installed={apps.data ? installed.length : undefined} running={running} />
+          <HomeApplicationsHeading
+            installed={apps.data ? installed.length + sharedApps.length : undefined}
+            running={running + sharedApps.filter(({ entry, stale }) => !stale && entry.app.status === 'running').length}
+          />
           <div className="workspace-home-app-actions">
             <Link to="/apps">View all</Link>
           </div>

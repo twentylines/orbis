@@ -1,3 +1,6 @@
+.cluster-install-servers {
+  margin-bottom: 24px;
+}
 .cluster-install-target {
   display: flex;
   align-items: center;

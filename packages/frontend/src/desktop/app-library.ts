@@ -1,6 +1,6 @@
 import { createSearchMatcher } from '@runtipi/common/search';
 export type LibrarySort = 'az' | 'za' | 'opened' | 'installed';
-export type LibraryFilters = { search: string; category: string; sort: LibrarySort };
+export type LibraryFilters = { search: string; category: string; sort: LibrarySort /** Only the apps of this server. */; server?: string };
 export type LibraryApp = { key: string; name: string; categories?: readonly string[]; installedAt?: number; searchText?: string };
 export type OpenedApps = Record<string, number>;
 
@@ -19,7 +19,8 @@ export function selectLibraryApps<T extends LibraryApp>(apps: readonly T[], filt
     .sort((a, b) => {
       const relevance = search ? (scores.get(b) ?? 0) - (scores.get(a) ?? 0) : 0;
       if (relevance) return relevance;
-      const alphabetical = names.compare(a.name, b.name) || names.compare(a.key, b.key);
+      // The app of this server comes before the same one of a paired server, whose key names that server first.
+      const alphabetical = names.compare(a.name, b.name) || Number(a.key.includes('/')) - Number(b.key.includes('/')) || names.compare(a.key, b.key);
       if (filters.sort === 'za') return -alphabetical;
       if (filters.sort === 'installed') return installedTime(b) - installedTime(a) || alphabetical;
       if (filters.sort === 'opened') return (opened[b.key] ?? 0) - (opened[a.key] ?? 0) || alphabetical;

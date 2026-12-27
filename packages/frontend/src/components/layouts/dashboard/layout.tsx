@@ -34,7 +34,7 @@ import { useDockInUse } from '@/desktop/dock-tools';
 import { useDockSectionMenu } from '@/desktop/dock-sections';
 import { usePageScrollRestoration } from '@/desktop/page-scroll';
 import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/desktop/window-viewport';
-import { ClusterConnection, ClusterProvider, ClusterServerLabel, ClusterSwitcher } from '@/desktop/cluster';
+import { ClusterConnection, ClusterProvider, ClusterServerLabel } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
 import { TailscaleAccessControl } from '@/desktop/tailscale-control';
 import { IconApps, IconLogout, IconMoon, IconPencil, IconPlus, IconSearch, IconSun } from '@tabler/icons-react';
@@ -337,7 +337,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                     connection: (
                       <>
                         <ClusterConnection />
-                        <ClusterSwitcher />
                         <TailscaleAccessControl />
                       </>
                     ),

@@ -7,7 +7,7 @@ import { taskProgressLabel } from '@runtipi/common/schemas/task-labels';
 import { taskIsActive } from '@/desktop/tasks';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router';
 
 type InstalledApp = GetInstalledAppsResponse['installed'][number];
@@ -32,7 +32,18 @@ export function applicationUpdateStatus(item: InstalledApp, task: TaskRecord | u
   return submitting ? 'Submitting update' : undefined;
 }
 
-export function ApplicationUpdateRow({ item, status, operator }: { item: InstalledApp; status?: string; operator: boolean }) {
+export function ApplicationUpdateRow({
+  item,
+  status,
+  operator,
+  place,
+}: {
+  item: InstalledApp;
+  status?: string;
+  operator: boolean;
+  /** The server it is on, when apps of several servers are listed. */
+  place?: ReactNode;
+}) {
   const reduced = useReducedMotion();
   const present = useIsPresent();
   const { app, info, metadata } = item;
@@ -58,6 +69,7 @@ export function ApplicationUpdateRow({ item, status, operator }: { item: Install
           <small part="list.item.detail">
             Version {app.version}
             {isAppUpdateAvailable(item) ? ` to ${metadata.latestVersion}` : ''}
+            {place ? <> · {place}</> : null}
           </small>
           {status ? (
             <output part="status" data-status="busy" className="desktop-update-app-progress">

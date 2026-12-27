@@ -22,7 +22,7 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { useAppWindowArea } from '@/desktop/app-window-area';
-import { ClusterConnection, ClusterProvider, ClusterSwitcher } from '@/desktop/cluster';
+import { ClusterConnection, ClusterProvider } from '@/desktop/cluster';
 import { CommandSearch } from '@/desktop/command-search';
 import { confirmDiscard } from '@/desktop/confirmation';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
@@ -349,7 +349,6 @@ function Taskbar({ workspace, disabled, onLogout }: { workspace: PageWorkspace; 
         <DesktopTaskLink />
         <CommandSearch />
         <ClusterConnection />
-        <ClusterSwitcher />
         <button type="button" aria-label="Log out" disabled={disabled} onClick={onLogout}>
           <IconLogout size={18} aria-hidden="true" />
         </button>

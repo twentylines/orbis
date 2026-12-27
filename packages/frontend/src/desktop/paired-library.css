@@ -1,0 +1,37 @@
+.paired-docker-apps {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  margin-top: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--desktop-line);
+}
+.paired-docker-apps h2 {
+  margin: 0;
+  font-size: 1rem;
+}
+.desktop-installed-grid > .paired-app-tile.app-link {
+  position: relative;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.desktop .desktop-installed-grid > .paired-app-tile > .app-link {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  padding: 0;
+}
+.paired-app-tile > .app-link > .app-tile {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.paired-docker-icon {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--app-logo-size, 60px);
+  height: var(--app-logo-size, 60px);
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--desktop-preset-tint) 22%, var(--desktop-surface));
+  color: var(--desktop-accent);
+}

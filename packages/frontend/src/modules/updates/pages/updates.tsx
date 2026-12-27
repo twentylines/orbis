@@ -44,8 +44,8 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState 
 import { Link, useLocation, useNavigate } from 'react-router';
 import '@/modules/app/components/app-form-confirm.css';
 import './updates.css';
-import { useCluster } from '@/desktop/cluster';
-import { ClusterUpdates } from '@/desktop/cluster-updates';
+import { ClusterServerLabel } from '@/desktop/cluster';
+import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from './paired-updates';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
 import { UpdateTerminal } from './update-terminal';
 import { SystemUpdateActivity, SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
@@ -90,12 +90,6 @@ function packageSources(sources: HostPackage['sources']): string {
   return [...new Set(labels)].join(', ') || 'Repository unavailable';
 }
 
-export default function Updates() {
-  const cluster = useCluster();
-  if (cluster.merged || (cluster.selectedServer && !cluster.selectedServer.local)) return <ClusterUpdates />;
-  return <LocalUpdates />;
-}
-
 export async function checkUpdateSources(
   pending: { current: boolean },
   {
@@ -122,7 +116,7 @@ export async function checkUpdateSources(
   }
 }
 
-function LocalUpdates() {
+export default function Updates() {
   usePreloadedMarkdown();
   const tabsId = useId();
   const location = useLocation();
@@ -265,7 +259,8 @@ function LocalUpdates() {
   });
   const themeUpdates = useThemeUpdates();
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
-  const count = available.length + themeUpdates.length;
+  const paired = usePairedUpdates();
+  const count = available.length + themeUpdates.length + paired.appsAvailable;
   const buildWarning =
     latest?.installedStatus === 'critical'
       ? 'Critical vulnerability'
@@ -455,6 +450,7 @@ function LocalUpdates() {
           build.refetch(),
           apps.refetch(),
           checkThemeUpdates(queryClient),
+          paired.refetch(),
           ...(appsInView ? [appTasks.refetch()] : []),
         ]),
       checkSystem,
@@ -508,6 +504,9 @@ function LocalUpdates() {
     }
   }, [packageJob.data?.job?.id, packageJob.data?.job?.kind, packageJobState, systemPackages.refetch, host.refetch, queryClient]);
 
+  const otherServers = (
+    <PairedOrbisUpdates updates={paired} updateHere={canPlan && !checkingCore && !coreUpdatePending && !reviewing ? downloadCore : undefined} />
+  );
   const pieces: Record<UpdateSection, Pick<PageModule, 'Icon' | 'render'> & { available?: boolean }> = {
     apps: {
       Icon: IconPackage,
@@ -538,7 +537,14 @@ function LocalUpdates() {
               <Link part="button" className="desktop-update-action secondary" to="/apps">
                 Manage applications
               </Link>
-              {!apps.isError && available.length > 0 && user.operator ? <UpdateAllButton /> : null}
+              {user.operator && !apps.isError && available.length + paired.appsAvailable > 0 ? (
+                <UpdateAllButton
+                  here={available.length > 0}
+                  servers={paired.servers.filter(({ id }) =>
+                    paired.apps.some(({ server, item }) => server.id === id && item.app.status !== 'updating'),
+                  )}
+                />
+              ) : null}
             </div>
           </div>
           {apps.isPending ? (
@@ -564,11 +570,22 @@ function LocalUpdates() {
               Checking application update activity…
             </p>
           ) : null}
-          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length + themeUpdates.length === 0 ? <p part="empty">Up to date</p> : null}
+          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length + paired.apps.length + themeUpdates.length === 0 ? (
+            <p part="empty">Up to date</p>
+          ) : null}
           <ul part="list" className="desktop-updates-app-list">
             <AnimatePresence initial={false}>
               {appRows.map(({ item, status }) => (
-                <ApplicationUpdateRow key={item.info.urn} item={item} status={status} operator={user.operator === true} />
+                <ApplicationUpdateRow
+                  key={item.info.urn}
+                  item={item}
+                  status={status}
+                  operator={user.operator === true}
+                  place={paired.apps.length ? <ClusterServerLabel /> : undefined}
+                />
+              ))}
+              {paired.apps.map((row) => (
+                <PairedAppUpdateRow key={`${row.server.id}/${row.item.info.urn}`} {...row} />
               ))}
               {themeUpdates.map((theme) => (
                 <ThemeUpdateRow key={`theme ${theme.id}`} theme={theme} />
@@ -581,213 +598,224 @@ function LocalUpdates() {
     orbis: {
       Icon: IconVersions,
       render: () => (
-        <section part="card" className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby={`${tabsId}-orbis-title`}>
-          <div className="desktop-updates-product">
-            <div className="desktop-updates-card-head desktop-updates-product-head">
-              <h2 part="card.title" id={`${tabsId}-orbis-title`}>
-                Orbis
-              </h2>
-              {build.data && !build.isError ? (
-                <>
-                  <p>
-                    Installed <strong>{orbisName(build.data.version)}</strong>
-                  </p>
-                  {build.data.internalBuild ? <p className="desktop-build-number">Internal {build.data.internalBuild}</p> : null}
-                  {orbisBuildNumber(build.data.version) ? <p className="desktop-build-number">{formatOrbisVersion(build.data.version)}</p> : null}
-                </>
-              ) : null}
-              {build.isPending ? (
-                <output part="status" data-status="busy">
-                  Reading installed version…
-                </output>
-              ) : null}
-              {build.isError ? (
-                <p part="notice" data-level="error" role="alert">
-                  The installed version could not be loaded.
-                </p>
-              ) : null}
-            </div>
-            <div className="desktop-updates-product-content">
-              {lastCoreReview?.status === 'error' ? (
-                <p part="notice" data-level="error" role="alert">
-                  Check for updates again to review this release.
-                </p>
-              ) : null}
-              <div className="desktop-update-summary">
-                <div aria-live="polite">
-                  {latest ? (
+        <>
+          <section part="card" className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby={`${tabsId}-orbis-title`}>
+            <div className="desktop-updates-product">
+              <div className="desktop-updates-card-head desktop-updates-product-head">
+                <h2 part="card.title" id={`${tabsId}-orbis-title`}>
+                  Orbis
+                </h2>
+                {build.data && !build.isError ? (
+                  <>
                     <p>
-                      {canPlan ? (
-                        <>
-                          Update available <strong>{orbisName(latest.tag)}</strong>
-                        </>
-                      ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
-                        'Up to date'
-                      ) : (
-                        <>
-                          Latest release <strong>{orbisName(latest.tag)}</strong>
-                        </>
-                      )}
+                      Installed <strong>{orbisName(build.data.version)}</strong>
                     </p>
-                  ) : null}
-                  {orbisUpdateAvailable && eligibility.isLoading ? (
-                    <output part="status" data-status="busy">
-                      Checking release compatibility…
-                    </output>
-                  ) : null}
-                  {orbisUpdateAvailable && hostUpdateBlocked && !eligibility.isError ? (
-                    <p>This release requires a supported Orbis Host updater.</p>
-                  ) : null}
-                  {orbisUpdateAvailable && eligibility.isError ? (
-                    <p part="notice" data-level="error" role="alert">
-                      Could not verify update compatibility. Check for updates again.
-                    </p>
-                  ) : null}
+                    {build.data.internalBuild ? <p className="desktop-build-number">Internal {build.data.internalBuild}</p> : null}
+                    {orbisBuildNumber(build.data.version) ? <p className="desktop-build-number">{formatOrbisVersion(build.data.version)}</p> : null}
+                  </>
+                ) : null}
+                {build.isPending ? (
+                  <output part="status" data-status="busy">
+                    Reading installed version…
+                  </output>
+                ) : null}
+                {build.isError ? (
+                  <p part="notice" data-level="error" role="alert">
+                    The installed version could not be loaded.
+                  </p>
+                ) : null}
+              </div>
+              <div className="desktop-updates-product-content">
+                {lastCoreReview?.status === 'error' ? (
+                  <p part="notice" data-level="error" role="alert">
+                    Check for updates again to review this release.
+                  </p>
+                ) : null}
+                <div className="desktop-update-summary">
+                  <div aria-live="polite">
+                    {latest ? (
+                      <p>
+                        {canPlan ? (
+                          <>
+                            Update available <strong>{orbisName(latest.tag)}</strong>
+                          </>
+                        ) : !buildWarning && !orbisUpdateAvailable && build.data?.version === latest.tag && !build.isError ? (
+                          'Up to date'
+                        ) : (
+                          <>
+                            Latest release <strong>{orbisName(latest.tag)}</strong>
+                          </>
+                        )}
+                      </p>
+                    ) : null}
+                    {orbisUpdateAvailable && eligibility.isLoading ? (
+                      <output part="status" data-status="busy">
+                        Checking release compatibility…
+                      </output>
+                    ) : null}
+                    {orbisUpdateAvailable && hostUpdateBlocked && !eligibility.isError ? (
+                      <p>This release requires a supported Orbis Host updater.</p>
+                    ) : null}
+                    {orbisUpdateAvailable && eligibility.isError ? (
+                      <p part="notice" data-level="error" role="alert">
+                        Could not verify update compatibility. Check for updates again.
+                      </p>
+                    ) : null}
+                  </div>
+                  <UpdateDownloadButton
+                    aria-label="Update"
+                    aria-expanded={Boolean(reviewing)}
+                    available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
+                    busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
+                    disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
+                    ref={inView('orbis') ? install?.setButton : undefined}
+                    onClick={downloadCore}
+                  />
                 </div>
-                <UpdateDownloadButton
-                  aria-label="Update"
-                  aria-expanded={Boolean(reviewing)}
-                  available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
-                  busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
-                  disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
-                  ref={inView('orbis') ? install?.setButton : undefined}
-                  onClick={downloadCore}
-                />
-              </div>
-              <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
-                {channels.isError ? (
-                  <p part="notice" data-level="error" role="alert">
-                    {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release information is
-                    hidden until status recovers.
-                  </p>
-                ) : null}
-                {channels.data && !channels.isError && releases.isError ? (
-                  <p part="notice" data-level="error" role="alert">
-                    {orbisReleaseErrorMessage(
-                      releases.error,
-                      'Published Orbis releases could not be checked. No current or latest release is shown.',
-                    )}
-                  </p>
-                ) : null}
-                {channels.data && !channels.isError && releases.data?.length === 0 ? <p>No published Orbis releases.</p> : null}
-              </div>
-            </div>
-            <div className="desktop-updates-artwork" data-brand="orbis" aria-hidden="true">
-              <OrbisLogo size={80} plain />
-            </div>
-          </div>
-          {buildWarning && !jobBusy && !activeWatch ? (
-            <div part="notice" data-level="warning" className="desktop-critical-update" role="note" aria-label={buildWarning}>
-              <IconAlertTriangle part="notice.icon" size={22} aria-hidden="true" />
-              <div>
-                <strong part="notice.title">{buildWarning}</strong>
-                {latest?.installedStatus === 'critical' ? (
-                  <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
-                ) : null}
-                {latest?.installedStatus === 'deprecated' ? (
-                  <p>
-                    Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
-                    <a part="link" href="https://github.com/twentylines/orbis#install">
-                      CLI installer
-                    </a>
-                    .
-                  </p>
-                ) : null}
-                {latest?.priority === 'critical' && orbisUpdateAvailable ? <p>This release includes security fixes.</p> : null}
-              </div>
-            </div>
-          ) : null}
-          {user?.operator !== true ? (
-            <p part="notice" className="desktop-update-note">
-              Sign in with an administrator account to update Orbis.
-            </p>
-          ) : null}
-          {user?.operator === true && host.isPending ? (
-            <p part="notice" className="desktop-update-note">
-              Connecting to Orbis Host…
-            </p>
-          ) : null}
-          {host.isError ? (
-            <output part="notice" className="desktop-update-note">
-              {restarting ? watch.message : 'Connecting to Orbis Host…'}
-            </output>
-          ) : null}
-          {host.data && !host.data.available ? (
-            <p part="notice" className="desktop-update-note">
-              {restarting ? watch.message : host.data.reason || 'Host service disconnected. Connect it before updating Orbis.'}
-            </p>
-          ) : null}
-          {host.data?.available && !host.data.enrolled ? (
-            <p part="notice" className="desktop-update-note">
-              This installation is not enrolled for host updates.
-            </p>
-          ) : null}
-          {host.data?.available && host.data.enrolled && !host.data.imageMatches ? (
-            <p part="notice" data-level="error" className="desktop-update-note" role="alert">
-              {host.data.imageState === 'unknown' ? (
-                'Orbis Host could not check the installed version. Updates continue once Docker answers.'
-              ) : (
-                <>
-                  The running dashboard is not the version that was installed. On the server, run <code part="code">orbis install</code> to repair it
-                  before updating. Your data stays.
-                </>
-              )}
-            </p>
-          ) : null}
-          {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
-            <section part="notice" className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
-              <strong part="notice.title">
-                {job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}
-              </strong>
-              <span part="notice.text">{job.message || corePhase || (jobBusy ? 'Orbis will reopen automatically.' : job.state)}</span>
-              {jobBusy && job.download && (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
-                <UpdateDownloadProgress value={job.download} />
-              ) : null}
-              {job.state === 'interrupted' ? (
-                <button part="button" type="button" disabled={recover.isPending} onClick={() => recover.mutate(job.id)}>
-                  {recover.isPending ? 'Starting recovery…' : job.backupPolicy === 'none' ? 'Recover interrupted update' : 'Restore previous release'}
-                </button>
-              ) : null}
-            </section>
-          ) : null}
-          {showWatch ? (
-            <section part="notice" className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
-              <strong part="notice.title">{coreUpdateTitle(showWatch.phase, showWatch.operation)}</strong>
-              <span part="notice.text">{showWatch.message}</span>
-            </section>
-          ) : null}
-          <div className="core-install-space" data-expanded={Boolean(!showWatch && initialisingCore)} inert={Boolean(showWatch || !initialisingCore)}>
-            <div>
-              <div className="core-install-card" ref={inView('orbis') ? install?.setSlot : undefined}>
-                <AnimatePresence initial={false}>
-                  {!showWatch && initialisingCore && (!reviewing || Boolean(transfer)) ? (
-                    <motion.div className="core-install-readout" exit={{ opacity: 0 }} transition={{ duration: 0.46 }}>
-                      {(checkingCore || reviewing) && transfer ? (
-                        <UpdateDownloadProgress value={transfer} verified={reviewing} />
-                      ) : (
-                        <section aria-label="Orbis update status" aria-live="polite">
-                          <strong>{checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
-                        </section>
-                      )}
-                    </motion.div>
+                <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
+                  {channels.isError ? (
+                    <p part="notice" data-level="error" role="alert">
+                      {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release information is
+                      hidden until status recovers.
+                    </p>
                   ) : null}
-                </AnimatePresence>
+                  {channels.data && !channels.isError && releases.isError ? (
+                    <p part="notice" data-level="error" role="alert">
+                      {orbisReleaseErrorMessage(
+                        releases.error,
+                        'Published Orbis releases could not be checked. No current or latest release is shown.',
+                      )}
+                    </p>
+                  ) : null}
+                  {channels.data && !channels.isError && releases.data?.length === 0 ? <p>No published Orbis releases.</p> : null}
+                </div>
+              </div>
+              <div className="desktop-updates-artwork" data-brand="orbis" aria-hidden="true">
+                <OrbisLogo size={80} plain />
               </div>
             </div>
-          </div>
-          {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
-            <p part="notice" data-level="error" className="desktop-update-note" role="alert">
-              {updateRequestRejected(lastCoreUpdate.error)
-                ? lastCoreUpdate.error?.message
-                : 'Orbis is checking whether the update started. Check the update status before retrying.'}
-            </p>
-          ) : null}
-          {recover.isError ? (
-            <p part="notice" data-level="error" className="desktop-update-note" role="alert">
-              {updateRequestRejected(recover.error) ? recover.error.message : 'Check the latest recovery status in Settings under About.'}
-            </p>
-          ) : null}
-        </section>
+            {buildWarning && !jobBusy && !activeWatch ? (
+              <div part="notice" data-level="warning" className="desktop-critical-update" role="note" aria-label={buildWarning}>
+                <IconAlertTriangle part="notice.icon" size={22} aria-hidden="true" />
+                <div>
+                  <strong part="notice.title">{buildWarning}</strong>
+                  {latest?.installedStatus === 'critical' ? (
+                    <p>This build has a critical vulnerability. Install a fixed release as soon as it is available.</p>
+                  ) : null}
+                  {latest?.installedStatus === 'deprecated' ? (
+                    <p>
+                      Updates may fail on this build. Back up your data before updating. If needed, use the{' '}
+                      <a part="link" href="https://github.com/twentylines/orbis#install">
+                        CLI installer
+                      </a>
+                      .
+                    </p>
+                  ) : null}
+                  {latest?.priority === 'critical' && orbisUpdateAvailable ? <p>This release includes security fixes.</p> : null}
+                </div>
+              </div>
+            ) : null}
+            {user?.operator !== true ? (
+              <p part="notice" className="desktop-update-note">
+                Sign in with an administrator account to update Orbis.
+              </p>
+            ) : null}
+            {user?.operator === true && host.isPending ? (
+              <p part="notice" className="desktop-update-note">
+                Connecting to Orbis Host…
+              </p>
+            ) : null}
+            {host.isError ? (
+              <output part="notice" className="desktop-update-note">
+                {restarting ? watch.message : 'Connecting to Orbis Host…'}
+              </output>
+            ) : null}
+            {host.data && !host.data.available ? (
+              <p part="notice" className="desktop-update-note">
+                {restarting ? watch.message : host.data.reason || 'Host service disconnected. Connect it before updating Orbis.'}
+              </p>
+            ) : null}
+            {host.data?.available && !host.data.enrolled ? (
+              <p part="notice" className="desktop-update-note">
+                This installation is not enrolled for host updates.
+              </p>
+            ) : null}
+            {host.data?.available && host.data.enrolled && !host.data.imageMatches ? (
+              <p part="notice" data-level="error" className="desktop-update-note" role="alert">
+                {host.data.imageState === 'unknown' ? (
+                  'Orbis Host could not check the installed version. Updates continue once Docker answers.'
+                ) : (
+                  <>
+                    The running dashboard is not the version that was installed. On the server, run <code part="code">orbis install</code> to repair
+                    it before updating. Your data stays.
+                  </>
+                )}
+              </p>
+            ) : null}
+            {!closing && job && job.state !== 'complete' && !initialisingCore && !showWatch ? (
+              <section part="notice" className={`desktop-update-job ${jobBusy ? 'is-busy' : ''}`} aria-label="Orbis update status" aria-live="polite">
+                <strong part="notice.title">
+                  {job.state === 'running' ? 'Installing Orbis' : job.state === 'recovering' ? 'Recovering Orbis' : 'Last update'}
+                </strong>
+                <span part="notice.text">{job.message || corePhase || (jobBusy ? 'Orbis will reopen automatically.' : job.state)}</span>
+                {jobBusy && job.download && (job.phase === 'downloading' || (job.phase === 'installing' && job.download.phase === 'extracting')) ? (
+                  <UpdateDownloadProgress value={job.download} />
+                ) : null}
+                {job.state === 'interrupted' ? (
+                  <button part="button" type="button" disabled={recover.isPending} onClick={() => recover.mutate(job.id)}>
+                    {recover.isPending
+                      ? 'Starting recovery…'
+                      : job.backupPolicy === 'none'
+                        ? 'Recover interrupted update'
+                        : 'Restore previous release'}
+                  </button>
+                ) : null}
+              </section>
+            ) : null}
+            {showWatch ? (
+              <section part="notice" className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
+                <strong part="notice.title">{coreUpdateTitle(showWatch.phase, showWatch.operation)}</strong>
+                <span part="notice.text">{showWatch.message}</span>
+              </section>
+            ) : null}
+            <div
+              className="core-install-space"
+              data-expanded={Boolean(!showWatch && initialisingCore)}
+              inert={Boolean(showWatch || !initialisingCore)}
+            >
+              <div>
+                <div className="core-install-card" ref={inView('orbis') ? install?.setSlot : undefined}>
+                  <AnimatePresence initial={false}>
+                    {!showWatch && initialisingCore && (!reviewing || Boolean(transfer)) ? (
+                      <motion.div className="core-install-readout" exit={{ opacity: 0 }} transition={{ duration: 0.46 }}>
+                        {(checkingCore || reviewing) && transfer ? (
+                          <UpdateDownloadProgress value={transfer} verified={reviewing} />
+                        ) : (
+                          <section aria-label="Orbis update status" aria-live="polite">
+                            <strong>{checkingCore ? 'Checking release…' : 'Suspending Orbis'}</strong>
+                          </section>
+                        )}
+                      </motion.div>
+                    ) : null}
+                  </AnimatePresence>
+                </div>
+              </div>
+            </div>
+            {!closing && lastCoreUpdate?.status === 'error' && !initialisingCore && !activeWatch && !jobBusy ? (
+              <p part="notice" data-level="error" className="desktop-update-note" role="alert">
+                {updateRequestRejected(lastCoreUpdate.error)
+                  ? lastCoreUpdate.error?.message
+                  : 'Orbis is checking whether the update started. Check the update status before retrying.'}
+              </p>
+            ) : null}
+            {recover.isError ? (
+              <p part="notice" data-level="error" className="desktop-update-note" role="alert">
+                {updateRequestRejected(recover.error) ? recover.error.message : 'Check the latest recovery status in Settings under About.'}
+              </p>
+            ) : null}
+          </section>
+          {shown ? otherServers : null}
+        </>
       ),
     },
     release: {
@@ -1334,7 +1362,12 @@ function LocalUpdates() {
             <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
               {(
                 [
-                  { key: 'system', label: 'System', Icon: IconServerCog, count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) },
+                  {
+                    key: 'system',
+                    label: 'System',
+                    Icon: IconServerCog,
+                    count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) + paired.orbisAvailable,
+                  },
                   {
                     key: 'apps',
                     label: 'Applications',
@@ -1434,6 +1467,7 @@ function LocalUpdates() {
                   {pieces.orbis.render()}
                   {pieces.release.render()}
                 </div>
+                {otherServers}
                 {pieces.system.render()}
                 {pieces.sentinel.render()}
               </div>

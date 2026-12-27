@@ -1,8 +1,8 @@
-import type { ReactNode } from 'react';
 import { useQueries } from '@tanstack/react-query';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
-import { serverAppsQuery } from './paired-apps';
+import { Button } from '@/components/ui/Button';
+import { serverAppsQuery, type ClusterServerApps } from './paired-apps';
 import { useWindowVisible } from './window-visibility';
 import '@/modules/app/components/app-status/app-status.css';
 import './server-state.css';
@@ -100,14 +100,26 @@ export const ServerStateLabel = ({ state }: { state: ServerState }) => (
   </span>
 );
 
-export function ServerHeading({ name, state, children }: { name: string; state: ServerState; children?: ReactNode }) {
-  return (
-    <header className="cluster-server-heading">
-      <h2>
-        <WrapWords text={name} />
-      </h2>
-      <ServerStateLabel state={state} />
-      {children}
-    </header>
-  );
+/** What is missing in a list that shows the apps of several servers. Nothing while all of them answer. */
+export function PairedServerNote({ list: { server, query, inventory, stale } }: { list: ClusterServerApps }) {
+  const [state] = useServerStates([server]);
+  if (stale)
+    return (
+      <div part="notice" className="workspace-message paired-server-note" aria-live="polite">
+        <p>
+          <strong>
+            <WrapWords text={server.name} />
+          </strong>{' '}
+          {state?.kind === 'updating'
+            ? 'is updating Orbis.'
+            : `is ${state?.kind === 'offline' ? state.label.replace(/^O/, 'o') : 'offline'}. ${inventory ? 'You see its last known apps.' : 'Its apps appear here when it is back.'}`}
+        </p>
+        <Button onClick={() => void query?.refetch()}>Retry</Button>
+      </div>
+    );
+  return inventory?.omitted ? (
+    <p className="paired-server-note">
+      {inventory.omitted} more {inventory.omitted === 1 ? 'app is' : 'apps are'} only listed on {server.name} itself.
+    </p>
+  ) : null;
 }

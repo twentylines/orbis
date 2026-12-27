@@ -43,7 +43,6 @@ const cluster = {
   data: undefined,
   selectedId: 'local',
   selectedServer: undefined,
-  merged: false,
   select: () => undefined,
   isPending: false,
   isError: false,

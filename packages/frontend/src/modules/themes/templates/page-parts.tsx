@@ -249,7 +249,7 @@ function Choices({
 function ServerChoice({ classes }: { classes: string[] }) {
   const { data, selectedId, select } = useCluster();
   const servers = data?.servers ?? [];
-  if (servers.length < 2) return null;
+  if (servers.length < 2 || !select) return null;
   return (
     <Choices
       label="Server"
