@@ -60,9 +60,11 @@ const AHEAD = 7;
 /** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
 const TRAVEL = 240;
 const OPEN: [number, number] = [240, 29];
+/** The page and its copy in the lane never look exactly the same, so one fades over the other where they meet. */
+const SWAP_MS = 140;
 
 /** A spring drawn as a CSS easing, for what the browser plays by itself: the desktop shrinking into the lane, panels and steps. */
-function springEasing(stiffness: number, damping: number): [string, number] {
+function springEasing(stiffness: number, damping: number, most = Number.POSITIVE_INFINITY, rest = 0.0015): [string, number] {
   let x = 0;
   let v = 0;
   let t = 0;
@@ -73,10 +75,10 @@ function springEasing(stiffness: number, damping: number): [string, number] {
     x += v * dt;
     t += dt;
     points.push(x);
-    if (t > 0.2 && Math.abs(1 - x) < 0.0015 && Math.abs(v) < 0.02) break;
+    if (t > 0.2 && Math.abs(1 - x) < rest && Math.abs(v) < rest * 13) break;
   }
   const steps: string[] = [];
-  for (let i = 1; i < 40; i++) steps.push((points[Math.floor((i / 40) * points.length)] ?? 1).toFixed(4));
+  for (let i = 1; i < 60; i++) steps.push(Math.min(most, points[Math.floor((i / 60) * points.length)] ?? 1).toFixed(4));
   return [`linear(0, ${steps.join(', ')}, 1)`, Math.round(t * 1000)];
 }
 
@@ -99,6 +101,33 @@ function shotApps(stop: Stop, all: MemoryLaneController['source']['history']): S
   return shape.cutShort ? apps.map((app) => (own.has(app.urn) ? app : { ...app, state: 'ghost' })) : apps;
 }
 
+const animatedPart = (animation: Animation) => {
+  const effect = animation.effect as KeyframeEffect | null;
+  return `${effect?.pseudoElement ?? ''} ${(animation as CSSAnimation).animationName ?? ''}`;
+};
+/** A copy starts every animation again and loses what was scrolled or drawn. This puts all of it where the page has it. */
+function matchPage(live: Element, copy: Element, pairs: Map<Element, Element>) {
+  const playing = new Map<Element, Animation[]>();
+  for (const animation of live.getAnimations?.({ subtree: true }) ?? []) {
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    if (target) playing.set(target, [...(playing.get(target) ?? []), animation]);
+  }
+  for (const animation of copy.getAnimations?.({ subtree: true }) ?? []) {
+    const target = (animation.effect as KeyframeEffect | null)?.target;
+    const original = target && pairs.get(target);
+    const same = original && playing.get(original)?.find((entry) => animatedPart(entry) === animatedPart(animation));
+    if (same) animation.currentTime = same.currentTime;
+    else if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
+  }
+  const main = live.querySelector('.desktop-main');
+  for (const [element, original] of pairs) {
+    if (original !== main && original.scrollTop) element.scrollTop = original.scrollTop;
+    if (original !== main && original.scrollLeft) element.scrollLeft = original.scrollLeft;
+    if (element instanceof HTMLCanvasElement && original instanceof HTMLCanvasElement && original.width && original.height)
+      element.getContext('2d')?.drawImage(original, 0, 0);
+  }
+}
+
 /** The present as it is on screen, so the lane starts exactly where you were. */
 function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }) {
   const host = useRef<HTMLDivElement>(null);
@@ -108,7 +137,13 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
     const element = host.current;
     if (!live || !element) return;
     const copy = live.cloneNode(true) as HTMLElement;
-    for (const node of copy.querySelectorAll('script, iframe, video, canvas')) node.remove();
+    const originals = live.querySelectorAll('*');
+    const pairs = new Map<Element, Element>([[copy, live]]);
+    copy.querySelectorAll('*').forEach((node, at) => {
+      const original = originals[at];
+      if (original) pairs.set(node, original);
+    });
+    for (const node of copy.querySelectorAll('script, iframe, video')) node.remove();
     for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
     for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
     copy.removeAttribute('id');
@@ -130,6 +165,7 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
       element.style.setProperty(name, around.getPropertyValue(name));
     element.dataset.bsTheme = live.closest('[data-bs-theme]')?.getAttribute('data-bs-theme') ?? 'light';
     element.replaceChildren(copy);
+    matchPage(live, copy, pairs);
     setCloned(true);
   }, []);
   const { source } = lane;
@@ -263,6 +299,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     entering: true,
     hover: null as number | null,
     held: [] as Animation[],
+    swap: null as Animation | null,
     onSettle: null as null | (() => void),
   });
 
@@ -331,6 +368,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       const c = travel.value;
       const e = motion.current.spread.value;
       const d = motion.current.dive.value;
+      if (motion.current.swap && (c > 0.01 || d > 0.001)) motion.current.swap.finish();
       let passes = false;
       for (const [at, card] of cards.current) {
         const pass = passing(at - c, reducedRef.current ? undefined : past.current.get(card), seconds, travel.velocity);
@@ -459,7 +497,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       motion.current.entering = false;
       render();
       element.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 220, easing: 'ease-out' });
-      if (app) motion.current.held = [app.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 220, fill: 'forwards' })];
+      if (app) motion.current.held = [app.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1, delay: 220, fill: 'forwards' })];
       app?.setAttribute('inert', '');
       element.focus({ preventScroll: true });
       if (laneRef.current.start) goTo(laneRef.current.start);
@@ -467,7 +505,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     }
     motion.current.spread.snap(0);
     render();
-    const [easing, duration] = springEasing(...OPEN);
+    const [easing, duration] = springEasing(...OPEN, 1, 0.0003);
     app.classList.add('ml-lift');
     element.dataset.entering = '';
     motion.current.held = [
@@ -479,10 +517,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
         { duration, easing, fill: 'forwards' },
       ),
     ];
-    const space = element.querySelector('.ml-space');
     const starting = [
       ...motion.current.held,
-      ...(space ? [space.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 420, easing: 'ease-out' })] : []),
       ...[...element.querySelectorAll('.ml-head, .ml-rail, .ml-strip')].map((part) =>
         part.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 280, delay: duration * 0.55, easing: 'ease-out', fill: 'backwards' }),
       ),
@@ -496,23 +532,33 @@ export function LaneScene({ lane }: LaneSceneProps) {
         if (!open || motion.current.leaving) return;
         for (const animation of starting) animation.play();
         spreadTimer = window.setTimeout(() => {
+          if (motion.current.leaving) return;
           motion.current.spread.target = 1;
           kick();
         }, duration * 0.42);
       }),
     );
+    const lift = motion.current.held[0];
     const done = () => {
-      if (!open) return;
-      app.classList.remove('ml-lift');
+      if (!open || motion.current.leaving || !lift) return;
       delete element.dataset.entering;
-      for (const animation of motion.current.held) animation.cancel();
-      motion.current.held = [app.animate([{ opacity: 0 }, { opacity: 0 }], { duration: 1, fill: 'forwards' })];
       app.setAttribute('inert', '');
       motion.current.entering = false;
-      if (laneRef.current.start) goTo(laneRef.current.start);
-      else kick();
+      const swap = app.animate([{ opacity: 1 }, { opacity: 0 }], { duration: SWAP_MS, fill: 'forwards' });
+      motion.current.swap = swap;
+      motion.current.held = [lift, swap];
+      const swapped = () => {
+        motion.current.swap = null;
+        if (!open || motion.current.leaving) return;
+        lift.cancel();
+        motion.current.held = [swap];
+        app.classList.remove('ml-lift');
+        if (laneRef.current.start) goTo(laneRef.current.start);
+      };
+      swap.finished.then(swapped, () => undefined);
+      kick();
     };
-    motion.current.held[0]?.finished.then(done, () => undefined);
+    lift?.finished.then(done, () => undefined);
     element.focus({ preventScroll: true });
     return () => {
       open = false;
@@ -544,37 +590,44 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const finish = () => laneRef.current.leave();
     if (reducedRef.current || !app) {
       for (const animation of motion.current.held) animation.cancel();
-      app?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 200 });
       element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = finish;
       return;
     }
     const collapse = () => {
+      const [lift] = motion.current.held;
+      // Reversing an animation that has not moved yet would play it from its end.
+      if (motion.current.entering && !Number(lift?.currentTime)) return finish();
       motion.current.spread.target = 0;
       kick();
-      window.setTimeout(() => {
-        const geo = geometryRef.current;
-        const [easing, duration] = springEasing(...OPEN);
-        for (const animation of motion.current.held) animation.cancel();
-        element.dataset.leaving = '';
-        app.removeAttribute('inert');
+      const geo = geometryRef.current;
+      const [easing, duration] = springEasing(...OPEN, 1, 0.0003);
+      element.dataset.leaving = '';
+      let grow: Animation;
+      let wait = 0;
+      if (motion.current.entering && lift) {
+        grow = lift;
+        grow.reverse();
+      } else {
+        wait = SWAP_MS;
         app.classList.add('ml-lift');
-        motion.current.held = [
-          app.animate(
-            [
-              { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
-              { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
-            ],
-            { duration, easing, fill: 'forwards' },
-          ),
-        ];
-        for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-strip'))
-          part.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 160, fill: 'forwards' });
-        element
-          .querySelector('.ml-space')
-          ?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: duration * 0.8, easing: 'ease-in', fill: 'forwards' });
-        stage.current?.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 120, delay: 60, fill: 'forwards' });
-        motion.current.held[0]?.finished.then(finish, finish);
-      }, 140);
+        grow = app.animate(
+          [
+            { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
+            { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
+          ],
+          { duration, delay: wait, easing, fill: 'both' },
+        );
+        const swap = app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, fill: 'both' });
+        for (const animation of motion.current.held) animation.cancel();
+        motion.current.held = [grow, swap];
+      }
+      motion.current.swap = null;
+      app.removeAttribute('inert');
+      const fade = (part: Element | null, timing: KeyframeAnimationOptions) =>
+        part?.animate([{ opacity: getComputedStyle(part).opacity }, { opacity: 0 }], { fill: 'both', ...timing });
+      for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-strip')) fade(part, { duration: 160, delay: wait });
+      fade(stage.current, { duration: 120, delay: wait + 60 });
+      grow.finished.then(finish, finish);
     };
     travel.target = 0;
     travel.stiffness = TRAVEL;

@@ -150,6 +150,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
     0 10px 22px -10px rgb(0 0 0 / 75%),
     0 46px 80px -34px rgb(0 0 0 / 92%);
   contain: layout paint;
+  transition: box-shadow 140ms ease-out;
 }
 .ml[data-moving="1"] .ml-card {
   will-change: transform, opacity;
@@ -162,14 +163,13 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
   pointer-events: none;
-  transition: opacity 240ms ease-out;
+  transition: opacity 140ms ease-out;
 }
 .ml:is([data-entering], [data-leaving]) .ml-card[data-now] {
   box-shadow: none;
 }
 .ml:is([data-entering], [data-leaving]) .ml-card[data-now]::after {
   opacity: 0;
-  transition: none;
 }
 .ml-rim {
   position: absolute;
