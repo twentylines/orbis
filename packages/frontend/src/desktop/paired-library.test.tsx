@@ -14,7 +14,8 @@ const request = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/dashboard-session-transport', () => ({
   dashboardFetch: async (url: string, { method, body }: { method: string; body?: string }) => {
     try {
-      return Response.json((await request(url.replace('/api/cluster', ''), method, body && JSON.parse(body))) ?? null);
+      const answer = await request(url.replace('/api/cluster', ''), method, body && JSON.parse(body));
+      return answer instanceof Response ? answer : Response.json(answer ?? null);
     } catch (error) {
       return Response.json({ message: (error as Error).message }, { status: 500 });
     }
@@ -325,4 +326,11 @@ it('shows an interrupted job even without a newer release or a job message', asy
   answers.release = null;
   answers['update-status'] = { ...ready, job: { state: 'interrupted', targetTag: 'v1' } };
   await view(<Updates />).findByText(/The last update did not finish/);
+});
+
+it('accepts an empty release response from a server with no published builds', async () => {
+  answers.release = new Response(null);
+  const page = view(<Updates />);
+  await page.findByText(/Up to date/);
+  expect(page.queryByText(/release check failed/)).toBeNull();
 });

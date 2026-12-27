@@ -64,6 +64,7 @@ export async function clusterRequest<T>(path: string, method = 'GET', body?: unk
     throw new Error(typeof result?.message === 'string' ? result.message : 'The cluster request failed. Try again.');
   }
   if (response.status === 204) return undefined as T;
+  if (path.endsWith('/read/release')) return JSON.parse((await response.text()) || 'null') as T;
   return response.json() as Promise<T>;
 }
 
