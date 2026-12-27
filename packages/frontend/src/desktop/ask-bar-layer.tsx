@@ -21,7 +21,6 @@ import { AskChat } from '@/modules/ask/ask-chat';
 import { AskContext } from '@/modules/ask/ask-context';
 import { AskDoing } from '@/modules/ask/ask-doing';
 import { AskList } from '@/modules/ask/ask-list';
-import { ChargedRing } from '@/modules/ask/charged-ring';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
 import { AskRing } from '@/modules/ask/ask-ring';
@@ -146,7 +145,6 @@ export function AskBarLayer({
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
   const piece = useRef<HTMLSpanElement>(null);
-  const charge = useRef<ChargedRing>(undefined);
   const returnTo = useRef<HTMLElement | null>(null);
   const [end] = useState(() => new Follow());
   /** The height this conversation already had. */
@@ -236,10 +234,8 @@ export function AskBarLayer({
     }
     if (piece.current) {
       const wider = (over - 1) * 60;
-      const height = at.height + Math.max(0, motion.height.value);
       piece.current.style.insetInline = pixels(-wider);
-      piece.current.style.height = pixels(height);
-      charge.current?.shape({ left: -wider, top: 0, width: at.width + wider * 2, height, radius: at.radius });
+      piece.current.style.height = pixels(at.height + Math.max(0, motion.height.value));
     }
     if (panel.current) {
       const height = Math.max(0, motion.height.value);
@@ -465,34 +461,6 @@ export function AskBarLayer({
     if (shown) fit();
   }, [shown, ask.view, ask.loading, ask.ai, place, fit]);
 
-  const glows = shown && place !== null;
-  useLayoutEffect(() => {
-    if (!one || !glows || !place || !whole.current) return;
-    charge.current ??= new ChargedRing();
-    const light = charge.current;
-    if (light.element.parentElement !== whole.current) whole.current.append(light.element);
-    light.resize(place.width + 24, place.height + place.room + 80);
-    draw();
-  }, [one, glows, place, draw]);
-  useEffect(() => {
-    if (!glows) return;
-    charge.current?.shine(open ? (ask.lit ? 'work' : 'rest') : 'off');
-  }, [glows, open, ask.lit]);
-  const typed = useRef('');
-  useEffect(() => {
-    if (ask.text && ask.text !== typed.current) charge.current?.kick(0.26);
-    typed.current = ask.text;
-  }, [ask.text]);
-  useEffect(() => {
-    if (ask.sent) charge.current?.kick(1.3);
-  }, [ask.sent]);
-  useEffect(
-    () => () => {
-      charge.current?.dispose();
-      charge.current = undefined;
-    },
-    [],
-  );
   // biome-ignore lint/correctness/useExhaustiveDependencies: Each question that is sent flies once.
   useLayoutEffect(() => {
     const bubble = [...(content.current?.querySelectorAll<HTMLElement>('.ask-question[data-new]') ?? [])].at(-1);
@@ -850,6 +818,7 @@ export function AskBarLayer({
       onGone={() => setPicking(false)}
     />
   ) : null;
+  const ring = <AskRing on={ask.lit && open} radius={place.radius} />;
   return createPortal(
     // biome-ignore lint/a11y/noStaticElementInteractions: It only notices that the focus or a press went elsewhere.
     <div
@@ -907,9 +876,13 @@ export function AskBarLayer({
         }}
       />
       <search ref={whole} className="ask-bar">
-        {one ? <span ref={piece} className="ask-piece" aria-hidden="true" /> : null}
+        {one ? (
+          <span ref={piece} className="ask-piece" aria-hidden="true">
+            {ring}
+          </span>
+        ) : null}
         <span className="ask-glide" aria-hidden="true" />
-        {one ? null : <AskRing on={ask.lit && open} radius={place.radius} />}
+        {one ? null : ring}
         <span className="ask-rest" aria-hidden="true">
           <IconSearch size={20} />
           {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}

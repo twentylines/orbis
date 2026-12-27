@@ -427,7 +427,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                   sections={sectionMenu.sections}
                   open={sectionMenu.open}
                   onChoose={() => sectionMenu.setOpen(false)}
-                  spark={isPainted ? undefined : dockSection?.path}
                 />
                 <DockScrollReveal
                   {...dockScroll}

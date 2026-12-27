@@ -130,10 +130,7 @@ export function DockMain({
   sections,
   open,
   onChoose,
-  spark,
 }: {
-  /** A page was chosen, so light runs round the bar once. */
-  spark?: string;
   inert: boolean;
   links: ReactNode;
   sections: DockSections | null;
@@ -155,7 +152,6 @@ export function DockMain({
         <circle className="desktop-dock-moon" />
       </svg>
       <DockToolSlot />
-      {spark ? <span key={spark} className="desktop-dock-spark" aria-hidden="true" /> : null}
     </div>
   );
 }

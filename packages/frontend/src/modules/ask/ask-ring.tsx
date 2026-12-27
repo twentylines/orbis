@@ -22,7 +22,7 @@ float o=max(e,0.),n=max(-e,0.);float g=e>0.?exp(-o/5.)*.46+exp(-o/16.)*.3:exp(-n
 float k=a*core+a*g;k*=smoothstep(0.,14.,min(min(q.x+r.x*.5,r.x*.5-q.x),min(q.y+r.y*.5,r.y*.5-q.y)));
 vec3 col=mix(deep,mid,smoothstep(.05,.5,k));col=mix(col,hot,smoothstep(.62,1.3,k));float al=clamp(k,0.,1.);gl_FragColor=vec4(col*al,al);}`;
 
-export function ringColour(value: string): [number, number, number] {
+function colour(value: string): [number, number, number] {
   const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
   if (!context) return [0.66, 0.85, 0.71];
   context.fillStyle = value;
@@ -31,7 +31,7 @@ export function ringColour(value: string): [number, number, number] {
   return [red / 255, green / 255, blue / 255];
 }
 
-export function createRing(canvas: HTMLCanvasElement) {
+function createRing(canvas: HTMLCanvasElement) {
   const gl = canvas.getContext('webgl', { premultipliedAlpha: true, alpha: true, antialias: false });
   if (!gl) return null;
   const program = gl.createProgram();
@@ -59,7 +59,7 @@ export function createRing(canvas: HTMLCanvasElement) {
   return {
     prepare() {
       const style = getComputedStyle(canvas);
-      for (const name of ['deep', 'mid', 'hot']) gl.uniform3fv(at(name), ringColour(style.getPropertyValue(`--ask-ring-${name}`) || '#a8d8b4'));
+      for (const name of ['deep', 'mid', 'hot']) gl.uniform3fv(at(name), colour(style.getPropertyValue(`--ask-ring-${name}`) || '#a8d8b4'));
     },
     draw(time: number, front: number, power: number, radius: number) {
       const sharp = Math.min(2, window.devicePixelRatio || 1);
