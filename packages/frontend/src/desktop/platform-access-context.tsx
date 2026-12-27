@@ -53,22 +53,23 @@ export function PlatformAccessProvider({ children }: PropsWithChildren) {
   });
   const current = isLoggedIn ? status.data : undefined;
   const restricted = observedTailscale || current?.mode === 'tailscale';
-  const dashboardUrl = enabled && current?.mode === 'tailscale' && !status.isError ? current.dashboardUrl : null;
+  const appBase = current?.appPortsOnly && current.nativeNode?.hostname ? `https://${current.nativeNode.hostname}/` : current?.dashboardUrl;
+  const appOrigin = enabled && current?.mode === 'tailscale' && !status.isError ? appBase : null;
   const apps = useQuery({
-    queryKey: ['orbis-platform-access', 'apps', dashboardUrl],
+    queryKey: ['orbis-platform-access', 'apps', appOrigin, current?.appPortsOnly],
     queryFn: ({ signal }) => readPlatformAccess('/apps', parsePrivateAppRoutes, [signal, sessionAbortSignal]),
-    enabled: Boolean(dashboardUrl),
+    enabled: Boolean(appOrigin),
     refetchInterval: 30_000,
     ...queryBehavior,
   });
   const routes = useMemo(() => {
-    if (!dashboardUrl || apps.isError || !apps.data) return undefined;
+    if (!appOrigin || apps.isError || !apps.data) return undefined;
     return {
-      apps: appsOnDashboard(apps.data.apps, dashboardUrl),
-      tcpEndpoints: endpointsOnDashboard(apps.data.tcpEndpoints, dashboardUrl),
-      udpEndpoints: endpointsOnDashboard(apps.data.udpEndpoints, dashboardUrl),
+      apps: appsOnDashboard(apps.data.apps, appOrigin),
+      tcpEndpoints: endpointsOnDashboard(apps.data.tcpEndpoints, appOrigin),
+      udpEndpoints: endpointsOnDashboard(apps.data.udpEndpoints, appOrigin),
     };
-  }, [apps.data, apps.isError, dashboardUrl]);
+  }, [apps.data, apps.isError, appOrigin]);
   return (
     <PlatformAccessContext.Provider
       value={{
@@ -77,12 +78,12 @@ export function PlatformAccessProvider({ children }: PropsWithChildren) {
         restricted,
         ...routes,
         checking: status.isFetching || (restricted && apps.isFetching),
-        appsPending: restricted && (status.isPending || (Boolean(dashboardUrl) && apps.isPending)),
-        appsFailed: status.isError || apps.isError || (restricted && !status.isPending && !dashboardUrl),
+        appsPending: restricted && (status.isPending || (Boolean(appOrigin) && apps.isPending)),
+        appsFailed: status.isError || apps.isError || (restricted && !status.isPending && !appOrigin),
         sessionSignal: enabled ? sessionAbortSignal : undefined,
         refresh: () => {
           void status.refetch();
-          if (dashboardUrl) void apps.refetch();
+          if (appOrigin) void apps.refetch();
           if (restricted) void queryClient.invalidateQueries({ queryKey: [pairedPlatformAccessKey] });
         },
       }}

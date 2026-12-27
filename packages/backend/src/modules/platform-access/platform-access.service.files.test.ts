@@ -235,6 +235,31 @@ it('gives every app a port on the name of the server until Tailscale can give ou
   await expect(route(21003)).resolves.toBeNull();
 });
 
+it('keeps independent app ports available when the proxy fails dashboard TLS verification', async () => {
+  const reply = {
+    ...status,
+    dashboard: 'unavailable',
+    dashboardUrl: null,
+    appBaseUrl: dashboardUrl,
+    nativeNode: { hostname: new URL(dashboardUrl).hostname },
+  };
+  await startHost(reply, {});
+  const apps = [installed('notes', 'running', false, { port: 8123 }), installed('photos', 'running', true, { port: 8124 })];
+  const access = service(apps, {}, [container('notes', [web(8123)]), container('photos', [web(8124)])]);
+  const result = await access.status(undefined);
+  expect(result).toMatchObject({ dashboard: 'unavailable', dashboardUrl: null, appPortsOnly: true });
+  expect(result).not.toHaveProperty('appBaseUrl');
+  await expect(access.isVerifiedDashboardOrigin(dashboardOrigin)).resolves.toBe(false);
+  expect((await access.launches()).apps).toEqual({
+    'notes:test': ready(`${dashboardOrigin}:21000/`),
+    'photos:test': unavailable('offline'),
+  });
+  await expect(access.privateAppRoute(`${dashboardOrigin}:21000`)).resolves.toMatchObject({ requiresSignIn: false });
+  await expect(access.privateAppRoute(`${dashboardOrigin}:21001`)).resolves.toBeNull();
+  reply.appBaseUrl = 'https://other.example-tailnet.ts.net/';
+  expect((await service(apps).launches()).apps['notes:test']).toEqual(unavailable('not-configured'));
+});
+
 it('keeps the names while Tailscale is away', async () => {
   const reply = { ...status };
   await startHost(reply);

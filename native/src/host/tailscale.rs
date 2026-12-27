@@ -312,15 +312,14 @@ fn reach(listen: &[String], port: u16, addresses: &[&str]) -> Option<(bool, Stri
     Some((hosts.iter().any(own), format!("{host}:{port}")))
 }
 
-/// Whether other devices reach the proxy that runs now, by themselves or through the port Tailscale passes on.
-fn is_open(serve: &Value, forward: Option<u16>, ports: &Ports, addresses: &[&str]) -> bool {
-    let Some((direct, target)) = reach(&ports.listen, ports.https, addresses) else {
-        return false;
-    };
-    match forward {
+/// The local HTTPS endpoint reached directly or through Tailscale's TCP forward.
+fn open_target(serve: &Value, forward: Option<u16>, ports: &Ports, addresses: &[&str]) -> Option<SocketAddr> {
+    let (direct, target) = reach(&ports.listen, ports.https, addresses)?;
+    let open = match forward {
         Some(port) => serve["TCP"][port.to_string()]["TCPForward"] == target.as_str(),
         None => direct && !is_taken(serve, ports.https),
-    }
+    };
+    open.then(|| target.parse().ok()).flatten()
 }
 
 /// The port Tailscale has to pass on so that other devices reach a proxy that listens like this, and where to.
@@ -366,17 +365,17 @@ fn address(name: &str, forward: Option<u16>, ports: &Ports) -> String {
 
 /// Where other devices of the tailnet open the dashboard now, if they can.
 pub fn open_at(docker: &Docker, root: &Path) -> Option<String> {
-    let look = || -> io::Result<Option<String>> {
-        let names = Names::read(root).ok_or(io::ErrorKind::NotFound)?;
-        let node = Node::read()?;
-        if node.ready() != Some(&names.host) {
-            return Ok(None);
-        }
-        let ports = install::ports(root, Some(&docker.inspect(PROXY)?));
-        let open = is_open(&read("serve-config")?, names.forward, &ports, &node.addresses());
-        Ok(open.then(|| address(&names.host, names.forward, &ports)))
-    };
-    look().ok().flatten()
+    forwarded_address(docker, root, &Names::read(root)?)
+}
+
+fn forwarded_address(docker: &Docker, root: &Path, names: &Names) -> Option<String> {
+    let node = Node::read().ok()?;
+    if node.ready() != Some(&names.host) {
+        return None;
+    }
+    let ports = install::ports(root, Some(&docker.inspect(PROXY).ok()?));
+    open_target(&read("serve-config").ok()?, names.forward, &ports, &node.addresses())?;
+    Some(address(&names.host, names.forward, &ports))
 }
 
 /// Where they will open it once the proxy listens like this.
@@ -480,24 +479,30 @@ impl Tailscale {
         let serve = read("serve-config").unwrap_or_default();
         let free = |port: u16| !is_taken(&serve, port);
         let forward = saved.as_ref().and_then(|saved| saved.forward);
-        let open = is_open(&serve, forward, &ports, &node.addresses());
-        if !open && !FORWARDS.into_iter().any(free) {
+        let target = open_target(&serve, forward, &ports, &node.addresses());
+        if target.is_none() && !FORWARDS.into_iter().any(free) {
             value["dashboard"] = "conflict".into();
             return value;
         }
         let Some(saved) = saved else {
             return value;
         };
-        if (saved.host != name || saved.apps != node.names || !open) && !self.changes() {
+        if (saved.host != name || saved.apps != node.names || target.is_none()) && !self.changes() {
             let own = Arc::clone(self);
             std::thread::spawn(move || own.renew(AGAIN));
         }
-        if saved.host == name && !open {
+        if saved.host == name {
             value["dashboard"] = "unavailable".into();
-        } else if saved.host == name {
-            value["dashboard"] = "ready".into();
-            value["dashboardUrl"] = address(name, forward, &ports).into();
-            value["appNames"] = saved.apps.into();
+            if let Some(target) = target {
+                let url = address(name, forward, &ports);
+                if Web::default().verify_at(name, target).is_ok() {
+                    value["dashboard"] = "ready".into();
+                    value["dashboardUrl"] = url.into();
+                } else {
+                    value["appBaseUrl"] = url.into();
+                }
+                value["appNames"] = saved.apps.into();
+            }
         }
         value
     }
@@ -515,7 +520,8 @@ impl Tailscale {
         let (cert, key) = every.map_or_else(|| pair(name), Ok)?;
         let docker = Docker::context(&self.context);
         recognise(&docker, &self.state, root)?;
-        let ports = install::ports(root, Some(&docker.inspect(PROXY)?));
+        let proxy = docker.inspect(PROXY)?;
+        let ports = install::ports(root, Some(&proxy));
         let _writing = writing(&self.state)?;
         let detour = detour(&self.state, Names::read(root).as_ref(), &node, &ports)?;
         let names = Names {
@@ -525,10 +531,7 @@ impl Tailscale {
             cert,
             key,
         };
-        let (file, text) = (root.join(FILE), names.text());
-        if std::fs::read_to_string(&file).ok().as_ref() != Some(&text) {
-            files::replace(&file, text.as_bytes(), 0o600)?;
-        }
+        names.publish(&proxy, &self.state, root)?;
         // The file above remembers what is still missing.
         pass_on(&self.state, name, detour.as_ref())
     }
@@ -543,11 +546,13 @@ impl Tailscale {
         let (Some(root), Ok(_last), false) = (&self.root, self.certificates.try_lock(), self.changes()) else {
             return Ok(());
         };
+        let Some(names) = Names::read(root) else {
+            return Ok(());
+        };
         let docker = Docker::context(&self.context);
         recognise(&docker, &self.state, root)?;
-        let forward = Names::read(root).and_then(|names| names.forward);
-        let left = written(&self.state)?.keys().any(|port| Some(*port) != forward);
-        if !left && open_at(&docker, root).is_some() {
+        let left = written(&self.state)?.keys().any(|port| Some(*port) != names.forward);
+        if !left && forwarded_address(&docker, root, &names).is_some() {
             return Ok(());
         }
         follow_proxy(&docker, &self.state, root)

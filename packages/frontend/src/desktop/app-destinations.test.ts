@@ -184,6 +184,10 @@ test('shows the authenticated Dashboard URL only while its private route is read
     mode: 'lan',
   };
   expect(parsePlatformAccess(status).dashboardUrl).toBe(status.dashboardUrl);
+  const ports = { ...status, dashboard: 'unavailable', appPortsOnly: true, nativeNode: { hostname: 'orbis.example-tailnet.ts.net' } };
+  expect(parsePlatformAccess(ports)).toMatchObject({ dashboardUrl: null, appPortsOnly: true });
+  expect(parsePlatformAccess({ ...ports, state: 'disconnected' }).appPortsOnly).toBeUndefined();
+  expect(parsePlatformAccess({ ...ports, nativeNode: { hostname: 'other.example.com' } }).appPortsOnly).toBeUndefined();
   expect(parsePlatformAccess({ ...status, dashboard: 'conflict' }).dashboardUrl).toBeNull();
   expect(parsePlatformAccess({ ...status, dashboardUrl: 'https://public.example.net/' }).dashboard).toBe('unavailable');
   expect(parsePlatformAccess({ ...status, dashboardUrl: `${status.dashboardUrl}?unexpected=1` }).dashboardUrl).toBeNull();

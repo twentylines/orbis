@@ -37,6 +37,7 @@ type DashboardStatus = {
   state: (typeof nodeStates)[number];
   dashboard: (typeof dashboardStates)[number];
   dashboardUrl: string | null;
+  appBaseUrl?: string;
   keyExpiresAt: string | null;
   dashboardSetup?: 'enable-https';
   appNames?: boolean;
@@ -107,6 +108,8 @@ function dashboardStatus(value: unknown): DashboardStatus {
       : null;
   const ready = url?.pathname === '/';
   const node = state === 'connected' ? nativeNode(value.nativeNode) : undefined;
+  const base = dashboard === 'unavailable' ? tailnetUrl(value.appBaseUrl) : null;
+  const appsOnly = base?.pathname === '/' && base.hostname === node?.hostname;
   return {
     version: 1,
     state,
@@ -115,7 +118,8 @@ function dashboardStatus(value: unknown): DashboardStatus {
     keyExpiresAt,
     ...(state === 'unavailable' && value.nativeInstalled === true ? { nativeInstalled: true } : {}),
     ...(node ? { nativeNode: node } : {}),
-    ...(ready ? { appNames: value.appNames === true } : {}),
+    ...(appsOnly ? { appBaseUrl: base.href } : {}),
+    ...(ready || appsOnly ? { appNames: value.appNames === true } : {}),
     ...(state === 'connected' && dashboard === 'unavailable' && value.dashboardSetup === 'enable-https'
       ? { dashboardSetup: value.dashboardSetup }
       : {}),
@@ -195,8 +199,12 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
   }
 
   async status(origin: string | undefined) {
-    const status = await this.hostStatus();
-    return { ...status, mode: modeForOrigin(origin, this.config.get('userSettings').localDomain) };
+    const { appBaseUrl, ...status } = await this.hostStatus();
+    return {
+      ...status,
+      ...(appBaseUrl ? { appPortsOnly: true } : {}),
+      mode: modeForOrigin(origin, this.config.get('userSettings').localDomain),
+    };
   }
 
   async isVerifiedDashboardOrigin(origin: string) {
@@ -238,7 +246,7 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
 
   private async updateRoutes(): Promise<Routes> {
     const [status, installed] = await Promise.all([this.hostStatus(), this.apps.getApps()]);
-    const dashboard = tailnetUrl(status.dashboardUrl);
+    const dashboard = tailnetUrl(status.dashboardUrl ?? status.appBaseUrl);
     const file = path.join(this.config.get('directories').dataDir, 'traefik', 'dynamic', ROUTES_FILE);
     // Tailscale can be away for a moment. The names stay the same, so the proxy keeps them.
     if (!dashboard && status.state !== 'not-installed') return noRoutes;
@@ -287,7 +295,8 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
   }
 
   async privateAppRoute(origin: string): Promise<PrivateAppRoute | null> {
-    const dashboard = tailnetUrl((await this.hostStatus()).dashboardUrl);
+    const status = await this.hostStatus();
+    const dashboard = tailnetUrl(status.dashboardUrl ?? status.appBaseUrl);
     const target = tailnetUrl(origin);
     if (!dashboard || target?.origin !== origin) return null;
     if (!this.origins) await this.routes();
@@ -295,23 +304,25 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
     const urn = route?.urn;
     const app = urn ? await this.apps.getAppByUrn(castAppUrn(urn)).catch(() => undefined) : undefined;
     if (!urn || app?.status !== 'running' || typeof app.enableAuth !== 'boolean') return null;
-    return { appOrigin: origin, dashboardOrigin: dashboard.origin, urn, requiresSignIn: app.enableAuth || route?.closed === true };
+    const requiresSignIn = app.enableAuth || route?.closed === true;
+    if (requiresSignIn && !status.dashboardUrl) return null;
+    return { appOrigin: origin, dashboardOrigin: dashboard.origin, urn, requiresSignIn };
   }
 
   async launches(origin?: string) {
     const status = await this.hostStatus();
-    const dashboard = tailnetUrl(status.dashboardUrl);
+    const dashboard = tailnetUrl(status.dashboardUrl ?? status.appBaseUrl);
     const { apps, addresses } = dashboard ? await this.routes() : noRoutes;
     const routes: AppRoute[] = dashboard
       ? apps
       : (await this.apps.getApps()).map((app) => ({ app, urn: createAppUrn(app.appName, app.appStoreSlug), info: undefined, name: '', ports: [] }));
     const endpoints: Record<PrivateTransport, Record<string, TransportEndpoint<PrivateTransport>[]>> = { tcp: {}, udp: {} };
-    const destination = ({ app, info, name, target, door, ports, urn }: AppRoute): AppDestination => {
+    const destination = ({ app, info, name, target, door, closed, ports, urn }: AppRoute): AppDestination => {
       if (app.status !== 'running') return unavailableApp('app-stopped');
       if (!dashboard)
         return unavailableApp(status.dashboard === 'conflict' ? 'route-conflict' : status.state === 'connected' ? 'not-configured' : 'offline');
-      const address = status.appNames && target ? `https://${name}.${dashboard.host}` : addresses.get(urn);
-      if (app.enableAuth === false && origin === dashboard.origin) {
+      const address = status.dashboardUrl && status.appNames && target ? `https://${name}.${dashboard.host}` : addresses.get(urn);
+      if (app.enableAuth === false && status.dashboardUrl && origin === dashboard.origin) {
         for (const { protocol, port, web } of ports) {
           if (web && address) continue;
           endpoints[protocol][urn] ??= [];
@@ -319,6 +330,7 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
         }
       }
       if (info?.no_gui) return unavailableApp('no-web-interface');
+      if (!status.dashboardUrl && (app.enableAuth !== false || closed)) return unavailableApp('offline');
       if (!info || (!target && !door)) return unavailableApp('not-configured');
       if (!address) return unavailableApp('names-off');
       const url = URL.parse(info.url_suffix || '/', address);

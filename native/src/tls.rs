@@ -127,11 +127,11 @@ pub fn server(pairs: &Value) -> io::Result<Arc<rustls::ServerConfig>> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::process::Command;
 
-    fn certificate(root: &Path, name: &str) -> (String, String) {
+    pub(crate) fn certificate(root: &Path, name: &str) -> (String, String) {
         let (cert, key) = (root.join(format!("{name}.crt")), root.join(format!("{name}.key")));
         let made = Command::new("openssl")
             .args([
@@ -150,6 +150,8 @@ mod tests {
                 &format!("/CN={name}"),
                 "-addext",
                 &format!("subjectAltName=DNS:{name}"),
+                "-addext",
+                "basicConstraints=critical,CA:FALSE",
             ])
             .arg("-keyout")
             .arg(&key)

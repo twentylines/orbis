@@ -21,6 +21,7 @@ export type PlatformAccessStatus = {
   dashboardUrl: string | null;
   keyExpiresAt: string | null;
   dashboardSetup?: 'enable-https';
+  appPortsOnly?: true;
   nativeInstalled?: true;
   nativeNode?: { hostname: string | null; version: string | null; addresses: string[] };
   mode: AccessMode;
@@ -146,6 +147,7 @@ export function parsePlatformAccess(value: unknown): PlatformAccessStatus {
         : null,
     ...(value.state === 'unavailable' && value.nativeInstalled === true ? { nativeInstalled: true } : {}),
     ...(node ? { nativeNode: node } : {}),
+    ...(node?.hostname && value.dashboard === 'unavailable' && value.appPortsOnly === true ? { appPortsOnly: true as const } : {}),
     ...(value.state === 'connected' && value.dashboard === 'unavailable' && value.dashboardSetup === 'enable-https'
       ? { dashboardSetup: value.dashboardSetup }
       : {}),

@@ -1,7 +1,7 @@
 //! Downloads over HTTPS. A dropped connection continues where it stopped.
 
 use std::io::{self, BufReader, Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -79,6 +79,12 @@ impl Default for Web {
         if let Some(items) = BUNDLES.iter().find_map(|path| CertificateDer::pem_file_iter(path).ok()) {
             roots.add_parsable_certificates(items.flatten());
         }
+        Self::with_roots(roots)
+    }
+}
+
+impl Web {
+    fn with_roots(roots: RootCertStore) -> Self {
         let config = ClientConfig::builder_with_provider(crate::tls::provider())
             .with_safe_default_protocol_versions()
             .expect("the built-in protocols are valid")
@@ -86,9 +92,22 @@ impl Default for Web {
             .with_no_client_auth();
         Self { tls: Arc::new(config) }
     }
-}
 
-impl Web {
+    fn session(&self, host: &str) -> io::Result<ClientConnection> {
+        let name = ServerName::try_from(host.to_owned()).map_err(|_| invalid("Unusable name"))?;
+        ClientConnection::new(Arc::clone(&self.tls), name).map_err(io::Error::other)
+    }
+
+    pub fn verify_at(&self, host: &str, target: SocketAddr) -> io::Result<()> {
+        let limit = Duration::from_millis(500);
+        let mut stream = TcpStream::connect_timeout(&target, limit)?;
+        stream.set_read_timeout(Some(limit))?;
+        stream.set_write_timeout(Some(limit))?;
+        let mut session = self.session(host)?;
+        session.complete_io(&mut stream)?;
+        Ok(())
+    }
+
     fn connect(&self, address: &Address) -> io::Result<Box<dyn Stream>> {
         let mut last = refuse(format!("{} has no address.", address.host));
         let found = (address.host, address.port).to_socket_addrs().map_err(|_| {
@@ -105,8 +124,7 @@ impl Web {
                     if !address.secure {
                         return Ok(Box::new(stream));
                     }
-                    let name = ServerName::try_from(address.host.to_owned()).map_err(|_| invalid("Unusable name"))?;
-                    let session = ClientConnection::new(Arc::clone(&self.tls), name).map_err(io::Error::other)?;
+                    let session = self.session(address.host)?;
                     return Ok(Box::new(StreamOwned::new(session, stream)));
                 }
                 Err(error) => {
@@ -274,6 +292,31 @@ mod tests {
     use super::*;
     use std::io::BufRead;
     use std::net::TcpListener;
+
+    #[test]
+    fn checks_the_name_and_trust_of_the_local_proxy() {
+        let root = crate::fake::Folder::new("proxy-tls");
+        let (cert, key) = crate::tls::tests::certificate(&root, "home.example.ts.net");
+        let config = crate::tls::server(&serde_json::json!([{ "cert": cert, "key": key }])).unwrap();
+        let mut roots = RootCertStore::empty();
+        roots
+            .add(CertificateDer::from_pem_slice(cert.as_bytes()).unwrap())
+            .unwrap();
+        let trusted = Web::with_roots(roots);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let target = listener.local_addr().unwrap();
+        let server = std::thread::spawn(move || {
+            for _ in 0..3 {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut session = rustls::ServerConnection::new(config.clone()).unwrap();
+                let _ = session.complete_io(&mut stream);
+            }
+        });
+        trusted.verify_at("home.example.ts.net", target).unwrap();
+        assert!(trusted.verify_at("other.example.ts.net", target).is_err());
+        assert!(Web::default().verify_at("home.example.ts.net", target).is_err());
+        server.join().unwrap();
+    }
 
     /// Answers one request after the other with the given texts, then hangs up.
     fn serve(answers: Vec<Vec<u8>>) -> (String, std::thread::JoinHandle<Vec<String>>) {
