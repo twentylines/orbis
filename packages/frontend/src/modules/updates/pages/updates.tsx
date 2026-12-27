@@ -1448,7 +1448,14 @@ export default function Updates() {
               current={requested}
               open={(id) => void navigate({ search: `section=${id}` })}
               actions={{ 'check-updates': scanning || !visible ? undefined : () => void checkUpdates() }}
-              values={{ 'updates.checking': scanning }}
+              values={{
+                'updates.checking': scanning,
+                ...(paired.appsAvailable + paired.orbisAvailable > 0 && {
+                  'updates.available':
+                    available.length + paired.appsAvailable + Number(orbisUpdateAvailable) + paired.orbisAvailable + readyPackageCount,
+                  'updates.orbis': Boolean(orbisUpdateAvailable) || paired.orbisAvailable > 0,
+                }),
+              }}
               back={{ label: 'All updates', run: () => void navigate({ search: '' }) }}
             />
           ) : (

@@ -1,12 +1,14 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { batchUpdateChanged } from '@/desktop/app-event-cache';
-import { updateAllAppsMutation } from '@/api-client/@tanstack/react-query.gen';
+import { getInstalledAppsOptions, updateAllAppsMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
+import { isAppUpdateAvailable } from '@/modules/updates/pages/application-update-row';
 import { updateAppsOn } from '@/desktop/cluster-app-updates';
 import { useRef, type RefObject } from 'react';
 import toast from 'react-hot-toast';
@@ -67,16 +69,10 @@ function UpdateAllQuestion({
   );
 }
 
-export function UpdateAllDialog(props: UpdateAll) {
-  const updateAll = useUpdateAll(props.onClose);
-  return <UpdateAllQuestion {...props} pending={updateAll.isPending} confirm={() => updateAll.mutate({})} />;
-}
+type Places = { here?: boolean; servers?: { id: string; name: string }[] };
 
 /** Updates the apps of this server and of the paired ones at once. */
-export const UpdateAllButton = ({ here = true, servers = [] }: { here?: boolean; servers?: { id: string; name: string }[] }) => {
-  const { t } = useTranslation();
-  const { isOpen, open, close } = useDisclosure();
-  const anchor = useRef<HTMLButtonElement>(null);
+function useUpdateEverywhere(close: () => void, { here = true, servers = [] }: Places) {
   const updateAll = useUpdateAll(close);
   const queryClient = useQueryClient();
   const updatePaired = useMutation({
@@ -89,22 +85,36 @@ export const UpdateAllButton = ({ here = true, servers = [] }: { here?: boolean;
       });
     },
   });
-  const pending = updateAll.isPending || updatePaired.isPending;
+  return {
+    pending: updateAll.isPending || updatePaired.isPending,
+    places: servers.length ? new Intl.ListFormat('en').format([...servers.map(({ name }) => name), ...(here ? ['this server'] : [])]) : undefined,
+    confirm: () => {
+      close();
+      if (here) updateAll.mutate({});
+      if (servers.length) updatePaired.mutate();
+    },
+  };
+}
+
+/** The same question outside of the Updates page, where the servers with an update are not known yet. */
+export function UpdateAllDialog(props: UpdateAll) {
+  const own = useQuery(getInstalledAppsOptions()).data?.installed;
+  const servers = useClusterApps(usePairedServers(), { needed: props.isOpen, health: false })
+    .filter(({ inventory, stale, apps }) => !stale && inventory?.actions?.includes('update') && apps.some(({ updateAvailable }) => updateAvailable))
+    .map(({ server }) => server);
+  const everywhere = useUpdateEverywhere(props.onClose, { here: !servers.length || Boolean(own?.some(isAppUpdateAvailable)), servers });
+  return <UpdateAllQuestion {...props} {...everywhere} />;
+}
+
+export const UpdateAllButton = (places: Places) => {
+  const { t } = useTranslation();
+  const { isOpen, open, close } = useDisclosure();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const everywhere = useUpdateEverywhere(close, places);
   return (
     <>
-      <UpdateAllQuestion
-        anchor={anchor}
-        isOpen={isOpen}
-        onClose={close}
-        pending={pending}
-        places={servers.length ? new Intl.ListFormat('en').format([...servers.map(({ name }) => name), ...(here ? ['this server'] : [])]) : undefined}
-        confirm={() => {
-          close();
-          if (here) updateAll.mutate({});
-          if (servers.length) updatePaired.mutate();
-        }}
-      />
-      <Button ref={anchor} className="update-all-button" intent="success" aria-haspopup="dialog" disabled={pending} onClick={open}>
+      <UpdateAllQuestion anchor={anchor} isOpen={isOpen} onClose={close} {...everywhere} />
+      <Button ref={anchor} className="update-all-button" intent="success" aria-haspopup="dialog" disabled={everywhere.pending} onClick={open}>
         {t('MY_APPS_UPDATE_ALL_FORM_SUBMIT')}
       </Button>
     </>

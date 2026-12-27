@@ -106,7 +106,9 @@ function PairedLogo({ url, ...props }: AppLogoProps & { url: string }) {
 }
 
 export const AppLogo = memo(function AppLogo(props: AppLogoProps) {
-  const { url } = props;
+  const { urn } = props;
+  // Lists of a theme name every icon with one word, also that of an app on a paired server.
+  const url = props.url ?? (urn?.startsWith('/api/cluster/servers/') ? urn : undefined);
   return url?.startsWith('/api/cluster/servers/') ? <PairedLogo key={url} {...props} url={url} /> : <LogoImage {...props} />;
 });
 

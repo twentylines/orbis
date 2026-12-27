@@ -14,7 +14,7 @@ import { UninstallDialog } from '../../components/dialogs/uninstall-dialog/unins
 import { ActionButton, menuItem } from './app-actions';
 
 type Installation = { id: number; createdAt: number };
-type PairedAppCommand = { installation: Installation } & (
+export type PairedAppCommand = { installation: Installation } & (
   | { action: 'start' | 'stop' | 'restart' | 'update' }
   | { action: 'uninstall'; removeBackups: boolean }
 );
@@ -34,6 +34,23 @@ export function usePairedAppTask(server: ClusterServer, urn: string) {
   return task && !finished ? task : undefined;
 }
 
+/** Asks the other server to do something with one of its apps. */
+export function usePairedAppCommand(server: ClusterServer, info: ClusterManagedApp['info']) {
+  const queryClient = useQueryClient();
+  return useMutation({
+    meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
+    mutationFn: async (request: PairedAppCommand) => {
+      const answer = await clusterRequest<Answer>(`/servers/${encodeURIComponent(server.id)}/command`, 'POST', {
+        action: 'app',
+        payload: { name: info.name, command: { ...request, urn: info.urn } },
+      });
+      if (!answer.accepted) throw new Error(answer.message);
+    },
+    onError: (error) => void toast.error(error.message),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+  });
+}
+
 export function PairedAppActions({
   server,
   entry,
@@ -51,25 +68,13 @@ export function PairedAppActions({
   children: ReactNode;
 }) {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const { app, info, metadata } = entry;
   const stopAnchor = useRef<HTMLButtonElement>(null);
   const moreAnchor = useRef<HTMLButtonElement>(null);
   const confirmedItem = useRef<HTMLElement | null>(null);
   const [confirming, setConfirming] = useState<Confirming | null>(null);
   const [point, setPoint] = useState<ConfirmationPoint>();
-  const command = useMutation({
-    meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
-    mutationFn: async (request: PairedAppCommand) => {
-      const answer = await clusterRequest<Answer>(`/servers/${encodeURIComponent(server.id)}/command`, 'POST', {
-        action: 'app',
-        payload: { name: info.name, command: { ...request, urn: info.urn } },
-      });
-      if (!answer.accepted) throw new Error(answer.message);
-    },
-    onError: (error) => void toast.error(error.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-  });
+  const command = usePairedAppCommand(server, info);
   const installation = { id: app.id, createdAt: app.createdAt };
   // The question is about the app as it was when it was asked, even when the list changes underneath.
   const ask = (action: Confirming['action']) => setConfirming({ action, installation });

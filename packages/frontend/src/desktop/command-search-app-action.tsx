@@ -13,7 +13,13 @@ import { appMutationInvalidation } from './app-event-cache';
 
 export type SearchAppAction = { action: AppCommand; urn: string; name: string };
 const labels = { start: 'Start', stop: 'Stop', restart: 'Restart' };
-export default function SearchAppActionDialog({ request, onClose }: { request: SearchAppAction; onClose: () => void }) {
+type Props = {
+  request: SearchAppAction;
+  onClose: () => void;
+  /** Asks another server instead of this one. */
+  run?: () => void;
+};
+export default function SearchAppActionDialog({ request, onClose, run }: Props) {
   const { sessionAbortSignal } = useUserContext();
   const { user } = useAppContext();
   const { t } = useTranslation();
@@ -56,7 +62,15 @@ export default function SearchAppActionDialog({ request, onClose }: { request: S
           <Button data-cancel intent="secondary" disabled={mutation.isPending} onClick={onClose}>
             Cancel
           </Button>
-          <Button intent={request.action === 'start' ? 'primary' : 'danger'} loading={mutation.isPending} onClick={() => mutation.mutate()}>
+          <Button
+            intent={request.action === 'start' ? 'primary' : 'danger'}
+            loading={mutation.isPending}
+            onClick={() => {
+              if (!run) return mutation.mutate();
+              onClose();
+              run();
+            }}
+          >
             {labels[request.action]}
           </Button>
         </DialogFooter>

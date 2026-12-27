@@ -17,7 +17,7 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { useTemplateActions, type ShellActions } from '@/modules/widgets/template-actions';
 import { TemplateView, type TemplateHost } from '@/modules/widgets/template-view';
 import { useFormat } from '../templates/page-arrangement';
-import { appRow, useThemeScope } from '../templates/theme-scope';
+import { appRow, usePairedRows, useThemeScope } from '../templates/theme-scope';
 import { useWidgetMenu } from './desk-widgets-here';
 import { binIcon, chosenWith } from './icon-drag';
 import { canGo, type IconSelection } from './icon-selection';
@@ -221,7 +221,10 @@ function OpenMenu({
   const installed = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(urn), staleTime: 15_000 }).data?.installed;
   const found = installed?.find(({ info }) => info.urn === urn);
   const tasks = useTasks(Boolean(urn)).data?.tasks;
-  const row: WidgetRow | undefined = found && appRow(found, { t, opened, pinned: pinnedApps, task: workingApps(tasks).get(found.info.urn) });
+  const paired = usePairedRows(Boolean(urn?.includes('/')), opened, pinnedApps, tasks);
+  const row: WidgetRow | undefined = found
+    ? appRow(found, { t, opened, pinned: pinnedApps, task: workingApps(tasks).get(found.info.urn) })
+    : paired.find(({ id }) => id === `app:${urn}`);
   const { press, ticked } = useTemplateActions(about?.actions ?? actions);
   const widget = useWidgetMenu(spot.widget);
   const { icons } = spot;

@@ -14,6 +14,9 @@ import { UpdateAllDialog } from '@/modules/app/components/update-all-button/upda
 import { catalogueInstallAllowed } from '@/modules/app/helpers/catalogue-compatibility';
 import { placeName, useWindowNames } from '../workspace/page-names';
 import { AddWidgetDialog } from './add-widget-dialog';
+import { usePairedAppCommand, type PairedAppCommand } from '@/modules/app/containers/app-actions/paired-app-actions';
+import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecycle-dialog';
+import type { ClusterApp } from '@/desktop/paired-apps';
 import type { AppQuestion } from '@/modules/widgets/template-actions';
 import { staying, type IconQuestion as IconQuestions } from './icon-actions';
 
@@ -22,6 +25,7 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
   const none = useRef<HTMLElement>(null);
   const { pathname, search } = useLocation();
   if (question.kind === 'install') return <InstallQuestion urn={question.urn} close={close} />;
+  if (question.kind === 'paired') return <PairedQuestion action={question.action} app={question.paired} close={close} />;
   if (question.kind === 'add-link') return <AddLinkDialog anchor={none} isOpen onClose={close} />;
   if (question.kind === 'add-widget') return <AddWidgetDialog close={close} />;
   if (question.kind === 'update-all') return <UpdateAllDialog anchor={none} isOpen onClose={close} />;
@@ -58,6 +62,29 @@ export default function AppQuestions({ question, close }: { question: AppQuestio
     default:
       return <SearchAppActionDialog request={{ action: question.kind, urn: info.urn, name: info.name }} onClose={close} />;
   }
+}
+
+function PairedQuestion({ action, app, close }: { action: PairedAppCommand['action']; app: ClusterApp; close: () => void }) {
+  const none = useRef<HTMLElement>(null);
+  const { server, entry } = app;
+  const { info } = entry;
+  const command = usePairedAppCommand(server, info);
+  const installation = { id: entry.app.id, createdAt: entry.app.createdAt };
+  const named = { urn: info.urn, name: `${info.name} on ${server.name}` };
+  if (action === 'uninstall')
+    return (
+      <UninstallDialog
+        anchor={none}
+        menuItem={none}
+        isOpen
+        onClose={close}
+        info={named}
+        run={(removeBackups) => command.mutate({ action, removeBackups, installation })}
+      />
+    );
+  const run = () => command.mutate({ action, installation });
+  if (action === 'update') return <AppLifecycleDialog action={action} anchor={none} isOpen onClose={close} info={named} run={run} />;
+  return <SearchAppActionDialog request={{ action, ...named }} onClose={close} run={run} />;
 }
 
 function IconQuestion({ question, close }: { question: Extract<AppQuestion, { kind: IconQuestions['kind'] }>; close: () => void }) {

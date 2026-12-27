@@ -227,7 +227,8 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
     [found, apps, t, tasks],
   );
   const cores = sample?.cpu.perCorePercent.length ?? 1;
-  const here = !selectedServer || selectedServer.local;
+  // Containers and what runs belong to the server the page shows; the lists of apps hold those of every one.
+  const prefix = !selectedServer || selectedServer.local ? 'app:' : `app:${selectedServer.id}/`;
 
   const now = useMemo(() => systemValues(sample, host, place), [sample, host, place]);
   const adapterList = useMemo(() => adapterRows(host, place), [host, place]);
@@ -235,7 +236,7 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
   const containerList = useMemo(
     () =>
       (containers ?? []).map((container) => {
-        const app = apps.find(({ id }) => id === `app:${container.appUrn}`);
+        const app = apps.find(({ id }) => id === `${prefix}${container.appUrn}`);
         return row({
           id: `container:${container.id}`,
           title: orbisServiceLabel(container) ?? container.displayName ?? container.name,
@@ -247,13 +248,14 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
           state: container.health === 'unhealthy' ? 'Not healthy' : inWords(container.state),
         });
       }),
-    [containers, apps, cores],
+    [containers, apps, cores, prefix],
   );
   const runningList = useMemo(
     () =>
       apps.flatMap((app) => {
-        if (app.status === 'stopped' || app.status === 'missing') return [];
-        const own = here ? (containers ?? []).filter(({ appUrn }) => `app:${appUrn}` === app.id) : [];
+        const id = String(app.id);
+        if (app.status === 'stopped' || app.status === 'missing' || !id.startsWith(prefix) || id.slice(prefix.length).includes('/')) return [];
+        const own = (containers ?? []).filter(({ appUrn }) => `${prefix}${appUrn}` === id);
         const failing = own.length > 0 && appDockerHealth(own).state === 'unhealthy';
         return [
           {
@@ -266,7 +268,7 @@ export function usePageReadings(names: ReadonlySet<string>, apps: readonly Widge
           },
         ];
       }),
-    [apps, containers, cores, here],
+    [apps, containers, cores, prefix],
   );
   return {
     values: {

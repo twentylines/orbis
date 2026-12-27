@@ -16,6 +16,8 @@ import { primaryAppAddress } from '@/desktop/app-opening';
 import { openCommandSearch } from '@/desktop/command-search-event';
 import SearchAppActionDialog from '@/desktop/command-search-app-action';
 import { ClusterContext } from '@/desktop/cluster-context';
+import { clusterApp, serverAppsQuery, useBrowser, usePairedServers, type ClusterApp, type ServerApps } from '@/desktop/paired-apps';
+import type { PairedAppCommand } from '@/modules/app/containers/app-actions/paired-app-actions';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { openAssistant } from '@/modules/assistant/assistant-access';
@@ -43,6 +45,7 @@ export type InstalledApp = MyAppsDto['installed'][number];
 /** Something Orbis asks or shows before it does it. */
 export type AppQuestion =
   | { kind: 'start' | 'stop' | 'restart' | 'update' | 'uninstall' | 'settings'; app: InstalledApp }
+  | { kind: 'paired'; action: PairedAppCommand['action']; paired: ClusterApp; app?: undefined }
   | { kind: 'add-link'; app?: undefined }
   | { kind: 'add-widget'; app?: undefined }
   | { kind: 'install'; urn: string; app?: undefined }
@@ -51,8 +54,9 @@ export type AppQuestion =
 /** Set by a workspace that has a place for these questions, so that they outlive the menu they came from. */
 export const AskAppContext = createContext<((question: AppQuestion) => void) | null>(null);
 
-export const hasAppUpdate = ({ app, metadata }: InstalledApp) =>
+const appUpdateWaits = (app: Pick<InstalledApp['app'], 'version' | 'ignoredVersion'>, metadata: Pick<InstalledApp['metadata'], 'latestVersion'>) =>
   Number(app.version ?? 0) < Number(metadata?.latestVersion || 0) && app.ignoredVersion !== metadata.latestVersion;
+export const hasAppUpdate = ({ app, metadata }: InstalledApp) => appUpdateWaits(app, metadata);
 const isAppAction = (action: string): action is AppActionName => (appActions as readonly string[]).includes(action);
 const forOperators: ReadonlySet<string> = new Set([
   'start-app',
@@ -103,6 +107,8 @@ export function useTemplateActions(given?: ShellActions): {
   const [asked, askHere] = useState<AppQuestion>();
   const { workspace } = preferences;
   const servers = useContext(ClusterContext)?.data?.servers;
+  const pairedServers = usePairedServers();
+  const browser = useBrowser(pairedServers.length > 0);
   const sounds = useThemeSoundPreferences(user.id);
   const order = useIconOrder();
   const icons = useMemo(
@@ -121,6 +127,64 @@ export function useTemplateActions(given?: ShellActions): {
     const known = (target: string) => match(target, client.getQueryData<MyAppsDto>(getInstalledAppsOptions().queryKey)?.installed);
     const address = (found: InstalledApp) =>
       primaryAppAddress(appDestinations(found, userSettings, window.location.hostname, access), window.location.origin);
+    /** An app of a paired server is written with the server before it. */
+    const onPaired = (target: string) => {
+      const [serverId, urn] = target.split('/');
+      const server = pairedServers.find(({ id }) => id === serverId);
+      const state = server && client.getQueryState<ServerApps>(serverAppsQuery(server).queryKey);
+      const entry = state?.data?.installed.find(({ info }) => info.urn === urn);
+      if (!server || !state?.data || !entry) return undefined;
+      const stale = state.status === 'error' || Boolean(state.data.offline);
+      return { app: clusterApp(server, entry, state.data, stale, browser), offered: state.data.actions ?? [] };
+    };
+    const pressPaired = (action: AppActionName, target: string): (() => void) | undefined => {
+      const found = onPaired(target);
+      if (!found) return undefined;
+      const { app, offered } = found;
+      const { key, request, stale, updateAvailable, path } = app;
+      const { status } = app.entry.app;
+      const details = () => void navigate(path);
+      const command = (name: PairedAppCommand['action'], now: boolean) =>
+        user.operator && !stale && now && offered.includes(name)
+          ? () => (outer ? outer({ kind: 'paired', action: name, paired: app }) : details())
+          : undefined;
+      switch (action) {
+        case 'open-app':
+          return () => (request ? void openApp(request) : details());
+        case 'open-app-tab':
+          return request && (() => void openApp(request, true));
+        case 'open-app-beside':
+        case 'open-app-full':
+          return request && (() => void (openAs(request, action === 'open-app-full' ? 'full' : 'beside') || openApp(request)));
+        case 'reload-app':
+          return opened.find(({ urn }) => urn === key)?.reload;
+        case 'copy-app-address':
+          return request && (() => void copyAddress(request.launchUrl));
+        case 'app-details':
+          return details;
+        case 'start-app':
+          return command('start', status === 'stopped');
+        case 'stop-app':
+          return command('stop', status === 'running');
+        case 'restart-app':
+          return command('restart', status === 'running');
+        case 'update-app':
+          return command('update', settled(status) && updateAvailable);
+        case 'uninstall-app':
+          return command('uninstall', settled(status));
+        case 'pin-app':
+        case 'unpin-app': {
+          const pinned = workspace.pinnedApps.includes(key);
+          return pinned === (action === 'unpin-app') ? () => pin(key, !pinned) : undefined;
+        }
+        default:
+          return undefined;
+      }
+    };
+    const copyAddress = async (url: string) => {
+      if (await copyText(url)) toast.success('Address copied.');
+      else toast.error('The address could not be copied.');
+    };
     const failed = () => toast.error('The installed apps could not be read. Try again.');
     const place = (urn: string) => urn.split(':').reverse().map(encodeURIComponent).join('/');
     const pin = (urn: string, pinned: boolean) => {
@@ -162,10 +226,7 @@ export function useTemplateActions(given?: ShellActions): {
         case 'reload-app':
           return opened.find(({ urn }) => urn === info.urn)?.reload();
         case 'copy-app-address':
-          if (!launchUrl) return;
-          if (await copyText(launchUrl)) toast.success('Address copied.');
-          else toast.error('The address could not be copied.');
-          return;
+          return launchUrl ? copyAddress(launchUrl) : undefined;
         case 'app-details':
           return details();
         case 'app-logs':
@@ -219,9 +280,12 @@ export function useTemplateActions(given?: ShellActions): {
       if (link) window.open(link.url, '_blank', 'noopener,noreferrer');
     };
     return ({ action, target: written = '' }: ViewAction) => {
-      if (isIconAction(action)) return iconAction(action, written, { ...icons, ask: outer });
       const target = written.replace(/^(?:app|link|page|category|server|task):/, '');
+      const elsewhere = target.includes('/') && written.startsWith('app:');
+      // Only apps of this server have an icon on the desktop.
+      if (isIconAction(action)) return elsewhere ? undefined : iconAction(action, written, { ...icons, ask: outer });
       if (isAppAction(action)) {
+        if (target.includes('/')) return pressPaired(action, target);
         // An entry of the store that is not installed has a page and nothing else.
         const stranger = written.startsWith('app:') && client.getQueryData(getInstalledAppsOptions().queryKey) && !known(target);
         if (stranger ? action !== 'app-details' : !possible(action, target)) return undefined;
@@ -248,7 +312,11 @@ export function useTemplateActions(given?: ShellActions): {
         }
         case 'update-all-apps': {
           const installed = client.getQueryData<MyAppsDto>(getInstalledAppsOptions().queryKey)?.installed;
-          if (!user.operator || (installed && !installed.some(hasAppUpdate))) return undefined;
+          const waiting = pairedServers.some((server) => {
+            const list = client.getQueryData<ServerApps>(serverAppsQuery(server).queryKey);
+            return list?.actions?.includes('update') && !list.offline && list.installed.some(({ app, metadata }) => appUpdateWaits(app, metadata));
+          });
+          if (!user.operator || (installed && !installed.some(hasAppUpdate) && !waiting)) return undefined;
           return outer ? () => outer({ kind: 'update-all' }) : () => navigate(pageAddress('updates.apps'));
         }
         case 'task-details':
@@ -281,6 +349,8 @@ export function useTemplateActions(given?: ShellActions): {
     };
   }, [
     access,
+    browser,
+    pairedServers,
     asks,
     client,
     icons,

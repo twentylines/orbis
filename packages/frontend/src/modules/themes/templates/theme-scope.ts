@@ -3,8 +3,8 @@ import { lists as knownLists, type ListName } from '@runtipi/common/schemas/them
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import type { TemplateNode } from '@runtipi/common/schemas/theme/template';
 import { sourceInfo, sourcesFor, type WidgetRow, type WidgetSourceName, type WidgetValue } from '@runtipi/common/schemas/widgets';
-import { useQueries, useQuery } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { replaceEqualDeep, useQueries, useQuery } from '@tanstack/react-query';
+import { useMemo, useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useAppContext } from '@/context/app-context';
@@ -17,6 +17,7 @@ import { useThemeSoundPreferences } from '@/modules/interface-theme/theme-sound-
 import { workingApps, workOf } from '@/desktop/app-task';
 import { useTasks } from '@/desktop/tasks';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { useClusterApps, usePairedServers, type ClusterApp } from '@/desktop/paired-apps';
 import { hasAppUpdate, type InstalledApp } from '@/modules/widgets/template-actions';
 import { combineReadings, sourceOptions, useMinute } from '@/modules/widgets/widget-data';
 import { usePlaceRows } from '../workspace/page-names';
@@ -70,6 +71,41 @@ export function appRow(
     ...(category && { category: categoryName(category, t), categoryId: category }),
   };
 }
+/** An app of a paired server in the same lists, named like a share of a network. */
+export function pairedRow(
+  { key, server, entry, logoUrl, stale, updateAvailable }: ClusterApp,
+  { t, opened, pinned, tasks = [] }: { t: Translate; opened: OpenedApps; pinned: readonly string[]; tasks?: readonly TaskRecord[] | undefined },
+): WidgetRow {
+  const { info, app } = entry;
+  const [category] = info.categories ?? [];
+  return {
+    id: `app:${key}`,
+    title: `${info.name} on ${server.name}`,
+    icon: logoUrl,
+    status: stale ? 'stopped' : app.status,
+    state: stale ? `${server.name} is offline` : stateWords(app.status),
+    running: !stale && app.status === 'running',
+    update: !stale && updateAvailable,
+    pinned: pinned.includes(key),
+    new: !opened[key] && Date.now() - app.createdAt < newFor,
+    version: info.version || String(app.version),
+    ...workOf(tasks.find((task) => task.appUrn === key && !task.finishedAt)),
+    ...(info.short_desc && { detail: info.short_desc }),
+    ...(category && { category: categoryName(category, t), categoryId: category }),
+  };
+}
+const nowhere: ReturnType<typeof usePairedServers> = [];
+/** The apps of the paired servers as rows, as far as they may be seen here. */
+export function usePairedRows(needed: boolean, opened: OpenedApps, pinned: readonly string[], tasks?: readonly TaskRecord[]): WidgetRow[] {
+  const { t } = useTranslation();
+  const servers = usePairedServers();
+  const rows = useClusterApps(needed ? servers : nowhere, { needed, health: false }).flatMap(({ apps }) =>
+    apps.filter(({ entry }) => entry.info.available).map((app) => pairedRow(app, { t, opened, pinned, tasks })),
+  );
+  const last = useRef(rows);
+  last.current = replaceEqualDeep(last.current, rows);
+  return last.current;
+}
 const binNames = ['bin', 'bin.full', 'bin.count'];
 const appLists = [...binNames, 'apps', 'pinned', 'frequent', 'categories', 'slot programs', 'running', 'containers', 'catalogue'];
 
@@ -106,15 +142,18 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
   const { pinnedApps, desktopIcons } = preferences.workspace;
   const tasks = useTasks(wantsApps && listsWork(names)).data?.tasks;
   const working = useMemo(() => workingApps(tasks), [tasks]);
-  const apps = useMemo(
+  const own = useMemo(
     () =>
       (wantsApps ? (installed ?? []) : [])
         .filter(({ info }) => info.available)
         .map((found) => appRow(found, { t, opened, pinned: pinnedApps, task: working.get(found.info.urn) })),
     [installed, wantsApps, t, opened, pinnedApps, working],
   );
+  const paired = usePairedRows(wantsApps, opened, pinnedApps, tasks);
+  const apps = useMemo(() => [...own, ...paired], [own, paired]);
   const links = useQuery({ ...getLinksOptions(), enabled: names.has('links') || wantsBin, staleTime: 60_000 }).data?.links;
   const bin = wantsBin ? binRows(desktopIcons, installed, links) : [];
+  const openedAt = (id: WidgetRow[string] | undefined) => opened[String(id).slice('app:'.length)] ?? 0;
   const counts = new Map<string, WidgetRow>();
   for (const { category, categoryId } of apps)
     if (typeof categoryId === 'string') {
@@ -147,8 +186,8 @@ export function useThemeScope(nodes: readonly TemplateNode[], given: Given = {})
       pages: places.filter(({ detail }) => !detail),
       apps,
       frequent: apps
-        .filter(({ icon }) => opened[String(icon)])
-        .sort((left, right) => (opened[String(right.icon)] ?? 0) - (opened[String(left.icon)] ?? 0))
+        .filter(({ id }) => openedAt(id))
+        .sort((left, right) => openedAt(right.id) - openedAt(left.id))
         .slice(0, knownLists.frequent.limit),
       categories: [...counts.values()].sort((left, right) => String(left.title).localeCompare(String(right.title))),
       links: (links ?? []).map(({ id, title, description, iconUrl }) => ({
