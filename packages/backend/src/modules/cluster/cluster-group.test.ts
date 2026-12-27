@@ -63,10 +63,10 @@ async function server(name: string) {
   const themes = { choice: async () => ({ theme: null, scheme: null, mode: null }) };
   const sync = new ClusterSyncService(state, mock(), prefs, updates, users, config, logger, fromAny(themes));
   const group = new ClusterGroupService(state, users, sync, config, logger);
-  const deps: unknown[] = Array.from({ length: 20 });
+  const deps: unknown[] = Array.from({ length: 21 });
   deps[0] = state;
   deps[10] = { plan: async () => ({ name }) };
-  deps[19] = group;
+  deps[20] = group;
   const api = new ClusterService(...(deps as ConstructorParameters<typeof ClusterService>));
   const mcp = new McpService(mock(), fromAny({ getTranslation: async () => ({}) }), logger);
   const operations = mock<AppTools>();

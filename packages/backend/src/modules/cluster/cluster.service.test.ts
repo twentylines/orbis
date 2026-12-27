@@ -10,6 +10,8 @@ const authority = { pairing: 'pairing', from: 'admin' };
 
 const peerFixture = () => {
   const state = mock<Dependencies[0]>();
+  const releases = mock<Dependencies[3]>();
+  const channels = mock<Dependencies[19]>();
   const activity = mock<Dependencies[14]>();
   const drives = mock<Dependencies[15]>();
   const updates = mock<Dependencies[10]>();
@@ -20,7 +22,7 @@ const peerFixture = () => {
     state,
     lifecycle,
     mock<Dependencies[2]>(),
-    mock<Dependencies[3]>(),
+    releases,
     mock<Dependencies[4]>(),
     mock<Dependencies[5]>(),
     mock<Dependencies[6]>(),
@@ -36,9 +38,18 @@ const peerFixture = () => {
     appCommands,
     appTasks,
     mock<Dependencies[18]>(),
+    channels,
   );
-  return { state, activity, drives, updates, lifecycle, appCommands, appTasks, service };
+  return { state, releases, channels, activity, drives, updates, lifecycle, appCommands, appTasks, service };
 };
+
+it.each(['stable', 'nightly'] as const)('checks the paired server’s own %s channel for Orbis updates', async (channel) => {
+  const { state, service, channels, releases } = peerFixture();
+  state.authorize.mockResolvedValue(authority);
+  channels.read.mockResolvedValue({ version: 1, channel, revision: 'current' });
+  await service.peer({}, { action: 'read', resource: 'release' });
+  expect(releases.latest).toHaveBeenCalledExactlyOnceWith(channel);
+});
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {
   const { state, lifecycle, service } = peerFixture();

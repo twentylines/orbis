@@ -4,6 +4,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { AppLifecycleService } from '../app-lifecycle/app-lifecycle.service';
 import { SystemService } from '../system/system.service';
 import { OrbisReleaseService } from '../system/orbis-release.service';
+import { OrbisReleaseChannelsService } from '../system/orbis-release-channels.service';
 import { ContainerTelemetryService } from '../system/container-telemetry.service';
 import { MetricHistoryService } from '../system/metric-history.service';
 import { HostTelemetryService } from '../system/host-telemetry.service';
@@ -56,6 +57,7 @@ export class ClusterService {
     private readonly appCommands: ClusterAppCommandsService,
     private readonly appTasks: ClusterAppTasksService,
     private readonly sharedApps: ClusterSharedAppsService,
+    private readonly channels: OrbisReleaseChannelsService,
     private readonly group?: ClusterGroupService,
   ) {}
 
@@ -207,7 +209,7 @@ export class ClusterService {
       case 'build':
         return { version: process.env.ORBIS_VERSION || 'development', commit: process.env.ORBIS_COMMIT || null };
       case 'release':
-        return this.releases.latest();
+        return this.releases.latest((await this.channels.read()).channel);
       case 'update-status':
         return this.updates.status();
       default:
