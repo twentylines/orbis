@@ -21,6 +21,8 @@ type AppTileProps = {
   recentlyInstalled?: boolean;
   opensInTab?: boolean;
   selected?: boolean;
+  /** SERVER/app:store for an app of a paired server, so that a menu acts on that one. */
+  target?: string;
   /** The paired server this app runs on. */
   place?: string;
   /** That server does not answer, so this is what it last said. */
@@ -38,6 +40,7 @@ export const AppTile = memo(
     recentlyInstalled,
     opensInTab,
     selected,
+    target = info.urn,
     place,
     away,
     docker,
@@ -58,7 +61,7 @@ export const AppTile = memo(
             : null;
 
     return (
-      <div part="card app" data-app={info.urn} {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
+      <div part="card app" data-app={target} {...mark} data-state={selected ? 'active' : undefined} className="card card-sm card-link app-tile">
         <div className="card-body d-flex gap-3 align-items-start app-tile-body">
           <AppLogo part="app.icon" alt={`${info.name} logo`} urn={info.urn} url={logoUrl} size={60} />
           <div className="d-flex flex-column app-tile-copy">
@@ -113,6 +116,7 @@ export const AppTile = memo(
     a.recentlyInstalled === b.recentlyInstalled &&
     a.opensInTab === b.opensInTab &&
     a.selected === b.selected &&
+    a.target === b.target &&
     a.place === b.place &&
     a.away === b.away &&
     Boolean(a.docker) === Boolean(b.docker) &&

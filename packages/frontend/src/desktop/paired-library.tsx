@@ -56,6 +56,7 @@ export function PairedAppTile({ app, paired, place }: { app: ClusterApp; paired:
           status={(stale ? 'missing' : entry.app.status) as AppStatus}
           updateAvailable={app.updateAvailable}
           opensInTab={opensInTab}
+          target={key}
           place={place}
           away={stale}
         />

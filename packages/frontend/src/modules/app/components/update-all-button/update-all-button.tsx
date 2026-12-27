@@ -7,10 +7,11 @@ import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirma
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import type { ClusterServer } from '@/desktop/cluster';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 import { isAppUpdateAvailable } from '@/modules/updates/pages/application-update-row';
 import { updateAppsOn } from '@/desktop/cluster-app-updates';
-import { useRef, type RefObject } from 'react';
+import { useRef, useState, type RefObject } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 
@@ -99,9 +100,12 @@ function useUpdateEverywhere(close: () => void, { here = true, servers = [] }: P
 /** The same question outside of the Updates page, where the servers with an update are not known yet. */
 export function UpdateAllDialog(props: UpdateAll) {
   const own = useQuery(getInstalledAppsOptions()).data?.installed;
-  const servers = useClusterApps(usePairedServers(), { needed: props.isOpen, health: false })
-    .filter(({ inventory, stale, apps }) => !stale && inventory?.actions?.includes('update') && apps.some(({ updateAvailable }) => updateAvailable))
-    .map(({ server }) => server);
+  // A server that was named in the question stays in it, so that a yes never means another one.
+  const named = useRef(new Map<string, ClusterServer>());
+  const paired = useClusterApps(usePairedServers(), { needed: props.isOpen, health: false });
+  for (const { server, inventory, stale, apps } of paired)
+    if (!stale && inventory?.actions?.includes('update') && apps.some(({ updateAvailable }) => updateAvailable)) named.current.set(server.id, server);
+  const servers = [...named.current.values()];
   const everywhere = useUpdateEverywhere(props.onClose, { here: !servers.length || Boolean(own?.some(isAppUpdateAvailable)), servers });
   return <UpdateAllQuestion {...props} {...everywhere} />;
 }
@@ -110,11 +114,22 @@ export const UpdateAllButton = (places: Places) => {
   const { t } = useTranslation();
   const { isOpen, open, close } = useDisclosure();
   const anchor = useRef<HTMLButtonElement>(null);
-  const everywhere = useUpdateEverywhere(close, places);
+  const [asked, setAsked] = useState(places);
+  const everywhere = useUpdateEverywhere(close, asked);
   return (
     <>
       <UpdateAllQuestion anchor={anchor} isOpen={isOpen} onClose={close} {...everywhere} />
-      <Button ref={anchor} className="update-all-button" intent="success" aria-haspopup="dialog" disabled={everywhere.pending} onClick={open}>
+      <Button
+        ref={anchor}
+        className="update-all-button"
+        intent="success"
+        aria-haspopup="dialog"
+        disabled={everywhere.pending}
+        onClick={() => {
+          setAsked(places);
+          open();
+        }}
+      >
         {t('MY_APPS_UPDATE_ALL_FORM_SUBMIT')}
       </Button>
     </>

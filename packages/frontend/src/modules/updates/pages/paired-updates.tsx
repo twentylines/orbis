@@ -146,16 +146,16 @@ export function PairedAppUpdateRow({ server, item, single }: PairedUpdates['apps
   const { user } = useAppContext();
   const queryClient = useQueryClient();
   const anchor = useRef<HTMLButtonElement>(null);
-  const [asked, setAsked] = useState(false);
+  const [asked, setAsked] = useState<{ id: number; createdAt: number }>();
   const { app, info, metadata } = item;
   const task = usePairedAppTask(server, info.urn);
   const [appId = '', storeId = ''] = info.urn.split(':');
   const update = useMutation({
     meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
-    mutationFn: async () => {
+    mutationFn: async (installation: { id: number; createdAt: number }) => {
       const answer = await command<{ accepted: boolean; message?: string }>(server.id, 'app', {
         name: info.name,
-        command: { action: 'update', urn: info.urn, installation: { id: app.id, createdAt: app.createdAt } },
+        command: { action: 'update', urn: info.urn, installation },
       });
       if (!answer.accepted) throw new Error(answer.message);
     },
@@ -198,19 +198,19 @@ export function PairedAppUpdateRow({ server, item, single }: PairedUpdates['apps
           aria-label={busy ? `${info.name} on ${server.name}: Updating` : `Update ${info.name} on ${server.name}`}
           aria-disabled={busy || undefined}
           aria-haspopup="dialog"
-          aria-expanded={asked}
+          aria-expanded={Boolean(asked)}
           onClick={() => {
-            if (!busy) setAsked(true);
+            if (!busy) setAsked({ id: app.id, createdAt: app.createdAt });
           }}
         />
       ) : null}
       <AppLifecycleDialog
         action="update"
-        run={() => update.mutate()}
+        run={() => asked && update.mutate(asked)}
         anchor={anchor}
         info={{ urn: info.urn, name: `${info.name} on ${server.name}` }}
-        isOpen={asked}
-        onClose={() => setAsked(false)}
+        isOpen={Boolean(asked)}
+        onClose={() => setAsked(undefined)}
       />
     </motion.li>
   );

@@ -1,11 +1,12 @@
 import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import ClusterAppPreview from '@/modules/app/pages/cluster-app-preview';
+import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import MyApps from '@/modules/app/pages/my-apps-page';
 import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from '@/modules/updates/pages/paired-updates';
 import { ClusterContext } from './cluster-context';
 import type { Cluster } from './cluster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, waitFor, within } from '@testing-library/react';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -115,6 +116,9 @@ it('shows the apps of every server in one library, says where each is, and narro
   ]);
   expect(list.getAllByText('Attic')).toHaveLength(2);
   expect(list.getAllByText('Library')).toHaveLength(1);
+  // The menu of a theme acts on what this names.
+  const targets = [...document.querySelectorAll<HTMLElement>('[data-app]')].map(({ dataset }) => dataset.app);
+  expect(targets).toEqual(['attic/music:store', 'photos:store', 'attic/photos:store']);
 
   fireEvent.click(page.getByRole('radio', { name: 'Library' }));
   expect(page.getByText('1 of 1 apps')).toBeVisible();
@@ -234,6 +238,34 @@ it('updates one app of a paired server, and only where that server allows it', a
     name: 'Photos',
     command: { action: 'update', urn: 'photos:store', installation: { id: 1, createdAt: 1 } },
   });
+});
+
+it('updates the installation it asked about, not the one that took its place meanwhile', async () => {
+  const photos = app('Photos', { latestVersion: 2 });
+  answers.apps = { installed: [photos], addresses: {}, actions: ['update'] };
+  answers.app = { accepted: true };
+  const page = view(<Updates />);
+  fireEvent.click(await page.findByRole('button', { name: 'Update Photos on Attic' }));
+  await page.findByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' });
+  const other = { ...photos, app: { ...photos.app, id: 99 }, metadata: { latestVersion: 3 } };
+  client.setQueryData(key('apps'), { installed: [other], addresses: {}, actions: ['update'] });
+  await page.findByText(/Version 1 to 3/);
+  fireEvent.click(page.getByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' }));
+  await waitFor(() => expect(commands()).toHaveLength(1));
+  expect(request.mock.calls.find(([, method]) => method === 'POST')?.[2].payload.command.installation.id).toBe(1);
+});
+
+it('keeps every server that the question about all updates named', async () => {
+  const installed = [app('Photos', { latestVersion: 2 })];
+  answers.apps = { installed, addresses: {}, actions: ['update'] };
+  answers['update-apps'] = { queued: 1, failed: 0 };
+  const page = view(<UpdateAllDialog anchor={{ current: null }} isOpen onClose={() => undefined} />);
+  await page.findByText('Apps on Attic may restart during the update.');
+  client.setQueryData(key('apps'), { installed, addresses: {}, offline: {}, actions: [] });
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  expect(page.getByText('Apps on Attic may restart during the update.')).toBeInTheDocument();
+  fireEvent.click(page.getByRole('button', { name: 'MY_APPS_UPDATE_ALL_FORM_SUBMIT' }));
+  await waitFor(() => expect(commands()).toEqual([['attic', 'update-apps']]));
 });
 
 it('offers no app update of a server that is away', async () => {
