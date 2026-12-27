@@ -34,7 +34,15 @@ export type AskNews = {
 };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
-export function AskBar({ card = false }: { /** The field grows into a card of its own instead of filling the bar. */ card?: boolean }) {
+export function AskBar({
+  card = false,
+  one = false,
+}: {
+  /** The field grows into a card of its own instead of filling the bar. */
+  card?: boolean;
+  /** The bar and what grows out of it are one piece of glass with one ring of light. */
+  one?: boolean;
+}) {
   const { user, assistantReady } = useAppContext();
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -129,6 +137,7 @@ export function AskBar({ card = false }: { /** The field grows into a card of it
             onOpen={() => show('all')}
             onClose={close}
             onNews={setNews}
+            one={one}
             card={card ? { seat, face: <BarFieldFace {...face} />, isResting: !face.mark } : undefined}
           />
         </Suspense>

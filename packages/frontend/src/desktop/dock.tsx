@@ -1,5 +1,5 @@
 import { IconApps, IconArrowLeft, IconArrowUp, IconX } from '@tabler/icons-react';
-import { useLayoutEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { useDockBackEntry } from './dock-back';
 import type { DockSections } from './dock-sections';
 import { createDockCorner } from './dock-corner-motion';
@@ -29,8 +29,47 @@ export function DockContent({ icon, label }: { icon: ReactNode; label: string })
 // The bar, Scroll to top, open apps and Back.
 const glassLayers = ['bar', 'top', 'tray', 'back'];
 
-export function DockGlass() {
-  return glassLayers.map((layer) => <div key={layer} className="desktop-dock-glass" aria-hidden="true" hidden />);
+export function DockGlass({ one = false }: { one?: boolean }) {
+  return (
+    <>
+      {[...glassLayers, ...(one ? ['bud'] : [])].map((layer) => (
+        <div key={layer} className="desktop-dock-glass" aria-hidden="true" hidden />
+      ))}
+      {one ? <div className="desktop-dock-neck" aria-hidden="true" hidden /> : null}
+    </>
+  );
+}
+
+export type DockAction = { id: string; label: string; icon: ReactNode; run: () => void };
+const budAway = 170;
+
+/** The one thing to do on the open page. It goes back into the bar before the one of the next page comes out. */
+export function useDockBud(wanted: DockAction | null) {
+  const [shown, setShown] = useState<DockAction | null>(wanted);
+  const [isOut, setOut] = useState(wanted !== null);
+  const id = wanted?.id;
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another page brings another action, not another render.
+  useEffect(() => {
+    if (shown?.id === id) return setOut(id !== undefined);
+    setOut(false);
+    const timer = window.setTimeout(
+      () => {
+        setShown(wanted);
+        setOut(wanted !== null);
+      },
+      shown ? budAway : 0,
+    );
+    return () => window.clearTimeout(timer);
+  }, [id]);
+  return { id: isOut ? shown?.id : undefined, shown: shown?.id === id ? wanted : shown };
+}
+
+export function DockBud({ action, isOut }: { action: DockAction | null; isOut: boolean }) {
+  return (
+    <button type="button" className="desktop-dock-bud" data-out={isOut || undefined} inert={!isOut} onClick={() => action?.run()}>
+      {action ? <DockContent icon={action.icon} label={action.label} /> : null}
+    </button>
+  );
 }
 
 export function DockBack() {
@@ -91,7 +130,10 @@ export function DockMain({
   sections,
   open,
   onChoose,
+  spark,
 }: {
+  /** A page was chosen, so light runs round the bar once. */
+  spark?: string;
   inert: boolean;
   links: ReactNode;
   sections: DockSections | null;
@@ -113,6 +155,7 @@ export function DockMain({
         <circle className="desktop-dock-moon" />
       </svg>
       <DockToolSlot />
+      {spark ? <span key={spark} className="desktop-dock-spark" aria-hidden="true" /> : null}
     </div>
   );
 }
@@ -146,10 +189,10 @@ export function useDockMotion(
       controller.dispose();
     };
   }, [dock, enabled, corner]);
-  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools } = state;
+  const { selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, bud } = state;
   useLayoutEffect(() => {
-    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools });
-  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools]);
+    motion.current?.update({ selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, bud });
+  }, [selected, collapsed, scrollTop, iconOnly, back, sections, open, tools, bud]);
 }
 
 const openGuard = 400;

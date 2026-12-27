@@ -25,6 +25,7 @@ import { AskDoing } from '@/modules/ask/ask-doing';
 import { AskList } from '@/modules/ask/ask-list';
 import { AskResults } from '@/modules/ask/ask-results';
 import { MovingRing } from '@/modules/ask/moving-ring';
+import { ChargedRing } from '@/modules/ask/charged-ring';
 import { AskMark } from '@/modules/ask/ask-mark';
 import { AskModelButton, AskModels } from '@/modules/ask/ask-picker';
 import { AskRing } from '@/modules/ask/ask-ring';
@@ -142,6 +143,7 @@ export function AskBarLayer({
   onClose,
   onNews,
   card,
+  one = false,
 }: {
   trigger: RefObject<HTMLButtonElement | null>;
   wish: AskWish;
@@ -155,6 +157,8 @@ export function AskBarLayer({
   onClose: () => void;
   /** Tells the small field what goes on while the bar is closed. */
   onNews: (news: AskNews | undefined) => void;
+  /** The bar and the panel are one piece of glass. */
+  one?: boolean;
   /** The field grows into a card: where its ring of light rests, and what it shows. */
   card?: { seat: RefObject<HTMLElement | null>; face: ReactNode; isResting: boolean };
 }) {
@@ -177,6 +181,8 @@ export function AskBarLayer({
   const pick = useRef<HTMLButtonElement>(null);
   const seat = useRef<HTMLSpanElement>(null);
   const ring = useRef<MovingRing>(undefined);
+  const piece = useRef<HTMLSpanElement>(null);
+  const charge = useRef<ChargedRing>(undefined);
   const [pickAt, setPickAt] = useState<PickerPlace>();
   const [enters, setEnters] = useState(true);
   const returnTo = useRef<HTMLElement | null>(null);
@@ -277,7 +283,7 @@ export function AskBarLayer({
       ring.current?.draw(radius);
     } else {
       style.setProperty('--ask-left', left.toFixed(4));
-      style.scale = `${over.toFixed(5)} 1`;
+      if (!piece.current) style.scale = `${over.toFixed(5)} 1`;
       style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
       style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
       style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
@@ -291,6 +297,13 @@ export function AskBarLayer({
         item.opacity = clamp(1 - gone * 2.6).toFixed(3);
         item.translate = `${(gone * side * 46).toFixed(2)}px`;
       }
+    }
+    if (piece.current) {
+      const wider = (over - 1) * 60;
+      const height = at.height + Math.max(0, motion.height.value);
+      piece.current.style.insetInline = pixels(-wider);
+      piece.current.style.height = pixels(height);
+      charge.current?.shape({ left: -wider, top: 0, width: at.width + wider * 2, height, radius: at.radius });
     }
     if (panel.current) {
       const height = Math.max(0, motion.height.value - chrome);
@@ -477,7 +490,7 @@ export function AskBarLayer({
       const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
       if (bar) {
         aside.current = isCard ? [] : asideIn(bar);
-        bar.setAttribute('data-ask', '');
+        bar.setAttribute('data-ask', one ? 'one' : '');
         bar.inert = true;
       }
     }
@@ -498,6 +511,12 @@ export function AskBarLayer({
       motion.left.damping = open ? 29 : 37;
       ring.current?.seat(seat.current, 12);
     }
+    if (one) {
+      motion.height.stiffness = open ? 340 : 430;
+      motion.height.damping = open ? 24 : 38;
+      motion.right.stiffness = 380;
+      motion.right.damping = 28;
+    }
     if (open) {
       draw();
       input.current?.focus({ preventScroll: true });
@@ -517,7 +536,7 @@ export function AskBarLayer({
     setPicking((now) => (now ? 'closing' : now));
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
     wake();
-  }, [open, shown, isCard, draw, fit, wake]);
+  }, [open, shown, isCard, one, draw, fit, wake]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
@@ -525,6 +544,27 @@ export function AskBarLayer({
   }, [shown, ask.view, ask.loading, ask.ai, place, fit]);
 
   const isLit = ask.lit && (open || !asked);
+  const glows = shown && place !== null;
+  useLayoutEffect(() => {
+    if (!one || !glows || !place || !whole.current) return;
+    charge.current ??= new ChargedRing();
+    const light = charge.current;
+    if (light.element.parentElement !== whole.current) whole.current.append(light.element);
+    light.resize(place.width + 24, place.height + place.room + 80);
+    draw();
+  }, [one, glows, place, draw]);
+  useEffect(() => {
+    if (!glows) return;
+    charge.current?.shine(open ? (ask.lit ? 'work' : 'rest') : 'off');
+  }, [glows, open, ask.lit]);
+  const typed = useRef('');
+  useEffect(() => {
+    if (ask.text && ask.text !== typed.current) charge.current?.kick(0.26);
+    typed.current = ask.text;
+  }, [ask.text]);
+  useEffect(() => {
+    if (ask.sent) charge.current?.kick(1.3);
+  }, [ask.sent]);
   useEffect(() => {
     if (!fieldSeat) return;
     if (isLit && !ring.current) {
@@ -538,6 +578,8 @@ export function AskBarLayer({
     () => () => {
       ring.current?.dispose();
       ring.current = undefined;
+      charge.current?.dispose();
+      charge.current = undefined;
     },
     [],
   );
@@ -945,6 +987,7 @@ export function AskBarLayer({
       ref={layer}
       className="ask-layer"
       data-card={isCard || undefined}
+      data-one={one || undefined}
       data-enters={(isCard && enters) || undefined}
       data-open={open || undefined}
       data-ai={ask.ai || undefined}
@@ -994,7 +1037,7 @@ export function AskBarLayer({
         className="ask-dim"
         aria-hidden="true"
         style={
-          place.card
+          place.card || one
             ? undefined
             : {
                 clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
@@ -1089,8 +1132,9 @@ export function AskBarLayer({
         </search>
       ) : (
         <search ref={whole} className="ask-bar">
+          {one ? <span ref={piece} className="ask-piece" aria-hidden="true" /> : null}
           <span className="ask-glide" aria-hidden="true" />
-          <AskRing on={ask.lit && open} radius={place.radius} />
+          {one ? null : <AskRing on={ask.lit && open} radius={place.radius} />}
           <span className="ask-rest" aria-hidden="true">
             <IconSearch size={20} />
             {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}
