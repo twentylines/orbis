@@ -19,31 +19,35 @@ export function usePanelPosition(
   place: (trigger: DOMRect, panelWidth: number, viewportWidth: number) => PanelPosition = panelPosition,
 ) {
   const trigger = useRef<HTMLButtonElement>(null);
-  const panel = useRef<HTMLDivElement>(null);
+  const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const placement = useRef(place);
   placement.current = place;
   const [position, setPosition] = useState<ReturnType<typeof panelPlace>>({ style: { left: 16, top: 72 }, taken: 72 });
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!open || !panel) return;
     const measure = () => {
-      if (!trigger.current || !panel.current) return;
+      if (!trigger.current) return;
       const anchor = trigger.current.getBoundingClientRect();
-      const next = panelPlace(placement.current(anchor, panel.current.offsetWidth, window.innerWidth), anchor.top, window.innerHeight);
+      const next = panelPlace(placement.current(anchor, panel.offsetWidth, window.innerWidth), anchor.top, window.innerHeight);
       setPosition((previous) =>
         previous.style.left === next.style.left && previous.taken === next.taken && 'top' in previous.style === 'top' in next.style ? previous : next,
       );
     };
+    const onScroll = (event: Event) => {
+      if (event.target instanceof Node && panel.contains(event.target)) return;
+      measure();
+    };
     measure();
     const observer = new ResizeObserver(measure);
-    if (panel.current) observer.observe(panel.current);
+    observer.observe(panel);
     if (trigger.current) observer.observe(trigger.current);
     window.addEventListener('resize', measure);
-    window.addEventListener('scroll', measure, true);
+    window.addEventListener('scroll', onScroll, true);
     return () => {
       observer.disconnect();
       window.removeEventListener('resize', measure);
-      window.removeEventListener('scroll', measure, true);
+      window.removeEventListener('scroll', onScroll, true);
     };
-  }, [open]);
-  return { trigger, panel, position };
+  }, [open, panel]);
+  return { trigger, panel: setPanel, position };
 }

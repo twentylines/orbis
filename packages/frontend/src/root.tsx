@@ -19,7 +19,7 @@ import { sessionExitBootstrap } from './desktop/session-motion';
 import { coreUpdateIsPending } from './desktop/host-update-watch';
 import { networkIsChanging } from './modules/settings/helpers/network-change';
 import { claimPreloadRetry } from './components/startup/preload-retry';
-import { reloadDestination } from './components/startup/reload-destination';
+import { interruptedOpening, reloadDestination } from './components/startup/reload-destination';
 import { recoverNavigation } from './components/startup/navigation-recovery';
 import { startupViewportBootstrap } from './components/startup/startup-surface';
 import { OperationBoundary } from './components/recovery-progress/operation-boundary';
@@ -48,6 +48,7 @@ export const links: Route.LinksFunction = () => [
 const isAuthOrRecoveryPath = (pathname: string) => /^\/(?:login|register|reset-password|recovery)(?:\/|$)/.test(pathname);
 
 let navigationRecoveryChecked = false;
+let interrupted: boolean | undefined;
 let reloadDestinationChecked = false;
 // Only a cold redirect to Home skips the loader's normal auth read.
 let homeSeed: SessionSeed | undefined;
@@ -62,6 +63,8 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   const redirected = homeSeed;
   homeSeed = undefined;
   const first = !reloadDestinationChecked;
+  const navigationType = first ? (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type : undefined;
+  interrupted ??= interruptedOpening(navigationType, url.pathname, window);
   const session = first && !url.pathname.startsWith('/recovery') ? routeSession(request) : undefined;
   session?.catch(() => undefined);
   const firstLook = session && readFirstLook(hasDashboardSessionAuthorization() ? 'mine' : 'sign-in');
@@ -71,8 +74,7 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   if (!navigationRecoveryChecked) {
     navigationRecoveryChecked = true;
     try {
-      const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
-      const destination = recoverNavigation(window.sessionStorage, url.pathname + url.search + url.hash, Date.now(), entry?.type === 'reload');
+      const destination = recoverNavigation(window.sessionStorage, url.pathname + url.search + url.hash, Date.now(), navigationType === 'reload');
       if (destination) {
         recoveredModuleNavigation = true;
         return redirect(destination);
@@ -92,9 +94,9 @@ export async function clientLoader({ request }: Route.ActionArgs) {
   const initialSession = restoration.state === 'idle' && user.data ? { data: user.data, at: Date.now() } : undefined;
   if (restoration.state === 'idle' && !reloadDestinationChecked) {
     reloadDestinationChecked = true;
-    const entry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
     const destination = reloadDestination({
-      navigationType: entry?.type,
+      navigationType,
+      interrupted,
       pathname: url.pathname,
       authenticated: user.data?.isLoggedIn === true,
       restorationIdle: true,

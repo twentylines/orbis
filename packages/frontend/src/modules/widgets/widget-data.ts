@@ -96,7 +96,7 @@ export type PlacedWidget = WidgetPlacement & { name: string; sizes: readonly Wid
 export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
   const client = useQueryClient();
   const { user } = useAppContext();
-  const places = useQuery({
+  const places = useQuery<Loaded>({
     queryKey: placesKey,
     queryFn: ({ signal }) => read<Loaded>('/api/widgets/places', signal),
     staleTime: 5 * 60_000,

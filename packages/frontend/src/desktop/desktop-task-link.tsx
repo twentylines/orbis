@@ -229,9 +229,9 @@ export function DesktopTaskLink({ quiet = false }: { quiet?: boolean }) {
           aria-describedby={undefined}
           tabIndex={-1}
           onOpenAutoFocus={(event) => {
-            if (panel.current) {
+            if (event.target instanceof HTMLElement) {
               event.preventDefault();
-              panel.current.focus({ preventScroll: true });
+              event.target.focus({ preventScroll: true });
             }
           }}
         >
