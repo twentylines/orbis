@@ -334,3 +334,13 @@ it('accepts an empty release response from a server with no published builds', a
   await page.findByText(/Up to date/);
   expect(page.queryByText(/release check failed/)).toBeNull();
 });
+
+it('checks the build again when a server that was offline on arrival returns', async () => {
+  answers.build = new Error('No response');
+  answers.apps = { installed: [], addresses: {}, offline: {} };
+  const page = view(<Updates />);
+  await page.findByText('Offline');
+  answers.build = { version: 'v1' };
+  client.setQueryData(key('apps'), { installed: [], addresses: {} });
+  await page.findByRole('button', { name: 'Update Orbis on Attic' });
+});
