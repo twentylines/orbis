@@ -29,6 +29,7 @@ type Entry = { cover: Cover; skipped: (() => void) | undefined };
 let entries: Entry[] = [];
 let count = 0;
 let afterwards: (() => void) | undefined;
+let greeting = false;
 const waiting: (() => void)[] = [];
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
@@ -61,6 +62,7 @@ function changed() {
     const run = afterwards;
     afterwards = undefined;
     run?.();
+    welcome();
   }
   for (const listener of listeners) listener();
 }
@@ -163,13 +165,21 @@ export function useSessionCover(
 let session: CoverHandle | undefined;
 let starting = false;
 let greeted = false;
+/** The startup sound belongs to the desktop, so it waits until nothing covers it. */
+function welcome() {
+  if (!greeting || entries.length) return;
+  greeting = false;
+  publishThemeSound('session.startup');
+}
 /** A page that starts by itself, after a reload, greets once as well, but only with the look it started in. */
 export function greet(dressed: boolean) {
-  if (!greeted && dressed) publishThemeSound('session.startup');
+  if (!greeted && dressed) greeting = true;
   greeted = true;
+  welcome();
 }
 /** The person signs in or out. Returns the end of this cover only: a page that goes may not end the goodbye that is on the screen by then. */
 export function coverSession(state: CoverState) {
+  greeting = false;
   session?.end();
   if (state.reason === 'logon') publishThemeSound('session.login');
   starting = state.template === 'startup';
@@ -182,17 +192,16 @@ export function coverSession(state: CoverState) {
 export const updateSessionCover = (state: Partial<CoverState>) => session?.update(state);
 export function endSessionCover() {
   starting = false;
+  greeting = false;
   session?.end();
   session = undefined;
 }
 export function sessionReady() {
-  if (starting) {
-    greeted = true;
-    publishThemeSound('session.startup');
-  }
+  if (starting) greeted = greeting = true;
   starting = false;
   session?.update({ ready: true });
   session = undefined;
+  welcome();
 }
 
 export type Person = { user?: string | undefined; server?: string | undefined };

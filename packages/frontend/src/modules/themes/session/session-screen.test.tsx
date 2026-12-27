@@ -1,12 +1,14 @@
 import { checkTemplate } from '@runtipi/common/schemas/theme/template';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { subscribeThemeSound } from '@/modules/interface-theme/theme-sound-events';
 import { setLook, type ThemeOfLook } from '../active-look';
 import {
   afterCover,
   closeCover,
   coverSession,
   currentCover,
+  endSessionCover,
   goodbyePlayed,
   openCover,
   sessionReady,
@@ -55,6 +57,27 @@ test('the look of Orbis draws nothing, and nothing waits for it', async () => {
   expect(goodbyePlayed()).toBeUndefined();
   act(() => sessionReady());
   expect(currentCover()).toBeNull();
+});
+
+test('the startup sound waits for the desktop, also after waking', async () => {
+  const heard: string[] = [];
+  const stop = subscribeThemeSound((event) => heard.push(event));
+  act(() => coverSession({ ...logon, reason: 'suspend', afterRestart: true }));
+  act(() => sessionReady());
+  expect(words()).toBe('Booting');
+  await pass(1900);
+  expect(heard).toEqual([]);
+  await pass(1000);
+  expect(document.querySelector('dialog')).toBeNull();
+  expect(heard).toEqual(['session.startup']);
+
+  act(() => coverSession({ ...logon, reason: 'suspend', afterRestart: true }));
+  act(() => sessionReady());
+  act(() => endSessionCover());
+  act(() => coverSession(logout));
+  act(() => endSessionCover());
+  expect(heard).toEqual(['session.startup']);
+  stop();
 });
 
 test('scenes play in order, and the last one stays until Orbis is ready', async () => {

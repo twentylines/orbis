@@ -13,6 +13,7 @@ vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ prefer
 vi.mock('../templates/page-arrangement', () => ({ useFormat: () => String }));
 vi.mock('../templates/theme-scope', () => ({
   appRow: () => ({}),
+  usePairedRows: () => [],
   useThemeScope: (nodes: unknown, { values }: { values: Record<string, string> }) => {
     if (world.broken && !Object.values(defaultMenus).includes(nodes as never)) throw new Error('A value nobody expected');
     return { types: { values: { 'app.stopped': 'flag' }, lists: {} }, values: { ...values, 'app.stopped': true }, lists: {} };
