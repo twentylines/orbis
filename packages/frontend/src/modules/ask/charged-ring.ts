@@ -136,11 +136,19 @@ export class ChargedRing {
   }
 
   private prepare() {
-    if (this.light === undefined) this.light = prefersReducedMotion() ? null : createLight(this.canvas);
+    const still = prefersReducedMotion();
+    if (this.light && still) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.light.gl.getExtension('WEBGL_lose_context')?.loseContext();
+      this.light = null;
+    }
+    if (this.light === undefined) this.light = still ? null : createLight(this.canvas);
     if (!this.light) {
       this.light = null;
       this.canvas.remove();
       this.element.classList.add('charged-ring-plain');
+      this.shape(this.box);
       return;
     }
     const { gl, at } = this.light;

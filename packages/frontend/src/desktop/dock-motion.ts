@@ -231,6 +231,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       bud.style.width = `${budWidth.value}px`;
       bud.style.height = `${tall + grow}px`;
       bud.style.opacity = String(smooth(0.5, 0.95, out));
+      // Without this it takes the presses meant for the bar, on a phone those for Settings.
+      bud.style.visibility = out > 0.5 ? '' : 'hidden';
       bud.style.transform = `translate3d(${left + budStart}px, ${bottom - tall - grow}px, 0) scale(${grown})`;
       // Like a drop, it hangs on by a thread of glass until it is far enough away.
       const thin = 1 - smooth(0.42, 0.9, out);

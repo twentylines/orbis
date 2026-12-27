@@ -8,10 +8,13 @@ import { hostCpuPercent, type Telemetry } from './telemetry';
 import { useWindowVisible } from './window-visibility';
 import './server-cards.css';
 
-const memoryPercent = ({ memory: { totalBytes: total, availableBytes: available } }: Telemetry) =>
-  typeof total === 'number' && total > 0 && typeof available === 'number' && available >= 0 && available <= total
+/** An older server may answer without its memory. */
+const memoryPercent = ({ memory }: Partial<Pick<Telemetry, 'memory'>>) => {
+  const { totalBytes: total, availableBytes: available } = memory ?? {};
+  return typeof total === 'number' && total > 0 && typeof available === 'number' && available >= 0 && available <= total
     ? ((total - available) / total) * 100
     : null;
+};
 
 function Gauge({ label, value }: { label: string; value: number | null | undefined }) {
   const known = typeof value === 'number' && Number.isFinite(value);

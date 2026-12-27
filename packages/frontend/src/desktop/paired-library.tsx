@@ -128,7 +128,10 @@ export function PairedDockerApps({ lists, filters }: { lists: ClusterServerApps[
   return lists.map((list, index) => {
     const { server, stale, dashboard } = list;
     const reading = readings[index];
-    const apps = selectDockerApps(reading?.data?.apps ?? [], filters);
+    const apps = selectDockerApps(
+      (reading?.data?.apps ?? []).filter(({ containers }) => Array.isArray(containers)),
+      filters,
+    );
     // When nothing answers, the message about the server itself is enough.
     const failed = Boolean(reading?.isError) && !stale;
     if (!apps.length && !failed) return null;

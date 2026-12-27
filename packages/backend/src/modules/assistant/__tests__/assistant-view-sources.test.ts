@@ -207,6 +207,14 @@ it('names the paired server, and reads the app list of one that is too old for t
   const { source } = await fillView('running', { ...more, remoteApps });
   expect(source.data).toMatchObject({ running: 1, only: 'running', place: 'Hades', rows: [{ title: 'Photos' }] });
   await expect(fillView('running', more)).rejects.toThrow('Update Orbis');
+
+  const asked: unknown[] = [];
+  const stuck = async (input: Record<string, unknown>) => {
+    asked.push(input.cursor);
+    return { apps: asked.length > 1 ? [] : [{ app: 'films:store', name: 'Films', status: 'running' }], next: 1 };
+  };
+  await fillView('running', { ...more, remoteApps: stuck });
+  expect(asked).toEqual([undefined, 1]);
 });
 
 it('does not lose stopped apps after the first page', async () => {

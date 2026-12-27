@@ -45,10 +45,11 @@ const appsOf = async ({ app, api, remoteApps }: Wanted) => {
   for (;;) {
     const input = { ...query, ...(apps.length && { cursor: apps.length }) };
     const value = await (remoteApps ? remoteApps(input) : readTool('list_apps', input, api));
-    apps.push(...recordsOf(isRecord(value) ? value.apps : value));
+    const page = recordsOf(isRecord(value) ? value.apps : value);
+    apps.push(...page);
     if (apps.length > 100 || (isRecord(value) && (value.partial || Number(value.total) > 100)))
       throw new ToolError('The app list is incomplete. Use list_apps to check the remaining apps.');
-    if (!isRecord(value) || !value.next || value.next !== apps.length) return app ? apps.filter((one) => one.app === app) : apps;
+    if (!page.length || !isRecord(value) || !value.next || value.next !== apps.length) return app ? apps.filter((one) => one.app === app) : apps;
   }
 };
 

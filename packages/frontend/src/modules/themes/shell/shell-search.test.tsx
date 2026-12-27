@@ -13,8 +13,14 @@ vi.mock('../workspace/page-names', () => {
   return { usePlaceRows: () => places };
 });
 
+const elsewhere = vi.hoisted(() => ({ rows: [] as object[] }));
+vi.mock('../templates/theme-scope', () => ({ usePairedRows: (needed: boolean) => (needed ? elsewhere.rows : []) }));
+vi.mock('@/desktop/app-launcher', () => ({ useOpenedApps: () => ({}) }));
+vi.mock('@/desktop/preferences', () => ({ useDesktopPreferences: () => ({ preferences: { workspace: { pinnedApps: [] } } }) }));
+
 afterEach(() => {
   cleanup();
+  elsewhere.rows = [];
   user.operator = true;
 });
 const search = (known = true) => {
@@ -43,4 +49,11 @@ test('Enter hands nothing over while the apps are still read, and an account tha
   expect(titles(search(false), 'jelly')).toEqual([]);
   user.operator = false;
   expect(titles(search(), 'control')).toEqual(['Control Panel']);
+});
+
+test('the apps of paired servers are found with their server', () => {
+  elsewhere.rows = [{ id: 'app:attic/photopolis:store', title: 'Photopolis on Attic', icon: '/icon', running: true }];
+  const result = search();
+  expect(titles(result, 'photopolis')).toEqual(['Photopolis on Attic', 'Ask Orbis: photopolis']);
+  expect(result.current.rows[0]?.id).toBe('app:attic/photopolis:store');
 });

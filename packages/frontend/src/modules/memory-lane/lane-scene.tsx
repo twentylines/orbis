@@ -171,7 +171,7 @@ function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }
   const { source } = lane;
   return (
     <div className="ml-layer ml-now">
-      <div className="ml-now-copy" ref={host} />
+      <div className="ml-now-copy" ref={host} inert />
       {cloned ? null : (
         <LaneShot
           stop={{ kind: 'now' }}
@@ -587,10 +587,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
     const { travel, closeSheet, back, view } = laneRef.current;
     closeSheet();
     if (view !== 'lane') back();
-    const finish = () => laneRef.current.leave();
+    const finish = () => {
+      if (element.isConnected) laneRef.current.leave();
+    };
     if (reducedRef.current || !app) {
       for (const animation of motion.current.held) animation.cancel();
-      element.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = finish;
+      element.animate([{ opacity: getComputedStyle(element).opacity }, { opacity: 0 }], { duration: 200, fill: 'forwards' }).onfinish = finish;
       return;
     }
     const collapse = () => {
@@ -617,7 +619,10 @@ export function LaneScene({ lane }: LaneSceneProps) {
           ],
           { duration, delay: wait, easing, fill: 'both' },
         );
-        const swap = app.animate([{ opacity: 0 }, { opacity: 1 }], { duration: SWAP_MS, fill: 'both' });
+        const swap = app.animate([{ opacity: motion.current.swap ? getComputedStyle(app).opacity : 0 }, { opacity: 1 }], {
+          duration: SWAP_MS,
+          fill: 'both',
+        });
         for (const animation of motion.current.held) animation.cancel();
         motion.current.held = [grow, swap];
       }
@@ -729,7 +734,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (event.key === 'Tab') {
         const scope = element.querySelector<HTMLElement>(sheet ? '.ml-sheet' : view === 'files' ? '.ml-files' : '.ml') ?? element;
         const focusable = [...scope.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]')].filter(
-          (node) => node.offsetParent !== null || node === document.activeElement,
+          (node) => (node.offsetParent !== null || node === document.activeElement) && !node.closest('[inert]'),
         );
         const first = focusable[0];
         const last = focusable[focusable.length - 1];

@@ -8,6 +8,9 @@ import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen'
 import { useAppContext } from '@/context/app-context';
 import { commandSearchEvent, openCommandSearch } from '@/desktop/command-search-event';
 import { own } from '@/modules/widgets/template-view';
+import { useOpenedApps } from '@/desktop/app-launcher';
+import { useDesktopPreferences } from '@/desktop/preferences';
+import { usePairedRows } from '../templates/theme-scope';
 import { usePlaceRows } from '../workspace/page-names';
 
 export type ShellSearch = { text: string; type: (text: string) => void; rows: WidgetRow[] };
@@ -19,12 +22,14 @@ export function useSearchRows(): ShellSearch {
   const apps = useQuery({ ...getInstalledAppsOptions(), enabled: Boolean(wanted), staleTime: 15_000 });
   const installed = apps.data?.installed;
   const places = usePlaceRows();
+  const elsewhere = usePairedRows(Boolean(wanted), useOpenedApps(), useDesktopPreferences().preferences.workspace.pinnedApps);
   const rows = useMemo(() => {
     if (!wanted) return [];
     const match = createSearchMatcher(wanted);
     const programs = (installed ?? [])
       .filter(({ info }) => info.available)
-      .map(({ info }): WidgetRow => ({ id: `app:${info.urn}`, title: info.name, icon: info.urn, detail: 'App' }));
+      .map(({ info }): WidgetRow => ({ id: `app:${info.urn}`, title: info.name, icon: info.urn, detail: 'App' }))
+      .concat(elsewhere.map((row) => ({ ...row, detail: 'App' })));
     const starts = ({ title }: WidgetRow) => (String(title).toLocaleLowerCase().startsWith(wanted.toLocaleLowerCase()) ? 0 : 1);
     const found = [...programs, ...places]
       .filter(({ title, detail, orbis }) => match(`${title} ${detail ?? ''} ${orbis ?? ''}`))
@@ -32,7 +37,7 @@ export function useSearchRows(): ShellSearch {
       .slice(0, Math.min(lists.results.limit, limits.listEntries) - 1);
     if (!user.operator || (apps.isPending && !found.length)) return found;
     return [...found, { id: `ask:${wanted}`, title: `Ask Orbis: ${wanted}`, icon: 'page.assistant' }];
-  }, [wanted, installed, apps.isPending, places, user.operator]);
+  }, [wanted, installed, elsewhere, apps.isPending, places, user.operator]);
   return { text, type, rows };
 }
 

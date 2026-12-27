@@ -119,6 +119,23 @@ it('turns around where the page is when it is left while it opens', async () => 
   await vi.waitFor(() => expect(gone).toHaveBeenCalledOnce());
 });
 
+it('goes on from the fade it interrupts, and keeps the copy away from the keyboard', async () => {
+  await open();
+  expect(document.querySelector('.ml-now-copy')).toHaveAttribute('inert');
+  const [lift] = of(app());
+  await vi.waitFor(() => expect(lift?.currentTime).toBeGreaterThan(0));
+  lift?.end();
+  await vi.waitFor(() => expect(of(app())).toHaveLength(2));
+  app().style.opacity = '0.8';
+  fireEvent.keyDown(document, { key: 'Escape' });
+  expect(of(app())[3]?.frames).toEqual([{ opacity: '0.8' }, { opacity: 1 }]);
+  root.render(null);
+  await vi.waitFor(() => expect(document.querySelector('.ml')).toBeNull());
+  of(app())[2]?.end();
+  await new Promise((done) => setTimeout(done, 20));
+  expect(gone).not.toHaveBeenCalled();
+});
+
 it('continues the animations of the page in its copy instead of starting them again', async () => {
   const animation = (target: Element, animationName: string, endTime: number, currentTime: number) => ({
     animationName,
