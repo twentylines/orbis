@@ -21,4 +21,10 @@ describe('server cards', () => {
     expect(arrangeServers(4, 354)).toEqual({ look: 'list', rows: [4] });
     expect(arrangeServers(13, 354).rows).toEqual([3, 3, 3, 2, 2]);
   });
+
+  test('stay low in a popup', () => {
+    expect(arrangeServers(3, 412, true)).toEqual({ look: 'rows', rows: [3] });
+    expect(arrangeServers(4, 412, true)).toEqual({ look: 'rows', rows: [2, 2] });
+    expect(arrangeServers(4, 780, true).look).toBe('rows');
+  });
 });

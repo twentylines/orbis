@@ -12,6 +12,7 @@ import { extractAppUrn } from '@/utils/app-helpers';
 import type { AppUrn } from '@runtipi/common/types';
 import { useMutation } from '@tanstack/react-query';
 import React, { useEffect, useImperativeHandle, useRef } from 'react';
+import { flushSync } from 'react-dom';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { Tooltip } from 'react-tooltip';
@@ -19,6 +20,7 @@ import { useUnsavedWork } from '@/desktop/page-frame';
 import { hiddenTypes, installFieldDefault, validateAppConfig } from './form-validators';
 import { catalogueInstallDefaults, catalogueRequiresDomain } from '../../helpers/catalogue-compatibility';
 import { InstallFormField } from './install-form-field';
+import { MoreOptions } from './more-options';
 
 interface IProps {
   formFields?: FormField[];
@@ -29,6 +31,8 @@ interface IProps {
   info: AppInfo;
   loading?: boolean;
   formId: string;
+  /** Shows only what the app asks for. Everything that already has an answer waits behind Options. */
+  compact?: boolean;
   targetSettings?: InstallSettings;
   getTargetPort?: () => Promise<GetRandomPortResponse>;
 }
@@ -59,7 +63,10 @@ export type FormValues = {
 const typeFilter = (field: FormField) => !hiddenTypes.includes(field.type);
 
 export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>(
-  ({ formFields = [], info, onSubmit, onDirtyChange, onSubmitUnchanged, initialValues, loading, formId, targetSettings, getTargetPort }, ref) => {
+  (
+    { formFields = [], info, onSubmit, onDirtyChange, onSubmitUnchanged, initialValues, loading, formId, compact, targetSettings, getTargetPort },
+    ref,
+  ) => {
     const { t } = useTranslation();
     const showError = useErrorToast();
     const { userSettings } = useAppContext();
@@ -118,6 +125,17 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     const edited = Object.keys(dirtyFields).length > 0;
     useEffect(() => onDirtyChange?.(edited), [edited, onDirtyChange]);
     useUnsavedWork(edited && !onDirtyChange && !loading);
+    const visible = formFields.filter(typeFilter);
+    const asked = compact ? visible.filter((field) => field.required) : visible;
+    const askedNames = new Set([...asked.map((field) => field.env_variable), ...(info.force_expose ? ['domain'] : [])]);
+    const [isMoreOpen, setMoreOpen] = React.useState(false);
+    /** A hidden field can neither be focused nor show what is wrong with it. */
+    const reveal = () => {
+      if (!compact || isMoreOpen) return;
+      flushSync(() => setMoreOpen(true));
+      // The popup is still growing when the field gets the focus.
+      setTimeout(() => document.activeElement?.closest('[data-more-options]') && document.activeElement.scrollIntoView({ block: 'center' }), 460);
+    };
     const firstInvalidField = useRef<string | undefined>(undefined);
     const parentErrorFields = useRef(new Set<string>());
     const watchExposed = watch('exposed', Boolean(formDefaults?.exposed));
@@ -273,6 +291,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
     const validate = async (values: FormValues) => {
       const validationErrors = validateAppConfig(values, formFields);
       let focusFirst = true;
+      if (Object.entries(validationErrors).some(([key, value]) => value && !askedNames.has(key))) reveal();
 
       for (const [key, value] of Object.entries(validationErrors)) {
         if (value) {
@@ -289,7 +308,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
           const checked = await reviewPorts(info.urn, values, current.signal);
           if (current.signal.aborted) return;
           setReview(checked);
-          if (checked.error || (dirtyFields.port && checked.field === 'port' && checked.port)) return;
+          if (checked.error || (dirtyFields.port && checked.field === 'port' && checked.port)) return reveal();
         }
         onSubmit(values);
       }
@@ -321,36 +340,9 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
       },
     }));
 
-    return (
-      <form
-        className="flex flex-col"
-        onSubmit={(event) => {
-          if (!edited && onSubmitUnchanged) {
-            event.preventDefault();
-            onSubmitUnchanged();
-            return;
-          }
-          return handleSubmit(validate)(event);
-        }}
-        id={formId}
-        aria-busy={loading}
-      >
-        {notice ? (
-          <p className="form-text mb-4" role={conflict ? 'alert' : 'status'}>
-            {notice}
-          </p>
-        ) : null}
-        {requiresAuth ? (
-          <p className="form-text mb-4">
-            This app uses Orbis sign-in. Access it through a local or public domain. Direct access to the web port is disabled.
-          </p>
-        ) : requiresDomain ? (
-          <p className="form-text mb-4">
-            This app needs a secure connection. Access it through a local or public domain. Direct access to the web port is disabled.
-          </p>
-        ) : null}
-        {(guestDashboard || formFields.filter(typeFilter).length !== 0) && <h3>{t('APP_INSTALL_FORM_GENERAL')}</h3>}
-        {formFields.filter(typeFilter).map(renderField)}
+    const port = watch('port') || info.port;
+    const settings = (
+      <>
         {guestDashboard &&
           renderSwitch({
             name: 'isVisibleOnGuestDashboard',
@@ -408,7 +400,7 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
                 {renderDynamicConfigProxyForm()}
               </>
             )}
-            {renderExposeForm()}
+            {compact && info.force_expose ? null : renderExposeForm()}
           </>
         )}
         <div className="mb-3">
@@ -439,6 +431,57 @@ export const InstallForm = React.forwardRef<InstallFormValidationHandle, IProps>
             hint: { id: 'force-pull-hint', text: t('APP_INSTALL_FORM_FORCE_PULL_HINT') },
           })}
         </div>
+      </>
+    );
+
+    return (
+      <form
+        className="flex flex-col"
+        onSubmit={(event) => {
+          if (!edited && onSubmitUnchanged) {
+            event.preventDefault();
+            onSubmitUnchanged();
+            return;
+          }
+          return handleSubmit(validate, reveal)(event);
+        }}
+        onInvalidCapture={({ target }) => {
+          if (target instanceof HTMLElement && target.closest('[data-more-options]')) reveal();
+        }}
+        id={formId}
+        aria-busy={loading}
+      >
+        {notice ? (
+          <p className="form-text mb-4" role={conflict ? 'alert' : 'status'}>
+            {notice}
+          </p>
+        ) : null}
+        {requiresAuth ? (
+          <p className="form-text mb-4">
+            This app uses Orbis sign-in. Access it through a local or public domain. Direct access to the web port is disabled.
+          </p>
+        ) : requiresDomain ? (
+          <p className="form-text mb-4">
+            This app needs a secure connection. Access it through a local or public domain. Direct access to the web port is disabled.
+          </p>
+        ) : null}
+        {!compact && (guestDashboard || visible.length !== 0) && <h3>{t('APP_INSTALL_FORM_GENERAL')}</h3>}
+        {asked.map(renderField)}
+        {compact ? (
+          <>
+            {info.exposable && info.force_expose ? renderExposeForm() : null}
+            <MoreOptions
+              open={isMoreOpen}
+              onOpenChange={setMoreOpen}
+              summary={info.dynamic_config && watchOpenPort && port ? `${t('APP_DETAILS_PORT')} ${port}` : undefined}
+            >
+              {visible.filter((field) => !field.required).map(renderField)}
+              {settings}
+            </MoreOptions>
+          </>
+        ) : (
+          settings
+        )}
       </form>
     );
   },

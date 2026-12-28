@@ -1,7 +1,8 @@
 import { useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
 import { Button } from '@/components/ui/Button';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { useAppContext } from '@/context/app-context';
 import { BackupAccountFields } from '../system-backups/backup-account-fields';
 import { approveRestoreRequest, rejectRestoreRequest, RestoreRequestScope, type IncomingRestoreRequest } from './receiver-request-api';
@@ -91,7 +92,8 @@ export function SourceRequestReview({
         if (!open) close();
       }}
     >
-      <DialogContent
+      <PressedDialogContent
+        from={restoreFocusTo}
         size="md"
         className="receiver-request-dialog"
         closeDisabled={busy}
@@ -130,7 +132,7 @@ export function SourceRequestReview({
             </>
           ) : null}
         </form>
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

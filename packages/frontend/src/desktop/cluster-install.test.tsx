@@ -28,6 +28,10 @@ vi.mock('./server-cards', () => ({
     </button>
   ),
 }));
+vi.mock('react-i18next', async (original) => ({
+  ...(await original<typeof import('react-i18next')>()),
+  useTranslation: () => ({ t: (key: string, values?: { name?: string }) => (key === 'APP_INSTALL_FORM_TITLE' ? `Install ${values?.name}` : key) }),
+}));
 vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Here' } }) }));
 vi.mock('@/modules/app/helpers/use-app-status', () => ({ useAppStatus: () => ({ setOptimisticStatus: () => undefined }) }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
@@ -102,7 +106,7 @@ afterEach(() => {
 it('takes the title, the form and the repository of the chosen store', async () => {
   const view = show([hoarder, karakeep]);
   fireEvent.click(await view.findByRole('button', { name: 'Umbrel' }));
-  await view.findByText('Install Karakeep');
+  await view.findByRole('heading', { name: 'Install Karakeep' });
   fireEvent.submit(await view.findByTestId('karakeep:umbrel'));
   await waitFor(() => expect(sent()).toMatchObject({ urn: 'karakeep:umbrel', repository: 'karakeep:umbrel:main' }));
   expect(sent()).not.toHaveProperty('source');
@@ -204,4 +208,29 @@ it('keeps an edited local install form when Escape is declined', async () => {
   fireEvent.click(await view.findByRole('button', { name: 'Keep editing' }));
   expect(close).not.toHaveBeenCalled();
   expect(view.getByLabelText('Install option')).toHaveProperty('value', 'draft');
+});
+
+it('keeps the form until the other server has answered', async () => {
+  let release: (value: object) => void = () => undefined;
+  answer = (server, params) => {
+    if (server === 'first') return context(params.get('urn') ?? '');
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+  };
+  const view = render(
+    <QueryClientProvider client={createAppQueryClient()}>
+      <MemoryRouter>
+        <ConfirmationDialog />
+        <ClusterInstallDialog urn="hoarder:runtipi" serverId="first" name="Hoarder" isOpen onClose={close} />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  fireEvent.change(await view.findByLabelText('Install option'), { target: { value: 'mine' } });
+  fireEvent.click(view.getByText('Take Styx'));
+  expect(view.getByLabelText('Install option').closest('[inert]')).not.toBeNull();
+  expect((view.getByRole('button', { name: 'APP_INSTALL_FORM_SUBMIT_INSTALL' }) as HTMLButtonElement).disabled).toBe(true);
+  await waitFor(() => expect(request.mock.calls.length).toBeGreaterThan(1));
+  release(context('hoarder:runtipi', { installed: true }));
+  await view.findByText(/already installed on Styx/);
 });

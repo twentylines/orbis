@@ -324,3 +324,18 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[aria-c
     outline: 2px solid Highlight;
   }
 }
+
+.server-list-inline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.server-list-inline > .form-label {
+  flex: none;
+  margin: 0;
+}
+.server-list-inline > :not(.form-label) {
+  flex: 0 1 200px;
+  min-width: 0;
+}

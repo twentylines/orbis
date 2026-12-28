@@ -1,12 +1,13 @@
 import { IconAlertCircle } from '@tabler/icons-react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { ThemeDelivery, ThemeSubmission } from '@runtipi/common/schemas/theme/publishing';
-import { useId, useState } from 'react';
+import { type RefObject, useId, useState } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
+import { usePressed } from '@/components/ui/Dialog/pressed';
 import { useAppContext } from '@/context/app-context';
 import { formatBytes } from '@/lib/format-bytes';
 import { saveFile } from '@/lib/save-file';
@@ -39,11 +40,13 @@ export function PublishTheme({ open, onClose, ...rest }: Props) {
 }
 
 function Steps({ id, name, way, publishing, onClose }: Omit<Props, 'open'>) {
+  const opener = usePressed(true);
   const [handover, setHandover] = useState<Handover | null>(null);
-  if (handover) return <Hand {...handover} id={id} name={name} way={way} onClose={onClose} />;
+  if (handover) return <Hand {...handover} opener={opener} id={id} name={name} way={way} onClose={onClose} />;
   const step: StepProps = {
     id,
     name,
+    opener,
     onClose,
     onDone: ({ submission, problem }, version, next) => {
       if (problem && !submission) throw new Error(problem);
@@ -55,6 +58,7 @@ function Steps({ id, name, way, publishing, onClose }: Omit<Props, 'open'>) {
 }
 
 type StepProps = Pick<Props, 'id' | 'name' | 'onClose'> & {
+  opener: RefObject<HTMLElement | null>;
   onDone: (delivery: ThemeDelivery, version?: string, next?: string | null) => void;
 };
 
@@ -82,7 +86,7 @@ function ByFile({ problem, disabled, onChoose }: { problem: string | null; disab
   );
 }
 
-function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props, 'publishing'>) {
+function Look({ id, name, opener, publishing, onClose, onDone }: StepProps & Pick<Props, 'publishing'>) {
   const field = useId();
   const client = useQueryClient();
   const { user } = useAppContext();
@@ -157,7 +161,7 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
   const saved = same && !data?.login ? sent?.submission : undefined;
   const held = busy || !data || isFetching || (data.found.length > 0 && !isFine);
   return (
-    <DialogContent className="theme-publish" size={data?.pictures.length ? 'xl' : 'md'}>
+    <PressedDialogContent from={opener} className="theme-publish" size={data?.pictures.length ? 'xl' : 'md'}>
       <DialogHeader>
         <DialogTitle>Publish {name}?</DialogTitle>
       </DialogHeader>
@@ -273,7 +277,7 @@ function Look({ id, name, publishing, onClose, onDone }: StepProps & Pick<Props,
           </Button>
         )}
       </DialogFooter>
-    </DialogContent>
+    </PressedDialogContent>
   );
 }
 
@@ -291,7 +295,7 @@ function Notes({ words, children }: { words: string[]; children?: React.ReactNod
   );
 }
 
-function Withdraw({ id, name, onClose, onDone }: StepProps) {
+function Withdraw({ id, name, opener, onClose, onDone }: StepProps) {
   const field = useId();
   const client = useQueryClient();
   const github = useThemeGithub().data;
@@ -312,7 +316,7 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
     }
   };
   return (
-    <PressedDialogContent className="theme-publish" size="md">
+    <PressedDialogContent from={opener} className="theme-publish" size="md">
       <DialogHeader>
         <DialogTitle>Withdraw {name}?</DialogTitle>
       </DialogHeader>
@@ -354,7 +358,17 @@ function Withdraw({ id, name, onClose, onDone }: StepProps) {
 }
 
 /** GitHub has no way to receive a file from elsewhere, so the person takes it there in the browser they are signed in with. */
-function Hand({ submission, version, next, problem, id, name, way, onClose }: Handover & Pick<Props, 'id' | 'name' | 'way' | 'onClose'>) {
+function Hand({
+  opener,
+  submission,
+  version,
+  next,
+  problem,
+  id,
+  name,
+  way,
+  onClose,
+}: Handover & Pick<Props, 'id' | 'name' | 'way' | 'onClose'> & Pick<StepProps, 'opener'>) {
   const file = useQuery({
     queryKey: ['themes', 'submission', submission.digest],
     queryFn: () => publishRequests.file(submission),
@@ -365,7 +379,7 @@ function Hand({ submission, version, next, problem, id, name, way, onClose }: Ha
   const [isOpened, setOpened] = useState(false);
   const title = `${name}${version ? ` ${version}` : ''}`;
   return (
-    <DialogContent className="theme-publish" size="md">
+    <PressedDialogContent from={opener} className="theme-publish" size="md">
       <DialogHeader>
         <DialogTitle>{way === 'publish' ? 'One more step' : `Withdraw ${name}`}</DialogTitle>
       </DialogHeader>
@@ -406,6 +420,6 @@ function Hand({ submission, version, next, problem, id, name, way, onClose }: Ha
           </Button>
         )}
       </DialogFooter>
-    </DialogContent>
+    </PressedDialogContent>
   );
 }

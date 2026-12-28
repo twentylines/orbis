@@ -67,6 +67,10 @@ body .widget-dialog.orbis-dialog-content :is(.modal-header, .modal-footer) {
 .widget-editor .cm-editor {
   height: 26rem;
 }
+/* A popup keeps its buttons in view. */
+[data-presentation="anchored"] .widget-editor .cm-editor {
+  height: clamp(10rem, calc(var(--orbis-confirmation-height, 100dvh) - 15.5rem), 26rem);
+}
 .widget-review p {
   margin: 0;
 }

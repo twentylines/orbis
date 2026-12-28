@@ -57,7 +57,7 @@ export function ShownModules({
   const whole = new URLSearchParams(useLocation().search).get(wholeModule) === alone;
   const docked = useDockBack(alone !== null && !windowed ? back.label : null, back.run);
   useEffect(() => {
-    if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus();
+    if (alone !== null && !windowed && document.activeElement === document.body) section.current?.focus({ preventScroll: true });
   }, [alone, windowed]);
   if (alone === null)
     return arrangement ? <arrangement.View modules={modules} current={current} open={open} {...{ address, app, actions, values }} /> : null;
@@ -75,6 +75,7 @@ export function ShownModules({
         <section
           ref={section}
           part="section"
+          data-page-focus-align="managed"
           data-module={module.id}
           data-page={`${page}.${module.id}`}
           tabIndex={-1}

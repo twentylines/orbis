@@ -2,9 +2,11 @@ import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useQueries } from '@tanstack/react-query';
 import { IconDeviceLaptop, IconServer } from '@tabler/icons-react';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { readJson } from '@/lib/dashboard-json';
 import { bytes, rate, statusNetwork, usagePercent } from '@/modules/dashboard/components/system-readings';
+import { useThemed } from '@/modules/themes/theme-box';
 import { useConnectionStore } from '@/stores/connection-store';
 import { useCluster } from './cluster';
 import { useDesktopDisplay } from './preferences';
@@ -47,18 +49,41 @@ function Bar({ value }: { value: number | null }) {
   );
 }
 
-/** One card for each server. The chosen one opens and shows its readings. */
-export function ServerCards({
-  label,
-  selectedId,
-  onSelect,
-  disabled,
-}: {
+type Props = {
   label: string;
   selectedId: string;
   onSelect: (id: string) => void;
   disabled?: boolean;
-}) {
+  /** A popup has no room for tall cards. */
+  low?: boolean;
+};
+
+/** Cards belong to the look of Orbis. A theme chooses a computer with its own drop-down list. */
+export function ServerCards(props: Props) {
+  return useThemed() ? <ServerList {...props} /> : <Cards {...props} />;
+}
+
+function ServerList({ label, selectedId, onSelect, disabled, low }: Props) {
+  const servers = useCluster().data?.servers ?? [];
+  const { preferences } = useDesktopDisplay();
+  return (
+    <Select value={selectedId} onValueChange={onSelect} disabled={disabled}>
+      <SelectTrigger label={label} className={low ? 'server-list' : 'server-list server-list-inline'}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        {servers.map((server) => (
+          <SelectItem key={server.id} value={server.id}>
+            {server.local ? preferences.serverName : server.name}
+          </SelectItem>
+        ))}
+      </SelectContent>
+    </Select>
+  );
+}
+
+/** One card for each server. The chosen one opens and shows its readings. */
+function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
   const servers = useCluster().data?.servers ?? [];
   const { preferences } = useDesktopDisplay();
   const visible = useWindowVisible();
@@ -89,19 +114,20 @@ export function ServerCards({
   const group = useRef<HTMLDivElement>(null);
   const count = servers.length;
   const [width, setWidth] = useState(0);
-  const { look, rows } = arrangeServers(count, width);
+  const { look, rows } = arrangeServers(count, width, low);
   useLayoutEffect(() => {
     const element = group.current;
     if (!element) return;
     const measure = () => {
       const next = element.clientWidth;
-      if (next) setWidth((now) => (now && JSON.stringify(arrangeServers(count, now)) === JSON.stringify(arrangeServers(count, next)) ? now : next));
+      if (next)
+        setWidth((now) => (now && JSON.stringify(arrangeServers(count, now, low)) === JSON.stringify(arrangeServers(count, next, low)) ? now : next));
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [count]);
+  }, [count, low]);
   const ends = new Set<number>();
   rows.reduce((sum, cards) => {
     ends.add(sum + cards - 1);

@@ -4,16 +4,7 @@ import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { compare, valid } from '@/lib/semver-lite';
 import { Button } from '@/components/ui/Button';
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  DialogSection,
-  DialogFeedback,
-} from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogSection, DialogFeedback } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
@@ -300,14 +291,7 @@ export function ReleaseChannelSettings() {
       </Dialog>
 
       <Dialog open={dialog === 'stable'} onOpenChange={closeDialog}>
-        <DialogContent
-          kind="question"
-          busy={busy}
-          size="md"
-          presentation="confirmation"
-          className="release-channel-dialog"
-          aria-describedby={`${id}-stable-description`}
-        >
+        <PressedDialogContent kind="question" busy={busy} size="md" className="release-channel-dialog" aria-describedby={`${id}-stable-description`}>
           <DialogHeader>
             <DialogTitle>Switch to Stable</DialogTitle>
           </DialogHeader>
@@ -387,7 +371,7 @@ export function ReleaseChannelSettings() {
               </Button>
             ) : null}
           </DialogFooter>
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
     </section>
   );

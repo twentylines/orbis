@@ -177,7 +177,7 @@ mock.module('@/components/recovery-progress/use-restore-departure', () => ({
   useRestoreDeparture: (job: RestoreJob | null) => ({ departing: job?.status === 'rolled-back', storageFailed: false }),
 }));
 const { SystemBackupsSettings } = await import('./system-backups-settings');
-const { DialogContent } = await import('@/components/ui/Dialog/Dialog');
+const { PressedDialogContent } = await import('@/components/ui/Dialog/PressedDialogContent');
 const { RecoveryScene } = await import('@/components/recovery-progress/recovery-scene');
 const realFetch = globalThis.fetch;
 globalThis.fetch = (async (url: string) => {
@@ -346,7 +346,7 @@ try {
       'onClick',
     )(),
   );
-  expect(flatten(tree).find((element) => element.type === DialogContent)?.props.hideClose).toBe(true);
+  expect(flatten(tree).find((element) => element.type === PressedDialogContent)?.props.hideClose).toBe(true);
   expect(flatten(tree).some((element) => element.props.children === 'Cancel')).toBe(true);
   secret.value = 'unsaved key';
   snapshot.exports = { ...snapshot.exports, resetGeneration: { id: 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee', createdAt: Date.now() + 1 } };

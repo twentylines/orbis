@@ -21,27 +21,15 @@
   overscroll-behavior: contain;
   padding: 8px 4px 0;
 }
-.app-form-confirm .store-install-fields[aria-busy="true"] {
-  height: var(--orbis-confirmation-height, 100dvh);
-}
 .app-form-confirm .install-version-placeholder {
   display: inline-block;
   vertical-align: middle;
   width: min(100%, 7em);
 }
-.install-options-placeholder {
-  display: grid;
-  grid-template-rows: repeat(5, minmax(0, 1fr));
-  height: 100%;
-  align-items: center;
-}
 .install-options-placeholder .orbis-skeleton {
-  height: min(70%, 44px);
-  border-radius: 12px;
-}
-.install-options-placeholder .orbis-skeleton:nth-child(2n) {
-  height: 1rem;
-  width: 66%;
+  display: block;
+  height: 44px;
+  border-radius: 14px;
 }
 .orbis-dialog-content.app-form-confirm[data-placement="top"] > .app-form-fields {
   grid-row: -4 / -3;
@@ -79,6 +67,16 @@
 }
 .orbis-dialog-content.store-install-confirm[data-placement="top"] > .store-install-fields {
   margin-block: 0 4px;
+}
+
+/* A theme sets the edges of its dialogs. Everything in the form stands on them. */
+:root[data-orbis-theme] .orbis-dialog-content.store-install-confirm > .store-install-fields {
+  margin-inline: 0;
+  max-height: calc(100dvh - 15rem);
+}
+:root[data-orbis-theme] .store-install-fields.store-install-fields [part="form.row"] {
+  /* biome-ignore lint/complexity/noImportantStyles: The styles of a theme come after these, and its rows would stand beside the rest. */
+  padding-inline: 0 !important;
 }
 
 body[data-has-orbis-theme]

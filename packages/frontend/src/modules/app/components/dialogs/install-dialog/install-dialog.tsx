@@ -2,8 +2,6 @@ import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { installationInvalidation } from '@/desktop/app-event-cache';
 import { installAppMutation } from '@/api-client/@tanstack/react-query.gen';
 import { Alert, AlertDescription, AlertHeading, AlertIcon } from '@/components/ui/Alert/Alert';
-import { Dialog, DialogContent, DialogDescription, DialogSection, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
-import { ScrollArea } from '@/components/ui/ScrollArea/ScrollArea';
 import { useAppStatus } from '@/modules/app/helpers/use-app-status';
 import type { AppInfo, AppInfoSimple } from '@/types/app.types';
 import { IconAlertCircle } from '@tabler/icons-react';
@@ -14,7 +12,6 @@ import { confirmDiscard } from '@/desktop/confirmation';
 import { useUnsavedWork } from '@/desktop/page-frame';
 import toast from 'react-hot-toast';
 import { Trans, useTranslation } from 'react-i18next';
-import { InstallFormButtons } from '../../install-form-buttons/install-form-buttons';
 import { type FormValues, InstallForm } from '../../install-form/install-form';
 import { useOptionalCluster } from '@/desktop/cluster';
 import { ClusterInstallDialog } from '@/desktop/cluster-install';
@@ -22,10 +19,8 @@ import { useAppContext } from '@/context/app-context';
 import { catalogueInstallAllowed } from '../../../helpers/catalogue-compatibility';
 
 import { storeLabel } from '../../app-source/app-source';
-import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
 import { useReviewedStore } from '@/modules/app/helpers/use-reviewed-store';
-import '../../app-form-confirm.css';
+import { InstallPopup } from './install-popup';
 
 export type InstallDialogProps = {
   isOpen: boolean;
@@ -46,12 +41,16 @@ export const InstallDialog: React.FC<InstallDialogProps> = (props) => {
   const cluster = useOptionalCluster();
   const { user } = useAppContext();
   if (user.operator && cluster?.data?.role === 'admin' && cluster.data.servers.length > 1) {
-    return info ? (
+    const app = props.preview ?? info;
+    return app ? (
       <ClusterInstallDialog
-        urn={info.urn}
+        key={app.urn}
+        urn={app.urn}
+        sources={props.preview?.sources}
         serverId={cluster.data.localId}
-        name={info.name}
+        name={app.name}
         initialValues={initialValues}
+        anchor={props.anchor}
         isOpen={isOpen}
         onClose={onClose}
       />
@@ -130,6 +129,7 @@ const LocalInstallDialog: React.FC<InstallDialogProps> = ({
         </Alert>
       )}
       <InstallForm
+        compact
         onDirtyChange={setEdited}
         onSubmit={submit}
         formFields={info.form_fields}
@@ -141,80 +141,19 @@ const LocalInstallDialog: React.FC<InstallDialogProps> = ({
     </>
   );
 
-  if (anchor) {
-    return (
-      <Dialog
-        open={isOpen}
-        onOpenChange={(next) => {
-          if (!next) void close();
-        }}
-      >
-        <AnchoredDialogContent
-          kind="dialog"
-          topLayer={false}
-          action
-          alignChoices
-          size="md"
-          anchor={anchor}
-          closeDisabled={busy}
-          data-dialog="install"
-          className="app-form-confirm store-install-confirm"
-        >
-          <DialogHeader>
-            <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info?.name ?? preview.name })}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>
-            {info ? (
-              `${t('APP_DETAILS_VERSION')} ${info.version}${from ? ` from ${from}` : ''}`
-            ) : (
-              <span className="orbis-skeleton install-version-placeholder" />
-            )}
-          </DialogDescription>
-          <ActionConfirmationChoices
-            cancelLabel={t('APP_ACTION_CANCEL')}
-            confirmLabel={t('APP_INSTALL_FORM_SUBMIT_INSTALL')}
-            pending={!info || checking || busy}
-            cancelDisabled={busy}
-            onCancel={close}
-            onConfirm={() => {
-              const element = document.getElementById(formId);
-              if (info && !checking && !busy && element instanceof HTMLFormElement) element.requestSubmit();
-            }}
-          />
-          <DialogSection className="app-form-fields store-install-fields" aria-busy={!info}>
-            {content ?? (
-              <div className="install-options-placeholder" aria-hidden="true">
-                <span className="orbis-skeleton" />
-                <span className="orbis-skeleton" />
-                <span className="orbis-skeleton" />
-                <span className="orbis-skeleton" />
-                <span className="orbis-skeleton" />
-              </div>
-            )}
-          </DialogSection>
-        </AnchoredDialogContent>
-      </Dialog>
-    );
-  }
-
   return (
-    <Dialog
-      open={isOpen}
-      onOpenChange={(next) => {
-        if (!next) void close();
-      }}
+    <InstallPopup
+      name={info?.name ?? preview?.name ?? ''}
+      about={info && `${t('APP_DETAILS_VERSION')} ${info.version}${from ? ` from ${from}` : ''}`}
+      anchor={anchor}
+      formId={formId}
+      isOpen={isOpen}
+      onClose={() => void close()}
+      waiting={!info || checking}
+      busy={busy}
+      step="form"
     >
-      <DialogContent data-dialog="install">
-        <DialogHeader>
-          <DialogTitle>{t('APP_INSTALL_FORM_TITLE', { name: info.name })}</DialogTitle>
-        </DialogHeader>
-        <ScrollArea maxheight={500}>
-          <DialogDescription>{content}</DialogDescription>
-        </ScrollArea>
-        <DialogFooter>
-          <InstallFormButtons loading={installMutation.isPending} formId={formId} />
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+      {content}
+    </InstallPopup>
   );
 };

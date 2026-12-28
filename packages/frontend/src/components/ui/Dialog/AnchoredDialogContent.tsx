@@ -4,6 +4,8 @@ import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-posi
 import { animateConfirmationSurface } from './confirmation-morph';
 import { QuestionFormContext } from './question-form';
 
+const widths = { sm: 22, md: 32, lg: 40, xl: 56 } as const;
+
 export function AnchoredDialogContent({
   anchor,
   point,
@@ -34,6 +36,9 @@ export function AnchoredDialogContent({
   const morph = morphs && !form;
   const [panel, setPanel] = useState<HTMLDivElement | null>(null);
   const outside = useRef<HTMLElement | null>(null);
+  const size = useRef(props.size ?? 'sm');
+  size.current = props.size ?? 'sm';
+  const reposition = useRef<() => void>(undefined);
 
   const pointX = point?.x;
   const pointY = point?.y;
@@ -81,7 +86,7 @@ export function AnchoredDialogContent({
       if (dock?.height && !opener.closest('.desktop-dock')) bounds.bottom = Math.min(bounds.bottom, dock.top);
 
       const rect = opener.getBoundingClientRect();
-      const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * (props.size === 'md' ? 32 : 22);
+      const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * widths[size.current];
       const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16), Math.max(0, (viewport?.width ?? window.innerWidth) - 32));
       if (width <= 0 || bounds.bottom - bounds.top < 32 || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
         panel.removeAttribute('data-placement');
@@ -118,7 +123,7 @@ export function AnchoredDialogContent({
       // Let layout hold the button edge in place as a wizard changes height.
       // Recomputing top from last frame's height makes the footer drift.
       const pinBottom = expand && position.side === 'top';
-      const pinnedEdge = choices ? position.top + Math.min(height, position.maxHeight) : Math.min(bounds.bottom, rect.bottom);
+      const pinnedEdge = position.top + Math.min(height, position.maxHeight);
       panel.style.top = pinBottom ? 'auto' : `${position.top}px`;
       panel.style.bottom = pinBottom ? `${window.innerHeight - pinnedEdge}px` : 'auto';
       panel.style.maxHeight = `${position.maxHeight}px`;
@@ -147,7 +152,7 @@ export function AnchoredDialogContent({
       }
     }
 
-    function schedulePosition(event?: Event | ResizeObserverEntry[]) {
+    function schedulePosition(event?: Event) {
       // Scrolling a form inside the dialog cannot move its anchor.
       if (event instanceof Event && event.target instanceof Node && panel?.contains(event.target)) return;
       if (frame !== undefined) return;
@@ -158,7 +163,8 @@ export function AnchoredDialogContent({
     }
 
     updatePosition();
-    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedulePosition) : null;
+    reposition.current = updatePosition;
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(() => updatePosition()) : null;
     observer?.observe(panel);
     for (const child of panel.children) {
       if (!child.classList.contains('orbis-confirmation-paint')) observer?.observe(child);
@@ -169,6 +175,7 @@ export function AnchoredDialogContent({
     window.visualViewport?.addEventListener('resize', schedulePosition);
     window.visualViewport?.addEventListener('scroll', schedulePosition);
     return () => {
+      reposition.current = undefined;
       paint?.dispose();
       observer?.disconnect();
       if (frame !== undefined) cancelAnimationFrame(frame);
@@ -177,7 +184,10 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, props.size, topLayer]);
+  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, topLayer]);
+
+  // biome-ignore lint/correctness/useExhaustiveDependencies: Another size only moves the open panel. It must not open again.
+  useLayoutEffect(() => reposition.current?.(), [props.size]);
 
   return (
     <DialogContent

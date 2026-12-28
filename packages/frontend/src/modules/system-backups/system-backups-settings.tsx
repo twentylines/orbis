@@ -13,7 +13,9 @@ import { Input } from '@/components/ui/Input';
 import { SettingsHeaderAction, useSettingsHeaderActionAvailable } from '@/modules/settings/pages/settings-save';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Grow } from '@/components/ui/Grow/Grow';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { RecoveryProgress } from '@/components/recovery-progress/recovery-progress';
 import { Alert, InlineFeedback } from '@/components/ui/Alert/Alert';
 import { useAppContext } from '@/context/app-context';
@@ -1207,7 +1209,7 @@ export function SystemBackupsSettings({
             if (!open) closeWizard();
           }}
         >
-          <DialogContent
+          <PressedDialogContent
             hideClose={
               Boolean(action && action.kind !== 'cancel-restore') ||
               Boolean(restoringInWizard && restore?.canCancel) ||
@@ -1236,26 +1238,28 @@ export function SystemBackupsSettings({
                 {wizardPurpose === 'upload' ? 'Restore a backup' : wizardPurpose ? actionLabels[wizardPurpose] : 'Backup & recovery'}
               </DialogTitle>
             </DialogHeader>
-            <div className="modal-body system-backups-window-body" data-reduced={Boolean(reduced)}>
-              {status.isError ? (
-                <InlineFeedback>
-                  {reconnectingAcceptedRestore
-                    ? 'Orbis is reconnecting after the accepted restore. Waiting for confirmed status.'
-                    : status.error.message}
-                </InlineFeedback>
-              ) : null}
-              {credentialPanel}
-              {action ? null : restoringInWizard ? (
-                restorePanel
-              ) : wizardExport ? (
-                renderExportJob(wizardExport, true)
-              ) : wizardImport ? (
-                renderImportJob(wizardImport, true)
-              ) : wizardJob ? (
-                <RecoveryProgress label="Reading backup status" />
-              ) : null}
-            </div>
-          </DialogContent>
+            <Grow step="backup">
+              <div className="modal-body system-backups-window-body" data-reduced={Boolean(reduced)}>
+                {status.isError ? (
+                  <InlineFeedback>
+                    {reconnectingAcceptedRestore
+                      ? 'Orbis is reconnecting after the accepted restore. Waiting for confirmed status.'
+                      : status.error.message}
+                  </InlineFeedback>
+                ) : null}
+                {credentialPanel}
+                {action ? null : restoringInWizard ? (
+                  restorePanel
+                ) : wizardExport ? (
+                  renderExportJob(wizardExport, true)
+                ) : wizardImport ? (
+                  renderImportJob(wizardImport, true)
+                ) : wizardJob ? (
+                  <RecoveryProgress label="Reading backup status" />
+                ) : null}
+              </div>
+            </Grow>
+          </PressedDialogContent>
         </Dialog>
       )}
       <BackupRemovalConfirmation

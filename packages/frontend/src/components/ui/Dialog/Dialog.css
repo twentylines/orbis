@@ -339,6 +339,12 @@ body[data-has-orbis-theme] .orbis-dialog-content :is(.orbis-dialog-header, .moda
 .modal-content.orbis-dialog-content[data-presentation="anchored"][data-size="md"] {
   max-width: min(calc(100% - 32px), 32em);
 }
+.modal-content.orbis-dialog-content[data-presentation="anchored"][data-size="lg"] {
+  max-width: min(calc(100% - 32px), 40em);
+}
+.modal-content.orbis-dialog-content[data-presentation="anchored"][data-size="xl"] {
+  max-width: min(calc(100% - 32px), 56em);
+}
 
 .orbis-dialog-content[data-presentation="anchored"][data-placement] {
   --orbis-confirm-offset: -6px;

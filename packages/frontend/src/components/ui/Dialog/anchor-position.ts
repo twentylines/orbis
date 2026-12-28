@@ -46,11 +46,13 @@ export function placeAnchoredConfirmation(
     const above = Math.max(0, buttonBottom - top);
     const below = Math.max(0, bottom - buttonTop);
     const downward = openingSide ? openingSide === 'bottom' : above < content.height && below > above;
-    const maxHeight = downward ? below : above;
+    const maxHeight = bottom - top;
+    const height = Math.min(content.height, maxHeight);
     const centered = (anchor.left + anchor.right - width) / 2;
     return {
       left: Math.max(left, Math.min(centered, right - width)),
-      top: downward ? buttonTop : buttonBottom - Math.min(content.height, maxHeight),
+      // It stays on the edge of the button until it needs more room than there is on that side.
+      top: downward ? Math.min(buttonTop, bottom - height) : Math.max(top, buttonBottom - height),
       width,
       maxHeight,
       side: downward ? ('bottom' as const) : ('top' as const),

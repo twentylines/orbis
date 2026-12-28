@@ -2,7 +2,8 @@ import type { WidgetEntry } from '@runtipi/common/schemas/widgets';
 import { useMutation } from '@tanstack/react-query';
 import { useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogFooter, DialogHeader, DialogSection, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
 import { useWidgetList } from './widget-data';
@@ -47,7 +48,7 @@ export function WidgetLibrary({ open, first, onClose }: Props) {
   return (
     <>
       <Dialog open={open} onOpenChange={(next) => !next && close()}>
-        <DialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
+        <PressedDialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
           <DialogHeader>
             <DialogTitle>{steps.step ? stepTitles[steps.step.name] : 'Widgets'}</DialogTitle>
           </DialogHeader>
@@ -147,7 +148,7 @@ export function WidgetLibrary({ open, first, onClose }: Props) {
               </Button>
             </DialogFooter>
           )}
-        </DialogContent>
+        </PressedDialogContent>
       </Dialog>
       <ConfirmDialog
         title={removal?.draft ? `Discard the draft of ${removal.name}?` : `Remove ${removal?.name ?? 'this widget'}?`}

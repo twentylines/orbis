@@ -6,6 +6,8 @@ import { ServerCards } from './server-cards';
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: (url: string) => read(url) }));
+const themed = vi.hoisted(() => vi.fn(() => false));
+vi.mock('@/modules/themes/theme-box', () => ({ useThemed: themed }));
 vi.mock('./preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Library' } }) }));
 
 const local = { id: 'local', name: 'Local', role: 'admin' as const, local: true, url: '' };
@@ -69,4 +71,11 @@ it('names a server that does not answer offline and shows no old numbers', async
   const { getByRole } = show();
   await waitFor(() => expect(getByRole('radio', { name: /Cellar/ }).textContent).toContain('Offline'), { timeout: 4000 });
   expect(getByRole('radio', { name: /Cellar/ }).textContent).not.toMatch(/\d%/);
+});
+
+it('gives a theme a drop-down list of its own instead of the cards', async () => {
+  themed.mockReturnValue(true);
+  const view = show();
+  expect(view.queryAllByRole('radio')).toHaveLength(0);
+  expect(view.getByRole('button', { name: 'Server to watch' }).textContent).toContain('Attic');
 });

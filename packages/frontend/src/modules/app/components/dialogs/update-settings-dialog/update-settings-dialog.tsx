@@ -1,4 +1,5 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import type { AppInfo, AppStatus } from '@/types/app.types';
 import { useTranslation } from 'react-i18next';
 import { useDrafts } from '@/desktop/page-frame';
@@ -25,12 +26,12 @@ export function UpdateSettingsDialog({ info, config, revision, isOpen, onClose }
         else onClose();
       }}
     >
-      <DialogContent className="app-settings-dialog" aria-describedby={undefined}>
+      <PressedDialogContent size="md" className="app-settings-dialog" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_SETTINGS_FORM_TITLE', { name: info.id })}</DialogTitle>
         </DialogHeader>
         {isOpen ? <LateAppSettingsEditor key={info.urn} info={info} config={config} revision={revision} onSaved={onClose} /> : null}
-      </DialogContent>
+      </PressedDialogContent>
     </Dialog>
   );
 }

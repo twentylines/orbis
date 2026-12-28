@@ -1,4 +1,5 @@
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { stepTitles, useWidgetSteps, WidgetSteps } from './widget-steps';
 import './widget-library.css';
 
@@ -8,12 +9,12 @@ function Review({ id, digest, onClose, onUse }: Omit<Props, 'open'>) {
   const steps = useWidgetSteps({ name: 'review', id });
   const editing = steps.step?.name === 'edit';
   return (
-    <DialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
+    <PressedDialogContent className="widget-dialog" size={editing ? 'xl' : 'lg'} onInteractOutside={(event) => editing && event.preventDefault()}>
       <DialogHeader>
         <DialogTitle>{stepTitles[steps.step?.name ?? 'review']}</DialogTitle>
       </DialogHeader>
       <WidgetSteps digest={digest} steps={steps} onLeave={onClose} onUse={onUse} />
-    </DialogContent>
+    </PressedDialogContent>
   );
 }
 

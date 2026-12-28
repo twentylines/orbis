@@ -8,6 +8,8 @@ test('Docker review stays pinned to its opening edge as storage arrives', () => 
   const first = place(290);
   expect(first.side).toBe('top');
   expect(place(420).side).toBe('bottom');
-  expect(place(420, first.side)).toMatchObject({ side: 'top', top: 8, maxHeight: 322 });
+  expect(place(310, first.side)).toMatchObject({ side: 'top', top: 20 });
+  // Without room above, it covers the button instead of cutting itself off.
+  expect(place(420, first.side)).toMatchObject({ side: 'top', top: 8, maxHeight: 824 });
   expect(place(190, 'bottom')).toMatchObject({ side: 'bottom', top: 290 });
 });
