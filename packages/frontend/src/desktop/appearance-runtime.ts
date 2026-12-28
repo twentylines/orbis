@@ -190,7 +190,7 @@ export function applyAppearanceRuntime(input: unknown, mode: string) {
   // Only a theme can have light bars. Dark text on them needs them opaque, whatever lies behind.
   const lightInk = !themed || luminance(chromeInk) > 0.4;
   const defaultChromeOpacity = themed ? (dark ? 0.28 : 0.8) : 0.47;
-  const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : 0.6;
+  const defaultDockOpacity = themed ? Math.min(base('chrome')[3], defaultChromeOpacity) : 1;
   const dockAlpha = solid || !lightInk ? 1 : dockOpacity === null ? defaultDockOpacity : dockOpacity / 100;
   const defaultChromeChanged = !solid && chromeOpacity === null && chrome[3] > defaultChromeOpacity;
   if (defaultChromeChanged) chrome[3] = defaultChromeOpacity;

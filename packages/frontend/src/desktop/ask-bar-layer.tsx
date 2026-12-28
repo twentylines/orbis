@@ -111,7 +111,6 @@ export function AskBarLayer({
   onOpen,
   onClose,
   onNews,
-  one = false,
 }: {
   trigger: RefObject<HTMLButtonElement | null>;
   wish: AskWish;
@@ -125,8 +124,6 @@ export function AskBarLayer({
   onClose: () => void;
   /** Tells the small field what goes on while the bar is closed. */
   onNews: (news: AskNews | undefined) => void;
-  /** The bar and the panel are one piece of glass. */
-  one?: boolean;
 }) {
   usePreloadedMarkdown();
   const id = useId();
@@ -144,7 +141,6 @@ export function AskBarLayer({
   const scroller = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const pick = useRef<HTMLButtonElement>(null);
-  const piece = useRef<HTMLSpanElement>(null);
   const returnTo = useRef<HTMLElement | null>(null);
   const [end] = useState(() => new Follow());
   /** The height this conversation already had. */
@@ -218,7 +214,7 @@ export function AskBarLayer({
     const style = whole.current?.style;
     if (!style || !whole.current) return;
     style.setProperty('--ask-left', left.toFixed(4));
-    if (!piece.current) style.scale = `${over.toFixed(5)} 1`;
+    style.scale = `${over.toFixed(5)} 1`;
     style.setProperty('--glide-left', pixels(Math.max(0, mix(from.left, 0, left))));
     style.setProperty('--glide-right', pixels(Math.max(0, mix(from.right, 0, right))));
     style.setProperty('--glide-top', pixels(Math.max(0, mix(from.top, 0, Math.min(1, left)))));
@@ -231,11 +227,6 @@ export function AskBarLayer({
       const gone = side < 0 ? left : right;
       item.opacity = clamp(1 - gone * 2.6).toFixed(3);
       item.translate = `${(gone * side * 46).toFixed(2)}px`;
-    }
-    if (piece.current) {
-      const wider = (over - 1) * 60;
-      piece.current.style.insetInline = pixels(-wider);
-      piece.current.style.height = pixels(at.height + Math.max(0, motion.height.value));
     }
     if (panel.current) {
       const height = Math.max(0, motion.height.value);
@@ -414,7 +405,7 @@ export function AskBarLayer({
       const bar = trigger.current.closest<HTMLElement>('.desktop-system-bar');
       if (bar) {
         aside.current = asideIn(bar);
-        bar.setAttribute('data-ask', one ? 'one' : '');
+        bar.setAttribute('data-ask', '');
         bar.inert = true;
       }
     }
@@ -429,12 +420,6 @@ export function AskBarLayer({
   useLayoutEffect(() => {
     const motion = springs.current;
     if (!shown || !motion) return;
-    if (one) {
-      motion.height.stiffness = open ? 340 : 430;
-      motion.height.damping = open ? 24 : 38;
-      motion.right.stiffness = 380;
-      motion.right.damping = 28;
-    }
     if (open) {
       draw();
       input.current?.focus({ preventScroll: true });
@@ -454,7 +439,7 @@ export function AskBarLayer({
     setPicking((now) => (now ? 'closing' : now));
     for (const spring of [motion.left, motion.right, motion.height]) spring.target = 0;
     wake();
-  }, [open, shown, one, draw, fit, wake]);
+  }, [open, shown, draw, fit, wake]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: What is shown decides the height.
   useLayoutEffect(() => {
@@ -818,13 +803,11 @@ export function AskBarLayer({
       onGone={() => setPicking(false)}
     />
   ) : null;
-  const ring = <AskRing on={ask.lit && open} radius={place.radius} />;
   return createPortal(
     // biome-ignore lint/a11y/noStaticElementInteractions: It only notices that the focus or a press went elsewhere.
     <div
       ref={layer}
       className="ask-layer"
-      data-one={one || undefined}
       data-open={open || undefined}
       data-ai={ask.ai || undefined}
       data-local={(ask.text.trim() !== '' && !ask.usesAi) || undefined}
@@ -863,26 +846,17 @@ export function AskBarLayer({
         ref={dim}
         className="ask-dim"
         aria-hidden="true"
-        style={
-          one
-            ? undefined
-            : {
-                clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
-              }
-        }
+        style={{
+          clipPath: `path(evenodd, "M0 0H${window.innerWidth}V${window.innerHeight}H0ZM${place.left + place.radius} ${place.top}h${place.width - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${place.radius}v${place.height - 2 * place.radius}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${place.radius}h${2 * place.radius - place.width}a${place.radius} ${place.radius} 0 0 1 ${-place.radius} ${-place.radius}v${2 * place.radius - place.height}a${place.radius} ${place.radius} 0 0 1 ${place.radius} ${-place.radius}z")`,
+        }}
         onPointerDown={(event) => {
           event.preventDefault();
           onClose();
         }}
       />
       <search ref={whole} className="ask-bar">
-        {one ? (
-          <span ref={piece} className="ask-piece" aria-hidden="true">
-            {ring}
-          </span>
-        ) : null}
         <span className="ask-glide" aria-hidden="true" />
-        {one ? null : ring}
+        <AskRing on={ask.lit && open} radius={place.radius} />
         <span className="ask-rest" aria-hidden="true">
           <IconSearch size={20} />
           {field.label === null ? null : <span>{ask.ai ? 'Search or ask' : 'Search'}</span>}

@@ -29,12 +29,7 @@ export type AskNews = {
 };
 
 /** The small search field in the top bar. Everything it grows into is loaded on demand. */
-export function AskBar({
-  one = false,
-}: {
-  /** The bar and what grows out of it are one piece of glass with one ring of light. */
-  one?: boolean;
-}) {
+export function AskBar() {
   const { user, assistantReady } = useAppContext();
   const { t } = useTranslation();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -118,7 +113,6 @@ export function AskBar({
             onOpen={() => show('all')}
             onClose={close}
             onNews={setNews}
-            one={one}
           />
         </Suspense>
       ) : null}

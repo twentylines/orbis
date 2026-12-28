@@ -24,7 +24,6 @@ const dragSlop = { grab: 4, slide: 7, pull: 14, open: 26 };
 const page = { padding: 17, icon: 22, gap: 9 };
 const wideGap = 4;
 const calm = (stiffness: number) => 2 * Math.sqrt(stiffness);
-const iconCell = 54;
 
 export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) {
   const stage = createDockStage(dock);
@@ -36,17 +35,10 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const sections = find<HTMLElement>('.desktop-dock-sections');
   const reveal = find<HTMLElement>('.desktop-dock-reveal');
   const tools = find<HTMLElement>('.desktop-dock-tools');
-  /** One piece of light and glass with the top bar: only the open page is named, and everything springs. */
-  const lively = dock.hasAttribute('data-one');
-  const bounce = lively ? 0.62 : 1;
-  const bud = dock.querySelector<HTMLElement>('.desktop-dock-bud');
-  const neck = dock.querySelector<HTMLElement>('.desktop-dock-neck');
   const read = (node: HTMLElement): Item[] => {
     const icon = node.querySelector<HTMLElement>('.desktop-dock-icon');
     const label = node.querySelector<HTMLElement>('.desktop-dock-label');
-    return icon && label
-      ? [{ node, icon, label, name: 0, pop: new Spring(1, 420, lively ? 20 : 30), width: new Spring(60, lively ? 330 : 300, lively ? 23 : 30) }]
-      : [];
+    return icon && label ? [{ node, icon, label, name: 0, pop: new Spring(1, 420, 30), width: new Spring(60, 300, 30) }] : [];
   };
   const items = [...main.querySelectorAll<HTMLElement>('.desktop-dock-item')].flatMap(read);
   // Names the compact bar on pages outside the navigation.
@@ -68,10 +60,8 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   let resync: number | undefined;
 
   const small = new Spring(dockHeight.compact, 300, 30);
-  const lead = new Spring(0, 330, calm(330) * bounce);
-  const trail = new Spring(0, 330, calm(330) * bounce);
-  const budOut = new Spring(0, 250, 19);
-  const budWidth = new Spring(dockHeight.open, 330, 24);
+  const lead = new Spring(0, 330, calm(330));
+  const trail = new Spring(0, 330, calm(330));
   const shown = new Spring(0, 260, 32);
   const fold = new Spring(0, 230, 26);
   const up = new Spring(0, 320, 30);
@@ -101,8 +91,6 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     trayWidth,
     trayPitch,
     trayTile,
-    budOut,
-    budWidth,
   ];
 
   const gap = () => (narrow ? 0 : wideGap);
@@ -114,19 +102,17 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     const total = mix(mix(wide, small[key], clamp(fold[key], -0.04, 1.04)), lentWidth[key], lent[key]);
     const tall = mix(dockHeight.open, dockHeight.compact, folded);
     const beside = (out: Spring, size: number) => mix(-size, dockGap, out[key]);
-    const budStart = total + mix(-budWidth[key], dockGap, budOut[key]);
-    const after = Math.max(total, budStart + budWidth[key]);
-    const topStart = after + beside(topOut, tall);
+    const topStart = total + beside(topOut, tall);
     const hasTray = trayOut[key] > 0.01;
-    const trayStart = Math.max(after, topStart + tall) + beside(trayOut, tall);
+    const trayStart = Math.max(total, topStart + tall) + beside(trayOut, tall);
     const trayEnd = trayStart + trayWidth[key];
     // Back keeps the outer edge, under a right thumb, whatever else comes out.
-    const backStart = Math.max(after, topStart + tall, hasTray ? trayEnd : 0) + beside(backOut, tall);
-    const right = Math.max(after, topStart + tall, hasTray ? trayEnd : 0, backStart + tall);
+    const backStart = Math.max(total, topStart + tall, hasTray ? trayEnd : 0) + beside(backOut, tall);
+    const right = Math.max(total, topStart + tall, hasTray ? trayEnd : 0, backStart + tall);
     const available = dock.clientWidth;
     // Wide windows keep navigation centred and hang everything else beside it.
     const left = available >= 1100 ? Math.min(Math.max((available - total) / 2, edge), available - edge - right) : (available - right) / 2;
-    return { folded, wide, total, tall, budStart, topStart, trayStart, backStart, left: left + (key === 'value' ? pull.value : 0) };
+    return { folded, wide, total, tall, topStart, trayStart, backStart, left: left + (key === 'value' ? pull.value : 0) };
   };
 
   const slot = (index: number) => {
@@ -143,7 +129,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
   const apps = createDockTray(dock, slot, () => syncTray());
 
   const draw = () => {
-    const { folded, wide, total, tall, budStart, topStart, trayStart, backStart, left } = place('value');
+    const { folded, wide, total, tall, topStart, trayStart, backStart, left } = place('value');
     const { grow, shift } = dockStretch(rise.value);
     const base = dock.clientHeight;
     const sheetUp = Math.max(0, up.value) * sheetHeight;
@@ -218,39 +204,6 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       radius: curve,
     });
 
-    if (bud) {
-      const out = budOut.value;
-      const seen = smooth(0.18, 0.5, out);
-      const grown = mix(0.72, 1, clamp(out)) + Math.max(0, out - 1) * 0.6;
-      const size = { width: budWidth.value * grown, height: (tall + grow) * grown };
-      const at = {
-        left: left + budStart + (budWidth.value - size.width) * 0.5,
-        top: bottom - tall - grow + (tall + grow - size.height) / 2,
-      };
-      paintDock(glass[4], seen > 0.01 ? { ...at, ...size, radius: curve * grown, opacity: seen } : null);
-      bud.style.width = `${budWidth.value}px`;
-      bud.style.height = `${tall + grow}px`;
-      bud.style.opacity = String(smooth(0.5, 0.95, out));
-      // Without this it takes the presses meant for the bar, on a phone those for Settings.
-      bud.style.visibility = out > 0.5 ? '' : 'hidden';
-      bud.style.transform = `translate3d(${left + budStart}px, ${bottom - tall - grow}px, 0) scale(${grown})`;
-      // Like a drop, it hangs on by a thread of glass until it is far enough away.
-      const thin = 1 - smooth(0.42, 0.9, out);
-      const reach = at.left - (left + total);
-      const isJoined = neck && seen > 0.01 && thin > 0.02 && reach > 0.5;
-      if (neck) neck.hidden = !isJoined;
-      if (isJoined) {
-        const span = reach + curve;
-        const half = (tall / 2) * 0.7 * thin;
-        const mid = tall / 2;
-        const waist = half * mix(0.35, 1, thin);
-        neck.style.width = `${span}px`;
-        neck.style.height = `${tall}px`;
-        neck.style.transform = `translate3d(${left + total - curve / 2}px, ${bottom - tall}px, 0)`;
-        neck.style.clipPath = `path("M0 ${mid - half * 1.3}Q${span / 2} ${mid - waist * 0.6} ${span} ${mid - half * 1.3}V${mid + half * 1.3}Q${span / 2} ${mid + waist * 0.6} 0 ${mid + half * 1.3}Z")`;
-      }
-    }
-
     const visible = apps.size ? smooth(0.35, 1, trayOut.value) : 0;
     const box = { left: left + trayStart, top: bottom - tall - grow, width: trayWidth.value, height: tall + grow, radius: curve, opacity: visible };
     stage.drawTray(apps, box, (tall - trayTile.value) / 2, trayTile.value, trayPitch.value);
@@ -284,9 +237,6 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       const cells = dockCells(items.length, room - dockInset.open * 2, lone && selected >= 0 ? whole(lone) : longest);
       cell = cells.rest;
       for (const [index, item] of items.entries()) item.width.target = index === selected ? (collapsed ? whole(item) : cells.current) : cells.rest;
-    } else if (lively) {
-      cell = iconCell;
-      for (const [index, item] of items.entries()) item.width.target = index === selected ? whole(item) : iconCell;
     } else for (const item of items) item.width.target = whole(item);
     const compact = dockHeight.compact - dockInset.compact * 2;
     if (collapsed && iconOnly && lone && selected >= 0) lone.width.target = compact;
@@ -316,14 +266,6 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
       mark = { left: main?.offsetLeft ?? 0, width: main?.offsetWidth ?? 0 };
     }
     lent.target = state.tools ? 1 : 0;
-    const budding = bud && state.bud && !collapsed && !narrow && !state.tools;
-    if (budding) {
-      const wide = Math.max(dockHeight.open, bud.scrollWidth);
-      budWidth.target = wide;
-      if (budOut.value < 0.05) budWidth.snap(wide);
-    }
-    budOut.damping = budding ? 17 : 30;
-    budOut.target = budding ? 1 : 0;
     topOut.target = collapsed && scrollTop ? 1 : 0;
     backOut.target = state.back && !state.tools ? 1 : 0;
     trayOut.target = traySize.width && !state.tools ? 1 : 0;
@@ -343,7 +285,7 @@ export function createDockMotion(dock: HTMLElement, options: DockMotionOptions) 
     front.stiffness = held ? 700 : 420;
     rear.stiffness = held ? 420 : 210;
     for (const spring of [front, rear]) {
-      spring.damping = calm(spring.stiffness) * (held ? 1 : bounce);
+      spring.damping = calm(spring.stiffness);
       spring.target = index;
     }
   };

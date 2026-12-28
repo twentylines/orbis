@@ -32,10 +32,9 @@ const settle = () =>
   act(() => {
     while (frames.length) frames.shift()?.(performance.now());
   });
-const layer = (first?: string, open = true, one = false) => (
+const layer = (first?: string, open = true) => (
   <div className="desktop-system-bar">
     <AskBarLayer
-      one={one}
       {...{
         first,
         resumes: { all: [], checked: 0, first: undefined },
@@ -237,21 +236,21 @@ it.each([
   expect(room.scrollTop).toBe(3010 - (window.innerHeight - 16));
 });
 
-it('opens and closes the single bar immediately with reduced motion', () => {
+it('opens and closes immediately with reduced motion', () => {
   state.ask = { ...idle } as unknown as Partial<Ask>;
   state.tall = 220;
-  const { rerender } = render(layer(undefined, true, true));
+  const { rerender } = render(layer(undefined, true));
   const bar = document.querySelector('#trigger')?.parentElement;
-  expect(bar).toHaveAttribute('data-ask', 'one');
+  expect(bar).toHaveAttribute('data-ask', '');
   settle();
   expect(height()).toBe(220);
-  rerender(layer(undefined, false, true));
+  rerender(layer(undefined, false));
   settle();
-  expect(document.querySelector('.ask-piece')).toBeNull();
+  expect(document.querySelector('.ask-bar')).toBeNull();
   expect(bar).not.toHaveAttribute('data-ask');
 });
 
-it('reverses the single bar in place while it is opening', () => {
+it('reverses in place while it is opening', () => {
   state.ask = { ...idle } as unknown as Partial<Ask>;
   state.tall = 220;
   state.reduced = false;
@@ -261,21 +260,21 @@ it('reverses the single bar in place while it is opening', () => {
     now += 1000 / 60;
     act(() => frames.splice(0).forEach((run) => void run(now)));
   };
-  const { rerender } = render(layer(undefined, true, true));
+  const { rerender } = render(layer(undefined, true));
   expect(height()).toBe(0);
   for (let i = 0; i < 6; i++) frame();
   const before = height();
   expect(before).toBeGreaterThan(0);
   expect(before).toBeLessThan(220);
-  rerender(layer(undefined, false, true));
+  rerender(layer(undefined, false));
   expect(height()).toBe(before);
   frame();
   expect(Math.abs(height() - before)).toBeLessThan(60);
   for (let i = 0; i < 90 && frames.length; i++) frame();
-  expect(document.querySelector('.ask-piece')).toBeNull();
+  expect(document.querySelector('.ask-bar')).toBeNull();
 });
 
-it('points to the selected result and lets the keyboard and pointer choose in the single bar', () => {
+it('points to the selected result and lets the keyboard and pointer choose', () => {
   const run = vi.fn();
   const move = vi.fn();
   const rows = [
@@ -283,7 +282,7 @@ it('points to the selected result and lets the keyboard and pointer choose in th
     { id: 'ask', label: 'Ask Orbis about “jelly”', icon: null, act: { kind: 'ask' } },
   ];
   state.ask = { ...idle, view: 'search', text: 'jelly', rows, selected: 0, run, move } as unknown as Partial<Ask>;
-  render(layer(undefined, true, true));
+  render(layer(undefined, true));
   settle();
   const input = screen.getByRole('combobox');
   expect(document.getElementById(input.getAttribute('aria-activedescendant') ?? '')).toBe(screen.getByRole('option', { name: 'Jellyfin' }));

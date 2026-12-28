@@ -1,6 +1,6 @@
 import { render } from '@testing-library/react';
 import { expect, test, vi } from 'vitest';
-import { DockBack, DockBud, DockContent, DockGlass, DockMain, DockScrollReveal } from './dock';
+import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal } from './dock';
 import { createDockMotion } from './dock-motion';
 import { dockAtRest } from './dock-stage';
 
@@ -51,33 +51,6 @@ test('resizing the hidden page controls during a fold does not finish the spring
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
-});
-
-test('a button that the bar has no room for takes no presses', () => {
-  const view = render(
-    <nav className="desktop-dock">
-      <DockGlass one />
-      <DockBack />
-      <DockMain links={<span className="desktop-dock-item" />} inert={false} sections={null} open={false} onChoose={vi.fn()} />
-      <DockScrollReveal collapsed={false} canScrollToTop={false} expand={vi.fn()} scrollToTop={vi.fn()} />
-      <DockBud action={{ id: 'edit', label: 'Edit', icon: null, run: vi.fn() }} isOut />
-    </nav>,
-  );
-  const dock = view.getByRole('navigation');
-  const bud = dock.querySelector<HTMLElement>('.desktop-dock-bud');
-  vi.stubGlobal(
-    'ResizeObserver',
-    class {
-      observe() {}
-      disconnect() {}
-    },
-  );
-  vi.stubGlobal('innerWidth', 390);
-  const phone = createDockMotion(dock, { onHot: vi.fn(), expand: vi.fn(), onSections: vi.fn() });
-  phone.start({ ...dockAtRest, selected: 0, bud: 'edit' });
-  expect(bud?.style.visibility).toBe('hidden');
-  phone.dispose();
-  vi.unstubAllGlobals();
 });
 
 test('returning to the top transfers focus to the compact menu without opening it', () => {

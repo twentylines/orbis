@@ -12,8 +12,6 @@ export type DockMotionState = {
   open: boolean;
   /** A page shows its own controls instead of the navigation. */
   tools: boolean;
-  /** The one thing to do on this page, in a capsule of its own beside the bar. */
-  bud?: string;
 };
 export type DockMotionOptions = { onHot: (index: number) => void; expand: () => void; onSections: (open: boolean) => void };
 export type DockBox = { left: number; top: number; width: number; height: number; radius: number; opacity: number };

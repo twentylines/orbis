@@ -10,7 +10,6 @@ import { useDesktopPreferences } from '@/desktop/preferences';
 import { DesktopWallpaper } from '@/desktop/wallpaper';
 import { DesktopTaskLink } from '@/desktop/desktop-task-link';
 import { AskBar } from '@/desktop/ask-bar';
-import { openCommandSearch } from '@/desktop/command-search-event';
 import { requestCatalogueReturn } from '@/desktop/catalogue-return';
 import { desktopNavigation as navigation, dockNavigation } from '@/desktop/navigation';
 import { useSectionMotion } from '@/desktop/section-motion';
@@ -22,7 +21,7 @@ import { AppLauncherProvider, MinimizedApps } from '@/desktop/app-launcher';
 import { CoreInstallProvider } from '@/modules/updates/pages/core-install-notice';
 import { HostUpdateProvider } from '@/desktop/host-update-watch';
 import { ErrorBoundary } from 'react-error-boundary';
-import { type DockAction, DockBack, DockBud, DockContent, DockGlass, DockMain, DockScrollReveal, useDockBud, useDockMotion } from '@/desktop/dock';
+import { DockBack, DockContent, DockGlass, DockMain, DockScrollReveal, useDockMotion } from '@/desktop/dock';
 import { useDockStartupReveal } from '@/desktop/dock-startup';
 import { dockMode, dockStyle } from '@/desktop/dock-scroll-state';
 import { useDockCorner } from '@/desktop/use-dock-corner';
@@ -37,11 +36,11 @@ import { revealPageFocus, watchTabViewport, watchViewportInsets } from '@/deskto
 import { ClusterConnection, ClusterProvider, ClusterServerLabel } from '@/desktop/cluster';
 import { HostBatteryIndicator } from '@/desktop/host-battery';
 import { TailscaleAccessControl } from '@/desktop/tailscale-control';
-import { IconApps, IconLogout, IconMoon, IconPencil, IconPlus, IconSearch, IconSun } from '@tabler/icons-react';
+import { IconApps, IconLogout, IconMoon, IconSun } from '@tabler/icons-react';
 import { DesktopRouteContent, hasOwnHeading } from './route-content';
 import { RestartUpdateCover, useLogout } from './session';
 import { Activity, lazy, Suspense, useLayoutEffect, useRef, useState, type PropsWithChildren, type ReactNode } from 'react';
-import { Link, useLocation, useMatches, useNavigate, useNavigation } from 'react-router';
+import { Link, useLocation, useMatches, useNavigation } from 'react-router';
 import '@/desktop/category-styles.css';
 import './layout.css';
 import '@/desktop/density.css';
@@ -96,26 +95,14 @@ export const DashboardLayout = ({ children }: PropsWithChildren) => {
   );
 };
 
-function dockAction(path: string | undefined, go: (path: string) => void): DockAction | null {
-  if (path === '/dashboard')
-    return { id: 'edit', label: 'Edit', icon: <IconPencil size={20} stroke={1.8} aria-hidden="true" />, run: () => go('/dashboard?edit') };
-  if (path === '/apps') return { id: 'add', label: 'Add', icon: <IconPlus size={20} stroke={1.8} aria-hidden="true" />, run: () => go('/app-store') };
-  if (path === '/app-store')
-    return { id: 'find', label: 'Find', icon: <IconSearch size={20} stroke={1.8} aria-hidden="true" />, run: () => openCommandSearch('apps') };
-  return null;
-}
-
 const DefaultDashboard = ({ children }: PropsWithChildren) => {
   const { isLoggedIn, sessionEpoch } = useUserContext();
   const { user } = useAppContext();
   const { preferences, resolvedMode, update, requiresOnboarding } = useDesktopPreferences();
   const decided = useDecided();
-  // A theme that only paints was made for the bars it knows.
-  const isPainted = Boolean(useLook()?.theme);
   const location = useLocation();
   const matches = useMatches();
   const routeNavigation = useNavigation();
-  const navigate = useNavigate();
   const pendingDestination = routeNavigation.location;
   useLayoutEffect(() => {
     try {
@@ -236,7 +223,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
   useDockBackHost(dock, !requiresOnboarding);
   const dockBack = useDockBackEntry() !== null;
   const sectionMenu = useDockSectionMenu(dock, corner ? undefined : dockSection?.path, dockScroll.collapsed);
-  const bud = useDockBud(isPainted || corner ? null : dockAction(dockSection?.path, navigate));
   useDockMotion(
     dock,
     !requiresOnboarding,
@@ -250,7 +236,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
       sections: sectionMenu.sections?.items.length ?? 0,
       open: sectionMenu.open && !tools,
       tools,
-      bud: bud.id,
     },
     {
       onHot: (index) => {
@@ -297,7 +282,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
               data-desktop-wallpaper={preferences.wallpaper}
             >
               <DesktopWallpaper />
-              <header className="desktop-system-bar" data-one={!isPainted || undefined}>
+              <header className="desktop-system-bar">
                 <span className="desktop-system-material" aria-hidden="true" />
                 <Link
                   to="/dashboard"
@@ -333,7 +318,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                     ),
                     tasks: <DesktopTaskLink />,
                     battery: <HostBatteryIndicator />,
-                    search: <AskBar one={!isPainted} />,
+                    search: <AskBar />,
                     connection: (
                       <>
                         <ClusterConnection />
@@ -374,7 +359,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 ref={dock}
                 part="taskbar"
                 className="desktop-dock"
-                data-one={!isPainted || undefined}
                 aria-label="Main navigation"
                 data-dock-mode={mode}
                 data-scroll-collapsed={dockScroll.collapsed || undefined}
@@ -382,7 +366,7 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                 data-back={dockBack || undefined}
                 data-tools={tools || undefined}
               >
-                <DockGlass one={!isPainted} />
+                <DockGlass />
                 <DockMain
                   inert={dockScroll.collapsed}
                   links={dockNavigation.map(({ path, label, dockLabel, Icon }) => (
@@ -440,7 +424,6 @@ const DefaultDashboard = ({ children }: PropsWithChildren) => {
                     ) : undefined
                   }
                 />
-                {isPainted ? null : <DockBud action={bud.shown} isOut={bud.id !== undefined} />}
                 <MinimizedApps />
                 <DockBack />
               </nav>
