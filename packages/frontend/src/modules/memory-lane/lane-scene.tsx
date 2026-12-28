@@ -200,9 +200,6 @@ type CardProps = {
 const tickY = (at: number, total: number, height: number) => height - 6 - (at / Math.max(1, total - 1)) * (height - 12);
 
 const frontTransform = (geo: Geometry) => `translate(${geo.left}px, ${geo.top}px) scale(${geo.k.toFixed(5)})`;
-/** The corner of the front slot, in the unscaled size of the page that shrinks into it. */
-const cornerOf = (element: HTMLElement, geo: Geometry) =>
-  (Number.parseFloat(getComputedStyle(element).getPropertyValue('--ml-radius')) || 14) / geo.k;
 
 const Card = memo(
   function Card({ lane, source, scope, stop, index, phone, register }: CardProps) {
@@ -509,13 +506,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     app.classList.add('ml-lift');
     element.dataset.entering = '';
     motion.current.held = [
-      app.animate(
-        [
-          { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
-          { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
-        ],
-        { duration, easing, fill: 'forwards' },
-      ),
+      // Anything but the transform in here makes the browser draw the whole page again in every frame.
+      app.animate([{ transform: 'none' }, { transform: frontTransform(geo) }], { duration, easing, fill: 'forwards' }),
     ];
     const starting = [
       ...motion.current.held,
@@ -612,13 +604,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       } else {
         wait = SWAP_MS;
         app.classList.add('ml-lift');
-        grow = app.animate(
-          [
-            { transformOrigin: '0 0', transform: frontTransform(geo), clipPath: `inset(0 round ${cornerOf(element, geo)}px)` },
-            { transformOrigin: '0 0', transform: 'none', clipPath: 'inset(0 round 0px)' },
-          ],
-          { duration, delay: wait, easing, fill: 'both' },
-        );
+        grow = app.animate([{ transform: frontTransform(geo) }, { transform: 'none' }], { duration, delay: wait, easing, fill: 'both' });
         const swap = app.animate([{ opacity: motion.current.swap ? getComputedStyle(app).opacity : 0 }, { opacity: 1 }], {
           duration: SWAP_MS,
           fill: 'both',

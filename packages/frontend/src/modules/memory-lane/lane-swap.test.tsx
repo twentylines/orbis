@@ -108,6 +108,24 @@ it('shrinks the page over a lane that is dark from the start, and fades it over 
   expect(of(document.querySelector('.ml-space[aria-hidden]'))).toEqual([]);
 });
 
+it('only ever moves the page, so the browser never has to draw it again on the way', async () => {
+  await open();
+  const [lift] = of(app());
+  await vi.waitFor(() => expect(lift?.currentTime).toBeGreaterThan(0));
+  lift?.end();
+  await vi.waitFor(() => expect(of(app())).toHaveLength(2));
+  of(app())[1]?.end();
+  await vi.waitFor(() => expect(app()).not.toHaveClass('ml-lift'));
+  fireEvent.keyDown(document, { key: 'Escape' });
+  const animated = of(app()).map(({ frames }) => frames.map((frame) => Object.keys(frame)));
+  expect(animated).toEqual([
+    [['transform'], ['transform']],
+    [['opacity'], ['opacity']],
+    [['transform'], ['transform']],
+    [['opacity'], ['opacity']],
+  ]);
+});
+
 it('turns around where the page is when it is left while it opens', async () => {
   await open();
   const [lift] = of(app());

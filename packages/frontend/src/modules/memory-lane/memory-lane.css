@@ -7,6 +7,9 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 #root.ml-lift {
   position: relative;
   z-index: 2147483001;
+  overflow: clip;
+  transform-origin: 0 0;
+  will-change: transform, opacity;
 }
 #root.ml-lift .desktop {
   background: transparent;
@@ -150,10 +153,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
     0 10px 22px -10px rgb(0 0 0 / 75%),
     0 46px 80px -34px rgb(0 0 0 / 92%);
   contain: layout paint;
-  transition: box-shadow 140ms ease-out;
-}
-.ml[data-moving="1"] .ml-card {
   will-change: transform, opacity;
+  transition: box-shadow 140ms ease-out;
 }
 .ml-card::after {
   content: "";
@@ -181,6 +182,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
     inset 0 1px 0 rgb(var(--ml-rim-rgb) / 42%),
     inset 0 0 0 1px rgb(var(--ml-rim-rgb) / 16%);
   opacity: 0;
+  will-change: opacity;
   pointer-events: none;
 }
 .ml-card[data-now] .ml-rim {
@@ -193,6 +195,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   border-radius: inherit;
   background: color-mix(in srgb, var(--ml-tint) 10%, #050808);
   opacity: 0;
+  will-change: opacity;
   pointer-events: none;
 }
 .ml-layer {
