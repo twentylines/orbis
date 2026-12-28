@@ -67,6 +67,16 @@ function refusedLan(body: Buffer[]) {
   }
 }
 
+/** The host service of a small server reads every package source before it answers. */
+const hostWork = new Map([
+  ['smart-tools-plan', 60_000],
+  ['packages', 210_000],
+  ['packages-plan', 310_000],
+  ['packages-apply', 70_000],
+  ['packages-refresh', 70_000],
+  ['packages-setup', 70_000],
+]);
+
 export async function clusterRequest<T>(
   origin: string,
   endpoint: PeerEndpoint,
@@ -76,8 +86,8 @@ export async function clusterRequest<T>(
   certificate?: ClusterCertificate,
   signal?: AbortSignal,
 ): Promise<T> {
-  const slow = 'command' in body && body.command === 'smart-tools-plan';
-  const raw = await post(origin, endpoint, channel.packet, certificate, slow, signal);
+  const patience = 'command' in body && typeof body.command === 'string' ? hostWork.get(body.command) : undefined;
+  const raw = await post(origin, endpoint, channel.packet, certificate, patience, signal);
   const result = channel.read(raw);
   if (result.status !== 200) throw peerRefusal(result.status, result.answer);
   await learn(result.address);
@@ -89,14 +99,14 @@ export async function post(
   endpoint: PeerEndpoint | PairingEndpoint,
   body: object,
   certificate?: ClusterCertificate,
-  slow = false,
+  patience = 12_000,
   signal?: AbortSignal,
 ): Promise<unknown> {
   const url = clusterOrigin(origin);
   const pairing = endpoint.startsWith('/api/cluster/pairing/');
   if (certificate && url.protocol !== 'https:') throw new BadRequestException('A confirmed peer certificate requires HTTPS.');
   const hostname = url.hostname.replace(/^\[|\]$/g, '');
-  const deadline = Date.now() + (slow ? 60_000 : 12_000);
+  const deadline = Date.now() + patience;
   const addresses = isIP(hostname)
     ? [{ address: hostname, family: isIP(hostname) }]
     : await new Promise<LookupAddress[]>((resolve, reject) => {

@@ -27,7 +27,8 @@ type PairedRelease = { build: { version: string } | null; release: OrbisRelease 
 
 const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
-const command = <T,>(id: string, action: string, payload?: object) => clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
+export const command = <T,>(id: string, action: string, payload?: object) =>
+  clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
 const releaseKey = 'paired-release';
 const updatable = ({ app, metadata }: InstalledApp) =>
   (app.status === 'running' || app.status === 'stopped') &&
@@ -107,18 +108,17 @@ export function usePairedUpdates() {
     const release = found?.data?.release;
     const waiting = release && version && release.tag !== version ? release : undefined;
     const job = status?.job;
-    const ready = Boolean(
+    const fit = Boolean(
       state.kind === 'online' &&
         !cluster.isError &&
-        waiting?.imageManifestUrl &&
         status?.available &&
         status.enrolled &&
         status.imageMatches &&
         status.coreState === 'running' &&
         status.coreHealth === 'healthy' &&
-        status.currentTag === version &&
         !['running', 'recovering', 'interrupted'].includes(job?.state ?? ''),
     );
+    const ready = Boolean(fit && waiting?.imageManifestUrl && status?.currentTag === version);
     const problem =
       state.kind !== 'online'
         ? undefined
@@ -129,7 +129,7 @@ export function usePairedUpdates() {
             : release === undefined && found?.data
               ? 'Its release check failed.'
               : undefined;
-    return { server, state, version, waiting, ready, job, problem };
+    return { server, state, version, waiting, fit, ready, job, problem };
   });
   return {
     servers,
@@ -223,7 +223,7 @@ async function startOrbisUpdate({ server, waiting }: PairedUpdates['orbis'][numb
   await command(server.id, 'apply-orbis', { planId });
 }
 
-const names = (servers: ClusterServer[]) => new Intl.ListFormat('en').format(servers.map(({ name }) => name));
+export const names = (servers: ClusterServer[]) => new Intl.ListFormat('en').format(servers.map(({ name }) => name));
 
 /** Orbis on the other servers. `updateHere` starts the usual update of this one, after the others. */
 export function PairedOrbisUpdates({ updates, updateHere }: { updates: PairedUpdates; updateHere?: () => void }) {

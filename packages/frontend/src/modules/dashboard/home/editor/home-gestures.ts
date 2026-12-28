@@ -6,7 +6,8 @@ import { closeRow, nearestTop, resized, settle, type Tile } from '../home-layout
 import type { Frames } from './frames';
 import type { HomeStage } from './home-stage';
 
-export type Target = { id: string; app?: string };
+/** `adds` is the place in Applications that opens the list of apps. */
+export type Target = { id: string; app?: string; adds?: true };
 /** One thing in the drawer that can stand on Home. */
 export type Offer = { widget: string; size: WidgetSize };
 export type HomeModel = {
@@ -65,7 +66,8 @@ const inside = (element: Element, x: number, y: number) => {
   return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
 };
 const entriesOf = (tile: HTMLElement) => [...tile.querySelectorAll<HTMLElement>('.workspace-app-entry')];
-export const appEntry = (tile: HTMLElement, urn: string) => entriesOf(tile).find(({ dataset }) => dataset.app === urn);
+export const entryOf = (tile: HTMLElement, { app, adds }: Omit<Target, 'id'>) =>
+  adds ? tile.querySelector<HTMLElement>('.workspace-app-add') : entriesOf(tile).find(({ dataset }) => app && dataset.app === app);
 
 /** Dragging tiles, corners, apps and what lies in the drawer, with a mouse, a finger or a pen. */
 export function createHomeGestures({ stage, frames, model, layer, bounds, drawer, lifted, tapped }: Hands) {
@@ -359,7 +361,7 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
     else model.show(held.before);
     if (!chip) return;
     const now = stage.figures.get('applications')?.element;
-    const entry = (now && appEntry(now, app)) ?? source;
+    const entry = (now && entryOf(now, { app })) ?? source;
     mark(app);
     const target = entry?.querySelector('.app-logo')?.getBoundingClientRect();
     if (target) {
@@ -418,6 +420,7 @@ export function createHomeGestures({ stage, frames, model, layer, bounds, drawer
       const entry = id === 'applications' ? entriesOf(element).find((one) => inside(one, event.clientX, event.clientY)) : undefined;
       const app = entry?.dataset.app;
       if (entry && app) return begin(event, { app, tile: id, source: entry, tap: () => tapped({ id, app }) });
+      if (entry) return begin(event, { tile: id, tap: () => tapped({ id, adds: true }) });
       begin(event, { tile: id, tap: () => tapped({ id }) });
     },
     { signal },

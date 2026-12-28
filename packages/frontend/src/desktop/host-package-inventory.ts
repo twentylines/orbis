@@ -10,7 +10,7 @@ export type HostPackage = {
   ready?: boolean;
   sources: Array<{ origin: string | null; archive: string | null; site: string | null; trusted: boolean }>;
 };
-type HostPackageInventory = {
+export type HostPackageInventory = {
   manager?: 'apt' | 'packagekit';
   setupPackages?: string[];
   fullUpgradeOnly?: boolean;

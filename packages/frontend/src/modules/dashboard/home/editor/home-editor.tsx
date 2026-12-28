@@ -22,7 +22,7 @@ import { freeSpot, settle, type Tile } from '../home-layout';
 import { contentOf, watchTiles } from '../home-room';
 import { createFrames } from './frames';
 import { type AppChoice, type DrawerHandle, type DrawerPlace, HomeDrawer, type Piece } from './home-drawer';
-import { appEntry, createHomeGestures, glideApps, type HomeGestures, type HomeModel, type Offer, type Target, without } from './home-gestures';
+import { createHomeGestures, entryOf, glideApps, type HomeGestures, type HomeModel, type Offer, type Target, without } from './home-gestures';
 import { changedMeanwhile, type HalfSavedHome, keepDraft, type SavedHome, textOf, useHomeSave, wasRefused } from './home-save';
 import { createHomeStage, type HomeStage } from './home-stage';
 import { useHomeKeys } from './home-keys';
@@ -42,7 +42,7 @@ export type HomeEditorProps = {
   start: HomeDraft;
   saved: SavedHome;
   draft: HomeDraft;
-  begin: 'drawer' | undefined;
+  begin: 'drawer' | 'apps' | undefined;
   cards: Record<WidgetId, ReactNode>;
   placed: { key: string; name: string; sizes: readonly WidgetSize[] }[];
   apps: { choices: AppChoice[]; missing: string[]; ready: boolean; failed: boolean };
@@ -83,8 +83,12 @@ export function HomeEditor(props: HomeEditorProps) {
   /** While Home is saved, nothing may change that the save would not know about. */
   const locked = useRef(false);
   const [past, setPast] = useState<HomeDraft[]>(draft === start ? [] : [start]);
-  const [open, setOpen] = useState(begin !== undefined);
-  const [chosen, setChosen] = useState<{ target: Target; focus: boolean } | null>(null);
+  const [open, setOpen] = useState(begin === 'drawer');
+  const [chosen, setChosen] = useState<{ target: Target; focus: boolean } | null>(
+    begin === 'apps' ? { target: { id: 'applications', adds: true }, focus: false } : null,
+  );
+  /** Every app that is added moves the place the list opened at, but the list must stay below the hand. */
+  const listAt = useRef<{ target: Target; box: DOMRect }>(undefined);
   const [words, setWords] = useState('Editing Home.');
   const [asking, setAsking] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -297,7 +301,9 @@ export function HomeEditor(props: HomeEditorProps) {
         if (drawerPlace().sheet) setOpen(false);
       },
       tapped: (target) =>
-        setChosen((before) => (before?.target.id === target.id && before.target.app === target.app ? null : { target, focus: false })),
+        setChosen((before) =>
+          before?.target.id === target.id && before.target.app === target.app && before.target.adds === target.adds ? null : { target, focus: false },
+        ),
     });
     gestures.current = hands;
     dress();
@@ -615,7 +621,7 @@ export function HomeEditor(props: HomeEditorProps) {
   const target = chosen?.target;
   useLayoutEffect(() => {
     const figure = target && stage.current?.figures.get(target.id);
-    const element = figure && (target.app ? appEntry(figure.element, target.app) : figure.element);
+    const element = figure && (target.app || target.adds ? entryOf(figure.element, target) : figure.element);
     if (!element) return;
     element.dataset.chosen = '';
     return () => {
@@ -628,9 +634,10 @@ export function HomeEditor(props: HomeEditorProps) {
     if (!target || !active) return null;
     const name = nameOf(target);
     if (target.app) return { key: target.app, name, sizes: [] };
+    if (target.adds) return { key: 'add-apps', name: 'Apps on Home', sizes: [], list: true, choices: { options: pinChoices(), more: pinMore() } };
     const { size } = shapeIn(draft, columns)(target.id);
     const common = { key: target.id, name, size, sizes: sizesOf(target.id) };
-    if (target.id === 'applications') return { ...common, choices: { options: pinChoices(), more: pinMore() } };
+    if (target.id === 'applications') return { ...common, choices: { options: pinChoices(), more: pinMore(), add: 'Add apps' } };
     if (!own || titles.length < 2) return common;
     const only = draft.workspace.grid?.only?.[own.key];
     const single = own.widget === 'disks' && size === 'small';
@@ -704,9 +711,18 @@ export function HomeEditor(props: HomeEditorProps) {
     if (!home || !chosen) return undefined;
     const { target } = chosen;
     const figure = home.figures.get(target.id);
-    const entry = figure && target.app && appEntry(figure.element, target.app);
-    const tile = entry ? entry.getBoundingClientRect() : home.boxOf(target.id);
-    if (!tile) return undefined;
+    const entry = figure && entryOf(figure.element, target);
+    let tile = entry ? entry.getBoundingClientRect() : home.boxOf(target.id);
+    if (!tile || !figure) return undefined;
+    if (target.adds) {
+      const { left, top } = figure.element.getBoundingClientRect();
+      if (listAt.current?.target !== target) {
+        const plus = entry?.querySelector('.workspace-app-plus')?.getBoundingClientRect() ?? tile;
+        listAt.current = { target, box: new DOMRect(plus.left - left, tile.top - top, plus.width, tile.height) };
+      }
+      const { box } = listAt.current;
+      tile = new DOMRect(left + box.left, top + box.top, box.width, box.height);
+    }
     const screen = bounds();
     const origin = page?.getBoundingClientRect() ?? { left: 0, top: 0 };
     const { left, right } = home.grid.getBoundingClientRect();

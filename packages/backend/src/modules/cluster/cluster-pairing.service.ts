@@ -299,14 +299,14 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
         '/api/cluster/pairing/peer/request',
         { version: 2, commit: pair.commit },
         undefined,
-        false,
+        undefined,
         this.stop.signal,
       );
       const accepted = acceptOffer(pair, response, { server: local, clusterName: state.name, name });
       const { id, reveal } = accepted;
       channel = accepted.channel;
       if (this.outgoing.has(id) || state.confirming?.some((item) => item.id === id)) throw invalid();
-      const reply = await post(target, '/api/cluster/pairing/peer/reveal', reveal, undefined, false, this.stop.signal);
+      const reply = await post(target, '/api/cluster/pairing/peer/reveal', reveal, undefined, undefined, this.stop.signal);
       const remote = identity(requestFields(channel.read(reply, reveal.proof.seq, false), ['server'], 4096).server);
       this.admin(state, target, remote);
       this.stop.signal.throwIfAborted();
@@ -336,7 +336,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
 
   private async send(job: Outgoing, action: Control) {
     const input = job.channel.request(job.view.id, action);
-    const result = await post(job.target, `/api/cluster/pairing/peer/${action}`, input, undefined, false, this.stop.signal);
+    const result = await post(job.target, `/api/cluster/pairing/peer/${action}`, input, undefined, undefined, this.stop.signal);
     const { status, key } = requestFields(job.channel.read(result, input.seq, false), ['status', 'key']);
     if (typeof status !== 'string' || !Object.hasOwn(messages, status)) throw invalid();
     return { status: status as View['status'], key };
@@ -422,7 +422,7 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
     const query = outbound(recoveryPath, state.id, peer.id, key, 1, this.state.address(state), { pairing, cancel: cancelled });
     let result: unknown;
     try {
-      result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, false, this.stop.signal);
+      result = await post(target, recoveryPath, { id, packet: query.packet }, undefined, undefined, this.stop.signal);
     } catch (error) {
       // The proxy of a server whose Core restarts says 404 too.
       const unknown = error instanceof HttpException && [401, 404].includes(error.getStatus());

@@ -15,7 +15,7 @@ import { useAppContext } from '@/context/app-context';
 import { usePageArrangement } from '@/desktop/page-modules';
 import { homeSections } from './home-sections';
 import { useTasks, taskIsActive, taskLabels, taskStates } from '@/desktop/tasks';
-import { IconApps, IconSettings, IconDownload, IconPencil } from '@tabler/icons-react';
+import { IconApps, IconSettings, IconDownload, IconPencil, IconPlus } from '@tabler/icons-react';
 import { useQuery } from '@tanstack/react-query';
 import { Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
@@ -53,7 +53,7 @@ type Editing = {
   view: 'wide' | 'middle' | 'phone';
   columns: number;
   active: boolean;
-  begin?: 'drawer';
+  begin?: 'drawer' | 'apps';
 };
 
 export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boolean }) {
@@ -156,7 +156,7 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
   const installedById = new Map(installed.map((entry) => [entry.info.urn, entry]));
 
   const userId = user.id;
-  const edit = async (begin?: 'drawer') => {
+  const edit = async (begin?: 'drawer' | 'apps') => {
     const [stored] = await Promise.all([import('../home/editor/home-save').catch(() => undefined), homeEditor.preload()]);
     const element = grid.current;
     if (!element || !stored) return;
@@ -220,6 +220,7 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
         .map(({ key, logoUrl, entry }) => ({ urn: key, name: entry.info.name, logoUrl, server: server.name })),
     ),
   ];
+  const addsApps = editing && !workspace.showAllApps && choices.length > 0;
   const missing = apps.data
     ? workspace.pinnedApps.filter((urn) => !known.has(urn) && (!urn.includes('/') || pairedPinIsGone(urn, membership, pairedLists)))
     : [];
@@ -276,15 +277,15 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
             <Link to="/app-store">Open Store</Link>
           </div>
         ) : null}
-        {installed.length > 0 && !homeIds.length ? (
+        {installed.length > 0 && !homeIds.length && !addsApps ? (
           <div part="notice" className="workspace-message">
             <p>No pinned apps.</p>
-            <button type="button" onClick={() => void edit('drawer')}>
+            <button type="button" onClick={() => void edit('apps')}>
               Add apps
             </button>
           </div>
         ) : null}
-        {homeIds.length > 0 ? (
+        {homeIds.length > 0 || addsApps ? (
           <section className="workspace-app-region" aria-label="Installed applications">
             <div className="workspace-app-list">
               {homeIds.map((urn) => {
@@ -354,6 +355,18 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
                   </div>
                 );
               })}
+              {addsApps ? (
+                <div className="workspace-app-entry workspace-app-add">
+                  <span className="workspace-app">
+                    <span className="workspace-app-plus">
+                      <IconPlus size={24} stroke={1.8} aria-hidden="true" />
+                    </span>
+                    <span className="workspace-app-copy">
+                      <strong>Add apps</strong>
+                    </span>
+                  </span>
+                </div>
+              ) : null}
             </div>
           </section>
         ) : null}

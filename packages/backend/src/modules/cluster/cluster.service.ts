@@ -217,6 +217,23 @@ export class ClusterService {
     }
   }
 
+  private hostRequest(action: 'packages' | 'packages-job' | 'packages-refresh' | 'packages-setup' | 'restart-status' | 'restart-plan') {
+    switch (action) {
+      case 'packages':
+        return this.updates.packages();
+      case 'packages-job':
+        return this.updates.packageJob();
+      case 'packages-refresh':
+        return this.updates.packageRefresh();
+      case 'packages-setup':
+        return this.updates.packageSetup();
+      case 'restart-status':
+        return this.updates.restartStatus();
+      case 'restart-plan':
+        return this.updates.restartPlan();
+    }
+  }
+
   private async localCommand(action: string, payload: Record<string, unknown>, pairing?: string) {
     switch (action) {
       case 'install-app':
@@ -247,6 +264,24 @@ export class ClusterService {
           throw new BadRequestException('Confirm one reviewed smartmontools installation.');
         }
         return this.updates.smartToolsApply(payload.planId);
+      case 'packages':
+      case 'packages-job':
+      case 'packages-refresh':
+      case 'packages-setup':
+      case 'restart-status':
+      case 'restart-plan':
+        if (Object.keys(payload).length) throw new BadRequestException('This request takes no options.');
+        return this.hostRequest(action);
+      case 'packages-plan':
+        if (Object.keys(payload).length === 1) {
+          if (payload.fullUpgrade === true) return this.updates.packagePlan('all');
+          if (Array.isArray(payload.names)) return this.updates.packagePlan(payload.names);
+        }
+        throw new BadRequestException('Choose host packages to review.');
+      case 'packages-apply':
+      case 'restart-apply':
+        if (Object.keys(payload).length !== 1 || !Object.hasOwn(payload, 'planId')) throw new BadRequestException('Confirm one reviewed plan.');
+        return action === 'packages-apply' ? this.updates.packageApply(payload.planId) : this.updates.restartApply(payload.planId);
       case 'drive-self-test':
         if (Object.keys(payload).length !== 2 || !Object.hasOwn(payload, 'id') || !Object.hasOwn(payload, 'kind')) {
           throw new BadRequestException('Choose one drive and a supported self-test.');

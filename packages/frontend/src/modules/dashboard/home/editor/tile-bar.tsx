@@ -1,5 +1,5 @@
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
-import { IconCheck, IconSettings, IconTrash } from '@tabler/icons-react';
+import { IconCheck, IconPlus, IconSearch, IconSettings, IconTrash } from '@tabler/icons-react';
 import { type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { clamp, Spring } from '@/desktop/spring';
 import { sizeNames } from '@/modules/widgets/widget-preview';
@@ -11,7 +11,10 @@ export type TileTools = {
   name: string;
   size?: WidgetSize;
   sizes: readonly WidgetSize[];
-  choices?: { options: Choice[]; more?: ReactNode } | undefined;
+  /** `add` names the button that opens the choices. Without it they are settings. */
+  choices?: { options: Choice[]; more?: ReactNode; add?: string } | undefined;
+  /** Only the choices, open at once. */
+  list?: true;
 };
 type Box = { left: number; top: number; width: number; height: number };
 type Props = {
@@ -43,7 +46,8 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
   if (tools && tools !== last) setLast(tools);
   const shown = tools ?? last;
   const [opened, setOpened] = useState<string>();
-  const open = tools !== null && opened === tools.key && Boolean(tools.choices);
+  const [search, setSearch] = useState('');
+  const open = tools !== null && Boolean(tools.choices) && (tools.list === true || opened === tools.key);
   const latest = useRef({ tools, open, aim });
   latest.current = { tools, open, aim };
   const key = tools?.key;
@@ -58,11 +62,17 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
       const { tile, room } = place;
       const away = 10;
       const height = line.offsetHeight;
+      const rows = tools.list ? list.querySelector<HTMLElement>('.home-tools-list') : null;
+      const under = room.bottom - tile.top - tile.height - away;
+      const over = tile.top - away - room.top;
+      const below = under >= 240 || under >= over;
+      if (rows) rows.style.maxHeight = `${clamp((below ? under : over) - height - list.offsetHeight + rows.offsetHeight, 88, 330)}px`;
       const extra = open ? list.offsetHeight : 0;
-      const width = Math.max(line.scrollWidth, open ? 248 : 0);
+      const width = Math.max(line.scrollWidth, open ? (tools.list ? 280 : 248) : 0);
       let y = tile.top + tile.height + away;
       if (y + height > room.bottom) y = tile.top - away - height >= room.top ? tile.top - away - height : Math.max(room.top, room.bottom - height);
-      const down = open ? y + height + extra <= room.bottom : bar.current.hasAttribute('data-down');
+      if (rows) y = below ? tile.top + tile.height + away : tile.top - away - height;
+      const down = rows ? below : open ? y + height + extra <= room.bottom : bar.current.hasAttribute('data-down');
       bar.current.toggleAttribute('data-down', down);
       if (open && !down) y = Math.max(room.top, y - extra);
       above = y < tile.top + tile.height / 2;
@@ -106,6 +116,7 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
     const fresh = up.value < 0.05;
     up.target = key === undefined ? 0 : 1;
     if (key === undefined) setOpened(undefined);
+    else setSearch('');
     frames.wake();
     if (key === undefined || !fresh) return;
     // It opens at its tile instead of flying there from the one before.
@@ -114,7 +125,7 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
     });
   }, [frames, key, springs]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Other contents need another width.
-  useLayoutEffect(() => frames.wake(), [frames, tools, open]);
+  useLayoutEffect(() => frames.wake(), [frames, tools, open, search]);
   useLayoutEffect(() => {
     if (!focus || key === undefined) return;
     bar.current?.toggleAttribute('data-on', true);
@@ -122,24 +133,51 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
   }, [focus, key]);
 
   if (!shown) return null;
-  const { choices } = shown;
+  const { choices, list } = shown;
+  const query = search.trim().toLocaleLowerCase();
+  const options = choices?.options.filter(({ label }) => label.toLocaleLowerCase().includes(query)) ?? [];
+  const searches = list && (choices?.options.length ?? 0) > 8;
   return (
-    <div ref={bar} part="menu" className="home-tools" role="toolbar" aria-label={shown.name} inert={!tools} data-more={open || undefined}>
+    <div
+      ref={bar}
+      part="menu"
+      className="home-tools"
+      role="toolbar"
+      aria-label={shown.name}
+      inert={!tools}
+      data-more={open || undefined}
+      data-list={list && !searches ? '' : undefined}
+    >
       <div className="home-tools-more" ref={more} inert={!open}>
         {choices ? (
           <fieldset className="home-tools-list" aria-label={`Shown in ${shown.name}`}>
-            {choices.options.map(({ key, label, checked, picture, pick }) => (
+            {options.map(({ key, label, checked, picture, pick }) => (
               <button key={key} type="button" aria-pressed={checked} onClick={pick}>
                 {picture}
                 <span>{label}</span>
                 <IconCheck size={20} aria-hidden="true" />
               </button>
             ))}
+            {options.length ? null : <p>Nothing found.</p>}
           </fieldset>
         ) : null}
         {choices?.more}
       </div>
       <div className="home-tools-row" ref={row}>
+        {searches ? (
+          <label className="home-search">
+            <IconSearch size={20} aria-hidden="true" />
+            <input
+              type="search"
+              placeholder="Search apps"
+              aria-label="Search apps"
+              autoComplete="off"
+              spellCheck={false}
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+            />
+          </label>
+        ) : null}
         {shown.sizes.length > 1 ? (
           <fieldset className="home-sizes" aria-label="Size">
             <i ref={thumb} />
@@ -150,20 +188,29 @@ export function TileBar({ frames, tools, focus, aim, onSize, onRemove }: Props) 
             ))}
           </fieldset>
         ) : null}
-        {choices ? (
+        {choices && !list ? (
           <button
             type="button"
-            data-icon
+            {...(choices.add ? { 'data-add': '' } : { 'data-icon': '' })}
             aria-expanded={open}
-            aria-label={`Settings of ${shown.name}`}
+            aria-label={choices.add ?? `Settings of ${shown.name}`}
             onClick={() => setOpened(open ? undefined : shown.key)}
           >
-            <IconSettings size={20} aria-hidden="true" />
+            {choices.add ? (
+              <>
+                <IconPlus size={18} aria-hidden="true" />
+                Apps
+              </>
+            ) : (
+              <IconSettings size={20} aria-hidden="true" />
+            )}
           </button>
         ) : null}
-        <button type="button" data-icon aria-label={`Remove ${shown.name}`} onClick={onRemove}>
-          <IconTrash size={20} aria-hidden="true" />
-        </button>
+        {list ? null : (
+          <button type="button" data-icon aria-label={`Remove ${shown.name}`} onClick={onRemove}>
+            <IconTrash size={20} aria-hidden="true" />
+          </button>
+        )}
       </div>
     </div>
   );

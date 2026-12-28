@@ -154,6 +154,26 @@
 .workspace[data-editing] .workspace-app-entry[data-gap] > * {
   opacity: 0;
 }
+.workspace-app-add > .workspace-app {
+  box-sizing: border-box;
+  height: 100%;
+  border-color: color-mix(in srgb, var(--desktop-ink) 22%, transparent);
+  background: none;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+}
+.workspace[data-editing] .workspace-app-add:hover > .workspace-app {
+  border-color: var(--desktop-accent);
+}
+.workspace-app-plus {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 54px;
+  height: 54px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+}
 .home-chip {
   position: fixed;
   z-index: 60;
@@ -311,6 +331,29 @@
   letter-spacing: -0.02em;
   line-height: 20px;
 }
+.home-group > header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.home-drawer-list header > h3 {
+  margin: 0;
+}
+.home-show-all {
+  margin: -12px -10px;
+  padding: 12px 10px;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  color: var(--desktop-ink);
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 20px;
+  cursor: pointer;
+}
 .home-drawer-list p {
   margin: 0;
   color: var(--desktop-muted);
@@ -445,7 +488,7 @@
   font-size: 0.75rem;
   font-weight: 450;
 }
-:is(.home-draft, .home-drawer-menu):focus-visible {
+:is(.home-draft, .home-drawer-menu, .home-show-all):focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: -1px;
 }
@@ -614,10 +657,35 @@
   font-weight: 550;
   text-align: start;
 }
+.home-tools-list > p {
+  margin: 0;
+  padding: 12px;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+/* A list without a row of its own fills the bar. */
+.home-tools[data-list] > .home-tools-row {
+  display: none;
+}
+.home-tools[data-list] > .home-tools-more {
+  top: 0;
+  bottom: auto;
+  padding: 6px;
+}
+.home-tools-row > .home-search {
+  height: 40px;
+  padding-inline: 12px;
+  border: 0;
+}
+.home-tools-row > [data-add] > svg {
+  margin: 0 6px 0 -3px;
+}
 .home-tools-list button > span:not(.app-logo) {
   flex: 1;
   min-width: 0;
   overflow: hidden;
+  padding-block: 4px;
   line-height: 20px;
   text-overflow: ellipsis;
   white-space: nowrap;

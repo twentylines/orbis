@@ -67,6 +67,7 @@ export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange
   const [slide] = useState(() => new Spring(100, 300, 30));
   const [shown, setShown] = useState(open);
   const [search, setSearch] = useState('');
+  const [allApps, setAllApps] = useState(false);
   if (open && !shown) setShown(true);
   useImperativeHandle(ref, () => ({ element: drawer.current, focus: () => field.current?.focus({ preventScroll: true }) }));
   const latest = useRef({ open, arrange });
@@ -90,6 +91,7 @@ export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange
     frames.wake();
     if (open) {
       setSearch('');
+      setAllApps(false);
       if (list.current) list.current.scrollTop = 0;
       return;
     }
@@ -102,6 +104,10 @@ export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange
     .map(({ title, pieces }) => ({ title, pieces: pieces.filter(({ name, words }) => fits(name, words)) }))
     .filter(({ pieces }) => pieces.length);
   const foundApps = apps.filter(({ name, server }) => fits(name, server, 'app'));
+  const appColumns = Math.max(1, Math.floor((place.fit * (place.columns * (place.unit + place.gap) - place.gap) + 24) / 78));
+  // The tiles below stay in sight.
+  const appsFirst = appColumns * (appColumns > 3 ? 2 : 3);
+  const shownApps = allApps || query ? foundApps : foundApps.slice(0, appsFirst);
 
   const pull = (event: React.PointerEvent<HTMLElement>) => {
     // A finger beside the field counts as one on it, so that only a mouse can be told apart.
@@ -161,6 +167,35 @@ export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange
             {menu}
           </header>
           <div className="home-drawer-list" ref={list}>
+            {foundApps.length ? (
+              <section className="home-group">
+                <header>
+                  <h3 part="gallery.title">Apps</h3>
+                  {foundApps.length > shownApps.length ? (
+                    <button type="button" className="home-show-all" onClick={() => setAllApps(true)}>
+                      Show all
+                    </button>
+                  ) : null}
+                </header>
+                <div className="home-pieces" data-apps>
+                  {shownApps.map(({ urn, name, logoUrl, server }) => (
+                    <div key={urn} part="gallery.item" className="home-piece">
+                      <AppLogo urn={urn} url={logoUrl} size={54} alt="" loading="lazy" startupOptional />
+                      <span className="home-piece-name">{name}</span>
+                      {server ? <small>{server}</small> : null}
+                      <button
+                        type="button"
+                        aria-label={`Add ${server ? `${name} on ${server}` : name}`}
+                        onPointerDown={({ nativeEvent, currentTarget }) =>
+                          gestures()?.take(nativeEvent, { app: urn, source: sourceOf(currentTarget) })
+                        }
+                        onClick={() => !gestures()?.dragged && onAddApp(urn)}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
             {found.map(({ title, pieces }) => (
               <section key={title} className="home-group">
                 <h3 part="gallery.title">{title}</h3>
@@ -187,28 +222,6 @@ export function HomeDrawer({ ref, frames, gestures, open, locked, place, arrange
                 </div>
               </section>
             ))}
-            {foundApps.length ? (
-              <section className="home-group">
-                <h3 part="gallery.title">Apps</h3>
-                <div className="home-pieces" data-apps>
-                  {foundApps.map(({ urn, name, logoUrl, server }) => (
-                    <div key={urn} part="gallery.item" className="home-piece">
-                      <AppLogo urn={urn} url={logoUrl} size={54} alt="" loading="lazy" startupOptional />
-                      <span className="home-piece-name">{name}</span>
-                      {server ? <small>{server}</small> : null}
-                      <button
-                        type="button"
-                        aria-label={`Add ${server ? `${name} on ${server}` : name}`}
-                        onPointerDown={({ nativeEvent, currentTarget }) =>
-                          gestures()?.take(nativeEvent, { app: urn, source: sourceOf(currentTarget) })
-                        }
-                        onClick={() => !gestures()?.dragged && onAddApp(urn)}
-                      />
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
             {note}
             {query && !found.length && !foundApps.length ? <p>Nothing found.</p> : null}
           </div>

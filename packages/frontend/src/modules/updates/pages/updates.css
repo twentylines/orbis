@@ -1151,6 +1151,7 @@ p.desktop-host-package-versions {
   display: block;
 }
 .host-job-detail,
+.desktop-update-app .desktop-update-line,
 .desktop-host-package-versions code,
 .desktop-update-app strong {
   overflow: hidden;

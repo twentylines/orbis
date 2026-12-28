@@ -33,6 +33,7 @@ let ended: boolean;
 let arrangement: string;
 let answer: (() => Promise<Response>) | undefined;
 const cards = { applications: null, activity: null, storage: null, attention: null };
+const installed = Array.from({ length: 10 }, (_, at) => ({ urn: `app${at}:store`, name: `App ${at}` }));
 const placed = [{ key: 'clock0001', widget: 'clock', size: 'small' as const, name: 'Clock', sizes: ['small', 'medium', 'large'] as const }];
 
 function Home() {
@@ -50,7 +51,16 @@ function Home() {
       <div ref={grid} style={{ width: 1000, rowGap: 10 }}>
         {draft.tiles.map(({ id }) => (
           <div key={id} data-home-tile={id}>
-            <div className="workspace-widget-content" />
+            <div className="workspace-widget-content">
+              {id === 'applications' ? (
+                <div className="workspace-app-list">
+                  {draft.workspace.pinnedApps.map((urn) => (
+                    <div key={urn} className="workspace-app-entry" data-app={urn} />
+                  ))}
+                  <div className="workspace-app-entry workspace-app-add" />
+                </div>
+              ) : null}
+            </div>
           </div>
         ))}
       </div>
@@ -68,7 +78,7 @@ function Home() {
           begin={undefined}
           cards={cards}
           placed={placed.filter(({ key }) => draft.widgets.some((widget) => widget.key === key))}
-          apps={{ choices: [], missing: [], ready: true, failed: false }}
+          apps={{ choices: installed, missing: [], ready: true, failed: false }}
           problem={undefined}
           onDraft={setDraft}
           onEnd={() => {
@@ -356,4 +366,21 @@ test('a tile is carried with the keys, and said out loud', async () => {
   await act(async () => void press(tile('Clock'), 'Enter'));
   expect(words()).toContain('Clock placed. Column 4');
   expect(button('Undo').getAttribute('aria-disabled')).toBe('false');
+});
+
+test('the plus in Applications opens the list of apps, and one press adds one', async () => {
+  open();
+  const plus = document.querySelector('.workspace-app-add') as HTMLElement;
+  plus.getBoundingClientRect = () => new DOMRect(10, 10, 100, 60);
+  const press = { button: 0, isPrimary: true, pointerId: 1, clientX: 20, clientY: 20 };
+  fireEvent.pointerDown(plus, press);
+  fireEvent.pointerUp(plus, press);
+  const list = within(await screen.findByRole('toolbar', { name: 'Apps on Home' }));
+  fireEvent.change(list.getByRole('searchbox'), { target: { value: 'app 7' } });
+  expect(list.queryByText('App 1')).toBeNull();
+  fireEvent.click(list.getByRole('button', { name: 'App 7' }));
+  expect(document.querySelector('[data-app="app7:store"]')).not.toBeNull();
+  expect(list.getByRole('button', { name: 'App 7' })).toHaveAttribute('aria-pressed', 'true');
+  fireEvent.click(button('Undo'));
+  expect(document.querySelector('[data-app="app7:store"]')).toBeNull();
 });

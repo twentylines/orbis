@@ -126,3 +126,34 @@ it('dispatches a signed drive self-test and rejects additional or missing parame
   expect(await service.peer({}, { action: 'command', command: 'drive-self-test', payload })).toEqual({ accepted: true, message: 'Test requested.' });
   expect(updates.driveTest).toHaveBeenCalledExactlyOnceWith(payload.id, payload.kind);
 });
+
+it('updates and restarts the system of a paired server only with reviewed plans', async () => {
+  const { state, updates, service } = peerFixture();
+  const send = (command: string, payload: Record<string, unknown> = {}) => service.peer({}, { action: 'command', command, payload });
+  state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
+  await expect(send('packages-refresh')).rejects.toThrow('Invalid signature');
+  expect(updates.packageRefresh).not.toHaveBeenCalled();
+  state.authorize.mockResolvedValue(authority);
+  for (const command of ['packages', 'packages-job', 'packages-refresh', 'packages-setup', 'restart-status', 'restart-plan'])
+    await expect(send(command, { force: true })).rejects.toThrow('This request takes no options.');
+  for (const payload of [{}, { names: 'bash' }, { fullUpgrade: 'yes' }, { names: ['bash'], fullUpgrade: true }])
+    await expect(send('packages-plan', payload)).rejects.toThrow('Choose host packages to review.');
+  for (const command of ['packages-apply', 'restart-apply'])
+    for (const payload of [{}, { planId: 'plan', force: true }]) await expect(send(command, payload)).rejects.toThrow('Confirm one reviewed plan.');
+  for (const call of [
+    updates.packages,
+    updates.packageRefresh,
+    updates.packageSetup,
+    updates.packagePlan,
+    updates.packageApply,
+    updates.restartApply,
+  ])
+    expect(call).not.toHaveBeenCalled();
+  await send('packages-plan', { names: ['bash'] });
+  await send('packages-plan', { fullUpgrade: true });
+  expect(updates.packagePlan.mock.calls).toEqual([[['bash']], ['all']]);
+  await send('packages-apply', { planId: 'plan' });
+  expect(updates.packageApply).toHaveBeenCalledExactlyOnceWith('plan');
+  await send('restart-apply', { planId: 'restart' });
+  expect(updates.restartApply).toHaveBeenCalledExactlyOnceWith('restart');
+});

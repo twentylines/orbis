@@ -2,6 +2,7 @@ import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tansta
 import ClusterAppPreview from '@/modules/app/pages/cluster-app-preview';
 import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import MyApps from '@/modules/app/pages/my-apps-page';
+import { PairedSystemUpdates, usePairedSystems } from '@/modules/updates/pages/paired-systems';
 import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from '@/modules/updates/pages/paired-updates';
 import { ClusterContext } from './cluster-context';
 import type { Cluster } from './cluster';
@@ -362,4 +363,101 @@ it('keeps offline apps visible without offering a dashboard link or an update', 
   await page.findByText('Notes');
   expect(page.queryAllByRole('link', { name: /Open Attic|opens the dashboard/ })).toHaveLength(0);
   expect(page.queryByText('MY_APPS_UPDATE_AVAILABLE')).toBeNull();
+});
+
+const planId = '0a7a2ab6-6c41-4a5e-8d6b-0b9b7f3f2c11';
+const bash = { name: 'bash', installedVersion: '1', candidateVersion: '2', downloadBytes: 1, security: false, ready: true, sources: [] };
+const system = (more = {}) => ({
+  available: true,
+  operatingSystem: 'Debian 13',
+  readiness: 'available',
+  readyPackageCount: 1,
+  deferredPackageCount: 0,
+  packages: [bash],
+  ...more,
+});
+const reviewed = (extra: object[] = []) => ({
+  planId,
+  createdAt: Date.now() / 1000,
+  expiresAt: Date.now() / 1000 + 600,
+  selected: [bash],
+  operations: [{ name: 'bash', installedVersion: '1', candidateVersion: '2', action: 'upgrade' }, ...extra],
+});
+const systemCommands = () => commands().filter(([, action]) => !['packages', 'packages-job', 'restart-status'].includes(String(action)));
+
+function Systems() {
+  return <PairedSystemUpdates {...usePairedSystems(usePairedUpdates())} />;
+}
+const withSystems = (more = {}) =>
+  Object.assign(answers, {
+    packages: system(),
+    'packages-job': { available: true, job: null },
+    'restart-status': { available: true, rebootRequired: false, job: null },
+    'packages-plan': reviewed(),
+    'packages-apply': { jobId: planId, state: 'queued' },
+    ...more,
+  });
+
+it('updates the system of another server after a question', async () => {
+  withSystems();
+  const page = view(<Systems />);
+  fireEvent.click(await page.findByRole('button', { name: 'Update the system on Attic' }));
+  await page.findByRole('dialog', { name: 'Install 1 update on Attic?' });
+  expect(systemCommands()).toEqual([]);
+  answers['packages-job'] = { available: true, job: { id: planId, state: 'running', createdAt: 1, output: { text: 'Reading\nUnpacking bash' } } };
+  fireEvent.click(page.getByRole('button', { name: 'Install updates' }));
+  await page.findByText('Unpacking bash');
+  expect(systemCommands()).toEqual([
+    ['attic', 'packages-plan'],
+    ['attic', 'packages-apply'],
+  ]);
+  expect(page.queryByRole('button', { name: 'Update the system on Attic' })).toBeNull();
+});
+
+it('asks again before it installs packages nobody chose', async () => {
+  withSystems({ 'packages-plan': reviewed([{ name: 'readline', installedVersion: null, candidateVersion: '3', action: 'install' }]) });
+  const page = view(<Systems />);
+  fireEvent.click(await page.findByRole('button', { name: 'Update the system on Attic' }));
+  fireEvent.click(await page.findByRole('button', { name: 'Install updates' }));
+  await page.findByText('readline');
+  expect(systemCommands()).toEqual([['attic', 'packages-plan']]);
+  fireEvent.click(page.getByRole('button', { name: 'Include and update' }));
+  await waitFor(() => expect(systemCommands()).toContainEqual(['attic', 'packages-apply']));
+});
+
+it('restarts another server once its updates need it, and says so while it is away', async () => {
+  withSystems({
+    packages: system({ readyPackageCount: 0, packages: [], rebootRequired: true }),
+    'restart-status': { available: true, rebootRequired: true, job: null },
+    'restart-plan': { planId },
+    'restart-apply': { jobId: planId, state: 'restarting' },
+  });
+  const page = view(<Systems />);
+  fireEvent.click(await page.findByRole('button', { name: 'Restart Attic' }));
+  await page.findByRole('dialog', { name: 'Restart Attic?' });
+  answers['restart-status'] = { available: true, job: { id: planId, state: 'restarting', createdAt: Date.now() / 1000, message: '' } };
+  fireEvent.click(page.getByRole('button', { name: 'Restart' }));
+  await page.findByText('Restarting');
+  expect(systemCommands()).toEqual([
+    ['attic', 'restart-plan'],
+    ['attic', 'restart-apply'],
+  ]);
+  answers['update-status'] = new Error('No response');
+  await client.invalidateQueries({ queryKey: key('update-status') });
+  await page.findByText('Restarting');
+});
+
+it('says that an older server has to update Orbis first, and leaves a server without its tools to be set up', async () => {
+  withSystems({
+    'attic/packages-job': new Error('Paired server: Unsupported cluster command.'),
+    'cellar/packages': { available: false, setupPackages: ['packagekit'], operatingSystem: 'Fedora 43' },
+    'packages-setup': { jobId: planId, state: 'queued' },
+  });
+  const page = view(<Systems />, pair(attic, cellar));
+  await page.findByText('Update Orbis on this server first');
+  expect(page.queryByRole('button', { name: /Attic/ })).toBeNull();
+  fireEvent.click(await page.findByRole('button', { name: 'Turn on system updates on Cellar' }));
+  await page.findByText('Installs packagekit and what they need.');
+  fireEvent.click(page.getByRole('button', { name: 'Install' }));
+  await waitFor(() => expect(systemCommands()).toEqual([['cellar', 'packages-setup']]));
 });
