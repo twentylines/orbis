@@ -130,6 +130,8 @@ export class HistoryService {
         safetyMoment: back.safetyMoment ?? null,
         status: ({ changing: 'running', undoing: 'running', complete: 'succeeded', undone: 'rolled-back' } as const)[back.state],
         message: this.restoreMessage(back),
+        ...(back.state === 'changing' && { step: back.step }),
+        ...(back.state === 'undoing' && { undoing: true as const }),
         percent: back.state === 'changing' && back.percent !== null ? Math.min(99, back.percent) : null,
         canCancel: back.state === 'changing' && back.early,
         updatedAt: restoreUpdatedAt(back),

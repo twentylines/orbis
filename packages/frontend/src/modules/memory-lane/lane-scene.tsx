@@ -3,15 +3,18 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { Spring, frameSeconds, smooth } from '@/desktop/spring';
-import { appsAround, flickTarget, keyTarget, passing, wheelTravel, type Stop } from './lane-model';
+import { flickTarget, keyTarget, passing, wheelTravel, type Stop } from './lane-model';
 import { MEMORY_LANE } from './memory-lane-name';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
-import { PutBackSheet } from './lane-sheet';
-import { Galaxy, LaneShot, type ShotApp } from './lane-shot';
+
+import { Galaxy, LaneShot } from './lane-shot';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useLook } from '@/modules/themes/active-look';
+import { LaneJourney } from './lane-journey';
+import { RestorePopup } from './restore-popup';
 import { LaneSky } from './lane-sky';
+import { NowShot, shotApps } from './now-shot';
 import { dayLabel, daysAgo, list, shapeLabel, shortDate, size, time, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 
@@ -85,108 +88,6 @@ function springEasing(stiffness: number, damping: number, most = Number.POSITIVE
 const [PANEL_EASING, PANEL_MS] = springEasing(300, 2 * 0.78 * Math.sqrt(300));
 
 const stopKey = (stop: Stop) => (stop.kind === 'now' ? 'now' : stop.moment.id);
-
-function shotApps(stop: Stop, all: MemoryLaneController['source']['history']): ShotApp[] {
-  if (stop.kind !== 'moment') return [];
-  const { moment, shape } = stop;
-  const own = new Map(moment.apps.map((part) => [part.urn, part]));
-  const around = appsAround(moment, all?.moments ?? []);
-  const apps: ShotApp[] = around.map((urn) => {
-    const part = own.get(urn);
-    if (!part) return { urn, state: shape.single ? 'faded' : undefined };
-    if (!part.complete) return { urn, state: 'incomplete' };
-    return { urn, state: shape.single ? 'saved' : undefined };
-  });
-  for (const urn of shape.notReached) if (!own.has(urn) && !around.includes(urn)) apps.push({ urn, state: 'ghost' });
-  return shape.cutShort ? apps.map((app) => (own.has(app.urn) ? app : { ...app, state: 'ghost' })) : apps;
-}
-
-const animatedPart = (animation: Animation) => {
-  const effect = animation.effect as KeyframeEffect | null;
-  return `${effect?.pseudoElement ?? ''} ${(animation as CSSAnimation).animationName ?? ''}`;
-};
-/** A copy starts every animation again and loses what was scrolled or drawn. This puts all of it where the page has it. */
-function matchPage(live: Element, copy: Element, pairs: Map<Element, Element>) {
-  const playing = new Map<Element, Animation[]>();
-  for (const animation of live.getAnimations?.({ subtree: true }) ?? []) {
-    const target = (animation.effect as KeyframeEffect | null)?.target;
-    if (target) playing.set(target, [...(playing.get(target) ?? []), animation]);
-  }
-  for (const animation of copy.getAnimations?.({ subtree: true }) ?? []) {
-    const target = (animation.effect as KeyframeEffect | null)?.target;
-    const original = target && pairs.get(target);
-    const same = original && playing.get(original)?.find((entry) => animatedPart(entry) === animatedPart(animation));
-    if (same) animation.currentTime = same.currentTime;
-    else if (Number.isFinite(animation.effect?.getComputedTiming().endTime)) animation.finish();
-  }
-  const main = live.querySelector('.desktop-main');
-  for (const [element, original] of pairs) {
-    if (original !== main && original.scrollTop) element.scrollTop = original.scrollTop;
-    if (original !== main && original.scrollLeft) element.scrollLeft = original.scrollLeft;
-    if (element instanceof HTMLCanvasElement && original instanceof HTMLCanvasElement && original.width && original.height)
-      element.getContext('2d')?.drawImage(original, 0, 0);
-  }
-}
-
-/** The present as it is on screen, so the lane starts exactly where you were. */
-function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const [cloned, setCloned] = useState(false);
-  useLayoutEffect(() => {
-    const live = document.querySelector('#root .desktop');
-    const element = host.current;
-    if (!live || !element) return;
-    const copy = live.cloneNode(true) as HTMLElement;
-    const originals = live.querySelectorAll('*');
-    const pairs = new Map<Element, Element>([[copy, live]]);
-    copy.querySelectorAll('*').forEach((node, at) => {
-      const original = originals[at];
-      if (original) pairs.set(node, original);
-    });
-    for (const node of copy.querySelectorAll('script, iframe, video')) node.remove();
-    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
-    for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
-    copy.removeAttribute('id');
-    const main = document.querySelector<HTMLElement>('#root .desktop-main');
-    const inner = copy.querySelector<HTMLElement>('.desktop-main');
-    if (main && inner) inner.style.transform = `translateY(${-main.scrollTop}px)`;
-    // The copy sits inside the lane, so it takes over what the page inherits around it and nothing from the lane.
-    const around = getComputedStyle(live.parentElement ?? document.body);
-    for (const name of [
-      'font-family',
-      'font-size',
-      'line-height',
-      'color',
-      'letter-spacing',
-      'color-scheme',
-      '-webkit-font-smoothing',
-      'user-select',
-    ])
-      element.style.setProperty(name, around.getPropertyValue(name));
-    element.dataset.bsTheme = live.closest('[data-bs-theme]')?.getAttribute('data-bs-theme') ?? 'light';
-    element.replaceChildren(copy);
-    matchPage(live, copy, pairs);
-    setCloned(true);
-  }, []);
-  const { source } = lane;
-  return (
-    <div className="ml-layer ml-now">
-      <div className="ml-now-copy" ref={host} inert />
-      {cloned ? null : (
-        <LaneShot
-          stop={{ kind: 'now' }}
-          apps={source.present.map((urn) => ({ urn }))}
-          phone={phone}
-          line={false}
-          scope={null}
-          serverName={source.serverName}
-          appName={source.appName}
-          appIcon={source.appIcon}
-        />
-      )}
-    </div>
-  );
-}
 
 type CardProps = {
   lane: MemoryLaneController;
@@ -279,6 +180,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
     setMenuHost(element);
   }, []);
   const { stops, count, index, current, source } = lane;
+  const journey = theme ? null : lane.journey;
+  const asked = useRef<{ lane: MemoryLaneController } | null>(null);
+  if (!journey) asked.current = lane.sheet ? { lane } : null;
+  const flying = useRef(false);
+  flying.current = journey !== null;
   const motion = useRef({
     spread: new Spring(1, 170, 2 * 0.86 * Math.sqrt(170)),
     dive: new Spring(0, 170, 2 * 0.86 * Math.sqrt(170)),
@@ -577,7 +483,9 @@ export function LaneScene({ lane }: LaneSceneProps) {
     if (motion.current.leaving || !element) return;
     motion.current.leaving = true;
     const { travel, closeSheet, back, view } = laneRef.current;
-    closeSheet();
+    // After a flight the moment stays in front until the page grows out of it.
+    if (flying.current) travel.snap(0);
+    else closeSheet();
     if (view !== 'lane') back();
     const finish = () => {
       if (element.isConnected) laneRef.current.leave();
@@ -630,6 +538,21 @@ export function LaneScene({ lane }: LaneSceneProps) {
     }
   }, [kick]);
 
+  // ---------- a put back flies ----------
+  const stay = useCallback(() => {
+    const { closeSheet, travel, setIndex } = laneRef.current;
+    travel.snap(0);
+    setIndex(0);
+    closeSheet();
+    root.current?.focus({ preventScroll: true });
+  }, []);
+  const away = journey !== null;
+  useEffect(() => {
+    if (!away) return;
+    if (laneRef.current.view !== 'lane') laneRef.current.back();
+    root.current?.focus({ preventScroll: true });
+  }, [away]);
+
   // ---------- the view decides how deep we are ----------
   useEffect(() => {
     motion.current.dive.target = lane.view === 'lane' ? 0 : 1;
@@ -647,6 +570,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
     render();
     kick();
   }, [stops, index, trackHeight, render, kick]);
+
+  const leaveFlight = useCallback(() => {
+    const { journey: flown, stopAdding } = laneRef.current;
+    if (flown?.phase === 'saving') void stopAdding();
+    else if (flown?.phase === 'arrived') leave();
+    else stay();
+  }, [leave, stay]);
 
   // ---------- input ----------
   useEffect(() => {
@@ -712,13 +642,15 @@ export function LaneScene({ lane }: LaneSceneProps) {
       if (element.querySelector('[role="menu"]')) return;
       if (event.key === 'Escape') {
         event.preventDefault();
-        if (sheet) closeSheet();
+        if (flying.current) leaveFlight();
+        else if (sheet) closeSheet();
         else if (view !== 'lane') back();
         else leave();
         return;
       }
       if (event.key === 'Tab') {
-        const scope = element.querySelector<HTMLElement>(sheet ? '.ml-sheet' : view === 'files' ? '.ml-files' : '.ml') ?? element;
+        const scope =
+          element.querySelector<HTMLElement>(flying.current ? '.ml-journey' : sheet ? '.ml-ask' : view === 'files' ? '.ml-files' : '.ml') ?? element;
         const focusable = [...scope.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), [tabindex="0"]')].filter(
           (node) => (node.offsetParent !== null || node === document.activeElement) && !node.closest('[inert]'),
         );
@@ -751,7 +683,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
     };
     document.addEventListener('keydown', onKey);
     return () => document.removeEventListener('keydown', onKey);
-  }, [goTo, leave]);
+  }, [goTo, leave, leaveFlight]);
 
   const drag = useRef<{ x: number; y: number; c: number; id: number; samples: [number, number][] } | null>(null);
   const pxPer = g.phone ? 64 : 88;
@@ -872,6 +804,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
       data-bs-theme={theme ? resolvedMode : 'dark'}
       data-now={index === 0 ? '1' : undefined}
       data-view={lane.view}
+      data-journey={journey ? '' : undefined}
       style={style}
     >
       <DropdownMenuBoundary container={menuHost}>
@@ -1077,7 +1010,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
                   ) : (
                     <span>No moments yet</span>
                   )}
-                  {restore?.status === 'running' ? <span className="ml-amber">Putting back · {restore.message}</span> : null}
+                  {restore?.status === 'running' ? <span className="ml-amber">Restoring · {restore.message}</span> : null}
                 </p>
               </div>
               <div className="ml-actions">
@@ -1137,14 +1070,31 @@ export function LaneScene({ lane }: LaneSceneProps) {
             </>
           )}
         </div>
-        {lane.view === 'inside' ? <MomentContents lane={lane} phone={g.phone} /> : null}
-        {lane.view === 'files' ? <MomentFiles lane={lane} phone={g.phone} /> : null}
-        {lane.sheet ? (
+        {lane.view === 'inside' && !journey ? <MomentContents lane={lane} phone={g.phone} /> : null}
+        {lane.view === 'files' && !journey ? <MomentFiles lane={lane} phone={g.phone} /> : null}
+        {journey ? (
+          <>
+            <LaneJourney
+              lane={lane}
+              journey={journey}
+              slot={g}
+              reduced={reduced}
+              ready={() => !motion.current.entering}
+              onArrive={leave}
+              onStay={stay}
+            />
+            {asked.current ? (
+              <div className="ml-ask-gone" inert>
+                <RestorePopup lane={asked.current.lane} phone={g.phone} />
+              </div>
+            ) : null}
+          </>
+        ) : lane.sheet ? (
           <>
             {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the sheet as well. */}
             {/* biome-ignore lint/a11y/noStaticElementInteractions: The scrim is only a pointer shortcut for Escape. */}
             <div className="ml-scrim" onClick={() => lane.closeSheet()} />
-            <PutBackSheet lane={lane} phone={g.phone} />
+            <RestorePopup lane={lane} phone={g.phone} />
           </>
         ) : null}
         <p className="ml-sr" aria-live="polite">

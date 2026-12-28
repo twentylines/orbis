@@ -101,7 +101,8 @@ export type PutBack =
   | { step: 'going'; target: Target; check: HistoryCheck; added?: boolean; unsafe?: boolean }
   /** With a check that is still good, the same confirmation can be tried again, for example after a wrong password. */
   | { step: 'refused'; target: Target; check: HistoryCheck | null; reason: string; added?: boolean; unsafe?: boolean }
-  | { step: 'started'; target: Target; check: HistoryCheck };
+  /** Without a check it was already running when the lane opened. */
+  | { step: 'started'; target: Target; check: HistoryCheck | null };
 
 export type PutBackEvent =
   | { type: 'choose'; target: Target }

@@ -371,9 +371,7 @@ function requireReady(lane: Lane) {
   const [run, restore, wrong] = [running(lane), restoring(lane), trouble(lane)];
   if (run) throw new ToolError(`Memory Lane is already making a moment: ${run.message} ${run.percent ?? 0}%. Follow it with get_memory_lane.`);
   if (restore)
-    throw new ToolError(
-      `Orbis is putting something back right now: ${restore.message} Follow it with get_memory_lane and try again when it is done.`,
-    );
+    throw new ToolError(`A restore is running right now: ${restore.message} Follow it with get_memory_lane and try again when it is done.`);
   if (wrong) throw new ToolError(`${wrong.reason} ${wrong.do}`);
 }
 
@@ -526,7 +524,7 @@ type Check = {
   bytes?: number;
   version?: string;
 };
-/** What putting it back would do, for the person who decides. */
+/** What the restore would do, for the person who decides. */
 export async function restoreRows(
   api: AgentApi,
   check: Check,

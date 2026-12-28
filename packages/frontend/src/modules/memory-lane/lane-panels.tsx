@@ -20,7 +20,7 @@ import { Input } from '@/components/ui/Input';
 import type { HistoryFolder, HistoryResults, TakenFile } from '../history/history-api';
 import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import { safetyOf } from './lane-model';
-import { NotIncluded } from './lane-sheet';
+import { NotIncluded } from './restore-popup';
 import { dayLabel, longDate, shapeLabel, size, time, whyLabel } from './lane-words';
 import type { MemoryLaneController } from './use-memory-lane';
 import { OrbisMark } from './lane-shot';
@@ -53,7 +53,7 @@ export function MomentMenu({ lane, inside = false }: { lane: MemoryLaneControlle
             onSelect={() => lane.openPutBack({ moment: stop.moment.id, app: stop.moment.apps.find(({ complete }) => complete)?.urn ?? null })}
           >
             <IconApps size={18} aria-hidden="true" />
-            Put back one app…
+            Restore one app…
           </DropdownMenuItem>
         ) : null}
       </DropdownMenuContent>
@@ -66,8 +66,8 @@ export function MomentActions({ lane, inside = false }: { lane: MemoryLaneContro
     <div className="ml-actions">
       <MomentMenu lane={lane} inside={inside} />
       {lane.source.operator ? (
-        <Button intent="primary" className="ml-main" aria-haspopup="dialog" onClick={() => lane.openPutBack()}>
-          Put back…
+        <Button intent="primary" className="ml-main" data-ml-ask="" aria-haspopup="dialog" onClick={() => lane.openPutBack()}>
+          Restore…
         </Button>
       ) : (
         <span className="ml-hint">Read only</span>
@@ -165,14 +165,14 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
                   ? `${source.appName(incomplete[0]?.urn as string)} is incomplete here.`
                   : `${incomplete.length} apps are incomplete here.`}
               </b>{' '}
-              Some of its files could not be read. Everything else can go back.
+              Some of its files could not be read. Everything else can be restored.
             </span>
           </p>
         ) : shape.cutShort && !lane.scope ? (
           <p className="ml-note">
             <IconAlertTriangle size={16} aria-hidden="true" />
             <span>
-              <b>This run was cut short.</b> Only the apps saved here can go back, one at a time.
+              <b>This run was cut short.</b> Only the apps saved here can be restored, one at a time.
             </span>
           </p>
         ) : lane.scope ? (
@@ -552,10 +552,11 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
               type="button"
               intent="primary"
               aria-haspopup="dialog"
+              data-ml-ask=""
               disabled={!canPutBack}
               onClick={() => moment && app && lane.openPutBack({ moment: moment.id, app, path: target.join('/') })}
             >
-              Put back…
+              Restore…
             </Button>
           </>
         ) : null}

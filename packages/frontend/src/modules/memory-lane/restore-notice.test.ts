@@ -26,7 +26,7 @@ const text = (value: typeof notice) =>
 describe('the notice after a put back', () => {
   test('names one file, where the replaced version is kept, and the moment it came from', () => {
     const { title, body } = text({ ...notice, path: 'data/album/photo.jpg' });
-    expect(title).toBe('Put back');
+    expect(title).toBe('Restored');
     expect(body).toMatch(/^photo\.jpg from Nextcloud is back as it was .+ at .+\. The version it replaced is kept in the moment of .+\.$/);
   });
 
@@ -37,8 +37,8 @@ describe('the notice after a put back', () => {
 
   test('an undone put back says why', () => {
     expect(text({ ...notice, state: 'undone', reason: 'The disk is full.' })).toEqual({
-      title: 'Not put back',
-      body: 'Nextcloud was not put back. The disk is full.',
+      title: 'Not restored',
+      body: 'Nextcloud was not restored. The disk is full.',
     });
   });
 });

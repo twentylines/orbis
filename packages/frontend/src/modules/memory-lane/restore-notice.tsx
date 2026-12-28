@@ -54,12 +54,12 @@ const when = (at: number) => `${dayLabelLower(at)} at ${time(at)}`;
 export function restoreNoticeText(notice: Notice, appName: (urn: string) => string, momentAt: (id: string | null) => number | undefined) {
   const subject = restoreSubject(appName, notice.app, notice.path);
   if (notice.state === 'undone')
-    return { title: 'Not put back', body: `${subject ?? 'The server'} was not put back. ${notice.reason ?? 'Everything stays as it was.'}`.trim() };
+    return { title: 'Not restored', body: `${subject ?? 'The server'} was not restored. ${notice.reason ?? 'Everything stays as it was.'}`.trim() };
   const back = momentAt(notice.moment);
   const kept = momentAt(notice.safetyMoment);
   const before = notice.path ? 'The version it replaced' : `${subject} as it was before`;
   return {
-    title: 'Put back',
+    title: 'Restored',
     body: [
       `${subject ?? 'The server'} is back as it was${back ? ` ${when(back)}` : ''}.`,
       subject && kept ? `${before} is kept in the moment of ${when(kept)}.` : '',

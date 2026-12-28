@@ -17,6 +17,7 @@ import {
   type Stop,
   type Target,
 } from './lane-model';
+import { journeyOf, runningTarget } from './journey';
 import type { LaneSource } from './lane-source';
 import { markRestoreSeen } from './restore-notice';
 
@@ -48,8 +49,12 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const travel = useRef(travelSpring()).current;
   const [view, setView] = useState<LaneView>('lane');
   const [filesApp, setFilesApp] = useState<string | null>(null);
-  const [sheet, setSheet] = useState<PutBack | null>(null);
-  const sheetRef = useRef<PutBack | null>(null);
+  // A put back that already runs is followed at once.
+  const [sheet, setSheet] = useState<PutBack | null>(() => {
+    const target = source.operator ? runningTarget(source.history) : null;
+    return target ? { step: 'started', target, check: null } : null;
+  });
+  const sheetRef = useRef<PutBack | null>(sheet);
   const [addFirst, setAddFirst] = useState(true);
   const [account, setAccount] = useState<AccountProblem | null>(null);
   const [runId, setRunId] = useState<string | null>(null);
@@ -277,6 +282,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     restore.path === sheet.target.path
       ? restore
       : null;
+  const journey = useMemo(() => journeyOf(sheet, stops, ownRestore), [sheet, stops, ownRestore]);
   const finished = ownRestore && ownRestore.status !== 'running' ? ownRestore.id : null;
   useEffect(() => {
     if (!finished) return;
@@ -291,7 +297,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       const credentials = typed?.password ? typed : restoreProof.current;
       if (source.proof.restore && !credentials?.password) {
         setStopping({ busy: false, proof: true, problem: null });
-        setAccount({ field: 'password', message: 'Type your account password to stop putting back.' });
+        setAccount({ field: 'password', message: 'Type your account password to stop.' });
         return;
       }
       setAccount(null);
@@ -343,6 +349,8 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     stopAdding,
     closeSheet,
     restore: ownRestore,
+    /** The put back as a flight, once it was confirmed. A look without one shows the sheet instead. */
+    journey,
     cancelRestore,
     /** Stopping a put back: busy, whether it needs the password typed again, and why it did not stop. */
     stopping,

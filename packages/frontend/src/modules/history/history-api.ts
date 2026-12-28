@@ -55,6 +55,8 @@ export const historySchema = type({ available: 'false' }).or({
     app: type(urn).or('null'),
     status: "'running' | 'succeeded' | 'rolled-back'",
     message: 'string <= 1024',
+    'step?': 'string <= 64',
+    'undoing?': 'boolean',
     percent,
     canCancel: 'boolean',
     updatedAt: time,

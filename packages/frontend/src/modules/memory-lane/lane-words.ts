@@ -41,7 +41,7 @@ export function ago(at: number, now = Date.now()) {
 export function whyLabel(moment: HistoryMoment, appName: (urn: string) => string) {
   const app = moment.whole ? undefined : moment.apps[0]?.urn;
   if (moment.why === 'update') return app ? `Before updating ${appName(app)}` : 'Before an update';
-  if (moment.why === 'before') return app ? `Before putting back ${appName(app)}` : 'Before going back';
+  if (moment.why === 'before') return app ? `Before restoring ${appName(app)}` : 'Before restoring the server';
   return ({ schedule: 'Scheduled', hand: 'By hand' } as Record<string, string>)[moment.why] ?? 'Saved';
 }
 

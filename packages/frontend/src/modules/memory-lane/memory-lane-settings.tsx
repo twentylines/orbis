@@ -147,7 +147,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (restore?.status === 'running')
       return {
         tone: undefined,
-        text: `Putting back ${subject ?? 'the whole server'}`,
+        text: `Restoring ${subject ?? 'the server'}`,
         value: restore.percent === null ? undefined : `${restore.percent}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => stopRestore(restore.id) } : undefined,
       };
@@ -214,7 +214,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
           <div className="mls-row mls-result">
             <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" />
             <p>
-              {restoreSubject(source.appName, undone.app, undone.path) ?? 'The server'} was not put back. {undone.message}
+              {restoreSubject(source.appName, undone.app, undone.path) ?? 'The server'} was not restored. {undone.message}
             </p>
             <button type="button" className="mls-link" onClick={() => open(undone.app, null, undone.moment)}>
               Choose another
@@ -289,7 +289,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
               {history.restore ? (
                 <StopDialog
                   id={history.restore.id}
-                  subject={restoreSubject(source.appName, history.restore.app, history.restore.path) ?? 'the whole server'}
+                  subject={restoreSubject(source.appName, history.restore.app, history.restore.path) ?? 'the server'}
                   onDone={close}
                   onStopped={stopped}
                 />
@@ -420,11 +420,11 @@ function StopDialog({ id, subject, onDone, onStopped }: { id: string; subject: s
   return (
     <>
       <DialogHeader>
-        <DialogTitle>Stop putting back</DialogTitle>
+        <DialogTitle>Stop restoring</DialogTitle>
       </DialogHeader>
       <DialogDescription>
         <form id={`${formId}-form`} className="mls-form" onSubmit={submit}>
-          <p className="mls-quiet">Orbis stops putting back {subject} and leaves it as it was before.</p>
+          <p className="mls-quiet">Orbis stops restoring {subject} and leaves it as it was before.</p>
           <BackupAccountFields id={`${formId}-account`} label="Account password" disabled={cancelRestore.isPending} problem={refusal.account} />
           {refusal.problem ? (
             <p className="mls-problem" role="alert">
