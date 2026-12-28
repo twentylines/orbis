@@ -19,7 +19,7 @@ export function captureConfirmationOpener(opener: HTMLElement) {
   captured.set(opener, surfaceStyle(opener));
 }
 
-export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLElement) {
+export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLElement, { tall = false } = {}) {
   if (!captured.has(opener)) captureConfirmationOpener(opener);
   const start = captured.get(opener);
   captured.delete(opener);
@@ -82,7 +82,10 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
   const labelMotion = opener.animate([{ opacity: 1 }, { opacity: 0, offset: 0.16 }, { opacity: 0 }], timing);
   const content = Array.from(panel.children).filter((child) => child !== surface);
   const contentMotions = content.map((child) =>
-    child.animate([{ opacity: 0 }, { opacity: 0, offset: 0.18, easing: 'ease-out' }, { opacity: 1, offset: 0.59 }, { opacity: 1 }], timing),
+    child.animate(
+      [{ opacity: 0 }, { opacity: 0, offset: tall ? 0.44 : 0.18, easing: 'ease-out' }, { opacity: 1, offset: tall ? 0.8 : 0.59 }, { opacity: 1 }],
+      timing,
+    ),
   );
   const motions = [motion, labelMotion, ...contentMotions];
 
@@ -140,7 +143,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
       ),
     );
     content.forEach((child, index) => {
-      returns.push(child.animate([{ opacity: opacity[index] }, { opacity: 0 }], { duration: 72, fill: 'both', easing: 'ease-out' }));
+      returns.push(child.animate([{ opacity: opacity[index] }, { opacity: 0 }], { duration: tall ? 36 : 72, fill: 'both', easing: 'ease-out' }));
     });
   });
   observer.observe(panel, { attributes: true, attributeFilter: ['data-state'] });

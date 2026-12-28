@@ -90,7 +90,7 @@ const surfaces: Record<string, Surface> = {
   'modules/memory-lane/lane-sky.ts': { unseen: 'The sky of Orbis. A theme has its wallpaper there.' },
   'modules/memory-lane/now-shot.tsx': { inside: 'modules/memory-lane/lane-scene.tsx' },
   'modules/memory-lane/time-journey.tsx': { unseen: 'The flight back in time of Orbis. A theme shows the progress in the restore popup.' },
-  'modules/memory-lane/time-tunnel.ts': { unseen: 'The sky of that flight.' },
+  'modules/memory-lane/time-galaxy.ts': { unseen: 'The galaxy of that flight.' },
   'modules/memory-lane/memory-lane.tsx': { inside: 'modules/memory-lane/lane-scene.tsx' },
   'modules/settings/containers/sentinel-console.tsx': sentinel,
   'modules/settings/containers/sentinel-controls.tsx': sentinel,

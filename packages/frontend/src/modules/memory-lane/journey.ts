@@ -53,15 +53,3 @@ export const runningTarget = (history: History | undefined): Target | null => {
   if (restore?.status !== 'running') return null;
   return { moment: restore.moment, app: restore.app, ...(restore.path ? { path: restore.path } : {}) };
 };
-
-/** Up to `most` moments on the way, evenly spread. Without any the destination itself stands in for them. */
-export function onTheWay(stops: readonly Stop[], moment: string, most = 5): Stop[] {
-  const at = stops.findIndex((stop) => stop.kind === 'moment' && stop.moment.id === moment);
-  if (at < 1) return [];
-  const between = stops.slice(1, at);
-  const from = between.length ? between : [stops[at] as Stop];
-  return Array.from(
-    { length: most },
-    (_, index) => from[Math.floor((index * Math.max(from.length, 1)) / Math.min(most, from.length)) % from.length] as Stop,
-  );
-}

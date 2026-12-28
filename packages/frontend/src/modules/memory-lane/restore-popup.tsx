@@ -1,6 +1,7 @@
 import { IconAlertTriangle, IconCheck, IconChevronDown, IconFile } from '@tabler/icons-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
+import { animateConfirmationSurface } from '@/components/ui/Dialog/confirmation-morph';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import type { HistoryCheck } from '../history/history-api';
@@ -120,40 +121,63 @@ function Details({ check }: { check: HistoryCheck }) {
   );
 }
 
-/** Grows out of the button that asked for it, above it when there is room. */
-function useGrowth(phone: boolean) {
+/** The button that asked becomes the popup, and the popup becomes the button again. */
+function useGrowth(phone: boolean, themed: boolean) {
   const form = useRef<HTMLFormElement>(null);
   const [style, setStyle] = useState<CSSProperties>();
+  const paint = useRef<ReturnType<typeof animateConfirmationSurface>>(undefined);
   useLayoutEffect(() => {
     const element = form.current;
-    const buttons = [...(element?.closest('.ml')?.querySelectorAll<HTMLElement>('[data-ml-ask]') ?? [])].filter((one) => one.offsetParent);
-    const button = buttons.at(-1)?.getBoundingClientRect();
-    if (!element || !button || phone) return;
-    const right = Math.max(12, window.innerWidth - button.right);
-    const bottom = Math.max(12, window.innerHeight - button.top + 12);
-    setStyle({
-      right,
-      bottom,
-      maxHeight: window.innerHeight - bottom - 12,
-      transformOrigin: `calc(100% - ${button.width / 2}px) calc(100% + ${12 + button.height / 2}px)`,
-    });
-  }, [phone]);
+    const button = [...(element?.closest('.ml')?.querySelectorAll<HTMLElement>('[data-ml-ask]') ?? [])].filter((one) => one.offsetParent).at(-1);
+    if (!element || !button) return;
+    const put = () => {
+      const rect = button.getBoundingClientRect();
+      const bottom = Math.max(12, window.innerHeight - (themed ? rect.top - 12 : rect.bottom));
+      const place = {
+        ...(phone ? {} : { right: Math.max(12, window.innerWidth - rect.right), bottom }),
+        maxHeight: window.innerHeight - (phone ? 24 : bottom + 12),
+        transformOrigin: `calc(100% - ${rect.width / 2}px) 100%`,
+      };
+      setStyle(place);
+      Object.assign(element.style, {
+        ...Object.fromEntries(Object.entries(place).map(([key, value]) => [key, typeof value === 'number' ? `${value}px` : value])),
+      });
+      paint.current?.sync();
+    };
+    put();
+    if (
+      !themed &&
+      !element.closest('.ml[data-reduced]') &&
+      document.documentElement.dataset.orbisEffects !== 'low' &&
+      !window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+      paint.current = animateConfirmationSurface(element, button, { tall: true });
+    const observer = new ResizeObserver(() => paint.current?.sync());
+    observer.observe(element);
+    window.addEventListener('resize', put);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', put);
+      paint.current?.dispose();
+      paint.current = undefined;
+    };
+  }, [phone, themed]);
   return { form, style };
 }
 
 /** Says in one breath what a restore replaces, and starts it. */
-export function RestorePopup({ lane, phone }: { lane: MemoryLaneController; phone: boolean }) {
+export function RestorePopup({ lane, phone, themed, closing }: { lane: MemoryLaneController; phone: boolean; themed: boolean; closing: boolean }) {
   const state = lane.sheet;
   const { source } = lane;
   const [choosing, setChoosing] = useState(false);
-  const { form, style } = useGrowth(phone);
+  const { form, style } = useGrowth(phone, themed);
   const stop = lane.current;
   const step = state?.step;
   // A check that ran out is made again. After a moment was added the person decides, because time went by.
   const again = step === 'what' || (state?.step === 'expired' && !state.added);
   useEffect(() => {
-    if (again) void lane.runCheck();
-  }, [again, lane.runCheck]);
+    if (again && !closing) void lane.runCheck();
+  }, [again, closing, lane.runCheck]);
   if (!state || stop.kind !== 'moment') return null;
   const { moment } = stop;
   const targets = targetsOf(stop, lane.scope);
@@ -201,6 +225,9 @@ export function RestorePopup({ lane, phone }: { lane: MemoryLaneController; phon
       part="lane.panel"
       className="ml-ask"
       style={style}
+      data-state={closing ? 'closed' : 'open'}
+      data-placement="top"
+      inert={closing}
       role="dialog"
       aria-modal="true"
       aria-labelledby="ml-ask-title"
@@ -208,7 +235,6 @@ export function RestorePopup({ lane, phone }: { lane: MemoryLaneController; phon
       onSubmit={submit}
       data-step={step}
     >
-      {phone ? <span className="ml-grab" aria-hidden="true" /> : null}
       <h2 part="lane.panel.title" id="ml-ask-title">
         {title}
       </h2>

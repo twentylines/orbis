@@ -1528,6 +1528,37 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   user-select: text;
   animation: ml-ask-in var(--ml-spring-ms) var(--ml-spring);
 }
+/* Its painted surface flies between the button and the popup, as it does for every other question of Orbis. */
+.ml-ask > .orbis-confirmation-paint {
+  position: fixed;
+  z-index: -1;
+  box-sizing: border-box;
+  overflow: hidden;
+  border-style: solid;
+  pointer-events: none;
+}
+.ml-ask[data-confirmation-painting] {
+  animation: none;
+}
+.ml-ask[data-confirmation-travel] {
+  overflow: visible;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  backdrop-filter: none;
+}
+.ml-ask:not([data-confirmation-travel]) > .orbis-confirmation-paint {
+  display: none;
+}
+.ml-ask[data-state="closed"]:not([data-confirmation-painting]) {
+  opacity: 0;
+  transition: opacity 0.16s ease-out;
+}
+.ml-scrim[data-state="closed"] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease-out;
+}
 .ml[data-themed] .ml-ask {
   background: var(--ml-surface);
   backdrop-filter: none;
@@ -1798,7 +1829,13 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   height: 44px;
   line-height: 44px;
 }
-.ml[data-phone="1"] :is(.ml-panel, .ml-ask) {
+.ml[data-phone="1"] .ml-ask {
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  width: auto;
+}
+.ml[data-phone="1"] .ml-panel {
   top: auto;
   left: 0;
   right: 0;

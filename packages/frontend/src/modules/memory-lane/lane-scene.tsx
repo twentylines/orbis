@@ -181,8 +181,22 @@ export function LaneScene({ lane }: LaneSceneProps) {
   }, []);
   const { stops, count, index, current, source } = lane;
   const journey = theme ? null : lane.journey;
-  const asked = useRef<{ lane: MemoryLaneController } | null>(null);
-  if (!journey) asked.current = lane.sheet ? { lane } : null;
+  const wanted = lane.sheet !== null && !journey;
+  const lastAsked = useRef<{ lane: MemoryLaneController } | null>(null);
+  if (wanted) lastAsked.current = { lane };
+  // The popup stays until it is the button again.
+  const [returning, setReturning] = useState(false);
+  const wasWanted = useRef(wanted);
+  useLayoutEffect(() => {
+    if (wasWanted.current === wanted) return;
+    wasWanted.current = wanted;
+    setReturning(!wanted);
+    if (wanted) return;
+    const timer = window.setTimeout(() => setReturning(false), 320);
+    return () => window.clearTimeout(timer);
+  }, [wanted]);
+  const closing = !wanted;
+  const asking = wanted || returning || wasWanted.current ? (lastAsked.current?.lane ?? null) : null;
   const flying = useRef(false);
   flying.current = journey !== null;
   const motion = useRef({
@@ -1073,28 +1087,22 @@ export function LaneScene({ lane }: LaneSceneProps) {
         {lane.view === 'inside' && !journey ? <MomentContents lane={lane} phone={g.phone} /> : null}
         {lane.view === 'files' && !journey ? <MomentFiles lane={lane} phone={g.phone} /> : null}
         {journey ? (
+          <LaneJourney
+            lane={lane}
+            journey={journey}
+            slot={g}
+            reduced={reduced}
+            ready={() => !motion.current.entering}
+            onArrive={leave}
+            onStay={stay}
+          />
+        ) : null}
+        {asking ? (
           <>
-            <LaneJourney
-              lane={lane}
-              journey={journey}
-              slot={g}
-              reduced={reduced}
-              ready={() => !motion.current.entering}
-              onArrive={leave}
-              onStay={stay}
-            />
-            {asked.current ? (
-              <div className="ml-ask-gone" inert>
-                <RestorePopup lane={asked.current.lane} phone={g.phone} />
-              </div>
-            ) : null}
-          </>
-        ) : lane.sheet ? (
-          <>
-            {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the sheet as well. */}
+            {/* biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes the popup as well. */}
             {/* biome-ignore lint/a11y/noStaticElementInteractions: The scrim is only a pointer shortcut for Escape. */}
-            <div className="ml-scrim" onClick={() => lane.closeSheet()} />
-            <RestorePopup lane={lane} phone={g.phone} />
+            <div className="ml-scrim" data-state={closing ? 'closed' : 'open'} onClick={() => lane.closeSheet()} />
+            <RestorePopup lane={asking} phone={g.phone} themed={Boolean(theme)} closing={closing} />
           </>
         ) : null}
         <p className="ml-sr" aria-live="polite">

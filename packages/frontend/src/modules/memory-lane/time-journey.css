@@ -15,22 +15,9 @@
   background: #000;
   animation: ml-j-fade 0.36s ease-out;
 }
-.ml-j-glow {
-  position: absolute;
-  inset: 0;
-  background: radial-gradient(
-    circle at 50% 40%,
-    rgb(var(--ml-rim-rgb) / 22%),
-    color-mix(in srgb, var(--ml-tint) 14%, transparent) 16%,
-    transparent 46%
-  );
-}
 .ml-journey .ml-card {
   visibility: hidden;
   transition: none;
-}
-.ml-j-crowd .ml-card {
-  box-shadow: 0 0 0 1px rgb(var(--ml-rim-rgb) / 30%);
 }
 .ml-j-target {
   z-index: 2;
@@ -40,11 +27,6 @@
 }
 .ml-j-present {
   z-index: 3;
-}
-.ml-j-crowd {
-  position: absolute;
-  inset: 0;
-  z-index: 1;
 }
 .ml-j-shade {
   position: absolute;
@@ -190,26 +172,6 @@
   opacity: 0;
   transition: opacity 0.16s ease-out;
 }
-.ml-ask-gone {
-  position: absolute;
-  inset: 0;
-  z-index: 41;
-  pointer-events: none;
-  transform-origin: 82% 92%;
-  animation: ml-j-ask 0.24s ease-in forwards;
-}
-html[data-orbis-motion="reduced"] .ml-ask-gone,
-.ml[data-reduced] .ml-ask-gone {
-  display: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .ml-ask-gone {
-    display: none;
-  }
-}
-.ml-ask-gone .ml-ask {
-  animation: none;
-}
 .ml[data-journey] :is(.ml-stage, .ml-chrome, .ml-inside, .ml-hit) {
   visibility: hidden;
   transition: visibility 0s 0.4s;
@@ -268,12 +230,5 @@ html[data-orbis-motion="reduced"] .ml-ask-gone,
   from {
     opacity: 0;
     transform: scale(0.6);
-  }
-}
-@keyframes ml-j-ask {
-  to {
-    opacity: 0;
-    transform: scale(0.5);
-    visibility: hidden;
   }
 }

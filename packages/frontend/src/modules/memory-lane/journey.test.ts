@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
 import type { History, PutBack, Restore, Stop } from './lane-model';
-import { journeyOf, onTheWay, runningTarget, travelled } from './journey';
+import { journeyOf, runningTarget, travelled } from './journey';
 
 const stop = (id: string) => ({ kind: 'moment', moment: { id, at: 1 } }) as unknown as Stop;
 const stops = [{ kind: 'now' } as unknown as Stop, stop('a'), stop('b'), stop('c')];
@@ -44,11 +44,4 @@ test('a restore that already runs is found again, a finished one is not', () => 
   expect(runningTarget({ restore: restore({ app: 'immich:store' } as Partial<Restore>) } as History)).toEqual({ moment: 'c', app: 'immich:store' });
   expect(runningTarget({ restore: restore({ status: 'succeeded' }) } as History)).toBeNull();
   expect(runningTarget(undefined)).toBeNull();
-});
-
-test('the moments between now and the destination fly past, or the destination itself', () => {
-  expect(onTheWay(stops, 'c')).toHaveLength(5);
-  expect(onTheWay(stops, 'c')).not.toContain(stops[3]);
-  expect(onTheWay(stops, 'a').every((each) => each === stops[1])).toBe(true);
-  expect(onTheWay(stops, 'gone')).toEqual([]);
 });

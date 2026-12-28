@@ -1,7 +1,7 @@
 import { IconCheck } from '@tabler/icons-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
-import { onTheWay, type Journey } from './journey';
+import type { Journey } from './journey';
 import type { Stop } from './lane-model';
 import { Proof, proofOf } from './restore-popup';
 import { LaneShot } from './lane-shot';
@@ -20,7 +20,7 @@ type Props = {
   onStay: () => void;
 };
 
-/** What is put back, as the past desktop it comes from. The present flies past first, then the moments in between. */
+/** A restore, shown as the galaxy that brings its moment back. */
 export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onStay }: Props) {
   const { source, stops, scope } = lane;
   const { target, moment, restore, phase } = journey;
@@ -28,7 +28,6 @@ export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onS
     at: Date.now(),
     start: lane.current.kind === 'moment' ? ('moment' as const) : ('now' as const),
     zoom: lane.view === 'lane' ? 0 : 1,
-    way: onTheWay(stops, moment.id),
     destination: stops.find((stop) => stop.kind === 'moment' && stop.moment.id === moment.id) as Stop,
   }));
   // Polling draws this again every second or two. The desktops of the past must not take part in that.
@@ -49,8 +48,8 @@ export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onS
         />
       </div>
     );
-    return { destination: shot(begun.destination), way: reduced ? [] : begun.way.map(shot), present: <NowShot lane={lane} phone={phone} /> };
-  }, [begun, phone, reduced]);
+    return { destination: shot(begun.destination), present: <NowShot lane={lane} phone={phone} /> };
+  }, [begun, phone]);
   const name = target.app ? source.appName(target.app) : 'this server';
   const item = target.path ? baseName(target.path) : null;
   const subject = item ?? name;
@@ -73,7 +72,6 @@ export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onS
       zoom={begun.zoom}
       destination={shots.destination}
       present={shots.present}
-      passing={shots.way}
       title={
         <>
           {target.app ? <img src={source.appIcon(target.app)} alt="" width={20} height={20} /> : null}
