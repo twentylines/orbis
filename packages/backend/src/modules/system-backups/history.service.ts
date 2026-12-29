@@ -82,7 +82,7 @@ function running(run: HostBackup) {
     id: run.id,
     status,
     message: (status === 'running' ? message.running : (run.reason ?? message[status])).slice(0, 1024),
-    percent: status === 'running' ? percent(run.done, run.total) : null,
+    percent: status === 'running' ? (run.percent ?? percent(run.done, run.total)) : null,
     createdAt: run.created,
     updatedAt: run.changed,
     notes: run.notes,
@@ -117,7 +117,7 @@ export class HistoryService {
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
       zone: history.zone,
       next,
-      run: run && { ...running(run), addedBytes: run.size, app: run.app ?? null, doneBytes: run.done, totalBytes: run.total },
+      run: run && { ...running(run), addedBytes: run.size, step: run.step, app: run.app ?? null, doneBytes: run.done, totalBytes: run.total },
       moments: moments.map(({ id, at, why, whole, added, parts }) => ({
         id,
         at,

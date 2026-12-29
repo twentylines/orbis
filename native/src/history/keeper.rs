@@ -36,6 +36,8 @@ pub(crate) const MOUNTS: &str = "backups/history-mounts.json";
 const PLACE: &str = "backups/history-place.json";
 /// What the history is called in a folder that somebody chose.
 const FOLDER: &str = "orbis-history";
+/// How long the stages of the last run took.
+const PACE: &str = "backups/history-pace.json";
 const MOST_NOTES: usize = 100;
 /// Every list of moments carries these along.
 const MOST_KEPT_NOTES: usize = 30;
@@ -769,6 +771,7 @@ fn one_app(worker: &Worker, urn: &str, id: &str, known: Option<Before>) -> io::R
         counted: 0,
         // There is no record of this to show progress in.
         shown: None,
+        pace: Pace::USUAL,
     };
     let (roots, about) = (run.of_app(&plan, urn), describe(&plan, urn)?);
     let texts: &[(&str, &[u8])] = &[(SUMMARY, &about)];
@@ -818,6 +821,34 @@ fn latest(repository: &Repository) -> io::Result<HashMap<Option<String>, Before>
     Ok(known)
 }
 
+/// Milliseconds for each stage of a run: reading while the apps run, the database, and stopping one app after the other.
+/// After the first run hardly anything is new, so the bytes alone would say that it is nearly done when it has only begun.
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
+pub(super) struct Pace(pub(super) [u64; 3]);
+
+impl Pace {
+    pub(super) const FIRST: Self = Self([88, 4, 8]);
+    pub(super) const USUAL: Self = Self([35, 15, 50]);
+
+    pub(super) fn of(root: &Path, first: bool) -> Self {
+        let last = files::known(&root.join(PACE), 256).ok().flatten();
+        if first {
+            Self::FIRST
+        } else {
+            last.unwrap_or(Self::USUAL)
+        }
+    }
+
+    /// No stage is so short that the number would stand still in it.
+    pub(super) fn percent(self, stage: usize, part: f64) -> u8 {
+        let whole = self.0.iter().sum::<u64>().max(1);
+        let shares = self.0.map(|time| time.max(whole / 25).max(1) as f64);
+        let before = shares[..stage].iter().sum::<f64>();
+        let at = (before + shares[stage] * part.clamp(0.0, 1.0)) / shares.iter().sum::<f64>();
+        1 + (at * 98.0) as u8
+    }
+}
+
 struct Read {
     before: Before,
     unread: usize,
@@ -836,9 +867,14 @@ struct Run<'a> {
     /// What the parts before the present one added to the repository.
     counted: u64,
     shown: Option<Instant>,
+    pace: Pace,
 }
 
 type Roots = Vec<(String, PathBuf)>;
+
+fn copied(pace: Pace, done: u64, total: Option<u64>) -> Option<u8> {
+    total.map(|total| pace.percent(0, done as f64 / total.max(1) as f64))
+}
 
 #[derive(Default)]
 struct Parts {
@@ -856,12 +892,13 @@ impl Run<'_> {
         before: Option<Before>,
         running: bool,
     ) -> io::Result<Read> {
-        let (store, backup, shown, done) = (self.store, &mut *self.backup, &mut self.shown, self.done);
+        let (store, backup, shown, done, pace) = (self.store, &mut *self.backup, &mut self.shown, self.done, self.pace);
         let mut progress = |bytes: u64| {
             if running && shown.is_some_and(|shown| shown.elapsed() > Duration::from_secs(1)) {
                 *shown = Some(Instant::now());
                 backup.done = done + bytes;
                 backup.total = backup.total.map(|total| total.max(backup.done));
+                backup.percent = copied(pace, backup.done, backup.total);
                 let _ = store.save(backup);
             }
             Ok(())
@@ -1057,7 +1094,9 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
         done: 0,
         counted: 0,
         shown: stopped.is_none().then(Instant::now),
+        pace: Pace::of(&worker.root, known.is_empty()),
     };
+    let began = Instant::now();
     let moment = [pause::HOLD, pause::CHANGES].map(|name| files::real(&worker.root.join(name)));
     let own = |path: &Path| {
         let temporary = |name: &std::ffi::OsStr| name.to_string_lossy().starts_with(".orbis-");
@@ -1110,6 +1149,7 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
                 Ok(roots) => {
                     run.backup.app = Some(urn.clone());
                     run.backup.done = run.done;
+                    run.backup.percent = copied(run.pace, run.done, run.backup.total);
                     store.save(run.backup)?;
                     let read = run.read(&roots, &[], &own, known.get(&key).copied(), true)?;
                     known.insert(key, read.before);
@@ -1127,6 +1167,8 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     run.backup.app = None;
     run.backup.done = run.done;
     run.backup.total = Some(run.done);
+    run.backup.percent = Some(run.pace.percent(1, 0.0));
+    let copying = began.elapsed();
     let mut missing_database = None;
     let mut plan = match worker.plan(run.backup, &run.data, Some(&database))?.verified() {
         Ok(plan) => plan,
@@ -1177,10 +1219,11 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     }
 
     run.backup.step = "apps".to_owned();
+    let stopping = Instant::now();
     let mut parts = Parts::default();
     let mut now = BTreeSet::new();
     failures.retain(|urn, _| plan.stages.contains(urn));
-    for urn in &plan.stages {
+    for (at, urn) in plan.stages.iter().enumerate() {
         if failures.contains_key(urn) {
             continue;
         }
@@ -1217,6 +1260,7 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
             running.extend(containers.into_iter().filter(|c| !c.stopped()).map(|c| c.id));
             run.backup.resume.extend(running.iter().cloned());
             run.backup.app = Some(urn.clone());
+            run.backup.percent = Some(run.pace.percent(2, at as f64 / plan.stages.len() as f64));
             store.save(run.backup)?;
         }
         let stopped = backup::stop_all(worker.docker, &running);
@@ -1269,6 +1313,9 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
     }
     if stopped.is_none() {
         files::save(&mounts, &now)?;
+        let database = began.elapsed() - copying - stopping.elapsed();
+        let times = [copying, database, stopping.elapsed()].map(|time| time.as_millis() as u64);
+        let _ = files::save(&worker.root.join(PACE), &Pace(times));
     }
     Ok(())
 }

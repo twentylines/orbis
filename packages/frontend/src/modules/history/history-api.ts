@@ -50,6 +50,7 @@ export const historySchema = type({ available: 'false' }).or({
   run: type({
     ...work,
     addedBytes: count,
+    'step?': 'string <= 64',
     'app?': type(urn).or('null'),
     'doneBytes?': count,
     'totalBytes?': type(count).or('null'),

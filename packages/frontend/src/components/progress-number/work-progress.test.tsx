@@ -51,6 +51,8 @@ test('a backup says which app it saves and how much of it all is done', () => {
   expect(workOf(history({ run: some }), source)?.line).toEqual({ icon: '/icon/immich:store', text: 'immich', more: '1.9 of 12.4 GiB' });
   expect(workOf(history({ run: { ...some, app: null } }), source)?.line).toEqual({ text: 'Orbis', more: '1.9 of 12.4 GiB' });
   expect(workOf(history({ run: { ...some, percent: 99, doneBytes: some.totalBytes } }), source)?.line.more).toBe('stops for a moment');
+  expect(workOf(history({ run: { ...some, percent: 60, step: 'apps' } }), source)?.line.more).toBe('stops for a moment');
+  expect(workOf(history({ run: { ...some, percent: 99, step: 'copy', doneBytes: some.totalBytes } }), source)?.line.more).toBe('12.4 of 12.4 GiB');
   expect(workOf(history({ run }), source)?.line).toEqual({ text: 'Copying files' });
   expect(workOf(history({ run: { ...run, status: 'succeeded' } }), source)).toBeNull();
 });

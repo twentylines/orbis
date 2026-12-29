@@ -106,6 +106,9 @@ pub struct Backup {
     pub done: u64,
     #[serde(default)]
     pub total: Option<u64>,
+    /// How far all of it is, where a run knows more than its bytes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub percent: Option<u8>,
     #[serde(default)]
     pub reason: Option<String>,
     #[serde(default)]

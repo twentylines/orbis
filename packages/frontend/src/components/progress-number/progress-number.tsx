@@ -16,8 +16,9 @@ export function digitsAt(percent: number): [number, number, number] {
   return [Math.floor(tens / 10), (tens % 10) + carry, last];
 }
 
-/** A percentage whose digits roll. What it is about says the element around it. */
-export function ProgressNumber({ value, className }: { value: number; className?: string }) {
+/** A percentage whose digits roll and come to rest on whole numbers. What it is about says the element around it. */
+export function ProgressNumber({ value: exact, className }: { value: number; className?: string }) {
+  const value = Math.floor(exact);
   const element = useRef<HTMLSpanElement>(null);
   const shown = useRef<number | null>(null);
   const reduced = useReducedMotion();

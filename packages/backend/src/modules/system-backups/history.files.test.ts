@@ -148,6 +148,9 @@ it('keeps estimated progress below completion until the work ends', async () => 
     answer.run = { ...run, done };
     expect((await get()).body.run.percent).toBe(99);
   }
+  // Everything that changed is copied, and the apps still have to stop one after the other.
+  answer.run = { ...run, done: 120, percent: 45, step: 'apps' };
+  expect((await get()).body.run).toMatchObject({ percent: 45, step: 'apps' });
 });
 
 it('shows only restores that come from the history', async () => {

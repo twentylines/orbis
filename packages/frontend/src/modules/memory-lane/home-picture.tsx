@@ -44,12 +44,30 @@ async function fill(page: Document, desktop: HTMLElement) {
   await Promise.race([Promise.all([...waiting, ...pictures, page.fonts?.ready]), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }
 
-type Props = { source: LaneSource; moment: HistoryMoment | undefined; active: boolean };
+type View = { width: number; height: number };
+/** The size of the window, which is the shape of the picture. */
+export function useView() {
+  const [view, setView] = useState<View>(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  useEffect(() => {
+    let timer = 0;
+    const resize = () => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => setView({ width: window.innerWidth, height: window.innerHeight }), 300);
+    };
+    window.addEventListener('resize', resize);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('resize', resize);
+    };
+  }, []);
+  return view;
+}
+
+type Props = { source: LaneSource; moment: HistoryMoment | undefined; view: View; active: boolean };
 /** The Home of the last moment, as small as a photograph. */
-export function HomePicture({ source, moment, active }: Props) {
+export function HomePicture({ source, moment, view, active }: Props) {
   const { preferences, resolvedMode } = useDesktopPreferences();
   const box = useRef<HTMLDivElement>(null);
-  const [view, setView] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
   const [quiet, setQuiet] = useState(false);
   const { preset, colours, wallpaper, wallpaperMode, wallpaperPreset, appearance } = preferences;
   const look = JSON.stringify([resolvedMode, preset, colours, wallpaper, wallpaperMode, wallpaperPreset, appearance, view]);
@@ -61,19 +79,9 @@ export function HomePicture({ source, moment, active }: Props) {
   const stops = useMemo<Stop[]>(() => (moment ? [{ kind: 'moment', moment, shape: shapeOf(moment, moments ?? []) }] : []), [moment, moments]);
 
   useEffect(() => {
-    let timer = 0;
-    const resize = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => setView({ width: window.innerWidth, height: window.innerHeight }), 300);
-    };
-    window.addEventListener('resize', resize);
     // The page itself comes first.
     const wait = window.setTimeout(() => setQuiet(true), 500);
-    return () => {
-      window.clearTimeout(timer);
-      window.clearTimeout(wait);
-      window.removeEventListener('resize', resize);
-    };
+    return () => window.clearTimeout(wait);
   }, []);
 
   useEffect(() => {
@@ -108,10 +116,9 @@ export function HomePicture({ source, moment, active }: Props) {
     };
   }, [home, at, view]);
 
-  const shape = { '--picture-width': view.width, '--picture-height': view.height } as React.CSSProperties;
   return (
     <>
-      <div className="mlc-home" ref={box} style={shape} inert />
+      <div className="mlc-home" ref={box} inert />
       {quiet && active && moment && !home ? (
         <ErrorBoundary fallback={null} onError={() => shots.fail()}>
           <Suspense>

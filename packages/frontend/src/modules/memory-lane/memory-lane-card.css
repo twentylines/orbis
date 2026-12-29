@@ -25,10 +25,11 @@
 }
 
 .mlc-picture {
-  --picture-room: 256;
+  --picture-tall: 160;
+  --picture-room: clamp(256, var(--picture-tall) * var(--picture-width) / var(--picture-height), 400);
   position: relative;
   width: calc(var(--picture-room) * 1px);
-  height: 160px;
+  height: calc(var(--picture-tall) * 1px);
   overflow: hidden;
   border-radius: 12px;
   background: var(--desktop-wallpaper-base, #0c1614);
@@ -44,7 +45,7 @@
   background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
 }
 .mlc-home {
-  --picture-scale: calc(var(--picture-room) / var(--picture-width));
+  --picture-scale: max(var(--picture-room) / var(--picture-width), var(--picture-tall) / var(--picture-height));
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -63,6 +64,8 @@
 .mlc-home > .ml-past-copy {
   position: absolute;
   inset: 0 auto auto 0;
+  /* The frame is filled as a wallpaper fills a screen: what is too wide goes on both sides, what is too tall at the bottom. */
+  left: calc((var(--picture-room) - var(--picture-width) * var(--picture-scale)) * 0.5px);
   border: 0;
   background: none;
   color-scheme: normal;
@@ -94,7 +97,7 @@
 }
 .mlc-head {
   position: relative;
-  height: 60px;
+  height: 48px;
   margin: 2px 0 0;
   color: var(--desktop-ink);
 }
@@ -124,23 +127,24 @@
 }
 .mlc-number {
   position: absolute;
-  bottom: 0;
-  left: -2px;
-  height: 56px;
-  font-size: 60px;
-  font-weight: 700;
-  line-height: 56px;
+  bottom: 4px;
+  left: 0;
+  height: 40px;
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 40px;
+  letter-spacing: -0.02em;
   animation: mlc-rise 420ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .mlc-number .progress-number {
-  --digit: 56px;
+  --digit: 40px;
 }
 .mlc-number u {
-  margin: 5px 0 0 5px;
+  margin: 0 0 0 2px;
   color: var(--desktop-muted);
-  font-size: 28px;
-  font-weight: 650;
-  line-height: 34px;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
 }
 @keyframes mlc-rise {
   from {
@@ -299,7 +303,7 @@
   }
   .mlc-picture {
     --picture-room: 160;
-    height: 100px;
+    --picture-tall: 100;
   }
   :is(.mlc-name, .mlc-wide) {
     display: none;
@@ -329,17 +333,12 @@
     height: 16px;
   }
   .mlc-number {
-    height: 46px;
-    font-size: 46px;
-    line-height: 46px;
+    height: 32px;
+    font-size: 23px;
+    line-height: 32px;
   }
   .mlc-number .progress-number {
-    --digit: 46px;
-  }
-  .mlc-number u {
-    margin-top: 4px;
-    font-size: 22px;
-    line-height: 28px;
+    --digit: 32px;
   }
   .mlc-line {
     align-items: flex-start;

@@ -5,6 +5,7 @@ use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+use super::keeper::Pace;
 use super::repository::{Kind, Repository, Snapshot, id};
 use super::tree::{self, Before, Node, Restorer, Root, Saver};
 use crate::fake::{Fault, Folder, faulty};
@@ -580,4 +581,35 @@ fn a_file_lost_during_the_final_pass_makes_the_copy_incomplete() {
     let mut saver = Saver::new(&mut repo, &vanish, &mut progress);
     saver.save(&[("data", Root::Path(&from))], None, false).unwrap();
     assert_eq!(saver.unread, 1);
+}
+
+#[test]
+fn the_number_follows_the_time_of_every_stage() {
+    let whole = |pace: Pace| {
+        (0..3)
+            .map(|stage| [0.0, 0.5, 1.0].map(|part| pace.percent(stage, part)))
+            .collect::<Vec<_>>()
+    };
+    for pace in [Pace::FIRST, Pace::USUAL, Pace([0, 0, 0]), Pace([1, 90_000, 1])] {
+        let shown = whole(pace).concat();
+        assert!(shown.is_sorted(), "{shown:?}");
+        assert_eq!((shown[0], shown[8]), (1, 99));
+        assert!(shown[2] > shown[0] && shown[8] > shown[6], "{shown:?}");
+    }
+    // Everything is read already, and stopping the apps is still ahead.
+    assert!(Pace::USUAL.percent(0, 1.0) < 40);
+    assert_eq!(Pace::USUAL.percent(2, 7.0), 99);
+}
+
+#[test]
+fn a_run_expects_what_the_last_one_took() {
+    let folder = Folder::new("history-pace");
+    let root: &Path = &folder;
+    fs::create_dir_all(root.join("backups")).unwrap();
+    assert_eq!(Pace::of(root, false), Pace::USUAL);
+    files::save(&root.join("backups/history-pace.json"), &Pace([10, 20, 70])).unwrap();
+    assert_eq!(Pace::of(root, false), Pace([10, 20, 70]));
+    assert_eq!(Pace::of(root, true), Pace::FIRST);
+    fs::write(root.join("backups/history-pace.json"), "[1,").unwrap();
+    assert_eq!(Pace::of(root, false), Pace::USUAL);
 }

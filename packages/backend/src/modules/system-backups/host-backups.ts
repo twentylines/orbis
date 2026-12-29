@@ -18,6 +18,8 @@ export type HostBackup = {
   expires: number | null;
   done: number;
   total: number | null;
+  /** How far all of it is. An older Host only counts bytes. */
+  percent?: number | null;
   reason: string | null;
   label: string | null;
   local: boolean;

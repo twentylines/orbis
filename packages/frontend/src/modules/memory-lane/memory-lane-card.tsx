@@ -3,7 +3,7 @@ import { IconAlertTriangle } from '@tabler/icons-react';
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { ProgressNumber } from '@/components/progress-number/progress-number';
 import type { HistoryMoment } from '../history/history-api';
-import { HomePicture } from './home-picture';
+import { HomePicture, useView } from './home-picture';
 import type { History } from './lane-model';
 import type { LaneSource } from './lane-source';
 import { restoreSubject, size } from './lane-words';
@@ -25,8 +25,9 @@ export function doneOf(done: number, total: number) {
 export function workOf(history: History, source: Pick<LaneSource, 'appName' | 'appIcon'>) {
   const { run, restore } = history;
   if (run?.status === 'running') {
-    const { app, doneBytes, totalBytes, percent, message } = run;
-    const last = percent === 99 && doneBytes === totalBytes;
+    const { app, doneBytes, totalBytes, percent, message, step } = run;
+    // An older Host does not say where it is.
+    const last = step ? step === 'apps' : percent === 99 && doneBytes === totalBytes;
     const amount = !last && doneBytes !== undefined && totalBytes ? doneOf(doneBytes, totalBytes) : undefined;
     const line: Line = app
       ? { icon: source.appIcon(app), text: source.appName(app), more: last ? 'stops for a moment' : amount }
@@ -92,6 +93,7 @@ export function MemoryLaneCard({ source, history, moment, visible, tone, title, 
   const work = useFinish(running, history?.run?.status === 'succeeded' || history?.restore?.status === 'succeeded');
   const percent = work?.percent ?? null;
   const line: Line = work?.line ?? { text, ...(more && { more }) };
+  const view = useView();
   const left = work && percent !== null ? 1 - percent / 100 : work ? 1 : 0;
   return (
     <div className="mlc-box">
@@ -102,8 +104,12 @@ export function MemoryLaneCard({ source, history, moment, visible, tone, title, 
         data-working={work ? (percent === null ? 'soon' : '') : undefined}
         aria-label={`${MEMORY_LANE} status`}
       >
-        <div className="mlc-picture" style={{ '--left': left.toFixed(3) } as CSSProperties} aria-hidden="true">
-          {moment ? <HomePicture source={source} moment={moment} active={visible} /> : <MemoryLaneTile size={64} />}
+        <div
+          className="mlc-picture"
+          style={{ '--left': left.toFixed(3), '--picture-width': view.width, '--picture-height': view.height } as CSSProperties}
+          aria-hidden="true"
+        >
+          {moment ? <HomePicture source={source} moment={moment} view={view} active={visible} /> : <MemoryLaneTile size={64} />}
         </div>
         <div className="mlc-text">
           <h2 className="mlc-name">
