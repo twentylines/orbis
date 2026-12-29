@@ -23,16 +23,10 @@ docker run -d --name bystander --label com.docker.compose.project=bystander "$(j
 started=$(docker inspect -f '{{.State.StartedAt}} {{.RestartCount}}' bystander)
 
 if [[ "$case" == update ]]; then
-  step 'Orbis 0.9.15-beta.1, the last release from before packages'
-  download="$here/scripts/release/download.sh"
-  bash "$download" curl -fsSL --max-time 30 -o "$work/install-orbis.py" \
-    https://github.com/twentylines/orbis/releases/download/v0.9.15-beta.1/install-orbis.py
-  # Test servers of GitHub let everyone write here, which this version refuses.
-  chmod go-w /opt
-  # Some of them use port 443 themselves, where this version stops.
-  https=443
-  [[ -z "$(ss -Hltn 'sport = :443')" ]] || https=8443
-  bash "$download" python3 "$work/install-orbis.py" --root /opt/orbis/server --channel nightly --accept-nightly --yes --no-animation --no-color --https-port "$https"
+  step 'The newest published release'
+  env -u ORBIS_FROM sh "$here/install.sh" --channel preview < /dev/null
+  previous=$(jq -r .version /opt/orbis/current/manifest.json)
+  [[ "$previous" != "$version" ]] || { echo "$version is already published, so there is nothing to update from." >&2; exit 1; }
   up
 fi
 if [[ "$case" == update ]]; then sql 'create table rehearsal (word text); insert into rehearsal values ($$kept$$)' > /dev/null; fi
