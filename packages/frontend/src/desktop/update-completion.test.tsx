@@ -5,6 +5,7 @@ import toast from 'react-hot-toast';
 import { OrbisToaster } from '@/components/notifications/orbis-toaster';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { publishThemeSound } from '@/modules/interface-theme/theme-sound-events';
+import { changeSetup } from '@/components/setup/setup-session';
 import { HostUpdateProvider } from './host-update-watch';
 import { WindowVisibilityContext } from './window-visibility';
 
@@ -41,6 +42,7 @@ function desktop() {
 
 afterEach(() => {
   cleanup();
+  changeSetup({ covers: false });
   toast.remove();
   vi.resetAllMocks();
 });
@@ -92,4 +94,16 @@ test('a notice already consumed by another desktop stays silent', async () => {
   await waitFor(() => expect(dashboardFetch).toHaveBeenCalledTimes(1));
   expect(screen.queryByRole('status')).toBeNull();
   expect(publishThemeSound).not.toHaveBeenCalled();
+});
+
+test('the first setup ends without a word about an update, also afterwards', async () => {
+  changeSetup({ covers: true });
+  const view = desktop();
+  vi.mocked(dashboardFetch).mockResolvedValue(Response.json({ show: true }));
+  const { rerender } = render(view(true));
+  await waitFor(() => expect(dashboardFetch).toHaveBeenCalledTimes(1));
+  changeSetup({ covers: false });
+  await act(async () => rerender(view(true)));
+  expect(screen.queryByRole('status')).toBeNull();
+  expect(dashboardFetch).toHaveBeenCalledTimes(1);
 });

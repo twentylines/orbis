@@ -3,6 +3,7 @@ import { IconDeviceDesktop } from '@tabler/icons-react';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type PropsWithChildren } from 'react';
 import { useIsMutating, useQuery, useQueryClient, type UseQueryResult } from '@tanstack/react-query';
+import { setupSession } from '@/components/setup/setup-session';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from './window-visibility';
 import { coreUpdateRequestPending, forgetAcceptedCoreUpdate, publishAcceptedCoreUpdate, useAcceptedCoreUpdate } from './core-update-request';
@@ -202,6 +203,8 @@ export function HostUpdateProvider({
     }
     if (claimed.current === job.id) return;
     claimed.current = job.id;
+    // The installation itself is no update for somebody who just set up the server.
+    const inSetup = setupSession().covers;
     void dashboardFetch('/api/host-updates/completion-notice', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -210,7 +213,7 @@ export function HostUpdateProvider({
     })
       .then(async (response) => {
         if (!response.ok) throw new Error();
-        if ((await response.json()).show === true && claimed.current === job.id) setPendingNotice(job.id);
+        if ((await response.json()).show === true && !inSetup && claimed.current === job.id) setPendingNotice(job.id);
       })
       .catch(() => {
         if (claimed.current === job.id) claimed.current = null;
