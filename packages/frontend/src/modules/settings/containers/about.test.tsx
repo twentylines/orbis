@@ -23,6 +23,8 @@ function render({
   failure = false,
   operator = false,
   telemetry,
+  host,
+  sensors,
   consoleReady = false,
   signatureRequiredFrom,
 }: {
@@ -31,6 +33,8 @@ function render({
   failure?: boolean;
   operator?: boolean;
   telemetry?: object;
+  host?: object;
+  sensors?: object;
   consoleReady?: boolean;
   signatureRequiredFrom?: string;
 } = {}) {
@@ -54,6 +58,8 @@ function render({
   if (status) client.setQueryData(sentinelKey, status);
   if (software) client.setQueryData(softwareKey, software);
   if (telemetry) client.setQueryData(telemetryQueryKey, telemetry);
+  if (host) client.setQueryData(['host-telemetry', '/api/system/host-telemetry'], host);
+  if (sensors) client.setQueryData(['host-sensors', '/api/system/host-sensors'], sensors);
   if (failure)
     for (const queryKey of [softwareKey, sentinelKey])
       client
@@ -150,10 +156,22 @@ test('About distinguishes pending, partial and unavailable software facts', () =
 });
 
 test('a partial hardware response leaves recovery fallback usable', () => {
-  const markup = render({ operator: true, telemetry: { available: false } });
+  const markup = render({ operator: true, telemetry: { available: false }, host: { available: false } });
   expect(markup).toContain('<dt>CPU</dt><dd>Not reported</dd>');
   expect(markup).toContain('<dt>Memory</dt><dd>Not reported</dd>');
   expect(markup).toContain('href="/recovery/"');
+});
+
+test('every graphics card has its own line, two of the same model as well', () => {
+  const card = (label: string) => ({ label });
+  const markup = render({ sensors: { available: true, gpus: [card('GeForce RTX 5080'), card('GeForce RTX 2070'), card('GeForce RTX 2070')] } });
+  expect(markup).toContain('<dt>Graphics</dt><dd>GeForce RTX 5080</dd><dd>GeForce RTX 2070</dd><dd>GeForce RTX 2070</dd>');
+});
+
+test('About says what kind of memory the server has', () => {
+  const memory = { kind: 'DDR5', speed: 6200, ratedSpeed: 6200, installedBytes: 48 * 1024 ** 3, modules: [] };
+  const markup = render({ telemetry: { available: true }, host: { available: true, hardware: { cpu: {}, memory } } });
+  expect(markup).toContain('<dt>Memory</dt><dd>48 GB DDR5, 6200 MT/s</dd>');
 });
 
 test('About keeps attribution and licence terms inside the Licences disclosure for everyone', () => {

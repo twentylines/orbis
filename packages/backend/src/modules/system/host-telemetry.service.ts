@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import type { HostTelemetry, HostNetwork, HostBattery } from '@runtipi/common/schemas';
 import { isRecord } from '@/common/values';
+import { parseAdapter, parseDrive, parseHardware, parseLoad } from './host-hardware';
 import { hostRecord, cachedReading, readHostGroup } from './host-readings';
 
 const unavailable = (reason = 'Host readings are unavailable. Check the Orbis host service.'): HostTelemetry => ({ available: false, reason });
@@ -88,12 +89,16 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
   if (!Array.isArray(missing) || missing.length > 3 || !missing.every((v) => ['filesystems', 'network', 'disks'].includes(v)))
     throw new Error('Invalid host availability');
   const battery = parseHostBattery(data.battery);
+  const hardware = parseHardware(data.hardware);
+  const load = parseLoad(data.load);
 
   return {
     available: true,
     sampledAt,
     stale: data.stale || now - timestamp > 30_000,
     battery,
+    ...(hardware && { hardware }),
+    ...(load && { load }),
     filesystems: list(data.filesystems).map((value) => {
       const row = hostRecord(value);
       const sizeBytes = integer(row.sizeBytes);
@@ -116,6 +121,7 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
         transmittedBytes: nullable(row.transmittedBytes),
         rxBytesPerSecond: nullable(row.rxBytesPerSecond),
         txBytesPerSecond: nullable(row.txBytesPerSecond),
+        ...parseAdapter(row),
       };
     }),
     disks: list(data.disks).map((value) => {
@@ -131,6 +137,7 @@ export function parseHostTelemetry(value: unknown, now = Date.now()): HostTeleme
         writeBytesPerSecond: nullable(row.writeBytesPerSecond),
         busyPercent,
         inFlight: row.inFlight === null ? null : integer(row.inFlight),
+        ...parseDrive(row),
       };
     }),
     omitted: { filesystems: integer(omitted.filesystems), network: integer(omitted.network), disks: integer(omitted.disks) },

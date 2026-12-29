@@ -44,6 +44,13 @@ export class ClusterNotCarriedOutException extends ServiceUnavailableException {
   }
 }
 
+/** Orbis is suspended there. Its Sentinel answers in its place. */
+export class ClusterSuspendedException extends ClusterNotCarriedOutException {
+  constructor() {
+    super('Orbis is suspended on the paired server.', 'unreachable');
+  }
+}
+
 export function peerRefusal(status: number, reason: unknown) {
   const detail =
     [400, 403, 404, 409, 422, 429].includes(status) && typeof reason === 'string' && reason.trim() && reason.length <= 512 && !/\p{Cc}/u.test(reason)
@@ -156,6 +163,7 @@ export async function post(
             const status = response.statusCode;
             if (endpoint === '/api/cluster/pairing/peer/recover' && (status === 401 || status === 404))
               reject(new HttpException('Unknown pairing request.', status));
+            else if (status === 503 && response.headers['x-orbis-suspended'] === '1') reject(new ClusterSuspendedException());
             else if (status === 404 || status === 401 || status === 405)
               reject(pairing ? new ConflictException(outdated) : new BadGatewayException(outdated));
             else if (pairing && status === 429) reject(new HttpException('Too many pairing requests. Wait a minute.', 429));

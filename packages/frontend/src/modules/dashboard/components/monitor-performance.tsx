@@ -8,6 +8,7 @@ import { MetricChart } from '@/components/metric-chart/metric-chart';
 import { CpuPerformance, CpuRecordedChart, useCpuHistory } from './cpu-performance';
 import { LiveMetricChart, useLiveSamples } from './live-metric-chart';
 import { percentReading, rateReading } from './logical-processor-history';
+import { memoryFacts, memorySlots, memorySpeed, memoryTitle, networkFacts, processorFacts, liveProcessorFacts, type Fact } from './hardware-facts';
 import { GpuReadings } from './gpu-readings';
 import { statusBytes, statusNetwork, usagePercent } from './system-readings';
 import { highUsage } from './system-health';
@@ -20,6 +21,18 @@ const resources = [
   { value: 'gpu', label: 'GPU', Icon: IconDeviceDesktopAnalytics },
 ] as const;
 const rate = (value?: number | null) => (rateReading(value ?? null) === null ? 'Unavailable' : `${statusBytes(value ?? null)}/s`);
+
+const MoreFacts = ({ values }: { values: Fact[] }) =>
+  values.length ? (
+    <dl part="facts" className="monitor-resource-facts">
+      {values.map(([name, value]) => (
+        <div key={name}>
+          <dt part="facts.name">{name}</dt>
+          <dd part="facts.value">{value}</dd>
+        </div>
+      ))}
+    </dl>
+  ) : null;
 
 function GpuLiveChart({ sampledAt, utilisation }: { sampledAt: string; utilisation: number | null }) {
   const samples = useLiveSamples(sampledAt, 'gpu', [percentReading(utilisation)]);
@@ -72,6 +85,9 @@ export function MonitorPerformance({
     rateReading(network?.rxBytesPerSecond ?? null),
     rateReading(network?.txBytesPerSecond ?? null),
   ]);
+  const { hardware = undefined, load = undefined, network: connections = [] } = host?.available ? host : {};
+  const modules = hardware?.memory;
+  const connection = connections.find((item) => item.interface === network?.interface);
   const resourceDelayed = resource === 'network' && network?.scope === 'host' ? false : delayed;
   return (
     <div className="monitor-performance">
@@ -131,6 +147,7 @@ export function MonitorPerformance({
               <CpuRecordedChart history={history} loading={loading} />
             </section>
           )}
+          <MoreFacts values={[...liveProcessorFacts(load), ...processorFacts(hardware)]} />
         </div>
       ) : null}
       {resource === 'memory' ? (
@@ -178,6 +195,21 @@ export function MonitorPerformance({
               <dd part="facts.value">{statusBytes(swapTotal)}</dd>
             </div>
           </dl>
+          <MoreFacts
+            values={[
+              ...(modules
+                ? (
+                    [
+                      ['Memory', memoryTitle(modules)],
+                      ['Speed', memorySpeed(modules) ?? ''],
+                      ['Slots used', memorySlots(modules) ?? ''],
+                      ['Form factor', modules.form ?? ''],
+                    ] as Fact[]
+                  ).filter(([, value]) => value)
+                : []),
+              ...memoryFacts(hardware, load, null),
+            ]}
+          />
           {historyControls}
           <MetricChart
             history={history}
@@ -230,6 +262,9 @@ export function MonitorPerformance({
               <dd part="facts.value">{statusBytes(network?.transmittedBytes ?? null)}</dd>
             </div>
           </dl>
+          {connection ? (
+            <MoreFacts values={[...(connection.adapter ? ([['Adapter', connection.adapter]] as Fact[]) : []), ...networkFacts(connection)]} />
+          ) : null}
           <p part="notice" className="monitor-resource-note">
             {network?.scope === 'host'
               ? 'Counters are for the named host interface.'

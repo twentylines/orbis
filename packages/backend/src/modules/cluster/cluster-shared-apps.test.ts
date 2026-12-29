@@ -17,7 +17,7 @@ import { ClusterSharedAppsService } from './cluster-shared-apps.service';
 import { ClusterStateService } from './cluster-state.service';
 import { ClusterService } from './cluster.service';
 import { joinCluster } from './cluster.fixture';
-import { ClusterNotCarriedOutException, clusterRequest } from './cluster-transport';
+import { ClusterNotCarriedOutException, ClusterSuspendedException, clusterRequest } from './cluster-transport';
 
 vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
 
@@ -279,6 +279,10 @@ it('says since when the other server is away, in both directions and after a res
   expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}], actions: [], offline: { since: now, quietFor: 0 } });
   vi.setSystemTime(Date.now() + 3 * minute);
   expect(await admin.service.read(memberId, 'apps')).toMatchObject({ offline: { since: now, quietFor: 3 * minute } });
+  peer = async () => Promise.reject(new ClusterSuspendedException());
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}], actions: [], offline: { since: now, suspended: true } });
+  peer = async () => Promise.reject(away());
+  expect(await admin.service.read(memberId, 'apps')).not.toHaveProperty('offline.suspended');
   const restarted = server(roots[0] as string);
   expect(await restarted.service.read(memberId, 'apps')).toEqual({ installed: [], addresses: {}, actions: [], offline: { quietFor: 0 } });
   peer = async () => Promise.reject(new ClusterNotCarriedOutException('Pair the servers again.', 'signature'));

@@ -68,6 +68,12 @@
   align-items: baseline;
   gap: 8px 20px;
 }
+.settings-about-facts dd {
+  grid-column: 2;
+}
+.settings-about-facts dd + dd {
+  margin-block-start: -4px;
+}
 .settings-about-facts dt {
   color: var(--desktop-muted);
   font-weight: 400;

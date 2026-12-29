@@ -73,7 +73,7 @@ export function appRow(
 }
 /** An app of a paired server in the same lists, named like a share of a network. */
 export function pairedRow(
-  { key, server, entry, logoUrl, stale, updateAvailable }: ClusterApp,
+  { key, server, entry, logoUrl, stale, away, updateAvailable }: ClusterApp,
   { t, opened, pinned, tasks = [] }: { t: Translate; opened: OpenedApps; pinned: readonly string[]; tasks?: readonly TaskRecord[] | undefined },
 ): WidgetRow {
   const { info, app } = entry;
@@ -83,7 +83,7 @@ export function pairedRow(
     title: `${info.name} on ${server.name}`,
     icon: logoUrl,
     status: stale ? 'stopped' : app.status,
-    state: stale ? `${server.name} is offline` : stateWords(app.status),
+    state: stale ? `${server.name} is ${away ?? 'offline'}` : stateWords(app.status),
     running: !stale && app.status === 'running',
     update: !stale && updateAvailable,
     pinned: pinned.includes(key),

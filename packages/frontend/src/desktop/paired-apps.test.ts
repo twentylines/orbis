@@ -185,6 +185,11 @@ describe('server state', () => {
     expect(serverState({ offline: { since: now - 48 * 60 * minute }, now }).label).toMatch(/23/);
     expect(serverState({ offline: {}, now })).toEqual({ kind: 'offline', label: 'Offline' });
   });
+  test('is suspended at once, even in the first minutes and during an update', () => {
+    const suspended = { kind: 'offline', label: 'Suspended' } as const;
+    expect(serverState({ offline: { since: now, quietFor: 0, suspended: true }, now })).toEqual(suspended);
+    expect(serverState({ update: { job: { state: 'running' } }, offline: { suspended: true }, updateReadAt: now, now })).toEqual(suspended);
+  });
   test('stays updating while Orbis restarts, but not forever', () => {
     const update = { job: { state: 'running' } };
     expect(serverState({ update, now }).kind).toBe('updating');

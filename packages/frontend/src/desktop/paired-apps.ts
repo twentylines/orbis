@@ -32,7 +32,7 @@ export type ServerApps = {
   actions?: string[];
   omitted?: number;
   /** The server is away and this is the last known list. */
-  offline?: { since?: number /** Milliseconds since the first question without an answer. */; quietFor?: number };
+  offline?: { since?: number /** Milliseconds since the first question without an answer. */; quietFor?: number; suspended?: boolean };
 };
 type Browser = {
   access: Pick<ReturnType<typeof usePlatformAccess>, 'restricted' | 'apps' | 'appsPending' | 'appsFailed' | 'status'>;
@@ -47,6 +47,8 @@ export type ClusterApp = {
   docker?: { data?: ContainerTelemetry; stale: boolean };
   path: string;
   stale: boolean;
+  /** Why it is stale, in one word. */
+  away?: 'offline' | 'suspended';
   updateAvailable: boolean;
   /** Set when the app can be opened from where this browser is. */
   request?: AppLaunchRequest & { launchUrl: string };
@@ -128,6 +130,7 @@ export function clusterApp(server: ClusterServer, entry: ClusterManagedApp, inve
     logoUrl,
     path,
     stale,
+    ...(stale && { away: inventory?.offline?.suspended ? ('suspended' as const) : ('offline' as const) }),
     updateAvailable: !stale && app.version < metadata.latestVersion && app.ignoredVersion !== metadata.latestVersion,
   };
   if (stale || !info.available || app.status !== 'running' || info.no_gui) return result;

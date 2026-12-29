@@ -152,7 +152,12 @@ describe('passkey HTTP boundaries and cookies', () => {
     expect(finish.body).toEqual({ success: true });
     expect(sessions.createSession).toHaveBeenCalledWith(41);
     expect(finish.headers['x-orbis-session-authorization']).toBe('browser-authorization-fixture');
-    expect(auth.bindBrowserSession).toHaveBeenCalledWith('550e8400-e29b-41d4-a716-446655440012', origin);
+    expect(auth.bindBrowserSession).toHaveBeenCalledWith(
+      '550e8400-e29b-41d4-a716-446655440012',
+      origin,
+      { address: '127.0.0.1', agent: undefined },
+      undefined,
+    );
     expect((finish.headers['set-cookie'] as unknown as string[]).some((cookie) => cookie.startsWith('runtipi-sid=;'))).toBe(true);
     expect(
       (

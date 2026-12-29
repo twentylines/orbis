@@ -204,16 +204,17 @@ export function Choices<T extends string>({
   );
 }
 
-export const Facts = ({ values }: { values: (readonly [string, ReactNode])[] }) => (
-  <dl className="monitor-facts" style={{ '--facts': values.length } as CSSProperties}>
-    {values.map(([name, value]) => (
-      <div key={name}>
-        <dt>{name}</dt>
-        <dd>{value}</dd>
-      </div>
-    ))}
-  </dl>
-);
+export const Facts = ({ values }: { values: (readonly [string, ReactNode])[] }) =>
+  values.length > 0 && (
+    <dl className="monitor-facts" style={{ '--facts': values.length } as CSSProperties}>
+      {values.map(([name, value]) => (
+        <div key={name}>
+          <dt>{name}</dt>
+          <dd>{value}</dd>
+        </div>
+      ))}
+    </dl>
+  );
 
 /** Cards that choose what stands below. The chosen one is wider. */
 export function Picks({

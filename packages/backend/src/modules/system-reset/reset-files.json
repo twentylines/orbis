@@ -1,6 +1,7 @@
 {
   "always": ["themes", "disk-use.json"],
   "perAccount": [
+    "account-sign-in/{id}.json",
     "desktop/{id}.json",
     "desktop-extras/{id}.json",
     "onboarding/{id}.json",

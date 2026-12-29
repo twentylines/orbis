@@ -16,6 +16,7 @@ const history = (more: object = {}) =>
 
 it('says in a few words how the backups of a server are', () => {
   expect(briefOf(undefined, true)).toEqual({ words: 'Offline', away: true });
+  expect(briefOf(undefined, true, true)).toEqual({ words: 'Suspended', away: true });
   expect(briefOf(undefined, false).words).toBe('Checking');
   expect(briefOf(history({ available: false }), false).words).toBe('Older Orbis');
   expect(briefOf(history(), false).words).toBe('No backup yet');

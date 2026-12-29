@@ -1,11 +1,11 @@
-use super::sample;
+use super::{parts, sample};
 use crate::files::items;
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 
-fn label(text: &str) -> Option<String> {
+pub(super) fn label(text: &str) -> Option<String> {
     let value = sample::line(text.split('\0').next()?, 120);
     match value.to_ascii_lowercase().as_str() {
         ""
@@ -106,29 +106,11 @@ fn arm(text: &str) -> Option<String> {
 
 /// The name the maker of the computer wrote down for its first processor.
 fn written(root: &Path) -> Option<String> {
-    let table = std::fs::File::open(root.join("sys/firmware/dmi/tables/DMI")).ok()?;
-    let mut bytes = Vec::new();
-    table.take(1 << 20).read_to_end(&mut bytes).ok()?;
-    let mut rest = bytes.as_slice();
-    while let [kind, size, ..] = *rest {
-        let size = usize::from(size);
-        let texts = rest.get(size.max(4)..)?;
-        let end = texts.windows(2).position(|two| two == [0, 0])?;
-        if kind == 4 {
-            let wanted = usize::from(*rest.get(16).filter(|_| size > 16)?).checked_sub(1)?;
-            let name = label(&String::from_utf8_lossy(
-                texts[..end].split(|byte| *byte == 0).nth(wanted)?,
-            ))?;
-            return (!name.eq_ignore_ascii_case("NotSpecified") && !name.eq_ignore_ascii_case("Not Specified"))
-                .then_some(name);
-        }
-        rest = &texts[end + 2..];
-    }
-    None
+    parts::entries(root).iter().find(|entry| entry.kind == 4)?.text(16)
 }
 
 /// How many processors, cores and threads there are.
-fn counts(root: &Path) -> (usize, usize, usize) {
+pub(super) fn counts(root: &Path) -> (usize, usize, usize) {
     let (mut packages, mut cores, mut threads) = (BTreeSet::new(), BTreeSet::new(), 0);
     for cpu in items(root.join("sys/devices/system/cpu")).take(4096) {
         let name = cpu.file_name();
@@ -344,7 +326,7 @@ fn graphics(root: &Path) -> Vec<String> {
     result
 }
 
-fn drive(path: &Path) -> Option<Value> {
+pub(super) fn drive(path: &Path) -> Option<Value> {
     let id = path.file_name()?.to_str()?;
     if !path.join("device").exists()
         || path.join("partition").exists()
@@ -402,6 +384,14 @@ fn collect(root: &Path) -> Value {
     let drives: Vec<_> = disks.iter().filter_map(|path| drive(path)).take(32).collect();
     if !drives.is_empty() {
         value["drives"] = json!(drives);
+    }
+    let inside = if root == Path::new("/") {
+        parts::inside().clone()
+    } else {
+        Value::Null
+    };
+    if !inside["memory"].is_null() {
+        value["memory"] = inside["memory"].clone();
     }
     value
 }

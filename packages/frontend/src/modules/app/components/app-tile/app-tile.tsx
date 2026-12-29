@@ -29,7 +29,7 @@ type AppTileProps = {
   /** The server of that name, for its picture. */
   placeId?: string;
   /** That server does not answer, so this is what it last said. */
-  away?: boolean;
+  away?: 'offline' | 'suspended';
   docker?: { data?: ContainerTelemetry; stale: boolean };
 };
 
@@ -94,7 +94,7 @@ export const AppTile = memo(
               {place ? (
                 <span part="app.detail" className="app-tile-place">
                   {placeId ? <ServerMark id={placeId} /> : <IconServer size={14} aria-hidden="true" />}
-                  <span className="orbis-control-label">{away ? `${place}, offline` : place}</span>
+                  <span className="orbis-control-label">{away ? `${place}, ${away}` : place}</span>
                 </span>
               ) : null}
             </div>

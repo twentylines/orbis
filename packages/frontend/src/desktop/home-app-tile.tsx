@@ -19,7 +19,7 @@ export function HomeAppTile({ app, serverName }: { app: ClusterApp; serverName?:
   const running = !stale && entry.app.status === 'running';
   const health = running && app.docker && appHealthSnapshot(app.docker.data, urn, app.docker.stale);
   const warning = health && !['healthy', 'running', 'unknown'].includes(health.state) ? health : undefined;
-  const status = stale ? 'Offline' : (warning?.label ?? t(`APP_STATUS_${entry.app.status.toUpperCase()}`));
+  const status = stale ? (app.away === 'suspended' ? 'Suspended' : 'Offline') : (warning?.label ?? t(`APP_STATUS_${entry.app.status.toUpperCase()}`));
   return (
     <>
       <Link

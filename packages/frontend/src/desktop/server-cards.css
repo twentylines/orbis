@@ -506,6 +506,12 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[data-c
   grid-column: 1 / -1;
   margin-top: 4px;
 }
+.server-card .server-card-detail {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 .server-cards[data-look="list"] .server-card-detail {
   display: none;
 }

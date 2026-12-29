@@ -50,6 +50,12 @@ const show = (servers: ServerUpdates[], checking = false) => {
   };
 };
 
+it('says once that a server is suspended', () => {
+  const page = show([card('Library'), card('Attic', { state: 'offline', label: 'Suspended' })]);
+  expect(page.getAllByText('Suspended').length).toBeGreaterThan(0);
+  expect(page.container.querySelectorAll('.update-server-os')[1]?.textContent).toBe('');
+});
+
 it('says on every card what waits there', () => {
   const page = show([
     card('Library', { orbis: 1, system: 12, apps: 2 }),

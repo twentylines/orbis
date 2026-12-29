@@ -234,6 +234,11 @@ function capacity(bytes: number | undefined) {
   return `${Number((bytes / 1024 ** unit).toFixed(1))} ${['B', 'KB', 'MB', 'GB', 'TB', 'PB'][unit]}`;
 }
 
+const memoryWords = (memory: ReturnType<typeof hardwareOf>['memory'], usable: number | undefined) =>
+  [`${capacity(memory?.installedBytes ?? usable)} ${memory?.kind ?? ''}`.trim(), memory?.speed ? `${memory.speed} MT/s` : '']
+    .filter(Boolean)
+    .join(', ');
+
 async function server({ api, peer }: Wanted) {
   const other = await peer?.();
   const [usage, software, orbis, network, devices] = other
@@ -249,10 +254,10 @@ async function server({ api, peer }: Wanted) {
   const use = isRecord(parts.usage) ? parts.usage : isRecord(parts.load) ? parts.load : {};
   const system = isRecord(parts.software) ? parts.software : {};
   const build = isRecord(parts.orbis) ? parts.orbis : {};
-  const { model, processor, graphics, drives } = hardwareOf(parts.hardware);
+  const { model, processor, graphics, drives, memory } = hardwareOf(parts.hardware);
   const rows: SpecRow[] = [
     { title: 'Processor', value: processor ?? '' },
-    { title: 'Memory', value: capacity(amount(use.memoryBytes)) },
+    { title: 'Memory', value: memoryWords(memory, amount(use.memoryBytes)) },
     { title: 'Graphics', value: graphics.join(', ') },
     ...drives.map((drive) => ({
       title: drive.kind ?? 'Drive',

@@ -1,3 +1,4 @@
+import { awayWord } from '@/desktop/server-state';
 import { WorkProgress } from '@/components/progress-number/work-progress';
 import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
@@ -300,13 +301,14 @@ function UpdatesPage() {
   /** The chosen server, when it is not this one. */
   const other = paired.orbis.find(({ server }) => server.id === cluster.selectedId);
   const otherId = other?.server.id;
-  const updatingOther = !themed && other?.state.kind === 'updating' ? other : undefined;
-  const updatingId = updatingOther?.server.id;
-  const updated = useRef(updatingId);
+  /** While it updates or is away there is nothing to choose on its page. */
+  const quietOther = !themed && other && ['updating', 'offline'].includes(other.state.kind) ? other : undefined;
+  const quietId = quietOther?.server.id;
+  const wasQuiet = useRef(quietId);
   useLayoutEffect(() => {
-    if (updated.current && !updatingId) setAnimateCheck('back');
-    updated.current = updatingId;
-  }, [updatingId]);
+    if (wasQuiet.current && !quietId) setAnimateCheck('back');
+    wasQuiet.current = quietId;
+  }, [quietId]);
   const otherSystem = pairedSystems.find(({ server }) => server.id === otherId);
   const waitingApps = paired.apps.filter(({ item, single }) => single && updatable(item));
   const copiesOf = (urn: string, except?: string) => waitingApps.filter(({ server, item }) => item.info.urn === urn && server.id !== except);
@@ -706,7 +708,7 @@ function UpdatesPage() {
             </div>
           </div>
           {other && other.state.kind !== 'online' ? (
-            <p part="status">{other.state.kind === 'offline' ? `${other.server.name} is offline.` : `${other.state.label}…`}</p>
+            <p part="status">{other.state.kind === 'offline' ? `${other.server.name} is ${awayWord(other.state)}.` : `${other.state.label}…`}</p>
           ) : null}
           {!other && apps.isPending ? (
             <p part="status" data-status="busy">
@@ -1578,12 +1580,16 @@ function UpdatesPage() {
         data-switched={seen.switched || undefined}
       >
         <UpdateServers servers={serverUpdates} checking={scanning} />
-        {updatingOther && !scanning ? (
+        {quietOther && !scanning ? (
           <output key={otherId} className="desktop-update-scanning desktop-update-running" aria-live="polite">
-            <strong className="work-wait">Updating {updatingOther.server.name}…</strong>
+            {quietOther.state.kind === 'updating' ? (
+              <strong className="work-wait">Updating {quietOther.server.name}…</strong>
+            ) : (
+              <strong>{`${quietOther.server.name} is ${awayWord(quietOther.state)}`}</strong>
+            )}
           </output>
         ) : null}
-        <div className="desktop-updates-toolbar" hidden={Boolean(updatingOther) && !scanning}>
+        <div className="desktop-updates-toolbar" hidden={Boolean(quietOther) && !scanning}>
           {shown ? null : (
             <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
               {(
@@ -1663,8 +1669,8 @@ function UpdatesPage() {
         <div
           part="page.main"
           className="desktop-update-views"
-          hidden={scanning || Boolean(updatingOther)}
-          inert={scanning || Boolean(updatingOther)}
+          hidden={scanning || Boolean(quietOther)}
+          inert={scanning || Boolean(quietOther)}
           onAnimationEnd={(event) => {
             if (event.target === event.currentTarget && event.animationName === 'update-view-reveal') setAnimateCheck(false);
           }}

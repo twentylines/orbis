@@ -77,7 +77,9 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
   if (!entry)
     return (
       <UnavailablePreview>
-        {away ? `${server.name} is offline. This app appears here when it is back.` : `This app is no longer installed on ${server.name}.`}
+        {away
+          ? `${server.name} is ${inventory.data?.offline?.suspended ? 'suspended' : 'offline'}. This app appears here when it is back.`
+          : `This app is no longer installed on ${server.name}.`}
       </UnavailablePreview>
     );
   const [appId = '', storeId = ''] = urn.split(':');

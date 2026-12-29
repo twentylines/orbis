@@ -1,8 +1,20 @@
+import type { CSSProperties } from 'react';
 import { IconCpu } from '@tabler/icons-react';
-import type { HostGpu, HostSensors } from '@runtipi/common/schemas';
+import type { HostGpu, HostMemoryHardware, HostSensors } from '@runtipi/common/schemas';
 import { chipName } from '@/desktop/server-cards';
 import { hostCpuPercent } from '@/desktop/telemetry';
 import { gpuDriver, gpuFacts } from '../components/gpu';
+import {
+  diskFacts,
+  liveProcessorFacts,
+  memoryFacts,
+  memorySpeed,
+  memoryTitle,
+  networkFacts,
+  processorFacts,
+  slotName,
+  usedSlots,
+} from '../components/hardware-facts';
 import { usagePercent } from '../components/system-readings';
 import { highUsage } from '../components/system-health';
 import { ChartPane, RangeChoices } from './chart';
@@ -89,6 +101,44 @@ function Processor({ board }: { board: Board }) {
       <section className="monitor-box" data-chart>
         <UseChart board={board} field="cpu" />
       </section>
+      <Facts values={liveProcessorFacts(board.ready?.load)} />
+      <About values={processorFacts(board.ready?.hardware)} />
+    </>
+  );
+}
+
+/** What stays the same as long as the server runs. */
+const About = ({ values }: { values: (readonly [string, string])[] }) =>
+  values.length ? (
+    <section className="monitor-box monitor-about">
+      <Facts values={values} />
+    </section>
+  ) : null;
+
+/** The slots of the server with what is in them. */
+function Slots({ memory }: { memory: HostMemoryHardware }) {
+  const { modules, form, slots } = memory;
+  const speed = memorySpeed(memory);
+  return (
+    <>
+      <header className="monitor-box-head">
+        <h3>{memoryTitle(memory)}</h3>
+        {speed ? <small>{speed}</small> : null}
+        {form ? <small>{form}</small> : null}
+        {slots ? <small>{`${usedSlots(memory)} of ${slots} slots used`}</small> : null}
+      </header>
+      {modules.length ? (
+        <ul className="monitor-slots" style={{ '--slots': modules.length > 4 ? Math.ceil(modules.length / 2) : modules.length } as CSSProperties}>
+          {modules.map((module, index) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: A slot is its place.
+            <li key={index} data-empty={!module.sizeBytes || undefined}>
+              <small>{slotName(module, index, modules)}</small>
+              <b>{module.sizeBytes ? size(module.sizeBytes).replace('.0 ', ' ') : 'Empty'}</b>
+              <small>{[module.maker, module.part].filter(Boolean).join(' ')}</small>
+            </li>
+          ))}
+        </ul>
+      ) : null}
     </>
   );
 }
@@ -96,6 +146,9 @@ function Processor({ board }: { board: Board }) {
 function Memory({ board }: { board: Board }) {
   const { used, available, total } = usedMemory(board);
   const { swapTotalBytes = null, swapFreeBytes = null } = board.sample?.memory ?? {};
+  const { load, hardware } = board.ready ?? {};
+  const memory = hardware?.memory;
+  const more = memoryFacts(hardware, load, total);
   return (
     <>
       <section className="monitor-box" data-chart>
@@ -105,16 +158,24 @@ function Memory({ board }: { board: Board }) {
         values={[
           ['Used', size(used)],
           ['Available', size(available)],
-          ['Total', size(total)],
+          load ? ['Cached', size(load.cachedBytes)] : ['Total', size(total)],
           ['Swap', swapTotalBytes ? `${size(swapFreeBytes === null ? null : swapTotalBytes - swapFreeBytes)} of ${size(swapTotalBytes)}` : 'None'],
         ]}
       />
+      {memory || (load && more.length) ? (
+        <section className="monitor-box monitor-about">
+          {memory ? <Slots memory={memory} /> : null}
+          <Facts values={more} />
+        </section>
+      ) : null}
     </>
   );
 }
 
 function Network({ board }: { board: Board }) {
   const { network, ready } = board;
+  const own = ready?.network.find((item) => item.interface === network?.interface);
+  const facts = own ? networkFacts(own) : [];
   const others = (ready?.network ?? []).filter((item) => item.interface !== network?.interface && !inside.test(item.interface));
   return (
     <>
@@ -129,6 +190,17 @@ function Network({ board }: { board: Board }) {
           ['Link', linkSpeed(network?.speedMbps)],
         ]}
       />
+      {own?.adapter || facts.length ? (
+        <section className="monitor-box monitor-about">
+          {own?.adapter ? (
+            <header className="monitor-box-head">
+              <h3>{own.adapter}</h3>
+              {own.kind ? <small>{own.kind}</small> : null}
+            </header>
+          ) : null}
+          <Facts values={facts} />
+        </section>
+      ) : null}
       {others.length ? (
         <>
           <h3 className="monitor-group">Other connections</h3>
@@ -157,6 +229,7 @@ function Network({ board }: { board: Board }) {
                           ['Received', size(item.receivedBytes)],
                           ['Sent', size(item.transmittedBytes)],
                           ['Link', linkSpeed(item.speedMbps)],
+                          ...networkFacts(item).slice(0, 1),
                         ]}
                       />
                     </>
@@ -175,6 +248,35 @@ function Storage({ board }: { board: Board }) {
   const disks = board.ready?.disks ?? [];
   return (
     <>
+      {disks.length ? (
+        <>
+          <h3 className="monitor-group">Activity</h3>
+          <GrowRows
+            kind="charts"
+            size={3}
+            tiles={disks.map(
+              (disk): GrowTile => ({
+                key: disk.device,
+                label: disk.name ?? disk.device,
+                children: (open) => (
+                  <>
+                    <Device device={`disk:${disk.device}`} names={[`${disk.name ?? disk.device}, read`, 'Write']} open={open}>
+                      {[disk.readBytesPerSecond, disk.writeBytesPerSecond]}
+                    </Device>
+                    <Details
+                      values={[
+                        ['Active', whole(disk.busyPercent)],
+                        ['Waiting', disk.inFlight === null ? '–' : String(disk.inFlight)],
+                        ...diskFacts(disk),
+                      ]}
+                    />
+                  </>
+                ),
+              }),
+            )}
+          />
+        </>
+      ) : null}
       <h3 className="monitor-group">Space</h3>
       {places.length ? (
         <GrowRows
@@ -211,34 +313,6 @@ function Storage({ board }: { board: Board }) {
       ) : (
         <p className="monitor-note">{board.telemetry.isPending ? 'Reading the drives' : 'This server does not report its drives.'}</p>
       )}
-      {disks.length ? (
-        <>
-          <h3 className="monitor-group">Activity</h3>
-          <GrowRows
-            kind="charts"
-            size={3}
-            tiles={disks.map(
-              (disk): GrowTile => ({
-                key: disk.device,
-                label: disk.device,
-                children: (open) => (
-                  <>
-                    <Device device={`disk:${disk.device}`} names={[`${disk.device}, read`, 'Write']} open={open}>
-                      {[disk.readBytesPerSecond, disk.writeBytesPerSecond]}
-                    </Device>
-                    <Details
-                      values={[
-                        ['Active', whole(disk.busyPercent)],
-                        ['Waiting', disk.inFlight === null ? '–' : String(disk.inFlight)],
-                      ]}
-                    />
-                  </>
-                ),
-              }),
-            )}
-          />
-        </>
-      ) : null}
     </>
   );
 }

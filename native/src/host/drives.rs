@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 
 use crate::json::Json;
 
+use super::nvme;
 use super::packages::refuse;
 use super::sample::{self, Latest, SAFE, Sample};
 
@@ -183,6 +184,12 @@ fn identity(data: &Value, device: &str) -> (String, bool) {
     )
 }
 
+/// Before 7.4 smartctl cannot start the test of an NVMe drive.
+fn old(data: &Value) -> bool {
+    let version = |at: usize| data["smartctl"]["version"][at].as_u64();
+    version(0).zip(version(1)).is_some_and(|version| version < (7, 4))
+}
+
 fn describe(data: &Value, device: &str, at: &str) -> Value {
     let (id, stable) = identity(data, device);
     let nvme = &data["nvme_smart_health_information_log"];
@@ -287,14 +294,22 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
     let test = &ata["self_test"];
     let nvme_test = &data["nvme_self_test_log"];
     let operation = &nvme_test["current_self_test_operation"]["value"];
-    let running =
-        matches!(test["status"]["value"].as_i64(), Some(240..=255)) || number(operation, 1.0, 15.0).is_number();
-    // Before 7.4 smartctl cannot start the test of an NVMe drive.
-    let version = |at: usize| data["smartctl"]["version"][at].as_u64();
-    let old = version(0).zip(version(1)).is_some_and(|version| version < (7, 4));
-    let supported = stable
-        && (ata["capabilities"]["self_tests_supported"] == true
-            || (data["nvme_optional_admin_commands"]["self_test"] == true && !old));
+    // A SAS drive numbers its tests, the newest first.
+    let scsi: Vec<&Value> = (0..20)
+        .map_while(|at| Some(&data[format!("scsi_self_test_{at}").as_str()]).filter(|row| row.is_object()))
+        .collect();
+    let running = matches!(test["status"]["value"].as_i64(), Some(240..=255))
+        || number(operation, 1.0, 15.0).is_number()
+        || scsi.first().is_some_and(|row| row["result"]["value"] == 15);
+    let old = old(data);
+    // Behind a USB adapter smartctl 7.4 reads the log of a drive that can test itself, but does not name the ability.
+    let nvme_supported = match data["nvme_optional_admin_commands"]["self_test"].as_bool() {
+        Some(able) => able && (!old || device.starts_with("/dev/nvme")),
+        None => !old && operation.is_number(),
+    };
+    let scsi_supported = data["device"]["protocol"] == "SCSI"
+        && (!scsi.is_empty() || number(&data["scsi_extended_self_test_seconds"], 1.0, SAFE as f64).is_number());
+    let supported = stable && (ata["capabilities"]["self_tests_supported"] == true || nvme_supported || scsi_supported);
     let done = number(&nvme_test["current_self_test_completion_percent"], 0.0, 100.0);
     let remaining =
         some(number(&test["status"]["remaining_percent"], 0.0, 100.0)).or_else(|| Some((100 - done.as_i64()?).into()));
@@ -307,11 +322,19 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
     ];
     let tests: Vec<Value> = first(&logs)
         .iter()
+        .chain(scsi.into_iter().filter(|row| row["result"]["value"] != 15))
         .take(10)
         .filter(|row| row.is_object())
         .map(|row| {
             let (result, passed) = if given(&row["status"]) {
                 (&row["status"], row["status"]["passed"].as_bool())
+            } else if given(&row["result"]) {
+                let passed = match row["result"]["value"].as_i64() {
+                    Some(0) => Some(true),
+                    Some(3..=7) => Some(false),
+                    _ => None,
+                };
+                (&row["result"], passed)
             } else {
                 let result = &row["self_test_result"];
                 let passed = result["value"].as_i64().and_then(|code| match code {
@@ -321,10 +344,16 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
                 });
                 (result, passed)
             };
-            let kind = told(&row["type"]["string"], &row["self_test_code"]["string"]);
+            let kind = told(
+                told(&row["type"]["string"], &row["self_test_code"]["string"]),
+                &row["code"]["string"],
+            );
             json!({
                 "type": text(kind, "Unavailable", 128), "status": text(&result["string"], "Unavailable", 128),
-                "passed": passed, "hours": count(either(&row["lifetime_hours"], &row["power_on_hours"])),
+                "passed": passed, "hours": count(either(
+                    either(&row["lifetime_hours"], &row["power_on_hours"]),
+                    &row["power_on_time"]["hours"],
+                )),
             })
         })
         .collect();
@@ -566,7 +595,13 @@ fn smartctl(arguments: &[&str]) -> io::Result<Value> {
     }
     // The exit status only repeats what the answer says.
     let answer = crate::command::output(program, arguments, ANSWER, Duration::from_secs(10))?;
-    let value: Value = serde_json::from_slice(&answer.text)?;
+    let mut value: Value = serde_json::from_slice(&answer.text)?;
+    if value["device"]["protocol"] == "NVMe"
+        && arguments.iter().any(|argument| matches!(*argument, "-x" | "-c"))
+        && let Some(device) = device
+    {
+        nvme::complete(&mut value, device);
+    }
     value
         .is_object()
         .then_some(value)
@@ -963,6 +998,10 @@ impl Drives {
             ("-t", true) => return Err(refuse("A self-test is already running on this drive.")),
             _ => {}
         }
+        if driver == "nvme" && device.starts_with("/dev/nvme") && old(&about) {
+            return nvme::test(device, option.get(1).copied().unwrap_or("stop"))
+                .map_err(|_| refuse("The drive did not accept the self-test request."));
+        }
         let answer = (self.command)(&[&["-j"], option, &["-d", driver, device]].concat())?;
         match answer["smartctl"]["exit_status"].as_i64() {
             Some(code) if code & 7 == 0 => Ok(()),
@@ -1119,6 +1158,41 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("in progress")
+        );
+    }
+
+    #[test]
+    fn offers_a_test_to_every_drive_that_can_do_one() {
+        let supported = |data: &Value, device: &str| describe(data, device, "")["selfTest"]["supported"] == true;
+        let mut drive = nvme("A");
+        drive["smartctl"]["version"] = json!([7, 2]);
+        assert!(supported(&drive, "/dev/nvme0"));
+        assert!(!supported(&drive, "/dev/sda"), "an adapter needs a newer smartctl");
+        drive["nvme_optional_admin_commands"]["self_test"] = false.into();
+        assert!(!supported(&drive, "/dev/nvme0"));
+        drive["nvme_optional_admin_commands"] = Value::Null;
+        drive["smartctl"]["version"] = json!([7, 4]);
+        assert!(!supported(&drive, "/dev/sda"));
+        drive["nvme_self_test_log"] = json!({ "current_self_test_operation": { "value": 0 } });
+        assert!(supported(&drive, "/dev/sda"));
+
+        let mut sas = json!({
+            "scsi_model_name": "ST4000NM", "serial_number": "B", "device": { "protocol": "SCSI" },
+            "smartctl": { "exit_status": 0 }, "smart_status": { "passed": true },
+        });
+        assert!(!supported(&sas, "/dev/sda"));
+        sas["scsi_extended_self_test_seconds"] = 26_000.into();
+        assert!(supported(&sas, "/dev/sda"));
+        sas["scsi_self_test_0"] = json!({ "code": { "string": "Background short" }, "result": { "value": 15 } });
+        sas["scsi_self_test_1"] = json!({
+            "code": { "string": "Background long" }, "result": { "value": 0, "string": "Completed" },
+            "power_on_time": { "hours": 812 },
+        });
+        let row = describe(&sas, "/dev/sda", "");
+        assert_eq!(row["selfTest"]["running"], true);
+        assert_eq!(
+            row["tests"],
+            json!([{ "type": "Background long", "status": "Completed", "passed": true, "hours": 812 }])
         );
     }
 

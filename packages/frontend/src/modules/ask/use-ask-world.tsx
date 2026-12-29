@@ -79,7 +79,7 @@ export function useAskWorld(open: boolean, chat = false) {
       verbs,
     );
   }
-  for (const { key, entry, server, logoUrl, path, request, reason, stale } of paired.flatMap((list) => list.apps)) {
+  for (const { key, entry, server, logoUrl, path, request, reason, stale, away } of paired.flatMap((list) => list.apps)) {
     if (!entry.info.available) continue;
     add(
       {
@@ -87,7 +87,7 @@ export function useAskWorld(open: boolean, chat = false) {
         urn: entry.info.urn,
         name: entry.info.name,
         status: stale ? 'unknown' : entry.app.status,
-        detail: `On ${server.name}${stale ? ', which is offline' : ''}`,
+        detail: `On ${server.name}${away ? `, which is ${away}` : ''}`,
         icon: <AppLogo urn={entry.info.urn} url={logoUrl} size={32} alt="" />,
         path,
         request,

@@ -11,17 +11,19 @@ use std::time::{Duration, Instant, SystemTime};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
+use super::parts;
 use super::sample::{self, Latest, SAFE, Sample, safe};
 
 const SHOWN: usize = 32;
 const PSEUDO: &str = " proc sysfs devtmpfs devpts tmpfs ramfs cgroup cgroup2 securityfs debugfs tracefs configfs pstore \
      efivarfs mqueue hugetlbfs fusectl autofs binfmt_misc nsfs rpc_pipefs squashfs overlay bpf resctrl selinuxfs ";
 
-type Previous = HashMap<Vec<String>, (Instant, [u64; 3])>;
+type Previous = HashMap<Vec<String>, (Instant, [u64; 5])>;
 
 pub struct Counters {
     pub(super) proc: PathBuf,
     sys: PathBuf,
+    run: PathBuf,
     boot: Option<String>,
     previous: Mutex<[Previous; 2]>,
     quick: Arc<Sample>,
@@ -86,6 +88,7 @@ impl Counters {
             boot,
             proc,
             sys: sys.into(),
+            run: parts::run(),
             previous: Mutex::default(),
             quick: Arc::default(),
             slow: Arc::default(),
@@ -106,9 +109,9 @@ impl Counters {
     fn rows(
         &self,
         kind: &str,
-        mut found: Vec<(String, Vec<String>, [u64; 3])>,
+        mut found: Vec<(String, Vec<String>, [u64; 5])>,
         previous: &mut Previous,
-        show: impl Fn(&str, [u64; 3], [Option<f64>; 3]) -> Value,
+        show: impl Fn(&str, [u64; 5], [Option<f64>; 5]) -> Value,
     ) -> (Vec<Value>, usize) {
         let now = Instant::now();
         found.sort_unstable();
@@ -133,6 +136,7 @@ impl Counters {
     fn network(&self, previous: &mut Previous) -> io::Result<(Vec<Value>, usize)> {
         let text = sample::read(&self.proc.join("net/dev"), 256 << 10)?;
         let base = self.sys.join("class/net");
+        let addresses = parts::addresses();
         let found = text.lines().filter_map(|line| {
             let (label, values) = line.rsplit_once(':')?;
             let label = label.trim();
@@ -144,22 +148,26 @@ impl Counters {
             Some((
                 label.to_owned(),
                 vec![label.to_owned(), index],
-                [values[0], values[8], 0],
+                [values[0], values[8], 0, 0, 0],
             ))
         });
         Ok(self.rows(
             "network",
             found.collect(),
             previous,
-            |label, [received, sent, _], rates| {
+            |label, [received, sent, ..], rates| {
                 let small = |file: &str| sample::small(&base.join(label).join(file));
+                let index = small("ifindex").unwrap_or_default();
+                let mut row = parts::adapter(&self.sys, &self.run, label, &index);
+                row["addresses"] = addresses.get(label).cloned().unwrap_or_default().into();
                 let state = small("operstate").filter(|state| matches!(state.as_str(), "up" | "down"));
-                json!({
+                let counted = json!({
                     "interface": label, "state": state.unwrap_or_else(|| "unknown".to_owned()),
                     "speedMbps": small("speed").and_then(|speed| sample::digits(&speed)).and_then(safe),
                     "receivedBytes": safe(received), "transmittedBytes": safe(sent),
                     "rxBytesPerSecond": rates[0], "txBytesPerSecond": rates[1],
-                })
+                });
+                sample::with(&row, counted)
             },
         ))
     }
@@ -200,15 +208,25 @@ impl Counters {
             waiting.insert((*label).to_owned(), numbers[8]);
             // These sectors are always 512 bytes, whatever the disk itself uses.
             let bytes = |sectors: u64| sectors.saturating_mul(512);
-            let counters = [bytes(numbers[2]), bytes(numbers[6]), numbers[9]];
+            let counters = [
+                bytes(numbers[2]),
+                bytes(numbers[6]),
+                numbers[9],
+                numbers[0].saturating_add(numbers[4]),
+                numbers[3].saturating_add(numbers[7]),
+            ];
             found.push(((*label).to_owned(), identity, counters));
         }
-        Ok(self.rows("disk", found, previous, |label, [read, written, _], rates| {
+        Ok(self.rows("disk", found, previous, |label, [read, written, ..], rates| {
+            let response = match (rates[3], rates[4]) {
+                (Some(done), Some(taken)) if done > 0.0 => Some(milli(taken / done)),
+                _ => None,
+            };
             json!({
                 "device": label, "readBytes": safe(read), "writtenBytes": safe(written),
                 "readBytesPerSecond": rates[0], "writeBytesPerSecond": rates[1],
                 "busyPercent": rates[2].map(|busy| (busy / 10.0).min(100.0)),
-                "inFlight": waiting.get(label).copied().and_then(safe),
+                "inFlight": waiting.get(label).copied().and_then(safe), "responseMs": response,
             })
         }))
     }
@@ -274,7 +292,7 @@ impl Counters {
         let [before_network, before_disks] = &mut *previous;
         let mut value = json!({
             "sampledAt": sample::iso(SystemTime::now()), "network": [], "disks": [],
-            "omitted": { "network": 0, "disks": 0 }, "unavailable": [],
+            "omitted": { "network": 0, "disks": 0 }, "unavailable": [], "load": parts::load(&self.proc),
         });
         for (part, result) in [
             ("network", self.network(before_network)),
@@ -291,9 +309,33 @@ impl Counters {
         value
     }
 
+    /// What a disk is, and whether the system starts from it or puts memory on it.
+    fn described(&self) -> Value {
+        let system = self.mounts().ok().and_then(|all| {
+            let root = all.get(b"/".as_slice())?;
+            Some(parts::disks_of(&self.sys, &root.source))
+        });
+        let swaps = sample::read(&self.proc.join("swaps"), 64 << 10).unwrap_or_default();
+        let swap: std::collections::BTreeSet<_> = swaps
+            .lines()
+            .skip(1)
+            .filter_map(|line| line.split_whitespace().next())
+            .flat_map(|source| parts::disks_of(&self.sys, source))
+            .collect();
+        let mut found = json!({});
+        for entry in crate::files::items(self.sys.join("block")).take(1024) {
+            let label = entry.file_name().to_string_lossy().into_owned();
+            let mut row = super::hardware::drive(&entry.path()).unwrap_or_else(|| json!({}));
+            row["system"] = system.as_ref().is_some_and(|all| all.contains(&label)).into();
+            row["swap"] = swap.contains(&label).into();
+            found[label] = row;
+        }
+        found
+    }
+
     fn devices(&self) -> Value {
         let (rows, omitted, failed) = self.filesystems().unwrap_or((Vec::new(), 0, true));
-        json!({ "battery": super::battery::read(&self.sys), "filesystems": rows, "omitted": omitted, "failed": failed })
+        json!({ "battery": super::battery::read(&self.sys), "filesystems": rows, "omitted": omitted, "failed": failed, "drives": self.described() })
     }
 
     pub fn read(self: &Arc<Self>) -> Value {
@@ -312,6 +354,15 @@ impl Counters {
             _ => Arc::new(json!({ "battery": null, "filesystems": [], "omitted": 0, "failed": true })),
         };
         value["battery"] = devices["battery"].clone();
+        value["hardware"] = parts::inside().clone();
+        if let Some(disks) = value["disks"].as_array_mut() {
+            for disk in disks {
+                let known = &devices["drives"][disk["device"].as_str().unwrap_or_default()];
+                if known.is_object() {
+                    *disk = sample::with(disk, known.clone());
+                }
+            }
+        }
         value["filesystems"] = devices["filesystems"].clone();
         value["omitted"]["filesystems"] = devices["omitted"].clone();
         let unavailable = value["unavailable"].as_array_mut().unwrap();

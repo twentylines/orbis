@@ -1,4 +1,5 @@
 import { isRecord } from '@/common/values';
+import { parseMemoryHardware } from '../system/host-hardware';
 import { readHostSocket } from '../system/host-socket';
 import type { AgentApi } from './agent-api';
 
@@ -12,7 +13,8 @@ export function hardwareOf(value: unknown) {
   const drives = rows(data.drives)
     .slice(0, 32)
     .map((drive) => ({ name: name(drive.name), kind: name(drive.kind), sizeBytes: bytes(drive.sizeBytes) }));
-  return { model: name(data.model), processor: name(data.processor), graphics, drives };
+  const memory = parseMemoryHardware(data.memory);
+  return { model: name(data.model), processor: name(data.processor), graphics, drives, ...(memory && { memory }) };
 }
 
 export const hardware = () =>

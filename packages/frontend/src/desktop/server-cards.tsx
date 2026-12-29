@@ -10,6 +10,7 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useCluster } from './cluster';
 import { useDesktopDisplay } from './preferences';
 import { arrangeServers } from './server-arrangement';
+import { useServerStates } from './server-state';
 import { ServerStrip } from './server-strip';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from './telemetry';
 import { useWindowVisible } from './window-visibility';
@@ -129,6 +130,7 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
       };
     }),
   });
+  const states = useServerStates(listed ?? []);
   return (
     <ServerStrip
       label={label}
@@ -146,7 +148,7 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
         const { meters, download } = readingsOf(away ? undefined : reading?.data, host);
         const chosen = server.id === selectedId || servers.length === 1;
         const name = server.local ? preferences.serverName : server.name;
-        const kind = away ? 'Offline' : server.local ? 'This server' : 'Paired';
+        const kind = away ? (states[index]?.label === 'Suspended' ? 'Suspended' : 'Offline') : server.local ? 'This server' : 'Paired';
         const spoken = meters.slice(0, 2).map(({ label, value }) => `${label} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
         const Reading = onReading ? 'button' : 'span';
         const press = (key: ServerReading) =>

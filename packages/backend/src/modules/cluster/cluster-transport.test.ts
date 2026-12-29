@@ -2,14 +2,14 @@ import { EventEmitter } from 'node:events';
 import http from 'node:http';
 import { PassThrough } from 'node:stream';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { ClusterNotCarriedOutException, post, peerRefusal } from './cluster-transport';
+import { ClusterNotCarriedOutException, ClusterSuspendedException, post, peerRefusal } from './cluster-transport';
 
 afterEach(() => {
   vi.restoreAllMocks();
   vi.useRealTimers();
 });
 
-function respond(status: number, body: string) {
+function respond(status: number, body: string, headers: http.IncomingHttpHeaders = {}) {
   vi.spyOn(http, 'request').mockImplementation(((options: http.RequestOptions, callback: (response: http.IncomingMessage) => void) => {
     expect(options.hostname).toBe('192.168.1.20');
     expect(options.path).toBe('/api/cluster/peer');
@@ -19,6 +19,7 @@ function respond(status: number, body: string) {
         const stream = new PassThrough();
         const response = stream as unknown as http.IncomingMessage;
         response.statusCode = status;
+        response.headers = headers;
         response.once('end', () => request.emit('close'));
         callback(response);
         stream.end(body);
@@ -60,6 +61,13 @@ describe('paired server responses', () => {
     await vi.advanceTimersByTimeAsync(2);
     await rejected;
     expect(destroy).toHaveBeenCalledTimes(1);
+  });
+  it('tells a suspended Orbis from a server that is away', async () => {
+    respond(503, '', { 'x-orbis-suspended': '1' });
+    await expect(read()).rejects.toBeInstanceOf(ClusterSuspendedException);
+    vi.restoreAllMocks();
+    respond(503, '');
+    await expect(read()).rejects.not.toBeInstanceOf(ClusterSuspendedException);
   });
   it('preserves the actionable host-update refusal returned by a member', async () => {
     const read = async () => {

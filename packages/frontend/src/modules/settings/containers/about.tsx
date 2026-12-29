@@ -11,6 +11,7 @@ import { useAppContext } from '@/context/app-context';
 import { installedOrbisBuildOptions } from '@/desktop/orbis-release';
 import { loadTelemetry, telemetryQueryKey } from '@/desktop/telemetry';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import { memorySpeed, memoryTitle } from '@/modules/dashboard/components/hardware-facts';
 import { SystemResetPanel } from '@/modules/system-reset/system-reset';
 import { sentinelStatusOptions } from '@/modules/updates/sentinel-status';
 import './about.css';
@@ -90,7 +91,8 @@ export function About() {
   const sample = telemetry.isError ? undefined : telemetry.data;
   const devices = host.isError || !host.data?.available ? null : host.data;
   const graphics = sensors.isError || !sensors.data?.available ? null : sensors.data;
-  const gpuNames = [...new Set(graphics?.gpus?.map((gpu) => gpu.label))];
+  const gpuNames = (graphics?.gpus ?? []).map((gpu) => gpu.label);
+  const modules = devices?.hardware?.memory;
   const loading = 'Reading…';
   const software = installedSoftware.isError ? undefined : installedSoftware.data;
   const hostSoftware = {
@@ -98,7 +100,7 @@ export function About() {
     operatingSystem: installedSoftware.isPending ? loading : operatingSystemLabel(software),
     docker: installedSoftware.isPending ? loading : software?.dockerVersion,
   };
-  const facts = [
+  const facts: [string, string | string[]][] = [
     [
       'CPU',
       telemetry.isPending
@@ -108,11 +110,15 @@ export function About() {
             ? `${sample.cpu.perCorePercent.length} logical processors`
             : 'Not reported'),
     ],
-    ['Memory', telemetry.isPending ? loading : capacity(sample?.memory?.totalBytes)],
     [
-      'Graphics',
-      sensors.isPending ? loading : gpuNames.slice(0, 2).join(', ') + (gpuNames.length > 2 ? ` +${gpuNames.length - 2} more` : '') || 'Not reported',
+      'Memory',
+      telemetry.isPending || host.isPending
+        ? loading
+        : modules
+          ? [memoryTitle(modules), memorySpeed(modules)].filter(Boolean).join(', ')
+          : capacity(sample?.memory?.totalBytes),
     ],
+    ['Graphics', sensors.isPending ? loading : gpuNames.length ? gpuNames : 'Not reported'],
     ['System storage', host.isPending ? loading : capacity(devices?.filesystems?.find((disk) => disk.mount === '/')?.sizeBytes)],
   ];
 
@@ -134,7 +140,10 @@ export function About() {
             {facts.map(([label, value]) => (
               <div key={label}>
                 <dt>{label}</dt>
-                <dd>{value}</dd>
+                {[value].flat().map((line, index) => (
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Two cards of a server may have the same name.
+                  <dd key={index}>{line}</dd>
+                ))}
               </div>
             ))}
           </dl>

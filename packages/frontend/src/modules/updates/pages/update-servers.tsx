@@ -56,7 +56,7 @@ export function whenChecked(checkedAt: string | undefined, now = new Date()) {
 
 function wordsOf(server: ServerUpdates, checking: boolean) {
   if (server.state === 'updating') return server.way && server.label ? server.label : 'Updating';
-  if (server.state === 'offline') return 'Offline';
+  if (server.state === 'offline') return server.label === 'Suspended' ? 'Suspended' : 'Offline';
   if (checking || server.state === 'checking') return (!checking && server.label) || 'Checking';
   if (server.failed) return 'Last update failed';
   const waiting = updatesOf(server);
@@ -165,7 +165,7 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
             </>
           )}
         </small>
-        <small className="update-server-os">{server.os || (server.state === 'offline' ? server.label : '')}</small>
+        <small className="update-server-os">{server.os || (server.state === 'offline' && server.label !== words ? server.label : '')}</small>
       </span>
       <span className="update-server-sum" aria-hidden={way === undefined ? undefined : true}>
         <b>

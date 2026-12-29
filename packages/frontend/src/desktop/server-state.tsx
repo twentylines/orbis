@@ -33,10 +33,10 @@ export const isUpdatingOrbis = (status?: { job?: { state: string } }) => ['queue
 const updateSilence = 15 * 60_000;
 /** A server that restarts or loses its network for a moment is not offline yet. */
 const patience = 2 * 60_000;
-type Away = { since?: number; quietFor?: number };
-export const isConnecting = (offline: Away | undefined) => (offline?.quietFor ?? patience) < patience;
+type Away = { since?: number; quietFor?: number; suspended?: boolean };
+export const isConnecting = (offline: Away | undefined) => !offline?.suspended && (offline?.quietFor ?? patience) < patience;
 /** How soon to ask again. Whoever is waited for is asked more often. */
-export const appsPace = (offline: Away | undefined, usual = 30_000) => (isConnecting(offline) ? 5000 : usual);
+export const appsPace = (offline: Away | undefined, usual = 30_000) => (offline?.suspended || isConnecting(offline) ? 5000 : usual);
 export const statusPace = ({ state }: { state: { data?: UpdateStatus; status: string; dataUpdatedAt: number } }) =>
   isUpdatingOrbis(state.data) ? 4000 : state.status === 'error' && Date.now() - state.dataUpdatedAt < patience ? 5000 : 30_000;
 
@@ -55,6 +55,7 @@ export function serverState({
   updateReadAt?: number;
   now?: number;
 }): ServerState {
+  if (offline?.suspended) return { kind: 'offline', label: 'Suspended' };
   const away = Boolean(offline || failed);
   if (isUpdatingOrbis(update) && (!away || now - updateReadAt < updateSilence)) return { kind: 'updating', label: away ? 'Connecting' : 'Updating' };
   if (away && (offline ? isConnecting(offline) : now - updateReadAt < patience)) return { kind: 'checking', label: 'Connecting' };
@@ -69,6 +70,9 @@ export function serverState({
   if (away) return { kind: 'offline', label: 'Offline' };
   return pending ? { kind: 'checking', label: 'Checking' } : { kind: 'online', label: 'Online' };
 }
+
+/** For a sentence about a server that is away. */
+export const awayWord = (state: ServerState | undefined) => (state?.label === 'Suspended' ? 'suspended' : 'offline');
 
 export function useServerStates(servers: ClusterServer[]) {
   const visible = useWindowVisible();
@@ -127,7 +131,7 @@ export function PairedServerNote({ list: { server, query, inventory, stale } }: 
           </strong>{' '}
           {state?.kind === 'updating'
             ? 'is updating Orbis.'
-            : `is ${state?.kind === 'offline' ? state.label.replace(/^O/, 'o') : 'connecting'}. ${inventory ? 'You see its last known apps.' : 'Its apps appear here when it is back.'}`}
+            : `is ${state?.kind === 'offline' ? state.label.replace(/^[OS]/, (letter) => letter.toLowerCase()) : 'connecting'}. ${inventory ? 'You see its last known apps.' : 'Its apps appear here when it is back.'}`}
         </p>
         <Button onClick={() => void query?.refetch()}>Retry</Button>
       </div>

@@ -59,7 +59,7 @@ export function PairedAppTile({ app, paired, place }: { app: ClusterApp; paired:
           target={key}
           place={place}
           placeId={place ? app.server.id : undefined}
-          away={stale}
+          away={app.away}
         />
       </Link>
       {connects ? (

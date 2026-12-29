@@ -47,7 +47,17 @@ export {
 export type { HostHistorySelection, HostHistoryDevice, HostHistoryPoint, HostDeviceHistory } from './host-device-history.js';
 export type { HostProcess, HostProcesses } from './host-processes.js';
 export type { HostSensorStatus, HostTemperature, HostFan, HostGpu, HostSensors } from './host-sensors.js';
-export type { HostFilesystem, HostBattery, HostNetwork, HostDisk, HostTelemetry } from './host-telemetry.js';
+export type {
+  HostFilesystem,
+  HostBattery,
+  HostNetwork,
+  HostDisk,
+  HostHardware,
+  HostLoad,
+  HostMemoryHardware,
+  HostMemoryModule,
+  HostTelemetry,
+} from './host-telemetry.js';
 export { metricHistoryRanges, type MetricHistoryRange, type MetricSummary, type MetricHistoryPoint, type MetricHistory } from './metric-history.js';
 export type { SSE, Topic } from './sse.js';
 export {

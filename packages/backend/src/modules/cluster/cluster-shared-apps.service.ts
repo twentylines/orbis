@@ -24,7 +24,7 @@ import { PlatformAccessService } from '../platform-access/platform-access.servic
 import { clusterAppActions } from './cluster-app.schema';
 import { pairingId } from './cluster-certificate';
 import { type ClusterState, ClusterStateService, inCharge } from './cluster-state.service';
-import { ClusterNotCarriedOutException, privateAddress } from './cluster-transport';
+import { ClusterNotCarriedOutException, ClusterSuspendedException, privateAddress } from './cluster-transport';
 
 const minute = 60_000;
 /** The admin server is heard every minute. */
@@ -100,7 +100,7 @@ type Inventory = {
   addresses: Addresses;
   actions?: string[];
   omitted?: number;
-  offline?: { since?: number; quietFor?: number };
+  offline?: { since?: number; quietFor?: number; suspended?: boolean };
 };
 type Share = { version: 1; installed: unknown[]; omitted: number; addresses: Addresses; privateAccess?: object };
 const savedSchema = type({ version: '1', pairing: 'string', at: 'number', hash: 'string', inventory: 'object', 'privateAccess?': 'object' });
@@ -381,7 +381,11 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
       return {
         ...(last?.inventory ?? { installed: [], addresses: {} }),
         actions: [],
-        offline: { ...(last && { since: last.at }), quietFor: Date.now() - since },
+        offline: {
+          ...(last && { since: last.at }),
+          quietFor: Date.now() - since,
+          ...(error instanceof ClusterSuspendedException && { suspended: true }),
+        },
       };
     }
   }

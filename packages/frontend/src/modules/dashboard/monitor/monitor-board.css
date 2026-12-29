@@ -719,6 +719,51 @@ body[data-has-orbis-theme] .monitor-board .monitor-pick[aria-pressed="true"] {
   letter-spacing: -0.02em;
   line-height: 24px;
 }
+.monitor-about {
+  padding-block-end: 16px;
+}
+.monitor-about > .monitor-facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px 10px;
+  padding: 14px 16px 0;
+}
+.monitor-slots {
+  display: grid;
+  grid-template-columns: repeat(var(--slots), minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px 12px 0;
+  list-style: none;
+}
+.monitor-slots > li {
+  min-width: 0;
+  padding: 10px 14px 12px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
+}
+.monitor-slots b {
+  display: block;
+  font-size: 1.125rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 26px;
+}
+.monitor-slots small {
+  min-height: 18px;
+  overflow-wrap: anywhere;
+}
+.monitor-about > .monitor-facts dd {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.monitor-slots > [data-empty] {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--monitor-line);
+}
+.monitor-slots > [data-empty] b {
+  color: var(--desktop-muted);
+  font-weight: 500;
+}
 .monitor-board .monitor-group {
   margin: 8px 2px -2px;
   font-size: 0.9375rem;
@@ -728,6 +773,13 @@ body[data-has-orbis-theme] .monitor-board .monitor-pick[aria-pressed="true"] {
 }
 .monitor-stack > .monitor-group:first-child {
   margin-top: 4px;
+}
+.monitor-away {
+  display: grid;
+  place-items: center;
+  min-height: clamp(14rem, 50svh, 42rem);
+  font-size: 1.1rem;
+  font-weight: 650;
 }
 .monitor-note {
   margin: 12px 2px 0;
@@ -1233,13 +1285,29 @@ body[data-has-orbis-theme] .monitor-drive-values.orbis-dialog-content > .modal-b
     order: -1;
     height: 190px;
   }
+  .monitor-row[data-kind="charts"] > .monitor-tile[data-open]:has(> .monitor-wave) {
+    height: 292px;
+  }
+  .monitor-row[data-kind="charts"] > [data-open] > .monitor-tile-controls {
+    top: 72px;
+    inset-inline: 12px auto;
+  }
+  .monitor-row[data-kind="charts"] > [data-open]:has(> .monitor-wave) > .monitor-tile-details {
+    top: 122px;
+    flex-wrap: wrap;
+    gap: 2px 20px;
+  }
+  .monitor-row[data-kind="charts"] > [data-open] > .monitor-wave {
+    inset-block-start: 188px;
+  }
   .monitor-stack > .monitor-facts {
     grid-template-columns: 1fr 1fr;
   }
   .monitor-stack > .monitor-facts > :first-child:nth-last-child(odd) {
     grid-column: 1 / -1;
   }
-  .monitor-row-details > .monitor-facts {
+  :is(.monitor-row-details, .monitor-about) > .monitor-facts,
+  .monitor-slots {
     grid-template-columns: 1fr 1fr;
   }
   .monitor-cores {

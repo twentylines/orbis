@@ -530,12 +530,12 @@ export function CommandSearchDialog({
     .filter(({ entry, server }) => entry.info.available && appMatch(entry.info.name, `${server.name} ${entry.info.urn}`) > 0)
     .sort((a, b) => appMatch(b.entry.info.name) - appMatch(a.entry.info.name) || a.entry.info.name.localeCompare(b.entry.info.name))
     .slice(0, query || scope === 'apps' ? 24 : 0)
-    .map(({ key, entry, server, logoUrl, path, request, reason, stale }) => ({
+    .map(({ key, entry, server, logoUrl, path, request, reason, away }) => ({
       id: key,
       path,
       managePath: path,
       label: entry.info.name,
-      detail: (intent?.action !== 'manage' && reason) || `On ${server.name}${stale ? ', which is offline' : ''}`,
+      detail: (intent?.action !== 'manage' && reason) || `On ${server.name}${away ? `, which is ${away}` : ''}`,
       icon: <AppLogo urn={entry.info.urn} url={logoUrl} size={32} alt="" />,
       launch: intent?.action === 'manage' ? undefined : request,
     }));

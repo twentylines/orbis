@@ -5,6 +5,7 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useAppContext } from '@/context/app-context';
 import { useCluster } from '@/desktop/cluster';
 import { useDesktopDisplay } from '@/desktop/preferences';
+import { useServerStates } from '@/desktop/server-state';
 import { ServerStrip } from '@/desktop/server-strip';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useThemed } from '@/modules/themes/theme-box';
@@ -16,8 +17,8 @@ import { ago } from './lane-words';
 type Brief = { words: string; more?: string; bad?: boolean; away?: boolean };
 
 /** How the backups of one server are doing, in a few words. */
-export function briefOf(history: HistorySnapshot | undefined, failed: boolean): Brief {
-  if (failed) return { words: 'Offline', away: true };
+export function briefOf(history: HistorySnapshot | undefined, failed: boolean, suspended = false): Brief {
+  if (failed) return { words: suspended ? 'Suspended' : 'Offline', away: true };
   if (!history) return { words: 'Checking' };
   if (!history.available) return { words: 'Older Orbis' };
   const { run, restore, place, moments, locked, problem } = history;
@@ -45,6 +46,7 @@ export function LaneServers() {
   const themed = useThemed();
   const servers = data?.servers ?? [];
   const many = servers.length > 1 && Boolean(select);
+  const states = useServerStates(many && !themed ? servers : []);
   const histories = useQueries({
     queries: servers.map((server) => historyQuery(visible && operator && many && !themed, server.local ? undefined : server.id)),
   });
@@ -53,7 +55,7 @@ export function LaneServers() {
   return (
     <ServerStrip label="Server" index={servers.findIndex(({ id }) => id === selectedId)} count={servers.length} arrange={arrange(servers.length)}>
       {servers.map((server, at) => {
-        const { words, more, bad, away } = briefOf(histories[at]?.data, histories[at]?.isError === true);
+        const { words, more, bad, away } = briefOf(histories[at]?.data, histories[at]?.isError === true, states[at]?.label === 'Suspended');
         const name = server.local ? preferences.serverName : server.name;
         const chosen = server.id === selectedId;
         return (
