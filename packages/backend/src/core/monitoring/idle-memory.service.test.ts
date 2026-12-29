@@ -8,12 +8,14 @@ const service = (idle: { value: boolean }) =>
   new IdleMemoryService({ isIdleFor: (time: number) => idle.value && time === MINUTE } as unknown as MonitoringActivityService);
 
 describe('IdleMemoryService', () => {
-  it('tidies once when quiet, then only after the memory has grown', () => {
+  it('tidies once when quiet, then after the memory has grown or a quarter of an hour later', () => {
     const memory = service({ value: true });
     expect(memory.tidy(0)).toBe(true);
     const kept = process.memoryUsage().heapTotal;
     expect(memory.tidy(MINUTE, kept)).toBe(false);
-    expect(memory.tidy(2 * MINUTE, kept + 20 * MB)).toBe(true);
+    expect(memory.tidy(2 * MINUTE, kept + 200 * MB)).toBe(true);
+    expect(memory.tidy(16 * MINUTE, 0)).toBe(false);
+    expect(memory.tidy(17 * MINUTE, 0)).toBe(true);
   });
 
   it('interrupts a server in use at most every quarter of an hour', () => {

@@ -650,8 +650,11 @@ impl Installer<'_> {
         selinux: bool,
     ) -> io::Result<Part> {
         let security = old.as_ref().and_then(|old| service_security(old, selinux));
+        let (pile, usual) = containers::PROXY_PILE;
+        let piles_up = |old: &Value| name == PROXY && !containers::has_setting(old, pile);
         let as_wanted = |old: &Value| {
             old["Image"] == image["Id"]
+                && !piles_up(old)
                 && !containers::logs_forever(old)
                 && !(containers::is_restless(old) && self.docker.checks_slow_down())
         };
@@ -670,6 +673,8 @@ impl Installer<'_> {
                 ("ORBIS_INSTALLER_TRANSACTION", None),
                 ("ORBIS_INSTALLER_PHASE", None),
             ]
+        } else if old.as_ref().is_none_or(piles_up) && name == PROXY {
+            vec![(pile, Some(usual.to_owned()))]
         } else {
             Vec::new()
         };

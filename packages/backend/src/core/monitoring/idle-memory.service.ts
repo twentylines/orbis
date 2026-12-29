@@ -14,7 +14,7 @@ export class IdleMemoryService implements OnApplicationBootstrap, OnModuleDestro
   private timer?: ReturnType<typeof setInterval>;
   private collect?: Collect;
   private keptAfterLast = 0;
-  private lastAt = 0;
+  private lastAt = Number.NEGATIVE_INFINITY;
 
   constructor(private readonly activity: MonitoringActivityService) {}
 
@@ -29,8 +29,8 @@ export class IdleMemoryService implements OnApplicationBootstrap, OnModuleDestro
 
   tidy(now = Date.now(), held = process.memoryUsage().heapTotal) {
     const grown = held - this.keptAfterLast;
-    const quiet = this.activity.isIdleFor(MINUTE);
-    if (quiet ? grown < 6 * MB : grown < 16 * MB || now - this.lastAt < 15 * MINUTE) return false;
+    const due = now - this.lastAt >= 15 * MINUTE;
+    if (this.activity.isIdleFor(MINUTE) ? !due && grown < 6 * MB : !due || grown < 16 * MB) return false;
     this.collect ??= collector();
     this.collect({ type: 'major', execution: 'sync', flavor: 'last-resort' });
     this.keptAfterLast = process.memoryUsage().heapTotal;

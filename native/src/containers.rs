@@ -246,6 +246,14 @@ pub fn logs_forever(container: &Value) -> bool {
     logs["Type"] == "json-file" && logs["Config"]["max-size"].is_null()
 }
 
+/// How much finished work the proxy piles up before it clears it away, in percent of what it needs. It would wait for
+/// as much again.
+pub const PROXY_PILE: (&str, &str) = ("GOGC", "25");
+
+pub fn has_setting(container: &Value, key: &str) -> bool {
+    container["Config"]["Env"].texts().any(|one| name(one) == key)
+}
+
 fn limit_logs(body: &mut Value, usual: impl FnOnce() -> Option<String>) {
     if body["HostConfig"]["LogConfig"]["Type"]
         .as_str()
