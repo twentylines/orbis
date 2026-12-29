@@ -34,7 +34,7 @@ export function GpuReadings({
             {stale
               ? 'Last reported readings'
               : data?.available
-                ? 'Hardware sample · every 30 seconds'
+                ? 'Hardware sample · every 10 seconds'
                 : data
                   ? 'Hardware readings unavailable'
                   : 'Reading hardware…'}
@@ -42,7 +42,7 @@ export function GpuReadings({
         </header>
       )}
       {renderLiveChart && gpus.some((gpu) => gpu.utilizationPercent !== null) ? (
-        <p className="monitor-processor-caption">Last 60 seconds · one GPU sample every 30 seconds. Gaps mean missing readings.</p>
+        <p className="monitor-processor-caption">Last 60 seconds · one GPU sample every 10 seconds. Gaps mean missing readings.</p>
       ) : null}
       {stale ? (
         <p part="notice" data-level="warning" className="monitor-resource-note">

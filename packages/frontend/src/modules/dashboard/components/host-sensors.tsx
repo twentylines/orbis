@@ -63,7 +63,7 @@ export const HostSensorsView = memo(function HostSensorsView() {
           Hardware sensors
         </h2>
         <span part="status" className="host-sensors-state" data-stale={stale}>
-          {ready ? (stale ? 'Readings delayed' : 'Updates every 30 seconds') : 'Temperatures, fans and GPUs'}
+          {ready ? (stale ? 'Readings delayed' : 'Updates every 10 seconds') : 'Temperatures, fans and GPUs'}
         </span>
       </header>
       {query.isPending ? (

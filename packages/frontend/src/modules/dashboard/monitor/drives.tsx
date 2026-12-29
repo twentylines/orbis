@@ -47,7 +47,8 @@ export function Drives() {
   const health = useDriveHealth();
   const { path, visible, server, user, query, data, delayed } = health;
   const [chosen, setChosen] = useState<string | null>(null);
-  const drives = data?.drives ?? [];
+  // A virtual disk has nothing to say.
+  const drives = [...(data?.drives ?? [])].sort((left, right) => Number(left.health === 'unavailable') - Number(right.health === 'unavailable'));
   const drive = drives.find(({ id }) => id === chosen) ?? drives.find(bad) ?? drives[0];
   const missing = query.data?.available === false ? query.data : null;
   const tools = query.data?.toolsMissing === true;

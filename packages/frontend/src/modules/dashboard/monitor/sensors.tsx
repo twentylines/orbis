@@ -92,7 +92,7 @@ function Readings({ board, data, late }: { board: Board; data: Extract<HostSenso
   );
   const line = (id: string, max: number, min: number, hot = false) => {
     const points = sensorTrail(board.sensorPath, data, id);
-    if (points.length < 2) return <small className="monitor-pane-note monitor-first">The line starts with the next reading</small>;
+    if (points.length < 2) return <small className="monitor-pane-note monitor-first">First reading</small>;
     return (
       <Wave
         lines={[{ key: 'line', label: nameOf(id), color: hot ? alarm : accent, fill: true, points }]}

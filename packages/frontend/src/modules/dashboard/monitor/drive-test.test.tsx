@@ -84,6 +84,14 @@ test('a running test can be stopped', () => {
   expect(mutate.mock.calls[0]?.[0]).toMatchObject({ kind: 'abort' });
 });
 
+test('a disk that says nothing stands last', () => {
+  const disk = { ...drive, id: 'virtual', model: 'Virtual disk', health: 'unavailable' };
+  const data = { available: true, sampledAt: drive.sampledAt, drives: [disk, drive] };
+  show({}, { data });
+  const picks = screen.getAllByRole('button', { pressed: true });
+  expect(picks[0]?.textContent).toContain('Exos 1');
+});
+
 test('no test where it is not possible or not allowed', () => {
   show({ selfTest: { ...drive.selfTest, supported: false } });
   expect(screen.queryByRole('button', { name: 'Test drive' })).toBeNull();

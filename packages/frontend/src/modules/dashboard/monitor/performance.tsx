@@ -275,7 +275,7 @@ function Graphics({ board, gpus }: { board: Board; gpus: HostGpu[] }) {
             view={sensorView(points)}
             max={100}
             empty={gpu.note ?? 'The driver does not report how busy it is'}
-            trouble={points.length === 1 ? 'The line starts with the next reading' : null}
+            trouble={points.length === 1 ? 'First reading' : null}
           />
         </section>
         <Facts

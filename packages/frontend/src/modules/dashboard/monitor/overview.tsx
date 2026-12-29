@@ -82,7 +82,7 @@ export function Overview({ board }: { board: Board }) {
                 max={limit ? limit + (limit - 30) * 0.32 : 110}
                 limit={limitOf(sensor)}
               />
-              {heat.length < 2 ? <small className="monitor-pane-note monitor-first">The line starts with the next reading</small> : null}
+              {heat.length < 2 ? <small className="monitor-pane-note monitor-first">First reading</small> : null}
             </>
           ) : null}
         </>
