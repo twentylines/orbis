@@ -159,6 +159,13 @@ impl System {
     }
 }
 
+/// Drive health needs only this one package, not the service that updates a system.
+fn without_service(mut command: Vec<String>) -> Vec<String> {
+    command.pop();
+    command.push(SMART.to_owned());
+    command
+}
+
 /// Which kind of system this is, for the few things that are named differently on each.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Family {
@@ -646,18 +653,28 @@ impl Packages {
         let tried = self.state.join("drive-tools-tried");
         let recent = fs::metadata(&tried).and_then(|info| info.modified()).ok();
         let recent = recent.and_then(|at| at.elapsed().ok());
-        if recent.is_some_and(|age| age.as_secs() < 86_400) || fs::write(&tried, "").is_err() {
+        if recent.is_some_and(|age| age.as_secs() < 86_400) || self.busy() || fs::write(&tried, "").is_err() {
             return;
         }
         let own = std::sync::Arc::clone(self);
         std::thread::spawn(move || {
-            let begun = own
-                .review_smart()
-                .and_then(|plan| own.apply(plan["planId"].text(), Some("smart-tools")));
+            let begun = own.install_drive_tools();
             if let Err(error) = begun {
                 eprintln!("The drive tools could not be installed: {error}");
             }
         });
+    }
+
+    fn install_drive_tools(&self) -> io::Result<Value> {
+        if System::read().missing_tool().is_none() {
+            let plan = self.review_smart()?;
+            return self.apply(plan["planId"].text(), Some("smart-tools"));
+        }
+        let _guard = self.guard();
+        self.require_free()?;
+        self.start(json!({
+            "id": crate::guard::identifier(), "kind": "smart-tools", "message": "Installing smartmontools.",
+        }))
     }
 
     fn start(&self, mut job: Value) -> io::Result<Value> {
@@ -820,6 +837,10 @@ impl Packages {
                     Ok("Package lists refreshed.")
                 }
             },
+            Some("smart-tools") if let Some(command) = system.missing_tool() => {
+                self.run(&[without_service(command)], log, job)?;
+                Ok("System packages installed.")
+            }
             kind => {
                 let smart = kind == Some("smart-tools");
                 let plan = self.read(&format!("package-plan-{id}.json"));
@@ -1107,6 +1128,14 @@ mod tests {
         assert!(ask("mageia", "", kit()).unwrap().contains("by itself"));
         let missing = "Install PackageKit to update this system from Orbis.";
         assert_eq!(ask("fedora", "", Err(refuse(missing))).as_deref(), Some(missing));
+    }
+
+    #[test]
+    fn the_drive_tool_needs_no_update_service() {
+        for (system, last) in [("ID=fedora", "install"), ("ID=arch", "--"), ("ID=opensuse-leap", "--")] {
+            let command = without_service(System::parse(system).setup_command().unwrap());
+            assert_eq!(command[command.len() - 2..], [last, SMART]);
+        }
     }
 
     #[test]

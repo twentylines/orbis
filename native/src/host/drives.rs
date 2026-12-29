@@ -34,6 +34,7 @@ const LOGS: Duration = Duration::from_secs(30 * 60);
 
 #[derive(Default)]
 struct State {
+    missing: bool,
     targets: HashMap<String, Target>,
     last: Vec<Value>,
     /// Everything a drive said, by its device.
@@ -307,8 +308,11 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
         Some(able) => able && (!old || device.starts_with("/dev/nvme")),
         None => !old && operation.is_number(),
     };
+    // A SAS drive that never tested itself says nothing about it. One that cannot sets a bit.
     let scsi_supported = data["device"]["protocol"] == "SCSI"
-        && (!scsi.is_empty() || number(&data["scsi_extended_self_test_seconds"], 1.0, SAFE as f64).is_number());
+        && (!scsi.is_empty()
+            || number(&data["scsi_extended_self_test_seconds"], 1.0, SAFE as f64).is_number()
+            || (reported && code & 7 == 0));
     let supported = stable && (ata["capabilities"]["self_tests_supported"] == true || nvme_supported || scsi_supported);
     let done = number(&nvme_test["current_self_test_completion_percent"], 0.0, 100.0);
     let remaining =
@@ -358,6 +362,11 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
         })
         .collect();
 
+    let last = tests.iter().find_map(|test| test["passed"].as_bool());
+    if last == Some(false) && code & 128 == 0 {
+        reasons.push("The last completed self-test failed.".to_owned());
+    }
+
     let log = &data["ata_smart_error_log"];
     let (extended, summary) = (&log["extended"], &log["summary"]);
     let mut errors: Vec<Value> = first(&[&extended["table"], &summary["table"]])
@@ -402,8 +411,10 @@ fn describe(data: &Value, device: &str, at: &str) -> Value {
         }
     }
     reasons.truncate(12);
-    let model = told(&data["model_name"], &data["product"]);
-    let firmware = text(&data["firmware_version"], "", 128);
+    let model = told(&data["scsi_model_name"], &data["product"]);
+    let model = told(&data["model_name"], model);
+    let revision = told(&data["scsi_revision"], &data["revision"]);
+    let firmware = text(told(&data["firmware_version"], revision), "", 128);
     let blocks = |value: &Value| {
         value
             .as_u64()
@@ -584,6 +595,66 @@ fn tool() -> Option<&'static str> {
     })
 }
 
+/// Before 7.3 smartctl refuses the second number and with it the whole call. It also tells the tests of a SAS drive
+/// only in its text.
+fn older(arguments: &[&str], answer: &Value) -> Option<Vec<String>> {
+    let refused = answer["smartctl"]["exit_status"] == 1
+        && answer["smartctl"]["messages"].each().any(|message| {
+            message["string"]
+                .as_str()
+                .is_some_and(|text| text.contains("INVALID ARGUMENT TO -n"))
+        });
+    let mut simple: Vec<String> = arguments.iter().map(|&argument| argument.to_owned()).collect();
+    let at = simple
+        .iter()
+        .position(|argument| argument == AWAKE[2])
+        .filter(|_| refused)?;
+    simple[at] = "standby,3".into();
+    simple.push("--json=o".into());
+    Some(simple)
+}
+
+fn told_in_text(data: &mut Value) {
+    let lines = data["smartctl"]["output"].take();
+    let rows: Vec<Value> = lines.texts().filter_map(scsi_test).take(20).collect();
+    if data["device"]["protocol"] == "SCSI" && data["scsi_self_test_0"].is_null() {
+        for (at, row) in rows.into_iter().enumerate() {
+            data[format!("scsi_self_test_{at}")] = row;
+        }
+    }
+}
+
+/// `# 1  Background short  Failed in segment -->       -    1234                 - [-   -    -]`
+fn scsi_test(line: &str) -> Option<Value> {
+    const RESULTS: [(&str, u8); 9] = [
+        ("Completed", 0),
+        ("Aborted (by user command)", 1),
+        ("Aborted (device reset ?)", 2),
+        ("Unknown error, incomplete", 3),
+        ("Completed, segment failed", 4),
+        ("Failed in first segment", 5),
+        ("Failed in second segment", 6),
+        ("Failed in segment", 7),
+        ("Self test in progress", 15),
+    ];
+    let row = line.strip_prefix('#')?.trim_start().split_once("  ")?.1;
+    let (kind, rest) = (row.get(..16)?.trim(), row.get(16..)?.trim_start());
+    let (text, value) = RESULTS
+        .into_iter()
+        .filter(|(text, _)| rest.starts_with(text))
+        .max_by_key(|(text, _)| text.len())?;
+    let hours = rest[text.len()..]
+        .split('[')
+        .next()?
+        .split_whitespace()
+        .rev()
+        .nth(1)
+        .and_then(|hours| hours.parse::<u32>().ok());
+    Some(json!({
+        "code": { "string": kind }, "result": { "value": value, "string": text }, "power_on_time": { "hours": hours },
+    }))
+}
+
 fn smartctl(arguments: &[&str]) -> io::Result<Value> {
     let program = tool().ok_or(io::ErrorKind::NotFound)?;
     let device = arguments.last().filter(|last| last.starts_with("/dev/"));
@@ -594,8 +665,15 @@ fn smartctl(arguments: &[&str]) -> io::Result<Value> {
         return Err(io::ErrorKind::NotFound.into());
     }
     // The exit status only repeats what the answer says.
-    let answer = crate::command::output(program, arguments, ANSWER, Duration::from_secs(10))?;
-    let mut value: Value = serde_json::from_slice(&answer.text)?;
+    let ask = |arguments: &[&str]| -> io::Result<Value> {
+        let answer = crate::command::output(program, arguments, ANSWER, Duration::from_secs(10))?;
+        Ok(serde_json::from_slice(&answer.text)?)
+    };
+    let mut value = ask(arguments)?;
+    if let Some(simple) = older(arguments, &value) {
+        value = ask(&simple.iter().map(String::as_str).collect::<Vec<_>>())?;
+    }
+    told_in_text(&mut value);
     if value["device"]["protocol"] == "NVMe"
         && arguments.iter().any(|argument| matches!(*argument, "-x" | "-c"))
         && let Some(device) = device
@@ -719,7 +797,7 @@ impl Drives {
             return Ok((data, before.to_owned()));
         }
         let data = read(driver)?;
-        let vendor = plain(&data["vendor"]).to_lowercase();
+        let vendor = plain(told(&data["scsi_vendor"], &data["vendor"])).to_lowercase();
         let virtual_disk = ["qemu", "vmware", "virtio"].iter().any(|name| vendor.starts_with(name));
         let silent = !given(&data["smart_status"]) && !given(&data["power_mode"]) && !virtual_disk;
         if driver == "scsi" && matches!(code(&data), Some(0 | 4)) && silent {
@@ -920,7 +998,11 @@ impl Drives {
             let reason = "This server reports no drives.";
             return json!({ "available": false, "reason": reason });
         }
-        let state = self.state();
+        let mut state = self.state();
+        // Without the tool the last reading said nothing about these drives.
+        if std::mem::replace(&mut state.missing, missing) && !missing {
+            self.sample.expire();
+        }
         let testing = state.last.iter().any(|row| row["selfTest"]["running"] == true);
         let busy = state.busy;
         drop(state);
@@ -985,7 +1067,7 @@ impl Drives {
         if !connected {
             return Err(refuse("The selected drive is no longer connected."));
         }
-        let about = (self.command)(&["-j", "-i", "-H", "-c", "-l", "selftest", "-d", driver, device])?;
+        let about = (self.command)(&["--json=o", "-i", "-H", "-c", "-l", "selftest", "-d", driver, device])?;
         let now = describe(&about, device, "");
         let running = now["selfTest"]["running"] == true;
         if now["id"] != id || now["selfTest"]["supported"] != true || now["health"] == "unavailable" {
@@ -1162,6 +1244,38 @@ mod tests {
     }
 
     #[test]
+    fn asks_an_older_smartctl_in_its_own_words() {
+        let refusal = |text: &str| json!({ "smartctl": { "exit_status": 1, "messages": [{ "string": text }] } });
+        let asked = ["-j", "-n", "standby,3,5", "-i", "/dev/sda"];
+        let old = refusal("=======> INVALID ARGUMENT TO -n: standby,3,5");
+        assert_eq!(
+            older(&asked, &old).unwrap(),
+            ["-j", "-n", "standby,3", "-i", "/dev/sda", "--json=o"]
+        );
+        assert!(older(&["-j", "--scan"], &old).is_none());
+        assert!(older(&asked, &refusal("/dev/sda: Unable to detect device type")).is_none());
+        assert!(older(&asked, &json!({ "smartctl": { "exit_status": 0 } })).is_none());
+
+        let mut sas = json!({ "device": { "protocol": "SCSI" }, "smartctl": { "output": [
+            "Num  Test              Status                 segment  LifeTime  LBA_first_err [SK ASC ASQ]",
+            "# 1  Background long   Self test in progress ...   -     NOW                 - [-   -    -]",
+            "# 2  Background short  Failed in segment -->       3    1234            0x1f00 [0x3 0x11 0x0]",
+            "#10  Background short  Completed                   -     812                 - [-   -    -]",
+        ] } });
+        told_in_text(&mut sas);
+        assert_eq!(sas["scsi_self_test_0"]["result"]["value"], 15);
+        assert_eq!(
+            sas["scsi_self_test_1"],
+            json!({
+                "code": { "string": "Background short" }, "result": { "value": 7, "string": "Failed in segment" },
+                "power_on_time": { "hours": 1234 },
+            })
+        );
+        assert_eq!(sas["scsi_self_test_2"]["power_on_time"]["hours"], 812);
+        assert!(sas["smartctl"]["output"].is_null());
+    }
+
+    #[test]
     fn offers_a_test_to_every_drive_that_can_do_one() {
         let supported = |data: &Value, device: &str| describe(data, device, "")["selfTest"]["supported"] == true;
         let mut drive = nvme("A");
@@ -1178,9 +1292,12 @@ mod tests {
 
         let mut sas = json!({
             "scsi_model_name": "ST4000NM", "serial_number": "B", "device": { "protocol": "SCSI" },
-            "smartctl": { "exit_status": 0 }, "smart_status": { "passed": true },
+            "smartctl": { "exit_status": 4 }, "smart_status": { "passed": true },
         });
         assert!(!supported(&sas, "/dev/sda"));
+        sas["smartctl"]["exit_status"] = 0.into();
+        assert!(supported(&sas, "/dev/sda"), "it never tested itself");
+        sas["smartctl"]["exit_status"] = 4.into();
         sas["scsi_extended_self_test_seconds"] = 26_000.into();
         assert!(supported(&sas, "/dev/sda"));
         sas["scsi_self_test_0"] = json!({ "code": { "string": "Background short" }, "result": { "value": 15 } });
@@ -1194,6 +1311,12 @@ mod tests {
             row["tests"],
             json!([{ "type": "Background long", "status": "Completed", "passed": true, "hours": 812 }])
         );
+        assert_eq!(row["model"], "ST4000NM");
+        sas["smartctl"]["exit_status"] = 0.into();
+        sas["scsi_self_test_0"]["result"] = json!({ "value": 7, "string": "Failed in segment" });
+        let row = describe(&sas, "/dev/sda", "");
+        assert_eq!(row["health"], "warning");
+        assert_eq!(row["reasons"], json!(["The last completed self-test failed."]));
     }
 
     #[test]
