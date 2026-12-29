@@ -250,7 +250,12 @@ export class DockerComposeBuilder {
 
     if (service.network_mode) {
       serviceCopy.networks = {} as NormalizedComposeService['networks'];
-      if (service.network_mode === 'host' && serviceCopy.ports?.length) serviceCopy['x-orbis-host-ports'] = serviceCopy.ports;
+      // A service that only the user put on the host network has its own idea of its port.
+      if (service.network_mode === 'host') {
+        const web = xruntipiParams.is_main && xruntipiParams.internal_port;
+        const ports = [...(serviceCopy.ports ?? []), ...(web ? [String(web)] : [])];
+        if (ports.length) serviceCopy['x-orbis-host-ports'] = ports;
+      }
       serviceCopy.ports = [];
     } else {
       if (hasMultipleServices) {

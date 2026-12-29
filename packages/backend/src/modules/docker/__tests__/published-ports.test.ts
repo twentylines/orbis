@@ -42,7 +42,7 @@ it.each([
 ])('explains a late port refusal %s', (text) => expect(portInUse(text)).toBe('Port 53 is already in use.'));
 
 it('respects host network service declarations and pending ranges', () => {
-  const ports = publishedPorts({ services: { host: { network_mode: 'host', labels: { 'orbis.web-port': '9000' } } } });
+  const ports = publishedPorts({ services: { host: { network_mode: 'host', 'x-orbis-host-ports': ['9000'] } } });
   expect(ports.map((port) => port.port)).toEqual([9000]);
   expect(nextPort(8080, [], [{ ...tcp, port: 8081, end: 8084 }])).toBe(8085);
 });
@@ -105,4 +105,9 @@ it('handles dual stack and canonical addresses without inventing host sidecar po
   expect(overlaps({ ...tcp, address: '::' }, { ...tcp, address: '192.0.2.1' })).toBe(true);
   expect(overlaps({ ...tcp, address: '2001:0db8::1' }, { ...tcp, address: '2001:db8::1' })).toBe(true);
   expect(publishedPorts({ services: { metrics: { network_mode: 'host' } } })).toEqual([]);
+});
+
+it('does not guess the port of an app that the user put on the host network', () => {
+  const changed = { network_mode: 'host', ports: [], labels: { 'orbis.web-port': '80' } };
+  expect(publishedPorts({ services: { adguard: changed } })).toEqual([]);
 });

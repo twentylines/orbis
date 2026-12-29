@@ -23,10 +23,8 @@ export function publishedPorts(compose: unknown): Binding[] {
     const host = service.network_mode === 'host';
     const entries = Array.isArray(service.ports) ? [...service.ports] : [];
     if (host) {
-      const main = isRecord(service.labels) && service.labels['orbis.web-port'];
       if (Array.isArray(service['x-orbis-host-ports'])) entries.push(...service['x-orbis-host-ports']);
       if (Array.isArray(service.expose)) entries.push(...service.expose);
-      if (main) entries.push(main);
     }
     for (const entry of entries) {
       const match =

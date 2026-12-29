@@ -755,6 +755,7 @@ volumes:
       expect(result.services.web.ports).toEqual([]);
       const ports = publishedPorts(result);
       expect(ports).toContainEqual(expect.objectContaining({ address: '', protocol: 'udp', port: 53, end: 53 }));
+      expect(ports).toContainEqual(expect.objectContaining({ protocol: 'tcp', port: 80 }));
       expect(ports.some((p) => p.port === 1053 || p.port === 8080)).toBe(false);
     });
   });
