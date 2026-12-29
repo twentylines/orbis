@@ -167,7 +167,13 @@ describe('passkey HTTP boundaries and cookies', () => {
       ).status,
     ).toBe(400);
     const listed = await request(app.getHttpServer()).get('/api/auth/passkeys').set('Host', 'orbis.example.test').set('Cookie', session);
-    expect(listed.body.credentials[0]).toEqual({ id: key.id, name: 'Laptop', createdAt: expect.any(Number), lastUsedAt: expect.any(Number) });
+    expect(listed.body.credentials[0]).toEqual({
+      id: key.id,
+      name: 'Laptop',
+      createdAt: expect.any(Number),
+      lastUsedAt: expect.any(Number),
+      host: 'orbis.example.test',
+    });
     expect(JSON.stringify(listed.body)).not.toContain('publicKey');
   });
   it('returns a full passkey session for a TOTP-enabled account and keeps TOTP proof for removal', async () => {

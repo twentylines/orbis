@@ -3,7 +3,13 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import type { LoginDto } from '@/api-client';
 import type { PublicKeyCredentialCreationOptionsJSON, PublicKeyCredentialRequestOptionsJSON } from '@simplewebauthn/browser';
 
-export type PasskeyCredential = { id: string; name: string; createdAt: number; lastUsedAt: number | null };
+export type PasskeyCredential = {
+  id: string;
+  name: string;
+  createdAt: number;
+  lastUsedAt: number | null /** The only address it works on. */;
+  host?: string;
+};
 export type PasskeyAvailability = { available: boolean; reason?: string };
 export type PasskeyPolicy = { requireTotpAfterPasskey: boolean; totpEnabled: boolean };
 export type PasskeyList = PasskeyAvailability & { credentials: PasskeyCredential[]; policy: PasskeyPolicy };

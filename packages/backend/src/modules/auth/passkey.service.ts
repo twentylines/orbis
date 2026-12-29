@@ -198,7 +198,13 @@ export class PasskeyService {
       if (!user) throw new UnauthorizedException();
       return {
         ...availability,
-        credentials: (state.users[userId]?.credentials ?? []).map(({ id, name, createdAt, lastUsedAt }) => ({ id, name, createdAt, lastUsedAt })),
+        credentials: (state.users[userId]?.credentials ?? []).map(({ id, name, createdAt, lastUsedAt, rpID }) => ({
+          id,
+          name,
+          createdAt,
+          lastUsedAt,
+          host: rpID,
+        })),
         policy: accountPolicy(state.users[userId], user),
       };
     } catch {

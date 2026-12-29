@@ -154,9 +154,11 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
           icon={<IconFingerprint size={22} aria-hidden="true" />}
           label={credential.name}
           detail={
-            credential.lastUsedAt
-              ? `Last used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
-              : `Added ${new Date(credential.createdAt).toLocaleDateString()}`
+            credential.host && credential.host !== window.location.hostname
+              ? `Works on ${credential.host}`
+              : credential.lastUsedAt
+                ? `Last used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
+                : `Added ${new Date(credential.createdAt).toLocaleDateString()}`
           }
         >
           <Button
