@@ -383,9 +383,7 @@ function Processes({ sort, search, setMany }: { sort: ResourceMetric; search: st
     queryFn: ({ signal }) => readJson(path, signal, 'Unable to read host processes'),
     enabled: visible,
     refetchInterval: ({ state: { data } }) =>
-      (data?.available === false && data.reason === 'Collecting process readings.') || (data?.available && data.readable > 0 && data.compared === 0)
-        ? 2000
-        : 10_000,
+      data?.available === false && data.reason !== 'Collecting process readings.' ? 10_000 : data?.available && data.compared ? 2000 : 1000,
     refetchIntervalInBackground: false,
   });
   const ready = query.data?.available ? query.data : null;
@@ -393,7 +391,7 @@ function Processes({ sort, search, setMany }: { sort: ResourceMetric; search: st
   useEffect(() => {
     if (ready?.compared && ready.byCpu.length) setCompared(ready);
   }, [ready]);
-  const rows = (sort === 'cpuPercent' ? (ready?.byCpu.length ? ready : compared)?.byCpu : ready?.byMemory) ?? [];
+  const rows = (sort === 'cpuPercent' ? (ready?.byCpu.length ? ready : compared)?.byCpu : undefined) ?? ready?.byMemory ?? [];
   const match = createSearchMatcher(search);
   const list = useRef<HTMLUListElement | null>(null);
   const ranking = useResourceRanking(

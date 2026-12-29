@@ -135,7 +135,7 @@ export function warm(sensor: HostTemperature | null | undefined) {
 }
 export function limitOf(sensor: HostTemperature | null | undefined) {
   const value = sensor ? temperatureLimit(sensor) : null;
-  return value === null ? undefined : { value, label: `${sensor?.criticalCelsius ? 'max' : 'high'} ${Math.round(value)} °C` };
+  return value === null ? undefined : { value, label: `limit ${Math.round(value)} °C` };
 }
 
 /** Keeps a reading that only wavers, so that words made of it do not change every second. */

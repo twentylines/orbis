@@ -97,9 +97,6 @@ export function SmartToolsInstaller({
     <div className="drive-health-smart-tools">
       {missing ? (
         <>
-          <p>
-            smartmontools reads the health information built into physical drives. Orbis checks the official distribution package before installation.
-          </p>
           <div className="drive-health-actions">
             <button
               part="button"
@@ -114,22 +111,20 @@ export function SmartToolsInstaller({
                 review.mutate();
               }}
             >
-              {installing ? 'Installing smartmontools…' : 'Install smartmontools'}
+              {installing ? 'Installing drive tools' : 'Install drive tools'}
             </button>
           </div>
         </>
       ) : null}
       {installing ? (
         <output part="status" data-status="busy" className="drive-health-tool-status">
-          Installing smartmontools. Drive health will refresh when installation finishes.
+          Installing drive tools
         </output>
       ) : null}
       {job?.kind === 'smart-tools' && ['failed', 'interrupted'].includes(job.state) ? (
         <p part="notice" data-level="warning" role="alert" className="drive-health-tool-status" data-tone="warning">
           Drive tools weren’t installed.{' '}
-          {serverId ? (
-            'Check Updates on the selected server.'
-          ) : (
+          {serverId ? null : (
             <Link part="link" to="/updates">
               Review system updates
             </Link>
@@ -138,7 +133,7 @@ export function SmartToolsInstaller({
       ) : null}
       {blocked && !installing && job?.kind !== 'smart-tools' ? (
         <p part="notice" data-level="warning" className="drive-health-tool-status" data-tone="warning">
-          Drive tools will be available to install when system updates finish.
+          Waiting for the system updates
         </p>
       ) : null}
       {requested && !installing ? (
@@ -159,10 +154,9 @@ export function SmartToolsInstaller({
       >
         <PressedDialogContent kind="question" size="sm" closeDisabled={waiting} className="drive-health-confirmation-dialog">
           <DialogHeader>
-            <DialogTitle>Install SMART tools?</DialogTitle>
+            <DialogTitle>Install drive tools?</DialogTitle>
           </DialogHeader>
           <DialogDescription className="drive-health-tool-review">
-            <p>Install smartmontools and its required dependencies from the trusted distribution repositories.</p>
             {plan ? (
               <ul part="list">
                 {plan.selected.map((item) => (

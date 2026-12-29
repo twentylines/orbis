@@ -708,7 +708,7 @@ function UpdatesPage() {
           ) : null}
           {!other && apps.isError ? (
             <p part="notice" data-level="error" role="alert">
-              Application updates could not be checked. Try again from Applications.
+              Application updates could not be checked
             </p>
           ) : null}
           {!other && appTasksUnresolved && appTasks.isError ? (

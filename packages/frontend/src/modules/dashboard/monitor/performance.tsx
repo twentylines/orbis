@@ -1,5 +1,4 @@
 import { IconCpu } from '@tabler/icons-react';
-import { useState } from 'react';
 import type { HostGpu, HostSensors } from '@runtipi/common/schemas';
 import { chipName } from '@/desktop/server-cards';
 import { hostCpuPercent } from '@/desktop/telemetry';
@@ -302,7 +301,6 @@ export function Performance({ board, resource, onResource }: { board: Board; res
   const main = (ready?.filesystems.length ? ready.filesystems : sample?.filesystems)?.find(({ mount }) => mount === '/') ?? sample?.filesystems[0];
   const space = usagePercent(main?.usedBytes ?? null, main?.sizeBytes ?? null);
   const cpu = hostCpuPercent(sample?.cpu);
-  const [first] = useState(shown);
   return (
     <>
       <Picks label="What to watch" value={shown} onChange={(key) => onResource(key as Resource)}>
@@ -316,7 +314,7 @@ export function Performance({ board, resource, onResource }: { board: Board; res
             : []),
         ]}
       </Picks>
-      <div key={shown} className="monitor-stack" data-enters={shown !== first || undefined}>
+      <div key={shown} className="monitor-stack">
         {shown === 'cpu' ? (
           <Processor board={board} />
         ) : shown === 'memory' ? (

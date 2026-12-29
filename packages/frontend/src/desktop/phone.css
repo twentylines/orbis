@@ -31,7 +31,7 @@
     padding-block-end: 0;
   }
   .desktop .desktop-route-page .desktop-window-content {
-    padding-bottom: calc(var(--orbis-dock-height, 56px) + var(--orbis-dock-bottom) + 14px + var(--orbis-viewport-lift, 0px));
+    padding-bottom: calc(var(--orbis-dock-room) + var(--orbis-viewport-lift, 0px));
   }
   /* The shorter title needs scrolling rows gone before they reach it. */
   :root[data-orbis-header-glass="true"] .desktop .desktop-route-page[data-header-internal-scroll] .desktop-page-heading + .desktop-window-content {
@@ -45,7 +45,7 @@
   }
 
   .desktop .desktop-main:has(> .desktop-view-home .workspace-grid) {
-    padding-bottom: calc(var(--orbis-dock-height, 56px) + var(--orbis-dock-bottom) + 14px);
+    padding-bottom: var(--orbis-dock-room);
   }
   .desktop .desktop-view-home .workspace {
     padding-inline: 0;

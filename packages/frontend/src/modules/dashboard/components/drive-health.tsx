@@ -110,12 +110,16 @@ export function useDriveHealth() {
     enabled: visible,
     refetchInterval: (query) =>
       query.state.data?.available
-        ? query.state.data.stale || query.state.data.drives.some((drive) => drive.selfTest.running)
-          ? 10_000
-          : 30_000
+        ? query.state.data.stale || query.state.data.complete === false
+          ? 2000
+          : query.state.data.toolsMissing || query.state.data.drives.some((drive) => drive.selfTest.running)
+            ? 5000
+            : 30_000
         : query.state.data?.reason === 'Collecting drive health readings.'
-          ? 5000
-          : 60_000,
+          ? 2000
+          : query.state.data?.toolsMissing
+            ? 5000
+            : 60_000,
   });
   const test = useMutation({
     meta: { invalidates: false },

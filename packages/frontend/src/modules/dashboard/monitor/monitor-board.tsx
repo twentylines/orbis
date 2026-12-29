@@ -34,7 +34,6 @@ export function MonitorBoard() {
   const [params] = useSearchParams();
   const { section, resource } = boardPlace(search, hash);
   const [chart, setChart] = useState<'cpu' | 'memory' | null>(null);
-  const [first] = useState<string>(section);
   const [moved, setMoved] = useState(false);
   const board = useBoard(section === 'overview' || section === 'performance' || chart !== null);
   const { telemetry, path } = board;
@@ -91,13 +90,7 @@ export function MonitorBoard() {
         </p>
       ) : null}
       {boardSections.map(({ value }) => (
-        <Tabs.Content
-          part="tab.panel"
-          key={value}
-          value={value}
-          className="monitor-section-panel monitor-board"
-          data-enters={moved || value !== first || undefined}
-        >
+        <Tabs.Content part="tab.panel" key={value} value={value} className="monitor-section-panel monitor-board">
           {silent && (value === 'overview' || value === 'performance') ? null : value === 'overview' ? (
             <Overview board={board} />
           ) : value === 'usage' ? (

@@ -1,4 +1,4 @@
-import { type CSSProperties, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { IconChevronLeft, IconChevronRight } from '@tabler/icons-react';
 import { useReducedMotion } from './motion-preferences';
 import { centreOf, type ServerArrangement } from './server-arrangement';
@@ -20,6 +20,8 @@ export function ServerStrip({ label, index, count, arrange, children }: Props) {
   const current = useRef(arrange);
   current.current = arrange;
   const [width, setWidth] = useState(0);
+  // The first size is where the cards stand, not a movement to there.
+  const [still, setStill] = useState(true);
   const [more, setMore] = useState({ before: false, after: false });
   const { look, narrow, scroll, open, closed } = arrange(width);
 
@@ -46,6 +48,12 @@ export function ServerStrip({ label, index, count, arrange, children }: Props) {
       element.removeEventListener('scroll', look);
     };
   }, [count]);
+
+  useEffect(() => {
+    if (!width) return;
+    const frame = requestAnimationFrame(() => setStill(false));
+    return () => cancelAnimationFrame(frame);
+  }, [width]);
 
   const placed = useRef(false);
   useLayoutEffect(() => {
@@ -91,6 +99,7 @@ export function ServerStrip({ label, index, count, arrange, children }: Props) {
         data-look={look}
         data-narrow={(width > 0 && narrow) || undefined}
         data-scroll={scroll || undefined}
+        data-still={still || undefined}
         onKeyDown={choose}
         style={{ '--card-open': `${open}px`, '--card-closed': `${closed}px` } as CSSProperties}
       >

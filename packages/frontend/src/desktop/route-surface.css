@@ -185,14 +185,17 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
        overflow:auto panes scroll, never the card or its header. */
     will-change: scroll-position;
     overscroll-behavior-y: contain;
-    padding-bottom: calc(var(--orbis-dock-height, 78px) + 32px);
-    scroll-padding-bottom: calc(var(--orbis-dock-height, 78px) + 32px);
+    padding-bottom: var(--orbis-dock-room);
+    scroll-padding-bottom: var(--orbis-dock-room);
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="updates"] .desktop-window-content,
   :root[data-orbis-header-glass="true"] .desktop-route-page[data-route-section="apps"]:not(:has(.store-split-desktop)) .desktop-window-content,
   :root[data-orbis-header-glass="true"] .desktop-route-page:has(.desktop-route-placeholder) .desktop-window-content {
     --desktop-route-content-start: var(--desktop-route-header-space);
     scroll-padding-block-start: calc(var(--desktop-route-header-space) + 8px);
+  }
+  .desktop .desktop-route-page[data-window-navigation="page"] .store-split-desktop .store-catalogue-pane {
+    margin-block-end: 0;
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page .store-split-desktop .store-catalogue-pane {
     margin-block-start: 0;
@@ -221,8 +224,8 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
       overflow-y: auto;
       will-change: scroll-position;
       overscroll-behavior-y: contain;
-      padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
-      scroll-padding-block: var(--desktop-route-header-space) calc(var(--orbis-dock-height, 78px) + 32px);
+      padding-block: var(--desktop-route-header-space) var(--orbis-dock-room);
+      scroll-padding-block: var(--desktop-route-header-space) var(--orbis-dock-room);
     }
     :root[data-orbis-header-glass="true"] .desktop-route-page :is(.monitor-section-navigation, .monitor-section-panels) {
       flex: none;
@@ -239,10 +242,10 @@ body:has(.desktop-main > [data-header-internal-scroll]) {
     overflow-y: auto;
     will-change: scroll-position;
     --desktop-route-content-start: var(--desktop-route-header-space);
-    scroll-padding-block: var(--desktop-route-header-space, 1rem) calc(var(--orbis-dock-height, 78px) + 24px + var(--orbis-viewport-lift, 0px));
+    scroll-padding-block: var(--desktop-route-header-space, 1rem) calc(var(--orbis-dock-room) + var(--orbis-viewport-lift, 0px));
   }
   .desktop .desktop-route-page .desktop-window-content {
-    padding-bottom: calc(var(--orbis-dock-height, 78px) + 48px + env(safe-area-inset-bottom, 0px) + var(--orbis-viewport-lift, 0px));
+    padding-bottom: calc(var(--orbis-dock-room) + var(--orbis-viewport-lift, 0px));
   }
   :root[data-orbis-header-glass="true"] .desktop-route-page:not([data-header-internal-scroll]) .desktop-page-heading {
     position: sticky;

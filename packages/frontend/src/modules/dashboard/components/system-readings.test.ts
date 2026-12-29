@@ -16,7 +16,7 @@ test('a delayed sensor sample retains the valid package temperature and retries 
   } as HostSensors;
   expect(cpuTemperature(data)?.celsius).toBe(56);
   expect(sensorRefreshInterval(data)).toBe(2000);
-  expect(sensorRefreshInterval({ ...data, stale: false } as HostSensors)).toBe(30_000);
+  expect(sensorRefreshInterval({ ...data, stale: false } as HostSensors)).toBe(10_000);
   expect(sensorRefreshInterval({ available: false, reason: 'Collecting sensor readings.' })).toBe(2000);
   expect(cpuTemperature({ available: false, reason: 'Not supported' })).toBeNull();
 });

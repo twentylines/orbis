@@ -28,22 +28,39 @@ const all = ({ temperatures, fans, gpus }: Sensors) => [
   ...fans.map(({ id, rpm }) => [id, rpm] as const),
   ...gpus.map(({ id, utilizationPercent }) => [id, percentReading(utilizationPercent)] as const),
 ];
+const sensorGapMs = 45_000;
+/** A line starts anew after a pause, because nothing is known of what was in between. */
+function unbroken(points: ProcessorSample[], now: number) {
+  let start = points.length;
+  let next = now;
+  while (start > 0 && next - (points[start - 1]?.at ?? 0) <= sensorGapMs) {
+    start -= 1;
+    next = points[start]?.at ?? next;
+  }
+  return points.slice(start);
+}
 function withSensors(path: string, data: Sensors) {
   const readings = all(data);
-  const identity = JSON.stringify(readings.map(([id]) => id));
+  const ids = readings.map(([id]) => id);
+  const identity = JSON.stringify(ids);
   return appendLiveSample(
-    trails.get(path) ?? [],
+    unbroken(trails.get(path) ?? [], Date.parse(data.sampledAt)).map((point) => {
+      if (point.identity === identity) return point;
+      // A sensor that comes or goes does not end the lines of the others.
+      const before = JSON.parse(point.identity) as string[];
+      return { at: point.at, identity, values: ids.map((id) => point.values[before.indexOf(id)] ?? null) };
+    }),
     data.sampledAt,
     identity,
     readings.map(([, value]) => value),
     sensorWindowMs,
   );
 }
-/** Until ten minutes were read, the line starts with the first reading. */
+/** The line always takes the whole width. Until ten minutes were read it stands for less time. */
 export function sensorView(points: Reading[]) {
   const to = points.at(-1)?.at ?? 0;
   const first = points[0]?.at ?? 0;
-  return { from: Math.max(to - sensorWindowMs + 60_000, Math.min(first, to - 60_000)), to, gapMs: 100_000 };
+  return { from: Math.max(to - sensorWindowMs + 60_000, Math.min(first, to - 1000)), to, gapMs: sensorGapMs };
 }
 export function keepSensors(path: string, data: HostSensors) {
   if (data.available && !data.stale) keep(path, withSensors(path, data));

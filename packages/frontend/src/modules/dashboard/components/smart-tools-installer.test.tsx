@@ -19,21 +19,19 @@ function markup(missing: boolean, job: object | null = null, external = false) {
 
 test('missing SMART tools offer the official package installation action', () => {
   const html = markup(true);
-  expect(html).toContain('Install smartmontools');
-  expect(html).toContain('official distribution package');
+  expect(html).toContain('Install drive tools');
   expect(html).toContain('btn btn-primary');
   expect(html).not.toContain('disabled=""');
-  expect(markup(false)).not.toContain('Install smartmontools');
+  expect(markup(false)).not.toContain('Install drive tools');
 });
 
 test('real pending package work disables repeat installation and exposes its status', () => {
   const html = markup(true, { id: 'job', kind: 'smart-tools', state: 'running' });
   expect(html).toContain('disabled=""');
-  expect(html).toContain('Installing smartmontools');
-  expect(html).toContain('Drive health will refresh when installation finishes');
+  expect(html).toContain('Installing drive tools');
   const unrelated = markup(true, { id: 'job', state: 'running' });
   expect(unrelated).toContain('disabled=""');
-  expect(unrelated).toContain('Drive tools will be available to install when system updates finish');
+  expect(unrelated).toContain('Waiting for the system updates');
 });
 
 test('failed installations offer the system update review without raw diagnostics', () => {

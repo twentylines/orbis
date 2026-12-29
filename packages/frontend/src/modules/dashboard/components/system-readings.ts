@@ -2,7 +2,7 @@ import type { HostTelemetry, HostSensors } from '@runtipi/common/schemas';
 import type { Telemetry } from '@/desktop/telemetry';
 
 export const sensorRefreshInterval = (data?: HostSensors) =>
-  !data || (data.available ? data.stale : data.reason === 'Collecting sensor readings.') ? 2000 : 30_000;
+  !data || (data.available ? data.stale : data.reason === 'Collecting sensor readings.') ? 2000 : 10_000;
 
 export function cpuTemperature(data?: HostSensors) {
   if (!data?.available) return null;

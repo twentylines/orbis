@@ -1,10 +1,9 @@
 .desktop .desktop-main:has(> .desktop-view-home .workspace-grid) {
-  padding-bottom: calc(var(--orbis-dock-height, 78px) + 2 * var(--orbis-dock-bottom));
+  padding-bottom: var(--orbis-dock-room);
 }
 .workspace {
   max-width: none;
   margin: 0 auto;
-  padding-inline: calc(var(--desktop-bar-inset) + 1px);
 }
 .workspace-heading {
   display: flex;

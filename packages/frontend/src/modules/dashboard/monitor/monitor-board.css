@@ -37,15 +37,24 @@
   margin-top: 10px;
   outline: none;
 }
-.monitor-board[data-enters],
-.monitor-stack[data-enters],
-.monitor-pane .monitor-wave > svg {
-  animation: monitor-in 420ms var(--monitor-soft);
+.monitor-board .monitor-stack > :is(.monitor-box, .monitor-group, .monitor-facts),
+.monitor-board > :is(.monitor-box, .monitor-drive-foot),
+.monitor-board :is(.monitor-tile, .monitor-pick) {
+  animation: monitor-pop 460ms var(--orbis-bounce) backwards;
 }
-@keyframes monitor-in {
+.monitor-board :is(.monitor-tile, .monitor-pick):nth-child(2) {
+  animation-delay: 45ms;
+}
+.monitor-board :is(.monitor-tile, .monitor-pick):nth-child(3) {
+  animation-delay: 90ms;
+}
+.monitor-board :is(.monitor-tile, .monitor-pick):nth-child(n + 4) {
+  animation-delay: 135ms;
+}
+@keyframes monitor-pop {
   from {
     opacity: 0;
-    transform: translateY(8px) scale(0.985);
+    scale: 0.94;
   }
 }
 body[data-has-orbis-theme]
@@ -1093,6 +1102,48 @@ body[data-has-orbis-theme] .monitor-board .monitor-row-stopped {
 }
 
 /* Drives */
+.monitor-drive-foot > span {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-act[data-icon] {
+  justify-content: center;
+  width: 34px;
+  padding: 0;
+}
+.drive-test-kinds {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+body[data-has-orbis-theme] .drive-test-kinds > .btn.btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 2px;
+  height: 64px;
+  margin: 0;
+  padding: 0 16px;
+}
+.drive-test-kinds strong {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 20px;
+}
+.drive-test-kinds span {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 18px;
+}
+.drive-test [role="alert"] {
+  display: block;
+  margin-top: 12px;
+  color: var(--desktop-negative);
+}
 .monitor-drive-foot {
   display: flex;
   align-items: center;
@@ -1125,7 +1176,7 @@ body[data-has-orbis-theme] .monitor-drive-values.orbis-dialog-content > .modal-b
 }
 .monitor-drive-tests > li {
   display: grid;
-  grid-template-columns: 1fr 2fr auto;
+  grid-template-columns: 4.5rem 1fr auto;
   gap: 16px;
   color: var(--desktop-muted);
   font-size: 0.8125rem;

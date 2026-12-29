@@ -2,10 +2,13 @@
 /* biome-ignore-all lint/complexity/noImportantStyles: Tabler utilities and reduced-motion controls need stronger overrides. */
 
 html:has(.desktop) {
-  --orbis-dock-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  --orbis-chrome-gap: 24px;
+  --orbis-dock-bottom: calc(var(--orbis-chrome-gap) + env(safe-area-inset-bottom, 0px));
+  /* The last card stops as far above the menu bar as the bar stands from the edges. */
+  --orbis-dock-room: calc(var(--orbis-dock-height, 60px) + var(--orbis-dock-bottom) + var(--orbis-chrome-gap));
   /* Native focus must settle before the next keypress; section motion is handled separately. */
   scroll-behavior: auto;
-  scroll-padding-block: calc(var(--orbis-bar-bottom, 88px) + 16px) calc(var(--orbis-dock-height, 78px) + 54px + env(safe-area-inset-bottom, 0px));
+  scroll-padding-block: calc(var(--orbis-bar-bottom, 88px) + 16px) var(--orbis-dock-room);
 }
 /* An elastic page drags the top bar and menu bar with it. */
 html:has(.desktop),
@@ -448,7 +451,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   --desktop-main-top-gap: 24px;
   width: 100%;
   margin: 0 auto;
-  padding: var(--desktop-main-top-gap) var(--desktop-inset) max(154px, calc(var(--orbis-dock-height, 78px) + 64px + env(safe-area-inset-bottom, 0px)));
+  padding: var(--desktop-main-top-gap) var(--desktop-inset) var(--orbis-dock-room);
   min-height: calc(var(--orbis-tab-height, 100dvh) - var(--orbis-bar-bottom, 88px));
 }
 /* Document scrolling resizes the page as browser controls fold, which drags
@@ -466,8 +469,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
     padding-bottom: var(--desktop-overhang);
     overflow: hidden auto;
     overscroll-behavior-y: contain;
-    scroll-padding-block: calc(var(--orbis-bar-bottom, 88px) + 16px)
-      calc(var(--orbis-dock-height, 78px) + 54px + env(safe-area-inset-bottom, 0px) + var(--desktop-overhang));
+    scroll-padding-block: calc(var(--orbis-bar-bottom, 88px) + 16px) calc(var(--orbis-dock-room) + var(--desktop-overhang));
   }
   .desktop[data-page-scroll] .desktop-main {
     height: auto;
@@ -728,7 +730,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
 }
 @media (max-width: 760px) {
   html:has(.desktop) {
-    --orbis-dock-bottom: calc(10px + env(safe-area-inset-bottom, 0px));
+    --orbis-chrome-gap: 10px;
   }
   .desktop {
     --desktop-inset: 10px;
@@ -764,7 +766,7 @@ html[data-orbis-motion="reduced"] .orbis-update-spinning,
   }
   .desktop-main {
     --desktop-main-top-gap: 10px;
-    padding: var(--desktop-main-top-gap) var(--desktop-inset) calc(var(--orbis-dock-height, 56px) + var(--orbis-dock-bottom) + 14px);
+    padding: var(--desktop-main-top-gap) var(--desktop-inset) var(--orbis-dock-room);
   }
   .desktop-view-app {
     padding: 16px;

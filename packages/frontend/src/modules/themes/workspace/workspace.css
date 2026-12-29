@@ -14,6 +14,7 @@
   overflow: hidden;
   --orbis-dock-height: 0px;
   --orbis-dock-bottom: 0px;
+  --orbis-dock-room: 32px;
   --orbis-bar-bottom: 0px;
   --orbis-viewport-lift: 0px;
 }

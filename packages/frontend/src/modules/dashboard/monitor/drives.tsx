@@ -1,8 +1,11 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { IconDots } from '@tabler/icons-react';
 import type { DriveHealth } from '@runtipi/common/schemas/drive-health';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
-import { DriveDetails, DriveMetrics, DriveTestDialog, reading, useDriveHealth } from '../components/drive-health';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
+import { DriveDetails, DriveMetrics, reading, useDriveHealth } from '../components/drive-health';
 import { SmartToolsInstaller } from '../components/smart-tools-installer';
 import { driveTestProgress } from '@/desktop/drive-self-test';
 import { Shape } from './icons';
@@ -47,9 +50,10 @@ export function Drives() {
   const drives = data?.drives ?? [];
   const drive = drives.find(({ id }) => id === chosen) ?? drives.find(bad) ?? drives[0];
   const missing = query.data?.available === false ? query.data : null;
+  const tools = query.data?.toolsMissing === true;
   return (
     <>
-      {query.isError || (missing && !missing.toolsMissing) ? (
+      {query.isError || (missing && !tools) ? (
         <p className="monitor-note" role={query.isError ? 'alert' : undefined}>
           {missing?.reason ?? 'The drives could not be read.'}{' '}
           <button type="button" className="monitor-plain" aria-busy={query.isFetching} onClick={() => void query.refetch()}>
@@ -57,16 +61,16 @@ export function Drives() {
           </button>
         </p>
       ) : null}
-      {user?.operator && missing ? (
+      {user?.operator && (missing || tools) ? (
         <SmartToolsInstaller
           key={path}
           serverId={server && !server.local ? server.id : null}
           drivePath={path}
-          missing={!query.isError && missing.toolsMissing === true}
+          missing={!query.isError && tools}
           visible={visible}
         />
-      ) : missing?.toolsMissing ? (
-        <p className="monitor-note">{missing.reason}</p>
+      ) : tools ? (
+        <p className="monitor-note">Drive tools are missing</p>
       ) : null}
       {query.isPending ? <p className="monitor-note">Reading the drives</p> : null}
       {data && !drive ? <p className="monitor-note">This server reports no drives.</p> : null}
@@ -84,17 +88,19 @@ export function Drives() {
           <DriveTiles drive={drive} health={health} />
           <footer className="monitor-drive-foot">
             <small>{`${delayed ? 'Last read' : 'Checked'} at ${new Date(data?.sampledAt ?? drive.sampledAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}`}</small>
-            <AllValues drive={drive} />
+            <span>
+              <MoreOfDrive drive={drive} refresh={() => void query.refetch()} />
+              {user?.operator && drive.selfTest.supported ? <TestButton key={drive.id} drive={drive} health={health} /> : null}
+            </span>
           </footer>
         </>
       ) : null}
-      <DriveTestDialog health={health} />
     </>
   );
 }
 
 function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<typeof useDriveHealth> }) {
-  const { user, delayed, requestTest, waitsForTest, test } = health;
+  const { delayed, waitsForTest } = health;
   const [open, setOpen] = useState<string | null>(null);
   const [span, setSpan] = useState<'24h' | '7d'>('24h');
   const heat = heatOf(drive);
@@ -119,7 +125,7 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
       children: ({ open: on }) => (
         <>
           <span className="monitor-values">
-            <Value label="Temperature" high={hot} detail={line || drive.temperature === null ? undefined : 'Earlier readings show here later'}>
+            <Value label="Temperature" high={hot}>
               {degrees(drive.temperature)}
             </Value>
           </span>
@@ -133,7 +139,7 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
                 min={20}
                 max={85}
                 gapMs={2.5 * hour}
-                limit={{ value: hotDrive, label: `high ${hotDrive} °C` }}
+                limit={{ value: hotDrive, label: `limit ${hotDrive} °C` }}
                 still
               />
               <span className="monitor-tile-controls" inert={!on}>
@@ -142,7 +148,7 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
             </>
           ) : drive.temperature === null ? null : (
             <span className="monitor-level">
-              <small>{`high ${hotDrive} °C`}</small>
+              <small>{`limit ${hotDrive} °C`}</small>
               <span className="monitor-meter" data-high={hot || undefined} aria-hidden="true">
                 <i style={{ inlineSize: `${Math.min(100, (drive.temperature / hotDrive) * 100)}%` }} />
               </span>
@@ -215,6 +221,7 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
     {
       key: 'test',
       label: 'Self-test',
+      opens: drive.tests.length > 0,
       children: () => (
         <>
           <span className="monitor-values">
@@ -247,26 +254,17 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
             </Value>
           </span>
           <div className="monitor-sheet">
-            {selfTest.supported && user?.operator ? (
-              <div className="monitor-actions">
-                {running ? (
-                  <button type="button" className="monitor-act" disabled={starting} onClick={() => requestTest(drive, 'abort')}>
-                    {starting && test.variables?.kind === 'abort' ? 'Stopping' : 'Stop test'}
-                  </button>
-                ) : (
-                  <>
-                    <button type="button" className="monitor-act" disabled={delayed} onClick={() => requestTest(drive, 'short')}>
-                      {`Short test${selfTest.shortMinutes ? `, ${selfTest.shortMinutes} min` : ''}`}
-                    </button>
-                    <button type="button" className="monitor-act" data-plain disabled={delayed} onClick={() => requestTest(drive, 'extended')}>
-                      {`Long test${selfTest.extendedMinutes ? `, ${selfTest.extendedMinutes >= 90 ? `${Math.round(selfTest.extendedMinutes / 60)} h` : `${selfTest.extendedMinutes} min`}` : ''}`}
-                    </button>
-                  </>
-                )}
-              </div>
-            ) : (
-              <p>{selfTest.supported ? 'Only an operator can test a drive.' : 'This drive cannot test itself.'}</p>
-            )}
+            {drive.tests.length ? (
+              <ul className="monitor-drive-tests">
+                {drive.tests.slice(0, 4).map((entry, index) => (
+                  <li key={`${entry.type}-${entry.hours}-${index}`}>
+                    <span>{entry.type}</span>
+                    <span data-failed={entry.passed === false || undefined}>{entry.status}</span>
+                    <span>{since(drive.powerOnHours, entry.hours)}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
           </div>
         </>
       ),
@@ -275,16 +273,91 @@ function DriveTiles({ drive, health }: { drive: DriveHealth; health: ReturnType<
   return <Tiles tiles={tiles} open={open} onOpen={setOpen} />;
 }
 
-/** What only few people read, all in one place. */
-function AllValues({ drive }: { drive: DriveHealth }) {
+const minutes = (time: number | null) => (time === null ? '' : time >= 90 ? `${Math.round(time / 60)} h` : `${time} min`);
+
+/** Starts a test of the drive and stops a running one. */
+function TestButton({ drive, health }: { drive: DriveHealth; health: ReturnType<typeof useDriveHealth> }) {
+  const { delayed, test, waitsForTest } = health;
   const [open, setOpen] = useState(false);
+  const { selfTest } = drive;
+  const waiting = test.isPending || waitsForTest(drive);
+  const run = (kind: 'short' | 'extended' | 'abort') => test.mutate({ drive, kind }, { onSuccess: () => setOpen(false) });
+  if (selfTest.running || (waiting && !open))
+    return (
+      <>
+        {test.isError ? (
+          <small role="alert" data-high>
+            {test.error.message}
+          </small>
+        ) : null}
+        <button type="button" className="monitor-act" data-plain disabled={waiting} onClick={() => run('abort')}>
+          {waiting ? (test.variables?.kind === 'abort' ? 'Stopping' : 'Starting') : 'Stop test'}
+        </button>
+      </>
+    );
   return (
     <>
-      <button type="button" className="monitor-act" data-plain onClick={() => setOpen(true)}>
-        All values
+      <button
+        type="button"
+        className="monitor-act"
+        disabled={delayed}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onClick={() => {
+          test.reset();
+          setOpen(true);
+        }}
+      >
+        Test drive
       </button>
+      <Dialog open={open} onOpenChange={(on) => !test.isPending && setOpen(on)}>
+        <PressedDialogContent kind="question" size="sm" closeDisabled={test.isPending} className="drive-test">
+          <DialogHeader>
+            <DialogTitle>{`Test ${drive.model}`}</DialogTitle>
+          </DialogHeader>
+          <DialogDescription>
+            <span className="drive-test-kinds">
+              {(['short', 'extended'] as const).map((kind) => (
+                <button key={kind} type="button" className="btn" disabled={test.isPending || delayed} onClick={() => run(kind)}>
+                  <strong>{kind === 'short' ? 'Short' : 'Long'}</strong>
+                  <span>
+                    {minutes(kind === 'short' ? selfTest.shortMinutes : selfTest.extendedMinutes) || (kind === 'short' ? 'Minutes' : 'Hours')}
+                  </span>
+                </button>
+              ))}
+            </span>
+            {test.isError ? <span role="alert">{test.error.message}</span> : null}
+          </DialogDescription>
+          <DialogFooter>
+            <button data-cancel type="button" className="btn" disabled={test.isPending} onClick={() => setOpen(false)}>
+              Cancel
+            </button>
+          </DialogFooter>
+        </PressedDialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** What only few people read. */
+function MoreOfDrive({ drive, refresh }: { drive: DriveHealth; refresh: () => void }) {
+  const [open, setOpen] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button ref={button} type="button" className="monitor-act" data-plain data-icon aria-label={`More for ${drive.model}`}>
+            <IconDots size={18} aria-hidden="true" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end">
+          <DropdownMenuItem onSelect={refresh}>Read again</DropdownMenuItem>
+          <DropdownMenuItem onSelect={() => setOpen(true)}>SMART values</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Dialog open={open} onOpenChange={setOpen}>
-        <PressedDialogContent size="md" className="monitor-drive-values">
+        <AnchoredDialogContent anchor={button} size="md" className="monitor-drive-values">
           <DialogHeader>
             <DialogTitle>{drive.model}</DialogTitle>
           </DialogHeader>
@@ -297,23 +370,9 @@ function AllValues({ drive }: { drive: DriveHealth }) {
                 ['Size', size(drive.capacityBytes)],
               ]}
             />
-            {drive.tests.length ? (
-              <section aria-label="Self-tests">
-                <h4>Self-tests</h4>
-                <ul className="monitor-drive-tests">
-                  {drive.tests.map((entry, index) => (
-                    <li key={`${entry.type}-${entry.hours}-${index}`}>
-                      <span>{entry.type}</span>
-                      <span data-failed={entry.passed === false || undefined}>{entry.status}</span>
-                      <span>{reading(entry.hours, ' h')}</span>
-                    </li>
-                  ))}
-                </ul>
-              </section>
-            ) : null}
             <DriveDetails active={drive} />
           </DialogDescription>
-        </PressedDialogContent>
+        </AnchoredDialogContent>
       </Dialog>
     </>
   );

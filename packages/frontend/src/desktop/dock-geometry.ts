@@ -97,7 +97,7 @@ export function dockPositionAt(starts: readonly number[], widths: readonly numbe
 
 // Pages fan from beside the corner button to above it, spaced so neighbouring
 // names never meet.
-export const dockCorner = { button: 60, small: 48, item: 60, rim: 46, edge: { phone: 10, wide: 20 } } as const;
+export const dockCorner = { button: 60, small: 48, item: 60, rim: 46, edge: { phone: 10, wide: 24 } } as const;
 const fanStep = (count: number) => 90 / Math.max(1, count - 1);
 export const dockFanRadius = (count: number, longest: number, room: number) =>
   Math.min(Math.max(192, (longest + 10) / (2 * Math.sin((fanStep(count) * Math.PI) / 360))), Math.max(120, room));

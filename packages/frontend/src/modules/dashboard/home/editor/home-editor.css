@@ -716,7 +716,7 @@
 .home-alert {
   position: fixed;
   z-index: 31;
-  bottom: calc(var(--orbis-dock-height, 60px) + 2 * var(--orbis-dock-bottom, 14px));
+  bottom: var(--orbis-dock-room);
   left: 50%;
   box-sizing: border-box;
   width: max-content;

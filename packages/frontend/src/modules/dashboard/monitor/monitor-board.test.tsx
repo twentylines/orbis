@@ -182,6 +182,29 @@ test('sensor lines follow the sensor, not its place, and skip old readings', () 
   expect(to - from).toBe(60_000);
 });
 
+test('sensor lines start anew after a pause, and go on when another sensor comes', () => {
+  const read = (second: number, readings: Record<string, number>) =>
+    ({
+      available: true,
+      stale: false,
+      sampledAt: new Date(1_790_000_000_000 + second * 1000).toISOString(),
+      temperatures: Object.entries(readings).map(([id, celsius]) => ({ id, celsius })),
+      fans: [],
+      gpus: [],
+    }) as unknown as HostSensors;
+  const values = (data: HostSensors, id: string) => sensorTrail('pause', data, id).map(({ value }) => value);
+  keepSensors('pause', read(0, { cpu: 40 }));
+  keepSensors('pause', read(300, { cpu: 50 }));
+  keepSensors('pause', read(310, { cpu: 51 }));
+  const grown = read(320, { drive: 30, cpu: 52 });
+  expect(values(grown, 'cpu')).toEqual([50, 51, 52]);
+  expect(values(grown, 'drive')).toEqual([null, null, 30]);
+  const { from, to } = sensorView(sensorTrail('pause', grown, 'cpu'));
+  expect(to - from).toBe(20_000);
+  const alone = sensorView(sensorTrail('new', grown, 'cpu'));
+  expect(alone.to - alone.from).toBe(1000);
+});
+
 test('drive temperatures are in order and end with the one of now', () => {
   const points = heatOf({
     history: [
