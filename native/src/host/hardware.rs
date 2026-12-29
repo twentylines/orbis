@@ -331,6 +331,7 @@ pub(super) fn drive(path: &Path) -> Option<Value> {
     if !path.join("device").exists()
         || path.join("partition").exists()
         || id.starts_with("sr")
+        || id.starts_with("fd")
         || id.ends_with("boot0")
         || id.ends_with("boot1")
         || id.ends_with("rpmb")

@@ -55,7 +55,7 @@ impl Container {
 
 /// Docker asks systemd for a place for every container, and systemd hangs up while the system updates it.
 fn lost_systemd(message: &str) -> bool {
-    message.contains("unable to start unit")
+    message.contains("unable to start unit") || crate::systemd::hung_up(message)
 }
 
 /// The port that kept a container from starting, in the words of every Docker since version 20.
@@ -617,7 +617,10 @@ mod tests {
         fake.refuse(&id, "the disk is full");
         fake.docker().start(&id).unwrap_err();
         assert_eq!(fake.took().iter().filter(|call| call.starts_with("start")).count(), 1);
-        fake.refuse(&id, "unable to start unit \"docker-1.scope\": Remote peer disconnected");
+        fake.refuse(
+            &id,
+            "unable to set unit properties: Message recipient disconnected from message bus",
+        );
         let later = fake.clone();
         let back = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(200));

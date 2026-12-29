@@ -191,7 +191,7 @@ impl Counters {
                 continue;
             };
             let base = self.sys.join("class/block").join(label);
-            let virtual_disk = ["loop", "ram", "zram", "sr"].iter().any(|kind| {
+            let virtual_disk = ["loop", "ram", "zram", "sr", "fd"].iter().any(|kind| {
                 let rest = label.strip_prefix(kind);
                 rest.is_some_and(|rest| rest.starts_with(|next: char| next.is_ascii_digit()))
             });
@@ -409,7 +409,10 @@ mod tests {
         };
         let disk = |sectors: u64, busy: u64| {
             let line = |name: &str| format!("8 0 {name} 1 0 {sectors} 0 1 0 2 0 3 {busy} 0\n");
-            write("proc/diskstats", line("sda") + &line("sda1") + &line("loop0"));
+            write(
+                "proc/diskstats",
+                line("sda") + &line("sda1") + &line("loop0") + &line("fd0"),
+            );
         };
         write(
             "proc/sys/kernel/random/boot_id",

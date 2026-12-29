@@ -81,7 +81,7 @@ pub(crate) fn overview() -> io::Result<serde_json::Value> {
 fn block(path: &Path, udev: &Path, mounts: &[Mount]) -> Option<serde_json::Value> {
     use crate::host::sample;
     let name = path.file_name()?.to_str()?;
-    if ["loop", "ram", "zram", "sr"]
+    if ["loop", "ram", "zram", "sr", "fd"]
         .iter()
         .any(|prefix| name.strip_prefix(prefix).and_then(sample::digits).is_some())
     {

@@ -14,8 +14,12 @@ fn systemctl(arguments: &[&str], limit: Duration) -> io::Result<String> {
     steady(Duration::from_secs(20), || run("systemctl", arguments, limit))
 }
 
-/// systemd drops every connection while the system updates it, and answers again a moment later.
 fn lost_touch(error: &io::Error) -> bool {
+    hung_up(&error.to_string())
+}
+
+/// systemd drops every connection while the system updates it, and answers again a moment later.
+pub fn hung_up(said: &str) -> bool {
     const LOST: [&str; 5] = [
         "Transport endpoint is not connected",
         "Message recipient disconnected",
@@ -23,7 +27,6 @@ fn lost_touch(error: &io::Error) -> bool {
         "Connection reset by peer",
         "Connection refused",
     ];
-    let said = error.to_string();
     LOST.iter().any(|words| said.contains(words))
 }
 
