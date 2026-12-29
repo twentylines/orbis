@@ -14,6 +14,8 @@ export type MetricBucket = {
   download: Accumulator;
   upload: Accumulator;
 };
+export const metricCpuScopes = ['host-proc', 'runtime', 'mixed'] as const;
+export const metricMemoryScopes = ['host-proc', 'cgroup', 'containers', 'runtime', 'unavailable', 'mixed'] as const;
 export const metricFields = ['cpu', 'memory', 'download', 'upload'] as const;
 const safe = (value: number | null | undefined) => (typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : null);
 const percentage = (value: number | null) => (value !== null && Number.isFinite(value) && value >= 0 && value <= 100 ? value : null);
@@ -88,16 +90,14 @@ export function encodeBucket(bucket: MetricBucket): string {
     bucket.firstAt,
     bucket.lastAt,
     bucket.samples,
-    ['host-proc', 'runtime', 'mixed'].indexOf(bucket.cpuScope),
+    metricCpuScopes.indexOf(bucket.cpuScope),
     ...bucket.cpu,
     ...bucket.memory,
     ...bucket.download,
     ...bucket.upload,
-    memoryScopes.indexOf(bucket.memoryScope),
+    metricMemoryScopes.indexOf(bucket.memoryScope),
   ]);
 }
-
-const memoryScopes = ['host-proc', 'cgroup', 'containers', 'runtime', 'unavailable', 'mixed'] as const;
 
 export function decodeBucket(value: unknown, now: number): MetricBucket {
   if (
@@ -125,9 +125,9 @@ export function decodeBucket(value: unknown, now: number): MetricBucket {
     ![0, 1, 2].includes(scope)
   )
     throw new Error('Invalid metric history bounds');
-  const memoryScope = value.length === 17 ? 'host-proc' : memoryScopes[value[17]];
+  const memoryScope = value.length === 17 ? 'host-proc' : metricMemoryScopes[value[17]];
   if (!memoryScope || !Number.isInteger(value[17] ?? 0)) throw new Error('Invalid metric memory scope');
-  const bucket = { bucketAt, firstAt, lastAt, samples, cpuScope: (['host-proc', 'runtime', 'mixed'] as const)[scope], memoryScope } as MetricBucket;
+  const bucket = { bucketAt, firstAt, lastAt, samples, cpuScope: metricCpuScopes[scope], memoryScope } as MetricBucket;
   for (const [index, field] of metricFields.entries()) {
     const [sum = 0, peak = 0, count = 0] = value.slice(5 + index * 3, 8 + index * 3) as number[];
     if (

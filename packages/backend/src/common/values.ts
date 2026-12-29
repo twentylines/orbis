@@ -12,3 +12,12 @@ export const canonicalJson = (value: unknown) =>
   JSON.stringify(value, (_key, child) =>
     isRecord(child) ? Object.fromEntries(Object.entries(child).sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))) : child,
   );
+
+/** Makes the value when it is first asked for, and keeps it. */
+export function once<T>(make: () => T) {
+  let made: { value: T } | undefined;
+  return () => {
+    made ??= { value: make() };
+    return made.value;
+  };
+}

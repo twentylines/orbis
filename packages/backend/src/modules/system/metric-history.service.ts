@@ -7,6 +7,7 @@ import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/com
 import { metricHistoryRanges, type MetricHistory, type MetricHistoryRange } from '@runtipi/common/schemas';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { HistorySampling } from './history-sampling';
+import { MetricMinutes } from './history-store';
 import { LoggerService } from '@/core/logger/logger.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 import { SystemService } from './system.service';
@@ -19,7 +20,7 @@ const fileLimit = 8 * 1024 * 1024;
 
 @Injectable()
 export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
-  private minutes = new Map<number, MetricBucket>();
+  private readonly minutes = new MetricMinutes(minuteLimit);
   private recent: MetricBucket[] = [];
   private restoredPartial?: MetricBucket;
   private loading?: Promise<void>;
@@ -104,11 +105,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
   private prune() {
     const cutoff = Date.now() - retentionMs;
     if (this.restoredPartial && this.restoredPartial.lastAt < cutoff) this.restoredPartial = undefined;
-    for (const [key, bucket] of this.minutes) if (bucket.lastAt < cutoff) this.minutes.delete(key);
-    if (this.minutes.size > minuteLimit) {
-      for (const key of [...this.minutes.keys()].sort((left, right) => left - right).slice(0, this.minutes.size - minuteLimit))
-        this.minutes.delete(key);
-    }
+    this.minutes.forgetBefore(cutoff);
     this.recent = this.recent.filter((bucket) => bucket.lastAt >= Date.now() - 360000).slice(-40);
   }
 
@@ -126,7 +123,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       try {
         await fs.mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
         if (this.needsCompact || this.writesSinceCompact >= 720) {
-          const retained = [...this.minutes.values()].sort((left, right) => left.bucketAt - right.bucketAt);
+          const retained = this.minutes.since(0);
           await fs.writeFile(temporary, retained.map((item) => `${encodeBucket(item)}\n`).join(''), { mode: 0o600 });
           await fs.rename(temporary, file);
           this.persistedThrough = Math.max(this.persistedThrough ?? 0, ...retained.map((item) => item.lastAt));
@@ -185,7 +182,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
     const now = Date.now();
     const { seconds, resolutionSeconds } = metricHistoryRanges[range];
     const from = now - seconds * 1000;
-    const retained = [...this.minutes.values()].filter((bucket) => bucket.lastAt >= from && bucket.firstAt <= now);
+    const retained = this.minutes.since(from).filter((bucket) => bucket.firstAt <= now);
     const grouped = new Map<number, MetricBucket>();
     if (range === '5m') {
       const recent = this.recent.filter((bucket) => bucket.lastAt >= from && bucket.firstAt <= now);
@@ -196,7 +193,7 @@ export class MetricHistoryService implements OnModuleInit, OnModuleDestroy {
       }
       for (const bucket of recent) grouped.set(bucket.firstAt, bucket);
     } else {
-      for (const bucket of retained.sort((left, right) => left.bucketAt - right.bucketAt)) {
+      for (const bucket of retained) {
         const key = Math.floor(bucket.bucketAt / (resolutionSeconds * 1000)) * resolutionSeconds * 1000;
         const previous = grouped.get(key);
         grouped.set(key, previous ? mergeBuckets(previous, bucket) : bucket);

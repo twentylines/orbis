@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BunPlugin } from 'bun';
 import { deferredModules } from './scripts/deferred-modules';
 import { deferredSchemas } from './scripts/deferred-schemas';
+import { narrowSource } from './scripts/narrow-source';
 import { runtimeDependencies } from './scripts/package-runtime-dependencies';
 import { assertNoPrivateBuildPaths } from './scripts/production-artifact-privacy';
 import { productionHealthAssets } from './scripts/production-health-assets';
@@ -85,6 +86,8 @@ for (const sourceMap of sourceMaps) {
     throw new Error('Production server includes development-only modules');
   rmSync(sourceMap.path, { force: true });
 }
+
+await Bun.write('./dist/main.js', narrowSource(await Bun.file('./dist/main.js').text()));
 
 const orbisCli = await Bun.build({
   entrypoints: ['./src/orbis-cli.ts'],

@@ -1,6 +1,6 @@
 import { fieldsOf, mistakes } from './tool-fields';
 import { type } from 'arktype';
-import { canonicalJson, isRecord } from '@/common/values';
+import { canonicalJson, isRecord, once } from '@/common/values';
 import { type LookPart, lookParts, withSaved } from '@runtipi/common/schemas/theme/decides';
 import { revisionOf } from '@/common/revision';
 import type { AgentApi } from './agent-api';
@@ -36,8 +36,10 @@ function usable(fields: Values, at: string[] = []): Values {
   );
 }
 /** Every preference that can be saved and does something, from the checks of the route itself. */
-const { colours: _ownColours, ...fields } = usable(fieldsOf(desktopPreferencesSchema));
-export const changeable: Values = fields;
+export const changeable = once((): Values => {
+  const { colours: _ownColours, ...fields } = usable(fieldsOf(desktopPreferencesSchema));
+  return fields;
+});
 
 /** One value that differs. Without `before` or `after` it was not there. */
 export type ChangedValue = { path: string[]; before?: unknown; after?: unknown };
@@ -95,7 +97,7 @@ export const used = (values: Values) => unused.reduce(without, values);
 export function desktopChanges(sent: Values, saved: Values, decided: readonly LookPart[], clear: readonly string[][] = []): Values {
   const changed = clear.reduce(without, withChanges(sent, saved));
   const unknown = Object.keys(sent)
-    .filter((key) => !Object.hasOwn(changeable, key) && !isUnused([key], undefined))
+    .filter((key) => !Object.hasOwn(changeable(), key) && !isUnused([key], undefined))
     .map((key) => `${key} is not a preference`);
   const idle = changedValues(saved, changed)
     .filter(({ path, after }) => isUnused(path, after))

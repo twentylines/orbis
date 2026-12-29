@@ -11,7 +11,7 @@ import { installedResult } from './app-ports';
 import type { TaskRecord } from '@runtipi/common/schemas/task-history';
 import { stripVTControlCharacters } from 'node:util';
 import { hideSensitiveLines } from '@/common/sensitive-lines';
-import { isRecord } from '@/common/values';
+import { isRecord, once } from '@/common/values';
 import type { FormField } from '@runtipi/common/schemas';
 import { guideTopics } from '@runtipi/common/schemas/theme/widget-guide';
 import type { AppUrn } from '@runtipi/common/types';
@@ -127,7 +127,9 @@ export const settingNames = [
   'isVisibleOnGuestDashboard',
   'maxBackups',
 ] as const;
-const settingFields = Object.fromEntries(Object.entries(fieldsOf(appFormSchema)).filter(([name]) => settingNames.some((key) => key === name)));
+const settingFields = once(() =>
+  Object.fromEntries(Object.entries(fieldsOf(appFormSchema)).filter(([name]) => settingNames.some((key) => key === name))),
+);
 const settings = {
   type: 'object',
   description: `Values by name. Orbis settings are ${settingNames.join(', ')}. Everything else must be a field listed for the app by get_app.`,
@@ -148,7 +150,7 @@ export const appRepository = ({ app, info, metadata }: InstalledApp) =>
   app?.status === 'missing' && String(info.urn).endsWith(':_user') ? '_user' : metadata.repository;
 export const installFields = (found: InstalledApp) => ({
   repository: appRepository(found),
-  settingFields,
+  settingFields: settingFields(),
   fields: found.info.form_fields ?? [],
   defaultPort: found.info.port,
   ...pick(found.info, [

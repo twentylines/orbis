@@ -92,7 +92,7 @@ const tools: Record<string, ExternalTool> = {
       const { preferences: saved, revision } = await desktop(api);
       const { colours: _presets, ...preferences } = saved;
       const { parts } = await decidedParts(api);
-      return { preferences: withoutDecided(used(preferences), parts), revision, fields: withoutDecided(changeable, parts) };
+      return { preferences: withoutDecided(used(preferences), parts), revision, fields: withoutDecided(changeable(), parts) };
     },
   },
   save_desktop_preferences: {

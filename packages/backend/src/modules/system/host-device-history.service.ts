@@ -8,6 +8,7 @@ import { Injectable, type OnModuleInit, type OnModuleDestroy } from '@nestjs/com
 import { metricHistoryRanges, type HostDeviceHistory, type HostHistorySelection, type MetricHistoryRange } from '@runtipi/common/schemas';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { HistorySampling } from './history-sampling';
+import { HostHistoryBuckets } from './history-store';
 import { LoggerService } from '@/core/logger/logger.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 import { HostTelemetryService } from './host-telemetry.service';
@@ -33,7 +34,7 @@ const bucketKey = (bucket: HostHistoryBucket) => `${bucket.seconds}:${bucket.buc
 
 @Injectable()
 export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
-  private readonly buckets = new Map(hostHistoryTiers.map(({ seconds }) => [seconds, new Map<number, HostHistoryBucket>()]));
+  private readonly buckets = new Map(hostHistoryTiers.map(({ seconds }) => [seconds, new HostHistoryBuckets(seconds)]));
   private readonly devices = new Map<string, Device>();
   private readonly current = new Map<HostHistoryTier, number>();
   private readonly queued = new Map<string, HostHistoryBucket>();
@@ -121,7 +122,7 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
       }
       this.lastSampleAt = this.persistedThrough;
       this.prune();
-      this.needsCompact ||= records !== this.allBuckets().length;
+      this.needsCompact ||= records !== [...this.buckets.values()].reduce((sum, { size }) => sum + size, 0);
     } catch (error) {
       if (isMissing(error)) return;
       this.unreadable = true;
@@ -142,9 +143,9 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
   private forget(keys: string[]) {
     if (!keys.length) return;
     for (const key of keys) this.devices.delete(key);
-    for (const bucket of [...this.allBuckets(), ...this.recent, ...(this.restoredPartial ? [this.restoredPartial] : [])])
+    for (const tier of this.buckets.values()) tier.forgetDevices(keys);
+    for (const bucket of [...this.recent, ...(this.restoredPartial ? [this.restoredPartial] : []), ...this.queued.values()])
       for (const key of keys) bucket.rows.delete(key);
-    for (const bucket of this.queued.values()) for (const key of keys) bucket.rows.delete(key);
   }
 
   private enforceSeriesLimit(countEvictions: boolean) {
@@ -159,17 +160,13 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
   }
 
   private allBuckets() {
-    return [...this.buckets.values()].flatMap((tier) => [...tier.values()]);
+    return [...this.buckets.values()].flatMap((tier) => tier.values());
   }
 
   private prune() {
     const now = Date.now();
     for (const { seconds, retentionMs } of hostHistoryTiers) {
-      const tier = this.buckets.get(seconds);
-      if (!tier) continue;
-      for (const [key, bucket] of tier) if (bucket.lastAt < now - retentionMs) tier.delete(key);
-      const limit = Math.ceil(retentionMs / (seconds * 1000)) + 1;
-      for (const key of [...tier.keys()].sort((a, b) => a - b).slice(0, Math.max(0, tier.size - limit))) tier.delete(key);
+      this.buckets.get(seconds)?.forgetBefore(now - retentionMs, Math.ceil(retentionMs / (seconds * 1000)) + 1);
     }
     this.recent = this.recent.filter((bucket) => bucket.lastAt >= now - 300000).slice(-31);
     if (this.restoredPartial && this.restoredPartial.lastAt < now - 300000) this.restoredPartial = undefined;
@@ -313,11 +310,11 @@ export class HostDeviceHistoryService implements OnModuleInit, OnModuleDestroy {
     let buckets: { bucket: HostHistoryBucket; interval: number }[];
     if (range === '5m') {
       const first = this.recent[0]?.bucketAt ?? Number.POSITIVE_INFINITY;
-      buckets = [...(this.buckets.get(60)?.values() ?? [])].filter((bucket) => bucket.bucketAt < first).map((bucket) => ({ bucket, interval: 60 }));
+      buckets = (this.buckets.get(60)?.values() ?? []).filter((bucket) => bucket.bucketAt < first).map((bucket) => ({ bucket, interval: 60 }));
       if (this.restoredPartial?.bucketAt === first) buckets.push({ bucket: this.restoredPartial, interval: 60 });
       buckets.push(...this.recent.map((bucket) => ({ bucket, interval: 10 })));
     } else {
-      buckets = [...(this.buckets.get(resolutionSeconds as HostHistoryTier)?.values() ?? [])].map((bucket) => ({
+      buckets = (this.buckets.get(resolutionSeconds as HostHistoryTier)?.values() ?? []).map((bucket) => ({
         bucket,
         interval: resolutionSeconds,
       }));
