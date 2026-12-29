@@ -269,7 +269,7 @@ export class ClusterStateService {
       }
     }
     try {
-      const answer = await go(peer.url, known ? 3000 : undefined);
+      const answer = await go(peer.url, known ? 3000 : this.tailnet?.own ? 6000 : undefined);
       this.detours.delete(peer.id);
       return answer;
     } catch (error) {
