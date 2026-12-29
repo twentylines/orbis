@@ -32,6 +32,18 @@ export type TemplateHost = {
 /** The checker turns the class names of a template into this attribute, so they never meet the classes of Orbis. */
 export const own = (classes: readonly string[] = []): Record<`data-${string}`, string> => (classes.length ? { 'data-own': classes.join(' ') } : {});
 
+const kindOf = (node: ViewNode) => (node.type === 'part' ? (node.block?.kind ?? (node.name === 'chart' ? 'line' : undefined)) : undefined);
+const reaches = (node: ViewNode): boolean => ['fill', 'line'].includes(kindOf(node) ?? '') || ('children' in node && node.children.some(reaches));
+/** What a style asks about the inside of a part. Asking with `:has()` makes a browser style every widget again after any change of the page. */
+export function layoutMarks(nodes: readonly ViewNode[], name = 'widget.body') {
+  if (name === 'columns') return { 'data-edges': nodes.some(reaches) || undefined };
+  if (name !== 'widget.body' && name !== 'column') return {};
+  return {
+    'data-filled': nodes.some((node) => kindOf(node) === 'fill') || undefined,
+    'data-paired': (name === 'widget.body' && nodes.filter((node) => node.type === 'part' && node.name === 'group').length > 1) || undefined,
+  };
+}
+
 function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
   const drawn = host.part?.(node, children);
   if (drawn !== undefined) return drawn;
@@ -66,7 +78,7 @@ function drawPart(node: Part, children: ReactNode, host: TemplateHost) {
     );
   }
   return (
-    <div part={node.name} {...own(node.classes)}>
+    <div part={node.name} {...layoutMarks(node.children, node.name)} {...own(node.classes)}>
       {children}
     </div>
   );

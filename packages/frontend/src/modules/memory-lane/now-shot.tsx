@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react';
+import { liveDesktop, stripCopy, surroundLike } from './desktop-copy';
 import { appsAround, type Stop } from './lane-model';
 import { LaneShot, type ShotApp } from './lane-shot';
 import type { MemoryLaneController } from './use-memory-lane';
@@ -50,7 +51,7 @@ export function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: bo
   const host = useRef<HTMLDivElement>(null);
   const [cloned, setCloned] = useState(false);
   useLayoutEffect(() => {
-    const live = document.querySelector('#root .desktop');
+    const live = liveDesktop();
     const element = host.current;
     if (!live || !element) return;
     const copy = live.cloneNode(true) as HTMLElement;
@@ -60,27 +61,11 @@ export function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: bo
       const original = originals[at];
       if (original) pairs.set(node, original);
     });
-    for (const node of copy.querySelectorAll('script, iframe, video')) node.remove();
-    for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
-    for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
-    copy.removeAttribute('id');
+    stripCopy(copy);
     const main = document.querySelector<HTMLElement>('#root .desktop-main');
     const inner = copy.querySelector<HTMLElement>('.desktop-main');
     if (main && inner) inner.style.transform = `translateY(${-main.scrollTop}px)`;
-    // The copy sits inside the lane, so it takes over what the page inherits around it and nothing from the lane.
-    const around = getComputedStyle(live.parentElement ?? document.body);
-    for (const name of [
-      'font-family',
-      'font-size',
-      'line-height',
-      'color',
-      'letter-spacing',
-      'color-scheme',
-      '-webkit-font-smoothing',
-      'user-select',
-    ])
-      element.style.setProperty(name, around.getPropertyValue(name));
-    element.dataset.bsTheme = live.closest('[data-bs-theme]')?.getAttribute('data-bs-theme') ?? 'light';
+    surroundLike(live, element);
     element.replaceChildren(copy);
     matchPage(live, copy, pairs);
     setCloned(true);

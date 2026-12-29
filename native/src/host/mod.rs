@@ -140,7 +140,7 @@ impl Host {
             u64::MAX,
         );
         let mut capabilities = packages::capabilities();
-        capabilities.extend(["release-channels.v1", "history.v1"]);
+        capabilities.extend(["release-channels.v1", "history.v1", "history.desk.v1"]);
         status["capabilities"] = capabilities.into();
         status["restoreNotice"] = crate::restore::notice(&self.config.state);
         status["automaticPackages"] = packages::automatic();
@@ -353,6 +353,10 @@ impl Host {
             }
             ("POST", "/v1/history/new") => backups.begin_new_history(),
             ("POST", "/v1/history/browse") => backups.browse(&spot()?),
+            ("POST", "/v1/history/desk") => backups.desk(
+                &serde_json::from_value(body.clone())
+                    .map_err(|_| packages::refuse("Choose something from the history."))?,
+            ),
             ("POST", "/v1/history/take") => backups.take_out(owner, &spot()?).map(|taken| json!(taken)),
             ("POST", "/v1/history/taken") => backups.taken(id).map(|taken| json!(taken)),
             _ => Err(packages::refuse("This server cannot do that.")),

@@ -1842,6 +1842,31 @@ fn single_files_come_out_of_the_history_and_secrets_do_not() {
     assert_eq!(backups.list()["backups"].each().count(), 0);
 }
 
+#[test]
+fn a_moment_shows_how_the_desktop_of_a_person_was_arranged() {
+    use crate::history::browse::{Desk, desk};
+    let server = Server::new("history-desk");
+    server.write("state/desktop/7.json", r#"{"serverName":"Then"}"#);
+    server.write("state/widgets/places/7.json", "broken");
+    server.write("state/wallpapers/7.image.web", "Man");
+    let run = remember(&server, |id| server.worker().run("history", id));
+    server.write("state/desktop/7.json", r#"{"serverName":"Now"}"#);
+    let ask = |user, picture: Option<&str>| {
+        let wanted = Desk {
+            moment: run.id.clone(),
+            user,
+            picture: picture.map(str::to_owned),
+        };
+        desk(&server.root, &server.place.state, &wanted).unwrap()
+    };
+    let then = json!({"desktop": {"serverName": "Then"}, "extras": null, "widgets": null});
+    let man = "20fe1bd201cd900bdbffeaec0b42e40b51cbf6b37ae5fbeaddd83aab9a221837";
+    assert_eq!(ask(7, None), then);
+    assert_eq!(ask(7, Some(man)), json!({"picture": "TWFu"}));
+    assert_eq!(ask(8, None)["desktop"], Value::Null);
+    assert_eq!(ask(8, Some(man))["picture"], Value::Null);
+}
+
 /// Moves the data of photos away as soon as a history run got here.
 fn without_photos(server: &Server, when: &str) -> crate::backup::Backup {
     let (folder, away) = (server.root.join("app-data/store/photos"), server.folder.join("away"));

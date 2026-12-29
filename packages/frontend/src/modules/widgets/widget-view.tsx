@@ -1,3 +1,4 @@
+import { PastTime } from '@/desktop/past-time';
 import { resolveTemplate, type TemplateScope, type ViewNode } from '@runtipi/common/schemas/template-view';
 import type { WidgetSize } from '@runtipi/common/schemas/theme/registry';
 import type { ApprovedWidget, WidgetContent } from '@runtipi/common/schemas/widgets';
@@ -6,7 +7,7 @@ import { createContext, memo, type ReactNode, useContext, useMemo, useState } fr
 import { ErrorBoundary } from 'react-error-boundary';
 import { useFileAddresses } from '@/lib/private-files';
 import { useTemplateActions } from './template-actions';
-import { type TemplateHost, TemplateView } from './template-view';
+import { layoutMarks, type TemplateHost, TemplateView } from './template-view';
 import { useWidgetContent, useWidgetFormat, useWidgetScope, type WidgetState } from './widget-data';
 import { iconSource, WidgetPicture } from './widget-icons';
 
@@ -123,6 +124,7 @@ export function WidgetView({ content, size, scope, assets, draft = false, stale,
       </div>
     );
   const head = nodes.find(isHead);
+  const body = nodes.filter((node) => node !== head);
   return (
     <Tile
       id={name}
@@ -137,9 +139,9 @@ export function WidgetView({ content, size, scope, assets, draft = false, stale,
         caption: !head,
       }}
     >
-      <div part="widget.body" className="widget-view" data-widget={name} data-size={size}>
+      <div part="widget.body" className="widget-view" data-widget={name} data-size={size} {...layoutMarks(body)}>
         {own}
-        <TemplateView nodes={nodes.filter((node) => node !== head)} host={host} />
+        <TemplateView nodes={body} host={host} />
         {question}
       </div>
     </Tile>
@@ -155,8 +157,22 @@ export function WidgetMessage({
   size,
   state,
   reason,
-}: WidgetState & { id: string; name: string; icon?: string | undefined; size: WidgetSize }) {
+}: Omit<WidgetState, 'state'> & { state: WidgetState['state'] | 'past'; id: string; name: string; icon?: string | undefined; size: WidgetSize }) {
   if (state === 'ready' || state === 'stale') return null;
+  // What it showed back then is not kept.
+  if (state === 'past')
+    return (
+      <Tile id={id} name={name} size={size} header={{ title: '', caption: true }}>
+        <div part="widget.body" className="widget-view" data-size={size}>
+          <div part="widget.foot">
+            <span part="icon" aria-hidden="true">
+              <WidgetPicture name={icon ?? 'alert'} />
+            </span>
+            <div part="name">{name}</div>
+          </div>
+        </div>
+      </Tile>
+    );
   if (size === 'bar') return <span>{state === 'loading' ? name : `${name}: ${troubles[state].toLowerCase()}`}</span>;
   return (
     <Tile id={id} name={name} size={size} header={{ icon, title: name }}>
@@ -183,10 +199,11 @@ export function WidgetMessage({
 
 function LiveWidget({ content, size, only, assets }: Pick<ViewProps, 'size' | 'assets'> & { content: ApprovedWidget; only?: string | undefined }) {
   const { scope, ...state } = useWidgetScope(content, size, only);
+  const past = useContext(PastTime) !== null;
   const { id, name, icon } = content.manifest;
   if (state.state === 'ready' || state.state === 'stale')
     return <WidgetView content={content} size={size} scope={scope} assets={assets} stale={state.state === 'stale' ? state : undefined} />;
-  return <WidgetMessage id={id} name={name} icon={icon} size={size} {...state} />;
+  return <WidgetMessage id={id} name={name} icon={icon} size={size} {...state} state={past ? 'past' : state.state} />;
 }
 
 const noFiles: string[] = [];

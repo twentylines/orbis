@@ -17,8 +17,9 @@ import {
   widgetPlaces,
 } from '@runtipi/common/schemas/widgets';
 import { type QueryClient, queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useAppContext } from '@/context/app-context';
+import { PastTime } from '@/desktop/past-time';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { refusal, requestJson } from '@/lib/dashboard-json';
@@ -51,9 +52,9 @@ export function useWidgetContent(id: string) {
   return { data: isWithdrawn(error) ? undefined : data, error };
 }
 
-const placesKey = ['widgets', 'places'] as const;
+export const placesKey = ['widgets', 'places'] as const;
 type Places = Partial<Record<WidgetPlace, WidgetPlaceContent>>;
-type Loaded = { places: Places; revisions: Partial<WidgetPlaces['revisions']> };
+export type LoadedPlaces = { places: Places; revisions: Partial<WidgetPlaces['revisions']> };
 const nothing: WidgetPlaceContent = { widgets: [] };
 
 /** Kept in the browser too, so Home opens with its widgets in place instead of moving everything a moment later. */
@@ -96,9 +97,9 @@ export type PlacedWidget = WidgetPlacement & { name: string; sizes: readonly Wid
 export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
   const client = useQueryClient();
   const { user } = useAppContext();
-  const places = useQuery<Loaded>({
+  const places = useQuery<LoadedPlaces>({
     queryKey: placesKey,
-    queryFn: ({ signal }) => read<Loaded>('/api/widgets/places', signal),
+    queryFn: ({ signal }) => read<LoadedPlaces>('/api/widgets/places', signal),
     staleTime: 5 * 60_000,
     // Without a connection it fails and says so, instead of waiting for one without end.
     networkMode: 'always',
@@ -109,14 +110,15 @@ export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
     },
   });
   const { data, isPlaceholderData } = places;
+  const past = useContext(PastTime) !== null;
   useEffect(() => {
-    if (!data || isPlaceholderData) return;
+    if (!data || isPlaceholderData || past) return;
     try {
       localStorage.setItem(placesCache(user.id), JSON.stringify(data.places));
     } catch {
       // Without storage the widgets come a moment later.
     }
-  }, [data, isPlaceholderData, user.id]);
+  }, [data, isPlaceholderData, past, user.id]);
   const change = useMutation({
     meta: { invalidates: false },
     networkMode: 'always',
@@ -135,13 +137,16 @@ export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
     },
     onMutate: async ({ content }) => {
       await client.cancelQueries({ queryKey: placesKey });
-      client.setQueryData<Loaded>(placesKey, (before) => ({ places: { ...before?.places, [place]: content }, revisions: { ...before?.revisions } }));
+      client.setQueryData<LoadedPlaces>(placesKey, (before) => ({
+        places: { ...before?.places, [place]: content },
+        revisions: { ...before?.revisions },
+      }));
     },
     onSuccess: (revision, sent) => {
       sent.revision = revision;
       // Behind this one, a newer change is already on the screen.
       if (underway.get(client)?.[place] !== sent) return;
-      client.setQueryData<Loaded>(placesKey, (before) => ({
+      client.setQueryData<LoadedPlaces>(placesKey, (before) => ({
         places: { ...before?.places, [place]: sent.content },
         revisions: { ...before?.revisions, [place]: revision },
       }));
@@ -163,7 +168,7 @@ export function useWidgetPlace(place: WidgetPlace, drawn?: WidgetPlacement[]) {
     (content: WidgetPlaceContent) => {
       const waiting = underway.get(client) ?? {};
       const after = waiting[place];
-      const next: PlaceChange = { content, base: client.getQueryData<Loaded>(placesKey)?.revisions[place], ...(after && { after }) };
+      const next: PlaceChange = { content, base: client.getQueryData<LoadedPlaces>(placesKey)?.revisions[place], ...(after && { after }) };
       underway.set(client, { ...waiting, [place]: next });
       return mutateAsync(next);
     },
@@ -232,6 +237,7 @@ const ownOptions = ({ manifest: { id }, approval }: ApprovedWidget, every: numbe
 /** The clock moves at the start of a minute and stands still while nobody looks. */
 export function useMinute(enabled: boolean) {
   const [now, setNow] = useState(() => Date.now());
+  const past = useContext(PastTime);
   useEffect(() => {
     if (!enabled) return;
     let timer: ReturnType<typeof setTimeout>;
@@ -243,7 +249,7 @@ export function useMinute(enabled: boolean) {
     next();
     return () => clearTimeout(timer);
   }, [enabled]);
-  return now;
+  return past ?? now;
 }
 
 type Sources = { data?: WidgetReading | null | undefined; error: Error | null; isPending: boolean };

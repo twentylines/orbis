@@ -7,13 +7,15 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 use super::keeper::Moment;
 use super::repository::{DAMAGED, Id, Kind, Repository};
 use super::tree::{self, Node};
 use crate::archive::Packer;
+use crate::base64;
 use crate::http::{invalid, refuse};
-use crate::package::require_space;
+use crate::package::{hex, require_space};
 
 /// More than this nobody reads, and a browser would take long to show it.
 const MOST: usize = 5000;
@@ -126,6 +128,59 @@ pub(super) fn contents(moment: &Moment, spot: &Spot) -> io::Result<Value> {
         }))
     });
     Ok(json!({ "items": items.collect::<io::Result<Vec<_>>>()?, "more": nodes.len() > MOST }))
+}
+
+/// How the desktop of one person was arranged. Older files of Orbis have none of them.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Desk {
+    pub moment: String,
+    pub user: u32,
+    /// Only their own wallpaper with this SHA-256, instead of everything else.
+    #[serde(default)]
+    pub picture: Option<String>,
+}
+
+/// A larger wallpaper is not worth the wait for a small picture of the past.
+const PICTURE: u64 = 8 << 20;
+const ARRANGEMENT: u64 = 1 << 20;
+
+pub fn desk(root: &Path, state: &Path, wanted: &Desk) -> io::Result<Value> {
+    arrangement(&Moment::open(root, state, &wanted.moment)?, wanted)
+}
+
+pub(super) fn arrangement(moment: &Moment, wanted: &Desk) -> io::Result<Value> {
+    let (repository, orbis, user) = (&moment.repository, moment.tree(None)?, wanted.user);
+    let file = |path: String, most: u64| -> io::Result<Option<Vec<u8>>> {
+        let node = tree::find(repository, orbis, &Path::new("state").join(path))?;
+        let Some(node) = node.filter(|node| node.kind == "file" && node.size <= most) else {
+            return Ok(None);
+        };
+        let mut bytes = Vec::with_capacity(node.size as usize);
+        tree::read(repository, &node, &mut bytes)?;
+        Ok(Some(bytes))
+    };
+    if let Some(wanted) = &wanted.picture {
+        for ending in ["", ".saved", ".web", ".web.saved"] {
+            if let Some(bytes) = file(format!("wallpapers/{user}.image{ending}"), PICTURE)?
+                && hex(Sha256::digest(&bytes)) == *wanted
+            {
+                return Ok(json!({ "picture": base64::encode(&bytes, base64::LETTERS, "=") }));
+            }
+        }
+        return Ok(json!({ "picture": null }));
+    }
+    // A file that cannot be read says nothing. What the others say still counts.
+    let text = |path: String| -> io::Result<Value> {
+        let bytes = file(path, ARRANGEMENT)?;
+        Ok(bytes
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default())
+    };
+    Ok(json!({
+        "desktop": text(format!("desktop/{user}.json"))?,
+        "extras": text(format!("desktop-extras/{user}.json"))?,
+        "widgets": text(format!("widgets/places/{user}.json"))?,
+    }))
 }
 
 pub fn search(root: &Path, state: &Path, request: &Value) -> io::Result<Value> {

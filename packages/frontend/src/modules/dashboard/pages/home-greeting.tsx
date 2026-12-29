@@ -1,8 +1,8 @@
-import { greetingForHour } from './home-greeting-time';
-import { useEffect, useState, type Ref } from 'react';
+import { greetingForHour, homeDate } from './home-greeting-time';
+import { useContext, useEffect, useState, type Ref } from 'react';
+import { PastTime } from '@/desktop/past-time';
 
 const minute = 60_000;
-const dateFormat: Intl.DateTimeFormatOptions = { weekday: 'long', month: 'long', day: 'numeric' };
 
 export function HomeGreeting({
   headingRef,
@@ -13,7 +13,9 @@ export function HomeGreeting({
   focusable: boolean;
   hint?: string | undefined;
 }) {
-  const [date, setDate] = useState(() => new Date());
+  const [now, setDate] = useState(() => new Date());
+  const past = useContext(PastTime);
+  const date = past === null ? now : new Date(past);
 
   useEffect(() => {
     let timer: number;
@@ -43,7 +45,7 @@ export function HomeGreeting({
         {greeting}
       </h1>
       <p className="workspace-subline" data-hint={hint}>
-        <time dateTime={machineDate}>{date.toLocaleDateString(undefined, dateFormat)}</time>
+        <time dateTime={machineDate}>{homeDate(date)}</time>
       </p>
     </div>
   );

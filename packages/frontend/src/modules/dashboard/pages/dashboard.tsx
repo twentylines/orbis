@@ -22,6 +22,7 @@ import { Link, useLocation, useNavigate } from 'react-router';
 import './dashboard.css';
 import { HomeAppTile } from '@/desktop/home-app-tile';
 import { ClusterContext } from '@/desktop/cluster-context';
+import { PastTime } from '@/desktop/past-time';
 import { pairedPinIsGone, useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 
 import { homeApps } from '@/desktop/workspace-apps';
@@ -109,7 +110,9 @@ export default function Dashboard({ focusOnMount = false }: { focusOnMount?: boo
 
   const cluster = useContext(ClusterContext);
   // Whoever may manage the other servers has their apps beside the own ones. A member shows what is pinned of its main server.
-  const sharesApps = workspace.showAllApps && cluster?.data?.role === 'admin';
+  // A backup only knows the pinned ones.
+  const past = useContext(PastTime) !== null;
+  const sharesApps = !past && workspace.showAllApps && cluster?.data?.role === 'admin';
   const pairedPins = workspace.pinnedApps.some((pin) => pin.includes('/'));
   const pairedLists = useClusterApps(usePairedServers(), { needed: sharesApps || pairedPins || editing });
   const pairedApps = new Map(pairedLists.flatMap(({ apps }) => apps).map((app) => [app.key, app]));

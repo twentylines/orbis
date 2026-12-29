@@ -3,7 +3,7 @@ import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { createSearchMatcher } from '@runtipi/common/search';
 import { orbisServiceLabel, type ContainerReading } from '@runtipi/common/schemas/container-telemetry';
-import { memo, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
+import { memo, useContext, useRef, useState, type ComponentType, type ReactNode, type RefObject } from 'react';
 import type { ConfirmationPoint } from '@/components/ui/Dialog/anchor-position';
 import type { AppInfo } from '@/types/app.types';
 import { useSearchParams } from 'react-router';
@@ -11,6 +11,7 @@ import { useQuery } from '@tanstack/react-query';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { useContainerTelemetry } from '@/desktop/containers';
 import { appDockerHealth, healthMark } from '@/desktop/container-health';
+import { PastTime } from '@/desktop/past-time';
 import { useAppContext } from '@/context/app-context';
 import { useServerPath } from '@/desktop/cluster-data';
 import { IconBrandDocker } from '@tabler/icons-react';
@@ -92,6 +93,7 @@ export const ContainerReadings = memo(function ContainerReadings({
   const telemetry = useContainerTelemetry(home ? 'home' : 'metrics');
   const apps = useQuery(getInstalledAppsOptions());
   const { user } = useAppContext();
+  const past = useContext(PastTime) !== null;
   const local = useServerPath()('/api/system/containers') === '/api/system/containers';
   const [searchParams, setSearchParams] = useSearchParams();
   const [search, setSearch] = useState('');
@@ -273,7 +275,7 @@ export const ContainerReadings = memo(function ContainerReadings({
               const health = appDockerHealth([item]);
               const cpu =
                 item.cpuPercent === null
-                  ? item.state === 'running'
+                  ? item.state === 'running' && !past
                     ? item.statsAvailable
                       ? 'Sampling…'
                       : 'Unavailable'

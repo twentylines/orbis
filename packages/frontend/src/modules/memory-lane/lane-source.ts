@@ -1,5 +1,5 @@
 import type { BackupCredentials } from '../system-backups/backup-api';
-import type { GoBack, HistoryCheck, HistoryFolder, HistorySpot, searchMoment, TakenFile } from '../history/history-api';
+import type { GoBack, HistoryCheck, HistoryDesk, HistoryFolder, HistorySpot, searchMoment, TakenFile } from '../history/history-api';
 import type { History } from './lane-model';
 
 /**
@@ -25,6 +25,8 @@ export type LaneSource = {
   cancel: (id: string) => Promise<unknown>;
   /** Stops a put back while it can still be stopped. */
   cancelRestore: (id: string, credentials?: BackupCredentials) => Promise<unknown>;
+  /** How the desktop was arranged in a moment that holds Orbis. */
+  readDesk?: (moment: string) => Promise<HistoryDesk>;
   search?: typeof searchMoment;
   readFolder: (spot: HistorySpot, signal?: AbortSignal) => Promise<HistoryFolder>;
   takeOut: (

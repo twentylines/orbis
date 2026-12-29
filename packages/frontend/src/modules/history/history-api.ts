@@ -1,5 +1,6 @@
 import { checked, safeCount as count, uuidV4 as uuid } from '@/lib/checked';
 import { requestJson } from '@/lib/dashboard-json';
+import { widgetSizes } from '@runtipi/common/schemas/theme/basics';
 import { type } from 'arktype';
 import { type BackupCredentials, backupRefusal, downloadBackup } from '../system-backups/backup-api';
 
@@ -97,6 +98,11 @@ const checkSchema = type({
   /** What the moment does not include. */
   notes: 'string[]',
 });
+const deskSchema = type({
+  /** Null when the moment does not say how the desktop was arranged. */
+  preferences: 'unknown',
+  widgets: { widgets: type({ key: 'string', widget: 'string', size: type.enumerated(...widgetSizes) }).array(), 'order?': 'string[]' },
+});
 const keySchema = type({ key: 'string > 0' });
 
 export type HistorySnapshot = typeof historySchema.infer;
@@ -105,6 +111,7 @@ export type HistorySchedule = typeof scheduleSchema.infer;
 export type HistoryCheck = typeof checkSchema.infer;
 export type HistoryResults = typeof resultsSchema.infer;
 export type HistoryFolder = typeof folderSchema.infer;
+export type HistoryDesk = typeof deskSchema.infer;
 export type TakenFile = typeof takenSchema.infer;
 /** A place in a moment. Without an app it belongs to Orbis itself, where only media can be opened. */
 export type HistorySpot = { moment: string; app?: string; path: string };
@@ -169,6 +176,9 @@ export const beginNewHistory = (credentials: BackupCredentials) => ask(historySc
 export const searchMoment = (moment: string, name: string, signal: AbortSignal) =>
   ask(resultsSchema, '/search', { moment, name, limit: 100 }, AbortSignal.any([signal, AbortSignal.timeout(15_000)]));
 export const readFolder = (spot: HistorySpot, signal?: AbortSignal) => ask(folderSchema, '/browse', spot, signal);
+/** How the desktop of this account was arranged in a moment that holds Orbis. */
+export const readDesk = (moment: string, signal?: AbortSignal) => ask(deskSchema, `/${moment}/desk`, undefined, signal);
+export const deskWallpaper = (moment: string, hash: string) => `/api/system-backups/history/${moment}/wallpaper/${hash}`;
 
 const pause = (signal: AbortSignal) =>
   new Promise<void>((resolve, reject) => {

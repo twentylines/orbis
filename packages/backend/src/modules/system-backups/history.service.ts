@@ -1,11 +1,15 @@
 import type { AppUrn } from '@runtipi/common/types';
 import { ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { type } from 'arktype';
 import type { Request } from 'express';
 import { UUID_V4 } from '@/common/values';
 import { ConfigurationService } from '@/core/config/configuration.service';
 import { AccountSecurityService } from '../auth/account-security.service';
 import { AuthService } from '../auth/auth.service';
+import { arrangedPreferences } from '../desktop-preferences/desktop-preferences.service';
+import { metadata } from '../desktop-preferences/desktop-wallpaper.service';
 import { HostUpdatesService } from '../host-updates/host-updates.service';
+import { storedWidgetPlacesSchema } from '../widgets/widget-places.schema';
 import { authorizeBackupActionSession, authorizeBackupRestoreSession } from './backup-session-authorization';
 import { HostBackups, type HostBackup, type HostRestore, restoreUpdatedAt } from './host-backups';
 
@@ -248,6 +252,23 @@ export class HistoryService {
       items: { name: string; app: string | null; path: string; kind: 'file'; size: number; changed: number }[];
       more: boolean;
     }>('/search', { moment, name, limit, ...(app && { app }) });
+  }
+
+  /** How the desktop of this account was arranged then, or null when nothing says it. */
+  async desk(user: number, moment: string) {
+    const found = await this.host.history<{ desktop: unknown; extras: unknown; widgets: unknown }>('/desk', { moment, user });
+    const widgets = storedWidgetPlacesSchema(found.widgets);
+    return {
+      preferences: arrangedPreferences(found.desktop, found.extras),
+      widgets: (widgets instanceof type.errors ? undefined : widgets.places.home) ?? { widgets: [] },
+    };
+  }
+
+  async wallpaper(user: number, moment: string, hash: string) {
+    const { picture } = await this.host.history<{ picture: string | null }>('/desk', { moment, user, picture: hash });
+    if (!picture) throw new NotFoundException('This wallpaper is not in the history.');
+    const data = Buffer.from(picture, 'base64');
+    return { data, mime: metadata(data, hash).mime };
   }
 
   browse(spot: HistorySpot) {

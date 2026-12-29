@@ -286,7 +286,7 @@
 }
 :where([part="chart.plot"]) {
   position: relative;
-  block-size: calc(68 * var(--orbis-u));
+  block-size: var(--plot, calc(68 * var(--orbis-u)));
 }
 :where([part="chart"][data-kind="line"]) :where([part="chart.plot"]) {
   block-size: calc(104 * var(--orbis-u));
@@ -332,7 +332,7 @@
   opacity: 0.42;
 }
 :where([part="chart"][data-empty]) :where([part="chart.plot"]) {
-  block-size: calc(44 * var(--orbis-u));
+  block-size: var(--plot, calc(44 * var(--orbis-u)));
   border-block-start: 2px dashed var(--orbis-groove);
 }
 :where([part="chart.labels"]) {

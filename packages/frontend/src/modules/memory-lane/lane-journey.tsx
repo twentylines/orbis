@@ -3,6 +3,8 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { Journey } from './journey';
 import type { Stop } from './lane-model';
+import { HomeShot } from './home-shot';
+import type { HomeShots } from './home-shots';
 import { Proof, proofOf } from './restore-popup';
 import { LaneShot } from './lane-shot';
 import { baseName, dayLabelLower, time } from './lane-words';
@@ -15,13 +17,14 @@ type Props = {
   journey: Journey;
   slot: JourneySlot;
   reduced: boolean;
+  shots: HomeShots | null;
   ready: () => boolean;
   onArrive: () => void;
   onStay: () => void;
 };
 
 /** A restore, shown as the galaxy that brings its moment back. */
-export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onStay }: Props) {
+export function LaneJourney({ lane, journey, slot, reduced, shots: homes, ready, onArrive, onStay }: Props) {
   const { source, stops, scope } = lane;
   const { target, moment, restore, phase } = journey;
   const [begun] = useState(() => ({
@@ -34,20 +37,19 @@ export function LaneJourney({ lane, journey, slot, reduced, ready, onArrive, onS
   const { phone } = slot;
   // biome-ignore lint/correctness/useExhaustiveDependencies: What a moment held does not change during the flight.
   const shots = useMemo(() => {
-    const shot = (stop: Stop): ReactNode => (
-      <div className="ml-layer">
-        <LaneShot
-          stop={stop}
-          apps={shotApps(stop, source.history)}
-          phone={phone}
-          line={false}
-          scope={scope}
-          serverName={source.serverName}
-          appName={source.appName}
-          appIcon={source.appIcon}
-        />
-      </div>
-    );
+    const shot = (stop: Stop): ReactNode => {
+      const drawn = {
+        stop,
+        apps: shotApps(stop, source.history),
+        phone,
+        line: false,
+        scope,
+        serverName: source.serverName,
+        appName: source.appName,
+        appIcon: source.appIcon,
+      };
+      return <div className="ml-layer">{homes ? <HomeShot {...drawn} shots={homes} /> : <LaneShot {...drawn} />}</div>;
+    };
     return { destination: shot(begun.destination), present: <NowShot lane={lane} phone={phone} /> };
   }, [begun, phone]);
   const name = target.app ? source.appName(target.app) : 'this server';

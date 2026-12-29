@@ -708,7 +708,8 @@ button:has(> .orbis-control-label:only-child) {
 svg.tabler-icon + :where(h2, strong, span:not([class])):not(:has(*)) {
   text-box: trim-both cap alphabetic;
 }
-:where(button, .btn, [role="button"], [role="tab"], [role="menuitem"], a, summary, :has(> .orbis-control-label)) > :where(svg.icon, svg.tabler-icon) {
+:where(button, .btn, [role="button"], [role="tab"], [role="menuitem"], a, summary) > :where(svg.icon, svg.tabler-icon),
+:where(svg.icon, svg.tabler-icon):where(:has(~ .orbis-control-label), .orbis-control-label ~ *) {
   align-self: center;
   margin-block: 0;
   flex: none;

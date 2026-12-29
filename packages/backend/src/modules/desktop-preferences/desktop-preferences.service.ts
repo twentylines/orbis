@@ -58,6 +58,35 @@ export const DEFAULT_DESKTOP_PREFERENCES: DesktopPreferences & { workspace: NonN
   },
 };
 
+function clientPreferences(parsed: unknown): DesktopPreferences {
+  const value = record(parsed);
+  const appearance = record(value?.appearance);
+  const supported = appearance
+    ? { ...value, appearance: Object.fromEntries(Object.entries(appearance).filter(([key]) => Object.hasOwn(defaultDesktopAppearance, key))) }
+    : parsed;
+  const result = desktopPreferencesSchema(supported);
+  if (result instanceof type.errors) return DEFAULT_DESKTOP_PREFERENCES;
+  const currentAppearance = normaliseDesktopAppearance(result.appearance);
+  if (currentAppearance.wallpaperUnsplash) {
+    const library = unsplashLibrarySchema(value?.unsplashLibrary);
+    if (library instanceof type.errors || !library.photos.some(({ id }) => id === currentAppearance.wallpaperUnsplash)) {
+      currentAppearance.wallpaperUnsplash = null;
+    }
+  }
+  return {
+    ...DEFAULT_DESKTOP_PREFERENCES,
+    ...result,
+    wallpaperMode: result.wallpaperMode ?? (result.wallpaperPreset || result.appearance?.wallpaperImage ? 'custom' : 'theme'),
+    mode: result.mode ?? (result.preset === 'graphite' ? 'dark' : 'system'),
+    workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, ...result.workspace },
+    appearance: currentAppearance,
+  };
+}
+
+/** The files of one account as a backup holds them. */
+export const arrangedPreferences = (desktop: unknown, extras: unknown) =>
+  record(desktop) ? clientPreferences(joinExtras(desktop, readExtras(JSON.stringify(extras) ?? undefined, null))) : null;
+
 @Injectable()
 export class DesktopPreferencesService {
   private readonly changes = new Subject<number>();
@@ -187,33 +216,8 @@ export class DesktopPreferencesService {
     if (stored) await this.save(userId, stored);
   }
 
-  private clientPreferences(parsed: unknown): DesktopPreferences {
-    const value = record(parsed);
-    const appearance = record(value?.appearance);
-    const supported = appearance
-      ? { ...value, appearance: Object.fromEntries(Object.entries(appearance).filter(([key]) => Object.hasOwn(defaultDesktopAppearance, key))) }
-      : parsed;
-    const result = desktopPreferencesSchema(supported);
-    if (result instanceof type.errors) return DEFAULT_DESKTOP_PREFERENCES;
-    const currentAppearance = normaliseDesktopAppearance(result.appearance);
-    if (currentAppearance.wallpaperUnsplash) {
-      const library = unsplashLibrarySchema(value?.unsplashLibrary);
-      if (library instanceof type.errors || !library.photos.some(({ id }) => id === currentAppearance.wallpaperUnsplash)) {
-        currentAppearance.wallpaperUnsplash = null;
-      }
-    }
-    return {
-      ...DEFAULT_DESKTOP_PREFERENCES,
-      ...result,
-      wallpaperMode: result.wallpaperMode ?? (result.wallpaperPreset || result.appearance?.wallpaperImage ? 'custom' : 'theme'),
-      mode: result.mode ?? (result.preset === 'graphite' ? 'dark' : 'system'),
-      workspace: { ...DEFAULT_DESKTOP_PREFERENCES.workspace, ...result.workspace },
-      appearance: currentAppearance,
-    };
-  }
-
   async read(userId: number): Promise<DesktopPreferences> {
-    return this.clientPreferences(await this.readStored(userId));
+    return clientPreferences(await this.readStored(userId));
   }
 
   async clientSnapshot(userId: number) {
@@ -279,7 +283,7 @@ export class DesktopPreferencesService {
   private async writePreferences(userId: number, sent: DesktopPreferences, client?: ClientWrite): Promise<DesktopPreferences> {
     const stored = await this.readStored(userId);
     const library = record(stored)?.unsplashLibrary;
-    const previous = this.clientPreferences(stored);
+    const previous = clientPreferences(stored);
     requireRevision(client?.loaded, revisionOf(previous));
     requireRevision(client?.workspace, revisionOf(previous.workspace));
     requireRevision(client?.colours, coloursRevision(previous));

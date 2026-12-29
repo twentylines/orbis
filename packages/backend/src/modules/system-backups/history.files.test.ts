@@ -347,3 +347,27 @@ it('gives a file from the history only to whoever asked for it', async () => {
   taken.state = 'working';
   await post(`/taken/${taken.id}/download`).expect(409);
 });
+
+it('shows how the desktop of an account was arranged then', async () => {
+  const picture = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const home = { widgets: [{ key: 'clock0001', widget: 'clock', size: 'small' }] };
+  const desktop = { serverName: 'Then', preset: 'forest', density: 'compact', wallpaper: 'tidal' };
+  const files = { desktop: desktop as unknown, extras: null, widgets: { version: 1, places: { home } } as unknown };
+  host.history.mockImplementation(async (_: string, body: { picture?: string }) =>
+    body.picture ? { picture: body.picture.startsWith('a') ? picture.toString('base64') : null } : files,
+  );
+  const then = (await get(`/${moment}/desk`).expect(200)).body;
+  expect(then).toMatchObject({ preferences: { serverName: 'Then', preset: 'forest', workspace: { pinnedApps: [] } }, widgets: home });
+  expect(host.history).toHaveBeenLastCalledWith('/desk', { moment, user: 1 });
+  files.desktop = null;
+  files.widgets = 'broken';
+  expect((await get(`/${moment}/desk`).expect(200)).body).toEqual({ preferences: null, widgets: { widgets: [] } });
+  const image = await get(`/${moment}/wallpaper/${'a'.repeat(64)}`).expect(200);
+  expect(image.headers['content-type']).toBe('image/png');
+  expect(image.body).toEqual(picture);
+  await get(`/${moment}/wallpaper/${'b'.repeat(64)}`).expect(404);
+  await get(`/${moment}/wallpaper/nothing`).expect(400);
+  await get('/nothing/desk').expect(400);
+  owner = 3;
+  await get(`/${moment}/desk`).expect(403);
+});

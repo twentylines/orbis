@@ -101,7 +101,7 @@
   font-size: 1rem;
   line-height: 1.4;
 }
-.app-launch-mode-option:has(input:focus-visible) strong {
+.app-launch-mode-option > input:focus-visible ~ .app-launch-mode-copy strong {
   text-decoration: underline;
   text-decoration-thickness: 2px;
   text-underline-offset: 4px;

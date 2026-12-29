@@ -153,14 +153,14 @@ section h2:where([part="widget.title"]) {
   --size: 34;
 }
 /* Two of them under each other share the height of a tile. */
-:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge"]:not([data-second])) {
+:where([part="widget.body"][data-paired]) :where([part="gauge"]:not([data-second])) {
   --side: calc(84 * var(--orbis-u));
 }
-:where([part="widget.body"]:has(> [part="group"] ~ [part="group"])) :where([part="gauge.icon"] > :is(svg, img)) {
+:where([part="widget.body"][data-paired]) :where([part="gauge.icon"] > :is(svg, img)) {
   inline-size: calc(30 * var(--orbis-u));
   block-size: calc(30 * var(--orbis-u));
 }
-:where([part="widget.body"]:has(> [part="group"] ~ [part="group"]) > [part="group"]) {
+:where([part="widget.body"][data-paired] > [part="group"]) {
   flex: 1;
 }
 /* An icon beside a name is the heading of its column, a logo beside one is an entry of a list. */
@@ -199,17 +199,17 @@ section h2:where([part="widget.title"]) {
   padding: var(--pad);
 }
 /* What reaches the edge meets its neighbour there. */
-:where([part="columns"]:has([data-kind="fill"], [data-kind="line"]) > [part="column"] + [part="column"]) {
+:where([part="columns"][data-edges] > [part="column"] + [part="column"]) {
   border-inline-start: 1px solid var(--desktop-line);
 }
-:where([part="columns"]:has([data-kind="fill"], [data-kind="line"]) + [part="columns"]) {
+:where([part="columns"][data-edges] + [part="columns"]) {
   border-block-start: 1px solid var(--desktop-line);
 }
-:where([part="widget.body"], [part="column"]):has(> [data-kind="fill"]) :where([part="value.detail"], [part="value.unit"]) {
+:where([part="widget.body"], [part="column"])[data-filled] :where([part="value.detail"], [part="value.unit"]) {
   color: color-mix(in srgb, var(--desktop-ink) 84%, var(--desktop-muted));
 }
-:where([part="chart"][data-kind="bars"]:has(+ [part="widget.foot"]) > [part="chart.plot"]) {
-  block-size: calc(36 * var(--orbis-u));
+:where([part="chart"][data-kind="bars"]:has(+ [part="widget.foot"])) {
+  --plot: calc(36 * var(--orbis-u));
 }
 :where([part="widget.body"] > [part="icons"][data-kind="grid"]:has(~ [part="widget.foot"])) {
   margin-block-start: 0;

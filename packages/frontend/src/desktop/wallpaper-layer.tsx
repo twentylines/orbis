@@ -23,9 +23,9 @@ function presetPreview(source: string) {
 }
 
 const presets = new Set<string>(Object.values(presetWallpaperSources));
-const smaller = (source: string) => (import.meta.env.PROD && presets.has(source) ? source.replace('.webp', '-1920.webp') : source);
+export const smaller = (source: string) => (import.meta.env.PROD && presets.has(source) ? source.replace('.webp', '-1920.webp') : source);
 
-function imagePixels(image: HTMLImageElement) {
+export function imagePixels(image: HTMLImageElement) {
   const canvas = document.createElement('canvas');
   canvas.width = canvas.height = 96;
   const context = canvas.getContext('2d', { willReadFrequently: true });

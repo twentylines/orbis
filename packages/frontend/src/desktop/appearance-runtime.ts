@@ -1,7 +1,6 @@
 // This function is also embedded before hydration; keep its helpers self-contained.
-export function applyAppearanceRuntime(input: unknown, mode: string) {
+export function applyAppearanceRuntime(input: unknown, mode: string, root = document.documentElement) {
   type Rgba = [number, number, number, number];
-  const root = document.documentElement;
   const options = input && typeof input === 'object' && !Array.isArray(input) ? (input as Record<string, unknown>) : {};
   const source = getComputedStyle(root);
   const numeric = (key: string, min: number, max: number) => {

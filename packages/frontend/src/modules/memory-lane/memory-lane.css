@@ -219,6 +219,61 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   min-height: 0;
   height: 100%;
 }
+.ml-home-stage {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+.ml-home-stage > .desktop {
+  height: 100%;
+  min-height: 0;
+}
+:is(.ml-home-stage, .ml-past-copy) :is(*, *::before, *::after) {
+  animation: none !important;
+  transition: none !important;
+}
+.ml-past-copy[data-waiting] > .desktop > :not(.desktop-wallpaper-layer) {
+  visibility: hidden;
+}
+/* Many of these lie behind each other, so their glass is painted once and never samples what is behind it. */
+.ml-past-copy .desktop :is(*, *::before, *::after) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass) {
+  overflow: visible;
+  background: var(--desktop-wallpaper-base);
+  mask-image: linear-gradient(black, black);
+}
+.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass)::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: var(--orbis-wallpaper-image, none) var(--orbis-wallpaper-position, 50% 0%) / var(--orbis-wallpaper-fit, cover) no-repeat;
+  filter: blur(24px) brightness(var(--orbis-bar-brightness, 0.46));
+}
+.ml-past-copy .desktop-dock-glass::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--desktop-dock-surface);
+}
+.ml-past-copy .workspace-app-entry[data-ml-state="faded"] {
+  opacity: 0.32;
+}
+.ml-past-copy .workspace-app-entry[data-ml-state="incomplete"] strong {
+  color: #f0c57c;
+}
+.ml-past-copy[data-bs-theme="light"] .workspace-app-entry[data-ml-state="incomplete"] strong {
+  color: #8a5300;
+}
+.ml-past-copy .workspace-app-entry[data-ml-state="ghost"] {
+  opacity: 0.4;
+  filter: grayscale(1);
+}
 .ml-hit {
   position: absolute;
   left: var(--ml-left);

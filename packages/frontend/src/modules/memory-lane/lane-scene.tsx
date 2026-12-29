@@ -1,5 +1,6 @@
 import { IconAlertTriangle, IconArrowBackUp, IconChevronDown, IconChevronUp, IconX } from '@tabler/icons-react';
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { Spring, frameSeconds, smooth } from '@/desktop/spring';
@@ -11,6 +12,8 @@ import { MomentActions, MomentContents, MomentFiles } from './lane-panels';
 import { Galaxy, LaneShot } from './lane-shot';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useLook } from '@/modules/themes/active-look';
+import { HomeShot } from './home-shot';
+import { HomeShots } from './home-shots';
 import { LaneJourney } from './lane-journey';
 import { RestorePopup } from './restore-popup';
 import { LaneSky } from './lane-sky';
@@ -58,6 +61,7 @@ function measure(vw: number, vh: number) {
   };
 }
 
+const HomeStage = lazy(() => import('./home-stage').then(({ HomeStage }) => ({ default: HomeStage })));
 const BEHIND = 3;
 const AHEAD = 7;
 /** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
@@ -96,6 +100,8 @@ type CardProps = {
   stop: Stop;
   index: number;
   phone: boolean;
+  /** The drawn Homes of the past, unless a theme shows moments its own way. */
+  shots: HomeShots | null;
   register: (index: number, element: HTMLDivElement | null) => void;
 };
 const tickY = (at: number, total: number, height: number) => height - 6 - (at / Math.max(1, total - 1)) * (height - 12);
@@ -103,8 +109,9 @@ const tickY = (at: number, total: number, height: number) => height - 6 - (at / 
 const frontTransform = (geo: Geometry) => `translate(${geo.left}px, ${geo.top}px) scale(${geo.k.toFixed(5)})`;
 
 const Card = memo(
-  function Card({ lane, source, scope, stop, index, phone, register }: CardProps) {
+  function Card({ lane, source, scope, stop, index, phone, shots, register }: CardProps) {
     const apps = useMemo(() => shotApps(stop, source.history), [stop, source.history]);
+    const shot = { stop, apps, phone, line: false, scope, serverName: source.serverName, appName: source.appName, appIcon: source.appIcon };
     return (
       <div
         part="lane.moment"
@@ -118,25 +125,14 @@ const Card = memo(
         {stop.kind === 'now' ? (
           <NowShot lane={lane} phone={phone} />
         ) : (
-          <div className="ml-layer">
-            <LaneShot
-              stop={stop}
-              apps={apps}
-              phone={phone}
-              line={false}
-              scope={scope}
-              serverName={source.serverName}
-              appName={source.appName}
-              appIcon={source.appIcon}
-            />
-          </div>
+          <div className="ml-layer">{shots ? <HomeShot {...shot} shots={shots} /> : <LaneShot {...shot} />}</div>
         )}
         <span className="ml-dim" />
         <span className="ml-rim" />
       </div>
     );
   },
-  (a, b) => a.source === b.source && a.scope === b.scope && a.stop === b.stop && a.index === b.index && a.phone === b.phone,
+  (a, b) => a.source === b.source && a.scope === b.scope && a.stop === b.stop && a.index === b.index && a.phone === b.phone && a.shots === b.shots,
 );
 
 function stopLabel(lane: MemoryLaneController, stop: Stop) {
@@ -168,6 +164,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const insideCam = useRef<HTMLDivElement>(null);
   const cards = useRef(new Map<number, HTMLDivElement>());
   const past = useRef(new WeakMap<HTMLDivElement, number>());
+  const places = useRef(new WeakMap<HTMLDivElement, number>());
   const laneRef = useRef(lane);
   laneRef.current = lane;
   const reducedRef = useRef(reduced);
@@ -180,6 +177,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
     setMenuHost(element);
   }, []);
   const { stops, count, index, current, source } = lane;
+  const [drawn] = useState(() => new HomeShots());
+  const shots = theme ? null : drawn;
   const journey = theme ? null : lane.journey;
   const wanted = lane.sheet !== null && !journey;
   const lastAsked = useRef<{ lane: MemoryLaneController } | null>(null);
@@ -221,8 +220,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
   });
 
   const register = useCallback((at: number, element: HTMLDivElement | null) => {
-    if (element) cards.current.set(at, element);
-    else cards.current.delete(at);
+    if (!element) {
+      cards.current.delete(at);
+      return;
+    }
+    cards.current.set(at, element);
+    // A card that left the lane at one end comes back at the other with another moment.
+    if (places.current.get(element) === at) return;
+    places.current.set(element, at);
+    past.current.delete(element);
+    element.toggleAttribute('data-front', at === motion.current.near);
   }, []);
 
   const geometryRef = useRef(g);
@@ -761,10 +768,14 @@ export function LaneScene({ lane }: LaneSceneProps) {
   const scrub = useRef(false);
 
   // ---------- what is drawn ----------
-  const from = Math.max(0, index - BEHIND);
+  // Now is a copy of the whole page, so it is made once and stays.
+  const from = Math.max(1, index - BEHIND);
   const to = Math.min(count - 1, index + AHEAD);
-  const shown: number[] = [];
+  const slotOf = (at: number) => (at ? 1 + (at % (BEHIND + AHEAD + 1)) : 0);
+  const shown: number[] = [0];
   for (let at = from; at <= to; at++) shown.push(at);
+  // In the order of their slots, because a card that moves inside the page is drawn again with everything in it.
+  shown.sort((a, b) => slotOf(a) - slotOf(b));
   const labels = useMemo(() => {
     const out: { at: number; text: string }[] = [];
     let week = '';
@@ -783,6 +794,16 @@ export function LaneScene({ lane }: LaneSceneProps) {
   }, [stops]);
   const insideStop = current.kind === 'moment' ? current : null;
   const insideApps = useMemo(() => (insideStop ? shotApps(insideStop, source.history) : []), [insideStop, source.history]);
+  const insideShot = (stop: Stop) => ({
+    stop,
+    apps: insideApps,
+    phone: g.phone,
+    line: false,
+    scope: lane.scope,
+    serverName: source.serverName,
+    appName: source.appName,
+    appIcon: source.appIcon,
+  });
   const style = {
     ...(theme?.wallpaper ? { '--ml-wallpaper': `url("${theme.wallpaper}")` } : undefined),
     '--ml-top': `${g.top}px`,
@@ -822,6 +843,13 @@ export function LaneScene({ lane }: LaneSceneProps) {
       style={style}
     >
       <DropdownMenuBoundary container={menuHost}>
+        {shots ? (
+          <ErrorBoundary fallback={null} onError={() => shots.fail()}>
+            <Suspense>
+              <HomeStage source={source} stops={stops} index={index} shots={shots} travel={lane.travel} />
+            </Suspense>
+          </ErrorBoundary>
+        ) : null}
         <div className="ml-space" aria-hidden="true">
           {theme ? null : (
             <>
@@ -848,7 +876,17 @@ export function LaneScene({ lane }: LaneSceneProps) {
           {shown.map((at) => {
             const stop = stops[at] as Stop;
             return (
-              <Card key={stopKey(stop)} lane={lane} source={source} scope={lane.scope} stop={stop} index={at} phone={g.phone} register={register} />
+              <Card
+                key={slotOf(at)}
+                lane={lane}
+                source={source}
+                scope={lane.scope}
+                stop={stop}
+                index={at}
+                phone={g.phone}
+                shots={shots}
+                register={register}
+              />
             );
           })}
         </div>
@@ -862,18 +900,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
         />
         <div className="ml-inside" ref={inside} aria-hidden="true">
           <div className="ml-inside-cam" ref={insideCam}>
-            {insideStop ? (
-              <LaneShot
-                stop={insideStop}
-                apps={insideApps}
-                phone={g.phone}
-                line={false}
-                scope={lane.scope}
-                serverName={source.serverName}
-                appName={source.appName}
-                appIcon={source.appIcon}
-              />
-            ) : null}
+            {insideStop ? shots ? <HomeShot {...insideShot(insideStop)} shots={shots} /> : <LaneShot {...insideShot(insideStop)} /> : null}
           </div>
         </div>
         <header className="ml-head ml-chrome">
@@ -1092,6 +1119,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             journey={journey}
             slot={g}
             reduced={reduced}
+            shots={shots}
             ready={() => !motion.current.entering}
             onArrive={leave}
             onStay={stay}

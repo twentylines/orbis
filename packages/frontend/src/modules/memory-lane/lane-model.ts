@@ -40,11 +40,17 @@ export function laneStops(moments: readonly HistoryMoment[], app: string | null 
   return [{ kind: 'now' }, ...shown.map((moment) => ({ kind: 'moment' as const, moment, shape: shapeOf(moment, moments) }))];
 }
 
+/** The moment that says how the server looked at this one: itself, or the nearest that holds Orbis. */
+export function wholeNear(moment: HistoryMoment, moments: readonly HistoryMoment[]): HistoryMoment | undefined {
+  if (moment.whole) return moment;
+  const sorted = [...moments].sort(byNewest);
+  return sorted.find((other) => other.whole && other.at <= moment.at) ?? [...sorted].reverse().find((other) => other.whole);
+}
+
 /** Apps around a moment that only saved one: those of the nearest whole moment, so the desktop it shows is not empty. */
 export function appsAround(moment: HistoryMoment, moments: readonly HistoryMoment[]): string[] {
   if (moment.whole) return moment.apps.map(({ urn }) => urn);
-  const sorted = [...moments].sort(byNewest);
-  const near = sorted.find((other) => other.whole && other.at <= moment.at) ?? [...sorted].reverse().find((other) => other.whole);
+  const near = wholeNear(moment, moments);
   const own = moment.apps.map(({ urn }) => urn);
   const around = near ? near.apps.map(({ urn }) => urn) : [];
   return [...around, ...own.filter((urn) => !around.includes(urn))];

@@ -163,6 +163,23 @@ export class HistoryController {
     return this.history.browse({ moment, app: urn(app), path });
   }
 
+  @Get(':id/desk')
+  desk(@Req() request: Request, @Param('id') id: string) {
+    const user = backupOperator(request);
+    if (!uuid.test(id)) throw new BadRequestException('Choose something from the history and try again.');
+    return this.history.desk(user, id);
+  }
+
+  @Get(':id/wallpaper/:hash')
+  async wallpaper(@Req() request: Request, @Param('id') id: string, @Param('hash') hash: string, @Res({ passthrough: true }) response: Response) {
+    const user = backupOperator(request);
+    if (!uuid.test(id) || !/^[a-f0-9]{64}$/.test(hash)) throw new BadRequestException('Choose something from the history and try again.');
+    const { data, mime } = await this.history.wallpaper(user, id, hash);
+    response.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+    response.setHeader('X-Content-Type-Options', 'nosniff');
+    return new StreamableFile(data, { type: mime, length: data.length });
+  }
+
   @Post('take')
   @HttpCode(202)
   take(@Req() request: Request, @Body() body: unknown) {

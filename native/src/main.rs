@@ -90,6 +90,11 @@ fn run_backup(arguments: &[String]) -> Outcome {
         let found = orbis::history::browse::list(&root, &config.state, &spot)?;
         return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
     }
+    if action == "desk" {
+        let wanted = serde_json::from_reader(std::io::stdin().take(16 << 10))?;
+        let found = orbis::history::browse::desk(&root, &config.state, &wanted)?;
+        return Ok(serde_json::to_writer(std::io::stdout(), &found)?);
+    }
     let place = Place {
         state: config.state.clone(),
         ..Place::default()

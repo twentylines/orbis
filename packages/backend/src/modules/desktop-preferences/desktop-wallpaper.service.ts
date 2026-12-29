@@ -14,7 +14,7 @@ import { WALLPAPER_LIMIT } from './desktop-wallpaper-limits';
 export { WALLPAPER_LIMIT };
 const TYPES = { png: 'image/png', jpeg: 'image/jpeg', webp: 'image/webp' } as const;
 
-function metadata(data: Buffer, hash = sha256Hex(data)) {
+export function metadata(data: Buffer, hash = sha256Hex(data)) {
   let size: ReturnType<typeof imageDimensionsFromData>;
   try {
     size = imageDimensionsFromData(data);

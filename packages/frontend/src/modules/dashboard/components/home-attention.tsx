@@ -1,7 +1,8 @@
 import { LoadingRows } from '@/components/ui/Skeleton/loading-rows';
 import { IconAlertTriangle, IconCircleCheck, IconPlayerStop, IconRefresh } from '@tabler/icons-react';
-import type { ReactNode } from 'react';
+import { useContext, type ReactNode } from 'react';
 import { Link } from 'react-router';
+import { PastTime } from '@/desktop/past-time';
 import { useAppContext } from '@/context/app-context';
 import { AppLogo } from '@/components/app-logo/app-logo';
 import { SystemHealthAttention } from './system-health-attention';
@@ -14,6 +15,8 @@ type Props = { apps: AttentionApp[]; unhealthy: number; loading: boolean; unavai
 export function HomeAttention(props: Props) {
   const health = useSystemHealth();
   const { user } = useAppContext();
+  // What needs attention now says nothing about then.
+  if (useContext(PastTime) !== null) return <HomeAttentionContent {...props} hasSystemAlert={false} />;
   return (
     <HomeAttentionContent
       {...props}

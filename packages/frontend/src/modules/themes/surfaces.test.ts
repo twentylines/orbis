@@ -84,6 +84,7 @@ const surfaces: Record<string, Surface> = {
   'modules/dashboard/home/editor/home-editor.tsx': { parts: ['button', 'notice', 'gallery.title'] },
   'modules/dashboard/pages/home-applications-heading.tsx': reads,
   'modules/host-transfer/receiver-request-wizard.tsx': { inside: 'components/recovery-progress/recovery-scene.tsx' },
+  'modules/memory-lane/home-stage.tsx': { unseen: 'Draws the past Homes of the default look. A theme shows its own picture of a moment.' },
   'modules/memory-lane/lane-panels.tsx': { parts: ['lane.panel', 'lane.panel.title', 'lane.panel.body', 'lane.panel.actions'] },
   'modules/memory-lane/lane-scene.tsx': { parts: ['lane', 'lane.title', 'lane.text', 'lane.moment', 'lane.timeline'] },
   'modules/memory-lane/restore-popup.tsx': { parts: ['lane.panel', 'lane.panel.title', 'lane.panel.body', 'lane.panel.actions'] },

@@ -60,7 +60,7 @@
 .cluster-sync-check:has(input:disabled) {
   cursor: not-allowed;
 }
-.cluster-sync-check:has(input:disabled) strong {
+.cluster-sync-check > input:disabled ~ span strong {
   color: var(--desktop-muted);
 }
 .cluster-sync-actions {

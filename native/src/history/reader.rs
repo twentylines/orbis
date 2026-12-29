@@ -233,6 +233,9 @@ fn answer(reading: &mut Reading, restorer: &Restorer, action: &str, question: Va
         repository.connected()?;
         return Ok(moments);
     }
+    let desk = (action == "desk")
+        .then(|| serde_json::from_value::<browse::Desk>(question.clone()))
+        .transpose()?;
     let search = (action == "search").then(|| browse::query(&question)).transpose()?;
     let spot: Spot = serde_json::from_value(question)?;
     reading.load(&mut repository, action == "look")?;
@@ -240,6 +243,7 @@ fn answer(reading: &mut Reading, restorer: &Restorer, action: &str, question: Va
     let moment = Moment::select(repository, &spot.moment, None, all)?;
     let value = match action {
         "browse" => browse::contents(&moment, &spot)?,
+        "desk" => browse::arrangement(&moment, desk.as_ref().ok_or(io::ErrorKind::InvalidInput)?)?,
         "search" => {
             let (query, limit) = search.ok_or(io::ErrorKind::InvalidInput)?;
             browse::matches(&moment, spot.app.as_deref(), &query, limit, until)?
@@ -352,6 +356,11 @@ mod tests {
         let wanted: Spot = serde_json::from_value(spot.clone()).unwrap();
         let files = browse::list(root, state, &wanted).unwrap();
         assert_eq!(ask("browse", spot.clone()).unwrap(), files);
+        let desk = json!({"moment":run.id, "user":1});
+        assert_eq!(
+            ask("desk", desk.clone()).unwrap(),
+            browse::desk(root, state, &serde_json::from_value(desk).unwrap()).unwrap()
+        );
         let search = json!({"moment":run.id, "name":"picture", "limit":1});
         assert_eq!(
             ask("search", search.clone()).unwrap(),

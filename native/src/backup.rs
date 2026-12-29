@@ -1263,6 +1263,10 @@ impl Backups {
         self.ask("browse", spot)
     }
 
+    pub fn desk(&self, wanted: &browse::Desk) -> io::Result<Value> {
+        self.ask("desk", wanted)
+    }
+
     /// What going back to this moment would replace. Only after this it can be done.
     pub fn look_at(&self, spot: Spot) -> io::Result<Value> {
         self.reviewed(self.ask("look", &spot)?, spot)

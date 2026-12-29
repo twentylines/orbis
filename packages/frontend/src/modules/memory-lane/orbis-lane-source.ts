@@ -1,10 +1,10 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo } from 'react';
 import { useAppContext } from '@/context/app-context';
 import { accountSecurityKey, readAccountSecurity } from '@/desktop/account-security-api';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useAppNames } from '@/desktop/task-centre-records';
-import { readFolder, searchMoment, takeOut } from '../history/history-api';
+import { readDesk, readFolder, searchMoment, takeOut } from '../history/history-api';
 import { useHistory, useHistoryActions } from '../history/use-history';
 import { appIconPath, nameFromUrn, type LaneSource } from './lane-source';
 
@@ -22,6 +22,7 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
     enabled: operator && visible,
     retry: false,
   });
+  const client = useQueryClient();
   const data = history.data;
   const check = actions.check.mutateAsync;
   const goBack = actions.goBack.mutateAsync;
@@ -58,11 +59,19 @@ export function useOrbisLaneSource(visible: boolean): LaneSource & { loading: bo
       },
       cancel: (id) => cancel(id),
       cancelRestore: (id, credentials) => cancelRestore({ id, credentials }),
+      readDesk: (moment) =>
+        client.fetchQuery({
+          queryKey: ['history', 'desk', moment],
+          queryFn: ({ signal }) => readDesk(moment, signal),
+          staleTime: Number.POSITIVE_INFINITY,
+          gcTime: 30 * 60_000,
+        }),
       search: searchMoment,
       readFolder,
       takeOut,
     }),
     [
+      client,
       data,
       history.error,
       history.isPending,
