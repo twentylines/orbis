@@ -925,8 +925,21 @@ body[data-has-orbis-theme] .monitor-board .monitor-search {
   border: 0;
   border-radius: 12px;
   background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
-  color: inherit;
-  font-size: 0.875rem;
+  color: var(--desktop-ink);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-search[type="search"]:is(:focus, :focus-visible) {
+  background: color-mix(in srgb, var(--desktop-ink) 17%, transparent);
+}
+.monitor-search::placeholder {
+  color: var(--desktop-ink);
+  opacity: 1;
+}
+@media (pointer: coarse) {
+  body[data-has-orbis-theme] .monitor-board .monitor-search {
+    height: 40px;
+  }
 }
 .monitor-strip {
   display: flex;
