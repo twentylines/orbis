@@ -19,6 +19,8 @@ import { SSEModule } from '@/core/sse/sse.module';
 import { SSEService } from '@/core/sse/sse.service';
 import { OrbisReleaseChannelsService } from './orbis-release-channels.service';
 import { SentinelService } from './sentinel.service';
+import { AppReleaseNotesController } from './app-release-notes.controller';
+import { AppReleaseNotesService } from './app-release-notes.service';
 import { InstalledSoftwareService } from './installed-software.service';
 
 const shared = [
@@ -32,12 +34,13 @@ const shared = [
   HostSensorsService,
   DriveHealthService,
   HostDeviceHistoryService,
+  SentinelService,
 ];
 
 @Module({
   imports: [DockerModule, AppsModule, MonitoringActivityModule, SSEModule],
-  controllers: [SystemController, ExchangeRatesController],
-  providers: [...shared, ExchangeRatesService, HostMemoryService, InstalledSoftwareService, SentinelService],
+  controllers: [SystemController, ExchangeRatesController, AppReleaseNotesController],
+  providers: [...shared, ExchangeRatesService, HostMemoryService, InstalledSoftwareService, AppReleaseNotesService],
   exports: shared,
 })
 export class SystemModule implements OnModuleInit {

@@ -20,6 +20,7 @@ import {
 } from '../package-updates';
 import { UpdateDownloadProgress } from '@/components/recovery-progress/update-download-progress';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
+import { useThemed } from '@/modules/themes/theme-box';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import { OrbisReleaseNotes } from './orbis-release-notes';
@@ -40,13 +41,19 @@ import {
 } from '@tabler/icons-react';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useWindowVisible } from '@/desktop/window-visibility';
+import toast from 'react-hot-toast';
 import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router';
 import '@/modules/app/components/app-form-confirm.css';
 import './updates.css';
-import { ClusterServerLabel } from '@/desktop/cluster';
-import { PairedSystemUpdates, usePairedSystems } from './paired-systems';
-import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from './paired-updates';
+import { ChosenServer, serverParam, useCluster } from '@/desktop/cluster';
+import { useDesktopDisplay } from '@/desktop/preferences';
+import { pullAppStores } from '@/api-client';
+import { checkPairedServers } from './check-servers';
+import { PairedPackageReview, PairedSystemCard, usePairedSystems, usePairedSystemWork } from './paired-systems';
+import { PairedAppUpdateRow, PairedOrbisCard, updatable, usePairedUpdates, useUpdatePairedApps, useUpdatePairedOrbis } from './paired-updates';
+import { type ServerUpdates, ThemedServerList, UpdateServers, updatesOf } from './update-servers';
+import { UpdateQuestion, waitsToo } from './update-question';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
 import { UpdateTerminal } from './update-terminal';
 import { SystemUpdateActivity, SystemUpdateProgress, UpdateRequestError } from './system-update-progress';
@@ -118,6 +125,14 @@ export async function checkUpdateSources(
 }
 
 export default function Updates() {
+  return (
+    <ChosenServer>
+      <UpdatesPage />
+    </ChosenServer>
+  );
+}
+
+function UpdatesPage() {
   usePreloadedMarkdown();
   const tabsId = useId();
   const location = useLocation();
@@ -127,6 +142,7 @@ export default function Updates() {
   );
   const requested = new URLSearchParams(location.search).get('section');
   const shown = useShownModules('updates', requested);
+  const themed = useThemed();
   const inView = (id: UpdateSection) => (shown ? showsModule(shown, id) : (id === 'apps') === (section === 'apps'));
   const scope = shown ? requested : section;
   useDockSections(
@@ -145,7 +161,8 @@ export default function Updates() {
   );
   const install = useInstallReview();
   const transfer = install?.transfer;
-  const entry = location.key;
+  // Another server is no new visit of the page.
+  const entry = (location.state as { entry?: string } | null)?.entry ?? location.key;
   const lastEntry = useRef(entry);
   const checkedEntry = useRef<string | null>(null);
   const visible = useWindowVisible();
@@ -260,9 +277,25 @@ export default function Updates() {
   });
   const themeUpdates = useThemeUpdates();
   const available = appRows.filter(({ item, status }) => !status && isAppUpdateAvailable(item));
+  const cluster = useCluster();
+  const here = useDesktopDisplay().preferences.serverName;
+  const [seen, setSeen] = useState({ id: cluster.selectedId, switched: false });
+  if (seen.id !== cluster.selectedId) setSeen({ id: cluster.selectedId, switched: seen.switched || seen.id !== '' });
   const paired = usePairedUpdates();
   const pairedSystems = usePairedSystems(paired);
-  const count = available.length + themeUpdates.length + paired.appsAvailable;
+  const systemWork = usePairedSystemWork();
+  const updatePairedOrbis = useUpdatePairedOrbis();
+  const updatePairedApps = useUpdatePairedApps();
+  const orbisButton = useRef<HTMLButtonElement>(null);
+  const [askOrbis, setAskOrbis] = useState(false);
+  /** The chosen server, when it is not this one. */
+  const other = paired.orbis.find(({ server }) => server.id === cluster.selectedId);
+  const otherId = other?.server.id;
+  const otherSystem = pairedSystems.find(({ server }) => server.id === otherId);
+  const waitingApps = paired.apps.filter(({ item, single }) => single && updatable(item));
+  const copiesOf = (urn: string, except?: string) => waitingApps.filter(({ server, item }) => item.info.urn === urn && server.id !== except);
+  const localUrns = new Set(available.map(({ item }) => item.info.urn));
+  const otherApps = paired.apps.filter(({ server }) => server.id === otherId);
   const buildWarning =
     latest?.installedStatus === 'critical'
       ? 'Critical vulnerability'
@@ -450,10 +483,12 @@ export default function Updates() {
         Promise.allSettled([
           checkRelease(),
           build.refetch(),
-          apps.refetch(),
+          host.refetch(),
+          // The new list of a store shows which apps can be updated. Without a connection the known list stays.
+          (user.operator ? pullAppStores().catch(() => undefined) : Promise.resolve()).then(() => apps.refetch()),
           checkThemeUpdates(queryClient),
-          paired.refetch(),
-          pairedSystems.check(),
+          queryClient.invalidateQueries({ queryKey: ['orbis-sentinel-status'] }),
+          checkPairedServers(queryClient, cluster.refetch, user.operator === true),
           ...(appsInView ? [appTasks.refetch()] : []),
         ]),
       checkSystem,
@@ -507,10 +542,115 @@ export default function Updates() {
     }
   }, [packageJob.data?.job?.id, packageJob.data?.job?.kind, packageJobState, systemPackages.refetch, host.refetch, queryClient]);
 
-  const otherServers = (
-    <PairedOrbisUpdates updates={paired} updateHere={canPlan && !checkingCore && !coreUpdatePending && !reviewing ? downloadCore : undefined} />
+  const canUpdateHere = canPlan && !checkingCore && !coreUpdatePending && !reviewing;
+  const waitingOrbis = paired.orbis.filter(({ ready }) => ready);
+  const updateOrbisHere = () => {
+    if (other) cluster.select?.(cluster.data?.localId ?? '');
+    downloadCore();
+  };
+  const updateOrbisEverywhere = () => updatePairedOrbis.mutate({ chosen: waitingOrbis, after: canUpdateHere ? updateOrbisHere : undefined });
+
+  const canInstallHere = !packageButtonDisabled && !needsTools && readyPackageCount > 0;
+  const waitingSystems = pairedSystems.filter(({ ready }) => ready);
+  const installHere = () =>
+    installPackages.mutate(fullUpgrade ? 'all' : [...selectedPackages], {
+      onError: (error) => {
+        if (other) toast.error(`${here}: ${error.message}`, { duration: 8000 });
+      },
+    });
+  const installEverywhere = (button: HTMLElement | null) => {
+    systemWork.start('update', waitingSystems, button);
+    if (canInstallHere) installHere();
+  };
+
+  const localUpdates: ServerUpdates = {
+    id: cluster.data?.localId ?? '',
+    name: here,
+    os: osName || undefined,
+    state: jobBusy || activeWatch || systemJobActive || activeUpdates.size ? 'updating' : 'online',
+    failed: job?.state === 'interrupted' || packageJobNeedsInspection,
+    orbis: Number(Boolean(orbisUpdateAvailable && canPlan)),
+    system: readyPackageCount,
+    apps: available.length,
+    themes: themeUpdates.length,
+    checkedAt: packageInventory?.checkedAt,
+  };
+  const updatesByServer = new Map<string, ServerUpdates>([
+    [localUpdates.id, localUpdates],
+    ...paired.orbis.map(({ server, state, ready, problem }, index): [string, ServerUpdates] => {
+      const system = pairedSystems[index];
+      const own = paired.apps.filter((entry) => entry.server.id === server.id);
+      const working = system?.busy && !system.checking;
+      const updating = working || own.some(({ item }) => item.app.status === 'updating');
+      return [
+        server.id,
+        {
+          id: server.id,
+          name: server.name,
+          os: system?.os,
+          state: state.kind !== 'online' ? state.kind : updating ? 'updating' : system?.checking ? 'checking' : 'online',
+          label: state.kind === 'offline' ? state.label : working ? system.text : undefined,
+          failed: Boolean(problem?.startsWith('The last update') || system?.failed),
+          orbis: Number(ready),
+          system: system?.count ?? 0,
+          apps: own.filter(({ item }) => updatable(item)).length,
+          themes: 0,
+          checkedAt: system?.checkedAt,
+        },
+      ];
+    }),
+  ]);
+  const serverUpdates = (paired.servers.length ? (cluster.data?.servers ?? []) : []).flatMap(({ id }) => updatesByServer.get(id) ?? []);
+  const shownUpdates = (otherId && updatesByServer.get(otherId)) || localUpdates;
+  const count = shownUpdates.apps + shownUpdates.themes;
+  const appServers = [
+    ...(available.length ? [{ id: localUpdates.id, name: here, local: true }] : []),
+    ...paired.servers.filter(({ id }) => paired.apps.some(({ server, item }) => server.id === id && item.app.status !== 'updating')),
+  ];
+  const appServer = appServers.find(({ id }) => id === shownUpdates.id);
+
+  const packageReviewDialog = (
+    <Dialog
+      open={Boolean(packageReview) && !closingConfirmation}
+      onOpenChange={(open) => {
+        if (!open) installPackages.reset();
+      }}
+    >
+      <AnchoredDialogContent action alignChoices size="md" anchor={other ? systemWork.anchor : packageButton} className="app-form-confirm">
+        <DialogHeader>
+          <DialogTitle>Include required packages?</DialogTitle>
+        </DialogHeader>
+        <DialogDescription>
+          {other ? `${here}: ` : ''}
+          {packageReviewExpired
+            ? 'Review expired. Check for updates again.'
+            : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
+        </DialogDescription>
+        <ActionConfirmationChoices
+          cancelLabel="Cancel"
+          confirmLabel="Include and update"
+          onCancel={() => installPackages.reset()}
+          disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
+          onConfirm={() => {
+            if (packageReview) installPackages.mutate(packageReview);
+          }}
+        />
+        <DialogSection className="app-form-fields">
+          <ul part="list" className="package-extras">
+            {packageReview?.extras.map((item) => (
+              <li part="list.item" key={item.name}>
+                <span part="list.item.label">
+                  {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong>
+                </span>
+                <code part="list.item.detail">{item.candidateVersion}</code>
+              </li>
+            ))}
+          </ul>
+        </DialogSection>
+      </AnchoredDialogContent>
+    </Dialog>
   );
-  const otherSystems = <PairedSystemUpdates {...pairedSystems} />;
+  const notes = other ? (other.state.kind === 'online' ? other.release : undefined) : latest;
   const pieces: Record<UpdateSection, Pick<PageModule, 'Icon' | 'render'> & { available?: boolean }> = {
     apps: {
       Icon: IconPackage,
@@ -541,27 +681,25 @@ export default function Updates() {
               <Link part="button" className="desktop-update-action secondary" to="/apps">
                 Manage applications
               </Link>
-              {user.operator && !apps.isError && available.length + paired.appsAvailable > 0 ? (
-                <UpdateAllButton
-                  here={available.length > 0}
-                  servers={paired.servers.filter(({ id }) =>
-                    paired.apps.some(({ server, item }) => server.id === id && item.app.status !== 'updating'),
-                  )}
-                />
+              {user.operator && !apps.isError && appServer ? (
+                <UpdateAllButton server={appServer} others={appServers.filter((server) => server !== appServer)} />
               ) : null}
             </div>
           </div>
-          {apps.isPending ? (
+          {other && other.state.kind !== 'online' ? (
+            <p part="status">{other.state.kind === 'offline' ? `${other.server.name} is offline.` : `${other.state.label}…`}</p>
+          ) : null}
+          {!other && apps.isPending ? (
             <p part="status" data-status="busy">
               Checking installed applications…
             </p>
           ) : null}
-          {apps.isError ? (
+          {!other && apps.isError ? (
             <p part="notice" data-level="error" role="alert">
               Application updates could not be checked. Try again from Applications.
             </p>
           ) : null}
-          {appTasksUnresolved && appTasks.isError ? (
+          {!other && appTasksUnresolved && appTasks.isError ? (
             <div part="notice" data-level="error" role="alert">
               <p part="notice.text">Application update activity could not be checked.</p>
               <button part="button" type="button" className="desktop-update-action secondary" onClick={() => void appTasks.refetch()}>
@@ -569,31 +707,45 @@ export default function Updates() {
               </button>
             </div>
           ) : null}
-          {appTasksUnresolved && !appTasks.isError && !apps.isPending ? (
+          {!other && appTasksUnresolved && !appTasks.isError && !apps.isPending ? (
             <p part="status" data-status="busy">
               Checking application update activity…
             </p>
           ) : null}
-          {!appTasksUnresolved && !apps.isError && apps.data && appRows.length + paired.apps.length + themeUpdates.length === 0 ? (
+          {(
+            other
+              ? other.state.kind === 'online' && !otherApps.length
+              : !appTasksUnresolved && !apps.isError && apps.data && appRows.length + themeUpdates.length === 0
+          ) ? (
             <p part="empty">Up to date</p>
           ) : null}
           <ul part="list" className="desktop-updates-app-list">
             <AnimatePresence initial={false}>
-              {appRows.map(({ item, status }) => (
-                <ApplicationUpdateRow
-                  key={item.info.urn}
-                  item={item}
-                  status={status}
-                  operator={user.operator === true}
-                  place={paired.apps.length ? <ClusterServerLabel /> : undefined}
-                />
-              ))}
-              {paired.apps.map((row) => (
-                <PairedAppUpdateRow key={`${row.server.id}/${row.item.info.urn}`} {...row} />
-              ))}
-              {themeUpdates.map((theme) => (
-                <ThemeUpdateRow key={`theme ${theme.id}`} theme={theme} />
-              ))}
+              {other
+                ? otherApps.map((row) => (
+                    <PairedAppUpdateRow
+                      key={`${row.server.id}/${row.item.info.urn}`}
+                      {...row}
+                      others={copiesOf(row.item.info.urn, row.server.id)}
+                      here={localUrns.has(row.item.info.urn) ? here : undefined}
+                    />
+                  ))
+                : appRows.map(({ item, status }) => {
+                    const copies = copiesOf(item.info.urn);
+                    return (
+                      <ApplicationUpdateRow
+                        key={item.info.urn}
+                        item={item}
+                        status={status}
+                        operator={user.operator === true}
+                        here={here}
+                        elsewhere={
+                          copies.length ? { names: copies.map(({ server }) => server.name), run: () => updatePairedApps.mutate(copies) } : undefined
+                        }
+                      />
+                    );
+                  })}
+              {other ? null : themeUpdates.map((theme) => <ThemeUpdateRow key={`theme ${theme.id}`} theme={theme} />)}
             </AnimatePresence>
           </ul>
         </section>
@@ -601,8 +753,24 @@ export default function Updates() {
     },
     orbis: {
       Icon: IconVersions,
-      render: () => (
-        <>
+      render: () =>
+        other ? (
+          <PairedOrbisCard
+            key={other.server.id}
+            entry={other}
+            pending={updatePairedOrbis.isPending}
+            elsewhere={
+              waitingOrbis.length > 1 || canUpdateHere
+                ? {
+                    names: [...(canUpdateHere ? [here] : []), ...waitingOrbis.filter((entry) => entry !== other).map(({ server }) => server.name)],
+                    run: updateOrbisEverywhere,
+                  }
+                : undefined
+            }
+            onUpdate={() => updatePairedOrbis.mutate({ chosen: [other] })}
+            onRetry={() => void checkUpdates()}
+          />
+        ) : (
           <section part="card" className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby={`${tabsId}-orbis-title`}>
             <div className="desktop-updates-product">
               <div className="desktop-updates-card-head desktop-updates-product-head">
@@ -672,8 +840,31 @@ export default function Updates() {
                     available={Boolean(latest && orbisUpdateAvailable && releaseEligible)}
                     busy={checkingCore || coreUpdatePending || jobBusy || Boolean(activeWatch)}
                     disabled={!canPlan || checkingCore || coreUpdatePending || reviewing}
-                    ref={inView('orbis') ? install?.setButton : undefined}
-                    onClick={downloadCore}
+                    ref={(button) => {
+                      orbisButton.current = button;
+                      if (inView('orbis')) install?.setButton(button);
+                    }}
+                    onClick={() => (waitingOrbis.length ? setAskOrbis(true) : downloadCore())}
+                  />
+                  <UpdateQuestion
+                    open={askOrbis && waitingOrbis.length > 0 && canUpdateHere}
+                    anchor={orbisButton}
+                    title="Update Orbis"
+                    text={`${waitsToo(waitingOrbis.map(({ server }) => server.name))} Apps keep running.`}
+                    name={here}
+                    elsewhere={{
+                      names: waitingOrbis.map(({ server }) => server.name),
+                      run: () => {
+                        setAskOrbis(false);
+                        updateOrbisEverywhere();
+                      },
+                    }}
+                    confirmLabel="Update"
+                    onClose={() => setAskOrbis(false)}
+                    onConfirm={() => {
+                      setAskOrbis(false);
+                      downloadCore();
+                    }}
                   />
                 </div>
                 <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
@@ -818,23 +1009,22 @@ export default function Updates() {
               </p>
             ) : null}
           </section>
-          {shown ? otherServers : null}
-        </>
-      ),
+        ),
     },
     release: {
       Icon: IconNotes,
-      available: Boolean(latest),
+      available: Boolean(notes),
       render: () =>
-        latest ? (
+        notes ? (
           <div part="card" className="desktop-updates-card desktop-updates-release">
             <OrbisReleaseNotes
-              latest={latest}
-              installed={build.data?.version}
-              channel={channels.data?.current}
+              key={otherId}
+              latest={notes}
+              installed={other ? other.version : build.data?.version}
+              channel={other ? undefined : channels.data?.current}
               compact
               action={
-                <a part="button" href={latest.url} target="_blank" rel="noreferrer" className="desktop-release-source">
+                <a part="button" href={notes.url} target="_blank" rel="noreferrer" className="desktop-release-source">
                   <IconBrandGithub part="button.icon" size={17} aria-hidden="true" />
                   <span part="button.label" className="orbis-control-label">
                     View release on GitHub
@@ -842,14 +1032,29 @@ export default function Updates() {
                 </a>
               }
             />
-            {latest.imageManifestUrl ? null : <p>No Orbis image manifest is attached to this release.</p>}
+            {notes.imageManifestUrl ? null : <p>No Orbis image manifest is attached to this release.</p>}
           </div>
         ) : null,
     },
     system: {
       Icon: IconServerCog,
-      render: () => (
-        <>
+      render: () =>
+        other ? (
+          otherSystem && user.operator && other.state.kind === 'online' ? (
+            <PairedSystemCard
+              key={other.server.id}
+              system={otherSystem}
+              work={systemWork}
+              elsewhere={{
+                names: [
+                  ...(canInstallHere ? [here] : []),
+                  ...waitingSystems.filter((entry) => entry !== otherSystem).map(({ server }) => server.name),
+                ],
+                run: installEverywhere,
+              }}
+            />
+          ) : null
+        ) : (
           <section part="card" className="desktop-updates-card desktop-updates-host" aria-label="Operating system">
             <PackagePages
               history={
@@ -1155,69 +1360,41 @@ export default function Updates() {
                     </div>
                   ) : null}
 
-                  <Dialog
-                    open={confirmPackages && !scanning && !packageButtonDisabled && !needsTools && readyPackageCount > 0}
-                    onOpenChange={setConfirmPackages}
-                  >
-                    <AnchoredDialogContent action anchor={packageButton} onCloseAutoFocus={() => setClosingConfirmation(false)}>
-                      <DialogHeader>
-                        <DialogTitle>
-                          Install {selectedCount} {selectedCount === 1 ? 'update' : 'updates'}?
-                        </DialogTitle>
-                      </DialogHeader>
-                      <DialogDescription>
-                        Services may restart. You choose when to reboot. Package changes can’t be undone automatically.
-                      </DialogDescription>
-                      <ActionConfirmationChoices
-                        cancelLabel="Cancel"
-                        confirmLabel="Install updates"
-                        onCancel={() => setConfirmPackages(false)}
-                        onConfirm={() => {
-                          setClosingConfirmation(true);
-                          setConfirmPackages(false);
-                          if (!packageButtonDisabled) installPackages.mutate(fullUpgrade ? 'all' : [...selectedPackages]);
-                        }}
-                      />
-                    </AnchoredDialogContent>
-                  </Dialog>
-                  <Dialog
-                    open={Boolean(packageReview) && !closingConfirmation}
-                    onOpenChange={(open) => {
-                      if (!open) installPackages.reset();
+                  <UpdateQuestion
+                    open={confirmPackages && !scanning && canInstallHere}
+                    anchor={packageButton}
+                    title={`Install ${selectedCount} ${selectedCount === 1 ? 'update' : 'updates'}?`}
+                    text={`${
+                      waitingSystems.length
+                        ? `${waitsToo(
+                            waitingSystems.map(({ server }) => server.name),
+                            'system updates',
+                          )} `
+                        : ''
+                    }Services may restart. You choose when to reboot. Package changes can’t be undone automatically.`}
+                    name={here}
+                    elsewhere={
+                      waitingSystems.length
+                        ? {
+                            names: waitingSystems.map(({ server }) => server.name),
+                            run: () => {
+                              setClosingConfirmation(true);
+                              setConfirmPackages(false);
+                              installEverywhere(packageButton.current);
+                            },
+                          }
+                        : undefined
+                    }
+                    confirmLabel="Install updates"
+                    onClose={() => setConfirmPackages(false)}
+                    onClosed={() => setClosingConfirmation(false)}
+                    onConfirm={() => {
+                      setClosingConfirmation(true);
+                      setConfirmPackages(false);
+                      if (canInstallHere) installHere();
                     }}
-                  >
-                    <AnchoredDialogContent action alignChoices size="md" anchor={packageButton} className="app-form-confirm">
-                      <DialogHeader>
-                        <DialogTitle>Include required packages?</DialogTitle>
-                      </DialogHeader>
-                      <DialogDescription>
-                        {packageReviewExpired
-                          ? 'Review expired. Check for updates again.'
-                          : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
-                      </DialogDescription>
-                      <ActionConfirmationChoices
-                        cancelLabel="Cancel"
-                        confirmLabel="Include and update"
-                        onCancel={() => installPackages.reset()}
-                        disabled={packageReviewExpired || packageUpdateBlocked || coreWatchIsActive(watch)}
-                        onConfirm={() => {
-                          if (packageReview) installPackages.mutate(packageReview);
-                        }}
-                      />
-                      <DialogSection className="app-form-fields">
-                        <ul part="list" className="package-extras">
-                          {packageReview?.extras.map((item) => (
-                            <li part="list.item" key={item.name}>
-                              <span part="list.item.label">
-                                {item.action === 'install' ? 'Install' : 'Upgrade'} <strong>{item.name}</strong>
-                              </span>
-                              <code part="list.item.detail">{item.candidateVersion}</code>
-                            </li>
-                          ))}
-                        </ul>
-                      </DialogSection>
-                    </AnchoredDialogContent>
-                  </Dialog>
+                  />
+                  {packageReviewDialog}
                   {refreshPackages.isError ? <UpdateRequestError error={refreshPackages.error} /> : null}
                   {installPackages.isError ? <UpdateRequestError error={installPackages.error} /> : null}
                   {user.operator && restart?.available === false && !missingHostFeatures.length && !packageStatusUnavailable ? (
@@ -1307,15 +1484,20 @@ export default function Updates() {
               )}
             />
           </section>
-          {shown ? otherSystems : null}
-        </>
-      ),
+        ),
     },
     sentinel: {
       Icon: IconShieldCheck,
       render: () => (
-        <SentinelStatus active={visible && inView('sentinel')}>
-          {user.operator ? (
+        <SentinelStatus key={otherId} active={visible && inView('sentinel') && (!other || other.state.kind === 'online')} server={other?.server}>
+          {other ? (
+            other.connection ? (
+              <div className="desktop-sentinel-connection">
+                <h3 part="section.title">System connection</h3>
+                <p>{other.connection}</p>
+              </div>
+            ) : null
+          ) : user.operator ? (
             <div id={`${tabsId}-host-help`} className="desktop-sentinel-connection">
               <h3 part="section.title">System connection</h3>
               {host.isPending ? (
@@ -1359,11 +1541,29 @@ export default function Updates() {
       ),
     },
   };
-  const modules = updateSections.map(({ id, label }): PageModule<UpdateSection> => ({ id, label, available: true, headed: true, ...pieces[id] }));
+  const searchFor = (id?: UpdateSection) =>
+    new URLSearchParams([...(id ? [['section', id]] : []), ...(otherId ? [[serverParam, otherId]] : [])]).toString();
+  const chooses: UpdateSection[] = ['orbis', 'apps', 'system'];
+  const modules = updateSections.map(
+    ({ id, label }): PageModule<UpdateSection> => ({
+      id,
+      label,
+      available: true,
+      headed: true,
+      ...pieces[id],
+      render: () => (
+        <>
+          {themed && chooses.includes(id) ? <ThemedServerList /> : null}
+          {pieces[id].render()}
+        </>
+      ),
+    }),
+  );
 
   return (
     <OrbisMotionConfig>
-      <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined}>
+      <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined} data-switched={seen.switched || undefined}>
+        <UpdateServers servers={serverUpdates} checking={scanning} />
         <div className="desktop-updates-toolbar">
           {shown ? null : (
             <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
@@ -1373,13 +1573,13 @@ export default function Updates() {
                     key: 'system',
                     label: 'System',
                     Icon: IconServerCog,
-                    count: readyPackageCount + Number(Boolean(orbisUpdateAvailable)) + paired.orbisAvailable + pairedSystems.available,
+                    count: other ? shownUpdates.orbis + shownUpdates.system : readyPackageCount + Number(Boolean(orbisUpdateAvailable)),
                   },
                   {
                     key: 'apps',
                     label: 'Applications',
                     Icon: IconPackage,
-                    count: appTasks.data && !apps.isError && apps.data ? count : null,
+                    count: other || (appTasks.data && !apps.isError && apps.data) ? count : null,
                   },
                 ] as const
               ).map(({ key, label, Icon, count }, index, tabs) => (
@@ -1424,12 +1624,14 @@ export default function Updates() {
           )}
           <div part="page.actions" className="desktop-updates-toolbar-actions">
             <UpdateCheckButton checking={scanning} disabled={!visible} onCheck={() => void checkUpdates()} />
-            <Link part="button" className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
-              <IconSettings part="button.icon" size={18} aria-hidden="true" />{' '}
-              <span part="button.label" className="orbis-control-label">
-                Update settings
-              </span>
-            </Link>
+            {other ? null : (
+              <Link part="button" className="desktop-update-action secondary desktop-updates-settings" to="/settings?tab=updates">
+                <IconSettings part="button.icon" size={18} aria-hidden="true" />{' '}
+                <span part="button.label" className="orbis-control-label">
+                  Update settings
+                </span>
+              </Link>
+            )}
           </div>
         </div>
         {scanning ? (
@@ -1453,25 +1655,16 @@ export default function Updates() {
               shown={shown}
               modules={modules}
               current={requested}
-              open={(id) => void navigate({ search: `section=${id}` })}
+              open={(id) => void navigate({ search: searchFor(id as UpdateSection) })}
               actions={{ 'check-updates': scanning || !visible ? undefined : () => void checkUpdates() }}
               values={{
                 'updates.checking': scanning,
-                ...(paired.appsAvailable + paired.orbisAvailable + pairedSystems.available > 0 && {
-                  'updates.available':
-                    available.length +
-                    paired.appsAvailable +
-                    Number(orbisUpdateAvailable) +
-                    paired.orbisAvailable +
-                    pairedSystems.available +
-                    readyPackageCount,
-                  'updates.orbis': Boolean(orbisUpdateAvailable) || paired.orbisAvailable > 0,
-                }),
+                ...(other && { 'updates.available': updatesOf(shownUpdates), 'updates.orbis': shownUpdates.orbis > 0 }),
               }}
-              back={{ label: 'All updates', run: () => void navigate({ search: '' }) }}
+              back={{ label: 'All updates', run: () => void navigate({ search: searchFor() }) }}
             />
           ) : (
-            <>
+            <Fragment key={otherId}>
               {pieces.apps.render()}
 
               <div
@@ -1486,13 +1679,13 @@ export default function Updates() {
                   {pieces.orbis.render()}
                   {pieces.release.render()}
                 </div>
-                {otherServers}
                 {pieces.system.render()}
-                {otherSystems}
                 {pieces.sentinel.render()}
               </div>
-            </>
+            </Fragment>
           )}
+          {other ? packageReviewDialog : null}
+          <PairedPackageReview {...systemWork} />
         </div>
       </div>
     </OrbisMotionConfig>

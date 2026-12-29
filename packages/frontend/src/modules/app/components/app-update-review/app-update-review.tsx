@@ -2,6 +2,8 @@ import { IconListDetails } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogSection, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { NamedChoices } from '@/components/ui/Dialog/NamedChoices';
+import { type Elsewhere, onEvery, waitsToo } from '@/modules/updates/pages/update-question';
 import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
 import { useEffect, useRef, type RefObject } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -21,9 +23,26 @@ type Props = {
   open: boolean;
   busy?: boolean;
   onClose: () => void;
+  /** Other servers with the same update. */
+  elsewhere?: Elsewhere;
+  /** The server the button belongs to. With `run` it is another one, whose copy can be updated alone. */
+  only?: { name: string; run?: () => void };
 };
 
-export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, reviewPath, returnPath, anchor, open, busy, onClose }: Props) {
+export function AppUpdateReview({
+  appName,
+  urn,
+  currentVersion,
+  nextVersion,
+  reviewPath,
+  returnPath,
+  anchor,
+  open,
+  busy,
+  onClose,
+  elsewhere,
+  only,
+}: Props) {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const finishUpdate = useRef<(() => void) | null>(null);
@@ -42,6 +61,9 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
   const close = () => {
     if (!update.isPending) onClose();
   };
+  const confirm = () => {
+    if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: review.body });
+  };
   return (
     <Dialog
       open={open}
@@ -53,7 +75,7 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         size="sm"
         action
         alignChoices
-        {...(!currentVersion && !review.access && { 'aria-describedby': undefined })}
+        {...(!currentVersion && !review.access && !elsewhere && { 'aria-describedby': undefined })}
         anchor={anchor}
         closeDisabled={update.isPending}
         aria-busy={review.checking}
@@ -72,23 +94,49 @@ export function AppUpdateReview({ appName, urn, currentVersion, nextVersion, rev
         <DialogHeader>
           <DialogTitle>{t('APP_UPDATE_FORM_TITLE', { name: appName, defaultValue: `Update ${appName}` })}</DialogTitle>
         </DialogHeader>
-        {review.access || (currentVersion && nextVersion) ? (
+        {review.access || elsewhere || (currentVersion && nextVersion) ? (
           <DialogDescription className="app-update-action-versions">
             {currentVersion && `${currentVersion} to ${review.access?.version ?? nextVersion}`}
+            {elsewhere ? <span>{waitsToo(elsewhere.names)}</span> : null}
             {review.access && <AppUpdateAccess access={review.access} />}
           </DialogDescription>
         ) : null}
-        <ActionConfirmationChoices
-          cancelLabel={t('APP_ACTION_CANCEL')}
-          confirmLabel={review.submitLabel}
-          pending={update.isPending}
-          cancelDisabled={update.isPending}
-          disabled={!review.ready || busy}
-          onCancel={close}
-          onConfirm={() => {
-            if (review.ready && !busy && !update.isPending) update.mutate({ path: { urn }, body: review.body });
-          }}
-        />
+        {elsewhere ? (
+          <NamedChoices
+            cancelLabel={t('APP_ACTION_CANCEL')}
+            onCancel={close}
+            choices={[
+              {
+                label: `Only ${only?.name}`,
+                disabled: update.isPending || (!only?.run && (!review.ready || busy)),
+                onChoose: () => {
+                  if (!only?.run) return confirm();
+                  onClose();
+                  only.run();
+                },
+              },
+              {
+                label: onEvery(elsewhere.names),
+                pending: update.isPending,
+                disabled: !review.ready || busy,
+                onChoose: () => {
+                  elsewhere.run();
+                  confirm();
+                },
+              },
+            ]}
+          />
+        ) : (
+          <ActionConfirmationChoices
+            cancelLabel={t('APP_ACTION_CANCEL')}
+            confirmLabel={review.submitLabel}
+            pending={update.isPending}
+            cancelDisabled={update.isPending}
+            disabled={!review.ready || busy}
+            onCancel={close}
+            onConfirm={confirm}
+          />
+        )}
         <DialogSection className="app-update-action-body">
           {review.failed ? (
             <div className="app-update-action-error">

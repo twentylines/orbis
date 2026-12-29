@@ -8,6 +8,7 @@ import { appContextQueryKey, getInstalledAppsOptions, userContextQueryKey } from
 import { AppContextProvider } from '@/context/app-context';
 import { UserContextProvider } from '@/context/user-context';
 import { ClusterContext } from '@/desktop/cluster-context';
+import { DisplayContext } from '@/desktop/preferences';
 import { installedOrbisBuildOptions, orbisReleaseHistoryOptions, orbisReleasesOptions } from '@/desktop/orbis-release';
 import { orbisReleaseChannelsOptions } from '@/desktop/release-channels';
 import { sentinelStatusOptions } from '../sentinel-status';
@@ -281,10 +282,12 @@ function renderLocalUpdates({
                 refetch: async () => undefined,
               }}
             >
-              <HostUpdateProvider>
-                <OrbisUpdateNotice />
-                <Updates />
-              </HostUpdateProvider>
+              <DisplayContext.Provider value={{ preferences: { serverName: 'Library' }, resolvedMode: 'dark' } as never}>
+                <HostUpdateProvider>
+                  <OrbisUpdateNotice />
+                  <Updates />
+                </HostUpdateProvider>
+              </DisplayContext.Provider>
             </ClusterContext.Provider>
           </AppContextProvider>
         </UserContextProvider>
@@ -650,7 +653,7 @@ test('an interrupted no-backup update offers recovery without promising automati
 test('each available app update opens an interactive review for operators', () => {
   const operator = renderLocalUpdates({ includeAppUpdate: true });
   expect(operator).toContain('<ul part="list" class="desktop-updates-app-list">');
-  expect(operator).toContain('href="/apps/community/notes"');
+  expect(operator).toMatch(/class="desktop-update-app-info" aria-expanded="false"/);
   expect(operator).toContain('aria-label="Update Notes" aria-haspopup="dialog"');
   expect(renderLocalUpdates({ includeAppUpdate: true, operator: false })).not.toContain('aria-label="Update Notes"');
 });

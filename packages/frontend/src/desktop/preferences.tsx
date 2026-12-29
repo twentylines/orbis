@@ -1069,7 +1069,7 @@ export const DesktopPreferencesProvider = ({ children }: PropsWithChildren) => {
   );
 };
 
-const DisplayContext = createContext<Pick<PreferenceContext, 'preferences' | 'resolvedMode'> | null>(null);
+export const DisplayContext = createContext<Pick<PreferenceContext, 'preferences' | 'resolvedMode'> | null>(null);
 export const useDesktopDisplay = () => {
   const display = useContext(DisplayContext);
   if (!display) throw new Error('DesktopPreferencesProvider is missing');

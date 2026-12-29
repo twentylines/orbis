@@ -1,4 +1,3 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react';
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useQueries } from '@tanstack/react-query';
 import { IconDeviceLaptop, IconServer } from '@tabler/icons-react';
@@ -11,9 +10,9 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useCluster } from './cluster';
 import { useDesktopDisplay } from './preferences';
 import { arrangeServers } from './server-arrangement';
+import { ServerStrip } from './server-strip';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from './telemetry';
 import { useWindowVisible } from './window-visibility';
-import './server-cards.css';
 
 const readPath = (server: { id: string; local?: boolean }, resource: 'telemetry' | 'host-telemetry') =>
   server.local ? `/api/system/${resource}` : `/api/cluster/servers/${encodeURIComponent(server.id)}/read/${resource}`;
@@ -63,7 +62,7 @@ export function ServerCards(props: Props) {
   return useThemed() ? <ServerList {...props} /> : <Cards {...props} />;
 }
 
-function ServerList({ label, selectedId, onSelect, disabled, low }: Props) {
+export function ServerList({ label, selectedId, onSelect, disabled, low }: Props) {
   const servers = useCluster().data?.servers ?? [];
   const { preferences } = useDesktopDisplay();
   return (
@@ -111,38 +110,12 @@ function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
       };
     }),
   });
-  const group = useRef<HTMLDivElement>(null);
-  const count = servers.length;
-  const [width, setWidth] = useState(0);
-  const { look, rows } = arrangeServers(count, width, low);
-  useLayoutEffect(() => {
-    const element = group.current;
-    if (!element) return;
-    const measure = () => {
-      const next = element.clientWidth;
-      if (next)
-        setWidth((now) => (now && JSON.stringify(arrangeServers(count, now, low)) === JSON.stringify(arrangeServers(count, next, low)) ? now : next));
-    };
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [count, low]);
-  const ends = new Set<number>();
-  rows.reduce((sum, cards) => {
-    ends.add(sum + cards - 1);
-    return sum + cards;
-  }, 0);
-
   return (
-    <div
-      ref={group}
-      part="choices"
-      className="server-cards"
-      role="radiogroup"
-      aria-label={label}
-      data-look={look}
-      data-narrow={(width > 0 && width < 560) || undefined}
+    <ServerStrip
+      label={label}
+      index={servers.findIndex(({ id }) => id === selectedId)}
+      count={servers.length}
+      arrange={(width) => arrangeServers(servers.length, width, low)}
     >
       {servers.map((server, index) => {
         const reading = readings[index];
@@ -155,52 +128,51 @@ function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
           .slice(0, 2)
           .map(({ label: name, value }) => `${name} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
         return (
-          <Fragment key={server.id}>
-            {/* biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can. */}
-            <button
-              type="button"
-              role="radio"
-              part="card"
-              className="server-card"
-              aria-checked={chosen}
-              data-away={away || undefined}
-              disabled={disabled}
-              onClick={() => onSelect(server.id)}
-            >
-              <span className="server-card-face">
-                <Machine stroke={1.5} aria-hidden="true" />
-                <span className="server-card-copy">
-                  <strong>
-                    <WrapWords text={server.local ? preferences.serverName : server.name} />
-                  </strong>
-                  <small>{away ? 'Offline' : server.local ? 'This server' : 'Paired'}</small>
-                </span>
-                <span className="server-card-bars" aria-hidden="true">
-                  {meters.slice(0, 2).map(({ label: name, value }) => (
-                    <Bar key={name} value={value} />
-                  ))}
-                </span>
+          // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
+          <button
+            key={server.id}
+            type="button"
+            role="radio"
+            part="card"
+            className="server-card"
+            aria-checked={chosen}
+            tabIndex={chosen ? 0 : -1}
+            data-away={away || undefined}
+            disabled={disabled}
+            onClick={() => onSelect(server.id)}
+          >
+            <span className="server-card-face">
+              <Machine stroke={1.5} aria-hidden="true" />
+              <span className="server-card-copy">
+                <strong>
+                  <WrapWords text={server.local ? preferences.serverName : server.name} />
+                </strong>
+                <small>{away ? 'Offline' : server.local ? 'This server' : 'Paired'}</small>
               </span>
-              <span className="server-card-readings" aria-hidden="true">
-                {meters.map(({ label: name, value, detail }) => (
-                  <span key={name}>
-                    <small>{name}</small>
-                    <b>{value === null ? '–' : `${whole(value)}%`}</b>
-                    <small className="server-card-detail">{detail}</small>
-                    <Bar value={value} />
-                  </span>
+              <span className="server-card-bars" aria-hidden="true">
+                {meters.slice(0, 2).map(({ label: name, value }) => (
+                  <Bar key={name} value={value} />
                 ))}
-                <span>
-                  <small>Download</small>
-                  <b>{download}</b>
-                </span>
               </span>
-              {away ? null : <span className="visually-hidden">{`, ${spoken.join(', ')}`}</span>}
-            </button>
-            {look === 'rows' && ends.has(index) && index < count - 1 ? <span className="server-cards-break" aria-hidden="true" /> : null}
-          </Fragment>
+            </span>
+            <span className="server-card-readings" aria-hidden="true">
+              {meters.map(({ label: name, value, detail }) => (
+                <span key={name}>
+                  <small>{name}</small>
+                  <b>{value === null ? '–' : `${whole(value)}%`}</b>
+                  <small className="server-card-detail">{detail}</small>
+                  <Bar value={value} />
+                </span>
+              ))}
+              <span>
+                <small>Download</small>
+                <b>{download}</b>
+              </span>
+            </span>
+            {away ? null : <span className="visually-hidden">{`, ${spoken.join(', ')}`}</span>}
+          </button>
         );
       })}
-    </div>
+    </ServerStrip>
   );
 }

@@ -17,6 +17,11 @@
   grid-row: -4 / -3;
 }
 
+.app-update-action-review.app-update-action-review.app-update-action-review:has(> .orbis-named-choices) > .app-update-action-body {
+  grid-row: auto;
+  margin: 4px 0 0;
+  padding: 0;
+}
 .app-update-action-error {
   display: grid;
   gap: 0.4rem;
@@ -44,6 +49,9 @@
   color: var(--desktop-ink);
   background: color-mix(in srgb, var(--desktop-preset-tint) 8%, transparent);
   text-decoration: none;
+}
+.app-update-action-review:has(> .orbis-named-choices) .app-update-review-action {
+  border-radius: 12px;
 }
 .app-update-action-body .app-update-review-action:is(:hover, :focus-visible) {
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, transparent);

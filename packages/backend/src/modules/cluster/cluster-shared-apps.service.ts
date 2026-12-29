@@ -72,6 +72,7 @@ const sharedApp = type({
     available: 'boolean',
     'short_desc?': 'string <= 200',
     'version?': 'string <= 128',
+    'source?': 'string <= 300',
     'categories?': type('string <= 64').array().atMostLength(32),
     'no_gui?': 'boolean',
     'url_suffix?': type('string <= 512').narrow((value) => value === '' || (/^\/(?!\/)[!-~]*$/.test(value) && !value.includes('\\'))),
@@ -79,7 +80,12 @@ const sharedApp = type({
     'https?': 'boolean',
     'dynamic_config?': 'boolean',
   },
-  metadata: { '+': 'delete', latestVersion: 'number', 'localSubdomain?': type(/^[a-z0-9_-]{1,253}$/i).or('null') },
+  metadata: {
+    '+': 'delete',
+    latestVersion: 'number',
+    'latestDockerVersion?': 'string <= 128',
+    'localSubdomain?': type(/^[a-z0-9_-]{1,253}$/i).or('null'),
+  },
 });
 const address = {
   internalIp: type('string').narrow((value) => privateAddress(value)),
@@ -180,6 +186,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
           name: info.name,
           short_desc: info.short_desc?.slice(0, 200),
           version: info.version?.slice(0, 128),
+          source: info.source?.slice(0, 300),
           available: info.available,
           categories: info.categories,
           no_gui: info.no_gui,
@@ -188,7 +195,11 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
           https: info.https,
           dynamic_config: info.dynamic_config,
         },
-        metadata: { latestVersion: metadata.latestVersion, localSubdomain: metadata.localSubdomain },
+        metadata: {
+          latestVersion: metadata.latestVersion,
+          latestDockerVersion: metadata.latestDockerVersion?.slice(0, 128),
+          localSubdomain: metadata.localSubdomain,
+        },
       })),
       addresses: {
         internalIp: settings.internalIp,

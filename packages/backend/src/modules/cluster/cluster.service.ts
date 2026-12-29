@@ -27,6 +27,7 @@ import { ClusterAppTasksService } from './cluster-app-tasks.service';
 import { ClusterSharedAppsService, type Viewer } from './cluster-shared-apps.service';
 import { clusterAppActions, clusterAppLog, clusterLogRequest, newestLines, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { colorizeLogs } from '../docker/helpers/colorize-logs';
+import { SentinelService } from '../system/sentinel.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 
 /** Every browser that shows a paired server asks for these again and again. */
@@ -59,6 +60,7 @@ export class ClusterService {
     private readonly sharedApps: ClusterSharedAppsService,
     private readonly channels: OrbisReleaseChannelsService,
     private readonly group?: ClusterGroupService,
+    private readonly sentinel?: SentinelService,
   ) {}
 
   async remove(id: string, forget = false) {
@@ -212,6 +214,8 @@ export class ClusterService {
         return this.releases.latest((await this.channels.read()).channel);
       case 'update-status':
         return this.updates.status();
+      case 'sentinel':
+        return this.sentinel?.read();
       default:
         throw new BadRequestException('Unsupported cluster resource.');
     }
@@ -251,6 +255,9 @@ export class ClusterService {
         }
         return { results, queued: results.filter((item) => item.accepted).length, failed: results.filter((item) => !item.accepted).length };
       }
+      case 'refresh-apps':
+        await this.marketplace.initialize();
+        return { refreshed: true };
       case 'plan-orbis':
         return this.updates.plan(payload.tag);
       case 'apply-orbis':

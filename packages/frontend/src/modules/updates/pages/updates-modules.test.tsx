@@ -13,6 +13,7 @@ import { expectStates, part, parts } from '@/tests/theme-parts';
 import { updateSections } from './update-sections';
 import Updates from './updates';
 
+vi.mock('@/desktop/preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Library' } }) }));
 vi.mock('@/desktop/motion-preferences', () => ({ useReducedMotion: () => true, useReducedTransparency: () => true }));
 
 let asked: string[] = [];

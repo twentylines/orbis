@@ -1,13 +1,16 @@
 import { SentinelLogo } from '@/components/orbis-logo/sentinel-logo';
 import { useQuery } from '@tanstack/react-query';
 import { useId, type PropsWithChildren } from 'react';
+import type { ClusterServer } from '@/desktop/cluster';
 import { SentinelStatusError, sentinelStatusLabel, sentinelStatusOptions } from '../sentinel-status';
 
-export function SentinelStatus({ active, children }: PropsWithChildren<{ active: boolean }>) {
+export function SentinelStatus({ active, server, children }: PropsWithChildren<{ active: boolean; server?: ClusterServer }>) {
   const heading = useId();
-  const status = useQuery(sentinelStatusOptions(active));
+  const status = useQuery(sentinelStatusOptions(active, server));
   const current = status.isError ? undefined : status.data;
   const state = status.isError ? 'error' : current?.state;
+  // An older Orbis does not tell others about its Sentinel.
+  if (server && !current) return null;
   return (
     <section part="card" className="desktop-updates-card desktop-updates-sentinel" aria-labelledby={heading}>
       <div className="desktop-sentinel-readings" data-state={state}>

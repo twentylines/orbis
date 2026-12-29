@@ -100,6 +100,8 @@ export function AnchoredDialogContent({
       }
 
       panel.style.width = `${width}px`;
+      const card = panel.querySelector('.orbis-named-choices') && opener.closest('[part~="card"]')?.getBoundingClientRect();
+      if (card && rect.left + rect.width / 2 + width / 2 > card.right) bounds.right = Math.min(bounds.right, rect.right + 8);
       const origin = morph ? { x: rect.width / 2, y: rect.height } : undefined;
       const choices = alignChoices && panel.querySelector<HTMLElement>('.orbis-action-choices');
       const height = panel.scrollHeight + panel.offsetHeight - panel.clientHeight;

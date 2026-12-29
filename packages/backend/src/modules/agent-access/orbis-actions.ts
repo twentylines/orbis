@@ -59,13 +59,14 @@ export const actions: Record<string, Action> = {
   app_config: read('/apps/:urn/config'),
   compose_changes: read('/apps/:urn/compose-diff'),
   config_changes: read('/apps/:urn/config-diff'),
+  app_release_notes: read('/system/app-release-notes', 'source', 'version'),
   app_embedding: read('/apps/:urn/embedding-compatibility', 'destination', 'parentOrigin', 'refresh'),
   docker_embedding: read('/docker-apps/:id/embedding-compatibility', 'destination', 'parentOrigin'),
   paired_access: read('/cluster/platform-access/apps'),
   paired_status: {
     ...read('/cluster/servers/:id/read/:resource', 'range', 'device'),
     description:
-      'Paired inventory and monitoring. Choose resource apps, build, release, update-status, docker-apps, drives, containers, telemetry, history, host-telemetry, host-sensors, host-processes or host-history.',
+      'Paired inventory and monitoring. Choose resource apps, build, release, update-status, sentinel, docker-apps, drives, containers, telemetry, history, host-telemetry, host-sensors, host-processes or host-history.',
   },
   settings_download_info: read('/system-backups/settings-bundles/:id/download-info'),
   server_telemetry: read('/system/host-telemetry'),
@@ -224,6 +225,7 @@ function prepare(input: Input, inside: boolean) {
       'build',
       'release',
       'update-status',
+      'sentinel',
       'docker-apps',
       'drives',
       'containers',

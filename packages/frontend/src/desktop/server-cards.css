@@ -20,12 +20,115 @@ body[data-has-orbis-theme] .server-cards > .server-card {
   text-align: start;
   transition:
     flex-grow 640ms var(--orbis-bounce),
+    flex-basis 640ms var(--orbis-bounce),
     height 560ms var(--orbis-bounce),
     background 240ms ease;
 }
 body[data-has-orbis-theme] .server-cards > .server-card[aria-checked="true"] {
   flex-grow: 6;
   background: color-mix(in srgb, var(--desktop-accent) 17%, var(--server-fill));
+}
+/* Too many for the place: the cards keep their width and the row moves sideways. */
+.server-strip {
+  position: relative;
+  min-width: 0;
+}
+.server-cards[data-scroll] {
+  overflow: auto hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
+  margin: -4px;
+  padding: 4px;
+}
+.server-cards[data-scroll]::-webkit-scrollbar {
+  display: none;
+}
+body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card {
+  flex: 0 0 var(--card-closed);
+  min-width: 0;
+  scroll-margin-inline: 48px;
+}
+body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card[aria-checked="true"] {
+  flex: 0 0 var(--card-open);
+}
+.server-strip:is([data-before], [data-after]) > .server-cards {
+  --before: 0px;
+  --after: 0px;
+  mask-image: linear-gradient(90deg, transparent, #000 var(--before), #000 calc(100% - var(--after)), transparent);
+}
+.server-strip[data-before] > .server-cards {
+  --before: 56px;
+}
+.server-strip[data-after] > .server-cards {
+  --after: 56px;
+}
+.server-strip-more {
+  position: absolute;
+  top: 50%;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid var(--desktop-line);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--desktop-surface) 62%, transparent);
+  -webkit-backdrop-filter: blur(16px);
+  backdrop-filter: blur(16px);
+  color: var(--desktop-ink);
+  opacity: 0;
+  translate: 0 -50%;
+  scale: 0.6;
+  pointer-events: none;
+  transition:
+    opacity 180ms ease,
+    scale 420ms var(--orbis-bounce);
+}
+.server-strip-more[data-way="back"] {
+  inset-inline-start: 0;
+}
+.server-strip-more[data-way="on"] {
+  inset-inline-end: 0;
+}
+.server-strip[data-before] > .server-strip-more[data-way="back"],
+.server-strip[data-after] > .server-strip-more[data-way="on"] {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+}
+.server-strip-more:active {
+  scale: 0.9;
+}
+@media (hover: none) {
+  .server-strip-more {
+    display: none;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  @supports (animation-timeline: view(inline)) {
+    .server-cards[data-scroll] > .server-card {
+      animation:
+        server-wheel-in linear both,
+        server-wheel-out linear both;
+      animation-timeline: view(inline);
+      animation-range: entry, exit;
+    }
+  }
+}
+@keyframes server-wheel-in {
+  from {
+    opacity: 0.4;
+    transform: scale(0.86);
+    transform-origin: 0 50%;
+  }
+}
+@keyframes server-wheel-out {
+  to {
+    opacity: 0.4;
+    transform: scale(0.86);
+    transform-origin: 100% 50%;
+  }
 }
 .server-card::after {
   content: "";
@@ -177,72 +280,64 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
   translate: 0 23px;
 }
 
-/* Low rows: many servers. */
-.server-cards[data-look="rows"] {
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-.server-cards-break {
-  flex: 0 0 100%;
-  height: 0;
-}
-body[data-has-orbis-theme] .server-cards[data-look="rows"] > .server-card {
+/* A low row: a popup, or many servers on a phone. */
+body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card {
   min-width: 66px;
   height: 94px;
   border-radius: 16px;
 }
-body[data-has-orbis-theme] .server-cards[data-look="rows"] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[aria-checked="true"] {
   flex-grow: 5;
 }
-.server-cards[data-look="rows"] .server-card-face {
+.server-cards[data-look="low"] .server-card-face {
   inset: 12px;
   inset-inline-end: auto;
   width: calc(100% - 24px);
   max-width: none;
 }
-.server-cards[data-look="rows"] .server-card[aria-checked="true"] .server-card-face {
+.server-cards[data-look="low"] .server-card[aria-checked="true"] .server-card-face {
   max-width: 88px;
 }
-.server-cards[data-look="rows"] .server-card-face > svg {
+.server-cards[data-look="low"] .server-card-face > svg {
   width: 26px;
   height: 26px;
   margin-inline-start: -3px;
 }
-.server-cards[data-look="rows"] :is(.server-card-copy small, .server-card-detail, .server-bar + .server-bar) {
+.server-cards[data-look="low"] :is(.server-card-copy small, .server-card-detail, .server-bar + .server-bar) {
   display: none;
 }
-.server-cards[data-look="rows"] .server-card-bars {
+.server-cards[data-look="low"] .server-card-bars {
   margin-top: 6px;
 }
-.server-cards[data-look="rows"] .server-card[aria-checked="true"] .server-card-copy {
+.server-cards[data-look="low"] .server-card[aria-checked="true"] .server-card-copy {
   translate: 0 10px;
 }
-.server-cards[data-look="rows"] .server-card-readings {
+.server-cards[data-look="low"] .server-card-readings {
   inset: 12px;
   inset-inline-start: auto;
   gap: 14px;
   width: 276px;
 }
-.server-cards[data-look="rows"] .server-card-readings b {
+.server-cards[data-look="low"] .server-card-readings b {
   margin: 0;
   font-size: 1.375rem;
   line-height: 26px;
 }
-body[data-has-orbis-theme] .server-cards[data-look="rows"][data-narrow] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-look="low"][data-narrow] > .server-card[aria-checked="true"] {
   flex-grow: 2.5;
 }
-.server-cards[data-look="rows"][data-narrow] .server-card[aria-checked="true"] .server-card-face {
+.server-cards[data-look="low"][data-narrow] .server-card[aria-checked="true"] .server-card-face {
   max-width: 62px;
 }
-.server-cards[data-look="rows"][data-narrow] .server-card-readings {
+.server-cards[data-look="low"][data-narrow] .server-card-readings {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
   width: 104px;
 }
-.server-cards[data-look="rows"][data-narrow] .server-card-readings > span:nth-child(3) {
+.server-cards[data-look="low"][data-narrow] .server-card-readings > span:nth-child(3) {
   display: none;
 }
-.server-cards[data-look="rows"][data-narrow] .server-card-readings b {
+.server-cards[data-look="low"][data-narrow] .server-card-readings b {
   font-size: 1.25rem;
 }
 
@@ -312,7 +407,8 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[aria-c
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .server-cards :is(.server-card, .server-card *) {
+  .server-cards :is(.server-card, .server-card *),
+  .server-strip-more {
     transition: none;
   }
 }

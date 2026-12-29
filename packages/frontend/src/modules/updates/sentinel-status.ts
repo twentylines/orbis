@@ -40,8 +40,8 @@ export function parseSentinelStatus(value: unknown): SentinelStatus {
   };
 }
 
-async function readSentinelJson(signal: AbortSignal): Promise<unknown> {
-  const response = await dashboardFetch('/api/system/sentinel', {
+async function readSentinelJson(path: string, signal: AbortSignal): Promise<unknown> {
+  const response = await dashboardFetch(path, {
     method: 'GET',
     credentials: 'same-origin',
     cache: 'no-store',
@@ -71,14 +71,15 @@ async function readSentinelJson(signal: AbortSignal): Promise<unknown> {
   }
 }
 
-export async function readSentinelStatus(signal: AbortSignal): Promise<SentinelStatus> {
-  return parseSentinelStatus(await readSentinelJson(signal));
+export async function readSentinelStatus(signal: AbortSignal, path = '/api/system/sentinel'): Promise<SentinelStatus> {
+  return parseSentinelStatus(await readSentinelJson(path, signal));
 }
 
-export const sentinelStatusOptions = (active: boolean) =>
+/** Without a server it is the Sentinel of this one. */
+export const sentinelStatusOptions = (active: boolean, server?: { id: string; pairing?: string }) =>
   queryOptions({
-    queryKey: ['orbis-sentinel-status'],
-    queryFn: ({ signal }) => readSentinelStatus(signal),
+    queryKey: server ? ['cluster-server', server.id, 'sentinel', server.pairing ?? ''] : ['orbis-sentinel-status'],
+    queryFn: ({ signal }) => readSentinelStatus(signal, server && `/api/cluster/servers/${encodeURIComponent(server.id)}/read/sentinel`),
     enabled: active,
     staleTime: 5000,
     refetchInterval: active

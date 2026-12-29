@@ -74,6 +74,7 @@ const hostWork = new Map([
   ['packages-plan', 310_000],
   ['packages-apply', 70_000],
   ['packages-refresh', 70_000],
+  ['refresh-apps', 60_000],
   ['packages-setup', 70_000],
 ]);
 

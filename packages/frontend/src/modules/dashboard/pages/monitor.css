@@ -82,7 +82,7 @@
 .desktop-monitor .orbis-selection-group:not(.monitor-section-tab-track) .orbis-selection-background {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--desktop-ink) 28%, transparent);
 }
-.monitor-section-panels > .server-cards {
+.monitor-section-panels > .server-strip {
   margin-bottom: 24px;
 }
 .monitor-page-heading {

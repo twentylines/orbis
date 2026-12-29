@@ -1,25 +1,20 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueries, useQueryClient, type Query } from '@tanstack/react-query';
-import { IconServer } from '@tabler/icons-react';
-import { motion, useIsPresent } from 'framer-motion';
-import { Link } from 'react-router';
 import toast from 'react-hot-toast';
-import { AppLogo } from '@/components/app-logo/app-logo';
-import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
-import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
-import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
+import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { pairedIconUrl, pairedServers } from '@/desktop/cluster-data';
-import { useReducedMotion } from '@/desktop/motion-preferences';
 import type { OrbisRelease } from '@/desktop/orbis-release';
 import { formatOrbisVersion, orbisName } from '@/desktop/orbis-version';
 import { serverAppsQuery, type ServerApps } from '@/desktop/paired-apps';
 import { isUpdatingOrbis, serverState, updateStatusQuery, type UpdateStatus } from '@/desktop/server-state';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { AppLifecycleDialog } from '@/modules/app/components/dialogs/app-lifecycle-dialog';
 import { usePairedAppTask } from '@/modules/app/containers/app-actions/paired-app-actions';
+import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
+import { AppUpdateLine, versionsOf } from './app-update-line';
 import { UpdateDownloadButton } from './update-download-button';
+import { type Elsewhere, UpdateQuestion, waitsToo } from './update-question';
 
 type InstalledApp = ServerApps['installed'][number];
 type Plan = { planId: string; targetTag: string };
@@ -30,7 +25,20 @@ const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPa
 export const command = <T,>(id: string, action: string, payload?: object) =>
   clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
 const releaseKey = 'paired-release';
-const updatable = ({ app, metadata }: InstalledApp) =>
+export const pairedReleaseQuery = (server: ClusterServer) => ({
+  queryKey: [releaseKey, server.id, server.pairing],
+  queryFn: async (): Promise<PairedRelease> => {
+    const [build, release] = await Promise.all([
+      read<PairedRelease['build']>(server.id, 'build'),
+      read<OrbisRelease | null>(server.id, 'release').catch(() => undefined),
+    ]);
+    return { build, release };
+  },
+  staleTime: 30_000,
+  refetchOnWindowFocus: false,
+  retry: false,
+});
+export const updatable = ({ app, metadata }: InstalledApp) =>
   (app.status === 'running' || app.status === 'stopped') &&
   Number(app.version) < Number(metadata.latestVersion) &&
   app.ignoredVersion !== metadata.latestVersion;
@@ -59,19 +67,9 @@ export function usePairedUpdates() {
   });
   const releases = useQueries({
     queries: servers.map((server, index) => ({
-      queryKey: [releaseKey, server.id, server.pairing],
-      queryFn: async () => {
-        const [build, release] = await Promise.all([
-          read<PairedRelease['build']>(server.id, 'build'),
-          read<OrbisRelease | null>(server.id, 'release').catch(() => undefined),
-        ]);
-        return { build, release };
-      },
+      ...pairedReleaseQuery(server),
       enabled: visible && !inventories[index]?.data?.offline,
       refetchInterval: ({ state }: Query<PairedRelease>) => (state.status === 'error' || state.data?.release === undefined ? 30_000 : false),
-      staleTime: 30_000,
-      refetchOnWindowFocus: false,
-      retry: false,
     })),
   });
   const updating = servers
@@ -129,213 +127,275 @@ export function usePairedUpdates() {
             : release === undefined && found?.data
               ? 'Its release check failed.'
               : undefined;
-    return { server, state, version, waiting, fit, ready, job, problem };
+    return {
+      server,
+      state,
+      version,
+      release: release ?? undefined,
+      waiting,
+      fit,
+      ready,
+      job,
+      problem,
+      connection: status && (status.available ? 'System connected' : status.reason || 'System service disconnected.'),
+    };
   });
-  return {
-    servers,
-    apps,
-    orbis,
-    appsAvailable: apps.filter(({ item }) => updatable(item)).length,
-    orbisAvailable: orbis.filter(({ ready }) => ready).length,
-    refetch: () => Promise.all([...inventories, ...statuses, ...releases].map((query) => query.refetch())),
-  };
+  return { servers, apps, orbis };
 }
 export type PairedUpdates = ReturnType<typeof usePairedUpdates>;
 
-export function PairedAppUpdateRow({ server, item, single }: PairedUpdates['apps'][number]) {
-  const reduced = useReducedMotion();
-  const present = useIsPresent();
-  const { user } = useAppContext();
+/** Asks other servers to update one app each. */
+export function useUpdatePairedApps() {
   const queryClient = useQueryClient();
+  return useMutation({
+    meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[2] === 'apps' },
+    mutationFn: async (copies: { server: ClusterServer; item: InstalledApp }[]) => {
+      const answers = await Promise.allSettled(
+        copies.map(async ({ server, item: { app, info } }) => {
+          const answer = await command<{ accepted: boolean; message?: string }>(server.id, 'app', {
+            name: info.name,
+            command: { action: 'update', urn: info.urn, installation: { id: app.id, createdAt: app.createdAt } },
+          });
+          if (!answer.accepted) throw new Error(answer.message);
+        }),
+      );
+      refuse(answers, copies);
+    },
+    onError: (error) => void toast.error(error.message, { duration: 8000 }),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
+  });
+}
+
+/** Names every server that said no. */
+export function refuse(answers: PromiseSettledResult<unknown>[], asked: { server: ClusterServer }[]) {
+  const refused = answers.flatMap((answer, index) =>
+    answer.status === 'rejected' ? [`${asked[index]?.server.name}: ${answer.reason instanceof Error ? answer.reason.message : 'No answer.'}`] : [],
+  );
+  if (refused.length) throw new Error(refused.join('\n'));
+}
+
+type RowProps = PairedUpdates['apps'][number] & {
+  /** Other paired servers with the same update. */
+  others?: PairedUpdates['apps'];
+  /** This server has it as well, so its own review decides. */
+  here?: string;
+};
+
+export function PairedAppUpdateRow({ server, item, single, others = [], here }: RowProps) {
+  const { user } = useAppContext();
   const anchor = useRef<HTMLButtonElement>(null);
-  const [asked, setAsked] = useState<{ id: number; createdAt: number }>();
+  const [asked, setAsked] = useState<InstalledApp>();
   const { app, info, metadata } = item;
   const task = usePairedAppTask(server, info.urn);
   const [appId = '', storeId = ''] = info.urn.split(':');
-  const update = useMutation({
-    meta: { invalidates: (key: readonly unknown[]) => key[0] === 'cluster-server' && key[1] === server.id },
-    mutationFn: async (installation: { id: number; createdAt: number }) => {
-      const answer = await command<{ accepted: boolean; message?: string }>(server.id, 'app', {
-        name: info.name,
-        command: { action: 'update', urn: info.urn, installation },
-      });
-      if (!answer.accepted) throw new Error(answer.message);
-    },
-    onError: (error) => void toast.error(error.message),
-    onSettled: () => queryClient.invalidateQueries({ queryKey: ['tasks'] }),
-  });
+  const update = useUpdatePairedApps();
   const busy = Boolean(task) || update.isPending || app.status === 'updating';
+  const close = () => setAsked(undefined);
+  const alone = () => asked && update.mutate([{ server, item: asked }]);
+  const paired = () => asked && update.mutate([{ server, item: asked }, ...others]);
+  const names = [...(here ? [here] : []), ...others.map((other) => other.server.name)];
   return (
-    <motion.li
-      part="list.item"
-      {...(busy ? { 'data-status': 'busy' } : undefined)}
-      className="desktop-update-app"
-      inert={!present}
-      exit={{ opacity: 0, height: 0, paddingBlock: 0, minHeight: 0 }}
-      transition={{ duration: reduced ? 0 : 0.25 }}
+    <AppUpdateLine
+      urn={info.urn}
+      name={info.name}
+      logoUrl={pairedIconUrl(server, info.urn)}
+      versions={versionsOf(item, updatable(item))}
+      status={busy ? 'Updating' : undefined}
+      appPath={`/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(storeId)}/${encodeURIComponent(appId)}`}
+      source={info.source}
+      nextVersion={metadata.latestDockerVersion}
     >
-      <Link
-        className="desktop-update-app-info"
-        to={`/apps/servers/${encodeURIComponent(server.id)}/${encodeURIComponent(storeId)}/${encodeURIComponent(appId)}`}
-      >
-        <AppLogo part="list.item.icon" urn={info.urn} url={pairedIconUrl(server, info.urn)} size={42} alt="" />
-        <span>
-          <strong part="list.item.label">{info.name}</strong>
-          <small part="list.item.detail">
-            Version {app.version}
-            {updatable(item) ? ` to ${metadata.latestVersion}` : ''} · {server.name}
-          </small>
-          {busy ? (
-            <output part="status" data-status="busy" className="desktop-update-app-progress">
-              Updating
-            </output>
+      {(present) => (
+        <>
+          {user.operator && (single || busy) ? (
+            <UpdateDownloadButton
+              ref={anchor}
+              busy={busy}
+              available={present}
+              aria-label={busy ? `${info.name} on ${server.name}: Updating` : `Update ${info.name} on ${server.name}`}
+              aria-disabled={busy || undefined}
+              aria-haspopup="dialog"
+              aria-expanded={Boolean(asked)}
+              onClick={() => {
+                if (!busy) setAsked(item);
+              }}
+            />
           ) : null}
-        </span>
-      </Link>
-      {user.operator && (single || busy) ? (
-        <UpdateDownloadButton
-          ref={anchor}
-          busy={busy}
-          available={present}
-          aria-label={busy ? `${info.name} on ${server.name}: Updating` : `Update ${info.name} on ${server.name}`}
-          aria-disabled={busy || undefined}
-          aria-haspopup="dialog"
-          aria-expanded={Boolean(asked)}
-          onClick={() => {
-            if (!busy) setAsked({ id: app.id, createdAt: app.createdAt });
-          }}
-        />
-      ) : null}
-      <AppLifecycleDialog
-        action="update"
-        run={() => asked && update.mutate(asked)}
-        anchor={anchor}
-        info={{ urn: info.urn, name: `${info.name} on ${server.name}` }}
-        isOpen={Boolean(asked)}
-        onClose={() => setAsked(undefined)}
-      />
-    </motion.li>
+          {here ? (
+            <AppUpdateReview
+              anchor={anchor}
+              open={Boolean(asked)}
+              onClose={close}
+              urn={info.urn}
+              appName={info.name}
+              busy={busy}
+              elsewhere={{ names, run: paired }}
+              only={{ name: server.name, run: alone }}
+              reviewPath={`/apps/${encodeURIComponent(storeId)}/${encodeURIComponent(appId)}/update`}
+              returnPath="/updates?section=apps"
+            />
+          ) : (
+            <UpdateQuestion
+              open={Boolean(asked)}
+              anchor={anchor}
+              title={names.length ? `Update ${info.name}` : `Update ${info.name} on ${server.name}`}
+              text={names.length ? waitsToo(names) : undefined}
+              name={server.name}
+              elsewhere={
+                names.length
+                  ? {
+                      names,
+                      run: () => {
+                        close();
+                        paired();
+                      },
+                    }
+                  : undefined
+              }
+              confirmLabel="Update"
+              onClose={close}
+              onConfirm={() => {
+                close();
+                alone();
+              }}
+            />
+          )}
+        </>
+      )}
+    </AppUpdateLine>
   );
 }
 
-async function startOrbisUpdate({ server, waiting }: PairedUpdates['orbis'][number]) {
-  const { planId } = await command<Plan>(server.id, 'plan-orbis', { tag: waiting?.tag });
-  await command(server.id, 'apply-orbis', { planId });
-}
-
-export const names = (servers: ClusterServer[]) => new Intl.ListFormat('en').format(servers.map(({ name }) => name));
-
-/** Orbis on the other servers. `updateHere` starts the usual update of this one, after the others. */
-export function PairedOrbisUpdates({ updates, updateHere }: { updates: PairedUpdates; updateHere?: () => void }) {
-  const { user } = useAppContext();
+/** Starts Orbis updates on other servers, and `after` once all of them agreed. */
+export function useUpdatePairedOrbis() {
   const queryClient = useQueryClient();
-  const anchor = useRef<HTMLButtonElement>(null);
-  const [asked, setAsked] = useState<string[]>();
-  const waiting = updates.orbis.filter(({ ready }) => ready);
-  const chosen = waiting.filter(({ server }) => asked?.includes(server.id));
-  const run = useMutation({
+  return useMutation({
     meta: { invalidates: false },
-    mutationFn: async ({ chosen, all }: { chosen: PairedUpdates['orbis']; all: boolean }) => {
-      const answers = await Promise.allSettled(chosen.map(startOrbisUpdate));
-      const refused = answers.flatMap((answer, index) =>
-        answer.status === 'rejected'
-          ? [`${chosen[index]?.server.name}: ${answer.reason instanceof Error ? answer.reason.message : 'No answer.'}`]
-          : [],
+    mutationFn: async ({ chosen, after }: { chosen: PairedUpdates['orbis']; after?: () => void }) => {
+      const answers = await Promise.allSettled(
+        chosen.map(async ({ server, waiting }) => {
+          const { planId } = await command<Plan>(server.id, 'plan-orbis', { tag: waiting?.tag });
+          await command(server.id, 'apply-orbis', { planId });
+        }),
       );
       await queryClient.invalidateQueries({
         predicate: ({ queryKey }) => queryKey[0] === releaseKey || (queryKey[0] === 'cluster-server' && queryKey[2] === 'update-status'),
       });
-      if (refused.length) throw new Error(refused.join('\n'));
-      if (all) updateHere?.();
+      refuse(answers, chosen);
+      after?.();
     },
     onError: (error) => void toast.error(error.message, { duration: 8000 }),
   });
-  if (!updates.servers.length) return null;
-  const ask = (button: HTMLButtonElement, servers: string[]) => {
-    anchor.current = button;
-    setAsked(servers);
-  };
-  const everything = waiting.length + (updateHere ? 1 : 0) > 1;
-  const all = chosen.length > 1 || (chosen.length === waiting.length && everything && asked?.includes('all') === true);
+}
+
+/** Orbis on another server, in the place where this page shows its own. */
+export function PairedOrbisCard({
+  entry,
+  elsewhere,
+  pending,
+  onUpdate,
+  onRetry,
+  children,
+}: {
+  entry: PairedUpdates['orbis'][number];
+  elsewhere?: Elsewhere;
+  pending: boolean;
+  onUpdate: () => void;
+  onRetry: () => void;
+  children?: ReactNode;
+}) {
+  const { user } = useAppContext();
+  const anchor = useRef<HTMLButtonElement>(null);
+  const [asked, setAsked] = useState(false);
+  const { server, state, version, waiting, ready, job, problem } = entry;
+  const updating = state.kind === 'updating';
+  const close = () => setAsked(false);
   return (
-    <section part="card" className="desktop-updates-card desktop-updates-servers" aria-labelledby="paired-orbis-title">
-      <div className="desktop-updates-card-head">
-        <h2 part="card.title" id="paired-orbis-title">
-          Orbis on your other servers
-        </h2>
-        {user.operator && everything ? (
-          <button
-            part="button"
-            type="button"
-            className="desktop-update-action"
-            aria-haspopup="dialog"
-            disabled={run.isPending}
-            onClick={(event) => ask(event.currentTarget, ['all', ...waiting.map(({ server }) => server.id)])}
-          >
-            Update all servers
-          </button>
-        ) : null}
-      </div>
-      <ul part="list" className="desktop-updates-app-list">
-        {updates.orbis.map(({ server, state, version, waiting, ready, job, problem }) => {
-          const updating = state.kind === 'updating';
-          return (
-            <li part="list.item" className="desktop-update-app" key={server.id} {...(updating ? { 'data-status': 'busy' } : undefined)}>
-              <span className="desktop-update-app-info">
-                <span className="desktop-update-server" part="list.item.icon">
-                  <IconServer size={22} stroke={1.6} aria-hidden="true" />
-                </span>
-                <span>
-                  <strong part="list.item.label">{server.name}</strong>
-                  <small part="list.item.detail">
-                    {updating
-                      ? job?.message || 'Updating Orbis'
-                      : state.kind !== 'online'
-                        ? state.label
-                        : waiting && version
-                          ? `${formatOrbisVersion(version)} to ${formatOrbisVersion(waiting.tag)}`
-                          : version
-                            ? `${orbisName(version)} · Up to date`
-                            : 'Checking'}
-                  </small>
-                  {problem ? <small className="desktop-update-problem">{problem}</small> : null}
-                </span>
-              </span>
-              {user.operator && (ready || updating) ? (
-                <UpdateDownloadButton
-                  busy={updating || run.isPending}
-                  aria-label={updating ? `${server.name}: Updating Orbis` : `Update Orbis on ${server.name}`}
-                  aria-disabled={updating || run.isPending || undefined}
-                  aria-haspopup="dialog"
-                  aria-expanded={asked?.includes(server.id) ?? false}
-                  onClick={(event) => {
-                    if (!updating && !run.isPending) ask(event.currentTarget, [server.id]);
-                  }}
-                />
+    <section part="card" className="desktop-updates-card desktop-updates-card-orbis" aria-labelledby="paired-orbis-title">
+      <div className="desktop-updates-product">
+        <div className="desktop-updates-card-head desktop-updates-product-head">
+          <h2 part="card.title" id="paired-orbis-title">
+            Orbis
+          </h2>
+          {version ? (
+            <>
+              <p>
+                Installed <strong>{orbisName(version)}</strong>
+              </p>
+              <p className="desktop-build-number">{formatOrbisVersion(version)}</p>
+            </>
+          ) : null}
+        </div>
+        <div className="desktop-updates-product-content">
+          <div className="desktop-update-summary">
+            <div aria-live="polite">
+              {updating ? null : state.kind !== 'online' ? (
+                <p>{state.kind === 'offline' ? `${state.label}. Its updates appear here when it is back.` : 'Checking…'}</p>
+              ) : waiting ? (
+                <p>
+                  Update available <strong>{orbisName(waiting.tag)}</strong>
+                </p>
+              ) : version && !problem ? (
+                <p>Up to date</p>
               ) : null}
-            </li>
-          );
-        })}
-      </ul>
-      <Dialog modal={false} open={asked !== undefined && chosen.length > 0} onOpenChange={(open) => !open && setAsked(undefined)}>
-        <AnchoredDialogContent action anchor={anchor} size="sm">
-          <DialogHeader>
-            <DialogTitle>{all ? 'Update all servers?' : `Update Orbis on ${names(chosen.map(({ server }) => server))}?`}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>
-            {all && updateHere ? `${names(chosen.map(({ server }) => server))} first, then this server. Apps keep running.` : 'Apps keep running.'}
-          </DialogDescription>
-          <ActionConfirmationChoices
-            cancelLabel="Cancel"
-            confirmLabel="Update"
-            onCancel={() => setAsked(undefined)}
-            onConfirm={() => {
-              setAsked(undefined);
-              run.mutate({ chosen, all });
-            }}
-          />
-        </AnchoredDialogContent>
-      </Dialog>
+            </div>
+            {state.kind === 'offline' ? (
+              <button part="button" type="button" className="desktop-update-action secondary" onClick={onRetry}>
+                Retry
+              </button>
+            ) : user.operator && (ready || updating) ? (
+              <UpdateDownloadButton
+                ref={anchor}
+                busy={updating || pending}
+                aria-label={updating ? `${server.name}: Updating Orbis` : `Update Orbis on ${server.name}`}
+                aria-disabled={updating || pending || undefined}
+                aria-haspopup="dialog"
+                aria-expanded={asked}
+                onClick={() => {
+                  if (!updating && !pending) setAsked(true);
+                }}
+              />
+            ) : null}
+          </div>
+        </div>
+        <div className="desktop-updates-artwork" data-brand="orbis" aria-hidden="true">
+          <OrbisLogo size={80} plain />
+        </div>
+      </div>
+      {updating ? (
+        <section part="notice" className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
+          <strong part="notice.title">Installing Orbis</strong>
+          <span part="notice.text">{job?.message || `${server.name} comes back by itself.`}</span>
+        </section>
+      ) : null}
+      {problem ? (
+        <p part="notice" data-level="error" className="desktop-update-note" role="alert">
+          {problem}
+        </p>
+      ) : null}
+      {children}
+      <UpdateQuestion
+        open={asked && ready}
+        anchor={anchor}
+        title={elsewhere ? 'Update Orbis' : `Update Orbis on ${server.name}?`}
+        text={elsewhere ? `${waitsToo(elsewhere.names)} Apps keep running.` : 'Apps keep running.'}
+        name={server.name}
+        elsewhere={
+          elsewhere && {
+            ...elsewhere,
+            run: () => {
+              close();
+              elsewhere.run();
+            },
+          }
+        }
+        confirmLabel="Update"
+        onClose={close}
+        onConfirm={() => {
+          close();
+          onUpdate();
+        }}
+      />
     </section>
   );
 }

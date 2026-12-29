@@ -18,6 +18,8 @@ const peerFixture = () => {
   const lifecycle = mock<Dependencies[1]>();
   const appCommands = mock<Dependencies[16]>();
   const appTasks = mock<Dependencies[17]>();
+  const marketplace = mock<Dependencies[12]>();
+  const sentinel = mock<NonNullable<Dependencies[21]>>();
   const service = new ClusterService(
     state,
     lifecycle,
@@ -31,7 +33,7 @@ const peerFixture = () => {
     mock<Dependencies[9]>(),
     updates,
     mock<Dependencies[11]>(),
-    mock<Dependencies[12]>(),
+    marketplace,
     mock<Dependencies[13]>(),
     activity,
     drives,
@@ -39,8 +41,10 @@ const peerFixture = () => {
     appTasks,
     mock<Dependencies[18]>(),
     channels,
+    undefined,
+    sentinel,
   );
-  return { state, releases, channels, activity, drives, updates, lifecycle, appCommands, appTasks, service };
+  return { state, releases, channels, activity, drives, updates, lifecycle, appCommands, appTasks, marketplace, sentinel, service };
 };
 
 it.each(['stable', 'nightly'] as const)('checks the paired server’s own %s channel for Orbis updates', async (channel) => {
@@ -49,6 +53,20 @@ it.each(['stable', 'nightly'] as const)('checks the paired server’s own %s cha
   channels.read.mockResolvedValue({ version: 1, channel, revision: 'current' });
   await service.peer({}, { action: 'read', resource: 'release' });
   expect(releases.latest).toHaveBeenCalledExactlyOnceWith(channel);
+});
+
+it('reads the app stores and Sentinel of a paired server only for a server that is trusted', async () => {
+  const { state, marketplace, sentinel, service } = peerFixture();
+  state.authorize.mockRejectedValue(new Error('Invalid signature'));
+  await expect(service.peer({}, { action: 'command', command: 'refresh-apps', payload: {} })).rejects.toThrow('Invalid signature');
+  await expect(service.peer({}, { action: 'read', resource: 'sentinel' })).rejects.toThrow('Invalid signature');
+  expect(marketplace.initialize).not.toHaveBeenCalled();
+  state.authorize.mockResolvedValue(authority);
+  expect(await service.peer({}, { action: 'command', command: 'refresh-apps', payload: {} })).toEqual({ refreshed: true });
+  expect(marketplace.initialize).toHaveBeenCalledOnce();
+  const status = { available: true, installedVersion: '1.0.0', availableVersion: null, state: 'healthy' as const };
+  sentinel.read.mockResolvedValue(status);
+  expect(await service.peer({}, { action: 'read', resource: 'sentinel' })).toEqual(status);
 });
 
 it('queues only apps admitted by the shared bulk update selection and retains backups', async () => {

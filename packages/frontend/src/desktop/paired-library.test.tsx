@@ -2,8 +2,8 @@ import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tansta
 import ClusterAppPreview from '@/modules/app/pages/cluster-app-preview';
 import { UpdateAllDialog } from '@/modules/app/components/update-all-button/update-all-button';
 import MyApps from '@/modules/app/pages/my-apps-page';
-import { PairedSystemUpdates, usePairedSystems } from '@/modules/updates/pages/paired-systems';
-import { PairedAppUpdateRow, PairedOrbisUpdates, usePairedUpdates } from '@/modules/updates/pages/paired-updates';
+import { PairedPackageReview, PairedSystemCard, usePairedSystems, usePairedSystemWork } from '@/modules/updates/pages/paired-systems';
+import { PairedAppUpdateRow, PairedOrbisCard, usePairedUpdates, useUpdatePairedOrbis } from '@/modules/updates/pages/paired-updates';
 import { ClusterContext } from './cluster-context';
 import type { Cluster } from './cluster';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -31,10 +31,10 @@ const local = { id: 'local', name: 'Local', role: 'admin' as const, local: true,
 const attic = { id: 'attic', name: 'Attic', pairing: 'one', role: 'member' as const, local: false, url: 'https://attic.local' };
 const cellar = { ...attic, id: 'cellar', name: 'Cellar', url: 'https://cellar.local' };
 const pair = (...servers: (typeof attic)[]): Cluster => ({ id: 'pair', name: 'Pair', localId: 'local', role: 'admin', servers: [local, ...servers] });
-const app = (name: string, more: { status?: string; version?: number; latestVersion?: number } = {}) => ({
+const app = (name: string, more: { status?: string; version?: number; latestVersion?: number; latestDockerVersion?: string } = {}) => ({
   app: { id: 1, createdAt: 1, status: more.status ?? 'running', version: more.version ?? 1 },
   info: { name, urn: `${name.toLowerCase()}:store`, available: true, no_gui: true, categories: ['photography'] },
-  metadata: { latestVersion: more.latestVersion ?? 1 },
+  metadata: { latestVersion: more.latestVersion ?? 1, ...(more.latestDockerVersion ? { latestDockerVersion: more.latestDockerVersion } : {}) },
 });
 const ready = { available: true, enrolled: true, imageMatches: true, currentTag: 'v1', coreState: 'running', coreHealth: 'healthy' };
 const key = (resource: string, server = attic) => ['cluster-server', server.id, resource, server.pairing];
@@ -92,14 +92,33 @@ const commands = () => request.mock.calls.filter(([, method]) => method === 'POS
 
 function Updates({ here }: { here?: () => void }) {
   const updates = usePairedUpdates();
+  const update = useUpdatePairedOrbis();
   return (
     <>
       <ul>
         {updates.apps.map((entry) => (
-          <PairedAppUpdateRow key={`${entry.server.id}/${entry.item.info.urn}`} {...entry} />
+          <PairedAppUpdateRow
+            key={`${entry.server.id}/${entry.item.info.urn}`}
+            {...entry}
+            others={updates.apps.filter((other) => other !== entry && other.single && other.item.info.urn === entry.item.info.urn)}
+          />
         ))}
       </ul>
-      <PairedOrbisUpdates updates={updates} updateHere={here} />
+      {updates.orbis.map((entry) => (
+        <PairedOrbisCard
+          key={entry.server.id}
+          entry={entry}
+          pending={update.isPending}
+          elsewhere={
+            here && {
+              names: ['Library', ...updates.orbis.filter((other) => other !== entry).map(({ server }) => server.name)],
+              run: () => update.mutate({ chosen: updates.orbis, after: here }),
+            }
+          }
+          onUpdate={() => update.mutate({ chosen: [entry] })}
+          onRetry={vi.fn()}
+        />
+      ))}
     </>
   );
 }
@@ -229,12 +248,13 @@ it('updates one app of a paired server, and only where that server allows it', a
   answers['cellar/apps'] = { installed, addresses: {} };
   answers.app = { accepted: true };
   const page = view(<Updates />, pair(attic, cellar));
-  await page.findByText(/Version 1 to 2 · Cellar/);
+  await waitFor(() => expect(page.getAllByText('Version 1 to 2')).toHaveLength(2));
   expect(page.queryByText('Music')).toBeNull();
   expect(page.queryByRole('button', { name: 'Update Photos on Cellar' })).toBeNull();
   fireEvent.click(await page.findByRole('button', { name: 'Update Photos on Attic' }));
   expect(commands()).toEqual([]);
-  fireEvent.click(await page.findByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' }));
+  await page.findByRole('dialog', { name: 'Update Photos on Attic' });
+  fireEvent.click(page.getByRole('button', { name: 'Update' }));
   await waitFor(() => expect(commands()).toEqual([['attic', 'app']]));
   expect(request.mock.calls.find(([, method]) => method === 'POST')?.[2].payload).toEqual({
     name: 'Photos',
@@ -248,11 +268,11 @@ it('updates the installation it asked about, not the one that took its place mea
   answers.app = { accepted: true };
   const page = view(<Updates />);
   fireEvent.click(await page.findByRole('button', { name: 'Update Photos on Attic' }));
-  await page.findByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' });
+  await page.findByRole('button', { name: 'Update' });
   const other = { ...photos, app: { ...photos.app, id: 99 }, metadata: { latestVersion: 3 } };
   client.setQueryData(key('apps'), { installed: [other], addresses: {}, actions: ['update'] });
   await page.findByText(/Version 1 to 3/);
-  fireEvent.click(page.getByRole('button', { name: 'APP_UPDATE_FORM_SUBMIT' }));
+  fireEvent.click(page.getByRole('button', { name: 'Update' }));
   await waitFor(() => expect(commands()).toHaveLength(1));
   expect(request.mock.calls.find(([, method]) => method === 'POST')?.[2].payload.command.installation.id).toBe(1);
 });
@@ -277,16 +297,54 @@ it('offers no app update of a server that is away', async () => {
   expect(page.queryByText('Photos')).toBeNull();
 });
 
+it('asks whether an app is updated on one server or on every one that has it', async () => {
+  const installed = [app('Photos', { latestVersion: 2 })];
+  answers.apps = { installed, addresses: {}, actions: ['update'] };
+  answers.app = { accepted: true };
+  const page = view(<Updates />, pair(attic, cellar));
+  fireEvent.click(await page.findByRole('button', { name: 'Update Photos on Attic' }));
+  await page.findByText('Cellar has this update too.');
+  fireEvent.click(page.getByRole('button', { name: 'Both servers' }));
+  await waitFor(() =>
+    expect(commands().sort()).toEqual([
+      ['attic', 'app'],
+      ['cellar', 'app'],
+    ]),
+  );
+});
+
+it('unfolds an app to what is new in it', async () => {
+  const photos = app('Photos', { latestVersion: 2, latestDockerVersion: '2.1' });
+  answers.apps = {
+    installed: [{ ...photos, info: { ...photos.info, version: '2.0', source: 'https://github.com/x/photos' } }],
+    addresses: {},
+    actions: [],
+  };
+  answers['system/'] = {
+    project: 'https://github.com/x/photos/releases',
+    release: { tag: 'v2.1', body: 'Albums load faster', url: 'https://github.com/x/photos/releases/v2.1', publishedAt: null },
+  };
+  const asked = () => request.mock.calls.map(([path]) => path).filter((path) => path.startsWith('/api/system'));
+  const page = view(<Updates />);
+  await page.findByText('Version 2.0 to 2.1');
+  expect(asked()).toEqual([]);
+  fireEvent.click(page.getByRole('button', { name: /^Photos/ }));
+  await page.findByText('Albums load faster', {}, { timeout: 5000 });
+  expect(asked()).toEqual(['/api/system/app-release-notes?source=https%3A%2F%2Fgithub.com%2Fx%2Fphotos&version=2.1']);
+  expect(page.getByRole('link', { name: 'App page' })).toHaveAttribute('href', '/apps/servers/attic/store/photos');
+});
+
 it('updates Orbis on all servers, the others before this one', async () => {
   answers['plan-orbis'] = { planId: 'plan', targetTag: 'v2' };
   answers['apply-orbis'] = {};
   const here = vi.fn();
   const page = view(<Updates here={here} />, pair(attic, cellar));
-  await page.findByRole('button', { name: 'Update Orbis on Cellar' });
-  fireEvent.click(page.getByRole('button', { name: 'Update all servers' }));
-  await page.findByText('Attic and Cellar first, then this server. Apps keep running.');
+  await page.findByRole('button', { name: 'Update Orbis on Attic' });
+  fireEvent.click(await page.findByRole('button', { name: 'Update Orbis on Cellar' }));
+  await page.findByText('Library and Attic have this update too. Apps keep running.');
+  expect(page.getByRole('button', { name: 'Only Cellar' })).toBeEnabled();
   expect(commands()).toEqual([]);
-  fireEvent.click(page.getByRole('button', { name: 'Update' }));
+  fireEvent.click(page.getByRole('button', { name: 'All 3 servers' }));
   await waitFor(() => expect(here).toHaveBeenCalledTimes(1));
   expect(
     commands()
@@ -299,17 +357,16 @@ it('leaves this server alone when another one refused its update', async () => {
   answers['plan-orbis'] = new Error('Not enough space');
   const here = vi.fn();
   const page = view(<Updates here={here} />);
-  fireEvent.click(await page.findByRole('button', { name: 'Update all servers' }));
-  fireEvent.click(await page.findByRole('button', { name: 'Update' }));
+  fireEvent.click(await page.findByRole('button', { name: 'Update Orbis on Attic' }));
+  fireEvent.click(await page.findByRole('button', { name: 'Both servers' }));
   await waitFor(() => expect(commands()).toEqual([['attic', 'plan-orbis']]));
-  await waitFor(() => expect(page.getByRole('button', { name: 'Update all servers' })).toBeEnabled());
+  await waitFor(() => expect(page.getByRole('button', { name: 'Update Orbis on Attic' })).not.toHaveAttribute('aria-disabled'));
   expect(here).not.toHaveBeenCalled();
 });
 
 it('uses the same live reading for the state, the progress and the button', async () => {
   const page = view(<Updates />);
   await page.findByRole('button', { name: 'Update Orbis on Attic' });
-  expect(page.queryByRole('button', { name: 'Update all servers' })).toBeNull();
   client.setQueryData(key('update-status'), { ...ready, job: { state: 'running', message: 'Installing' } });
   await page.findByText('Installing');
   expect(page.queryByRole('button', { name: 'Update Orbis on Attic' })).toBeNull();
@@ -318,7 +375,7 @@ it('uses the same live reading for the state, the progress and the button', asyn
   await page.findByRole('dialog', { name: 'Update Orbis on Attic?' });
   answers['update-status'] = new Error('No response');
   await client.invalidateQueries({ queryKey: key('update-status') });
-  await page.findByText('Offline');
+  await page.findByText(/^Offline\./);
   await waitFor(() => expect(page.queryByRole('dialog', { name: 'Update Orbis on Attic?' })).toBeNull());
   expect(commands()).toEqual([]);
 });
@@ -340,7 +397,7 @@ it('checks the build again when a server that was offline on arrival returns', a
   answers.build = new Error('No response');
   answers.apps = { installed: [], addresses: {}, offline: {} };
   const page = view(<Updates />);
-  await page.findByText('Offline');
+  await page.findByText(/^Offline\./);
   answers.build = { version: 'v1' };
   client.setQueryData(key('apps'), { installed: [], addresses: {} });
   await page.findByRole('button', { name: 'Update Orbis on Attic' });
@@ -386,7 +443,15 @@ const reviewed = (extra: object[] = []) => ({
 const systemCommands = () => commands().filter(([, action]) => !['packages', 'packages-job', 'restart-status'].includes(String(action)));
 
 function Systems() {
-  return <PairedSystemUpdates {...usePairedSystems(usePairedUpdates())} />;
+  const work = usePairedSystemWork();
+  return (
+    <>
+      {usePairedSystems(usePairedUpdates()).map((system) => (
+        <PairedSystemCard key={system.server.id} system={system} work={work} />
+      ))}
+      <PairedPackageReview {...work} />
+    </>
+  );
 }
 const withSystems = (more = {}) =>
   Object.assign(answers, {

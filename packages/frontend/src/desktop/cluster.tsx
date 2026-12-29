@@ -1,7 +1,7 @@
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import type { AssistantFrom, ClusterArrangement } from '@runtipi/common/schemas/cluster';
 import { useDesktopDisplay } from './preferences';
 import { useAppContext } from '@/context/app-context';
@@ -114,6 +114,7 @@ export const serverParam = 'server';
 export function ChosenServer({ children }: { children: ReactNode }) {
   const cluster = useCluster();
   const [params, setParams] = useSearchParams();
+  const location = useLocation();
   const asked = params.get(serverParam);
   const chosen = cluster.data?.servers.find((server) => server.id === asked) ?? cluster.selectedServer;
   const select = (id: string) =>
@@ -124,7 +125,12 @@ export function ChosenServer({ children }: { children: ReactNode }) {
         else next.set(serverParam, id);
         return next;
       },
-      { replace: true, preventScrollReset: true },
+      {
+        replace: true,
+        preventScrollReset: true,
+        // The page is the same visit, so that nothing on it starts again.
+        state: { ...location.state, entry: location.state?.entry ?? location.key },
+      },
     );
   return (
     <ClusterContext.Provider value={{ ...cluster, selectedId: chosen?.id ?? cluster.selectedId, selectedServer: chosen, select }}>

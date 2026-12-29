@@ -1089,8 +1089,10 @@ p.desktop-host-package-versions {
 }
 .desktop-update-app {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 0.75rem;
+  align-content: center;
+  gap: 0 0.75rem;
   min-height: 72px;
   padding: 0.75rem;
   border-radius: 1rem;
@@ -1114,11 +1116,58 @@ p.desktop-host-package-versions {
 }
 .desktop-update-app-info {
   flex: 1;
-  min-height: 44px;
+  min-height: 48px;
+  padding: 0;
+  border: 0;
+  background: none;
   color: inherit;
+  font: inherit;
+  text-align: start;
   text-decoration: none;
 }
-.desktop-update-app-info > .desktop-update-server,
+.desktop-update-app > .host-update-expansion {
+  flex: 0 0 100%;
+  margin-inline: 0;
+}
+.app-changelog {
+  display: grid;
+  gap: 12px;
+  padding: 6px 56px 12px 58px;
+}
+.app-changelog > output {
+  color: var(--desktop-muted);
+}
+.app-changelog-version {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin: 0;
+  color: var(--desktop-muted);
+}
+.desktop-update-app .app-changelog-version strong {
+  color: var(--desktop-ink);
+}
+.app-changelog-text {
+  max-height: 20rem;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 8px;
+  scrollbar-width: thin;
+}
+.app-changelog-text:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 4px;
+}
+.app-changelog-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+@container (max-width: 30rem) {
+  .app-changelog {
+    padding-inline: 0;
+  }
+}
 .desktop-update-app-info > .desktop-update-theme {
   display: grid;
   flex: none;
@@ -1128,12 +1177,6 @@ p.desktop-host-package-versions {
   overflow: hidden;
   border-radius: 10px;
   background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
-}
-.desktop-updates-servers .desktop-updates-app-list {
-  margin-block-end: -0.75rem;
-}
-.desktop-update-app .desktop-update-problem {
-  color: var(--desktop-negative);
 }
 .desktop-update-theme > img {
   width: 100%;
@@ -1172,6 +1215,30 @@ p.desktop-host-package-versions {
   border: 1px solid var(--desktop-line);
   border-radius: 10px;
   background: var(--desktop-surface);
+}
+.app-changelog-text > .desktop-update-markdown {
+  max-width: 85ch;
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  overflow: visible;
+  border: 0;
+  background: none;
+}
+.app-changelog-text > .desktop-update-markdown :is(h1, h2, h3, h4, h5, h6) {
+  margin: 14px 0 4px;
+  font-size: 0.9375rem;
+  line-height: 1.5;
+}
+.app-changelog-text > .desktop-update-markdown > :first-child {
+  margin-top: 0;
+}
+.app-changelog-text > .desktop-update-markdown > :last-child {
+  margin-bottom: 0;
+}
+.app-changelog-text > .desktop-update-markdown ul {
+  margin: 0;
+  list-style: disc;
 }
 .desktop-update-note {
   display: block;

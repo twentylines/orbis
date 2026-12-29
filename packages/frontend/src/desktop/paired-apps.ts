@@ -20,8 +20,10 @@ export type ClusterManagedApp = AppDestinationData & {
   app: NonNullable<AppDestinationData['app']> & Pick<NonNullable<GetAppDto['app']>, 'id' | 'version' | 'ignoredVersion' | 'createdAt'>;
   info: AppDestinationData['info'] &
     Pick<GetAppDto['info'], 'urn' | 'name' | 'available' | 'categories'> &
-    Partial<Pick<GetAppDto['info'], 'version' | 'short_desc'>>;
-  metadata: AppDestinationData['metadata'] & Pick<GetAppDto['metadata'], 'latestVersion'>;
+    Partial<Pick<GetAppDto['info'], 'version' | 'short_desc' | 'source'>>;
+  metadata: AppDestinationData['metadata'] &
+    Pick<GetAppDto['metadata'], 'latestVersion'> &
+    Partial<Pick<GetAppDto['metadata'], 'latestDockerVersion'>>;
 };
 export type ServerApps = {
   installed: ClusterManagedApp[];

@@ -58,6 +58,7 @@ const surfaces: Record<string, Surface> = {
   'components/ui/ColourPicker/ColourPicker.tsx': { parts: ['popover', 'popover.title', 'popover.body'] },
   'components/ui/ContextMenu/ContextMenu.tsx': { parts: ['menu', 'menu.item'] },
   'components/ui/Dialog/ActionConfirmationChoices.tsx': { inside: 'components/ui/Dialog/Dialog.tsx' },
+  'components/ui/Dialog/NamedChoices.tsx': { inside: 'components/ui/Dialog/Dialog.tsx' },
   'components/ui/Dialog/Dialog.tsx': { parts: ['dialog', 'dialog.close', 'dialog.backdrop', 'question', 'power', 'shutdown'], template: 'question' },
   'components/ui/DropdownMenu/DropdownMenu.tsx': { parts: ['menu', 'menu.item', 'menu.separator'] },
   'components/welcome/welcome.tsx': { inside: 'components/layouts/auth/layout.tsx' },
