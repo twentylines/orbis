@@ -5,14 +5,19 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { useUserContext } from '@/context/user-context';
 import { visibleThemePresets, presetLabels, presetWallpaperPreviews } from '@/desktop/wallpaper-presets';
-import { Switch } from '@/components/ui/Switch/Switch';
-import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
-import { IconPhoto, IconTrash, IconUpload } from '@tabler/icons-react';
+import { Button } from '@/components/ui/Button';
+import { SettingCard, SettingChoiceRow, SettingRow, SettingSwitchRow } from '../components/setting-rows/setting-rows';
+import { IconPhoto } from '@tabler/icons-react';
 import { rememberBrowserWallpaper, forgetBrowserWallpaper } from '@/desktop/wallpaper-cache';
 import { checkWallpaper, sendWallpaper, wallpaperRequestError } from '@/desktop/wallpaper-upload';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useWallpaperImage } from '@/desktop/wallpaper-layer';
 import { AppearanceRange } from './appearance-controls';
+
+const fits = [
+  { value: 'cover', label: 'Fill the screen' },
+  { value: 'contain', label: 'Whole image' },
+] as const;
 
 export function WallpaperSettings() {
   const { preferences, updateAppearance, commitWallpaperChoice, wallpaperRevision, refreshWallpaper } = useDesktopPreferences();
@@ -204,207 +209,185 @@ export function WallpaperSettings() {
   };
 
   return (
-    <section className="appearance-section appearance-wallpaper-section" data-matched={matchesPreset} aria-labelledby="appearance-wallpaper">
-      <div>
-        <h2 id="appearance-wallpaper">Wallpaper</h2>
-        {matchesPreset ? null : (
-          <p>Uploaded images stay on your server. This browser remembers your uploaded wallpaper for sign-in and loading screens.</p>
-        )}
-      </div>
-      <div className="appearance-wallpaper-settings">
-        {hasPresets ? (
-          <div className="appearance-wallpaper-match">
-            <Switch
-              label="Match wallpaper to colour preset"
-              checked={matchesPreset}
-              disabled={busy}
-              onCheckedChange={(enabled) =>
-                void chooseWallpaper({
-                  wallpaperMode: enabled ? 'theme' : 'custom',
-                  wallpaperPreset: preferences.wallpaperPreset ?? (!enabled && !value.wallpaperImage ? preferences.preset : null),
-                })
-              }
-            />
-            {matchesPreset ? (
-              <div
+    <SettingCard id="appearance-wallpaper" title="Wallpaper">
+      {hasPresets ? (
+        <SettingSwitchRow
+          label="Match the colour preset"
+          checked={matchesPreset}
+          disabled={busy}
+          onCheckedChange={(enabled) =>
+            void chooseWallpaper({
+              wallpaperMode: enabled ? 'theme' : 'custom',
+              wallpaperPreset: preferences.wallpaperPreset ?? (!enabled && !value.wallpaperImage ? preferences.preset : null),
+            })
+          }
+          before={
+            matchesPreset ? (
+              <span
                 role="img"
                 aria-label="Current wallpaper preview"
                 className="appearance-matched-wallpaper"
                 style={{ backgroundImage: `url("${presetWallpaperPreviews[preferences.preset]}")` }}
               />
+            ) : null
+          }
+        />
+      ) : null}
+      {matchesPreset ? null : (
+        <>
+          <div className="appearance-wallpapers">
+            {visibleThemePresets.map((preset) => (
+              <button
+                part="list.item"
+                key={preset}
+                type="button"
+                className="appearance-wallpaper"
+                disabled={busy}
+                aria-pressed={
+                  matched
+                    ? preferences.preset === preset
+                    : !value.wallpaperImage &&
+                      (preferences.wallpaperPreset ?? ({ sandstone: 'stone', tidal: 'ocean', canopy: 'forest' } as const)[preferences.wallpaper]) ===
+                        preset
+                }
+                onClick={() => void chooseWallpaper({ wallpaperMode: 'custom', wallpaperPreset: preset, appearance: { wallpaperImage: null } })}
+              >
+                <span className="appearance-wallpaper-preview" aria-hidden="true">
+                  <img
+                    src={presetWallpaperPreviews[preset]}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 'inherit' }}
+                  />
+                </span>
+                <strong part="list.item.label">{presetLabels[preset]}</strong>
+              </button>
+            ))}
+            {uploaded ? (
+              <button
+                part="list.item"
+                type="button"
+                className="appearance-wallpaper"
+                disabled={busy}
+                aria-pressed={preferences.wallpaperMode === 'custom' && value.wallpaperImage === uploaded}
+                onClick={() => void chooseWallpaper({ wallpaperMode: 'custom', appearance: { wallpaperImage: uploaded } }, true)}
+              >
+                <span className="appearance-wallpaper-preview appearance-upload-preview">
+                  <IconPhoto size={24} aria-hidden="true" />
+                  {uploadedPreview.source ? (
+                    <img key={uploadedPreview.source} src={uploadedPreview.source} alt="" onError={uploadedPreview.unavailable} />
+                  ) : null}
+                </span>
+                <strong part="list.item.label">Your image</strong>
+              </button>
             ) : null}
           </div>
-        ) : null}
-        {matchesPreset ? null : (
-          <div className="appearance-wallpaper-options">
-            <div className="appearance-wallpapers">
-              {visibleThemePresets.map((preset) => (
-                <button
-                  part="list.item"
-                  key={preset}
-                  type="button"
-                  className="appearance-wallpaper"
-                  disabled={busy}
-                  aria-pressed={
-                    matched
-                      ? preferences.preset === preset
-                      : !value.wallpaperImage &&
-                        (preferences.wallpaperPreset ??
-                          ({ sandstone: 'stone', tidal: 'ocean', canopy: 'forest' } as const)[preferences.wallpaper]) === preset
-                  }
-                  onClick={() => void chooseWallpaper({ wallpaperMode: 'custom', wallpaperPreset: preset, appearance: { wallpaperImage: null } })}
-                >
-                  <span className="appearance-wallpaper-preview" aria-hidden="true">
-                    <img
-                      src={presetWallpaperPreviews[preset]}
-                      alt=""
-                      loading="lazy"
-                      decoding="async"
-                      style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block', borderRadius: 'inherit' }}
-                    />
-                  </span>
-                  <strong part="list.item.label">{presetLabels[preset]}</strong>
-                </button>
-              ))}
-              {uploaded ? (
-                <button
-                  part="list.item"
-                  type="button"
-                  className="appearance-wallpaper"
-                  disabled={busy}
-                  aria-pressed={preferences.wallpaperMode === 'custom' && value.wallpaperImage === uploaded}
-                  onClick={() => void chooseWallpaper({ wallpaperMode: 'custom', appearance: { wallpaperImage: uploaded } }, true)}
-                >
-                  <span className="appearance-wallpaper-preview appearance-upload-preview">
-                    <IconPhoto size={24} aria-hidden="true" />
-                    {uploadedPreview.source ? (
-                      <img key={uploadedPreview.source} src={uploadedPreview.source} alt="" onError={uploadedPreview.unavailable} />
-                    ) : null}
-                  </span>
-                  <strong part="list.item.label">Uploaded image</strong>
-                </button>
-              ) : null}
-            </div>
-            <div className="appearance-actions">
-              <button part="button" type="button" disabled={busy} aria-describedby="wallpaper-upload-status" onClick={() => input.current?.click()}>
-                <IconUpload size={18} aria-hidden="true" />
-                <span className="orbis-control-label">
-                  {operation === 'checking'
-                    ? 'Checking image…'
-                    : operation === 'uploading'
-                      ? `Uploading${progress === null ? '…' : ` ${progress}%`}`
-                      : uploaded
-                        ? 'Replace image'
-                        : 'Upload image'}
-                </span>
-              </button>
-              {uploaded || value.wallpaperImage ? (
-                <button part="button" type="button" disabled={busy} onClick={() => void remove()}>
-                  <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                  <span className="orbis-control-label">Remove uploaded image</span>
-                </button>
-              ) : null}
-              <input
-                ref={input}
-                type="file"
-                accept="image/png,image/jpeg,image/webp"
-                aria-label="Upload wallpaper image"
-                hidden
-                onChange={(event) => {
-                  void upload(event.target.files?.[0]);
-                  event.target.value = '';
-                }}
-              />
-            </div>
-            <div className="appearance-upload-status" data-tone={tone} aria-busy={operation !== null}>
-              {operation === 'checking' || operation === 'uploading' || operation === 'removing' ? (
-                <WorkProgress
-                  label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
-                  value={operation === 'uploading' && progress !== null ? progress : undefined}
-                >
-                  <progress
-                    max={100}
+          <SettingRow
+            label="Your image"
+            detail="PNG, JPEG or WebP, up to 32 MB"
+            problem={
+              <div className="appearance-upload-status" data-tone={infoError && !message ? 'error' : tone} aria-busy={operation !== null}>
+                {operation === 'checking' || operation === 'uploading' || operation === 'removing' ? (
+                  <WorkProgress
+                    label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
                     value={operation === 'uploading' && progress !== null ? progress : undefined}
-                    aria-label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
-                  />
-                </WorkProgress>
-              ) : null}
-              <output id="wallpaper-upload-status" className="appearance-upload-message" aria-live="polite">
-                {message || infoError}
-              </output>
-              {infoError && !busy ? (
-                <button
-                  part="button"
-                  type="button"
-                  onClick={() => {
-                    setMessage('');
-                    setInfoAttempt((attempt) => attempt + 1);
-                  }}
-                >
-                  <span className="orbis-control-label">Retry uploaded image</span>
-                </button>
-              ) : null}
-            </div>
-            <p className="appearance-upload-help">PNG, JPEG or WebP · Up to 32 MB and 64 megapixels. Original image quality is preserved.</p>
-            <fieldset className="appearance-wallpaper-controls" disabled={busy}>
-              <legend>Image layout</legend>
-              <SelectionGroup className="appearance-choice">
-                <button
-                  part="button"
-                  type="button"
-                  aria-pressed={value.wallpaperFit === 'cover'}
-                  onClick={() => updateAppearance({ wallpaperFit: 'cover' })}
-                >
-                  <span className="orbis-control-label">Fill screen</span>
-                </button>
-                <button
-                  part="button"
-                  type="button"
-                  aria-pressed={value.wallpaperFit === 'contain'}
-                  onClick={() => updateAppearance({ wallpaperFit: 'contain' })}
-                >
-                  <span className="orbis-control-label">Fit whole image</span>
-                </button>
-              </SelectionGroup>
-              <div className="appearance-range-grid">
-                <AppearanceRange
-                  label="Horizontal position"
-                  value={value.wallpaperX}
-                  max={100}
-                  onChange={(wallpaperX) => updateAppearance({ wallpaperX })}
-                />
-                <AppearanceRange
-                  label="Vertical position"
-                  value={value.wallpaperY}
-                  max={100}
-                  onChange={(wallpaperY) => updateAppearance({ wallpaperY })}
-                />
-                <AppearanceRange
-                  label="Dim wallpaper"
-                  value={value.wallpaperDim}
-                  max={70}
-                  onChange={(wallpaperDim) => updateAppearance({ wallpaperDim })}
-                />
-                <AppearanceRange
-                  label="Wallpaper blur"
-                  value={value.wallpaperBlur}
-                  max={24}
-                  unit="px"
-                  onChange={(wallpaperBlur) => updateAppearance({ wallpaperBlur })}
-                />
+                  >
+                    <progress
+                      max={100}
+                      value={operation === 'uploading' && progress !== null ? progress : undefined}
+                      aria-label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
+                    />
+                  </WorkProgress>
+                ) : null}
+                <output id="wallpaper-upload-status" className="appearance-upload-message" aria-live="polite">
+                  {message || infoError}
+                </output>
+                {infoError && !busy ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      setMessage('');
+                      setInfoAttempt((attempt) => attempt + 1);
+                    }}
+                  >
+                    Try again
+                  </Button>
+                ) : null}
               </div>
-              <button
-                part="button"
+            }
+          >
+            {uploaded || value.wallpaperImage ? (
+              <Button type="button" variant="outline" disabled={busy} onClick={() => void remove()}>
+                Remove
+              </Button>
+            ) : null}
+            <Button type="button" variant="outline" disabled={busy} aria-describedby="wallpaper-upload-status" onClick={() => input.current?.click()}>
+              {operation === 'checking'
+                ? 'Checking…'
+                : operation === 'uploading'
+                  ? `Uploading${progress === null ? '…' : ` ${progress}%`}`
+                  : uploaded
+                    ? 'Replace'
+                    : 'Upload'}
+            </Button>
+            <input
+              ref={input}
+              type="file"
+              accept="image/png,image/jpeg,image/webp"
+              aria-label="Upload wallpaper image"
+              hidden
+              onChange={(event) => {
+                void upload(event.target.files?.[0]);
+                event.target.value = '';
+              }}
+            />
+          </SettingRow>
+          <fieldset className="setting-rows" disabled={busy}>
+            <SettingChoiceRow
+              label="Size"
+              value={value.wallpaperFit}
+              options={fits}
+              onChange={(wallpaperFit) => updateAppearance({ wallpaperFit })}
+            />
+            <AppearanceRange
+              label="Horizontal position"
+              value={value.wallpaperX}
+              max={100}
+              onChange={(wallpaperX) => updateAppearance({ wallpaperX })}
+            />
+            <AppearanceRange
+              label="Vertical position"
+              value={value.wallpaperY}
+              max={100}
+              onChange={(wallpaperY) => updateAppearance({ wallpaperY })}
+            />
+            <AppearanceRange label="Dim" value={value.wallpaperDim} max={70} onChange={(wallpaperDim) => updateAppearance({ wallpaperDim })} />
+            <AppearanceRange
+              label="Blur"
+              value={value.wallpaperBlur}
+              max={24}
+              unit="px"
+              onChange={(wallpaperBlur) => updateAppearance({ wallpaperBlur })}
+            />
+            <SettingRow label="Usual size and position">
+              <Button
                 type="button"
+                variant="outline"
                 onClick={() => updateAppearance({ wallpaperFit: 'cover', wallpaperX: 50, wallpaperY: 0, wallpaperDim: 0, wallpaperBlur: 0 })}
               >
-                <span className="orbis-control-label">Reset image layout</span>
-              </button>
-            </fieldset>
-          </div>
-        )}
-        {matchesPreset && message ? <output aria-live="polite">{message}</output> : null}
-      </div>
-    </section>
+                Reset
+              </Button>
+            </SettingRow>
+          </fieldset>
+        </>
+      )}
+      {matchesPreset && message ? (
+        <output className="setting-quiet" aria-live="polite">
+          {message}
+        </output>
+      ) : null}
+    </SettingCard>
   );
 }

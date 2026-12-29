@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ProgressNumber } from '@/components/progress-number/progress-number';
 import { Button } from '@/components/ui/Button';
@@ -87,7 +88,7 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading
   const { stopping } = lane;
   const run = source.history?.run;
   const late = useLate(lane.server?.away === true);
-  const icon = target.app ? <img src={source.appIcon(target.app)} alt="" width={40} height={40} /> : null;
+  const icon = target.app ? <AppPicture src={source.appIcon(target.app)} width={40} height={40} /> : null;
 
   const under = (shown: number) => {
     const percent = phase === 'saving' ? ((run?.status === 'running' ? run.percent : null) ?? 0) : shown;

@@ -3,6 +3,8 @@ import { dehydrate, hydrate, QueryClient, QueryClientProvider, useQueryClient } 
 import { startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
+import { pictureApp } from '@/components/app-logo/app-logo';
+import { keepFile } from '@/lib/private-files';
 import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import type { MyAppsDto } from '@/api-client/types.gen';
 import { readSystemColourMode } from '@/desktop/colour-mode';
@@ -168,7 +170,7 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
           mode: begun.present.resolvedMode,
           colours: begun.present.preferences.appearance.wallpaperColours ? begun.present.displayedWallpaperColours : null,
         },
-        (hash) => begun.wallpaper(job.desk, hash),
+        (hash) => keepFile(begun.wallpaper(job.desk, hash)),
       );
       if (!current) return;
       startTransition(() => setRoom(made.room));
@@ -185,7 +187,7 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
       if (begun.server)
         for (const image of desktop.querySelectorAll<HTMLImageElement>('img[src*="/api/marketplace/apps/"]')) {
           const urn = /\/api\/marketplace\/apps\/([^/]+)\/image/.exec(image.src)?.[1];
-          if (urn) image.src = begun.appIcon(decodeURIComponent(urn));
+          if (urn) pictureApp(image, begun.appIcon(decodeURIComponent(urn)));
         }
       shots.keep(job, desktop);
       begun.done();

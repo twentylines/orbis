@@ -9,7 +9,7 @@ import { useEffect, useState } from 'react';
 import toast from 'react-hot-toast';
 import './refresh-app-stores.css';
 
-export function RefreshAppStoresButton() {
+export function RefreshAppStoresButton({ short = false }: { short?: boolean }) {
   const queryClient = useQueryClient();
   const showError = useErrorToast();
   const [showProgress, setShowProgress] = useState(false);
@@ -34,6 +34,8 @@ export function RefreshAppStoresButton() {
   }, [refresh.isPending]);
   return (
     <Button
+      variant={short ? 'outline' : undefined}
+      aria-label={short ? 'Refresh stores' : undefined}
       className="refresh-app-stores"
       onClick={() => refresh.mutate({})}
       disabled={refresh.isPending}
@@ -41,7 +43,7 @@ export function RefreshAppStoresButton() {
       data-progress={showProgress || undefined}
     >
       <IconRefresh size={18} aria-hidden="true" />
-      <span>{showProgress ? 'Refreshing stores…' : 'Refresh stores'}</span>
+      <span>{short ? 'Refresh' : showProgress ? 'Refreshing stores…' : 'Refresh stores'}</span>
     </Button>
   );
 }

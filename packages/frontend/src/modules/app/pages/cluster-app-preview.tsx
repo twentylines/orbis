@@ -99,6 +99,7 @@ function PairedAppPreview({ server, urn }: { server: ClusterServer; urn: string 
       {app.request ? (
         <Button asChild className="action-button app-launch-button">
           <a
+            data-app-link=""
             href={app.request.launchUrl}
             target="_blank"
             rel="noopener noreferrer"

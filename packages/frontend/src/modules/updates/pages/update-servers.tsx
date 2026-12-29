@@ -98,12 +98,39 @@ function useWay({ way, state, failed }: ServerUpdates) {
   return way ? at * 100 : done ? 100 : undefined;
 }
 
+/** Words that change: the new ones come up from below while the old ones leave. */
+function Swap({ text }: { text: string }) {
+  const [shown, setShown] = useState({ text, old: '', turn: 0 });
+  if (shown.text !== text) setShown({ text, old: shown.text, turn: shown.turn + 1 });
+  return (
+    <span key={shown.turn} className="update-swap" data-old={shown.turn ? shown.old : undefined}>
+      <span>{text}</span>
+    </span>
+  );
+}
+
 type CardProps = { server: ServerUpdates; checking: boolean; chosen: boolean; onChoose: () => void };
 function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
   const way = useWay(server);
   const words = way === 100 ? 'Updated' : wordsOf(server, checking);
   const quiet = checking || server.state !== 'online' || server.failed;
   const waiting = updatesOf(server);
+  const sum = {
+    words,
+    more: quiet
+      ? server.state === 'offline' || server.label === words
+        ? ''
+        : (server.label ?? '')
+      : waiting
+        ? whatWaits(server)
+        : whenChecked(server.checkedAt),
+  };
+  // Both sides of the card stay while one makes room for the other.
+  const before = useRef(sum);
+  const last = useRef<{ words: string; way: number }>(undefined);
+  if (way === undefined) before.current = sum;
+  else last.current = { words, way };
+  const shown = last.current;
   const said = way === undefined ? (server.label ?? words) : `${words}, ${Math.floor(way)}%`;
   return (
     // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
@@ -130,7 +157,7 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
           <WrapWords text={server.name} />
         </strong>
         <small className="update-server-words">
-          {words}
+          <Swap text={words} />
           {way === undefined ? null : (
             <>
               {' '}
@@ -140,34 +167,29 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
         </small>
         <small className="update-server-os">{server.os || (server.state === 'offline' ? server.label : '')}</small>
       </span>
-      {way === undefined ? (
-        <span className="update-server-sum">
-          <b>{words}</b>
-          <small>
-            {quiet
-              ? server.state === 'offline'
-                ? ''
-                : server.label === words
-                  ? ''
-                  : (server.label ?? '')
-              : waiting
-                ? whatWaits(server)
-                : whenChecked(server.checkedAt)}
-          </small>
-        </span>
-      ) : (
+      <span className="update-server-sum" aria-hidden={way === undefined ? undefined : true}>
+        <b>
+          <Swap text={before.current.words} />
+        </b>
+        <small data-empty={before.current.more ? undefined : ''}>
+          <Swap text={before.current.more} />
+        </small>
+      </span>
+      {shown ? (
         <span className="update-server-way" aria-hidden="true">
           <span>
-            <small>{words}</small>
+            <small>
+              <Swap text={shown.words} />
+            </small>
             <b>
-              <ProgressNumber value={way} />
+              <ProgressNumber value={shown.way} />
             </b>
           </span>
           <i>
-            <i style={{ width: `${way}%` }} />
+            <i style={{ width: `${shown.way}%` }} />
           </i>
         </span>
-      )}
+      ) : null}
     </button>
   );
 }

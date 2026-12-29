@@ -20,17 +20,11 @@
   animation: assistant-checking 200ms 700ms backwards;
 }
 .assistant-tools .integration-list > li {
-  position: relative;
   flex-wrap: wrap;
   row-gap: 12px;
-  border: 0;
 }
-.assistant-tools .integration-list > li::before {
-  content: "";
-  position: absolute;
-  inset-block-start: 0;
-  inset-inline: var(--integration-text) 0;
-  border-block-start: 1px solid var(--desktop-line);
+:root:not([data-orbis-theme]) .assistant-tools .integration-list > li {
+  padding-inline-start: 12px;
 }
 .assistant-tools .ask-provider {
   display: grid;
@@ -49,7 +43,6 @@
 }
 .assistant-body > .alert {
   margin: 0;
-  margin-inline-start: var(--integration-text);
 }
 .assistant-tools li > .alert {
   flex: 1 0 100%;
@@ -97,8 +90,7 @@
 }
 .assistant-privacy,
 .assistant-permission {
-  margin-block: 0;
-  margin-inline-start: var(--integration-text);
+  margin: 0;
 }
 .assistant-permission {
   display: flex;
@@ -166,8 +158,4 @@
   display: grid;
   gap: 12px;
   inline-size: 100%;
-}
-.assistant-body > .assistant-root-form {
-  margin-inline-start: var(--integration-text);
-  inline-size: auto;
 }

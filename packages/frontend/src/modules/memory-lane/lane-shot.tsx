@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import {
   IconApps,
   IconBuildingStore,
@@ -69,7 +70,7 @@ function Tile({ app, line, appName, appIcon }: { app: ShotApp; line: boolean; ap
       ) : line ? (
         <span className="ml-s-icon ml-s-letter">{name.slice(0, 1)}</span>
       ) : (
-        <img className="ml-s-icon" src={appIcon(app.urn)} alt="" draggable={false} decoding="async" />
+        <AppPicture className="ml-s-icon" src={appIcon(app.urn)} draggable={false} decoding="async" />
       )}
       {app.state === 'incomplete' ? <i className="ml-s-badge">!</i> : null}
       <b>{name}</b>
@@ -132,7 +133,7 @@ export const LaneShot = memo(function LaneShot({ stop, apps, phone, line, scope,
               {line ? (
                 <span className="ml-s-icon ml-s-letter">{appName(scoped.urn).slice(0, 1)}</span>
               ) : (
-                <img className="ml-s-icon" src={appIcon(scoped.urn)} alt="" draggable={false} />
+                <AppPicture className="ml-s-icon" src={appIcon(scoped.urn)} draggable={false} />
               )}
               <span>
                 <b>{appName(scoped.urn)}</b>

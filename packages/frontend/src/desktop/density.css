@@ -4,7 +4,6 @@
   --orbis-compact-panel-space: 20px;
   --orbis-compact-section-gap: var(--desktop-density-section);
 }
-
 .desktop[data-desktop-density="compact"] .desktop-route-window {
   --desktop-window-gutter: 18px;
 }
@@ -33,7 +32,6 @@
 .desktop[data-desktop-density="compact"] .workspace-app {
   padding-block: 12px;
 }
-
 .desktop[data-desktop-density="compact"] .desktop-installed-grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 17em), 1fr));
   gap: 10px;
@@ -76,42 +74,15 @@
   column-gap: 18px;
 }
 .desktop[data-desktop-density="compact"] :is(.host-sensor-groups, .host-device-sections),
-.desktop[data-desktop-density="compact"] .automatic-updates-settings form {
-  gap: 16px;
-}
 .desktop[data-desktop-density="compact"] .host-device {
   padding: 14px;
 }
-.desktop[data-desktop-density="compact"] :is(.appearance-section, .cluster-settings-section) {
+.desktop[data-desktop-density="compact"] .cluster-settings-section {
   padding-block: 16px;
   gap: 12px 20px;
 }
-.desktop[data-desktop-density="compact"] :is(.appearance-wallpaper-settings, .appearance-wallpaper-controls, .appearance-material-controls) {
-  gap: 14px;
-}
-.desktop[data-desktop-density="compact"] .appearance-range-grid {
-  gap: 16px 20px;
-}
-.desktop[data-desktop-density="compact"] .appearance .appearance-mode {
-  min-height: 88px;
-  padding: 14px;
-  gap: 12px;
-}
 .desktop[data-desktop-density="compact"] .appearance .appearance-preset {
   min-height: 112px;
-}
-.desktop[data-desktop-density="compact"] .settings-passkeys {
-  gap: 12px;
-  padding-bottom: 24px;
-}
-.desktop[data-desktop-density="compact"] .settings-passkey-list > li {
-  padding-block: 14px;
-  gap: 12px 18px;
-}
-.desktop[data-desktop-density="compact"] .automatic-updates-settings {
-  margin-top: 24px;
-  padding-top: 20px;
-  row-gap: 16px;
 }
 
 @media (max-width: 760px) {

@@ -35,6 +35,7 @@ import {
 import { askForwardAuth, isBeingChecked, isExternalForwardAuth } from './external-forward-auth';
 import { nativeDownloadPath, nativeDownloadRequiresOperator, nativeDownloadTickets } from './native-download-ticket';
 import { PasskeyService, PASSKEY_COOKIE, PASSKEY_TTL } from './passkey.service';
+import { SignedInDevicesService } from './signed-in-devices.service';
 import {
   ChangePasswordBody,
   ChangeUsernameBody,
@@ -86,6 +87,7 @@ export class AuthController {
     private readonly passkeys: PasskeyService,
     private readonly config: ConfigurationService,
     @Optional() private readonly platformAccess?: PlatformAccessService,
+    @Optional() private readonly devices?: SignedInDevicesService,
   ) {}
 
   @Post('native-download-ticket')
@@ -156,12 +158,16 @@ export class AuthController {
     return origin;
   }
 
-  private publishBrowserSession(res: Response, sessionId: string, req: Request, origin: string) {
+  private async publishBrowserSession(res: Response, sessionId: string, req: Request, origin: string) {
+    const days = await this.devices?.daysFor(sessionId);
     const domain = this.authService.getCookieDomain(this.getRequestHost(req));
     res.clearCookie(SESSION_COOKIE_NAME);
     if (domain) res.clearCookie(SESSION_COOKIE_NAME, { domain });
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader(BROWSER_SESSION_RESPONSE_HEADER, this.authService.bindBrowserSession(sessionId, origin));
+    res.setHeader(
+      BROWSER_SESSION_RESPONSE_HEADER,
+      this.authService.bindBrowserSession(sessionId, origin, { agent: req.headers['user-agent'], address: req.ip }, days),
+    );
   }
 
   private consumeForwardAuthGrant(res: Response, redirectUrl: URL, appUrn?: string) {
@@ -221,7 +227,7 @@ export class AuthController {
       return { success: true, totpSessionId };
     }
 
-    this.publishBrowserSession(res, sessionId, req, origin);
+    await this.publishBrowserSession(res, sessionId, req, origin);
 
     const redirectUrl = target ? ((await this.createForwardAuthRedirectUrl(sessionId, req, target)) ?? undefined) : undefined;
 
@@ -326,7 +332,7 @@ export class AuthController {
     const origin = this.browserSessionOrigin(req);
     const { sessionId } = await this.authService.register(body);
 
-    this.publishBrowserSession(res, sessionId, req, origin);
+    await this.publishBrowserSession(res, sessionId, req, origin);
 
     return RegisterDto.parse({ success: true }, { reportOnly: true });
   }

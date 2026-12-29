@@ -70,13 +70,20 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
   inset-inline-end: 176px;
   translate: 68px -15px;
 }
+/* Without a second line the name stands in the middle, like the words on the other side. */
+.server-card[data-chosen]:not([data-way]):has(.update-server-os:empty) .update-server-name {
+  translate: 68px -6px;
+}
 .server-card[data-chosen] .update-server-name strong {
   max-width: 83%;
   scale: 1.2;
 }
 .update-server-sum {
+  inset-block: 0;
   inset-inline-end: 20px;
-  top: 25px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
   max-width: 156px;
   text-align: end;
   pointer-events: none;
@@ -116,6 +123,58 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
     translate 620ms var(--orbis-bounce) 60ms;
 }
 
+.server-card .update-server-sum small {
+  transition: height 520ms var(--orbis-bounce);
+}
+.server-card .update-server-sum small[data-empty] {
+  height: 0;
+}
+.server-card .update-server-sum small:not([data-empty]) {
+  height: 20px;
+}
+.update-swap {
+  position: relative;
+  display: inline-block;
+  max-width: 100%;
+  white-space: nowrap;
+}
+.update-swap[data-old]::after {
+  content: attr(data-old);
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: 0;
+  opacity: 0;
+}
+:is(.update-server-sum, .update-server-way) .update-swap[data-old]::after {
+  inset-inline: auto 0;
+}
+.update-swap > span {
+  display: inline-block;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .update-swap[data-old] > span {
+    animation: update-swap-in 560ms var(--orbis-bounce) 60ms backwards;
+  }
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .update-swap[data-old]::after {
+    animation: update-swap-out 200ms ease-in;
+  }
+}
+@keyframes update-swap-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px);
+  }
+}
+@keyframes update-swap-out {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+}
+
 /* An Orbis update: the name and how far it is on one line, and the bar across the card below them. */
 .update-server-words .progress-number {
   --digit: 20px;
@@ -127,9 +186,66 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
   opacity: 0;
   pointer-events: none;
 }
-.server-card[data-chosen] .update-server-way {
+.server-card[data-chosen][data-way] .update-server-way {
   opacity: 1;
-  transition: opacity 260ms ease 160ms;
+}
+/* The bar grows out of the name's side of the card, and the words land above its end. */
+.update-server-way {
+  transition: opacity 200ms ease;
+}
+.update-server-way > i {
+  transform-origin: 0 50%;
+  scale: 0.3 0.4;
+  transition: scale 420ms cubic-bezier(0.3, 1.1, 0.4, 1);
+}
+.update-server-way > span {
+  opacity: 0;
+  translate: 0 12px;
+  transition:
+    opacity 140ms ease,
+    translate 420ms cubic-bezier(0.3, 1.1, 0.4, 1);
+}
+.server-card[data-way] .update-server-way > :is(i, span) {
+  opacity: 1;
+  scale: none;
+  translate: none;
+  transition:
+    opacity 220ms ease 140ms,
+    scale 560ms cubic-bezier(0.25, 1.12, 0.4, 1) 60ms,
+    translate 620ms var(--orbis-bounce) 140ms;
+}
+.server-card[data-chosen][data-way] .update-server-sum {
+  opacity: 0;
+  translate: 0 -12px;
+  transition:
+    opacity 160ms ease,
+    translate 320ms ease;
+}
+@starting-style {
+  .server-card[data-chosen][data-way] .update-server-way {
+    opacity: 0;
+  }
+  .server-card[data-way] .update-server-way > i {
+    scale: 0.3 0.4;
+  }
+  .server-card[data-way] .update-server-way > span {
+    opacity: 0;
+    translate: 0 12px;
+  }
+  .update-server-way > i > i {
+    width: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-server-way,
+  .server-card .update-server-way > :is(i, span),
+  .server-card[data-chosen][data-way] .update-server-sum {
+    transition: none;
+  }
+}
+:root[data-orbis-motion="reduced"] :is(.update-server-way, .server-card .update-server-way > :is(i, span)),
+:root[data-orbis-motion="reduced"] .server-card[data-chosen][data-way] .update-server-sum {
+  transition: none;
 }
 .update-server-way > span {
   display: flex;

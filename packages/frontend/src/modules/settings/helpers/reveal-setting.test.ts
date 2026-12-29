@@ -85,7 +85,7 @@ test('a hidden wallpaper layout result focuses the match switch without changing
     focus: () => actions.push('focus-match'),
   };
   const section = {
-    querySelectorAll: () => [{ textContent: 'Match wallpaper to colour preset', control: toggle }],
+    querySelectorAll: () => [{ textContent: 'Match the colour preset', control: toggle }],
   };
   const target = { matches: () => true, closest: (selector: string) => (selector === '[hidden]' ? null : section) };
   expect(revealSetting({ querySelector: () => target } as unknown as HTMLElement, entry, true)).toBe(true);

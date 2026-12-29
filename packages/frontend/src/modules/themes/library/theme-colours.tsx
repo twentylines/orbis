@@ -1,8 +1,9 @@
 import type { PaletteChange } from '@runtipi/common/schemas/colour-presets';
 import { isThemeCopy, type Palettes } from '@runtipi/common/schemas/theme/recolour';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { SettingCard, SettingRow } from '@/modules/settings/components/setting-rows/setting-rows';
 import { PaletteEditor } from '@/modules/settings/containers/palette-editor';
 import { useDecided } from '../active-look';
 import { followNow, themeRequests, useThemeChanges, useThemeColours, type InstalledTheme } from './themes-api';
@@ -90,37 +91,29 @@ function CopyColours({ theme }: { theme: InstalledTheme }) {
 
 /** Colours of a theme that brings its own. Only a copy is changed, so the theme itself can still be updated. */
 export function ThemeColourSetting({ theme, scheme }: { theme: InstalledTheme; scheme: string | null }) {
-  const id = useId();
   const decided = useDecided();
   const { busy, problem, copy } = useThemeChanges();
   if (!decided.has('palette')) return null;
   const isCopy = isThemeCopy(theme);
   return (
-    <section className="appearance-section" aria-labelledby={id}>
-      <div>
-        <h2 id={id}>Theme colours</h2>
-        <p>
-          {isCopy
-            ? 'The wallpaper follows when the theme has one that fits. Icons keep their colours.'
-            : `Make a copy of ${theme.name} to change its colours. The theme itself stays.`}
-        </p>
-      </div>
-      <div className="appearance-preset-controls">
-        {isCopy ? (
+    <SettingCard title="Theme colours">
+      {isCopy ? (
+        <>
           <CopyColours key={theme.id} theme={theme} />
-        ) : (
-          <div className="appearance-actions">
-            <Button type="button" disabled={busy !== null} onClick={() => void copy(theme, scheme)}>
-              {busy ? 'Copying…' : 'Make an editable copy'}
-            </Button>
-          </div>
-        )}
-        {problem ? (
-          <p className="theme-setting-line" role="alert">
-            {problem.message}
-          </p>
-        ) : null}
-      </div>
-    </section>
+          <p className="setting-quiet">Icons keep their colours.</p>
+        </>
+      ) : (
+        <SettingRow label="Change the colours" detail={`Makes a copy of ${theme.name}`}>
+          <Button type="button" variant="outline" disabled={busy !== null} onClick={() => void copy(theme, scheme)}>
+            {busy ? 'Copying…' : 'Copy'}
+          </Button>
+        </SettingRow>
+      )}
+      {problem ? (
+        <p className="theme-setting-line" role="alert">
+          {problem.message}
+        </p>
+      ) : null}
+    </SettingCard>
   );
 }

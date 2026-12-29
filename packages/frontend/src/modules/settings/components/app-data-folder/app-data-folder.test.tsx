@@ -199,6 +199,7 @@ test('a split server offers one folder again, and an unreachable service leaves 
   cleanup();
   show({ '': new Error('The Orbis host service is not running.') });
   await screen.findByText('The Orbis host service is not running.');
-  expect(screen.getByLabelText('App data path')).toHaveProperty('value', '/srv/orbis');
+  screen.getByText('App data path');
+  screen.getByText('/srv/orbis');
   expect(screen.queryByRole('button', { name: 'MOVE' })).toBeNull();
 });

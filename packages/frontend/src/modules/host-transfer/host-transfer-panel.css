@@ -1,39 +1,4 @@
-.host-transfer-entry {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-  margin-top: 28px;
-  padding-top: 28px;
-  border-top: 1px solid var(--desktop-line);
-}
-.host-transfer-entry :is(h2, p) {
-  margin: 0;
-}
-.host-transfer-entry h2 {
-  font-size: 1.1875rem;
-  line-height: 1.4;
-}
-.host-transfer-entry p {
-  color: var(--desktop-muted);
-  line-height: 1.55;
-}
-.host-transfer-entry-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-}
-.host-transfer-entry-actions > button {
-  min-height: 44px;
-  white-space: normal;
-}
 .host-transfer-window-body {
   min-width: 0;
   padding-top: 0;
-}
-
-@media (max-width: 520px) {
-  .host-transfer-entry-actions > button {
-    flex: 1 1 100%;
-  }
 }

@@ -124,7 +124,7 @@ describe('AuthController reset-password security', () => {
     expect(response.headers['cache-control']).toBe('no-store');
     expect(response.headers['set-cookie']).toEqual(expect.arrayContaining([expect.stringContaining(`${SESSION_COOKIE_NAME}=;`)]));
     expect(response.headers['set-cookie']).not.toEqual(expect.arrayContaining([expect.stringContaining(`${SESSION_COOKIE_NAME}=${sessionId}`)]));
-    expect(authService.bindBrowserSession).toHaveBeenCalledWith(sessionId, origin);
+    expect(authService.bindBrowserSession).toHaveBeenCalledWith(sessionId, origin, expect.objectContaining({ address: '127.0.0.1' }), undefined);
   });
 
   it('refuses the retired client without logging raw authentication headers', async () => {

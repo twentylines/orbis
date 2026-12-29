@@ -9,10 +9,10 @@
   grid-template-columns: auto minmax(0, 1fr) 188px;
   gap: 12px 20px;
   min-width: 0;
-  padding: 15px;
+  padding: var(--mls-inset);
   border: 1px solid var(--mls-line);
   border-radius: var(--mls-radius);
-  background: var(--mls-surface);
+  background: var(--mls-card);
 }
 .mlc .ml-stack {
   color: color-mix(in oklab, var(--desktop-action) 45%, var(--desktop-ink));
@@ -217,9 +217,8 @@
 .mlc-facts {
   display: grid;
   grid-auto-rows: 1fr;
+  gap: 8px;
   align-self: stretch;
-  padding-left: 12px;
-  border-left: 1px solid var(--mls-hair);
 }
 .mlc-fact {
   appearance: none;
@@ -230,10 +229,10 @@
   align-items: center;
   column-gap: 10px;
   min-height: 48px;
-  padding: 0 8px;
+  padding: 0 12px;
   border: 0;
-  border-radius: 10px;
-  background: none;
+  border-radius: 12px;
+  background: var(--mls-tile, none);
   color: var(--desktop-ink);
   font: inherit;
   text-align: start;
@@ -281,6 +280,7 @@ button.mlc-fact:is(:hover, [aria-expanded="true"]) {
 @keyframes mlc-row {
   from {
     height: 0;
+    margin-bottom: -8px;
     opacity: 0;
   }
   to {
@@ -297,9 +297,6 @@ button.mlc-fact:is(:hover, [aria-expanded="true"]) {
     grid-auto-rows: auto;
     grid-auto-columns: minmax(0, 1fr);
     grid-auto-flow: column;
-    padding: 8px 0 0;
-    border-top: 1px solid var(--mls-hair);
-    border-left: 0;
   }
   .mlc > .mls-result {
     order: 1;
@@ -308,7 +305,7 @@ button.mlc-fact:is(:hover, [aria-expanded="true"]) {
 @container mlc (max-width: 36rem) {
   .mlc {
     gap: 12px 14px;
-    padding: 11px;
+    padding: var(--mls-inset);
   }
   .mlc-picture {
     --picture-room: 160;
@@ -373,9 +370,6 @@ button.mlc-fact:is(:hover, [aria-expanded="true"]) {
   }
   .mlc .mlc-actions > .btn.btn {
     height: 44px;
-  }
-  .mlc-facts {
-    margin-bottom: -4px;
   }
   .mlc-fact {
     grid-template-columns: minmax(0, 1fr);

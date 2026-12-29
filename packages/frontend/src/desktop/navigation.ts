@@ -100,7 +100,7 @@ export const desktopSearchSections: DesktopSection[] = [
   },
   { path: '/settings?tab=customise', label: 'Customise', Icon: IconSettings, keywords: 'theme wallpaper light dark mode personalisation' },
   { path: '/settings?tab=security', label: 'Security', Icon: IconSettings, keywords: 'password account authentication two factor totp' },
-  { path: '/settings?tab=general', label: 'General', Icon: IconSettings, keywords: 'hostname domain network configuration' },
+  { path: '/settings?tab=general', label: 'General', Icon: IconSettings, keywords: 'name time zone data folder configuration' },
   {
     path: '/settings?tab=store',
     label: 'Store settings',

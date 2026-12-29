@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import './memory-lane-card.css';
 import { IconAlertTriangle } from '@tabler/icons-react';
 import { type CSSProperties, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
@@ -136,7 +137,7 @@ export function MemoryLaneCard({ source, history, moment, visible, tone, title, 
               )}
             </p>
             <p className="mlc-line">
-              {line.icon ? <img key={line.icon} src={line.icon} alt="" width={20} height={20} /> : null}
+              {line.icon ? <AppPicture key={line.icon} src={line.icon} width={20} height={20} /> : null}
               <span>
                 <span>{line.text}</span>
                 {line.more ? <span className="mlc-more">{line.more}</span> : null}

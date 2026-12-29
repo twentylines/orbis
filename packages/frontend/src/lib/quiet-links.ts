@@ -23,10 +23,12 @@ const hide = (link: HTMLAnchorElement) => {
 export const otherSite = ({ protocol, hostname }: HTMLAnchorElement) =>
   /^https?:$/.test(protocol) && hostname !== window.location.hostname ? hostname.replace(/^www\./, '') : undefined;
 
-/** Whether to say where the link goes. Themes show no hover boxes, and a label that names the site has said it already. */
+/** Whether to say where the link goes. Themes show no hover boxes, an app is known by its name, and a label that names the site has said it already. */
 export const saysSite = (link: HTMLAnchorElement, site: string) => {
   const label = `${link.textContent} ${link.getAttribute('aria-label') ?? ''}`.toLowerCase();
-  return !document.documentElement.dataset.orbisTheme && !label.includes(site.split('.').at(-2) ?? site);
+  return (
+    !document.documentElement.dataset.orbisTheme && !link.closest('[data-app], [data-app-link]') && !label.includes(site.split('.').at(-2) ?? site)
+  );
 };
 
 /**

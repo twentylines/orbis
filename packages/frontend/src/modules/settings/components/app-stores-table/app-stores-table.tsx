@@ -1,23 +1,45 @@
-import { WrapWords } from '@/components/wrap-words/wrap-words';
 import type { AppStore } from '@/types/app.types';
-import { AddAppStoreDialog } from '../add-app-store-dialog/add-app-store-dialog';
+import { type Choice, More } from '@/modules/themes/library/theme-actions';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { DeleteAppStoreDialog } from '../delete-app-store-dialog/delete-app-store-dialog';
-import { EditAppStoreDialog } from '../edit-app-store-dialog/edit-app-store-dialog';
-import { useLayoutEffect, useRef } from 'react';
+import { RenameAppStoreDialog } from '../rename-app-store-dialog/rename-app-store-dialog';
+import { SettingToggleRow } from '../setting-rows/setting-rows';
+import { useAppStoreToggle } from './use-app-store-toggle';
 import './app-stores.css';
 
-type Props = {
-  appStores: AppStore[];
-};
+type Question = { kind: 'rename' | 'delete'; open: boolean };
 
-const EnabledBadge = ({ enabled }: { enabled: boolean }) => (
-  <span part="status" data-level={enabled ? 'success' : undefined} className="app-store-state">
-    <span part="status.icon" className="app-store-state-dot" data-enabled={enabled} aria-hidden="true" />
-    <span part="status.label">{enabled ? 'Enabled' : 'Disabled'}</span>
-  </span>
-);
+function StoreRow({ appStore }: { appStore: AppStore }) {
+  const enabled = useAppStoreToggle(appStore);
+  const menu = useRef<HTMLButtonElement>(null);
+  const [question, setQuestion] = useState<Question | null>(null);
+  const ask = (kind: Question['kind']) => () => setQuestion({ kind, open: true });
+  const choices: Choice[] = [
+    ['Rename', ask('rename')],
+    ['Delete', ask('delete')],
+  ];
+  const dialog = { appStore, anchor: menu, onOpenChange: (open: boolean) => setQuestion((current) => current && { ...current, open }) };
+  return (
+    <>
+      <SettingToggleRow
+        id={`setting-store-${appStore.slug}`}
+        label={appStore.name}
+        detail={
+          <a className="app-store-url" href={appStore.url} target="_blank" rel="noreferrer noopener nofollow">
+            {appStore.url}
+          </a>
+        }
+        toggle={enabled}
+      >
+        <More name={appStore.name} button={menu} disabled={enabled.pending} choices={choices} />
+      </SettingToggleRow>
+      <RenameAppStoreDialog {...dialog} open={question?.kind === 'rename' && question.open} />
+      <DeleteAppStoreDialog {...dialog} open={question?.kind === 'delete' && question.open} />
+    </>
+  );
+}
 
-export const AppStoresTable = ({ appStores }: Props) => {
+export const AppStoresTable = ({ appStores }: { appStores: AppStore[] }) => {
   const list = useRef<HTMLDivElement>(null);
   // biome-ignore lint/correctness/useExhaustiveDependencies: List changes can move a focused control after dialog restoration.
   useLayoutEffect(() => {
@@ -25,32 +47,11 @@ export const AppStoresTable = ({ appStores }: Props) => {
     if (active instanceof HTMLElement && active !== list.current && list.current?.contains(active))
       active.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
   }, [appStores]);
-
   return (
-    <div ref={list} className="app-stores d-flex flex-column" data-dialog-focus-fallback="" tabIndex={-1}>
-      <ul className="app-stores-list" aria-label="App stores">
-        {appStores.map((appStore) => (
-          <li part="card" className="app-store-card" key={appStore.slug}>
-            <div className="app-store-identity">
-              <h3 className="app-store-name">
-                <WrapWords text={appStore.name} />
-              </h3>
-              <a className="app-store-url" href={appStore.url} target="_blank" rel="noreferrer noopener nofollow">
-                {appStore.url}
-              </a>
-            </div>
-            <div className="app-store-status">
-              <span className="app-store-field-label">Status</span>
-              <EnabledBadge enabled={appStore.enabled} />
-            </div>
-            <div className="app-store-actions">
-              <EditAppStoreDialog appStore={appStore} />
-              <DeleteAppStoreDialog appStore={appStore} />
-            </div>
-          </li>
-        ))}
-      </ul>
-      <AddAppStoreDialog />
+    <div ref={list} className="setting-rows app-stores" data-dialog-focus-fallback="" tabIndex={-1}>
+      {appStores.map((appStore) => (
+        <StoreRow key={appStore.slug} appStore={appStore} />
+      ))}
     </div>
   );
 };

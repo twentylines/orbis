@@ -117,7 +117,7 @@ export const modules = {
   'settings.backups': settings('Memory Lane', 'Moments, backups and transfers.'),
   'settings.time-machine': settings('Time Machine', 'Saved restore points.'),
   'settings.security': settings('Security', 'Account and sign-in.'),
-  'settings.https': settings('HTTPS', 'Private secure access.'),
+  'settings.https': settings('Network', 'Addresses, HTTPS and ports.'),
   'settings.cluster': settings('Cluster', 'Paired servers and sync.'),
   'settings.integrations': settings('Integrations', 'Tailscale, Docker and AI apps.'),
   'settings.logs': settings('Logs', 'Server diagnostics.'),

@@ -1,12 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react';
-import { motion } from 'framer-motion';
-import { useReducedMotion } from '@/desktop/motion-preferences';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { compare, valid } from '@/lib/semver-lite';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogSection, DialogFeedback } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
-import { InlineFeedback } from '@/components/ui/Alert/Alert';
+import { SettingChoiceRow, SettingProblem, SettingRow } from '../components/setting-rows/setting-rows';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { mayLeavePages } from '@/desktop/open-pages';
@@ -70,8 +68,6 @@ const safeLocalErrors = new Set([
 
 export function ReleaseChannelSettings() {
   const id = useId();
-  const reducedMotion = useReducedMotion();
-  const selectionMotion = reducedMotion ? { duration: 0 } : { type: 'spring' as const, stiffness: 460, damping: 28, mass: 0.7 };
   const mounted = useRef(false);
   const visible = useWindowVisible();
   const { user } = useAppContext();
@@ -205,69 +201,35 @@ export function ReleaseChannelSettings() {
   const stableAction = plan && (plan.operation === 'downgrade' ? 'Downgrade' : compare(plan.targetTag, plan.currentTag) > 0 ? 'Upgrade' : 'Continue');
 
   return (
-    <section className="release-channel-settings" aria-labelledby={`${id}-title`}>
-      <div className="release-channel-row">
-        <div className="release-channel-heading">
-          <h2 id={`${id}-title`}>Release channel</h2>
-        </div>
-        {status.data && !status.isError ? (
-          <fieldset part="choices" className="release-channel-switch" aria-labelledby={`${id}-title`} aria-busy={busy} data-channel={current}>
-            {(['stable', 'nightly'] as const).map((channel) => (
-              <button
-                part="button"
-                key={channel}
-                type="button"
-                aria-pressed={current === channel}
-                onClick={() => void chooseChannel(channel)}
-                disabled={!operator || !available(channel) || busy}
-              >
-                {current === channel ? (
-                  <motion.span
-                    part="choices.mark"
-                    className="release-channel-selection"
-                    layout="position"
-                    layoutId={`${id}-selection`}
-                    transition={selectionMotion}
-                    initial={false}
-                    aria-hidden="true"
-                  />
-                ) : null}
-                <span className="orbis-control-label">{channel === 'stable' ? 'Stable' : 'Preview'}</span>
-              </button>
-            ))}
-          </fieldset>
-        ) : null}
-      </div>
-      <div className="release-channel-state" aria-live="polite">
-        {status.isPending ? <output>Reading release channels…</output> : null}
-        {status.isError ? (
-          <InlineFeedback>
-            <p>{releaseChannelErrorMessage(status.error, 'Release channel status could not be read. Check the server connection and try again.')}</p>
-            <Button variant="outline" onClick={() => void status.refetch()}>
-              Try again
-            </Button>
-          </InlineFeedback>
-        ) : null}
-        {status.data ? (
-          <>
-            {busy && !dialog ? <output className="release-channel-note">Changing release channel…</output> : null}
-            {noStable ? <p className="release-channel-note">There is no stable release yet.</p> : null}
-            {operator ? null : <p className="release-channel-note">An operator account is required to change the release channel.</p>}
-            {error && !dialog ? <InlineFeedback className="release-channel-page-feedback">{error}</InlineFeedback> : null}
-          </>
-        ) : null}
-      </div>
+    <>
+      <SettingChoiceRow
+        id="setting-release-channel"
+        label="Release channel"
+        detail={operator ? (noStable ? 'There is no stable release yet' : undefined) : 'An operator can change this'}
+        value={current}
+        options={(['stable', 'nightly'] as const).map((channel) => ({
+          value: channel,
+          label: channel === 'stable' ? 'Stable' : 'Preview',
+          disabled: !available(channel),
+        }))}
+        disabled={!operator || busy}
+        busy={busy || status.isPending}
+        onChange={(channel) => void chooseChannel(channel)}
+      />
+      {status.isError ? (
+        <SettingProblem onRetry={() => void status.refetch()}>
+          {releaseChannelErrorMessage(status.error, 'The release channel could not be read.')}
+        </SettingProblem>
+      ) : null}
+      {error && !dialog ? <SettingProblem>{error}</SettingProblem> : null}
       {operator ? (
-        <div className="release-channel-row release-channel-versions">
-          <div className="release-channel-heading">
-            <h2 id={`${id}-versions`}>Other versions</h2>
-          </div>
+        <SettingRow label="Other versions" labelId={`${id}-versions`}>
           <Button asChild variant="outline">
             <a href="/recovery/#versions" aria-describedby={`${id}-versions`}>
-              Choose in Sentinel
+              Choose
             </a>
           </Button>
-        </div>
+        </SettingRow>
       ) : null}
 
       <Dialog open={dialog === 'nightly'} onOpenChange={closeDialog}>
@@ -373,6 +335,6 @@ export function ReleaseChannelSettings() {
           </DialogFooter>
         </PressedDialogContent>
       </Dialog>
-    </section>
+    </>
   );
 }

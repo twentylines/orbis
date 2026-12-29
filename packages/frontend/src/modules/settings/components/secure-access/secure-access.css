@@ -1,7 +1,7 @@
-.secure-access-setup :is(p, h2, h3) {
+.secure-access-steps :is(p, h3) {
   margin: 0;
 }
-.secure-access-setup p {
+.secure-access-steps p {
   color: var(--desktop-muted);
   line-height: 1.6;
 }
@@ -46,7 +46,8 @@
   min-width: 44px;
   margin: 0;
 }
-.secure-access-setup .secure-access-error {
+.secure-access-error {
+  margin: 0;
   color: var(--desktop-negative);
 }
 @media (max-width: 480px) {
@@ -57,51 +58,6 @@
     padding-inline-start: 4px;
   }
 }
-
-.secure-access {
-  display: grid;
-  gap: 16px;
-  min-width: 0;
-}
 .secure-access-off {
   color: var(--desktop-muted);
-}
-.secure-access-ready {
-  overflow-wrap: anywhere;
-  font-size: 1rem;
-  font-weight: 600;
-  line-height: 1.5;
-}
-.integration.secure-access-setup {
-  gap: 0;
-  padding-block: 0;
-}
-.secure-access-setup > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-height: 52px;
-  font-weight: 500;
-  list-style: none;
-  cursor: pointer;
-}
-.integration.secure-access-setup > :is(summary, ol, p) {
-  margin-inline-start: 0;
-}
-.secure-access-setup > summary::-webkit-details-marker {
-  display: none;
-}
-.secure-access-setup > summary:focus-visible {
-  outline: 2px solid var(--desktop-focus);
-  outline-offset: 2px;
-}
-.secure-access-setup > summary > svg {
-  color: var(--desktop-muted);
-  transition: rotate 180ms ease;
-}
-.secure-access-setup[open] > summary > svg {
-  rotate: 90deg;
-}
-.secure-access-setup > .secure-access-steps {
-  padding-block: 8px 24px;
 }

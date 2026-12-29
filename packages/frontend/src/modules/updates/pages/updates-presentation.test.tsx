@@ -422,7 +422,7 @@ test('the global check runs both admitted sources independently even if one fail
 test('initial Orbis discovery uses the same scanning view as a manual check', () => {
   for (const lookup of ['channel', 'release'] as const) {
     const markup = renderLocalUpdates({ lookup });
-    expect(markup).toContain('data-check-transition="true"');
+    expect(markup).toContain('data-check-transition="check"');
     expect(markup.match(/Checking for updates…/g)).toHaveLength(1);
     expect(markup).toMatch(/desktop-update-check[^>]*aria-disabled="true"[^>]*aria-busy="true"/);
     expect(markup).toMatch(/desktop-update-views" hidden="" inert=""/);

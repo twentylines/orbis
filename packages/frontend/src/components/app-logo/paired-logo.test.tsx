@@ -1,9 +1,9 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { pairedIconUrl } from '@/desktop/cluster-data';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
-import { AppLogo } from './app-logo';
+import { showKeptPictures } from '@/lib/private-files';
+import { AppLogo, AppPicture, pictureApp } from './app-logo';
 
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: vi.fn() }));
 afterEach(() => {
@@ -11,31 +11,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('shares a signed-in icon read, never loads the guarded URL directly and revokes its image URLs', async () => {
-  const client = new QueryClient();
+const copyOf = (page: Element) => page.cloneNode(true) as Element;
+
+it('reads the picture of a paired app once with the sign-in, and copies keep it after the page is gone', async () => {
   const url = pairedIconUrl({ id: 'other', name: 'Other', url: '', role: 'member', local: false, pairing: 'one' }, 'photos:store');
   const revoke = vi.fn();
-  const create = vi.fn().mockReturnValueOnce('blob:first').mockReturnValueOnce('blob:second');
   vi.stubGlobal(
     'URL',
     class extends URL {
-      static override createObjectURL = create;
+      static override createObjectURL = vi.fn(() => 'blob:photos');
       static override revokeObjectURL = revoke;
     },
   );
-  vi.mocked(dashboardFetch).mockResolvedValue(new Response('image'));
+  const { promise, resolve: answer } = Promise.withResolvers<Response>();
+  vi.mocked(dashboardFetch).mockReturnValue(promise);
   const page = render(
-    <QueryClientProvider client={client}>
+    <>
       <AppLogo url={url} />
-      <AppLogo url={url} />
-    </QueryClientProvider>,
+      <AppPicture src={url} />
+    </>,
   );
+  const early = copyOf(page.container);
+  showKeptPictures(early);
   expect(page.container.querySelectorAll(`img[src="${url}"]`)).toHaveLength(0);
-  await waitFor(() => expect(page.container.querySelectorAll('img[src^="blob:"]')).toHaveLength(2));
+  answer(new Response('image'));
+  await waitFor(() => expect(page.container.querySelectorAll('img[src="blob:photos"]')).toHaveLength(2));
+  const late = copyOf(page.container);
+  page.unmount();
   expect(dashboardFetch).toHaveBeenCalledOnce();
   expect(dashboardFetch).toHaveBeenCalledWith(url, expect.anything());
-  page.unmount();
-  expect(revoke).toHaveBeenCalledWith('blob:first');
-  expect(revoke).toHaveBeenCalledWith('blob:second');
-  client.clear();
+  expect(revoke).not.toHaveBeenCalled();
+  for (const copy of [early, late]) expect(copy.querySelectorAll('img[src="blob:photos"]')).toHaveLength(2);
+  const drawn = document.createElement('img');
+  pictureApp(drawn, url);
+  expect(drawn.getAttribute('src')).toBe('blob:photos');
 });

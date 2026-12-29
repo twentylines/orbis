@@ -16,26 +16,67 @@ const swatch = (chosen: Palette, mode: PaletteMode) => {
   return { '--swatch-tint': palette.accent, background: palette.surface } as CSSProperties;
 };
 
-/** The presets somebody made, beside the built-in ones. */
+/** The presets somebody made, beside the built-in ones. Each has its own menu. */
 export function OwnPresetCards({ presets }: { presets: ColourPresets }) {
-  return presets.presets.map((preset) => (
-    <button
-      key={preset.id}
-      type="button"
-      part="list.item"
-      className="appearance-preset"
-      data-own-preset={preset.id}
-      aria-pressed={presets.isShown(preset)}
-      onClick={() => presets.choose(preset)}
-    >
-      <span className="appearance-swatch" aria-hidden="true">
-        <span style={swatch(preset.light, 'light')} />
-        <span style={swatch(preset.dark, 'dark')} />
-      </span>
-      <strong part="list.item.label">{preset.name}</strong>
-      <small part="list.item.detail">From {colourPresetLabels[preset.base]}</small>
-    </button>
-  ));
+  const card = useRef<HTMLElement | null>(null);
+  const [question, setQuestion] = useState<(Question & { open: boolean }) | null>(null);
+  const close = () => setQuestion((current) => current && { ...current, open: false });
+  return (
+    <>
+      {presets.presets.map((preset) => (
+        <OwnPresetCard
+          key={preset.id}
+          preset={preset}
+          presets={presets}
+          onAsk={(kind, button) => {
+            card.current = button;
+            setQuestion({ kind, preset, open: true });
+          }}
+        />
+      ))}
+      <Dialog open={question?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
+        {question ? <Ask key={question.kind} question={question} anchor={card} presets={presets} onClose={close} /> : null}
+      </Dialog>
+    </>
+  );
+}
+
+function OwnPresetCard({
+  preset,
+  presets,
+  onAsk,
+}: {
+  preset: OwnPreset;
+  presets: ColourPresets;
+  onAsk: (kind: 'rename' | 'reset' | 'delete', button: HTMLElement | null) => void;
+}) {
+  const menu = useRef<HTMLButtonElement>(null);
+  const ask = (kind: 'rename' | 'reset' | 'delete') => () => onAsk(kind, menu.current);
+  const choices: Choice[] = [
+    ['Rename', ask('rename')],
+    ...(preset.name === automaticName(preset.base) ? [] : [['Reset colours', ask('reset')] as Choice]),
+    ['Delete', ask('delete')],
+  ];
+  return (
+    <div className="appearance-own-preset">
+      <button
+        type="button"
+        part="list.item"
+        className="appearance-preset"
+        data-own-preset={preset.id}
+        aria-pressed={presets.isShown(preset)}
+        onClick={() => presets.choose(preset)}
+      >
+        <span className="appearance-swatch" aria-hidden="true">
+          <span style={swatch(preset.light, 'light')} />
+          <span style={swatch(preset.dark, 'dark')} />
+        </span>
+        <strong part="list.item.label">{preset.name}</strong>
+        <small part="list.item.detail">From {colourPresetLabels[preset.base]}</small>
+      </button>
+      <More name={preset.name} button={menu} disabled={false} choices={choices} />
+    </div>
+  );
 }
 
 type Question = { kind: 'new' } | { kind: 'rename' | 'reset' | 'delete'; preset: OwnPreset };
@@ -122,38 +163,23 @@ export function PresetsFull() {
   const { own, isFull } = useColourPresets();
   if (!isFull) return null;
   return (
-    <p className="colour-presets-full">
+    <p className="setting-quiet">
       You have {maximumOwnPresets} own presets. Delete one {own ? 'to add another' : 'to change these colours or to add another'}.
     </p>
   );
 }
 
-export function ColourPresetActions() {
+export function NewPreset() {
   const presets = useColourPresets();
-  const main = useRef<HTMLButtonElement>(null);
-  const menu = useRef<HTMLButtonElement>(null);
-  const [question, setQuestion] = useState<(Question & { open: boolean }) | null>(null);
-  const close = () => setQuestion((current) => current && { ...current, open: false });
-  const { own, isFull } = presets;
-  const ask = (next: Question) => () => setQuestion({ ...next, open: true });
-  const choices: Choice[] = [
-    ...(own ? [['Rename', ask({ kind: 'rename', preset: own })] as Choice] : []),
-    ...(isFull ? [] : [['Duplicate', () => presets.add(presets.name)] as Choice]),
-    ...(own ? [['Reset colours', ask({ kind: 'reset', preset: own })] as Choice] : []),
-    ...(own && own.name !== automaticName(own.base) ? [['Delete', ask({ kind: 'delete', preset: own })] as Choice] : []),
-  ];
+  const button = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
   return (
     <>
-      <div className="appearance-actions colour-preset-actions">
-        <Button ref={main} type="button" disabled={isFull} onClick={ask({ kind: 'new' })}>
-          New preset
-        </Button>
-        <More name={presets.name} button={menu} disabled={false} choices={choices} />
-      </div>
-      <Dialog modal={false} open={question?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
-        {question ? (
-          <Ask key={question.kind} question={question} anchor={question.kind === 'new' ? main : menu} presets={presets} onClose={close} />
-        ) : null}
+      <Button ref={button} type="button" variant="outline" disabled={presets.isFull} onClick={() => setOpen(true)}>
+        New preset
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <Ask question={{ kind: 'new' }} anchor={button} presets={presets} onClose={() => setOpen(false)} />
       </Dialog>
     </>
   );

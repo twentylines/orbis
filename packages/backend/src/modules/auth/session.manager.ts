@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { CacheService } from '@/core/cache/cache.service';
 import { Injectable } from '@nestjs/common';
-import { issueBrowserSession } from './browser-session';
+import { forgetSessionUse, issueBrowserSession, readActiveRecord, sessionLastUsed, type SignedInFrom } from './browser-session';
 
 @Injectable()
 export class SessionManager {
@@ -32,16 +32,36 @@ export class SessionManager {
     return this.cache.get(`session:${sessionId}`) === String(userId);
   }
 
-  public bindBrowserSession(sessionId: string, origin: string) {
+  public bindBrowserSession(sessionId: string, origin: string, from?: SignedInFrom, days = 1) {
     const key = `browser-session:${sessionId}`;
-    if (!this.cache.get(`session:${sessionId}`) || this.cache.get(key)) {
+    const userId = this.cache.get(`session:${sessionId}`);
+    if (!userId || this.cache.get(key)) {
       throw new Error('Browser session could not be registered');
     }
-    const { authorization, record } = issueBrowserSession(sessionId, origin);
+    const { authorization, record } = issueBrowserSession(sessionId, origin, Date.now(), days, from);
     // Retain the transport binding for the lifetime of the session. A browser
     // credential expiring must never restore cookie authentication.
-    this.cache.set(key, record, this.sessionLifetime);
+    const lifetime = Math.max(this.sessionLifetime, days * 60 * 60 * 24);
+    if (lifetime > this.sessionLifetime) {
+      this.cache.set(`session:${sessionId}`, userId, lifetime);
+      this.cache.set(`session:${userId}:${sessionId}`, `session:${sessionId}`, lifetime);
+    }
+    this.cache.set(key, record, lifetime);
     return authorization;
+  }
+
+  public userOf(sessionId: string) {
+    return Number(this.cache.get(`session:${sessionId}`));
+  }
+
+  /** The browsers where this account is signed in now. */
+  public async signedIn(userId: number) {
+    const prefix = `session:${userId}:`;
+    return (await this.cache.getByPrefix(prefix)).flatMap(({ key }) => {
+      const sessionId = key.slice(prefix.length);
+      const found = this.isSessionForUser(sessionId, userId) && readActiveRecord(this.cache.get(`browser-session:${sessionId}`), Date.now());
+      return found ? [{ sessionId, ...found, usedAt: sessionLastUsed(sessionId) ?? null }] : [];
+    });
   }
 
   /**
@@ -54,6 +74,7 @@ export class SessionManager {
 
     this.cache.del(sessionKey);
     this.cache.del(`browser-session:${sessionId}`);
+    forgetSessionUse(sessionId);
     if (userId) {
       this.cache.del(`session:${userId}:${sessionId}`);
     }

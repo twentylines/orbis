@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import { IconAlertTriangle, IconArrowBackUp, IconChevronDown, IconChevronUp, IconX } from '@tabler/icons-react';
 import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
@@ -1013,7 +1014,7 @@ export function LaneScene({ lane }: LaneSceneProps) {
             <h1 part="lane.title">{MEMORY_LANE}</h1>
             {scopeName && lane.scope ? (
               <span className="ml-scope">
-                <img src={source.appIcon(lane.scope)} alt="" width={18} height={18} />
+                <AppPicture src={source.appIcon(lane.scope)} width={18} height={18} />
                 <span>{scopeName}</span>
                 <button type="button" className="ml-scope-x" aria-label="Show the whole server" onClick={() => lane.rescope(null)}>
                   <IconX size={14} aria-hidden="true" />

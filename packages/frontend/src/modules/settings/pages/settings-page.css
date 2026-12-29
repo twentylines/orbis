@@ -200,25 +200,16 @@
 }
 .settings-category-panel > .card-body,
 .settings-category-panel > div > .card-body,
-.settings-category-panel .appearance,
-.settings-category-panel .settings-passkeys {
+.settings-category-panel .appearance {
   padding: 0;
 }
 .settings-category-panel :is(section, [id]) {
   scroll-margin-block: 24px;
 }
-.settings-category-panel .appearance-section {
-  grid-template-columns: minmax(9rem, 15rem) minmax(0, 1fr);
-  gap: 24px;
-  margin-block: 0;
-}
-.settings-category-panel :is(.automatic-updates-settings, .release-channel-settings, .system-backups-settings, .cluster-settings),
+.settings-category-panel :is(.system-backups-settings, .cluster-settings),
 .settings-category-panel > section:first-child,
 .settings-category-panel > :first-child > section:first-child {
   margin-top: 0;
-}
-.settings-category-panel .automatic-updates-settings + .automatic-updates-settings {
-  margin-top: 24px;
 }
 .settings-loading {
   min-height: 18rem;
@@ -229,27 +220,11 @@
   padding: 12px 0;
   color: var(--desktop-muted);
 }
-.settings-general-form {
-  width: 100%;
-  max-width: none;
-}
-.settings-general-form > .d-flex > svg,
 .desktop-route-page:has(.settings-mobile-heading) .desktop-page-label,
 .settings-search-field input::-webkit-search-cancel-button,
 .settings-save-secondary-actions:empty,
 .settings-group:empty {
   display: none;
-}
-.settings-general-form h2 {
-  font-size: 1.125rem;
-}
-.settings-general-form form {
-  display: grid;
-  gap: 4px;
-}
-.settings-general-form form > button[type="submit"] {
-  justify-self: start;
-  min-width: 6rem;
 }
 .settings-category-panel [data-setting-focus] {
   outline-offset: 4px;
@@ -261,13 +236,6 @@
   }
   .settings-sidebar {
     padding-right: 14px;
-  }
-  .settings-category-panel .appearance-section {
-    grid-template-columns: 1fr;
-    gap: 16px;
-  }
-  .settings-category-panel .appearance-section p {
-    max-width: 60ch;
   }
 }
 @container settings (max-width: 43rem) {
@@ -371,13 +339,6 @@
   max-width: none;
 }
 
-.settings-update-groups > :first-child .release-channel-settings {
-  padding-top: 0;
-  border-top: 0;
-}
-.settings-update-groups > .automatic-updates-settings {
-  margin-top: 28px;
-}
 @container settings (min-width: 43.01rem) {
   .settings-sidebar {
     position: sticky;
@@ -456,40 +417,18 @@
   min-width: 0;
   max-width: 100%;
 }
-.settings-store-update-controls {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-}
-.settings-store-update-controls .automatic-app-update-switch > .form-check,
 .settings-category-panel .orbis-switch.form-check {
   margin-block: 0;
 }
-.settings-category-panel .appearance-material-controls > .orbis-switch {
-  min-height: 44px;
-}
 
-.settings-category-panel :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section),
-.settings-general-form > form {
+.settings-category-panel :is(.settings-group, .cluster-settings-section) {
   min-width: 0;
   padding: clamp(16px, 2.5cqi, 24px);
   border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
   border-radius: 18px;
   background: color-mix(in srgb, var(--desktop-preset-tint) 5%, var(--desktop-content-fill));
 }
-.settings-category-panel .appearance > .appearance-section:first-child,
-.settings-category-panel .settings-store-groups > .appearance-section:first-child,
-.settings-category-panel .settings-security > .settings-group:first-child,
-.settings-category-panel .settings-update-groups > :first-child .release-channel-settings {
-  padding: clamp(16px, 2.5cqi, 24px);
-  border: 1px solid color-mix(in srgb, var(--desktop-line) 75%, transparent);
-}
-.settings-security,
-.settings-store-groups,
-.settings-update-groups,
-.settings-category-panel .appearance,
-.settings-general-form {
+.settings-category-panel .appearance {
   display: grid;
   gap: 16px;
   min-width: 0;
@@ -497,21 +436,11 @@
 .settings-category-panel .settings-group > :last-child {
   margin-bottom: 0;
 }
-.settings-category-panel .release-channel-settings,
-.settings-category-panel .automatic-updates-settings {
-  margin: 0;
-}
-.settings-category-panel :is(.settings-group, .appearance-section) :is(p, h2, h3) {
+.settings-category-panel .settings-group :is(p, h2, h3) {
   overflow-wrap: break-word;
 }
 @container settings (max-width: 38rem) {
-  .settings-category-panel
-    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section),
-  .settings-general-form > form,
-  .settings-category-panel .appearance > .appearance-section:first-child,
-  .settings-category-panel .settings-store-groups > .appearance-section:first-child,
-  .settings-category-panel .settings-security > .settings-group:first-child,
-  .settings-category-panel .settings-update-groups > :first-child .release-channel-settings {
+  .settings-category-panel :is(.settings-group, .cluster-settings-section) {
     padding: 16px;
   }
 }

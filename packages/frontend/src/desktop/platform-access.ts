@@ -313,9 +313,7 @@ export function tailscaleSetupMessage(status: PlatformAccessStatus | undefined) 
     case 'not-installed':
       return 'Setup installs Tailscale and connects Orbis and your apps to your private network.';
     default:
-      return status?.nativeInstalled
-        ? 'Run setup to start Tailscale and reconnect this server.'
-        : 'Refresh to check the connection or run setup to connect this server.';
+      return status?.nativeInstalled ? 'Run setup to start Tailscale and reconnect this server.' : 'Tailscale could not be reached on this server.';
   }
 }
 

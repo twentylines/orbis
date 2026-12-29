@@ -2,74 +2,82 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import { getInstalledAppsOptions } from '@/api-client/@tanstack/react-query.gen';
 import type { AppOpeningMode } from '@runtipi/common/schemas';
+import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
+import { SettingCard, SettingChoiceRow, SettingFold, SettingRow } from '@/modules/settings/components/setting-rows/setting-rows';
 import { useDesktopPreferences } from './preferences';
-import { AppLaunchModeChoice } from './app-launch-mode-choice';
+
+function AppOpeningSelect({ urn, name, id }: { urn: string; name: string; id?: string }) {
+  const { preferences, update } = useDesktopPreferences();
+  const value = preferences.appLaunch.apps[urn]?.mode ?? 'default';
+  return (
+    <Select
+      value={value}
+      disabled={preferences.appLaunch.mode === 'tab'}
+      onValueChange={(nextValue) => {
+        const apps = { ...preferences.appLaunch.apps };
+        apps[urn] = { ...apps[urn] };
+        if (nextValue === 'default') delete apps[urn].mode;
+        else apps[urn].mode = nextValue as AppOpeningMode;
+        update({ appLaunch: { ...preferences.appLaunch, apps } });
+      }}
+    >
+      <SelectTrigger id={id} aria-label={`Open ${name}`}>
+        <SelectValue />
+      </SelectTrigger>
+      <SelectContent>
+        <SelectItem value="default">Use account default</SelectItem>
+        <SelectItem value="window">In Orbis</SelectItem>
+        <SelectItem value="tab">In a new tab</SelectItem>
+      </SelectContent>
+    </Select>
+  );
+}
 
 export function AppOpeningPreference({ urn, name, label = name }: { urn: string; name: string; label?: string }) {
-  const { preferences, update } = useDesktopPreferences();
   const triggerId = useId();
-  const value = preferences.appLaunch.apps[urn]?.mode ?? 'default';
   return (
     <div className="app-opening-select">
       <label htmlFor={triggerId}>{label}</label>
-      <Select
-        value={value}
-        disabled={preferences.appLaunch.mode === 'tab'}
-        onValueChange={(nextValue) => {
-          const apps = { ...preferences.appLaunch.apps };
-          apps[urn] = { ...apps[urn] };
-          if (nextValue === 'default') delete apps[urn].mode;
-          else apps[urn].mode = nextValue as AppOpeningMode;
-          update({ appLaunch: { ...preferences.appLaunch, apps } });
-        }}
-      >
-        <SelectTrigger id={triggerId} aria-label={`Open ${name}`}>
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          <SelectItem value="default">Use account default</SelectItem>
-          <SelectItem value="window">In Orbis</SelectItem>
-          <SelectItem value="tab">In a new tab</SelectItem>
-        </SelectContent>
-      </Select>
+      <AppOpeningSelect urn={urn} name={name} id={triggerId} />
     </div>
   );
 }
 
+const ways = [
+  { value: 'window', label: 'In Orbis' },
+  { value: 'tab', label: 'In a new tab' },
+] as const;
+
 export function AppOpeningSettings() {
   const { preferences, update } = useDesktopPreferences();
   const apps = useQuery(getInstalledAppsOptions());
+  const shown = apps.data?.installed.filter(({ info }) => !info.no_gui) ?? [];
   return (
-    <section className="appearance-section" aria-labelledby="app-opening-heading">
-      <div>
-        <h2 id="app-opening-heading">Opening apps</h2>
-        <p>Choose how apps open on this account.</p>
-      </div>
-      <div>
-        <AppLaunchModeChoice value={preferences.appLaunch.mode} onChange={(mode) => update({ appLaunch: { ...preferences.appLaunch, mode } })} />
-        <details className="app-opening-details">
-          <summary>Choose for each app</summary>
-          {apps.isError ? (
-            <p>
-              App preferences could not be loaded.{' '}
-              <button type="button" onClick={() => void apps.refetch()}>
-                Retry
-              </button>
-            </p>
-          ) : null}
-          {apps.isPending ? <p>Loading installed apps…</p> : null}
-          <ul className="app-opening-overrides">
-            {apps.data?.installed
-              .filter(({ info }) => !info.no_gui)
-              .map(({ info }) => (
-                <li key={info.urn}>
-                  <AppOpeningPreference urn={info.urn} name={info.name} />
-                </li>
-              ))}
-          </ul>
-        </details>
-      </div>
-    </section>
+    <SettingCard id="app-opening-heading" title="Opening apps">
+      <SettingChoiceRow
+        label="Open apps"
+        detail="Some apps always need a tab, and so do phones"
+        value={preferences.appLaunch.mode}
+        options={ways}
+        onChange={(mode) => update({ appLaunch: { ...preferences.appLaunch, mode } })}
+      />
+      <SettingFold label="Choose for each app">
+        {apps.isError ? (
+          <SettingRow label="Your apps could not be read">
+            <Button type="button" variant="outline" onClick={() => void apps.refetch()}>
+              Try again
+            </Button>
+          </SettingRow>
+        ) : null}
+        {apps.isPending ? <p className="setting-quiet">Reading your apps…</p> : null}
+        {apps.isSuccess && !shown.length ? <p className="setting-quiet">No apps yet.</p> : null}
+        {shown.map(({ info }) => (
+          <SettingRow key={info.urn} label={info.name} field>
+            <AppOpeningSelect urn={info.urn} name={info.name} />
+          </SettingRow>
+        ))}
+      </SettingFold>
+    </SettingCard>
   );
 }

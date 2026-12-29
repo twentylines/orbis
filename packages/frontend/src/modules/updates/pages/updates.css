@@ -19,7 +19,7 @@
 }
 .desktop-updates-tabs {
   display: inline-grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 10.25rem));
   max-width: 100%;
   gap: 6px;
   padding: 4px;
@@ -96,6 +96,7 @@
   .desktop-updates-apps .desktop-update-actions > .btn,
   .desktop-updates-apps .desktop-update-action.secondary,
   .desktop-updates-tabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
     width: 100%;
   }
   .desktop-updates-release .desktop-release-note > :is(header, .desktop-release-note-content) {
@@ -754,7 +755,11 @@
   }
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"])
     .desktop-updates[data-check-transition]
-    > :is(.desktop-update-scanning, .desktop-update-views:not([hidden])) {
+    > :is(.desktop-update-scanning, .desktop-update-views:not([hidden])),
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"])
+    .desktop-updates[data-check-transition="back"]
+    > .desktop-updates-toolbar:not([hidden]),
+  :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) .desktop-update-running {
     animation: update-view-reveal 240ms ease-out;
   }
   :root:not([data-orbis-motion="reduced"], [data-orbis-effects="low"]) :is(.core-install-space, .host-update-expansion) {
@@ -1545,6 +1550,9 @@ button[aria-expanded="true"] > .update-disclosure {
   min-height: auto;
 }
 
+.desktop-updates-toolbar[hidden] {
+  display: none;
+}
 .package-pages {
   margin: 0;
   padding: 0;

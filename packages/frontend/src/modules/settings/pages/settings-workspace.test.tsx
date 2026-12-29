@@ -1,12 +1,11 @@
 import { expect, test } from 'bun:test';
-import { Children, isValidElement, useContext, type ReactElement, type ReactNode } from 'react';
+import { useContext } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DialogContent, DialogVisibilityContext } from '@/components/ui/Dialog/Dialog';
 import { WindowVisibilityContext } from '@/desktop/window-visibility';
-import { ColourModeChoice } from '@/desktop/colour-mode-choice';
 import { SettingsPanel, SettingsSearch, SettingsWorkspace, settingsModules } from './settings-workspace';
 import { SettingsDirtyIndicator, SettingsSaveProvider, settingsHeaderActionPortal } from './settings-save';
-import { settingsCatalogue, settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
+import { settingsSections, type SettingsSection } from '../helpers/settings-catalogue';
 
 function VisibilityProbe() {
   const visible = useContext(WindowVisibilityContext);
@@ -160,23 +159,6 @@ test('a secondary header action follows the active section slot and disappears w
   expect(Reflect.get(settingsHeaderActionPortal(action, otherTarget, true) as object, 'containerInfo')).toBe(otherTarget);
   expect(Reflect.get(settingsHeaderActionPortal(action, backupTarget, true) as object, 'containerInfo')).toBe(backupTarget);
   expect(settingsHeaderActionPortal(action, null, true)).toBeNull();
-});
-
-test('OLED search target resolves to the separate switch control', () => {
-  const entry = settingsCatalogue.find((item) => item.id === 'oled-dark-mode');
-  expect(entry?.focus).toBe('[data-setting-focus="oled"]');
-  const controls = (function flatten(node: ReactNode): ReactElement<Record<string, unknown>>[] {
-    return Children.toArray(node).flatMap((child) =>
-      isValidElement<Record<string, unknown>>(child) ? [child, ...flatten(child.props.children as ReactNode)] : [],
-    );
-  })(
-    ColourModeChoice({
-      mode: 'system',
-      oledDark: false,
-      onChange: () => undefined,
-    }),
-  );
-  expect(controls.some((control) => control.props['data-setting-focus'] === 'oled')).toBe(true);
 });
 
 test('React-mounted handlers query through the portal target, clear and blur, and retain secondary header actions', async () => {

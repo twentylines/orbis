@@ -56,7 +56,7 @@ test('a theme gets a copy with the colours on the screen, and the copy is put on
   server.answer = (call) =>
     call.endsWith('/copy') ? { id: 'hills-copy', name: 'Hills copy' } : { manage: true, themes: [theme('hills'), theme('hills-copy')] };
   show(theme('hills'));
-  fireEvent.click(screen.getByRole('button', { name: 'Make an editable copy' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Copy' }));
   await waitFor(() => expect(wearLook).toHaveBeenCalledWith(expect.objectContaining({ theme: 'hills-copy', scheme: null })));
   expect(sent).toEqual([{ call: 'POST /api/themes/hills/copy', body: { scheme: 'sage' } }]);
 });

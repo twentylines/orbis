@@ -1,3 +1,5 @@
+import { showKeptPictures } from '@/lib/private-files';
+
 const inherited = [
   'font-family',
   'font-size',
@@ -40,5 +42,6 @@ export function copyPicture(original: Element, copy: Element) {
   const live = liveDesktop();
   if (live) surroundLike(live, picture, desktop.dataset.desktopMode);
   picture.append(desktop.cloneNode(true));
+  showKeptPictures(picture);
   copy.replaceWith(picture);
 }

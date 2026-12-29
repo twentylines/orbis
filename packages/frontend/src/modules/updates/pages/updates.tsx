@@ -196,7 +196,7 @@ function UpdatesPage() {
   const systemActionFocus = useRef<HTMLButtonElement | null>(null);
   const checkingUpdates = useRef(false);
   const [checking, setChecking] = useState(false);
-  const [animateCheck, setAnimateCheck] = useState(false);
+  const [animateCheck, setAnimateCheck] = useState<'check' | 'back' | false>(false);
   const reviewRestart = useMutation({
     meta: { invalidates: false },
     mutationFn: () => hostRequest<NonNullable<typeof restartPlan>>('restart/plan', {}),
@@ -300,6 +300,13 @@ function UpdatesPage() {
   /** The chosen server, when it is not this one. */
   const other = paired.orbis.find(({ server }) => server.id === cluster.selectedId);
   const otherId = other?.server.id;
+  const updatingOther = !themed && other?.state.kind === 'updating' ? other : undefined;
+  const updatingId = updatingOther?.server.id;
+  const updated = useRef(updatingId);
+  useLayoutEffect(() => {
+    if (updated.current && !updatingId) setAnimateCheck('back');
+    updated.current = updatingId;
+  }, [updatingId]);
   const otherSystem = pairedSystems.find(({ server }) => server.id === otherId);
   const waitingApps = paired.apps.filter(({ item, single }) => single && updatable(item));
   const copiesOf = (urn: string, except?: string) => waitingApps.filter(({ server, item }) => item.info.urn === urn && server.id !== except);
@@ -459,7 +466,7 @@ function UpdatesPage() {
     !installPackages.isPending;
   const scanning = checking || discoveringRelease || (osChecking && !packageJob.isError);
   useEffect(() => {
-    if (scanning) setAnimateCheck(true);
+    if (scanning) setAnimateCheck('check');
   }, [scanning]);
   const canRefreshPackages =
     user.operator === true &&
@@ -1565,9 +1572,18 @@ function UpdatesPage() {
 
   return (
     <OrbisMotionConfig>
-      <div className="desktop-updates" data-check-transition={scanning || animateCheck || undefined} data-switched={seen.switched || undefined}>
+      <div
+        className="desktop-updates"
+        data-check-transition={scanning ? 'check' : animateCheck || undefined}
+        data-switched={seen.switched || undefined}
+      >
         <UpdateServers servers={serverUpdates} checking={scanning} />
-        <div className="desktop-updates-toolbar">
+        {updatingOther && !scanning ? (
+          <output key={otherId} className="desktop-update-scanning desktop-update-running" aria-live="polite">
+            <strong className="work-wait">Updating {updatingOther.server.name}…</strong>
+          </output>
+        ) : null}
+        <div className="desktop-updates-toolbar" hidden={Boolean(updatingOther) && !scanning}>
           {shown ? null : (
             <SelectionGroup className="desktop-updates-tabs" role="tablist" aria-label="Update views">
               {(
@@ -1647,8 +1663,8 @@ function UpdatesPage() {
         <div
           part="page.main"
           className="desktop-update-views"
-          hidden={scanning}
-          inert={scanning}
+          hidden={scanning || Boolean(updatingOther)}
+          inert={scanning || Boolean(updatingOther)}
           onAnimationEnd={(event) => {
             if (event.target === event.currentTarget && event.animationName === 'update-view-reveal') setAnimateCheck(false);
           }}

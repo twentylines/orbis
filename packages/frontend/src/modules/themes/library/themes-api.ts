@@ -113,7 +113,8 @@ async function reach(path: string, init: RequestInit = {}) {
 }
 const ask = async <Answer>(path: string, init?: RequestInit) => (await (await reach(path, init)).json()) as Answer;
 
-const all = ['themes'];
+export const themesKey = ['themes'];
+const all = themesKey;
 export const checkThemeUpdates = async (client: QueryClient) => {
   await reach('/catalogue?refresh=1');
   await client.invalidateQueries({ queryKey: all });
@@ -224,9 +225,13 @@ export const themeRequests = {
       replace ? `?replace=${encodeURIComponent(replace)}` : '',
       parcel(theme),
     ),
-  download: async ({ id, version }: InstalledTheme) => {
+  pack: async ({ id, version }: InstalledTheme): Promise<[name: string, contents: Blob]> => [
+    `${id}-${version}.zip`,
+    await (await reach(`/packages/${encodeURIComponent(id)}`)).blob(),
+  ],
+  download: async (theme: InstalledTheme) => {
     const { saveFile } = await import('@/lib/save-file');
-    saveFile(`${id}-${version}.zip`, await (await reach(`/packages/${encodeURIComponent(id)}`)).blob());
+    saveFile(...(await themeRequests.pack(theme)));
   },
   approve: (id: string, digest: string, replace?: string) =>
     ask<unknown>(`/drafts/${encodeURIComponent(id)}/approve`, send('POST', { digest, replace })),

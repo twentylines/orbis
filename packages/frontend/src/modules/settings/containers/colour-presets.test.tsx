@@ -4,7 +4,7 @@ import { act, useState } from 'react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { DesktopPreferences } from '@/desktop/preferences';
 import { useColourPresets } from '@/desktop/use-colour-presets';
-import { ColourPresetActions, ColourPresetEditor, OwnPresetCards, PresetsFull } from './colour-presets';
+import { NewPreset, ColourPresetEditor, OwnPresetCards, PresetsFull } from './colour-presets';
 
 let shown: DesktopPreferences;
 const state = vi.hoisted(() => ({ value: null as unknown, set: (_: unknown) => undefined as undefined }));
@@ -53,13 +53,13 @@ function Page() {
       <OwnPresetCards presets={presets} />
       <PresetsFull />
       <ColourPresetEditor />
-      <ColourPresetActions />
+      <NewPreset />
     </>
   );
 }
 const hex = () => screen.getByLabelText(/hex value$/) as HTMLInputElement;
-async function choose(label: string) {
-  fireEvent.pointerDown(screen.getByLabelText(/^More for/), { button: 0, ctrlKey: false, pointerType: 'mouse' });
+async function choose(label: string, preset: string) {
+  fireEvent.pointerDown(screen.getByLabelText(`More for ${preset}`), { button: 0, ctrlKey: false, pointerType: 'mouse' });
   fireEvent.click(await screen.findByText(label));
 }
 
@@ -73,8 +73,8 @@ it('changes a built-in preset in a copy, live, and gives the original back', asy
   expect(made?.dark.surface).not.toBe('#141518');
   fireEvent.change(hex(), { target: { value: '#2255cc' } });
   expect(shown.colours.presets).toHaveLength(1);
-  await choose('Reset colours');
-  fireEvent.click(await screen.findByLabelText('Reset'));
+  await choose('Delete', 'Graphite (edited)');
+  fireEvent.click(await screen.findByLabelText('Delete'));
   expect(shown.colours).toEqual({ chosen: null, presets: [] });
   expect(shown.preset).toBe('graphite');
 });
@@ -94,15 +94,17 @@ it('adds, renames and deletes own presets', async () => {
   fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Evening' } });
   await act(async () => fireEvent.click(screen.getByLabelText('Add')));
   expect(shown.colours.presets.map(({ name }) => name)).toEqual(['Evening']);
-  await choose('Duplicate');
-  expect(shown.colours.presets.map(({ name }) => name)).toEqual(['Evening', 'Evening 2']);
-  await choose('Rename');
+  fireEvent.click(screen.getByText('New preset'));
+  fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Morning' } });
+  await act(async () => fireEvent.click(screen.getByLabelText('Add')));
+  expect(shown.colours.presets.map(({ name }) => name)).toEqual(['Evening', 'Morning']);
+  await choose('Rename', 'Morning');
   fireEvent.change(await screen.findByLabelText('Name'), { target: { value: 'Graphite' } });
   fireEvent.click(screen.getByLabelText('Rename'));
   expect(screen.getByRole('alert').textContent).toContain('already');
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Night' } });
   await act(async () => fireEvent.click(screen.getByLabelText('Rename')));
-  await choose('Delete');
+  await choose('Delete', 'Night');
   await act(async () => fireEvent.click(await screen.findByLabelText('Delete')));
   expect(shown.colours.presets.map(({ name }) => name)).toEqual(['Evening']);
   expect(shown.colours.chosen).toBeNull();

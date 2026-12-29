@@ -67,6 +67,14 @@ test('a label that names the site is enough, and themes show no drop at all', ()
   delete document.documentElement.dataset.orbisTheme;
 });
 
+test('an app of another server is known by its name', () => {
+  const tile = document.createElement('div');
+  tile.dataset.app = 'cloudflared:store';
+  link('other').replaceWith(tile);
+  tile.innerHTML = '<a id="app" href="http://192.168.1.20:8080/">Cloudflared</a>';
+  expect(saysSite(link('app'), '192.168.1.20')).toBe(false);
+});
+
 test('the drop never draws an impossible outline', () => {
   for (const out of [0, 0.05, 0.5, 1, 1.3])
     for (const lean of [-60, 0, 60]) {

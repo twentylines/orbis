@@ -45,7 +45,6 @@ export function useGeneralSettingToggle(id: GeneralToggleId, enabled: boolean) {
 
 export function useGeneralSettingToggles(enabled = true) {
   return {
-    'guest-dashboard': useGeneralSettingToggle('guest-dashboard', enabled),
     'advanced-settings': useGeneralSettingToggle('advanced-settings', enabled),
     'persist-proxy': useGeneralSettingToggle('persist-proxy', enabled),
   };

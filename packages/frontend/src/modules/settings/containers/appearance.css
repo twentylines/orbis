@@ -1,112 +1,10 @@
 .appearance {
-  padding: 8px 0 20px;
+  --setting-control: 27rem;
 }
-.theme-packs-settings {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 12px;
-}
-.appearance .theme-packs-settings > a.theme-settings-store-link:is([href], [data-orbis-href]) {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  align-self: center;
-  min-width: 44px;
-  min-height: 44px;
-}
-.theme-packs-settings > label {
-  flex: 1 1 200px;
-  max-width: 28rem;
-}
-.theme-packs-settings .orbis-select-value {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.theme-packs-settings svg,
-.appearance-mode svg {
-  flex: none;
-}
-.appearance-section {
-  min-width: 0;
-  display: grid;
-  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
-  gap: 28px;
-  padding: 24px 0;
-  border-top: 1px solid var(--desktop-line);
-}
-.appearance-section > * {
-  min-width: 0;
-}
-.appearance-section h2 {
-  font-size: var(--orbis-compact-section, 1.125rem);
-  margin: 0 0 6px;
-}
-.theme-selection-section,
-.settings-store-groups > .appearance-section {
-  align-items: center;
-}
-.appearance-section p {
-  margin: 0;
-  color: var(--desktop-muted);
-  font-size: 0.8125rem;
-  max-width: 34ch;
-}
-:root[data-orbis-theme] .appearance-section p {
-  max-width: none;
-}
-.settings-store-groups > .appearance-section h2,
 .appearance-reset-dialog .modal-body :is(p, ul) {
   margin: 0;
 }
-.settings-store-groups > .appearance-section .appearance-material-controls {
-  align-content: center;
-}
-.appearance-name {
-  align-self: center;
-}
-.appearance-name label {
-  display: block;
-  font-size: 0.8125rem;
-  margin-bottom: 7px;
-  font-weight: 600;
-}
-.appearance-name > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 9px;
-  align-items: stretch;
-}
-.appearance-name input {
-  min-height: 44px;
-  min-width: min(100%, 180px);
-  flex: 1 1 180px;
-  max-width: 100%;
-  border: 1px solid var(--desktop-line);
-  border-radius: 8px;
-  padding: 0 12px;
-  background: var(--desktop-surface);
-  color: var(--desktop-ink);
-  font: inherit;
-  line-height: 1.5;
-}
-.appearance .appearance-name > div > :is(input, button) {
-  height: auto;
-  min-height: 44px;
-  padding: 8px 14px;
-  font: inherit;
-  line-height: 1.5;
-}
-.appearance-name > div > button {
-  align-self: stretch;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.appearance button:not(.switch-root) {
+.appearance :is(.appearance-preset, .appearance-wallpaper, .palette-editor-mode, .palette-editor-well) {
   min-height: 44px;
   border: 1px solid var(--desktop-line);
   border-radius: 9px;
@@ -115,16 +13,15 @@
   background: color-mix(in srgb, var(--desktop-preset-tint) 10%, transparent);
   font-weight: 600;
 }
-.appearance button:not(.switch-root):hover {
+.appearance :is(.appearance-preset, .appearance-wallpaper, .palette-editor-mode, .palette-editor-well):hover {
   border-color: var(--desktop-accent);
 }
-.appearance button[aria-pressed="true"] {
+.appearance :is(.appearance-preset, .appearance-wallpaper, .palette-editor-mode, .palette-editor-well)[aria-pressed="true"] {
   outline: none;
   background: color-mix(in srgb, var(--desktop-ink) 13%, var(--desktop-surface));
   border-color: color-mix(in srgb, var(--desktop-accent) 40%, var(--desktop-line));
 }
-.appearance button:focus-visible,
-.appearance-custom-colours > summary:focus-visible {
+.appearance :is(.appearance-preset, .appearance-wallpaper, .palette-editor-mode, .palette-editor-well):focus-visible {
   outline: 3px solid var(--desktop-focus);
   outline-offset: 3px;
 }
@@ -132,56 +29,6 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 10px;
-}
-.appearance-preset-controls {
-  display: grid;
-  gap: 12px;
-}
-.appearance-auto-colours {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 12px;
-}
-.appearance-auto-colours > .orbis-switch {
-  min-height: 44px;
-  margin: 0;
-}
-.appearance-custom-colours > summary {
-  width: fit-content;
-  max-width: 100%;
-  padding-block: 12px;
-  font-weight: 650;
-  cursor: pointer;
-}
-.appearance .appearance-mode {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  min-height: 104px;
-  padding: 18px;
-  text-align: left;
-  border-radius: 17px;
-  box-shadow: none;
-  transition:
-    transform 0.22s cubic-bezier(0.16, 1, 0.3, 1),
-    box-shadow 0.22s ease;
-}
-.appearance .appearance-mode:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgb(0 0 0 / 0.1);
-}
-.appearance-mode span {
-  display: grid;
-  min-width: 0;
-  gap: 3px;
-}
-.appearance-mode strong {
-  font-size: 1rem;
-}
-.appearance-mode small {
-  font-size: 0.75rem;
-  font-weight: 450;
 }
 .appearance .appearance-preset,
 .appearance .appearance-wallpaper {
@@ -192,6 +39,7 @@
 }
 .appearance .appearance-preset {
   gap: 3px;
+  padding: 10px;
   min-height: 130px;
   transition:
     transform 0.24s cubic-bezier(0.16, 1, 0.3, 1),
@@ -203,6 +51,24 @@
 }
 .appearance-preset strong {
   font-size: 0.8125rem;
+}
+.appearance-own-preset {
+  position: relative;
+  display: grid;
+}
+.appearance-own-preset > .appearance-preset > :is(strong, small) {
+  padding-inline-end: 36px;
+  overflow-wrap: anywhere;
+}
+.appearance .appearance-own-preset > .more-button {
+  position: absolute;
+  inset: auto 8px 8px auto;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
+  margin: 0;
+  padding: 0;
 }
 .appearance-preset small {
   color: var(--desktop-muted);
@@ -302,19 +168,6 @@
   background-position: center;
   background-size: cover;
 }
-.appearance-choice,
-.appearance-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 9px;
-  align-items: start;
-}
-.appearance-feedback {
-  display: block;
-  min-height: 24px;
-  color: var(--desktop-accent);
-  font-size: 0.8125rem;
-}
 .appearance-reset-dialog .modal-body {
   display: grid;
   gap: 16px;
@@ -329,38 +182,6 @@
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-/* In the two-column layout, share the preview's centre line until the
-   custom picker opens. Keep the title in normal flow on narrow screens. */
-.appearance-wallpaper-section h2 {
-  margin: 0;
-}
-@container settings (width > 61rem) {
-  .appearance-wallpaper-section h2 {
-    display: flex;
-    align-items: center;
-    min-height: 44px;
-  }
-  .appearance-wallpaper-section[data-matched="true"] h2 {
-    min-height: 56px;
-  }
-  @media (prefers-reduced-motion: no-preference) {
-    html:not([data-orbis-motion="reduced"]) .appearance-wallpaper-section h2 {
-      transition: min-height var(--orbis-control-transition-duration, 180ms) ease;
-    }
-  }
-}
-.appearance-wallpaper-settings {
-  display: grid;
-  gap: 14px;
-  align-content: start;
-}
-.appearance-wallpaper-match {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-}
 .appearance-matched-wallpaper {
   flex: none;
   width: 96px;
@@ -368,34 +189,12 @@
   border-radius: 10px;
   background: var(--desktop-code-background) center / cover no-repeat;
 }
-.appearance-wallpaper-options {
-  display: grid;
-  gap: 14px;
-}
-.appearance-wallpaper-match > .orbis-switch {
-  max-width: 100%;
-  min-height: 44px;
-  margin: 0;
-  gap: 12px;
-}
-.appearance-wallpaper-settings .appearance-actions button {
-  min-height: 44px;
-}
-.appearance .appearance-actions button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-}
-.appearance button:disabled {
+.appearance :is(.appearance-preset, .appearance-wallpaper, .palette-editor-mode, .palette-editor-well):disabled {
   opacity: 0.6;
   cursor: not-allowed;
 }
 .colour-preset-editor[inert] {
   opacity: 0.6;
-}
-.appearance .colour-presets-full {
-  max-width: none;
 }
 .appearance-upload-preview {
   overflow: hidden;
@@ -413,54 +212,6 @@
   height: 100%;
   object-fit: cover;
 }
-.appearance-section .appearance-upload-help {
-  max-width: none;
-  margin: -6px 0 0;
-  line-height: 1.5;
-}
-.appearance-wallpaper-controls {
-  display: grid;
-  gap: 18px;
-  padding: 0;
-}
-.appearance-wallpaper-controls legend {
-  float: none;
-  width: auto;
-  padding: 0;
-  font-size: 0.9375rem;
-  font-weight: 650;
-  margin-bottom: 16px;
-}
-.appearance-range-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 15em), 1fr));
-  gap: 20px 28px;
-}
-.appearance-range {
-  min-width: 0;
-  container-type: inline-size;
-}
-.appearance-range > div {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 16px;
-  font-size: 0.875rem;
-}
-.appearance-range label {
-  min-width: 0;
-  margin: 0;
-}
-.appearance-range output {
-  min-width: 4ch;
-  text-align: end;
-  font-variant-numeric: tabular-nums;
-  color: var(--desktop-muted);
-}
-.appearance-range > .orbis-range {
-  margin-top: 6px;
-}
 :where(html)[data-desktop-mode="dark"] .desktop .appearance-range input {
   color-scheme: dark;
 }
@@ -468,9 +219,6 @@
   outline: 3px solid var(--desktop-focus);
   outline-offset: 3px;
   border-radius: 6px;
-}
-.appearance .appearance-wallpaper-controls > button {
-  justify-self: start;
 }
 .appearance-upload-status {
   display: grid;
@@ -496,25 +244,9 @@
   font-size: 0.875rem;
   line-height: 1.5;
 }
-@container (max-width: 14em) {
-  .appearance-range > div {
-    display: grid;
-    justify-content: start;
-    gap: 4px;
-  }
-  .appearance-range output {
-    text-align: start;
-  }
-}
 @container (max-width: 900px) {
   .appearance-presets {
     grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (max-width: 650px) {
-  .appearance-section {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 12px;
   }
 }
 @container (max-width: 20em) {
@@ -523,48 +255,18 @@
   }
 }
 
-.appearance-material-controls {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 18px;
-  align-content: start;
-}
-.appearance-range > .orbis-range:has(input:disabled) {
+.appearance-range .orbis-range:has(input:disabled) {
   opacity: 0.6;
 }
 .appearance-range input:disabled {
   cursor: default;
 }
-.appearance-low-effects {
-  align-self: start;
-  padding-top: 2px;
-}
 
-.appearance-range input,
-fieldset.appearance-choice {
+.appearance-range input {
   min-width: 0;
   margin: 0;
   padding: 0;
   border: 0;
-}
-.appearance-low-effects .orbis-switch {
-  min-height: 44px;
-  margin: 0;
-}
-.appearance-material-controls.appearance-surface-options {
-  gap: 0;
-}
-.appearance-choice {
-  --orbis-selection-fill: color-mix(in srgb, var(--desktop-accent) 22%, var(--desktop-surface));
-}
-@media (forced-colors: none) {
-  .appearance-choice .orbis-selection-background {
-    border: 1px solid color-mix(in srgb, var(--desktop-accent) 60%, transparent);
-  }
-}
-.appearance .orbis-selection-group.appearance-choice > button:focus-visible {
-  outline: 2px solid var(--desktop-focus);
-  outline-offset: 3px;
 }
 .appearance-custom-controls {
   --appearance-custom-duration: var(--orbis-control-transition-duration, 180ms);
@@ -588,16 +290,14 @@ fieldset.appearance-choice {
   /* biome-ignore lint/complexity/noImportantStyles: Keep this geometry transition when the palette suppresses colour transitions. */
   transition-property: grid-template-rows, opacity, visibility !important;
 }
+/* The card around it springs open instead. */
+:root:not([data-orbis-theme]) .appearance-custom-controls {
+  transition: none;
+}
 .appearance-custom-clip {
   min-width: 0;
   min-height: 0;
   overflow: clip;
-}
-.appearance-custom-content {
-  display: grid;
-  min-width: 0;
-  gap: 16px;
-  padding: 20px 8px 8px;
 }
 @media (prefers-reduced-motion: reduce) {
   .appearance-custom-controls {
@@ -605,8 +305,6 @@ fieldset.appearance-choice {
   }
 }
 
-.appearance .appearance-dock-modes > button {
-  flex: 1 1 9rem;
-  min-height: 44px;
-  white-space: normal;
+.appearance-custom-content {
+  padding-block-start: 8px;
 }

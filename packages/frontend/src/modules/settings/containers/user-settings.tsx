@@ -6,10 +6,12 @@ import { useAppContext } from '@/context/app-context';
 import { useUserContext } from '@/context/user-context';
 import type { TranslatableError } from '@/types/error.types';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { lazy } from 'react';
+import { lazy, Suspense } from 'react';
 import { type SettingsFormValues, UserSettingsForm } from '../components/user-settings-form/user-settings-form';
+import { ServerName } from '../components/server-name/server-name';
+import { SettingCard, SettingRow } from '../components/setting-rows/setting-rows';
+import { SettingsFile } from '../components/settings-file/settings-file';
 import { UpdateSchedules } from './automatic-updates-settings';
-import { ReleaseChannelSettings } from './release-channel-settings';
 import { followNetworkChange, isNetworkField, originAfter } from '../helpers/network-change';
 import { useGeneralSettingToggles } from '../hooks/use-general-setting-toggles';
 
@@ -18,7 +20,7 @@ const HostTransferPanel = lazy(() => import('@/modules/host-transfer/host-transf
 
 type Props = {
   initialValues?: SettingsFormValues;
-  section?: 'general' | 'updates' | 'backups';
+  section?: 'general' | 'network' | 'updates' | 'backups';
 };
 
 export const UserSettingsContainer = ({ initialValues, section = 'general' }: Props) => {
@@ -26,7 +28,7 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
   const queryClient = useQueryClient();
   const { refreshAppContext, user, userSettings } = useAppContext();
   const { refreshUserContext, sessionAbortSignal } = useUserContext();
-  const toggles = useGeneralSettingToggles(section === 'general');
+  const toggles = useGeneralSettingToggles(section === 'general' || section === 'network');
   const updateSettings = useMutation({
     meta: { invalidates: false },
     scope: { id: 'general-settings' },
@@ -61,13 +63,21 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
 
   const onSubmit = (body: SettingsFormValues) => updateSettings.mutateAsync({ body, signal: sessionAbortSignal });
 
-  if (user?.operator !== true) return <p className="settings-permission">Server settings are managed by an operator.</p>;
+  if (user?.operator !== true)
+    return section === 'network' ? null : (
+      <div className="setting-cards">
+        <SettingCard title="Server">
+          <ServerName />
+        </SettingCard>
+        <SettingCard title="Import and export">
+          <SettingsFile />
+        </SettingCard>
+        <p className="settings-permission">Server settings are managed by an operator.</p>
+      </div>
+    );
   if (section === 'updates')
     return (
-      <div className="settings-update-groups">
-        <div id="setting-release-channel">
-          <ReleaseChannelSettings />
-        </div>
+      <div className="setting-cards">
         <UpdateSchedules />
       </div>
     );
@@ -75,21 +85,19 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
     return (
       <MemoryLaneSettings
         bring={
-          <>
-            <div id="setting-server-transfer">
-              <HostTransferPanel contained />
-            </div>
-            <div id="setting-restore-file" className="mls-bring-row">
-              <h3>Restore from a backup file</h3>
-              <RestoreFromFile />
-            </div>
-          </>
+          <SettingCard title="Import and export">
+            <SettingsFile />
+            <Suspense fallback={null}>
+              <HostTransferPanel />
+              <SettingRow id="setting-restore-file" label="Backup file" detail="Restore from a file">
+                <RestoreFromFile />
+              </SettingRow>
+            </Suspense>
+          </SettingCard>
         }
       />
     );
   return (
-    <div className="settings-general-form">
-      <UserSettingsForm key={user.id} initialValues={initialValues} onSubmit={onSubmit} signal={sessionAbortSignal} toggles={toggles} />
-    </div>
+    <UserSettingsForm key={user.id} page={section} initialValues={initialValues} onSubmit={onSubmit} signal={sessionAbortSignal} toggles={toggles} />
   );
 };

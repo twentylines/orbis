@@ -96,7 +96,7 @@ mock.module('@/components/ui/TimeField/TimeField', () => ({
 }));
 const { createRoot } = await import('react-dom/client');
 const { useSettingToggles } = await import('../hooks/use-setting-toggles');
-const { AutosavedSettingSwitch } = await import('../components/autosaved-setting-switch');
+const { SettingToggleRow } = await import('../components/setting-rows/setting-rows');
 const { AppUpdatePolicyProvider, AutomaticAppUpdateSwitch } = await import('./app-update-policy');
 const { AutomaticUpdatesSettings } = await import('./automatic-updates-settings');
 const { SystemUpdatesSettings } = await import('./system-updates-settings');
@@ -192,7 +192,7 @@ const kind = scenario.startsWith('apps-') ? 'apps' : scenario.startsWith('core-'
 function childToggle(node: ReactNode): SettingToggle | undefined {
   for (const child of Children.toArray(node)) {
     if (!isValidElement<{ children?: ReactNode; toggle?: SettingToggle }>(child)) continue;
-    if (child.type === AutosavedSettingSwitch) return child.props.toggle;
+    if (child.type === SettingToggleRow) return child.props.toggle;
     const nested = childToggle(child.props.children);
     if (nested) return nested;
   }

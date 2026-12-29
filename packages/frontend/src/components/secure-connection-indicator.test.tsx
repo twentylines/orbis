@@ -69,20 +69,22 @@ test('HTTPS setup body becomes only the compact secure connection status', () =>
   expect(html).not.toContain('Trust on this device');
 });
 
-test('actual Settings navigation exposes HTTPS only on HTTP and renders its dedicated retained panel', () => {
+test('an operator always finds Network in the settings, others only while HTTPS is missing', () => {
   const panels = Object.fromEntries(
     settingsSections.map(({ id }) => [id, <input key={id} aria-label={`Draft ${id}`} defaultValue="retained" />]),
   ) as Record<SettingsSection, React.ReactNode>;
-  const render = (http: boolean, current: SettingsSection = 'general') =>
+  const render = (http: boolean, current: SettingsSection = 'general', operator = true) =>
     renderToStaticMarkup(
-      <SettingsWorkspace current={current} access={{ operator: true, http }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
+      <SettingsWorkspace current={current} access={{ operator, http }} onSection={() => {}} onSetting={() => {}} panels={panels} />,
     );
-  expect(render(true)).toContain('>HTTPS</strong>');
-  expect(render(false)).not.toContain('>HTTPS</strong>');
+  for (const http of [true, false]) expect(render(http)).toContain('>Network</strong>');
+  expect(render(true, 'general', false)).toContain('>Network</strong>');
+  expect(render(false, 'general', false)).not.toContain('>Network</strong>');
   expect(render(true, 'https')).toContain('aria-label="Draft https"');
   expect(render(true, 'https')).not.toContain('aria-label="Draft general"');
 });
 
+const key = { id: 'fixture', name: 'Security key', createdAt: 1000, lastUsedAt: null };
 function renderPasskeys({
   protocol = 'http:',
   secureContext = false,
@@ -136,22 +138,22 @@ test('insecure HTTP passkeys offer one shared HTTPS action without repeated empt
   expect(html).not.toContain('Add passkey');
   expect(html).not.toContain('No passkeys added yet');
   expect(html).not.toContain('Passkeys require a trusted HTTPS');
-  expect(html).not.toContain('Require an account code');
+  expect(html).not.toContain('Also ask for a code');
 });
 
 test('HTTP retains existing credential management and policy without offering a disabled Add action', () => {
-  const html = renderPasskeys({ credentials: [{ id: 'fixture', name: 'Security key', createdAt: 1000, lastUsedAt: null }] });
+  const html = renderPasskeys({ credentials: [key] });
   expect(html).toContain('Security key');
   expect(html).toContain('Remove Security key');
-  expect(html).toContain('Require an account code');
+  expect(html).toContain('Also ask for a code');
   expect(html).not.toContain('Add passkey');
 });
 
 test('available HTTPS and trusted HTTP contexts retain the real Add passkey action and verification policy', () => {
   for (const protocol of ['https:', 'http:']) {
-    const html = renderPasskeys({ protocol, secureContext: true, available: true });
+    const html = renderPasskeys({ protocol, secureContext: true, available: true, credentials: [key] });
     expect(html).toContain('Add passkey');
-    expect(html).toContain('Require an account code');
+    expect(html).toContain('Also ask for a code');
     expect(html).not.toContain('Set up HTTPS');
   }
 });
@@ -177,5 +179,5 @@ test('browser-secure HTTP with backend HTTPS refusal keeps only the shared setup
   expect(html).not.toContain('Add passkey');
   expect(html).not.toContain('No passkeys added yet');
   expect(html).not.toContain('Passkeys require a trusted HTTPS');
-  expect(html).not.toContain('Require an account code');
+  expect(html).not.toContain('Also ask for a code');
 });

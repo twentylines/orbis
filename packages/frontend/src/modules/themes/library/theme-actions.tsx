@@ -142,7 +142,7 @@ export function useThemeActions() {
   ) : null;
   const question = (
     <>
-      <Dialog modal={false} open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
+      <Dialog open={visible && removal?.open === true} onOpenChange={(open) => (open ? undefined : close())}>
         {removal ? (
           <AnchoredDialogContent action anchor={anchor} size="sm" data-action-tint="warning">
             <DialogHeader>

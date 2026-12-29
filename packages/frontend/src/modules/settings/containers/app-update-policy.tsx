@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { automaticUpdateSettingsOptions } from '@/desktop/automatic-updates-api';
-import { AutosavedSettingSwitch } from '../components/autosaved-setting-switch';
+import { SettingToggleRow } from '../components/setting-rows/setting-rows';
 import type { SettingToggle } from '../hooks/use-autosaved-toggle';
 import { useAutomaticUpdateToggle } from '../hooks/use-update-setting-toggles';
 
@@ -22,8 +22,8 @@ export function AutomaticAppUpdateSwitch() {
   const toggle = useContext(AppPolicyContext);
   if (!toggle) throw new Error('App update controls require their settings provider.');
   return (
-    <div className="automatic-app-update-switch">
-      <AutosavedSettingSwitch label="Update apps automatically" toggle={toggle} />
-    </div>
+    <>
+      <SettingToggleRow id="setting-update-apps" label="Update automatically" toggle={toggle} />
+    </>
   );
 }

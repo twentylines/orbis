@@ -987,6 +987,27 @@ body[data-has-orbis-theme] button:has(> .orbis-remove-icon) {
   gap: 8px;
 }
 
+/* A link within a text is a part of it: no room around it, and seen without a mouse. */
+html:root body[data-has-orbis-theme] :is(.markdown a, p a:not([class])):not(.btn),
+html:root body[data-has-orbis-theme] :is(.markdown a, p a:not([class])):not(.btn):is(:hover, :active) {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  border-radius: 3px;
+  background: none;
+}
+html:root:not([data-orbis-theme]) body[data-has-orbis-theme] :is(.markdown a, p a:not([class])):not(.btn) {
+  color: var(--desktop-accent);
+  font-weight: 600;
+  text-decoration: underline 1px color-mix(in srgb, currentColor 45%, transparent);
+  text-underline-offset: 0.22em;
+  transition: text-decoration-color 160ms ease;
+}
+html:root:not([data-orbis-theme]) body[data-has-orbis-theme] :is(.markdown a, p a:not([class])):not(.btn):is(:hover, :active) {
+  color: var(--desktop-accent);
+  text-decoration-color: currentColor;
+}
+
 body[data-has-orbis-theme] .orbis-dropdown-menu {
   box-shadow: none;
 }

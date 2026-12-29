@@ -7,6 +7,7 @@ import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import type { TranslatableError } from '@/types/error.types';
 import { arktypeResolver } from '@hookform/resolvers/arktype';
+import { IconPlus } from '@tabler/icons-react';
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { type } from 'arktype';
 import { useId } from 'react';
@@ -50,16 +51,18 @@ export const AddAppStoreDialog = () => {
   const formId = useId();
 
   return (
-    <div className="mt-3">
+    <>
       <Button
         onClick={() => {
           clearError();
           addAppStoreDisclosure.open();
         }}
-        intent="primary"
+        variant="outline"
+        aria-label={t('APP_STORE_ADD_BUTTON')}
         disabled={createAppStore.isPending}
       >
-        {t('APP_STORE_ADD_BUTTON')}
+        <IconPlus size={18} aria-hidden="true" />
+        Add
       </Button>
       <Dialog
         open={addAppStoreDisclosure.isOpen}
@@ -100,6 +103,6 @@ export const AddAppStoreDialog = () => {
           </DialogFooter>
         </PressedDialogContent>
       </Dialog>
-    </div>
+    </>
   );
 };

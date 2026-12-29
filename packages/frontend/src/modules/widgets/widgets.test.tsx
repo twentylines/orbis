@@ -507,7 +507,7 @@ test('pictures are read with the sign-in of the dashboard and shown from memory'
   expect(made).toHaveBeenCalled();
   expect(view.container.querySelector('img')?.getAttribute('src')).toBe('blob:picture');
   view.unmount();
-  expect(gone).toHaveBeenCalledWith('blob:picture');
+  expect(gone).not.toHaveBeenCalled();
 });
 
 test('moves the hands of the clock every second, and only while somebody looks', () => {

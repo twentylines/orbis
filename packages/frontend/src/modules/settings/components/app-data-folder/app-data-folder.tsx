@@ -12,8 +12,9 @@ import { hostRequest } from '@/desktop/core-update-api';
 import { useAppNames } from '@/desktop/task-centre-records';
 import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
+import { SettingRow } from '../setting-rows/setting-rows';
 import './app-data-folder.css';
 
 const recent = 24 * 60 * 60;
@@ -42,7 +43,7 @@ function FailedApp({ name, urn, reason }: { name: string; urn: string | null; re
   );
 }
 
-export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: string }) {
+export function AppDataFolder({ label, saved }: { label: string; saved?: string }) {
   const { t } = useTranslation();
   const { user } = useAppContext();
   const queryClient = useQueryClient();
@@ -98,7 +99,13 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
 
   return (
     <div className="app-data-folder">
-      <Input id="setting-appDataPath" name="appDataPath" label={label} value={data?.folder ?? saved ?? ''} readOnly disabled />
+      <SettingRow id="setting-appDataPath" label={label} detail={data?.folder ?? saved}>
+        {data && !active && !data.missing && !data.split ? (
+          <Button type="button" onClick={open}>
+            {t('SETTINGS_GENERAL_APP_DATA_MOVE')}
+          </Button>
+        ) : null}
+      </SettingRow>
       {active ? (
         <>
           <RecoveryProgress
@@ -181,10 +188,6 @@ export function AppDataFolder({ label, saved }: { label: ReactNode; saved?: stri
             {t('SETTINGS_GENERAL_APP_DATA_SPLIT_FIX')}
           </Button>
         </InlineFeedback>
-      ) : data ? (
-        <Button type="button" onClick={open}>
-          {t('SETTINGS_GENERAL_APP_DATA_MOVE')}
-        </Button>
       ) : null}
       {!data && error ? <InlineFeedback variant="warning">{error.message}</InlineFeedback> : null}
       {settled?.state === 'complete' ? (

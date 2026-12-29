@@ -1,94 +1,67 @@
 import { deleteAppStoreMutation } from '@/api-client/@tanstack/react-query.gen';
-import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
-import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
-import { useDisclosure } from '@/lib/hooks/use-disclosure';
+import { ActionConfirmationChoices } from '@/components/ui/Dialog/ActionConfirmationChoices';
+import { AnchoredDialogContent } from '@/components/ui/Dialog/AnchoredDialogContent';
+import { Dialog, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { appStoreMutationInvalidation } from '@/desktop/app-event-cache';
 import type { AppStore } from '@/types/app.types';
 import type { TranslatableError } from '@/types/error.types';
-import { IconAlertTriangle } from '@tabler/icons-react';
 import { useMutation } from '@tanstack/react-query';
+import { type RefObject, useEffect, useRef } from 'react';
 import toast from 'react-hot-toast';
 import { useTranslation } from 'react-i18next';
 import { AppStoreError } from '../app-stores-table/app-store-error';
-import { revealTableAction } from '@/components/multi-service-form/elements/reveal-table-action';
-import { WrapWords } from '@/components/wrap-words/wrap-words';
-import { useRef } from 'react';
 
-type Props = {
-  appStore: AppStore;
-};
+type Props = { appStore: AppStore; anchor: RefObject<HTMLButtonElement | null>; open: boolean; onOpenChange: (open: boolean) => void };
 
-export const DeleteAppStoreDialog = ({ appStore }: Props) => {
+export function DeleteAppStoreDialog({ appStore, anchor, open, onOpenChange }: Props) {
   const { t } = useTranslation();
-  const deleteAppStoreDisclosure = useDisclosure();
-  const focusFallback = useRef<HTMLElement | null>(null);
+  const list = useRef<HTMLElement | null>(null);
   const deleted = useRef(false);
-
-  const deleteAppStore = useMutation({
+  const remove = useMutation({
     ...deleteAppStoreMutation(),
     meta: { invalidates: appStoreMutationInvalidation(appStore.slug) },
     onSuccess: () => {
       deleted.current = true;
       toast.success(t('APP_STORE_DELETE_SUCCESS'));
-      deleteAppStoreDisclosure.close();
+      onOpenChange(false);
     },
   });
-
+  const { reset } = remove;
+  useEffect(() => {
+    if (!open) return;
+    list.current = anchor.current?.closest<HTMLElement>('[data-dialog-focus-fallback]') ?? null;
+    deleted.current = false;
+    reset();
+  }, [open, anchor, reset]);
   return (
-    <div>
-      <Button
+    <Dialog open={open} onOpenChange={onOpenChange}>
+      <AnchoredDialogContent
+        action
+        busy={remove.isPending}
+        anchor={anchor}
         size="sm"
-        intent="danger"
-        variant="ghost"
-        disabled={deleteAppStore.isPending}
-        onFocus={revealTableAction}
-        onClick={(event) => {
-          focusFallback.current = event.currentTarget.closest<HTMLElement>('[data-dialog-focus-fallback]');
-          deleted.current = false;
-          if (deleteAppStore.isError) deleteAppStore.reset();
-          deleteAppStoreDisclosure.open();
+        data-action-tint="warning"
+        className="app-store-dialog"
+        onCloseAutoFocus={(event) => {
+          if (deleted.current && list.current?.isConnected) {
+            event.preventDefault();
+            list.current.focus();
+          }
         }}
       >
-        {t('APP_STORE_TABLE_DELETE')}
-      </Button>
-      <Dialog
-        open={deleteAppStoreDisclosure.isOpen}
-        onOpenChange={(open) => {
-          if (open && deleteAppStore.isError) deleteAppStore.reset();
-          deleteAppStoreDisclosure.toggle(open);
-        }}
-      >
-        <PressedDialogContent
-          kind="question"
-          busy={deleteAppStore.isPending}
-          type="danger"
-          size="sm"
-          className="app-store-dialog"
-          onCloseAutoFocus={(event) => {
-            if (deleted.current && focusFallback.current?.isConnected) {
-              event.preventDefault();
-              focusFallback.current.focus();
-            }
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{t('APP_STORE_DELETE_DIALOG_TITLE')}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription className="text-center">
-            <IconAlertTriangle size={32} className="text-danger" aria-hidden="true" />
-            <p className="app-store-delete-copy">
-              <WrapWords text={t('APP_STORE_DELETE_DIALOG_WARNING', { name: appStore.name })} />
-            </p>
-            <AppStoreError error={deleteAppStore.error as TranslatableError | null} />
-          </DialogDescription>
-          <DialogFooter>
-            <Button loading={deleteAppStore.isPending} intent="danger" onClick={() => deleteAppStore.mutate({ path: { id: appStore.slug } })}>
-              {t('APP_STORE_DELETE_DIALOG_SUBMIT')}
-            </Button>
-          </DialogFooter>
-        </PressedDialogContent>
-      </Dialog>
-    </div>
+        <DialogHeader>
+          <DialogTitle>Delete {appStore.name}?</DialogTitle>
+        </DialogHeader>
+        <DialogDescription>Its apps are no longer offered here.</DialogDescription>
+        <ActionConfirmationChoices
+          confirmLabel={t('APP_STORE_DELETE_DIALOG_SUBMIT')}
+          cancelLabel="Cancel"
+          disabled={remove.isPending}
+          onCancel={() => onOpenChange(false)}
+          onConfirm={() => remove.mutate({ path: { id: appStore.slug } })}
+        />
+        <AppStoreError error={remove.error as TranslatableError | null} />
+      </AnchoredDialogContent>
+    </Dialog>
   );
-};
+}

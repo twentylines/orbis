@@ -1,5 +1,6 @@
 import './past-copy.css';
 import { useLayoutEffect, useRef, useState } from 'react';
+import { showKeptPictures } from '@/lib/private-files';
 import { copyPicture, liveDesktop, stripCopy, surroundLike } from './desktop-copy';
 import { appsAround, type Stop } from './lane-model';
 import { LaneShot, type ShotApp } from './lane-shot';
@@ -64,6 +65,7 @@ export function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: bo
     });
     for (const [node, original] of [...pairs]) copyPicture(original, node);
     stripCopy(copy);
+    showKeptPictures(copy);
     const main = document.querySelector<HTMLElement>('#root .desktop-main');
     const inner = copy.querySelector<HTMLElement>('.desktop-main');
     if (main && inner) inner.style.transform = `translateY(${-main.scrollTop}px)`;

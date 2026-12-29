@@ -9,8 +9,7 @@ import {
 } from '@/desktop/automatic-updates-api';
 import { TimeField } from '@/components/ui/TimeField/TimeField';
 import { useScheduleSave } from '../hooks/use-schedule-save';
-import { InlineFeedback } from '@/components/ui/Alert/Alert';
-import { AutosavedSettingSwitch } from '../components/autosaved-setting-switch';
+import { SettingCard, SettingProblem, SettingRow, SettingToggleRow } from '../components/setting-rows/setting-rows';
 import { systemScheduleOffered, systemSettingsScope, useSystemUpdateToggle } from '../hooks/use-update-setting-toggles';
 
 export function SystemUpdatesSettings() {
@@ -37,46 +36,40 @@ export function SystemUpdatesSettings() {
       void client.invalidateQueries({ queryKey: ['orbis-automatic-updates'] });
     },
   });
+  const { data } = status;
+  const last = data?.pauseReason ?? (data?.lastAttempt ? `Last check: ${data.lastAttempt.message ?? data.lastAttempt.state}` : undefined);
   return (
-    <section id="setting-system-updates" className="automatic-updates-settings automatic-updates-system" aria-labelledby={`${id}-title`}>
-      <header>
-        <h2 id={`${id}-title`}>System packages</h2>
-      </header>
-      {status.isPending ? <output>Reading system update settings…</output> : null}
-      {status.isError ? (
-        <p role="alert">
-          System update settings could not be read.{' '}
-          <button part="button" type="button" className="btn btn-outline-primary ms-2" onClick={() => void status.refetch()}>
-            Try again
-          </button>
-        </p>
-      ) : null}
-      {status.data?.unsupported ? <p>{status.data.unsupported}</p> : null}
-      {status.data && systemScheduleOffered(status.data) ? (
-        <fieldset className="settings-save-fields" disabled={!independent}>
-          <TimeField
-            control={time}
-            label="System update time"
-            id="setting-system-update-time"
-            disabled={timeSave.pending || !ready}
-            onCommit={commitTime}
+    <SettingCard id="setting-system-updates" title="System packages">
+      {status.isPending ? <output className="setting-quiet">Reading system updates…</output> : null}
+      {status.isError ? <SettingProblem onRetry={() => void status.refetch()}>System update settings could not be read.</SettingProblem> : null}
+      {data?.unsupported ? <p className="setting-quiet">{data.unsupported}</p> : null}
+      {data && systemScheduleOffered(data) ? (
+        <fieldset className="setting-rows" disabled={!independent}>
+          <SettingToggleRow
+            id="setting-update-system"
+            label="Update automatically"
+            detail={savedTime ? last : 'Needs a time first'}
+            toggle={toggle}
           />
-          <AutosavedSettingSwitch label="Update system packages automatically" toggle={toggle} />
-          {savedTime ? null : <p>Set an update time before enabling automatic system updates.</p>}
-          {independent ? null : <p role="note">Update Orbis to configure a separate system update schedule.</p>}
-          {status.data.pauseReason && status.data.pauseReason !== status.data.lastAttempt?.message ? <p>{status.data.pauseReason}</p> : null}
-          {status.data?.lastAttempt ? <p>Last system check: {status.data.lastAttempt.message ?? status.data.lastAttempt.state}</p> : null}
-          {status.data?.available === false ? <p role="alert">{status.data.reason}</p> : null}
-          {timeSave.error ? (
-            <InlineFeedback>
-              {timeSave.error}{' '}
-              <button part="button" type="button" className="btn btn-outline-primary" onClick={timeSave.retry}>
-                Retry
-              </button>
-            </InlineFeedback>
-          ) : null}
+          <SettingRow label="Time" labelId={`${id}-time`} field>
+            <TimeField
+              bare
+              control={time}
+              label="System update time"
+              id="setting-system-update-time"
+              disabled={timeSave.pending || !ready}
+              onCommit={commitTime}
+            />
+          </SettingRow>
+          {independent ? null : (
+            <p className="setting-quiet" role="note">
+              Update Orbis to set a separate time.
+            </p>
+          )}
+          {data.available === false ? <SettingProblem>{data.reason ?? 'System updates are unavailable.'}</SettingProblem> : null}
+          {timeSave.error ? <SettingProblem onRetry={timeSave.retry}>{timeSave.error}</SettingProblem> : null}
         </fieldset>
       ) : null}
-    </section>
+    </SettingCard>
   );
 }

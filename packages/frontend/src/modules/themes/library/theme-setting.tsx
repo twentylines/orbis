@@ -4,6 +4,7 @@ import { Button } from '@/components/ui/Button';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useAppContext } from '@/context/app-context';
 import { useDesktopPreferences } from '@/desktop/preferences';
+import { SettingCard, SettingRow } from '@/modules/settings/components/setting-rows/setting-rows';
 import { useLook } from '../active-look';
 import { ThemeColourSetting } from './theme-colours';
 import { usable, useInstalledThemes, useShownTheme, useThemeChanges } from './themes-api';
@@ -15,27 +16,25 @@ function PowerSetting() {
   const id = useId();
   const { preferences, update } = useDesktopPreferences();
   return (
-    <section className="appearance-section" aria-labelledby={id}>
-      <div>
-        <h2 id={id}>Turn off and Restart control</h2>
-        <p>What the Turn off box of this theme acts on.</p>
-      </div>
-      <div>
-        <Select
-          value={preferences.powerControl ?? 'orbis'}
-          onValueChange={(value) => update({ powerControl: value === 'server' ? 'server' : 'orbis' })}
-        >
-          <SelectTrigger aria-label="Turn off and Restart control">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="orbis">Orbis</SelectItem>
-            <SelectItem value="server">This server</SelectItem>
-          </SelectContent>
-        </Select>
-        <p>{preferences.powerControl === 'server' ? 'All apps stop with the server.' : 'The server and your apps keep running.'}</p>
-      </div>
-    </section>
+    <SettingRow
+      label="Turn off and Restart"
+      detail={preferences.powerControl === 'server' ? 'All apps stop with the server' : 'The server and your apps keep running'}
+      labelId={id}
+      field
+    >
+      <Select
+        value={preferences.powerControl ?? 'orbis'}
+        onValueChange={(value) => update({ powerControl: value === 'server' ? 'server' : 'orbis' })}
+      >
+        <SelectTrigger aria-label="Turn off and Restart control">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="orbis">Orbis</SelectItem>
+          <SelectItem value="server">This server</SelectItem>
+        </SelectContent>
+      </Select>
+    </SettingRow>
   );
 }
 
@@ -51,11 +50,25 @@ export function ThemeSetting() {
   const failed = problem?.message ?? installed.data?.problem ?? (installed.error ? 'The installed themes could not be read.' : null);
   return (
     <>
-      <section className="appearance-section theme-selection-section" aria-labelledby={`${id}-heading`}>
-        <div>
-          <h2 id={`${id}-heading`}>Theme</h2>
-        </div>
-        <div className="theme-packs-settings">
+      <SettingCard
+        title="Theme"
+        action={
+          <Button asChild variant="outline">
+            <Link to="/app-store?view=themes">Browse themes</Link>
+          </Button>
+        }
+      >
+        <SettingRow
+          label="In use"
+          field
+          problem={
+            failed ? (
+              <p className="setting-row-problem" role="alert">
+                {failed}
+              </p>
+            ) : null
+          }
+        >
           <Select
             value={shown?.id ?? own}
             disabled={busy !== null}
@@ -81,7 +94,9 @@ export function ThemeSetting() {
               ))}
             </SelectContent>
           </Select>
-          {current?.schemes.length ? (
+        </SettingRow>
+        {current?.schemes.length ? (
+          <SettingRow label="Colours" field>
             <Select value={shown?.scheme ?? own} disabled={busy !== null} onValueChange={(value) => void use(current, value === own ? null : value)}>
               <SelectTrigger id={`${id}-colours`} aria-label={`Colours of ${current.name}`}>
                 <SelectValue />
@@ -95,19 +110,11 @@ export function ThemeSetting() {
                 ))}
               </SelectContent>
             </Select>
-          ) : null}
-          <Button asChild className="theme-settings-store-link">
-            <Link to="/app-store?view=themes">Browse themes</Link>
-          </Button>
-          {failed ? (
-            <p className="theme-setting-line" role="alert">
-              {failed}
-            </p>
-          ) : null}
-        </div>
-      </section>
+          </SettingRow>
+        ) : null}
+        {hasBox && user.operator ? <PowerSetting /> : null}
+      </SettingCard>
       {current && installed.data?.manage && usable(current) ? <ThemeColourSetting theme={current} scheme={shown?.scheme ?? null} /> : null}
-      {hasBox && user.operator ? <PowerSetting /> : null}
     </>
   );
 }

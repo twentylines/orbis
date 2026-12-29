@@ -1,6 +1,6 @@
 import clsx from 'clsx';
-import { useFileAddresses } from '@/lib/private-files';
-import { memo, useMemo, useState } from 'react';
+import { keptFile, useKeptFile } from '@/lib/private-files';
+import { memo, useState } from 'react';
 
 const loadedLogos = new Set<string>();
 const failedLogos = new Map<string, number>();
@@ -97,22 +97,48 @@ type AppLogoProps = {
   startupOptional?: boolean;
   part?: string;
 };
+/** Pictures of a paired server are read with the sign-in of this one. */
+const needsSignIn = (url: string | undefined): url is string => url?.startsWith('/api/cluster/servers/') === true;
+
 function PairedLogo({ url, ...props }: AppLogoProps & { url: string }) {
-  const base = url.slice(0, url.lastIndexOf('urn=') + 4);
-  const urn = new URLSearchParams(url.split('?')[1]).get('urn') ?? '';
-  const paths = useMemo(() => [urn], [urn]);
-  const address = useFileAddresses(base, paths);
-  return <LogoImage {...props} url={address(urn) ?? fallbackLogo} />;
+  return <LogoImage {...props} url={useKeptFile(url) ?? fallbackLogo} kept={url} />;
+}
+
+type PictureProps = Omit<React.ImgHTMLAttributes<HTMLImageElement>, 'src' | 'alt'> & { src: string };
+function PairedPicture({ src, ...props }: PictureProps) {
+  return <img {...props} alt="" src={useKeptFile(src) ?? fallbackLogo} data-kept={src} />;
+}
+/** The picture of an app without a look of its own, also of an app on a paired server. */
+export const AppPicture = ({ src, ...props }: PictureProps) =>
+  needsSignIn(src) ? <PairedPicture key={src} {...props} src={src} /> : <img {...props} alt="" src={src} />;
+
+/** Lets a copied picture show an app, also one of a paired server. */
+export function pictureApp(image: HTMLImageElement, url: string) {
+  if (needsSignIn(url)) {
+    image.dataset.kept = url;
+    image.src = keptFile(url) ?? fallbackLogo;
+  } else image.src = url;
 }
 
 export const AppLogo = memo(function AppLogo(props: AppLogoProps) {
   const { urn } = props;
   // Lists of a theme name every icon with one word, also that of an app on a paired server.
-  const url = props.url ?? (urn?.startsWith('/api/cluster/servers/') ? urn : undefined);
-  return url?.startsWith('/api/cluster/servers/') ? <PairedLogo key={url} {...props} url={url} /> : <LogoImage {...props} />;
+  const url = props.url ?? (needsSignIn(urn) ? urn : undefined);
+  return needsSignIn(url) ? <PairedLogo key={url} {...props} url={url} /> : <LogoImage {...props} />;
 });
 
-function LogoImage({ urn, url, size = 80, className = '', own, alt = '', loading, startupOptional = false, part }: AppLogoProps) {
+function LogoImage({
+  urn,
+  url,
+  size = 80,
+  className = '',
+  own,
+  alt = '',
+  loading,
+  startupOptional = false,
+  part,
+  kept,
+}: AppLogoProps & { kept?: string }) {
   const logoUrl = url || appLogoSource(urn);
   const [failed, setFailed] = useState<string | null>(() => (failedRecently(logoUrl) ? logoUrl : null));
 
@@ -123,6 +149,7 @@ function LogoImage({ urn, url, size = 80, className = '', own, alt = '', loading
       part={part}
       className={clsx('app-logo', 'drop-shadow', className)}
       data-own={own || undefined}
+      data-kept={kept}
       src={source}
       width={size}
       height={size}

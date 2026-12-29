@@ -58,7 +58,7 @@ Object.assign(globalThis, {
 
 mock.module('react-i18next', () => ({ useTranslation: () => ({ t: (key: string) => key }) }));
 const { createRoot } = await import('react-dom/client');
-const { AutosavedSettingSwitch } = await import('../autosaved-setting-switch');
+const { SettingToggleRow } = await import('../setting-rows/setting-rows');
 const { UserSettingsForm } = await import('./user-settings-form');
 const container = {
   nodeType: 1,
@@ -80,7 +80,7 @@ const container = {
   },
 };
 const root = createRoot(container as unknown as HTMLElement);
-let currentTree: ReactNode = null;
+let network: ReactNode = null;
 let switchProps: Record<string, unknown> | undefined;
 let submitted = 0;
 const changes: boolean[] = [];
@@ -102,22 +102,23 @@ function flatten(node: ReactNode): ReactElement<Record<string, unknown>>[] {
 }
 function Probe() {
   const [advanced, setAdvanced] = useState(false);
-  currentTree = UserSettingsForm({
+  const props = {
     initialValues: initial,
     onSubmit: () => {
       submitted++;
     },
     toggles: {
-      'guest-dashboard': choice('guest-dashboard'),
       'persist-proxy': choice('persist-proxy'),
       'advanced-settings': choice('advanced-settings', advanced, (checked) => {
         changes.push(checked);
         setAdvanced(checked);
       }),
     },
-  });
-  switchProps = flatten(currentTree).find((item) => item.type === AutosavedSettingSwitch && item.props.id === 'setting-advancedSettings')?.props
-    .toggle as Record<string, unknown> | undefined;
+  };
+  network = UserSettingsForm({ ...props, page: 'network' });
+  switchProps = flatten(UserSettingsForm({ ...props, page: 'general' })).find(
+    (item) => item.type === SettingToggleRow && item.props.id === 'setting-advancedSettings',
+  )?.props.toggle as Record<string, unknown> | undefined;
   return null;
 }
 const flush = async (action: () => void) =>
@@ -128,15 +129,14 @@ const flush = async (action: () => void) =>
 try {
   await flush(() => root.render(<Probe />));
   expect(switchProps?.checked).toBe(false);
-  expect(flatten(currentTree).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(false);
-  expect(flatten(currentTree).find((item) => item.props.id === 'setting-localDomain')?.props.disabled).toBe(true);
+  expect(flatten(network).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(false);
   await flush(() => (switchProps?.setChecked as (value: boolean) => void)(true));
   expect(switchProps?.checked).toBe(true);
-  expect(flatten(currentTree).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(true);
-  expect(flatten(currentTree).find((item) => item.props.id === 'setting-localDomain')?.props.disabled).toBe(false);
+  expect(flatten(network).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(true);
+  expect(flatten(network).find((item) => item.props.id === 'setting-localDomain')?.props.disabled).toBe(false);
   expect(submitted).toBe(0);
   await flush(() => (switchProps?.setChecked as (value: boolean) => void)(false));
-  expect(flatten(currentTree).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(false);
+  expect(flatten(network).some((item) => item.props.id === 'setting-persistTraefikConfig')).toBe(false);
   expect(submitted).toBe(0);
   expect(changes).toEqual([true, false]);
   process.stdout.write(JSON.stringify({ switchesImmediate: true, noTextSubmit: true }));

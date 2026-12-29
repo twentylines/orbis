@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import {
   IconAlertTriangle,
   IconCheck,
@@ -122,7 +123,7 @@ export function MomentContents({ lane, phone }: { lane: MemoryLaneController; ph
             const known = part?.bytes ?? bytes;
             return (
               <li className="ml-item" key={urn} data-incomplete={complete ? undefined : ''}>
-                <img src={source.appIcon(urn)} alt="" width={22} height={22} />
+                <AppPicture src={source.appIcon(urn)} width={22} height={22} />
                 <span className="ml-item-name">{source.appName(urn)}</span>
                 {complete ? (
                   part?.empty ? (
@@ -341,7 +342,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
           {apps.map(({ urn, complete }) => (
             <li key={urn}>
               <button type="button" className="ml-files-app" aria-pressed={urn === app} onClick={() => lane.setFilesApp(urn)}>
-                <img src={source.appIcon(urn)} alt="" width={20} height={20} />
+                <AppPicture src={source.appIcon(urn)} width={20} height={20} />
                 <span>{source.appName(urn)}</span>
                 {complete ? null : <IconAlertTriangle size={14} className="ml-amber" aria-label="Incomplete" />}
               </button>
@@ -359,7 +360,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
                 }}
                 aria-current={path.length ? undefined : 'page'}
               >
-                {app ? <img src={source.appIcon(app)} alt="" width={18} height={18} /> : null}
+                {app ? <AppPicture src={source.appIcon(app)} width={18} height={18} /> : null}
                 <span>{app ? source.appName(app) : ''}</span>
               </button>
               {path.map((part, depth) => (
@@ -415,7 +416,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
                       aria-selected={false}
                       onClick={() => pick(item)}
                     >
-                      {manyApps ? <img src={source.appIcon(item.app)} alt="" width={18} height={18} /> : <IconFile size={18} aria-hidden="true" />}
+                      {manyApps ? <AppPicture src={source.appIcon(item.app)} width={18} height={18} /> : <IconFile size={18} aria-hidden="true" />}
                       <span className="ml-file-name">
                         {item.name}
                         <span className="ml-file-where">

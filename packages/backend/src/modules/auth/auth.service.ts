@@ -15,6 +15,7 @@ import isFQDN from 'validator/lib/isFQDN.js';
 import type { LoginBody, RegisterBody } from './dto/auth.dto';
 import { AuthAttemptBudget } from './auth-attempt-budget';
 import { SessionManager } from './session.manager';
+import type { SignedInFrom } from './browser-session';
 import { TotpAuthenticator } from './utils/totp-authenticator';
 import { normalizeNewUsername } from './username';
 import { PasskeyStore } from './passkey.store';
@@ -211,8 +212,8 @@ export class AuthService {
     await this.sessionManager.deleteSession(sessionId);
   };
 
-  public bindBrowserSession(sessionId: string, origin: string) {
-    return this.sessionManager.bindBrowserSession(sessionId, origin);
+  public bindBrowserSession(sessionId: string, origin: string, from?: SignedInFrom, days?: number) {
+    return this.sessionManager.bindBrowserSession(sessionId, origin, from, days);
   }
 
   /**

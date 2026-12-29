@@ -13,7 +13,8 @@ export function digitsAt(percent: number): [number, number, number] {
   const last = whole + turn * turn * (3 - 2 * turn);
   const carry = last > 9 ? last - 9 : 0;
   const tens = Math.floor(value / 10);
-  return [Math.floor(tens / 10), (tens % 10) + carry, last];
+  const next = (tens % 10) + carry;
+  return [Math.floor(tens / 10) + Math.max(0, next - 9), next, last];
 }
 
 /** A percentage whose digits roll and come to rest on whole numbers. What it is about says the element around it. */
@@ -30,7 +31,7 @@ export function ProgressNumber({ value: exact, className }: { value: number; cla
         const digit = digits[index];
         if (!digit) return;
         digit.style.transform = `translateY(${(turn * -100) / 11}%)`;
-        digit.parentElement?.toggleAttribute('data-off', index === 0 ? at < 99.95 : index === 1 && at < 9.45);
+        digit.parentElement?.toggleAttribute('data-off', index === 0 ? at < 99.45 : index === 1 && at < 9.45);
       });
     };
     // A backup that starts again counts from the beginning.

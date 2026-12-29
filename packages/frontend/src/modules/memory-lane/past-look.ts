@@ -95,13 +95,18 @@ function differences(then: Painted, now: Painted): Record<string, string> {
 const wallpaperWidth = (source: string) => (themePresets.some((preset) => presetWallpaperSources[preset] === source) ? smaller(source) : source);
 
 /** Paints the copy of a desktop the way it was then. `source` gives the address of a picture that was uploaded. */
-export async function paintPast(desktop: HTMLElement, then: { look: Look; mode: Mode }, now: Painted, source: (hash: string) => string) {
+export async function paintPast(
+  desktop: HTMLElement,
+  then: { look: Look; mode: Mode },
+  now: Painted,
+  source: (hash: string) => Promise<string | undefined>,
+) {
   const { look, mode } = then;
   if (lookKey(look, mode) === lookKey(now.look, now.mode)) return;
   const hash = ownPicture(look);
   const layer = desktop.querySelector<HTMLElement>('.desktop-wallpaper-layer');
   const kept = hash && hash === ownPicture(now.look) ? layer?.querySelector('img')?.src : undefined;
-  const picture = hash ? (kept ?? source(hash)) : wallpaperWidth(pictureOf(look));
+  const picture = hash ? (kept ?? (await source(hash)) ?? '') : wallpaperWidth(pictureOf(look));
   const colours = await coloursOf(look, hash ? picture : pictureOf(look));
   const { wallpaperFit, wallpaperX, wallpaperY, wallpaperDim, wallpaperBlur, lowEffects } = look.appearance;
   const filter = lowEffects || !wallpaperBlur ? '' : `blur(${wallpaperBlur}px)`;

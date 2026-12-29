@@ -1,0 +1,27 @@
+.account-dialog-body,
+.account-dialog-body form {
+  display: grid;
+  gap: 16px;
+}
+.account-dialog-body :is(p, form) {
+  margin: 0;
+}
+.account-dialog-body > p {
+  color: var(--desktop-muted);
+  line-height: 1.5;
+}
+.account-dialog-qr {
+  display: grid;
+  justify-self: center;
+  padding: 12px;
+  border-radius: 14px;
+  background: #fff;
+}
+.account-dialog-body .otp-group {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  max-width: none;
+}
+.account-dialog-body .otp-group :is(.orbis-input-character-motion, .otp-input) {
+  min-height: 0;
+}

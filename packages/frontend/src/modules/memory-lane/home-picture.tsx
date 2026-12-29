@@ -3,6 +3,7 @@ import { ErrorBoundary } from 'react-error-boundary';
 import { ServerMark } from '@/components/server-mark/server-mark';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { Spring } from '@/desktop/spring';
+import { showKeptPictures } from '@/lib/private-files';
 import type { HistoryMoment } from '../history/history-api';
 import { liveDesktop, pictured, surroundLike } from './desktop-copy';
 import { dressHome } from './home-dress';
@@ -44,6 +45,7 @@ async function fill(page: Document, desktop: HTMLElement) {
   wrapper.append(page.importNode(desktop, true));
   page.head.append(...sheets);
   page.body.replaceChildren(wrapper);
+  showKeptPictures(wrapper);
   const pictures = [...wrapper.querySelectorAll('img')].map((image) => image.decode().catch(() => undefined));
   await Promise.race([Promise.all([...waiting, ...pictures, page.fonts?.ready]), new Promise((resolve) => setTimeout(resolve, 4000))]);
 }

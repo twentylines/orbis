@@ -17,6 +17,10 @@ test('the digits stand still on whole numbers and turn over together', () => {
   expect(digitsAt(42)).toEqual([0, 4, 2]);
   expect(digitsAt(100)).toEqual([1, 0, 0]);
   expect(digitsAt(140)).toEqual([1, 0, 0]);
+  expect(digitsAt(99)).toEqual([0, 9, 9]);
+  const [hundreds, nines] = digitsAt(99.8);
+  expect(hundreds).toBeCloseTo(nines - 9);
+  expect(hundreds).toBeGreaterThan(0);
   const [, tens, ones] = digitsAt(39.8);
   expect(tens - 3).toBeCloseTo(ones - 9);
   expect(ones).toBeGreaterThan(9);

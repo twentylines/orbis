@@ -254,8 +254,7 @@
     translate: 0 -50%;
   }
 
-  .desktop .desktop-monitor .monitor-sections,
-  .desktop .settings-category-panel .appearance-section {
+  .desktop .desktop-monitor .monitor-sections {
     gap: 12px;
   }
   .desktop .desktop-monitor .monitor-page-heading {
@@ -419,39 +418,22 @@
   .desktop .orbis-store .orbis-store-grid,
   .desktop .desktop-monitor :is(.monitor-summary-grid, .desktop-host-overview),
   .desktop .desktop-updates .desktop-updates-grid,
-  .desktop .desktop-settings .settings-security,
-  .desktop .desktop-settings .settings-store-groups,
-  .desktop .desktop-settings .settings-update-groups,
+  .desktop .desktop-settings :is(.setting-cards, .cluster-settings, .mls, .host-integrations),
   .desktop .desktop-settings .appearance,
-  .desktop .desktop-settings .settings-general-form,
   .desktop .settings-category-panel .settings-save-fields {
     gap: 8px;
   }
-  .desktop
-    .desktop-main
-    .desktop-settings
-    .settings-category-panel
-    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section) {
+  .desktop .desktop-main .desktop-settings .settings-category-panel :is(.settings-group, .cluster-settings-section) {
     padding: 14px;
     border-radius: 16px;
   }
-  .desktop .desktop-settings .settings-category-panel .automatic-updates-settings {
-    margin-top: 0;
-  }
-  .desktop .settings-category-panel .automatic-updates-settings > p > .btn {
-    display: flex;
-    width: max-content;
-    margin: 8px 0 0 !important;
-  }
-  .desktop .settings-category-panel .release-channel-state {
-    margin-top: 10px;
+  .desktop .desktop-settings .settings-category-panel .mls {
+    --mls-inset: 14px;
+    --mls-radius: 16px;
   }
   .desktop .settings-category-panel :is(.settings-group > div:last-child, .settings-group > div:last-child > .mb-4:last-child, .alert:last-child),
   .desktop .settings-category-panel .settings-save-fields :is(.mb-3, .mb-2) {
     margin-bottom: 0 !important;
-  }
-  .desktop .settings-category-panel .settings-general-form {
-    margin-top: 0 !important;
   }
   .desktop .settings-category-panel .settings-general-form > form {
     padding: 0;
@@ -489,8 +471,7 @@
 }
 @supports (-webkit-touch-callout: none) {
   @media (max-width: 760px) and (pointer: coarse) {
-    body .ask-layer .ask-model-search > input,
-    body .appearance .appearance-name > div > input {
+    body .ask-layer .ask-model-search > input {
       font-size: 1rem;
     }
   }

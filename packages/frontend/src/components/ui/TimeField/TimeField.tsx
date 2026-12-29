@@ -76,6 +76,7 @@ export function TimeField({
   disabled = false,
   describedBy,
   onCommit,
+  bare = false,
 }: {
   control: ReturnType<typeof useTimeField>;
   label: string;
@@ -84,6 +85,8 @@ export function TimeField({
   disabled?: boolean;
   describedBy?: string;
   onCommit?: (value: string) => void;
+  /** A row around it already shows the label. */
+  bare?: boolean;
 }) {
   const generatedId = useId();
   const id = suppliedId ?? generatedId;
@@ -106,7 +109,8 @@ export function TimeField({
   };
   return (
     <fieldset
-      part="form.row"
+      part={bare ? undefined : 'form.row'}
+      data-bare={bare || undefined}
       data-invalid={Boolean(error) || undefined}
       data-disabled={disabled || undefined}
       className="orbis-time-field"
@@ -119,7 +123,9 @@ export function TimeField({
           : undefined
       }
     >
-      <legend part="form.label">{label}</legend>
+      <legend part={bare ? undefined : 'form.label'} className={bare ? 'visually-hidden' : undefined}>
+        {label}
+      </legend>
       <div className="orbis-time-parts" data-format={format}>
         {(['hour', 'minute'] as const).map((part) => (
           <Fragment key={part}>
@@ -183,26 +189,28 @@ export function TimeField({
           {error}
         </InlineFeedback>
       ) : null}
-      <div className="orbis-time-format">
-        <span part="form.label" id={`${id}-format-label`}>
-          Time format
-        </span>
-        <Select
-          value={format}
-          disabled={disabled}
-          onValueChange={(next) => {
-            if (next === '12h' || next === '24h') control.format(next);
-          }}
-        >
-          <SelectTrigger fitContent className="orbis-time-format-select" aria-labelledby={`${id}-format-label`}>
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="12h">12-hour</SelectItem>
-            <SelectItem value="24h">24-hour</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
+      {bare ? null : (
+        <div className="orbis-time-format">
+          <span part="form.label" id={`${id}-format-label`}>
+            Time format
+          </span>
+          <Select
+            value={format}
+            disabled={disabled}
+            onValueChange={(next) => {
+              if (next === '12h' || next === '24h') control.format(next);
+            }}
+          >
+            <SelectTrigger fitContent className="orbis-time-format-select" aria-labelledby={`${id}-format-label`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="12h">12-hour</SelectItem>
+              <SelectItem value="24h">24-hour</SelectItem>
+            </SelectContent>
+          </Select>
+        </div>
+      )}
       {name ? <input type="hidden" name={name} value={control.value ?? ''} disabled={disabled} /> : null}
     </fieldset>
   );

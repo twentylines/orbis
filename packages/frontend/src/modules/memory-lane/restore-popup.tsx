@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import { WorkProgress } from '@/components/progress-number/work-progress';
 import { IconAlertTriangle, IconCheck, IconChevronDown, IconFile } from '@tabler/icons-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
@@ -268,7 +269,7 @@ export function RestorePopup({ lane, phone, themed, closing }: { lane: MemoryLan
                   onClick={() => setChoosing(!choosing)}
                 >
                   {state.target.app ? (
-                    <img src={source.appIcon(state.target.app)} alt="" width={24} height={24} />
+                    <AppPicture src={source.appIcon(state.target.app)} width={24} height={24} />
                   ) : (
                     <span className="ml-orbis-tile" aria-hidden="true" />
                   )}
@@ -288,7 +289,7 @@ export function RestorePopup({ lane, phone, themed, closing }: { lane: MemoryLan
                           }}
                         >
                           {target.app ? (
-                            <img src={source.appIcon(target.app)} alt="" width={24} height={24} />
+                            <AppPicture src={source.appIcon(target.app)} width={24} height={24} />
                           ) : (
                             <span className="ml-orbis-tile" aria-hidden="true" />
                           )}

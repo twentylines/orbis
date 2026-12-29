@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Range } from '@/components/ui/Range/Range';
+import { SettingRow } from '../components/setting-rows/setting-rows';
 
 export function AppearanceRange({
+  id: given,
   label,
+  detail,
   value,
   min = 0,
   max,
@@ -10,8 +13,11 @@ export function AppearanceRange({
   onChange,
   disabled = false,
   onPreview,
+  after,
 }: {
+  id?: string;
   label: string;
+  detail?: string;
   value: number;
   min?: number;
   max: number;
@@ -19,8 +25,10 @@ export function AppearanceRange({
   onChange: (value: number) => void;
   disabled?: boolean;
   onPreview?: (value: number) => void;
+  after?: ReactNode;
 }) {
-  const id = useId();
+  const own = useId();
+  const id = given ?? own;
   const [draft, setDraft] = useState(value);
   const [dragging, setDragging] = useState(false);
   const current = useRef(value);
@@ -51,14 +59,7 @@ export function AppearanceRange({
     };
   }, [dragging, commit]);
   return (
-    <div className="appearance-range">
-      <div>
-        <label htmlFor={id}>{label}</label>
-        <output htmlFor={id}>
-          {draft}
-          {unit}
-        </output>
-      </div>
+    <SettingRow className="appearance-range" label={label} detail={detail} labelId={`${id}-label`} htmlFor={id} field>
       <Range
         id={id}
         min={min}
@@ -89,6 +90,11 @@ export function AppearanceRange({
             });
         }}
       />
-    </div>
+      <output htmlFor={id}>
+        {draft}
+        {unit}
+      </output>
+      {after}
+    </SettingRow>
   );
 }

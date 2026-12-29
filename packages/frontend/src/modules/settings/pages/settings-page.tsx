@@ -99,7 +99,8 @@ export default function SettingsPage() {
         : 'security'
       : (allowedTarget?.section ?? resolveSettingsSection(viewParams.get('tab')));
   const backups = requested === 'time-machine' ? 'backups' : requested;
-  const current = backups === 'backups' && !access.operator ? 'general' : backups === 'https' && !access.http ? 'security' : backups;
+  const current =
+    backups === 'backups' && !access.operator ? 'general' : backups === 'https' && !access.http && !access.operator ? 'security' : backups;
   useEffect(() => {
     if (!browsing) return;
     // A page that is still loading would slide in empty.
@@ -169,7 +170,7 @@ export default function SettingsPage() {
   );
   const protect = (node: React.ReactNode) =>
     user.operator === true ? node : <p className="settings-permission">An operator manages these server settings.</p>;
-  const serverPanel = (section: 'general' | 'updates' | 'backups') => (
+  const serverPanel = (section: 'general' | 'network' | 'updates' | 'backups') => (
     <Suspense fallback={loading}>
       <UserSettings.Component initialValues={userSettings} section={section} />
     </Suspense>
@@ -208,8 +209,13 @@ export default function SettingsPage() {
                 backups: serverPanel('backups'),
                 'time-machine': null,
                 https: (
-                  <div className="host-integrations settings-https" id="setting-https-setup">
-                    <SecureAccessSetup />
+                  <div className="setting-cards">
+                    {access.http ? (
+                      <div className="host-integrations settings-https" id="setting-https-setup">
+                        <SecureAccessSetup />
+                      </div>
+                    ) : null}
+                    {access.operator ? serverPanel('network') : null}
                   </div>
                 ),
                 security: (

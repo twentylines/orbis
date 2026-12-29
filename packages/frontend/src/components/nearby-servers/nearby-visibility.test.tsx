@@ -43,7 +43,7 @@ test('visibility renders a disabled unconfirmed switch, without a manual interfa
       </QueryClientProvider>,
     );
     client.clear();
-    expect(html).toContain('Allow nearby discovery');
+    expect(html).toContain('Nearby servers');
     expect(html).toContain('disabled');
     expect(html).not.toContain('<form');
     expect(html).not.toContain('two minutes');

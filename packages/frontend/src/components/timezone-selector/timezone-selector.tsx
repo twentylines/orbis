@@ -5,10 +5,11 @@ import { allTimezones, useTimezoneSelect } from 'react-timezone-select';
 type IProps = {
   timeZone?: string;
   onChange: (timeZone: string) => void;
+  labelledBy?: string;
 };
 
 export const TimeZoneSelector = (props: IProps) => {
-  const { onChange, timeZone } = props;
+  const { onChange, timeZone, labelledBy } = props;
   const { options, parseTimezone } = useTimezoneSelect({ labelStyle: 'abbrev', timezones: allTimezones });
   const { t } = useTranslation();
 
@@ -22,7 +23,12 @@ export const TimeZoneSelector = (props: IProps) => {
 
   return (
     <Select value={selected.value} onValueChange={onTimezoneChange}>
-      <SelectTrigger className="mb-3" name="timezone" label={t('TIMEZONE_SELECTOR_LABEL')}>
+      <SelectTrigger
+        className={labelledBy ? undefined : 'mb-3'}
+        name="timezone"
+        aria-labelledby={labelledBy}
+        label={labelledBy ? undefined : t('TIMEZONE_SELECTOR_LABEL')}
+      >
         <SelectValue placeholder={t('TIMEZONE_SELECTOR_PLACEHOLDER')} />
       </SelectTrigger>
       <SelectContent className="select-content">

@@ -7,7 +7,7 @@ import {
   IconChevronLeft,
   IconFileText,
   IconInfoCircle,
-  IconLock,
+  IconWorld,
   IconNetwork,
   IconPlug,
   IconRefresh,
@@ -35,6 +35,7 @@ import {
   type SettingsAccess,
   type SettingsSection,
 } from '../helpers/settings-catalogue';
+import { useSpringCards } from '../helpers/spring-cards';
 import './settings-page.css';
 import { SettingsSaveActions, SettingsSaveProblem, SettingsSaveStatus } from './settings-save';
 import { useSettingsPush } from './settings-push';
@@ -47,7 +48,7 @@ const sectionIcons: Record<SettingsSection, typeof IconSettings> = {
   backups: IconMemoryLane,
   'time-machine': IconMemoryLane,
   security: IconShieldLock,
-  https: IconLock,
+  https: IconWorld,
   cluster: IconNetwork,
   integrations: IconPlug,
   logs: IconFileText,
@@ -71,10 +72,13 @@ export function SettingsPanel({
 }) {
   const parentVisible = useContext(WindowVisibilityContext);
   const reduced = useReducedMotion() || still;
+  const panel = useRef<HTMLElement>(null);
+  useSpringCards(panel);
   return (
     <WindowVisibilityContext.Provider value={parentVisible && active}>
       <DialogVisibilityContext.Provider value={parentVisible && active}>
         <motion.section
+          ref={panel}
           id={id}
           hidden={!active}
           aria-label={label}
@@ -226,7 +230,7 @@ export function settingsModules(access: SettingsAccess, panels: Record<SettingsS
     label,
     description: detail,
     Icon: sectionIcons[id],
-    available: (id !== 'https' || access.http === true) && (id !== 'backups' || access.operator) && id !== 'time-machine',
+    available: (id !== 'https' || access.http === true || access.operator) && (id !== 'backups' || access.operator) && id !== 'time-machine',
     render: () => panels[id],
   }));
 }

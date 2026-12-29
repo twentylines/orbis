@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { IconChevronRight, IconCopy, IconDownload, IconLock } from '@tabler/icons-react';
+import { IconCopy, IconDownload } from '@tabler/icons-react';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import { copyText } from '@/lib/clipboard';
@@ -10,8 +10,7 @@ import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { TailscaleSetupButton } from '@/desktop/tailscale-setup';
 import { useTailscaleSetup } from '@/desktop/use-tailscale-setup';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { IntegrationHead } from '../../containers/integration-head';
-import '../../containers/host-integrations.css';
+import { SettingCard, SettingFold, SettingRow } from '../setting-rows/setting-rows';
 import './secure-access.css';
 
 export function SecureAccessSetup({
@@ -72,13 +71,9 @@ export function SecureAccessSetup({
   };
   if (secure) return <SecureConnectionIndicator protocol={protocol} secureContext={secureContext} />;
   return (
-    <div className="secure-access">
+    <SettingCard id="https-setup-heading" title="HTTPS">
       <PrivateHttps operator={user.operator} />
-      <details className="integration secure-access-setup">
-        <summary>
-          <IconChevronRight size={16} aria-hidden="true" />
-          Without Tailscale
-        </summary>
+      <SettingFold label="Without Tailscale" detail="With a certificate that every device has to trust first">
         <ol className="secure-access-steps">
           <li>
             <h3>Address</h3>
@@ -103,7 +98,7 @@ export function SecureAccessSetup({
             )}
             {user.operator ? (
               <Button asChild variant="outline">
-                <Link to="/settings?tab=general&setting=local-domain">{destination ? 'Edit hostname' : 'Set hostname'}</Link>
+                <Link to="/settings?tab=https&setting=local-domain">{destination ? 'Edit hostname' : 'Set hostname'}</Link>
               </Button>
             ) : null}
           </li>
@@ -136,8 +131,8 @@ export function SecureAccessSetup({
             {error}
           </p>
         ) : null}
-      </details>
-    </div>
+      </SettingFold>
+    </SettingCard>
   );
 }
 
@@ -159,19 +154,16 @@ function PrivateHttps({ operator }: { operator: boolean }) {
         ? 'Setup did not finish.'
         : 'A trusted address through Tailscale, at home and away. Your devices need the Tailscale app.';
   return (
-    <section part="section" className="integration" aria-labelledby="https-setup-heading">
-      <IntegrationHead id="https-setup-heading" icon={<IconLock size={22} aria-hidden="true" />} title="HTTPS" about={ready ? undefined : about}>
-        {ready ? (
-          <Button asChild intent="primary">
-            <a href={ready.origin + secureAccessEntryPath}>Open</a>
-          </Button>
-        ) : !status && checking ? null : operator ? (
-          <TailscaleSetupButton step={step} label="Turn on HTTPS" />
-        ) : (
-          <span className="secure-access-off">Off</span>
-        )}
-      </IntegrationHead>
-      {ready ? <strong className="secure-access-ready">{ready.origin}</strong> : null}
-    </section>
+    <SettingRow label="With Tailscale" detail={ready ? ready.origin : about}>
+      {ready ? (
+        <Button asChild intent="primary">
+          <a href={ready.origin + secureAccessEntryPath}>Open</a>
+        </Button>
+      ) : !status && checking ? null : operator ? (
+        <TailscaleSetupButton step={step} label="Turn on HTTPS" />
+      ) : (
+        <span className="secure-access-off">Off</span>
+      )}
+    </SettingRow>
   );
 }

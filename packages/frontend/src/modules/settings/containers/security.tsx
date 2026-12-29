@@ -1,57 +1,45 @@
-import { IconKey, IconLock, IconUser } from '@tabler/icons-react';
-import { useTranslation } from 'react-i18next';
-import { ChangePasswordForm } from '../components/change-password-form/change-password-form';
-import { ChangeUsernameForm } from '../components/change-username-form/change-username-form';
-import { OtpForm } from '../components/otp-form/otp-form';
-import { WrapWords } from '@/components/wrap-words/wrap-words';
-import { PasskeySettings } from '../components/passkey-settings/passkey-settings';
 import './security.css';
+import { Link } from 'react-router';
+import { Button } from '@/components/ui/Button';
+import { useAppContext } from '@/context/app-context';
+import { PasswordRow } from '../components/change-password-form/change-password-form';
+import { UsernameRow } from '../components/change-username-form/change-username-form';
+import { TwoFactorRow } from '../components/otp-form/otp-form';
+import { PasskeySettings } from '../components/passkey-settings/passkey-settings';
+import { PasswordQuestions } from '../components/password-questions/password-questions';
+import { SettingCard, SettingToggleRow } from '../components/setting-rows/setting-rows';
+import { SignedInDevicesCard, StaySignedInRow } from '../components/signed-in-devices/signed-in-devices';
+import { useGeneralSettingToggle } from '../hooks/use-general-setting-toggles';
 
-export const SecurityContainer = (props: { totpEnabled: boolean; username?: string }) => {
-  const { totpEnabled, username } = props;
-  const { t } = useTranslation();
-
+function Visitors() {
+  const guests = useGeneralSettingToggle('guest-dashboard', true);
   return (
-    <div className="card-body settings-security">
-      <section className="settings-group" aria-labelledby="settings-username-heading">
-        <div className="settings-security-heading">
-          <IconUser part="section.icon" aria-hidden="true" />
-          <h2 id="settings-username-heading">Username or email</h2>
-        </div>
-        <p className="text-muted">
-          Choose the identifier you use to sign in. An email address is optional; password recovery is managed on the server.
-        </p>
-        <div id="setting-username">
-          <ChangeUsernameForm username={username} />
-        </div>
-      </section>
-      <div id="setting-passkeys" className="settings-group">
-        <PasskeySettings totpEnabled={totpEnabled} />
-      </div>
-      <section className="settings-group" aria-labelledby="settings-password-heading">
-        <div className="settings-security-heading">
-          <IconKey part="section.icon" aria-hidden="true" />
-          <h2 id="settings-password-heading">
-            <WrapWords text={t('SETTINGS_SECURITY_CHANGE_PASSWORD_TITLE')} />
-          </h2>
-        </div>
-        <p className="text-muted">{t('SETTINGS_SECURITY_CHANGE_PASSWORD_SUBTITLE')}</p>
-        <div id="setting-password">
-          <ChangePasswordForm />
-        </div>
-      </section>
-      <section className="settings-group" aria-labelledby="settings-two-factor-heading">
-        <div className="settings-security-heading">
-          <IconLock part="section.icon" aria-hidden="true" />
-          <h2 id="settings-two-factor-heading">
-            <WrapWords text={t('SETTINGS_SECURITY_2FA_TITLE')} />
-          </h2>
-        </div>
-        <p className="text-muted">{t('SETTINGS_SECURITY_2FA_SUBTITLE')}</p>
-        <div id="setting-two-factor">
-          <OtpForm totpEnabled={totpEnabled} />
-        </div>
-      </section>
+    <SettingCard title="Visitors">
+      <SettingToggleRow id="setting-guestDashboard" toggle={guests} label="Guest dashboard" detail="Shows chosen apps without signing in">
+        {guests.checked ? (
+          <Button asChild variant="outline">
+            <Link to="/apps">Choose apps</Link>
+          </Button>
+        ) : null}
+      </SettingToggleRow>
+    </SettingCard>
+  );
+}
+
+export function SecurityContainer({ totpEnabled, username }: { totpEnabled: boolean; username?: string }) {
+  const { user } = useAppContext();
+  return (
+    <div className="setting-cards">
+      <SettingCard title="Sign-in">
+        <UsernameRow username={username} />
+        <PasswordRow />
+        <TwoFactorRow totpEnabled={totpEnabled} />
+        <StaySignedInRow />
+      </SettingCard>
+      <PasskeySettings totpEnabled={totpEnabled} />
+      <SignedInDevicesCard />
+      {user.operator ? <PasswordQuestions /> : null}
+      {user.operator ? <Visitors /> : null}
     </div>
   );
-};
+}

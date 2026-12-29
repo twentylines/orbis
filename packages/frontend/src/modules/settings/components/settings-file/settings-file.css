@@ -1,0 +1,44 @@
+.settings-file-form {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+}
+.settings-file-form .settings-file-choice.form-check {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 12px;
+  min-height: 56px;
+  margin: 0;
+}
+:root:not([data-orbis-theme]) .settings-file-form .settings-file-choice.form-check {
+  box-sizing: border-box;
+  padding: 8px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
+}
+.settings-file-form .settings-file-choice > .form-check-input {
+  float: none;
+  margin: 0;
+}
+.settings-file-choice > .form-check-label {
+  display: grid;
+  min-width: 0;
+}
+.settings-file-choice :is(strong, small) {
+  overflow-wrap: anywhere;
+  line-height: 1.4;
+}
+.settings-file-choice strong {
+  color: var(--desktop-ink);
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.settings-file-choice small {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+}
+.settings-file-form > [role="alert"] {
+  margin: 4px 0 0;
+  color: var(--desktop-negative);
+}

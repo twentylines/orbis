@@ -1,3 +1,4 @@
+import { AppPicture } from '@/components/app-logo/app-logo';
 import './memory-lane-settings.css';
 import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer, IconX } from '@tabler/icons-react';
 import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -482,7 +483,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
       {history ? (
         <section className="mls-moments" aria-labelledby={`${foldId}-moments`}>
           <header className="mls-moments-head">
-            <h3 id={`${foldId}-moments`}>Moments</h3>
+            <h2 id={`${foldId}-moments`}>Moments</h2>
             {moments.length > PREVIEW ? <span>{moments.length} in all</span> : null}
           </header>
           {moments.length ? (
@@ -502,18 +503,18 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
                       disabled={!source.operator}
                       onClick={(event) => open(null, event.currentTarget, moment.id)}
                     >
-                      <span className="mls-mark" data-shape={shape.whole && !shape.incomplete.length ? 'whole' : 'part'} aria-hidden="true" />
                       <span className="mls-when">
+                        {note ? <span className="mls-mark" aria-hidden="true" /> : null}
                         {dayLabel(moment.at)} {time(moment.at)}
                       </span>
                       <span className="mls-why">{whyLabel(moment, source.appName)}</span>
+                      <span className="mls-note">{note}</span>
                       <span className="mls-stack" aria-hidden="true">
                         {moment.apps.slice(0, 5).map(({ urn }) => (
-                          <img key={urn} src={source.appIcon(urn)} alt="" width={20} height={20} />
+                          <AppPicture key={urn} src={source.appIcon(urn)} width={20} height={20} />
                         ))}
                         {moment.apps.length > 5 ? <span className="mls-more">+{moment.apps.length - 5}</span> : null}
                       </span>
-                      <span className="mls-note">{note}</span>
                       <span className="mls-size">{moment.addedBytes === null ? '' : size(moment.addedBytes)}</span>
                       <IconChevronRight size={16} className="mls-chev" aria-hidden="true" />
                     </button>
@@ -533,11 +534,7 @@ function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
         </section>
       ) : null}
 
-      {bring ? (
-        <section className="mls-bring" aria-label="Bring data to this server">
-          {bring}
-        </section>
-      ) : null}
+      {bring}
       {lane}
     </>
   );

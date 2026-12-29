@@ -16,5 +16,4 @@ import '../containers/cluster-sync-settings.css';
 import '@/components/nearby-servers/nearby-servers.css';
 import '@/modules/host-transfer/transfer-digits.css';
 import '../containers/cluster-settings.css';
-import '@/components/nearby-servers/nearby-visibility.css';
 import '@/components/secure-connection-indicator.css';

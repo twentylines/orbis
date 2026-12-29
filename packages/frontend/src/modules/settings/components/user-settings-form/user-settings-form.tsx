@@ -1,16 +1,11 @@
 import { Button } from '@/components/ui/Button';
-import { Input } from '@/components/ui/Input';
-import { IconAdjustmentsCode } from '@tabler/icons-react';
+import type { Input } from '@/components/ui/Input';
 import type React from 'react';
 import { Suspense, lazy, useRef, useState, type ComponentProps } from 'react';
 import { Controller, useForm, type RegisterOptions } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
-import { Link } from 'react-router';
-import { Tooltip } from 'react-tooltip';
 import isFQDN from 'validator/lib/isFQDN';
-import isURL from 'validator/lib/isURL';
 import { type } from 'arktype';
-import './user-settings-form.css';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { useSettingsPreferenceActivity } from '../../pages/settings-save';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
@@ -19,7 +14,9 @@ import type { TranslatableError } from '@/types/error.types';
 import { isNetworkField } from '../../helpers/network-change';
 import { WaitingApps } from '../waiting-apps/waiting-apps';
 import { AppDataFolder } from '../app-data-folder/app-data-folder';
-import { AutosavedSettingSwitch } from '../autosaved-setting-switch';
+import { TimeFormat } from '../time-format/time-format';
+import { ServerName } from '../server-name/server-name';
+import { SettingCard, SettingField, SettingRow, SettingToggleRow } from '../setting-rows/setting-rows';
 
 const TimeZoneSelector = lazy(() =>
   import('@/components/timezone-selector/timezone-selector').then((module) => ({
@@ -31,9 +28,9 @@ const OWN_FORWARD_AUTH = 'http://runtipi:3000/api/auth/traefik';
 
 const logLevels = ['debug', 'info', 'warn', 'error'] as const;
 type LogLevel = (typeof logLevels)[number];
+const logLevelNames: Record<LogLevel, string> = { debug: 'Everything', info: 'Normal', warn: 'Warnings', error: 'Errors only' };
 
 const settingsSchema = type({
-  appsRepoUrl: 'string?',
   localDomain: 'string?',
   guestDashboard: 'boolean?',
   timeZone: 'string?',
@@ -52,7 +49,6 @@ const settingsSchema = type({
 });
 
 export type SettingsFormValues = {
-  appsRepoUrl?: string;
   localDomain?: string;
   guestDashboard?: boolean;
   timeZone?: string;
@@ -72,6 +68,7 @@ export type SettingsFormValues = {
 };
 
 interface IProps {
+  page: 'general' | 'network';
   onSubmit: (values: SettingsFormValues) => void | Promise<void>;
   initialValues?: Partial<SettingsFormValues>;
   signal?: AbortSignal;
@@ -79,7 +76,7 @@ interface IProps {
 }
 
 export const UserSettingsForm = (props: IProps) => {
-  const { onSubmit, initialValues, signal, toggles } = props;
+  const { page, onSubmit, initialValues, signal, toggles } = props;
   const { t } = useTranslation();
 
   const validateFields = (values: SettingsFormValues) => {
@@ -89,14 +86,10 @@ export const UserSettingsForm = (props: IProps) => {
       errors.localDomain = t('SETTINGS_GENERAL_INVALID_DOMAIN');
     }
 
-    if (values.appsRepoUrl && !isURL(values.appsRepoUrl)) {
-      errors.appsRepoUrl = t('SETTINGS_GENERAL_INVALID_URL');
-    }
-
     return errors;
   };
 
-  const { guestDashboard: guestDashboardEnabled, advancedSettings: _advanced, persistTraefikConfig: _proxy, ...draftValues } = initialValues ?? {};
+  const { guestDashboard: _guests, advancedSettings: _advanced, persistTraefikConfig: _proxy, ...draftValues } = initialValues ?? {};
   const {
     register,
     getValues,
@@ -106,8 +99,7 @@ export const UserSettingsForm = (props: IProps) => {
     resetField,
     formState: { errors, dirtyFields },
   } = useForm<SettingsFormValues>({ values: draftValues, resetOptions: { keepDirtyValues: true } });
-  const guestDashboard = toggles['guest-dashboard'];
-  const advancedSettings = toggles['advanced-settings'].checked;
+  const advanced = toggles['advanced-settings'].checked;
   type Field = keyof SettingsFormValues;
   const inFlight = useRef(new Set<Field>());
   const [pending, setPending] = useState<ReadonlySet<Field>>(() => new Set());
@@ -158,74 +150,91 @@ export const UserSettingsForm = (props: IProps) => {
     },
   });
 
-  const hinted = (name: string, label: string, hint: string) => (
-    <>
-      {label}
-      <Tooltip className="tooltip" anchorSelect={`.${name}-hint`}>
-        {hint}
-      </Tooltip>
-      <span part="form.help" className={`ms-1 form-help ${name}-hint`}>
-        ?
-      </span>
-    </>
-  );
-  const textSetting = <K extends Exclude<Field, 'appDataPath' | 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig'>>(
-    field: K,
-    label: ReturnType<typeof hinted>,
+  const text = (
+    field: Exclude<Field, 'appDataPath' | 'guestDashboard' | 'advancedSettings' | 'persistTraefikConfig' | 'timeZone' | 'logLevel'>,
+    label: string,
+    detail: string | undefined,
     placeholder: string,
-    { options, ...input }: Partial<ComponentProps<typeof Input>> & { options?: RegisterOptions<SettingsFormValues, K> } = {},
+    input: Partial<Omit<ComponentProps<typeof Input>, 'label'>> = {},
   ) => (
-    <Input
-      {...preferenceInput(field, options)}
+    <SettingField
+      {...preferenceInput(field, input.type === 'number' ? { valueAsNumber: true, required: input.required } : undefined)}
       id={`setting-${field}`}
       label={label}
+      detail={detail}
       error={errors[field]?.message}
       placeholder={placeholder}
       {...input}
+      required={undefined}
     />
   );
-  const numeric = { type: 'number', options: { valueAsNumber: true } };
-  const required = { type: 'number', options: { valueAsNumber: true, required: true } };
+  const problem =
+    failed.size > 0 ? (
+      <InlineFeedback>
+        Not everything was saved.
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            for (const field of failed) void commit(field, getValues(field), true);
+          }}
+        >
+          Retry
+        </Button>
+      </InlineFeedback>
+    ) : null;
 
   const downloadCertificate = (e: React.MouseEvent<HTMLButtonElement>) => {
     e.preventDefault();
     window.open('/api/system/certificate');
   };
 
+  if (page === 'network')
+    return (
+      <form part="form" className="setting-cards" onSubmit={(event) => event.preventDefault()}>
+        <SettingCard title="Addresses">
+          {text('localDomain', 'Local domain', 'Apps are found at app-name.local-domain', 'orbis.lan')}
+          <WaitingApps />
+          <SettingRow label="Certificate" detail="For devices that open the local domain with HTTPS">
+            <Button id="setting-certificate" type="button" variant="outline" onClick={downloadCertificate}>
+              Download
+            </Button>
+          </SettingRow>
+          {advanced ? text('domain', 'Domain', 'Your own domain, pointed at this server', 'example.com') : null}
+          {advanced ? text('internalIp', 'Server address', 'Given to apps for their links', '192.168.1.1') : null}
+        </SettingCard>
+        {advanced ? (
+          <>
+            <SettingCard title="Ports">
+              {text('port', 'HTTP', undefined, '80', { type: 'number', max: 65535 })}
+              {text('sslPort', 'HTTPS', undefined, '443', { type: 'number', max: 65535 })}
+              {text('listenIp', 'Listen on', '0.0.0.0 is every address of this server', '0.0.0.0')}
+            </SettingCard>
+            <SettingCard title="Proxy">
+              {text('trustedProxyIps', 'Trusted proxies', 'Reverse proxies in front of Orbis', '192.168.1.10, 10.0.0.0/8')}
+              {text(
+                'forwardAuthUrl',
+                'Sign-in service',
+                'For protected apps, such as Authelia or Authentik. Empty is Orbis.',
+                'https://auth.example.com/api/authz/forward-auth',
+              )}
+              <SettingToggleRow
+                id="setting-persistTraefikConfig"
+                toggle={toggles['persist-proxy']}
+                label="Keep my Traefik files"
+                detail="Your changes to the proxy configuration stay after a restart"
+              />
+            </SettingCard>
+          </>
+        ) : null}
+        {problem}
+      </form>
+    );
   return (
-    <form part="form" className="settings-general-form flex flex-col" onSubmit={(event) => event.preventDefault()}>
-      <fieldset className="settings-save-fields">
-        <div className="settings-general-toggles">
-          <div className="settings-guest-dashboard">
-            <AutosavedSettingSwitch
-              id="setting-guestDashboard"
-              toggle={guestDashboard}
-              label={hinted('guest-dashboard', t('SETTINGS_GENERAL_GUEST_DASHBOARD'), t('SETTINGS_GENERAL_GUEST_DASHBOARD_HINT'))}
-            />
-            {guestDashboardEnabled && guestDashboard.checked && (
-              <Button asChild variant="outline">
-                <Link to="/apps" aria-label="Manage shared applications">
-                  Manage
-                </Link>
-              </Button>
-            )}
-          </div>
-          <div>
-            <AutosavedSettingSwitch
-              id="setting-advancedSettings"
-              toggle={toggles['advanced-settings']}
-              label={hinted('advanced-settings', t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE'), t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE'))}
-            />
-          </div>
-        </div>
-        <div className="mb-3">
-          {textSetting(
-            'appsRepoUrl',
-            hinted('apps-repo', t('SETTINGS_GENERAL_APPS_REPO'), t('SETTINGS_GENERAL_APPS_REPO_HINT')),
-            'https://github.com/runtipi/runtipi-appstore',
-          )}
-        </div>
-        <div>
+    <form part="form" className="setting-cards" onSubmit={(event) => event.preventDefault()}>
+      <SettingCard title="Server">
+        <ServerName />
+        <SettingRow id="setting-time-zone" label="Time zone" labelId="setting-time-zone-label" field>
           <Controller
             control={control}
             name="timeZone"
@@ -234,162 +243,77 @@ export const UserSettingsForm = (props: IProps) => {
               <Suspense
                 fallback={
                   <Select>
-                    <SelectTrigger className="mb-3" name="timezone" label={t('TIMEZONE_SELECTOR_LABEL')}>
+                    <SelectTrigger name="timezone" aria-labelledby="setting-time-zone-label">
                       <SelectValue placeholder={t('TIMEZONE_SELECTOR_PLACEHOLDER')} />
                     </SelectTrigger>
                   </Select>
                 }
               >
-                <div id="setting-time-zone">
-                  <TimeZoneSelector
-                    onChange={(next) => {
-                      if (next === value || pending.has('timeZone')) return;
-                      onChange(next);
-                      void commit('timeZone', next, true);
-                    }}
-                    timeZone={value}
-                  />
-                </div>
+                <TimeZoneSelector
+                  labelledBy="setting-time-zone-label"
+                  onChange={(next) => {
+                    if (next === value || pending.has('timeZone')) return;
+                    onChange(next);
+                    void commit('timeZone', next, true);
+                  }}
+                  timeZone={value}
+                />
               </Suspense>
             )}
           />
-        </div>
-        <div className="mb-3">
-          {textSetting(
-            'localDomain',
-            hinted('local-domain', t('SETTINGS_GENERAL_LOCAL_DOMAIN'), t('SETTINGS_GENERAL_LOCAL_DOMAIN_HINT')),
-            'orbis.lan',
-            { disabled: !advancedSettings || pending.has('localDomain') },
-          )}
-          <WaitingApps />
-          <Button id="setting-certificate" className="mt-2 mb-2" onClick={downloadCertificate}>
-            {t('SETTINGS_GENERAL_DOWNLOAD_CERTIFICATE')}
-          </Button>
-        </div>
-        {advancedSettings && (
-          <div>
-            <div className="d-flex mb-2">
-              <IconAdjustmentsCode part="section.icon" className="me-2" />
-              <h2 className="text-2xl font-bold mb-0">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_TITLE')}</h2>
-            </div>
-            <p className="mb-4">{t('SETTINGS_GENERAL_ADVANCED_SETTINGS_SUBTITLE')}</p>
-            <div className="mb-3">
-              <AutosavedSettingSwitch
-                id="setting-persistTraefikConfig"
-                className="mb-3"
-                toggle={toggles['persist-proxy']}
-                label={hinted(
-                  'persist-traefik-config',
-                  t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG'),
-                  t('SETTINGS_GENERAL_PERSIST_TRAEFIK_CONFIG_HINT'),
-                )}
-              />
-            </div>
-            <div className="mb-3">
-              {textSetting('domain', hinted('domain', t('SETTINGS_GENERAL_DOMAIN'), t('SETTINGS_GENERAL_DOMAIN_HINT')), 'example.com')}
-            </div>
-            <div className="mb-3">
-              {textSetting(
-                'internalIp',
-                hinted('internal-ip', t('SETTINGS_GENERAL_INTERNAL_IP'), t('SETTINGS_GENERAL_INTERNAL_IP_HINT')),
-                '192.168.1.1',
+        </SettingRow>
+        <TimeFormat />
+        <SettingToggleRow
+          id="setting-advancedSettings"
+          toggle={toggles['advanced-settings']}
+          label="Advanced settings"
+          detail="More options here, under Network and for each app"
+        />
+      </SettingCard>
+      <SettingCard title="Apps">
+        <AppDataFolder label="Data folder" saved={initialValues?.appDataPath} />
+        {advanced ? (
+          <>
+            {text('maxBackups', 'Backups to keep', 'For each app. 0 keeps all.', '5', { type: 'number', required: true, min: 0, max: 100 })}
+            {text('eventsTimeout', 'Time limit', 'Minutes an app may take to install or start', '5', { type: 'number', required: true })}
+          </>
+        ) : null}
+      </SettingCard>
+      {advanced ? (
+        <SettingCard title="Diagnostics">
+          <SettingRow label="Log level" labelId="setting-logLevel-label" field>
+            <Controller
+              control={control}
+              name="logLevel"
+              defaultValue="info"
+              render={({ field: { onChange, value } }) => (
+                <Select
+                  value={value}
+                  defaultValue="info"
+                  disabled={pending.has('logLevel')}
+                  onValueChange={(next: LogLevel) => {
+                    if (next === value) return;
+                    onChange(next);
+                    void commit('logLevel', next, true);
+                  }}
+                >
+                  <SelectTrigger id="setting-logLevel" name="logLevel" aria-labelledby="setting-logLevel-label">
+                    <SelectValue placeholder="Log level" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {logLevels.map((level) => (
+                      <SelectItem key={level} value={level}>
+                        {logLevelNames[level]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               )}
-            </div>
-            <div className="mb-3">
-              {textSetting('listenIp', hinted('listen-ip', t('SETTINGS_GENERAL_LISTEN_IP'), t('SETTINGS_GENERAL_LISTEN_IP_HINT')), '0.0.0.0')}
-            </div>
-            <div className="mb-3">
-              {textSetting('port', hinted('port', t('SETTINGS_GENERAL_PORT'), t('SETTINGS_GENERAL_PORT_HINT')), '80', { ...numeric, max: 65535 })}
-            </div>
-            <div className="mb-3">
-              {textSetting('sslPort', hinted('sslPort', t('SETTINGS_GENERAL_SSL_PORT'), t('SETTINGS_GENERAL_SSL_PORT_HINT')), '443', {
-                ...numeric,
-                max: 65535,
-              })}
-            </div>
-            <div className="mb-3">
-              {textSetting(
-                'eventsTimeout',
-                hinted('events-timeout', t('SETTINGS_GENERAL_EVENTS_TIMEOUT'), t('SETTINGS_GENERAL_EVENTS_TIMEOUT_HINT')),
-                '5',
-                required,
-              )}
-            </div>
-            <div className="mb-3">
-              {textSetting('maxBackups', hinted('max-backups', t('SETTINGS_GENERAL_MAX_BACKUPS'), t('SETTINGS_GENERAL_MAX_BACKUPS_HINT')), '5', {
-                ...required,
-                min: 0,
-                max: 100,
-              })}
-            </div>
-            <div className="mb-3">
-              <AppDataFolder
-                label={hinted('app-data-path', t('SETTINGS_GENERAL_APP_DATA_PATH'), t('SETTINGS_GENERAL_APP_DATA_PATH_HINT'))}
-                saved={initialValues?.appDataPath}
-              />
-            </div>
-            <div className="mb-3">
-              {textSetting(
-                'forwardAuthUrl',
-                hinted('forward-auth-url', t('SETTINGS_GENERAL_FORWARD_AUTH_URL'), t('SETTINGS_GENERAL_FORWARD_AUTH_URL_HINT')),
-                'https://auth.example.com/api/authz/forward-auth',
-              )}
-              <p className="form-text text-muted">{t('SETTINGS_GENERAL_FORWARD_AUTH_URL_TAILSCALE')}</p>
-            </div>
-            <div className="mb-3">
-              {textSetting(
-                'trustedProxyIps',
-                hinted('trusted-proxies', t('SETTINGS_GENERAL_TRUSTED_PROXIES'), t('SETTINGS_GENERAL_TRUSTED_PROXIES_HINT')),
-                '192.168.1.10, 10.0.0.0/8',
-              )}
-            </div>
-            <div className="mb-3">
-              <Controller
-                control={control}
-                name="logLevel"
-                defaultValue="info"
-                render={({ field: { onChange, value } }) => (
-                  <Select
-                    value={value}
-                    defaultValue="info"
-                    disabled={pending.has('logLevel')}
-                    onValueChange={(next: LogLevel) => {
-                      if (next === value) return;
-                      onChange(next);
-                      void commit('logLevel', next, true);
-                    }}
-                  >
-                    <SelectTrigger id="setting-logLevel" className="mb-3" name="logLevel" label={t('SETTINGS_GENERAL_LOG_LEVEL')}>
-                      <SelectValue placeholder="Log level" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {logLevels.map((level) => (
-                        <SelectItem key={level} value={level}>
-                          {level}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              />
-            </div>
-          </div>
-        )}
-        {failed.size > 0 && (
-          <InlineFeedback>
-            Some preferences could not be saved. Your changes are still here.
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => {
-                for (const field of failed) void commit(field, getValues(field), true);
-              }}
-            >
-              Retry
-            </Button>
-          </InlineFeedback>
-        )}
-      </fieldset>
+            />
+          </SettingRow>
+        </SettingCard>
+      ) : null}
+      {problem}
     </form>
   );
 };

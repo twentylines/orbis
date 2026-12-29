@@ -172,6 +172,10 @@ const excluded: Record<string, string[]> = {
     'POST auth/forward-auth',
     'PATCH auth/totp/get-uri',
     'POST auth/reset-password',
+    'GET auth/devices',
+    'PUT auth/devices',
+    'DELETE auth/devices',
+    'DELETE auth/devices/:id',
     'POST system-reset/passkey-options',
     'POST system-reset/recover',
     'POST system-backups/history/key',
@@ -299,6 +303,7 @@ it('accounts for every dashboard route, including new controllers', async () => 
 const desktopAndMemoryLane = {
   save_desktop_preferences: [
     'server-name',
+    'time-format',
     'text-size',
     'transparency',
     'panel-opacity',
@@ -362,7 +367,8 @@ const serverSettings = {
   ai_connections: ['orbis-integration'],
   assistant_status: ['assistant'],
   get_server: ['https-setup', 'server-hardware', 'installed-software'],
-  sign_in: ['passkeys'],
+  sign_in: ['passkeys', 'stay-signed-in', 'signed-in-devices'],
+  set_account_security: ['password-questions'],
   disable_two_factor: ['two-factor'],
   pairing_request: ['cluster-pairing'],
   nearby_policy: ['nearby-visibility'],

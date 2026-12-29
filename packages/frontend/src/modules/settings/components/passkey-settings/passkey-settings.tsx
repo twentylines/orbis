@@ -1,7 +1,5 @@
 import { leaveForGood } from '@/lib/departure';
 import { Button } from '@/components/ui/Button';
-import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
-import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { Input } from '@/components/ui/Input';
 import { Switch } from '@/components/ui/Switch/Switch';
 import {
@@ -16,10 +14,12 @@ import {
   type PasskeyCredential,
 } from '@/modules/auth/passkeys/passkey-api';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { IconFingerprint, IconPlus, IconTrash } from '@tabler/icons-react';
+import { IconFingerprint } from '@tabler/icons-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { httpsSettingsPath, httpsSetupVisible } from '@/desktop/secure-access';
+import { AccountDialog } from '../account-dialog/account-dialog';
+import { SettingCard, SettingRow } from '../setting-rows/setting-rows';
 
 export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
   const listOptions = passkeyListOptions();
@@ -27,18 +27,17 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
   const queryClient = useQueryClient();
   const [browserReason] = useState(browserPasskeyReason);
   const [dialog, setDialog] = useState<'add' | 'policy' | PasskeyCredential | null>(null);
+  /** What the popup is about stays while it closes. */
+  const [shown, setShown] = useState<'add' | 'policy' | PasskeyCredential>('add');
   const [requireCode, setRequireCode] = useState(false);
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [totpCode, setTotpCode] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState('');
-  const [notice, setNotice] = useState('');
   const active = useRef(true);
   const running = useRef(false);
   const generation = useRef(0);
-  const opener = useRef<HTMLButtonElement | null>(null);
-  const policyControl = useRef<HTMLButtonElement | null>(null);
   const formId = useId();
   useEffect(() => {
     active.current = true;
@@ -52,10 +51,9 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
   const unavailable = browserReason ?? list.data?.reason;
   const needsHttps =
     typeof window !== 'undefined' && httpsSetupVisible(window.location.protocol) && (!window.isSecureContext || list.data?.available === false);
-  const open = (value: 'add' | 'policy' | PasskeyCredential, control: HTMLButtonElement) => {
-    opener.current = control;
+  const open = (value: 'add' | 'policy' | PasskeyCredential) => {
+    setShown(value);
     setError('');
-    setNotice('');
     setName('');
     setPassword('');
     setTotpCode('');
@@ -90,7 +88,6 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
         if (current()) {
           setPending(false);
           setDialog(null);
-          setNotice('Passkey added.');
         }
       } else if (dialog === 'policy') {
         await updatePasskeyPolicy({ ...confirmation, requireTotpAfterPasskey: requireCode });
@@ -98,7 +95,6 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
         if (current()) {
           setPending(false);
           setDialog(null);
-          setNotice('Passkey verification updated.');
         }
       } else {
         await removePasskey({ ...confirmation, id: dialog.id });
@@ -117,196 +113,150 @@ export function PasskeySettings({ totpEnabled }: { totpEnabled: boolean }) {
     }
   };
 
+  const credentials = list.data?.credentials ?? [];
+  const policy = list.data?.policy;
+  const removing = typeof shown === 'object';
   return (
-    <section className="settings-passkeys" aria-labelledby={`${formId}-heading`} data-dialog-focus-fallback tabIndex={-1}>
-      <div className="settings-security-heading">
-        <IconFingerprint part="section.icon" aria-hidden="true" />
-        <h2 id={`${formId}-heading`}>Passkeys</h2>
-      </div>
-      <p className="text-muted">Sign in with your device, password manager or security key. Your password remains available.</p>
-      {needsHttps ? (
-        <Button asChild variant="outline">
-          <Link to={httpsSettingsPath}>Set up HTTPS</Link>
-        </Button>
+    <SettingCard
+      id="setting-passkeys"
+      title="Passkeys"
+      action={
+        needsHttps ? (
+          <Button asChild variant="outline">
+            <Link to={httpsSettingsPath}>Set up HTTPS</Link>
+          </Button>
+        ) : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!available || pending}
+            aria-label="Add passkey"
+            onClick={() => open('add')}
+            onPointerEnter={warmPasskeyClient}
+            onFocus={warmPasskeyClient}
+          >
+            Add
+          </Button>
+        )
+      }
+    >
+      {list.isPending ? <output className="setting-quiet">Reading your passkeys…</output> : null}
+      {list.isError ? (
+        <SettingRow label="Your passkeys could not be read" detail={passkeyErrorMessage(list.error)}>
+          <Button type="button" variant="outline" onClick={() => void list.refetch()}>
+            Try again
+          </Button>
+        </SettingRow>
       ) : null}
-      {list.isPending && <output>Reading your passkeys…</output>}
-      {list.isError && (
-        <div className="settings-passkey-error">
-          <p role="alert">Your passkeys could not be read. {passkeyErrorMessage(list.error)}</p>
-          <Button onClick={() => void list.refetch()}>Try again</Button>
-        </div>
-      )}
-      {!needsHttps && list.data && list.data.credentials.length === 0 && <p className="settings-passkey-empty">No passkeys added yet.</p>}
-      {list.data && list.data.credentials.length > 0 && (
-        <ul className="settings-passkey-list">
-          {list.data.credentials.map((credential) => (
-            <li key={credential.id}>
-              <div>
-                <strong>{credential.name}</strong>
-                <div className="settings-passkey-dates">
-                  <span>Added {new Date(credential.createdAt).toLocaleDateString()}</span>
-                  <span>{credential.lastUsedAt ? `Last used ${new Date(credential.lastUsedAt).toLocaleDateString()}` : 'Not used yet'}</span>
-                </div>
-              </div>
-              <Button
-                disabled={!list.data?.available || pending}
-                onClick={(event) => open(credential, event.currentTarget)}
-                aria-label={`Remove ${credential.name}`}
-              >
-                <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                Remove
-              </Button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {needsHttps ? null : (
-        <Button
-          disabled={!available || pending}
-          onClick={(event) => open('add', event.currentTarget)}
-          onPointerEnter={warmPasskeyClient}
-          onFocus={warmPasskeyClient}
+      {credentials.map((credential) => (
+        <SettingRow
+          key={credential.id}
+          icon={<IconFingerprint size={22} aria-hidden="true" />}
+          label={credential.name}
+          detail={
+            credential.lastUsedAt
+              ? `Last used ${new Date(credential.lastUsedAt).toLocaleDateString()}`
+              : `Added ${new Date(credential.createdAt).toLocaleDateString()}`
+          }
         >
-          <IconPlus size={18} aria-hidden="true" />
-          Add passkey
-        </Button>
-      )}
-      {notice && <output className="settings-passkey-note">{notice}</output>}
-      {!needsHttps && unavailable && <p className="settings-passkey-note">{unavailable}</p>}
-      <p className="settings-passkey-note">
-        Keep another sign-in method. Account recovery requires access to the server; Orbis does not send password-reset emails.
-      </p>
-      {list.data?.policy && (!needsHttps || list.data.credentials.length > 0 || list.data.policy.requireTotpAfterPasskey) && (
-        <div className="settings-passkey-policy">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!list.data?.available || pending}
+            aria-label={`Remove ${credential.name}`}
+            onClick={() => open(credential)}
+          >
+            Remove
+          </Button>
+        </SettingRow>
+      ))}
+      {policy && (credentials.length > 0 || policy.requireTotpAfterPasskey) ? (
+        <SettingRow
+          label="Also ask for a code"
+          labelId={`${formId}-policy`}
+          htmlFor={`${formId}-policy-switch`}
+          detail={totpEnabled ? 'Two-factor authentication after a passkey' : 'Turn on two-factor authentication first'}
+        >
           <Switch
-            ref={policyControl}
-            checked={list.data.policy.requireTotpAfterPasskey}
-            disabled={
-              !list.data.available || pending || (!list.data.policy.requireTotpAfterPasskey && (!totpEnabled || list.data.credentials.length === 0))
-            }
-            label="Require an account code after a passkey"
-            aria-describedby={`${formId}-policy-help`}
+            id={`${formId}-policy-switch`}
+            aria-labelledby={`${formId}-policy`}
+            aria-describedby={`${formId}-policy-detail`}
+            checked={policy.requireTotpAfterPasskey}
+            disabled={!list.data?.available || pending || (!policy.requireTotpAfterPasskey && (!totpEnabled || !credentials.length))}
             onCheckedChange={(checked) => {
-              if (policyControl.current) {
-                setRequireCode(checked);
-                open('policy', policyControl.current);
-              }
+              setRequireCode(checked);
+              open('policy');
             }}
           />
-          <p id={`${formId}-policy-help`} className="settings-passkey-note">
-            {totpEnabled
-              ? list.data.credentials.length === 0
-                ? 'Add a passkey before enabling extra verification.'
-                : 'Optional extra verification using your existing authenticator app. This is off by default.'
-              : 'Enable account two-factor verification below before adding an extra code to passkey sign-in.'}
-          </p>
-        </div>
-      )}
+        </SettingRow>
+      ) : null}
+      {needsHttps ? (
+        <p className="setting-quiet">Passkeys need HTTPS.</p>
+      ) : unavailable ? (
+        <p className="setting-quiet">{unavailable}</p>
+      ) : list.data && !credentials.length ? (
+        <p className="setting-quiet">Sign in with your fingerprint, face or a security key instead of the password.</p>
+      ) : null}
 
-      <Dialog
+      <AccountDialog
         open={dialog !== null}
         onOpenChange={(value) => {
           if (!value) close();
         }}
+        title={
+          removing ? `Remove ${shown.name}?` : shown === 'add' ? 'Add a passkey' : requireCode ? 'Also ask for a code?' : 'No longer ask for a code?'
+        }
+        text={removing ? 'Signs you out on every device.' : undefined}
+        action={removing ? 'Remove' : shown === 'add' ? 'Add' : 'Save'}
+        danger={removing}
+        pending={pending && dialog !== 'add'}
+        disabled={pending || !password || (shown === 'add' && !name.trim()) || (totpEnabled && !/^\d{6}$/.test(totpCode))}
+        onSubmit={() => void submit()}
       >
-        <PressedDialogContent
-          size="sm"
-          className="passkey-dialog"
-          aria-busy={pending || undefined}
-          closeDisabled={pending && dialog !== 'add'}
-          onCloseAutoFocus={(event) => {
-            if (opener.current?.isConnected && !opener.current.disabled) {
-              event.preventDefault();
-              opener.current.focus();
-            }
-          }}
-        >
-          <DialogHeader>
-            <DialogTitle>{dialog === 'add' ? 'Add a passkey' : dialog === 'policy' ? 'Passkey verification' : 'Remove passkey'}</DialogTitle>
-          </DialogHeader>
-          <DialogDescription>
-            <form
-              id={formId}
-              onSubmit={(event) => {
-                event.preventDefault();
-                void submit();
-              }}
-              className="settings-passkey-form"
-            >
-              <p>
-                {dialog === 'add'
-                  ? 'Confirm your account, then follow your browser’s instructions to save a passkey.'
-                  : dialog === 'policy'
-                    ? requireCode
-                      ? 'Require your existing account verification code after every passkey sign-in? Confirm your account to enable this extra step.'
-                      : 'Let a verified passkey sign you in directly? Your password will still follow your account’s two-factor settings. Confirm your account to save this change.'
-                    : `Remove “${typeof dialog === 'object' && dialog ? dialog.name : ''}” from this account? Every account session will be signed out. You can also delete the saved passkey from your password manager.`}
-              </p>
-              {dialog === 'add' && (
-                <Input
-                  name={`${formId}-name`}
-                  label="Passkey name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={60}
-                  required
-                  disabled={pending}
-                  autoComplete="off"
-                  placeholder="My laptop"
-                />
-              )}
-              <Input
-                name={`${formId}-password`}
-                label="Current password"
-                type="password"
-                value={password}
-                onChange={(event) => setPassword(event.target.value)}
-                required
-                disabled={pending}
-                autoComplete="current-password"
-              />
-              {totpEnabled && (
-                <Input
-                  name={`${formId}-totp`}
-                  label="Account verification code"
-                  value={totpCode}
-                  onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ''))}
-                  maxLength={6}
-                  pattern="[0-9]{6}"
-                  inputMode="numeric"
-                  autoComplete="one-time-code"
-                  required
-                  disabled={pending}
-                />
-              )}
-              {pending && (
-                <output>
-                  {dialog === 'add' ? 'Confirm the passkey in your browser…' : dialog === 'policy' ? 'Saving verification…' : 'Removing the passkey…'}
-                </output>
-              )}
-              {error && (
-                <p className="settings-passkey-alert" role="alert">
-                  {error}
-                </p>
-              )}
-            </form>
-          </DialogDescription>
-          <DialogFooter>
-            <Button data-cancel type="button" disabled={pending && dialog !== 'add'} onClick={close}>
-              Cancel
-            </Button>
-            <Button
-              intent={dialog === 'add' || dialog === 'policy' ? 'primary' : 'danger'}
-              type="submit"
-              form={formId}
-              disabled={pending || !password || (dialog === 'add' && !name.trim()) || (totpEnabled && !/^\d{6}$/.test(totpCode))}
-            >
-              {typeof dialog === 'object' && dialog ? <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" /> : null}
-              {dialog === 'add' ? 'Add passkey' : dialog === 'policy' ? 'Save' : 'Remove and sign out'}
-            </Button>
-          </DialogFooter>
-        </PressedDialogContent>
-      </Dialog>
-    </section>
+        {shown === 'add' ? (
+          <Input
+            name={`${formId}-name`}
+            label="Name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            maxLength={60}
+            required
+            disabled={pending}
+            autoComplete="off"
+            placeholder="My laptop"
+          />
+        ) : null}
+        <Input
+          name={`${formId}-password`}
+          label="Current password"
+          type="password"
+          value={password}
+          onChange={(event) => setPassword(event.target.value)}
+          required
+          disabled={pending}
+          autoComplete="current-password"
+        />
+        {totpEnabled ? (
+          <Input
+            name={`${formId}-totp`}
+            label="Authentication code"
+            value={totpCode}
+            onChange={(event) => setTotpCode(event.target.value.replace(/\D/g, ''))}
+            maxLength={6}
+            pattern="[0-9]{6}"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            required
+            disabled={pending}
+          />
+        ) : null}
+        {pending && shown === 'add' ? <output>Confirm the passkey in your browser…</output> : null}
+        {error ? (
+          <p className="setting-row-problem" role="alert">
+            {error}
+          </p>
+        ) : null}
+      </AccountDialog>
+    </SettingCard>
   );
 }

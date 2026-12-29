@@ -18,7 +18,6 @@
 .integration > :not(.integration-head, .assistant-tools) {
   min-inline-size: 0;
   margin: 0;
-  margin-inline-start: var(--integration-text);
 }
 .integration-head {
   display: grid;
@@ -64,6 +63,7 @@
 }
 .integration-list {
   display: grid;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
@@ -72,9 +72,13 @@
   display: flex;
   align-items: center;
   gap: 12px;
-  min-block-size: 68px;
-  padding-block: 12px;
-  border-block-start: 1px solid var(--desktop-line);
+  min-block-size: 64px;
+  box-sizing: border-box;
+}
+:root:not([data-orbis-theme]) .integration-list > li {
+  padding: 12px 12px 12px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
 }
 .integration-list > li > div:first-child {
   display: grid;
@@ -129,14 +133,24 @@
 }
 .integration .tailscale-access-facts {
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr));
-  gap: 16px 24px;
+  gap: 8px;
   font-variant-numeric: tabular-nums;
 }
+:root:not([data-orbis-theme]) .integration .tailscale-access-facts > div {
+  padding: 12px 16px;
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
+}
 .integration .tailscale-access-facts dt {
+  margin: 0;
   font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 1.45;
 }
 .integration .tailscale-access-facts dd {
-  line-height: 1.5;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.4;
   text-wrap: pretty;
 }
 .integration .tailscale-access-actions {
