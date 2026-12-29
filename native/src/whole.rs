@@ -1176,7 +1176,7 @@ fn a_database_that_was_started_meanwhile_is_stopped_before_it_is_copied() {
 }
 
 #[test]
-fn the_proxy_learns_to_keep_less_once_and_keeps_what_the_owner_chose() {
+fn a_new_proxy_keeps_less_unless_the_owner_chose_and_a_running_one_stays() {
     let clears_at = |server: &Server| {
         let id = server.fake.id(PROXY).unwrap();
         let details = server.fake.details.lock().unwrap();
@@ -1192,7 +1192,14 @@ fn the_proxy_learns_to_keep_less_once_and_keeps_what_the_owner_chose() {
     let (first, found) = clears_at(&server);
     assert_eq!(found, ["GOGC=25"]);
     server.install(&server.package()).unwrap();
-    assert_eq!(clears_at(&server), (first, found), "a second update leaves it alone");
+    assert_eq!(
+        clears_at(&server),
+        (first.clone(), found),
+        "a second update leaves it alone"
+    );
+    server.fake.details.lock().unwrap().get_mut(&first).unwrap()["Config"]["Env"] = json!([]);
+    server.install(&server.package()).unwrap();
+    assert_eq!(clears_at(&server), (first, vec![]), "it is not replaced for this alone");
 
     let server = Server::new("proxy-own");
     let id = server.fake.id(PROXY).unwrap();

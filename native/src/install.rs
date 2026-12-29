@@ -654,7 +654,6 @@ impl Installer<'_> {
         let piles_up = |old: &Value| name == PROXY && !containers::has_setting(old, pile);
         let as_wanted = |old: &Value| {
             old["Image"] == image["Id"]
-                && !piles_up(old)
                 && !containers::logs_forever(old)
                 && !(containers::is_restless(old) && self.docker.checks_slow_down())
         };
