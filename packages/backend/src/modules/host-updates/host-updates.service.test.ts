@@ -2,7 +2,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mock } from 'vitest-mock-extended';
 import type { DriveHealthService } from '../system/drive-health.service';
@@ -22,6 +22,18 @@ describe('host update Unix socket transport', () => {
       call.mockResolvedValueOnce({ phase: 'sign-in', url: bad });
       await expect(candidate.tailscaleSetup(false)).rejects.toThrow();
     }
+  });
+
+  it('shows remote sign-in only where the host offers it', async () => {
+    const candidate = new HostUpdatesService({} as never, mock<DriveHealthService>());
+    const call = vi.spyOn(candidate as unknown as { call: (endpoint: string, body?: object) => Promise<unknown> }, 'call');
+    call.mockRejectedValueOnce(new HttpException('This server cannot do that.', 404)).mockResolvedValueOnce({ available: false });
+    expect([await candidate.ssh(), await candidate.ssh()]).toEqual([{ available: false }, { available: false }]);
+    call.mockResolvedValueOnce({ available: true, enabled: true, user: 'sam', address: null });
+    expect(await candidate.changeSsh(true)).toEqual({ available: true, enabled: true, user: 'sam', address: null });
+    expect(call).toHaveBeenLastCalledWith('/v1/ssh', { enabled: true });
+    call.mockRejectedValueOnce(new HttpException('SSH did not change.', 409));
+    await expect(candidate.changeSsh(false)).rejects.toThrow('SSH did not change.');
   });
 
   it('rejects SMART installation on old helpers before dispatching an install or review', async () => {

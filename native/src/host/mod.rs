@@ -22,6 +22,7 @@ pub mod processes;
 pub mod restart;
 pub mod sample;
 pub mod sensors;
+pub mod ssh;
 pub mod tailscale;
 mod updates;
 
@@ -217,6 +218,8 @@ impl Host {
                 answered(200, self.nearby.choose(body["enabled"] == true, &body["configuration"]))
             }
             ("POST", "/v1/discovery/suspend") => answer(self.nearby.stop()),
+            ("GET", "/v1/ssh") => answer(ssh::read()),
+            ("POST", "/v1/ssh") => answered(200, ssh::choose(&body["enabled"])),
             ("GET", "/v1/tailscale/status") => answer(self.tailscale.status()),
             ("GET", "/v1/tailscale/setup") => answer(self.tailscale.progress()),
             ("POST", "/v1/tailscale/setup") => answered(202, self.tailscale.set_up()),

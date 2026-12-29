@@ -10,6 +10,7 @@ import { PasswordQuestions } from '../components/password-questions/password-que
 import { SettingCard, SettingToggleRow } from '../components/setting-rows/setting-rows';
 import { SignedInDevicesCard, StaySignedInRow } from '../components/signed-in-devices/signed-in-devices';
 import { useGeneralSettingToggle } from '../hooks/use-general-setting-toggles';
+import { useSsh, useSshToggle } from '../hooks/use-ssh';
 
 function Visitors() {
   const guests = useGeneralSettingToggle('guest-dashboard', true);
@@ -22,6 +23,23 @@ function Visitors() {
           </Button>
         ) : null}
       </SettingToggleRow>
+    </SettingCard>
+  );
+}
+
+function RemoteAccess() {
+  const { data: ssh } = useSsh();
+  const toggle = useSshToggle();
+  if (!ssh?.available) return null;
+  const { user, address } = ssh;
+  return (
+    <SettingCard title="Remote access">
+      <SettingToggleRow
+        id="setting-ssh"
+        toggle={toggle}
+        label="SSH"
+        detail={toggle.checked && user && address ? `ssh ${user}@${address}` : 'Linux terminal from another computer at home'}
+      />
     </SettingCard>
   );
 }
@@ -40,6 +58,7 @@ export function SecurityContainer({ totpEnabled, username }: { totpEnabled: bool
       <SignedInDevicesCard />
       {user.operator ? <PasswordQuestions /> : null}
       {user.operator ? <Visitors /> : null}
+      {user.operator ? <RemoteAccess /> : null}
     </div>
   );
 }

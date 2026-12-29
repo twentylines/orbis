@@ -12,6 +12,7 @@ import { primaryAppAddress } from '@/desktop/app-opening';
 import { dockerCardId, dockerInventory, dockerStatus } from '@/desktop/docker-inventory';
 import { useClusterApps, usePairedServers } from '@/desktop/paired-apps';
 import { privateAppAccessMessage } from '@/desktop/platform-access';
+import { useSsh } from '@/modules/settings/hooks/use-ssh';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import type { KnownApp } from './ask-row';
 import { askPlaces } from './places';
@@ -24,6 +25,7 @@ export function useAskWorld(open: boolean, chat = false) {
   const { user, userSettings } = useAppContext();
   const { t } = useTranslation();
   const access = usePlatformAccess();
+  const ssh = useSsh(open).data?.available === true;
   const decided = useDecided();
   const operator = user.operator === true;
   const advanced = userSettings.advancedSettings === true;
@@ -33,8 +35,8 @@ export function useAskWorld(open: boolean, chat = false) {
   const servers = usePairedServers();
   const paired = useClusterApps(servers, { needed: open, health: false });
   const { places, settings, sections } = useMemo(
-    () => askPlaces({ operator, advanced, http: window.location.protocol === 'http:', tailscale: access.detected, decided }),
-    [operator, advanced, access.detected, decided],
+    () => askPlaces({ operator, advanced, http: window.location.protocol === 'http:', tailscale: access.detected, ssh, decided }),
+    [operator, advanced, access.detected, ssh, decided],
   );
 
   const apps: AskApp[] = [];

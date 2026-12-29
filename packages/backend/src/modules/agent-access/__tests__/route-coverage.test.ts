@@ -374,6 +374,7 @@ const serverSettings = {
   disable_two_factor: ['two-factor'],
   pairing_request: ['cluster-pairing'],
   nearby_policy: ['nearby-visibility'],
+  ssh_access: ['ssh'],
   sync_plan: ['settings-sync'],
   sentinel_status: ['sentinel-recovery'],
   get_app_logs: ['system-logs'],

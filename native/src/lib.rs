@@ -47,6 +47,7 @@ pub mod reset;
 pub mod restore;
 pub mod saved;
 pub mod schedules;
+pub mod screen;
 pub mod seal;
 pub mod sentinel;
 pub mod setup;

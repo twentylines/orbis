@@ -74,6 +74,19 @@ export class HostUpdatesController {
     return this.downgrades.releaseCompatibility(query.tag);
   }
 
+  @Get('ssh')
+  @Header('Cache-Control', 'no-store')
+  ssh() {
+    return this.hostUpdates.ssh();
+  }
+
+  @Post('ssh')
+  @HttpCode(200)
+  changeSsh(@Body() body: unknown) {
+    if (!isRecord(body) || Object.keys(body).length !== 1 || typeof body.enabled !== 'boolean') throw new BadRequestException('Turn SSH on or off.');
+    return this.hostUpdates.changeSsh(body.enabled);
+  }
+
   @Get('status')
   @Header('Cache-Control', 'no-store')
   status() {

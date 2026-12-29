@@ -6,6 +6,9 @@ rust-version = "1.100"
 license = "GPL-3.0-only"
 publish = false
 
+[workspace]
+members = ["screen"]
+
 [dependencies]
 aes = "0.8"
 argon2 = { version = "0.5", default-features = false, features = ["alloc", "password-hash"] }
@@ -14,6 +17,7 @@ flate2 = "1"
 ghash = "0.5"
 libc = "0.2"
 lz4_flex = { version = "0.11", default-features = false, features = ["std", "safe-encode", "safe-decode"] }
+orbis-screen = { path = "screen" }
 poly1305 = "0.8"
 ring = "0.17"
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
@@ -48,4 +52,7 @@ opt-level = "s"
 strip = true
 
 [profile.release.package.zstd-sys]
+opt-level = 3
+
+[profile.release.package.orbis-screen]
 opt-level = 3

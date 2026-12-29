@@ -1,0 +1,13 @@
+[package]
+name = "orbis-screen"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+qrcodegen = "1.8"
+swash = "0.2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

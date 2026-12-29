@@ -36,6 +36,7 @@ const requestTimeout = (endpoint: string) => {
   if (endpoint === '/v1/packages') return 200_000;
   if (/^\/v1\/(?:packages\/(?:apply|setup|refresh)$|drives\/tools\/)/.test(endpoint)) return 60_000;
   if (endpoint === '/v1/drives/test' || endpoint === '/v1/network') return 35_000;
+  if (endpoint === '/v1/ssh') return 45_000;
   if (/^\/v1\/(?:backups|app-data)\//.test(endpoint)) return 120_000;
   if (endpoint === '/v1/backups' || endpoint === '/v1/app-data') return 30_000;
   if (endpoint.startsWith('/v1/history')) return 120_000;
@@ -51,6 +52,13 @@ const responseLimit = (endpoint: string) => {
 };
 
 class HostFailure extends Error {}
+
+export type SshAccess = { available: false } | { available: true; enabled: boolean; user: string | null; address: string | null };
+const sshAccess = (answer: unknown): SshAccess => {
+  if (!isRecord(answer) || answer.available !== true || typeof answer.enabled !== 'boolean') return { available: false };
+  const text = (value: unknown) => (typeof value === 'string' && value ? value : null);
+  return { available: true, enabled: answer.enabled, user: text(answer.user), address: text(answer.address) };
+};
 
 export type HostDownloadProgress = {
   schema: 'orbis.download-progress.v1';
@@ -261,6 +269,7 @@ export class HostUpdatesService {
       | '/v1/restart/apply'
       | '/v1/drives/test'
       | '/v1/tailscale/setup'
+      | '/v1/ssh'
       | '/v1/network'
       | `/v1/network?id=${string}`
       | `/v1/backups${string}`
@@ -479,6 +488,19 @@ export class HostUpdatesService {
     if (!isRecord(receipt) || receipt.state !== 'accepted' || receipt.action !== action)
       throw new ServiceUnavailableException('The host did not confirm acceptance. Check Orbis before trying again.');
     return { state: 'accepted', action };
+  }
+
+  /** Only servers made by Orbis Setup bring what this needs. Older hosts do not know the question. */
+  async ssh(): Promise<SshAccess> {
+    const answer = await this.call<unknown>('/v1/ssh').catch((error: unknown) => {
+      if (error instanceof HttpException && error.getStatus() === 404) return { available: false };
+      throw error;
+    });
+    return sshAccess(answer);
+  }
+
+  async changeSsh(enabled: boolean): Promise<SshAccess> {
+    return sshAccess(await this.call<unknown>('/v1/ssh', { enabled }));
   }
 
   async restartStatus(): Promise<HostRestartStatus> {

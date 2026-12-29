@@ -17,7 +17,14 @@ export const settingsSections = [
   { id: 'about', label: 'About', detail: 'Software and hardware' },
 ] as const;
 export type SettingsSection = (typeof settingsSections)[number]['id'];
-export type SettingsAccess = { operator: boolean; advanced?: boolean; http?: boolean; tailscale?: boolean; decided?: ReadonlySet<LookPart> };
+export type SettingsAccess = {
+  operator: boolean;
+  advanced?: boolean;
+  http?: boolean;
+  tailscale?: boolean;
+  ssh?: boolean;
+  decided?: ReadonlySet<LookPart>;
+};
 export type SettingEntry = {
   id: string;
   /** What a theme can take over so that this setting changes nothing. It is not offered then. */
@@ -30,6 +37,7 @@ export type SettingEntry = {
   advanced?: boolean;
   httpOnly?: boolean;
   tailscaleOnly?: boolean;
+  sshOnly?: boolean;
   focus?: string;
   exactAliases?: readonly string[];
   controlLabel?: string;
@@ -630,6 +638,16 @@ export const settingsCatalogue: readonly SettingEntry[] = [
     operator: true,
   },
   {
+    id: 'ssh',
+    look: 'every',
+    label: 'SSH',
+    section: 'security',
+    anchor: 'setting-ssh',
+    aliases: 'remote terminal shell console linux login secure shell',
+    operator: true,
+    sshOnly: true,
+  },
+  {
     id: 'cluster-pairing',
     look: 'every',
     label: 'Server pairing',
@@ -720,7 +738,8 @@ export const settingAvailable = (entry: SettingEntry, access: SettingsAccess) =>
   (!entry.operator || access.operator) &&
   (!entry.advanced || access.advanced) &&
   (!entry.httpOnly || access.http === true) &&
-  (!entry.tailscaleOnly || access.tailscale === true);
+  (!entry.tailscaleOnly || access.tailscale === true) &&
+  (!entry.sshOnly || access.ssh === true);
 
 export function retainSettingsSections(previous: ReadonlySet<SettingsSection>, current: SettingsSection): ReadonlySet<SettingsSection> {
   return previous.has(current) ? previous : new Set([...previous, current]);

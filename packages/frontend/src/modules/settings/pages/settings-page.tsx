@@ -16,6 +16,7 @@ import { httpsSetupVisible } from '@/desktop/secure-access';
 import { usePlatformAccess } from '@/desktop/platform-access-context';
 import { SettingsSaveProvider } from './settings-save';
 import { AppUpdatePolicyProvider } from '../containers/app-update-policy';
+import { useSsh } from '../hooks/use-ssh';
 import { useSettingsToggleSaving } from '../hooks/use-autosaved-toggle';
 import { wholeModule } from '@/desktop/shown-modules';
 import {
@@ -78,12 +79,14 @@ export default function SettingsPage() {
   const savingToggle = useSettingsToggleSaving();
   const visible = useWindowVisible();
   const platformAccess = usePlatformAccess();
+  const ssh = useSsh();
   const decided = useDecided();
   const access = {
     operator: user.operator === true,
     advanced: userSettings.advancedSettings === true,
     http: httpsSetupVisible(typeof window === 'undefined' ? '' : window.location.protocol),
     tailscale: platformAccess.detected,
+    ssh: ssh.data?.available === true,
     decided,
   };
   const asked = settingsCatalogue.find(

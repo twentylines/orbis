@@ -6,6 +6,7 @@ import { hostRequest } from '@/desktop/core-update-api';
 import { passkeyListOptions, updatePasskeyPolicy } from '@/modules/auth/passkeys/passkey-api';
 import { cancelRestoreRequest, readRestoreRequests } from '@/modules/host-transfer/receiver-request-api';
 import { readClusterSync, saveReceiving } from '@/modules/settings/containers/cluster-sync-api';
+import { requestSsh } from '@/modules/settings/hooks/use-ssh';
 import { backupRequest } from '@/modules/system-backups/backup-api';
 import { settingsBundleDownloadInfo, settingsBundleRequest } from '@/modules/system-backups/settings-bundle-api';
 import { resetPasskeyOptions } from '@/modules/system-reset/reset-api';
@@ -42,6 +43,8 @@ const requests: [send: () => Promise<unknown>, request: string][] = [
   [() => hostRequest('packages'), 'GET /api/host-updates/packages - 210000 plain'],
   [() => hostRequest('packages/plan', { fullUpgrade: true }), 'POST /api/host-updates/packages/plan {"fullUpgrade":true} 310000 plain'],
   [() => hostRequest('apply', { planId: id }, signal), `POST /api/host-updates/apply {"planId":"${id}"} 135000 plain`],
+  [() => requestSsh(signal), 'GET /api/host-updates/ssh - 50000 strict'],
+  [() => requestSsh(signal, true), 'POST /api/host-updates/ssh {"enabled":true} 50000 strict'],
   [() => passkeyListOptions().queryFn(), 'GET /api/auth/passkeys - 20000 plain'],
   [
     () => updatePasskeyPolicy({ requireTotpAfterPasskey: true, password: 'p' }),

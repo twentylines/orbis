@@ -12,6 +12,8 @@ const aliases: Record<string, string> = {
   platform_access: 'server network address ip url link outside tailscale vpn',
   app_access: 'app addresses ip url link outside tailscale vpn',
   sign_in: 'who can sign in login accounts users security passkeys two factor authentication passwords guest dashboard',
+  ssh_status: 'remote terminal shell console login linux sign in',
+  ssh_access: 'remote terminal shell console login linux sign in turn on off enable disable',
   account_security: 'backup authentication policy',
   cluster: 'paired servers addresses url roles',
   task_alerts: 'notifications warnings errors failed tasks',

@@ -81,6 +81,8 @@ export const actions: Record<string, Action> = {
     description: 'Private Tailscale HTTPS URLs by app with readiness or the reason access is unavailable.',
   },
   network_change: read('/user-settings/network/:id'),
+  ssh_status: read('/host-updates/ssh'),
+  ssh_access: { ...post('/host-updates/ssh'), fields: { enabled: { type: 'boolean' } }, required: ['enabled'] },
   nearby_status: read('/nearby-discovery'),
   nearby_interfaces: read('/nearby-discovery/interfaces'),
   nearby_scan: post('/nearby-discovery/scan', '{interface} from nearby_interfaces'),
@@ -460,6 +462,7 @@ export const orbisActions: Record<string, Omit<Tool, 'access'>> = {
       }
       const verify: Record<string, { path: string; wanted: Input }> = {
         nearby_policy: { path: '/nearby-discovery', wanted: { enabled: data.enabled } },
+        ssh_access: { path: '/host-updates/ssh', wanted: { enabled: data.enabled } },
         change_channel: { path: '/system/orbis-release-channels', wanted: { current: data.channel } },
         set_account_security: {
           path: action.route,

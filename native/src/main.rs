@@ -265,6 +265,7 @@ fn main() -> ExitCode {
         Some("disk-check") => orbis::disk::check(arguments.get(1).map_or("", String::as_str)).map_err(Into::into),
         Some("app-data-work") => run_app_data(&arguments[1..]),
         Some("system-packages") => run_packages(arguments.get(1).map_or("", String::as_str)),
+        Some("screen") => orbis::screen::work(&arguments[1..]).map_err(Into::into),
         _ => return ExitCode::from(cli::main(&arguments) as u8),
     };
     match result {
