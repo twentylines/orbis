@@ -16,7 +16,7 @@ test('a measured zero is distinct from unsupported GPU utilisation and memory', 
   const actual = renderToStaticMarkup(<GpuReadings data={data} />);
   expect(actual).toContain('Example Radeon');
   expect(actual).toContain('0.0%');
-  expect(actual).toContain('1.0 KB / 4.0 KB');
+  expect(actual).toContain('1 KB of 4 KB');
   const unknown = { ...data, gpus: [{ ...data.gpus[0], utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null }] } as Extract<
     HostSensors,
     { available: true }

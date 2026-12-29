@@ -25,11 +25,10 @@
   --monitor-line: var(--desktop-line);
   --monitor-chosen: color-mix(in srgb, var(--desktop-accent) 17%, var(--desktop-content-fill));
 }
-.monitor-section-panels > .server-strip:has(+ .monitor-slot) {
+.monitor-section-panels > .server-strip {
   margin-bottom: 0;
 }
-.monitor-board,
-.monitor-slot {
+.monitor-board {
   color: var(--desktop-ink);
   font-variant-numeric: tabular-nums;
 }
@@ -57,9 +56,7 @@
     scale: 0.94;
   }
 }
-body[data-has-orbis-theme]
-  :is(.monitor-board, .monitor-slot)
-  :is(.monitor-hit, .monitor-pick, .monitor-row-face, .monitor-part, .monitor-act, .monitor-plain) {
+body[data-has-orbis-theme] .monitor-board :is(.monitor-hit, .monitor-pick, .monitor-row-face, .monitor-part, .monitor-act, .monitor-plain) {
   margin: 0;
   border: 0;
   box-shadow: none;
@@ -68,14 +65,14 @@ body[data-has-orbis-theme]
   text-align: start;
   cursor: pointer;
 }
-:is(.monitor-board, .monitor-slot) small {
+.monitor-board small {
   display: block;
   color: var(--desktop-muted);
   font-size: 0.8125rem;
   font-weight: 400;
   line-height: 18px;
 }
-:is(.monitor-board, .monitor-slot) [data-high]:is(b, small) {
+.monitor-board [data-high]:is(b, small) {
   color: var(--desktop-negative);
 }
 .monitor-off {
@@ -108,22 +105,6 @@ body[data-has-orbis-theme] .monitor-board .monitor-pick,
 .monitor-stack {
   display: grid;
   gap: 10px;
-}
-.monitor-slot {
-  height: 0;
-  opacity: 0;
-  transition:
-    height 560ms var(--monitor-soft),
-    margin 560ms var(--monitor-soft),
-    opacity 200ms ease;
-}
-.monitor-slot[data-open] {
-  height: 220px;
-  margin-top: 10px;
-  opacity: 1;
-}
-.monitor-slot:not([data-open]) {
-  overflow: hidden;
 }
 .monitor-tiles {
   position: relative;
@@ -172,7 +153,7 @@ body[data-has-orbis-theme] .monitor-board .monitor-hit {
 body[data-has-orbis-theme]
   .monitor-board
   :is(.monitor-hit, .monitor-pick, .monitor-row-face, .monitor-act, .monitor-plain, .monitor-wave):focus-visible,
-body[data-has-orbis-theme] .monitor-slot .monitor-wave:focus-visible {
+body[data-has-orbis-theme] .monitor-board .monitor-wave:focus-visible {
   outline: 2px solid var(--desktop-focus);
   outline-offset: -3px;
 }
@@ -273,7 +254,7 @@ body[data-has-orbis-theme] .monitor-slot .monitor-wave:focus-visible {
   border-radius: 0 0 20px 20px;
   touch-action: pan-y;
 }
-:is(.monitor-board, .monitor-slot) .monitor-wave > svg {
+.monitor-board .monitor-wave > svg {
   position: absolute;
   inset: 0;
   width: 100%;
@@ -724,7 +705,7 @@ body[data-has-orbis-theme] .monitor-board .monitor-pick[aria-pressed="true"] {
   white-space: nowrap;
 }
 .monitor-stack > .monitor-facts {
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(var(--facts), minmax(0, 1fr));
   gap: 10px;
 }
 .monitor-stack > .monitor-facts > div {
@@ -756,6 +737,15 @@ body[data-has-orbis-theme] .monitor-board .monitor-pick[aria-pressed="true"] {
 }
 .monitor-stack > .monitor-note {
   margin-top: 2px;
+}
+
+/* A graphics card */
+.monitor-gpu-chart {
+  position: relative;
+  height: 190px;
+}
+.monitor-gpu > .monitor-box-note {
+  padding-top: 4px;
 }
 
 /* The processor */
@@ -865,7 +855,7 @@ body[data-has-orbis-theme] .desktop-monitor .monitor-choices[data-small].orbis-s
     height: 34px;
   }
 }
-body[data-has-orbis-theme] :is(.monitor-board, .monitor-slot) .monitor-act {
+body[data-has-orbis-theme] .monitor-board .monitor-act {
   display: inline-flex;
   align-items: center;
   height: 34px;
@@ -1246,6 +1236,9 @@ body[data-has-orbis-theme] .monitor-drive-values.orbis-dialog-content > .modal-b
   .monitor-stack > .monitor-facts {
     grid-template-columns: 1fr 1fr;
   }
+  .monitor-stack > .monitor-facts > :first-child:nth-last-child(odd) {
+    grid-column: 1 / -1;
+  }
   .monitor-row-details > .monitor-facts {
     grid-template-columns: 1fr 1fr;
   }
@@ -1266,30 +1259,21 @@ body[data-has-orbis-theme] .monitor-drive-values.orbis-dialog-content > .modal-b
     display: none;
   }
 }
+:root[data-orbis-motion="reduced"] body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > .monitor-board,
+:root[data-orbis-motion="reduced"] body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > .monitor-board *,
 :root[data-orbis-motion="reduced"]
   body[data-has-orbis-theme]
   .desktop-monitor
   .monitor-section-panels.monitor-section-panels
-  > :is(.monitor-board, .monitor-slot),
-:root[data-orbis-motion="reduced"]
-  body[data-has-orbis-theme]
-  .desktop-monitor
-  .monitor-section-panels.monitor-section-panels
-  > :is(.monitor-board, .monitor-slot)
-  *,
-:root[data-orbis-motion="reduced"]
-  body[data-has-orbis-theme]
-  .desktop-monitor
-  .monitor-section-panels.monitor-section-panels
-  > :is(.monitor-board, .monitor-slot)
+  > .monitor-board
   *::after {
   animation: none;
   transition: none;
 }
 @media (prefers-reduced-motion: reduce) {
-  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot),
-  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot) *,
-  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot) *::after {
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > .monitor-board,
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > .monitor-board *,
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > .monitor-board *::after {
     animation: none;
     transition: none;
   }

@@ -5,8 +5,9 @@ import { usagePercent } from './system-readings';
 export const highUsagePercent = 90;
 export const highUsage = (value: number | null | undefined) => typeof value === 'number' && Number.isFinite(value) && value >= highUsagePercent;
 
-export function temperatureLimit(sensor: Pick<HostTemperature, 'chip' | 'label' | 'criticalCelsius'>) {
+export function temperatureLimit(sensor: Pick<HostTemperature, 'chip' | 'label' | 'criticalCelsius' | 'device'>) {
   if (sensor.criticalCelsius !== null && Number.isFinite(sensor.criticalCelsius) && sensor.criticalCelsius > 0) return sensor.criticalCelsius;
+  if (sensor.device) return 85;
   const name = `${sensor.chip} ${sensor.label}`;
   if (/nvme|drivetemp|sata|disk/i.test(name)) return 70;
   if (/coretemp|k10temp|zenpower|cpu[_ -]?thermal|\bcpu\b|package id|\btctl\b|\btdie\b|amdgpu|nouveau|nvidia|radeon/i.test(name)) return 85;

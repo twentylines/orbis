@@ -11,6 +11,8 @@ function number(value: unknown, minimum: number, maximum: number, integer = fals
   return value;
 }
 const text = (value: unknown) => hostName(value, 128);
+/** An older host service does not know this reading. */
+const known = <T>(value: unknown, read: (value: unknown) => T) => (value === null || value === undefined ? null : read(value));
 function status(value: unknown): HostSensorStatus {
   if (value !== 'available' && value !== 'fault' && value !== 'disabled' && value !== 'unavailable') throw new Error('Invalid sensor state');
   return value;
@@ -43,19 +45,22 @@ export function parseHostSensors(value: unknown, now = Date.now()): HostSensors 
       status: state,
       celsius,
       criticalCelsius: number(row.criticalCelsius, -273.15, 1000),
+      device: known(row.device, text),
     };
   });
   const fans = rows<HostFan>(data.fans, 'fan', (row) => {
     const state = status(row.status);
     const rpm = number(row.rpm, 0, 1_000_000, true);
     if ((state === 'available') !== (rpm !== null)) throw new Error('Inconsistent fan state');
-    return { id: row.id as string, label: text(row.label), chip: text(row.chip), status: state, rpm };
+    return { id: row.id as string, label: text(row.label), chip: text(row.chip), status: state, rpm, device: known(row.device, text) };
   });
   const gpus = rows<HostGpu>(data.gpus, 'gpu', (row) => {
     const memoryUsedBytes = number(row.memoryUsedBytes, 0, Number.MAX_SAFE_INTEGER, true);
     const memoryTotalBytes = number(row.memoryTotalBytes, 1, Number.MAX_SAFE_INTEGER, true);
     if (memoryUsedBytes !== null && memoryTotalBytes !== null && memoryUsedBytes > memoryTotalBytes) throw new Error('Invalid GPU memory');
     const utilizationPercent = number(row.utilizationPercent, 0, 100);
+    const reading = (value: unknown, maximum: number) => known(value, (found) => number(found, 0, maximum));
+    if (row.kind != null && row.kind !== 'dedicated' && row.kind !== 'integrated') throw new Error('Invalid kind of GPU');
     return {
       id: row.id as string,
       label: text(row.label),
@@ -64,7 +69,16 @@ export function parseHostSensors(value: unknown, now = Date.now()): HostSensors 
       utilizationPercent,
       memoryUsedBytes,
       memoryTotalBytes,
-      note: row.note === null || row.note === undefined ? null : hostName(row.note, 256),
+      note: known(row.note, (note) => hostName(note, 256)),
+      kind: row.kind ?? null,
+      driverVersion: known(row.driverVersion, text),
+      videoPercent: reading(row.videoPercent, 100),
+      celsius: reading(row.celsius, 1000),
+      watts: reading(row.watts, 10_000),
+      wattsLimit: reading(row.wattsLimit, 10_000),
+      clockMhz: reading(row.clockMhz, 100_000),
+      fanRpm: reading(row.fanRpm, 1_000_000),
+      fanPercent: reading(row.fanPercent, 100),
     };
   });
   const omitted = hostRecord(data.omitted);

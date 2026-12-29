@@ -2,8 +2,9 @@ import type { ReactNode } from 'react';
 import type { HostGpu, HostSensors } from '@runtipi/common/schemas';
 import { IconDeviceDesktopAnalytics } from '@tabler/icons-react';
 import { Link } from 'react-router';
+import { gpuDriver, gpuFacts } from './gpu';
 import './gpu-readings.css';
-import { statusBytes, usagePercent } from './system-readings';
+import { usagePercent } from './system-readings';
 
 export function GpuReadings({
   data,
@@ -54,15 +55,17 @@ export function GpuReadings({
           const utilisation = gpu.utilizationPercent;
           const reported = utilisation !== null && Number.isFinite(utilisation) && utilisation >= 0 && utilisation <= 100;
           const memory = usagePercent(gpu.memoryUsedBytes, gpu.memoryTotalBytes);
-          const showsMemory = !compact && gpu.memoryUsedBytes !== null;
+          const facts = compact
+            ? []
+            : [...(gpu.videoPercent == null ? [] : [['Video', `${gpu.videoPercent.toFixed(1)}%`] as const]), ...gpuFacts(gpu)];
           return (
             <article part="card" className="monitor-gpu-card" key={gpu.id}>
               <header>
                 <span className="monitor-resource-eyebrow">GPU {index + 1}</span>
                 <h3 part="card.title">{gpu.label}</h3>
-                {compact ? null : <p>{[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}</p>}
+                {compact ? null : <p>{gpuDriver(gpu) ?? 'Driver not reported'}</p>}
               </header>
-              {reported || showsMemory ? (
+              {reported || facts.length ? (
                 <dl part="facts" className="monitor-resource-facts">
                   {reported ? (
                     <div>
@@ -70,12 +73,12 @@ export function GpuReadings({
                       <dd part="facts.value">{utilisation.toFixed(1)}%</dd>
                     </div>
                   ) : null}
-                  {showsMemory ? (
-                    <div>
-                      <dt part="facts.name">GPU memory</dt>
-                      <dd part="facts.value">{`${statusBytes(gpu.memoryUsedBytes)} / ${statusBytes(gpu.memoryTotalBytes)}`}</dd>
+                  {facts.map(([name, value]) => (
+                    <div key={name}>
+                      <dt part="facts.name">{name}</dt>
+                      <dd part="facts.value">{value}</dd>
                     </div>
-                  ) : null}
+                  ))}
                 </dl>
               ) : null}
               {!compact && gpu.note ? (

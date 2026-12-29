@@ -90,7 +90,7 @@ export function About() {
   const sample = telemetry.isError ? undefined : telemetry.data;
   const devices = host.isError || !host.data?.available ? null : host.data;
   const graphics = sensors.isError || !sensors.data?.available ? null : sensors.data;
-  const gpuNames = [...new Set(graphics?.gpus?.map((gpu) => [gpu.vendor, gpu.label, gpu.driver].filter(Boolean).join(' · ')))];
+  const gpuNames = [...new Set(graphics?.gpus?.map((gpu) => gpu.label))];
   const loading = 'Reading…';
   const software = installedSoftware.isError ? undefined : installedSoftware.data;
   const hostSoftware = {

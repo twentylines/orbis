@@ -19,7 +19,7 @@ fn label(text: &str) -> Option<String> {
     }
 }
 
-fn field(path: &Path, name: &str) -> Option<String> {
+pub(super) fn field(path: &Path, name: &str) -> Option<String> {
     label(&sample::read(&path.join(name), 512).ok()?)
 }
 
@@ -38,7 +38,7 @@ fn model(sys: &Path) -> Option<String> {
 }
 
 /// "brcm,bcm2712" as people know it.
-fn part(name: &str) -> String {
+pub(super) fn part(name: &str) -> String {
     let (maker, chip) = name.split_once(',').unwrap_or(("", name));
     let maker = match maker {
         "arm" if chip.starts_with("cortex") || chip.starts_with("neoverse") => "",
@@ -205,6 +205,8 @@ fn processor(root: &Path) -> Option<String> {
 }
 
 struct Card {
+    /// Where it stands on the PCI bus.
+    place: String,
     /// The numbers of its maker, its chip and the version of that chip.
     id: [String; 3],
     /// What its own driver calls it.
@@ -212,7 +214,7 @@ struct Card {
 }
 
 /// "TU104 [GeForce RTX 2070 SUPER]" without the name of the chip.
-fn known(vendor: &str, name: &str) -> String {
+pub(super) fn known(vendor: &str, name: &str) -> String {
     let maker = match vendor {
         "10de" => "NVIDIA",
         "1002" => "AMD",
@@ -270,6 +272,7 @@ fn cards(root: &Path) -> Vec<Card> {
                     .filter(|name| !name.contains("Unknown"))
             });
             Some(Card {
+                place: place.file_name()?.to_str()?.to_owned(),
                 id: [
                     number(place, "vendor")?,
                     number(place, "device")?,
@@ -281,31 +284,37 @@ fn cards(root: &Path) -> Vec<Card> {
         .collect()
 }
 
-fn graphics(root: &Path) -> Vec<String> {
+/// Every graphics card on the PCI bus with its place and its name.
+pub(super) fn named_cards(root: &Path) -> Vec<(String, String)> {
     let cards = cards(root);
-    let mut names = Vec::new();
-    if !cards.is_empty() {
-        let mut own = String::new();
-        let packed: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cards.gz"));
-        let _ = flate2::read::GzDecoder::new(packed).read_to_string(&mut own);
-        let other = || {
-            [
-                "usr/share/hwdata/pci.ids",
-                "usr/share/misc/pci.ids",
-                "usr/share/pci.ids",
-            ]
-            .iter()
-            .find_map(|path| sample::read(&root.join(path), 8 << 20).ok())
-            .unwrap_or_default()
-        };
-        for Card { id, name } in cards {
-            let name = name
-                .or_else(|| listed(&id, &own))
-                .or_else(|| system(&id, &other()))
-                .unwrap_or_else(|| known(&id[0], &format!("graphics ({}:{})", id[0], id[1])));
-            names.push(name.trim().to_owned());
-        }
+    if cards.is_empty() {
+        return Vec::new();
     }
+    let mut own = String::new();
+    let packed: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/cards.gz"));
+    let _ = flate2::read::GzDecoder::new(packed).read_to_string(&mut own);
+    let other = || {
+        [
+            "usr/share/hwdata/pci.ids",
+            "usr/share/misc/pci.ids",
+            "usr/share/pci.ids",
+        ]
+        .iter()
+        .find_map(|path| sample::read(&root.join(path), 8 << 20).ok())
+        .unwrap_or_default()
+    };
+    let name = |Card { place, id, name }| {
+        let name = name
+            .or_else(|| listed(&id, &own))
+            .or_else(|| system(&id, &other()))
+            .unwrap_or_else(|| known(&id[0], &format!("graphics ({}:{})", id[0], id[1])));
+        (place, name.trim().to_owned())
+    };
+    cards.into_iter().map(name).collect()
+}
+
+fn graphics(root: &Path) -> Vec<String> {
+    let mut names: Vec<_> = named_cards(root).into_iter().map(|(_, name)| name).collect();
     let mut parts = BTreeSet::new();
     for entry in items(root.join("sys/class/drm")).take(128) {
         if entry

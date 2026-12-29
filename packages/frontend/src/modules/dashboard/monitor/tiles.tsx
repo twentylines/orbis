@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
+import { type CSSProperties, type KeyboardEvent, type ReactNode, useLayoutEffect, useRef, useState } from 'react';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 
 export type Rect = { left: number; top: number; width: number; height: number };
@@ -205,7 +205,7 @@ export function Choices<T extends string>({
 }
 
 export const Facts = ({ values }: { values: (readonly [string, ReactNode])[] }) => (
-  <dl className="monitor-facts">
+  <dl className="monitor-facts" style={{ '--facts': values.length } as CSSProperties}>
     {values.map(([name, value]) => (
       <div key={name}>
         <dt>{name}</dt>

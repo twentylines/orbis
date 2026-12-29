@@ -5,7 +5,7 @@ import { DisclosureIndicator } from '@/components/ui/DisclosureIndicator/Disclos
 import type { HostGpu, HostSensorStatus } from '@runtipi/common/schemas';
 import { memo, useRef } from 'react';
 import { useWindowVisible } from '@/desktop/window-visibility';
-import { formatBytes } from '@/lib/format-bytes';
+import { gpuDriver, gpuFacts } from './gpu';
 import './host-sensors.css';
 import { sensorOptions } from './use-system-health';
 import { highTemperature, temperatureLimit } from './system-health';
@@ -28,15 +28,14 @@ function SensorCoverage({ omitted, unavailable }: { omitted: number; unavailable
 }
 
 function GpuFacts({ gpu }: { gpu: HostGpu }) {
-  const facts = [
-    ['Activity', gpu.utilizationPercent, (value: number) => `${value.toFixed(1)}%`],
-    ['VRAM used', gpu.memoryUsedBytes, formatBytes],
-    ['VRAM capacity', gpu.memoryTotalBytes, formatBytes],
-  ] as const;
-  const known = facts.flatMap(([label, value, show]) => (value === null ? [] : [{ label, text: show(value) }]));
+  const known = [
+    ...(gpu.utilizationPercent === null ? [] : [['Activity', `${gpu.utilizationPercent.toFixed(1)}%`] as const]),
+    ...(gpu.videoPercent == null ? [] : [['Video', `${gpu.videoPercent.toFixed(1)}%`] as const]),
+    ...gpuFacts(gpu),
+  ];
   return known.length ? (
     <dl part="facts" className="host-gpu-facts">
-      {known.map(({ label, text }) => (
+      {known.map(([label, text]) => (
         <div key={label}>
           <dt part="facts.name">{label}</dt>
           <dd part="facts.value">{text}</dd>
@@ -178,8 +177,8 @@ export const HostSensorsView = memo(function HostSensorsView() {
                   {ready.gpus.map((gpu) => (
                     <article part="card" className="host-sensor-card" key={gpu.id} data-sensor-id={gpu.id}>
                       <h4 part="card.title">{gpu.label}</h4>
-                      <p className="host-sensor-chip" data-fallback={!gpu.vendor && !gpu.driver}>
-                        {[gpu.vendor, gpu.driver].filter(Boolean).join(' · ') || 'Driver not reported'}
+                      <p className="host-sensor-chip" data-fallback={!gpu.driver}>
+                        {gpuDriver(gpu) ?? 'Driver not reported'}
                       </p>
                       <GpuFacts gpu={gpu} />
                       {gpu.note ? (

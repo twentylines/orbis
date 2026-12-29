@@ -2,15 +2,16 @@ import { IconCpu } from '@tabler/icons-react';
 import type { HostGpu, HostSensors } from '@runtipi/common/schemas';
 import { chipName } from '@/desktop/server-cards';
 import { hostCpuPercent } from '@/desktop/telemetry';
+import { gpuDriver, gpuFacts } from '../components/gpu';
 import { usagePercent } from '../components/system-readings';
 import { highUsage } from '../components/system-health';
 import { ChartPane, RangeChoices } from './chart';
 import { CoreGraphs, processors } from './processors';
-import { type Board, degrees, highest, size, speed, useDeviceRecorded, useRange, whole } from './readings';
+import { type Board, highest, size, speed, useDeviceRecorded, useRange, whole } from './readings';
 import { Shape } from './icons';
 import { NetworkChart, UseChart, usedMemory } from './resource-charts';
 import { Amount, Facts, GrowRows, type GrowTile, Meter, Picks, Value } from './tiles';
-import { sensorTrail, sensorView } from './trails';
+import { sensorTrail, sensorView, videoOf } from './trails';
 import { accent, quiet, Wave } from './wave';
 
 export const resources = ['cpu', 'memory', 'network', 'storage', 'gpu'] as const;
@@ -242,50 +243,41 @@ function Storage({ board }: { board: Board }) {
   );
 }
 
-export function gpuHeat(sensors: HostSensors | undefined) {
-  if (!sensors?.available) return null;
-  const known = sensors.temperatures.filter(
-    ({ chip, label, celsius }) => celsius !== null && /amdgpu|nouveau|nvidia|radeon/i.test(`${chip} ${label}`),
-  );
-  return known.sort((left, right) => (right.celsius ?? 0) - (left.celsius ?? 0))[0] ?? null;
-}
-
 function Graphics({ board, gpus }: { board: Board; gpus: HostGpu[] }) {
   const { data } = board.sensors;
-  const heat = gpuHeat(data);
   return gpus.map((gpu) => {
-    const points = sensorTrail(board.sensorPath, data, gpu.id);
+    const use = sensorTrail(board.sensorPath, data, gpu.id);
+    const facts = gpuFacts(gpu);
+    const video = gpu.videoPercent == null ? [] : sensorTrail(board.sensorPath, data, videoOf(gpu.id));
+    const note = gpu.utilizationPercent === null ? (gpu.note ?? 'The driver does not report how busy it is.') : null;
     return (
       <div key={gpu.id} className="monitor-stack">
-        <section className="monitor-box" data-chart>
-          <ChartPane
-            id={gpu.id}
-            label={gpu.label}
-            series={[
-              {
-                key: 'gpu',
-                label: gpus.length > 1 ? gpu.label : 'Graphics',
-                color: accent,
-                fill: true,
-                points,
-                text: whole,
-                now: gpu.utilizationPercent,
-              },
-            ]}
-            view={sensorView(points)}
-            max={100}
-            empty={gpu.note ?? 'The driver does not report how busy it is'}
-            trouble={points.length === 1 ? 'First reading' : null}
-          />
+        <section className="monitor-box monitor-gpu">
+          <header className="monitor-box-head">
+            <h3>{gpu.label}</h3>
+            {gpu.kind === 'integrated' ? <small>Inside the processor</small> : null}
+            {gpu.driver ? <small>{gpuDriver(gpu)}</small> : null}
+            {gpu.note && !note ? <small>{gpu.note.replace(/\.$/, '')}</small> : null}
+          </header>
+          {note ? (
+            <p className="monitor-box-note">{note}</p>
+          ) : (
+            <div className="monitor-gpu-chart">
+              <ChartPane
+                id={gpu.id}
+                label={gpu.label}
+                series={[
+                  { key: 'gpu', label: 'In use', color: accent, fill: true, points: use, text: whole, now: gpu.utilizationPercent },
+                  ...(video.length ? [{ key: 'video', label: 'Video', color: quiet, points: video, text: whole, now: gpu.videoPercent }] : []),
+                ]}
+                view={sensorView(use)}
+                max={100}
+                trouble={use.length === 1 ? 'First reading' : null}
+              />
+            </div>
+          )}
         </section>
-        <Facts
-          values={[
-            ['Model', gpu.label],
-            ['Memory used', size(gpu.memoryUsedBytes)],
-            ['Memory', size(gpu.memoryTotalBytes)],
-            heat && gpus.length === 1 ? ['Temperature', degrees(heat.celsius)] : ['Driver', gpu.driver ?? '–'],
-          ]}
-        />
+        {facts.length ? <Facts values={facts} /> : null}
       </div>
     );
   });
@@ -301,6 +293,8 @@ export function Performance({ board, resource, onResource }: { board: Board; res
   const main = (ready?.filesystems.length ? ready.filesystems : sample?.filesystems)?.find(({ mount }) => mount === '/') ?? sample?.filesystems[0];
   const space = usagePercent(main?.usedBytes ?? null, main?.sizeBytes ?? null);
   const cpu = hostCpuPercent(sample?.cpu);
+  const uses = gpus.flatMap(({ utilizationPercent }) => utilizationPercent ?? []);
+  const busiest = uses.length ? Math.max(...uses) : null;
   return (
     <>
       <Picks label="What to watch" value={shown} onChange={(key) => onResource(key as Resource)}>
@@ -309,9 +303,7 @@ export function Performance({ board, resource, onResource }: { board: Board; res
           { key: 'memory', name: 'Memory', detail: whole(memoryUse), alarm: highUsage(memoryUse), icon: <Shape name="memory" /> },
           { key: 'network', name: 'Network', detail: speed(network?.rxBytesPerSecond), icon: <Shape name="network" /> },
           { key: 'storage', name: 'Storage', detail: whole(space), alarm: highUsage(space), icon: <Shape name="drive" /> },
-          ...(gpus.length || shown === 'gpu'
-            ? [{ key: 'gpu', name: 'Graphics', detail: whole(gpus[0]?.utilizationPercent), icon: <Shape name="graphics" /> }]
-            : []),
+          ...(gpus.length || shown === 'gpu' ? [{ key: 'gpu', name: 'Graphics', detail: whole(busiest), icon: <Shape name="graphics" /> }] : []),
         ]}
       </Picks>
       <div key={shown} className="monitor-stack">

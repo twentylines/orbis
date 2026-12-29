@@ -95,7 +95,22 @@ describe('selected host sensor contract', () => {
     expect(parseHostSensors({ ...sample(), gpus: [nvidia] })).toMatchObject({ gpus: [nvidia] });
     const asleep = { ...nvidia, utilizationPercent: null, memoryUsedBytes: null, memoryTotalBytes: null, note: 'Asleep to save power.' };
     expect(parseHostSensors({ ...sample(), gpus: [asleep] })).toMatchObject({ gpus: [asleep] });
-    expect(parseHostSensors(sample())).toMatchObject({ gpus: [{ note: null }] });
+    expect(parseHostSensors(sample())).toMatchObject({ gpus: [{ note: null, kind: null, watts: null, videoPercent: null }] });
+    const full = {
+      ...nvidia,
+      kind: 'dedicated',
+      driverVersion: '620.85.02',
+      videoPercent: 19,
+      celsius: 41,
+      watts: 41.5,
+      wattsLimit: 215,
+      clockMhz: 1605,
+      fanRpm: null,
+      fanPercent: 20,
+    };
+    expect(parseHostSensors({ ...sample(), gpus: [full] })).toMatchObject({ gpus: [full] });
+    expect(() => parseHostSensors({ ...sample(), gpus: [{ ...full, videoPercent: 101 }] })).toThrow();
+    expect(() => parseHostSensors({ ...sample(), gpus: [{ ...full, kind: 'other' }] })).toThrow();
     expect(() => parseHostSensors({ ...sample(), gpus: [{ ...asleep, note: 'two\nlines' }] })).toThrow();
   });
 

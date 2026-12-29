@@ -22,11 +22,15 @@ export const coreTrail = (path: string, sample: Telemetry | undefined) => {
   return sample ? appendProcessorSample(before, sample) : before;
 };
 
+/** The parts of a graphics card for video have a line of their own. */
+export const videoOf = (id: string) => `${id} video`;
+
 type Sensors = Extract<HostSensors, { available: true }>;
 const all = ({ temperatures, fans, gpus }: Sensors) => [
   ...temperatures.map(({ id, celsius }) => [id, celsius] as const),
   ...fans.map(({ id, rpm }) => [id, rpm] as const),
   ...gpus.map(({ id, utilizationPercent }) => [id, percentReading(utilizationPercent)] as const),
+  ...gpus.flatMap(({ id, videoPercent }) => (videoPercent == null ? [] : [[videoOf(id), percentReading(videoPercent)] as const])),
 ];
 const sensorGapMs = 45_000;
 /** A line starts anew after a pause, because nothing is known of what was in between. */
