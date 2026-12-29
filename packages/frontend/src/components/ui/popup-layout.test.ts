@@ -25,3 +25,8 @@ it('cuts long app names in the Home drawer and in recent operations instead of l
   const list = rules('src/modules/dashboard/pages/dashboard.css').find(({ selector }) => selector.startsWith('.workspace-recent-tasks,'));
   expect(list?.body).toMatch(/grid-template-columns:\s*minmax\(0, 1fr\)/);
 });
+
+it('styles the menus of Sentinel, which loads nothing of the dashboard', () => {
+  const page = readFileSync('recovery/recovery.css', 'utf8');
+  expect(page).toContain('components/ui/dropdown.css');
+});

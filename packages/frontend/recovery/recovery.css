@@ -1,3 +1,4 @@
+@import "../src/components/ui/dropdown.css";
 @font-face {
   font-family: "Source Sans 3";
   src: url("../public/fonts/source-sans-3-variable.woff2") format("woff2");
