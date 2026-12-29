@@ -18,6 +18,9 @@ test('a delayed sensor sample retains the valid package temperature and retries 
   expect(sensorRefreshInterval(data)).toBe(2000);
   expect(sensorRefreshInterval({ ...data, stale: false } as HostSensors)).toBe(10_000);
   expect(sensorRefreshInterval({ available: false, reason: 'Collecting sensor readings.' })).toBe(2000);
+  const board = { chip: 'asusec', label: 'CPU Package', celsius: 60, status: 'available' };
+  const own = { chip: 'k10temp', label: 'Tctl', celsius: 58, status: 'available', criticalCelsius: 95 };
+  expect(cpuTemperature({ available: true, temperatures: [board, own] } as never)).toEqual(own as never);
   expect(cpuTemperature({ available: false, reason: 'Not supported' })).toBeNull();
 });
 const network = (name: string, rx: number, speed: number | null = 1000) => ({

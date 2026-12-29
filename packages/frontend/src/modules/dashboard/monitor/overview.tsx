@@ -1,6 +1,5 @@
 import { useState } from 'react';
 import { cpuTemperature } from '../components/system-readings';
-import { temperatureLimit } from '../components/system-health';
 import { RangeChoices } from './chart';
 import { CoreBars, processors, SmallBars } from './processors';
 import { type Board, degrees, highest, limitOf, speed, uptimeParts, useNetworkRecorded, useRange, useSteady, warm } from './readings';
@@ -22,7 +21,7 @@ export function Overview({ board }: { board: Board }) {
   const [range, onRange] = useRange();
   const { download, upload, view, trouble } = useNetworkRecorded(range, board);
   const sensor = cpuTemperature(sensors.data);
-  const limit = sensor ? temperatureLimit(sensor) : null;
+  const limit = limitOf(sensor)?.value;
   const heat = sensorTrail(sensorPath, sensors.data, sensor?.id);
   const hot = warm(sensor);
   const cores = processors(sample);
@@ -72,7 +71,7 @@ export function Overview({ board }: { board: Board }) {
           </span>
           {sensor ? (
             <>
-              <Arc percent={limit && sensor.celsius !== null ? (sensor.celsius / limit) * 100 : null} high={hot}>
+              <Arc percent={sensor.celsius === null ? null : (sensor.celsius / (limit ?? 100)) * 100} high={hot}>
                 {limitOf(sensor)?.label ?? ''}
               </Arc>
               <Wave

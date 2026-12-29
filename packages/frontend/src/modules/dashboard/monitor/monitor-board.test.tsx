@@ -6,7 +6,7 @@ import type { Telemetry } from '@/desktop/telemetry';
 import { heatOf } from './drives';
 import { boardPlace, boardSections } from './monitor-board';
 import { columnsFor, grouped, processors } from './processors';
-import { uptimeParts, viewOf } from './readings';
+import { limitOf, uptimeParts, viewOf, warm } from './readings';
 import { sensorNames } from './sensors';
 import { rowsOf, tileRects } from './tiles';
 import { keepSensors, sensorTrail, sensorView } from './trails';
@@ -198,6 +198,14 @@ test('a graphics card shows only what its driver tells', () => {
     ['Clock', '1.55 GHz'],
     ['Fan', '900 rpm'],
   ]);
+});
+
+test('a limit is only shown when the hardware states one', () => {
+  const sensor = { chip: 'k10temp', label: 'Tctl', celsius: 82, criticalCelsius: null } as HostTemperature;
+  expect(limitOf(sensor)).toBeUndefined();
+  expect(limitOf({ ...sensor, criticalCelsius: 95 })).toEqual({ value: 95, label: 'limit 95 °C' });
+  expect(warm(sensor)).toBe(true);
+  expect(warm({ ...sensor, criticalCelsius: 95 })).toBe(false);
 });
 
 test('sensor lines follow the sensor, not its place, and skip old readings', () => {

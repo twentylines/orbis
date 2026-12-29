@@ -1,7 +1,6 @@
 import type { HostFan, HostSensors, HostTemperature } from '@runtipi/common/schemas';
 import { usagePercent } from '../components/system-readings';
 import { gpuMemory, shortGpu } from '../components/gpu';
-import { temperatureLimit } from '../components/system-health';
 import { type Board, degrees, limitOf, size, warm, whole } from './readings';
 import { Shape } from './icons';
 import { Amount, GrowRows, type GrowTile, Meter, Value } from './tiles';
@@ -109,7 +108,7 @@ function Readings({ board, data, late }: { board: Board; data: Extract<HostSenso
     );
   };
   const warmth = heats.map((sensor): GrowTile => {
-    const limit = temperatureLimit(sensor);
+    const limit = limitOf(sensor)?.value;
     const hot = warm(sensor);
     return {
       key: sensor.id,

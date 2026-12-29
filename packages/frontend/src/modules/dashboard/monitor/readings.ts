@@ -133,9 +133,10 @@ export function warm(sensor: HostTemperature | null | undefined) {
   const limit = sensor ? temperatureLimit(sensor) : null;
   return limit !== null && sensor?.celsius != null && sensor.celsius >= limit - 5;
 }
+/** Where the hardware slows down or stops. Nothing stands here when neither it nor its maker says so. */
 export function limitOf(sensor: HostTemperature | null | undefined) {
-  const value = sensor ? temperatureLimit(sensor) : null;
-  return value === null ? undefined : { value, label: `limit ${Math.round(value)} °C` };
+  const value = sensor?.criticalCelsius ?? null;
+  return value === null || value <= 0 ? undefined : { value, label: `limit ${Math.round(value)} °C` };
 }
 
 /** Keeps a reading that only wavers, so that words made of it do not change every second. */

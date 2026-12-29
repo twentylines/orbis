@@ -15,8 +15,10 @@ export function cpuTemperature(data?: HostSensors) {
   );
   return (
     readings.sort((left, right) => {
-      const packageSensor = (label: string) => /package|\btctl\b|\btdie\b/i.test(label);
-      return Number(packageSensor(right.label)) - Number(packageSensor(left.label)) || (right.celsius ?? 0) - (left.celsius ?? 0);
+      // A board often measures the processor as well, but only its own sensor knows its limit.
+      const rank = ({ chip, label }: typeof left) =>
+        Number(/package|\btctl\b|\btdie\b/i.test(label)) * 2 + Number(/coretemp|k10temp|zenpower/i.test(chip));
+      return rank(right) - rank(left) || (right.celsius ?? 0) - (left.celsius ?? 0);
     })[0] ?? null
   );
 }

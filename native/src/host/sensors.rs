@@ -1,10 +1,10 @@
 //! Temperatures, fans and graphics cards. Reads fixed files and never writes to a device.
 
 use std::cell::Cell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use serde_json::{Value, json};
@@ -15,6 +15,7 @@ use super::sample::{self, Latest, SAFE, Sample};
 use crate::command::{last_words, output};
 
 mod graphics;
+mod limits;
 use graphics::Graphics;
 
 const SHOWN: usize = 32;
@@ -33,6 +34,10 @@ pub struct Sensors {
     nvidia: Arc<Sample>,
     /// The cards on the PCI bus with their names, which takes a long list to find out.
     names: Mutex<Vec<(String, String)>>,
+    /// Where older cards of NVIDIA slow down.
+    limits: Arc<OnceLock<HashMap<String, f64>>>,
+    /// Where the processor slows down, if it does not tell it itself.
+    processor: OnceLock<Option<f64>>,
 }
 
 struct Scan<'a> {
@@ -206,7 +211,7 @@ fn suspended(state: &str) -> bool {
 }
 
 /// Asks the driver's own tool. The driver's library cannot be used from a static program.
-fn ask(tool: &str, places: &str) -> Value {
+fn ask(tool: &str, places: &str, known: &OnceLock<HashMap<String, f64>>) -> Value {
     let query = |more: &str| {
         let fields = format!(
             "--query-gpu=pci.bus_id,utilization.gpu,memory.used,memory.total,temperature.gpu,name,driver_version,\
@@ -219,11 +224,22 @@ fn ask(tool: &str, places: &str) -> Value {
             ANSWER,
         )
     };
-    let answer = match query(",utilization.encoder,utilization.decoder") {
-        // An older tool answers nothing at all when it does not know one of the fields.
-        Ok(answer) if String::from_utf8_lossy(&answer.text).contains("not a valid field") => query(""),
-        answer => answer,
-    };
+    // An older tool answers nothing at all when it does not know one of the fields.
+    let video = ",utilization.encoder,utilization.decoder";
+    let tries = [
+        (1, format!(",temperature.gpu.tlimit{video}")),
+        (0, video.to_owned()),
+        (0, String::new()),
+    ];
+    let mut first = 0;
+    let mut answer = Err(io::ErrorKind::NotFound.into());
+    for (more, fields) in tries {
+        first = more;
+        answer = query(&fields);
+        if !matches!(&answer, Ok(answer) if String::from_utf8_lossy(&answer.text).contains("not a valid field")) {
+            break;
+        }
+    }
     let answer = match answer {
         Ok(answer) => answer,
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -248,27 +264,37 @@ fn ask(tool: &str, places: &str) -> Value {
             most,
             fan,
             clock,
-            ref video @ ..,
+            ref more @ ..,
         ] = fields[..]
         else {
             continue;
         };
-        // The tool writes more zeros in front of the place than the kernel.
-        let Some((zeros, place)) = place.split_once(':') else {
-            continue;
-        };
-        let Ok(domain) = u32::from_str_radix(zeros, 16) else {
-            continue;
-        };
+        let Some(place) = limits::place(place) else { continue };
+        let (left, video) = more.split_at(first.min(more.len()));
         let number = |text: &str, high: f64| text.parse::<f64>().ok().filter(|value| (0.0..=high).contains(value));
         let bytes = |text: &str| number(text, SAFE as f64 / MIB).map(|size| (size * MIB) as u64);
         let total = bytes(total).filter(|total| *total > 0);
         let used = bytes(used).filter(|used| total.is_none_or(|total| *used <= total));
         let named =
             |text: &str| Some(sample::line(text, 128)).filter(|text| !text.is_empty() && !text.starts_with('['));
+        let heat = number(heat, 200.0);
+        // A newer card tells how many whole degrees are left until it slows down.
+        let left = left.first().and_then(|left| left.parse::<f64>().ok());
+        let limit = heat.and_then(|heat| {
+            if let Some(left) = left {
+                return Some((heat + left).ceil());
+            }
+            let known = known.get_or_init(|| {
+                output(tool, &["-q", "-d", "TEMPERATURE"], 256 << 10, ANSWER)
+                    .map(|answer| limits::reported(&String::from_utf8_lossy(&answer.text)))
+                    .unwrap_or_default()
+            });
+            known.get(&place).copied()
+        });
         let mut row = json!({
+            "limitCelsius": limit.filter(|limit| (50.0..=150.0).contains(limit)),
             "utilizationPercent": number(busy, 100.0), "memoryUsedBytes": used, "memoryTotalBytes": total,
-            "celsius": number(heat, 200.0), "driverVersion": named(version),
+            "celsius": heat, "driverVersion": named(version),
             "watts": number(watts, 10_000.0), "wattsLimit": number(most, 10_000.0).filter(|most| *most > 0.0),
             "fanPercent": number(fan, 100.0), "clockMhz": number(clock, 100_000.0),
             "videoPercent": video.iter().filter_map(|text| number(text, 100.0)).reduce(f64::max),
@@ -276,7 +302,7 @@ fn ask(tool: &str, places: &str) -> Value {
         if let Some(name) = named(name) {
             row["label"] = hardware::known("10de", &name).into();
         }
-        rows.insert(format!("{domain:04x}:{}", place.to_ascii_lowercase()), row);
+        rows.insert(place, row);
     }
     if !rows.is_empty() {
         return rows.into();
@@ -300,6 +326,8 @@ impl Sensors {
             sample: Arc::default(),
             nvidia: Arc::default(),
             names: Mutex::default(),
+            limits: Arc::default(),
+            processor: OnceLock::new(),
         })
     }
 
@@ -341,9 +369,10 @@ impl Sensors {
             Arc::new("Not read, so that another NVIDIA card can stay asleep.".into())
         } else {
             let places: Vec<&str> = cards.nvidia.iter().map(|(_, place)| place.as_str()).collect();
-            let (tool, places) = (self.tool.clone(), places.join(","));
+            let (tool, places, limits) = (self.tool.clone(), places.join(","), Arc::clone(&self.limits));
             let since = Instant::now();
-            self.nvidia.renew(Duration::ZERO, move || Ok(ask(&tool, &places)));
+            self.nvidia
+                .renew(Duration::ZERO, move || Ok(ask(&tool, &places, &limits)));
             match self.nvidia.latest(ANSWER + Duration::from_secs(1)) {
                 Latest::Taken {
                     value,
@@ -388,6 +417,14 @@ impl Sensors {
         if scan.cards(&mut cards).is_err() {
             unavailable.push("gpus");
         }
+        let silent = |sensor: &&mut Value| sensor["chip"] == "k10temp" && sensor["criticalCelsius"].is_null();
+        for sensor in temperatures.rows.iter_mut().filter(silent) {
+            let limit = self.processor.get_or_init(|| {
+                let root = self.sys.parent().unwrap_or(&self.sys);
+                limits::processor(&sample::read(&root.join("proc/cpuinfo"), 4 << 20).ok()?)
+            });
+            sensor["criticalCelsius"] = json!(limit);
+        }
         self.name(&scan, &mut cards);
         cards.watched();
         self.ask_nvidia(&mut cards);
@@ -400,7 +437,7 @@ impl Sensors {
             if card["driver"] == "nvidia" && heat.is_number() && temperatures.room(&own) {
                 temperatures.rows.push(json!({
                     "id": own, "label": "GPU", "chip": card["label"], "status": "available",
-                    "celsius": heat, "criticalCelsius": null, "device": card["label"],
+                    "celsius": heat, "criticalCelsius": card["limitCelsius"], "device": card["label"],
                 }));
             }
             for sensor in temperatures.rows.iter_mut().chain(&mut fans.rows) {
@@ -476,6 +513,8 @@ mod tests {
                 sample: Arc::default(),
                 nvidia: Arc::default(),
                 names: Mutex::default(),
+                limits: Arc::default(),
+                processor: OnceLock::new(),
             })
         }
     }
@@ -487,7 +526,7 @@ mod tests {
         machine.card("card2", "nvidia", "active");
         std::fs::remove_file(machine.0.join("sys/class/drm/card2/device")).unwrap();
         let known = "echo \"$@\" > \"$0.asked\"
-            echo '00000000:01:00.0, 7, 3054, 16303, 61, NVIDIA GeForce RTX 5080, 620.85.02, 25.5, 360.00, 30, 1552, 0, 42'
+            echo '00000000:01:00.0, 7, 3054, 16303, 61, NVIDIA GeForce RTX 5080, 620.85.02, 25.5, 360.00, 30, 1552, 27, 0, 42'
             echo '00000000:02:00.0, [N/A], [N/A], [N/A], [N/A], Tesla K80, [N/A], [N/A], [N/A], [N/A], [N/A]'";
         let value = machine.tool(known).collect();
         let cards = value["gpus"].as_array().unwrap();
@@ -534,6 +573,7 @@ mod tests {
             (&json!(61.0), &cards[0]["label"])
         );
         let asked = std::fs::read_to_string(machine.0.join("nvidia-smi.asked")).unwrap();
+        assert_eq!(heat[0]["criticalCelsius"], 88.0);
         assert!(asked.trim().ends_with("-i 0000:01:00.0,0000:02:00.0"), "{asked}");
     }
 
@@ -552,10 +592,44 @@ mod tests {
     }
 
     #[test]
+    fn a_limit_comes_from_the_hardware_or_its_maker() {
+        let report =
+            "GPU 00000000:01:00.0\n    Temperature\n        GPU Max Operating T.Limit Temp Specification   : 0 C
+GPU 00000000:08:00.0\n    Temperature\n        GPU Current Temp   : 32.94 C\n        GPU Slowdown Temp  : 92 C
+        GPU Max Operating Temp   : 88 C\n        Memory Max Operating Temp   : N/A\n";
+        assert_eq!(
+            limits::reported(report),
+            HashMap::from([("0000:08:00.0".to_owned(), 88.0)])
+        );
+        for (name, limit) in [
+            ("Ryzen 7 9800X3D 8-Core Processor", Some(95.0)),
+            ("Ryzen 9 7950X 16-Core Processor", Some(95.0)),
+            ("Ryzen 7 7800X3D 8-Core Processor", Some(89.0)),
+            ("Ryzen 9 9955HX 16-Core Processor", None),
+            ("Ryzen 7 7840U w/ Radeon 780M Graphics", None),
+            ("Ryzen 7 5800X 8-Core Processor", None),
+            ("Ryzen AI 9 HX 370 w/ Radeon 890M", None),
+            ("EPYC 7543 32-Core Processor", None),
+        ] {
+            let list = format!("processor\t: 0\nmodel name\t: AMD {name}\n");
+            assert_eq!(limits::processor(&list), limit, "{name}");
+        }
+        let machine = Machine::new();
+        machine.write("class/hwmon/hwmon0/name", "k10temp");
+        machine.write("class/hwmon/hwmon0/temp1_input", "45250");
+        machine.write(
+            "../proc/cpuinfo",
+            "model name\t: AMD Ryzen 7 9800X3D 8-Core Processor\n",
+        );
+        let value = machine.sensors("nvidia-smi").collect();
+        assert_eq!(value["temperatures"][0]["criticalCelsius"], 95.0);
+    }
+
+    #[test]
     fn an_older_tool_of_nvidia_is_asked_without_the_newer_fields() {
         let machine = Machine::new();
         machine.card("card1", "nvidia", "active");
-        let old = "case \"$1\" in *encoder*) echo 'Field \"utilization.encoder\" is not a valid field to query.'; exit 2;; esac
+        let old = "case \"$1\" in -q) printf 'GPU 00000000:01:00.0\\n  GPU Max Operating Temp : 90 C\\n'; exit;; *encoder*) echo 'Field \"utilization.encoder\" is not a valid field to query.'; exit 2;; esac
             echo '00000000:01:00.0, 7, 3054, 16303, 61, GeForce GTX 1060, 470.1, 25, 120, 30, 900'";
         let value = machine.tool(old).collect();
         let card = &value["gpus"][0];
@@ -564,6 +638,7 @@ mod tests {
             (&json!("NVIDIA GeForce GTX 1060"), &Value::Null)
         );
         assert_eq!((&card["watts"], &card["videoPercent"]), (&json!(25.0), &Value::Null));
+        assert_eq!(value["temperatures"][0]["criticalCelsius"], 90.0);
     }
 
     #[test]
@@ -788,7 +863,8 @@ mod tests {
     #[test]
     #[ignore = "reads the hardware of this machine"]
     fn this_machine() {
-        println!("{:#}", Sensors::new("/sys").collect()["gpus"]);
+        let value = Sensors::new("/sys").collect();
+        println!("{:#}\n{}", value["gpus"], value["temperatures"]);
     }
 
     #[test]
