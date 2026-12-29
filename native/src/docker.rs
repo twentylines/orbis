@@ -53,6 +53,11 @@ impl Container {
     }
 }
 
+/// Docker asks systemd for a place for every container, and systemd hangs up while the system updates it.
+fn lost_systemd(message: &str) -> bool {
+    message.contains("unable to start unit")
+}
+
 /// The port that kept a container from starting, in the words of every Docker since version 20.
 fn taken_port(message: &str) -> Option<u16> {
     if !["address already in use", "port is already allocated"]
@@ -191,22 +196,30 @@ impl Docker {
     }
 
     pub fn start(&self, id: &str) -> io::Result<()> {
-        self.act("POST", &format!("/containers/{id}/start"), 60)
+        self.insist(id, lost_systemd)
     }
 
-    /// Afterwards it runs and reaches Docker, even if it ran before.
-    pub fn revive(&self, id: &str) -> io::Result<()> {
-        let mut result = self.start(id);
-        // Whatever used the port may just be ending, like the program or container that had it before, and the network of
-        // this server may just be starting.
+    /// Starts it, and tries again while what stands in the way is about to pass.
+    fn insist(&self, id: &str, passes: impl Fn(&str) -> bool) -> io::Result<()> {
+        let start = || self.act("POST", &format!("/containers/{id}/start"), 60);
+        let mut result = start();
         for _ in 0..PORT_WAIT {
-            let passes = |text: &str| taken_port(text).is_some() || lost_address(text);
             if !matches!(&result, Err(error) if passes(&error.to_string())) {
                 break;
             }
             std::thread::sleep(Duration::from_millis(500));
-            result = self.start(id);
+            result = start();
         }
+        result
+    }
+
+    /// Afterwards it runs and reaches Docker, even if it ran before.
+    pub fn revive(&self, id: &str) -> io::Result<()> {
+        // Whatever used the port may just be ending, like the program or container that had it before, and the network of
+        // this server may just be starting.
+        let result = self.insist(id, |text| {
+            lost_systemd(text) || taken_port(text).is_some() || lost_address(text)
+        });
         result.map_err(|error| self.explained(error))?;
         self.reconnect(id, 30)
     }
@@ -595,6 +608,25 @@ fn reason(log: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_start_waits_for_systemd_but_not_for_other_problems() {
+        let root = crate::fake::Folder::new("unit");
+        let fake = crate::fake::Fake::whole(&root);
+        let id = fake.add("one", &json!({ "Image": "one:1" }));
+        fake.refuse(&id, "the disk is full");
+        fake.docker().start(&id).unwrap_err();
+        assert_eq!(fake.took().iter().filter(|call| call.starts_with("start")).count(), 1);
+        fake.refuse(&id, "unable to start unit \"docker-1.scope\": Remote peer disconnected");
+        let later = fake.clone();
+        let back = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            later.refused.lock().unwrap().clear();
+        });
+        fake.docker().start(&id).unwrap();
+        back.join().unwrap();
+        assert!(fake.runs("one"));
+    }
 
     #[test]
     fn a_socket_docker_replaced_is_recognised() {
