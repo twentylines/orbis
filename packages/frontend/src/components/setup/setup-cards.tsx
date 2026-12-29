@@ -398,7 +398,7 @@ export function SetupCards({
       picture: user ? <span className="setup-letter">{[...user][0]?.toUpperCase()}</span> : null,
       text: user ? (
         <>
-          I’m <em>{user}.</em>
+          I’m <em>{user.replace('@', '@\u200b')}.</em>
         </>
       ) : (
         <>
