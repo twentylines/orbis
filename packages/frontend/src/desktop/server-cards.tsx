@@ -14,6 +14,8 @@ import { ServerStrip } from './server-strip';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from './telemetry';
 import { useWindowVisible } from './window-visibility';
 
+export type ServerReading = 'cpu' | 'memory' | 'storage' | 'network';
+
 const readPath = (server: { id: string; local?: boolean }, resource: 'telemetry' | 'host-telemetry') =>
   server.local ? `/api/system/${resource}` : `/api/cluster/servers/${encodeURIComponent(server.id)}/read/${resource}`;
 
@@ -25,17 +27,29 @@ function readingsOf(sample: Telemetry | undefined, host: HostTelemetry | undefin
   const disk = (host?.available ? host.filesystems.find(root) : undefined) ?? sample?.filesystems?.find(root) ?? sample?.filesystems?.[0];
   const amount = (part: number | null | undefined, whole: number | null | undefined) =>
     part != null && whole ? `${bytes(part)} of ${bytes(whole)}` : '';
-  const cpu = sample ? hostCpuPercent(sample.cpu) : null;
+  const cpu = sample?.cpu ? hostCpuPercent(sample.cpu) : null;
   const network = sample?.network ? statusNetwork(host, sample) : null;
   return {
     meters: [
-      { label: 'CPU', value: cpu, detail: cpu === null ? '' : 'Total use' },
-      { label: 'Memory', value: usagePercent(used, totalBytes), detail: amount(used, totalBytes) },
-      { label: 'Storage', value: usagePercent(disk?.usedBytes ?? null, disk?.sizeBytes ?? null), detail: amount(disk?.usedBytes, disk?.sizeBytes) },
-    ],
+      { key: 'cpu', label: 'CPU', value: cpu, detail: chipName(sample?.cpu?.model) || (cpu === null ? '' : 'Total use') },
+      { key: 'memory', label: 'Memory', value: usagePercent(used, totalBytes), detail: amount(used, totalBytes) },
+      {
+        key: 'storage',
+        label: 'Storage',
+        value: usagePercent(disk?.usedBytes ?? null, disk?.sizeBytes ?? null),
+        detail: amount(disk?.usedBytes, disk?.sizeBytes),
+      },
+    ] satisfies { key: ServerReading; label: string; value: number | null; detail: string }[],
     download: network?.rxBytesPerSecond == null ? '–' : rate(network.rxBytesPerSecond),
   };
 }
+
+/** The name of the chip without what every chip has in its name. */
+export const chipName = (model: string | null | undefined) =>
+  (model ?? '')
+    .replace(/\((?:r|tm)\)|\bcpu\b|\bprocessor\b|@.*$|\b\d+-core\b|\bwith .*$|\b(?:\d+th|1st|2nd|3rd) gen\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 
 const whole = (value: number | null) => (value === null ? null : Math.round(Math.min(100, Math.max(0, value))));
 
@@ -55,6 +69,9 @@ type Props = {
   disabled?: boolean;
   /** A popup has no room for tall cards. */
   low?: boolean;
+  /** Makes buttons of the readings of the chosen server. */
+  onReading?: (reading: ServerReading) => void;
+  reading?: ServerReading | null;
 };
 
 /** Cards belong to the look of Orbis. A theme chooses a computer with its own drop-down list. */
@@ -81,9 +98,12 @@ export function ServerList({ label, selectedId, onSelect, disabled, low }: Props
   );
 }
 
+const thisServer = { id: '', name: '', local: true };
+
 /** One card for each server. The chosen one opens and shows its readings. */
-function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
-  const servers = useCluster().data?.servers ?? [];
+function Cards({ label, selectedId, onSelect, disabled, low, onReading, reading: openReading }: Props) {
+  const listed = useCluster().data?.servers;
+  const servers = listed?.length ? listed : onReading ? [thisServer] : [];
   const { preferences } = useDesktopDisplay();
   const visible = useWindowVisible();
   const streamFresh = useConnectionStore((state) => state.telemetryFresh);
@@ -103,9 +123,9 @@ function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
         queryFn: ({ signal }: { signal: AbortSignal }) => readJson<HostTelemetry>(path, signal, 'Unable to read host devices'),
         enabled: visible,
         // The other cards only need to know what kind of computer it is.
-        refetchInterval: server.id === selectedId ? 10_000 : (false as const),
+        refetchInterval: server.id === selectedId || servers.length === 1 ? 10_000 : (false as const),
         refetchIntervalInBackground: false,
-        staleTime: server.id === selectedId ? 9000 : Number.POSITIVE_INFINITY,
+        staleTime: server.id === selectedId || servers.length === 1 ? 9000 : Number.POSITIVE_INFINITY,
         retry: false,
       };
     }),
@@ -113,7 +133,10 @@ function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
   return (
     <ServerStrip
       label={label}
-      index={servers.findIndex(({ id }) => id === selectedId)}
+      index={Math.max(
+        0,
+        servers.findIndex(({ id }) => id === selectedId),
+      )}
       count={servers.length}
       arrange={(width) => arrangeServers(servers.length, width, low)}
     >
@@ -122,55 +145,70 @@ function Cards({ label, selectedId, onSelect, disabled, low }: Props) {
         const away = reading?.isError === true;
         const host = away ? undefined : hosts[index]?.data;
         const { meters, download } = readingsOf(away ? undefined : reading?.data, host);
-        const chosen = server.id === selectedId;
+        const chosen = server.id === selectedId || servers.length === 1;
+        const name = server.local ? preferences.serverName : server.name;
+        const kind = away ? 'Offline' : server.local ? 'This server' : 'Paired';
         const Machine = hosts[index]?.data?.available && hosts[index].data.battery ? IconDeviceLaptop : IconServer;
-        const spoken = meters
-          .slice(0, 2)
-          .map(({ label: name, value }) => `${name} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
+        const spoken = meters.slice(0, 2).map(({ label, value }) => `${label} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
+        const Reading = onReading ? 'button' : 'span';
+        const press = (key: ServerReading) =>
+          onReading && {
+            type: 'button' as const,
+            tabIndex: chosen ? 0 : -1,
+            'aria-expanded': key === 'storage' ? undefined : chosen && openReading === key,
+            onClick: () => onReading(key),
+          };
         return (
-          // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
-          <button
-            key={server.id}
-            type="button"
-            role="radio"
+          <div
+            key={server.local ? 'local' : server.id}
             part="card"
             className="server-card"
-            aria-checked={chosen}
-            tabIndex={chosen ? 0 : -1}
+            data-chosen={chosen || undefined}
             data-away={away || undefined}
-            disabled={disabled}
-            onClick={() => onSelect(server.id)}
+            data-live={Boolean(onReading) || undefined}
           >
-            <span className="server-card-face">
+            {servers.length > 1 ? (
+              // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
+              <button
+                type="button"
+                role="radio"
+                className="server-card-hit"
+                aria-label={[name, kind, ...(away ? [] : spoken)].join(', ')}
+                aria-checked={chosen}
+                tabIndex={chosen ? 0 : -1}
+                disabled={disabled}
+                onClick={() => onSelect(server.id)}
+              />
+            ) : null}
+            <span className="server-card-face" aria-hidden={servers.length > 1 || undefined}>
               <Machine stroke={1.5} aria-hidden="true" />
               <span className="server-card-copy">
                 <strong>
-                  <WrapWords text={server.local ? preferences.serverName : server.name} />
+                  <WrapWords text={name} />
                 </strong>
-                <small>{away ? 'Offline' : server.local ? 'This server' : 'Paired'}</small>
+                <small>{kind}</small>
               </span>
               <span className="server-card-bars" aria-hidden="true">
-                {meters.slice(0, 2).map(({ label: name, value }) => (
-                  <Bar key={name} value={value} />
+                {meters.slice(0, 2).map(({ key, value }) => (
+                  <Bar key={key} value={value} />
                 ))}
               </span>
             </span>
-            <span className="server-card-readings" aria-hidden="true">
-              {meters.map(({ label: name, value, detail }) => (
-                <span key={name}>
-                  <small>{name}</small>
+            <span className="server-card-readings" aria-hidden={!onReading || !chosen || undefined}>
+              {meters.map(({ key, label, value, detail }) => (
+                <Reading key={key} {...press(key)}>
+                  <small>{label}</small>
                   <b>{value === null ? '–' : `${whole(value)}%`}</b>
                   <small className="server-card-detail">{detail}</small>
                   <Bar value={value} />
-                </span>
+                </Reading>
               ))}
-              <span>
+              <Reading {...press('network')}>
                 <small>Download</small>
                 <b>{download}</b>
-              </span>
+              </Reading>
             </span>
-            {away ? null : <span className="visually-hidden">{`, ${spoken.join(', ')}`}</span>}
-          </button>
+          </div>
         );
       })}
     </ServerStrip>

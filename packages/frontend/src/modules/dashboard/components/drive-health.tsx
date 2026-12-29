@@ -22,7 +22,7 @@ import { formatBytes } from '@/lib/format-bytes';
 import { SmartToolsInstaller } from './smart-tools-installer';
 import './drive-health.css';
 
-const labels: Record<DriveHealthState, string> = {
+export const labels: Record<DriveHealthState, string> = {
   passed: 'Passed',
   warning: 'Needs attention',
   failed: 'Failing',
@@ -34,7 +34,7 @@ const healthLevel: Partial<Record<DriveHealthState, { 'data-level': string }>> =
   warning: { 'data-level': 'warning' },
   failed: { 'data-level': 'error' },
 };
-const reading = (value: number | null, unit = '') => (value === null ? 'Not reported' : `${value.toLocaleString()}${unit}`);
+export const reading = (value: number | null, unit = '') => (value === null ? 'Not reported' : `${value.toLocaleString()}${unit}`);
 const temperature = (value: number | null) => reading(value, ' °C');
 
 function DriveTable({ label, headings, children }: { label: string; headings: string[]; children: ReactNode }) {
@@ -57,7 +57,7 @@ function DriveTable({ label, headings, children }: { label: string; headings: st
   );
 }
 
-function DriveMetrics({ values }: { values: [label: string, value: string][] }) {
+export function DriveMetrics({ values }: { values: [label: string, value: string][] }) {
   return (
     <dl part="facts" className="drive-health-metrics">
       {values
@@ -72,7 +72,7 @@ function DriveMetrics({ values }: { values: [label: string, value: string][] }) 
   );
 }
 
-function DriveTestLog({ tests }: { tests: DriveHealth['tests'] }) {
+export function DriveTestLog({ tests }: { tests: DriveHealth['tests'] }) {
   return (
     <ul part="list" className="drive-health-test-log drive-health-self-test-log">
       {tests.map((entry, index) => (
@@ -93,17 +93,13 @@ function DriveTestLog({ tests }: { tests: DriveHealth['tests'] }) {
   );
 }
 
-export function DriveHealthView() {
+export function useDriveHealth() {
   const visible = useWindowVisible();
   const serverPath = useServerPath();
   const server = useOptionalCluster()?.selectedServer;
   const path = serverPath('/api/system/drives');
   const { user } = useAppContext();
   const client = useQueryClient();
-  const reduced = useReducedMotion();
-  const [selected, setSelected] = useState<string | null>(null);
-  const [search, setSearch] = useState('');
-  const [attention, setAttention] = useState(false);
   const [confirmation, setConfirmation] = useState<{ drive: DriveHealth; kind: 'short' | 'extended' | 'abort' } | null>(null);
   const retry = useRef<HTMLButtonElement>(null);
   const options = driveHealthOptions(path);
@@ -145,22 +141,190 @@ export function DriveHealthView() {
   const delayed = !data || data.stale || query.isError;
   const confirmedDrive = data?.drives.find((drive) => drive.id === confirmation?.drive.id);
   const confirmationIssue = driveSelfTestIssue(confirmation?.kind, confirmedDrive, delayed);
-  const needingAttention = data?.drives.filter((drive) => drive.health === 'warning' || drive.health === 'failed') ?? [];
-  const match = createSearchMatcher(search);
-  const drives = data?.drives.filter((drive) => (!attention || needingAttention.includes(drive)) && match(drive.model, drive.device) > 0) ?? [];
-  const active = drives.find((drive) => drive.id === selected) ?? drives[0];
-  const progress = active && driveTestProgress(active.selfTest, delayed);
   // Retire the acknowledgement as soon as the drive has reported again.
   // A later connectivity loss must not replay an old start/stop message.
   const { isSuccess, reset } = test;
   useLayoutEffect(() => {
     if (isSuccess && !delayed) reset();
   }, [isSuccess, delayed, reset]);
-  const pendingTest = test.isSuccess && test.variables.drive.id === active?.id && delayed;
   const requestTest = (drive: DriveHealth, kind: 'short' | 'extended' | 'abort') => {
     test.reset();
     setConfirmation({ drive, kind });
   };
+  const waitsForTest = (drive: DriveHealth | undefined) => test.isSuccess && test.variables.drive.id === drive?.id && delayed;
+  return {
+    path,
+    visible,
+    server,
+    user,
+    query,
+    data,
+    delayed,
+    test,
+    requestTest,
+    waitsForTest,
+    confirmation,
+    setConfirmation,
+    confirmationIssue,
+    retry,
+  };
+}
+
+/** Asks before a test starts or stops. */
+export function DriveTestDialog({ health }: { health: ReturnType<typeof useDriveHealth> }) {
+  const { query, test, confirmation, setConfirmation, confirmationIssue, retry } = health;
+  return (
+    <Dialog
+      open={confirmation !== null}
+      onOpenChange={(open) => {
+        if (!open && !test.isPending) setConfirmation(null);
+      }}
+    >
+      <PressedDialogContent kind="question" closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
+        <DialogHeader>
+          <DialogTitle>
+            {confirmation?.kind === 'abort'
+              ? 'Stop drive self-test?'
+              : `Run ${confirmation?.kind === 'extended' ? 'an extended' : 'a short'} self-test?`}
+          </DialogTitle>
+        </DialogHeader>
+        <DialogDescription>
+          <p className="drive-health-confirmation-device">
+            <strong>{confirmation?.drive.model}</strong>
+            <span>{confirmation?.drive.device}</span>
+          </p>
+          <p>
+            {confirmation?.kind === 'abort'
+              ? 'The drive may record this test as aborted. Existing data is kept.'
+              : 'The disk stays online. A test can slow disk access and can wake a sleeping drive. Keep a current backup of important data.'}
+          </p>
+          {test.isError ? (
+            <p part="notice" data-level="error" role="alert" className="drive-health-command-error">
+              <IconAlertTriangle size={18} aria-hidden="true" />
+              <span>{test.error.message}</span>
+            </p>
+          ) : null}
+          {confirmationIssue ? (
+            <p>
+              <output>{confirmationIssue}</output>
+            </p>
+          ) : null}
+        </DialogDescription>
+        <DialogFooter>
+          <button data-cancel part="button" type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
+            Cancel
+          </button>
+          <button
+            part="button"
+            ref={retry}
+            type="button"
+            className="btn btn-primary"
+            disabled={test.isPending || (test.isError && query.isFetching) || !confirmation || Boolean(confirmationIssue)}
+            onClick={() => {
+              if (confirmation) test.mutate(confirmation);
+            }}
+          >
+            {test.isPending ? 'Sending request…' : confirmation?.kind === 'abort' ? 'Stop test' : 'Start self-test'}
+          </button>
+        </DialogFooter>
+      </PressedDialogContent>
+    </Dialog>
+  );
+}
+
+/** Everything a drive says about itself beyond its state. */
+export function DriveDetails({ active }: { active: DriveHealth }) {
+  return (
+    <>
+      {[active.errorCount, active.unsafeShutdowns, active.bytesRead, active.bytesWritten].some((value) => value !== null) ? (
+        <details part="section" className="drive-health-disclosure">
+          <summary part="section.title">More drive statistics</summary>
+          <DriveMetrics
+            values={[
+              ['Error log entries', reading(active.errorCount)],
+              ['Unsafe shutdowns', reading(active.unsafeShutdowns)],
+              ['Data read', active.bytesRead === null ? 'Not reported' : formatBytes(active.bytesRead)],
+              ['Data written', active.bytesWritten === null ? 'Not reported' : formatBytes(active.bytesWritten)],
+            ]}
+          />
+        </details>
+      ) : null}
+      {active.errors.length || active.errorCount !== null ? (
+        <details part="section" className="drive-health-disclosure">
+          <summary part="section.title">
+            Device error log · {active.errorCount === null ? 'count unavailable' : active.errorCount.toLocaleString()}
+          </summary>
+          <p>Entries can describe past command errors. Review them alongside current SMART warnings.</p>
+          {active.errors.length ? (
+            <ul part="list" className="drive-health-test-log">
+              {active.errors.map((error, index) => (
+                <li part="list.item" key={`${error.summary}-${index}`}>
+                  <span>{error.summary}</span>
+                  <span>{reading(error.hours, ' h')}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p part="empty">No detailed error entries reported.</p>
+          )}
+        </details>
+      ) : null}
+      <details part="section" className="drive-health-disclosure">
+        <summary part="section.title">Health history · last 7 days</summary>
+        <p>Hourly peak values and the most severe health state are retained while Drive health is open. Idle periods have no samples.</p>
+        {active.history.length ? (
+          <DriveTable label="Drive health history" headings={['Recorded', 'Health', 'Temperature', 'Wear', 'Pending sectors', 'Media errors']}>
+            {[...active.history].reverse().map((point) => (
+              <tr part="row" key={point.at}>
+                <td part="table.cell">{new Date(point.at).toLocaleString()}</td>
+                <td part="table.cell">{labels[point.health]}</td>
+                <td part="table.cell">{temperature(point.temperature)}</td>
+                <td part="table.cell">{reading(point.percentageUsed, '%')}</td>
+                <td part="table.cell">{reading(point.pendingSectors)}</td>
+                <td part="table.cell">{reading(point.mediaErrors)}</td>
+              </tr>
+            ))}
+          </DriveTable>
+        ) : (
+          <p part="empty">No history has been recorded for this drive yet.</p>
+        )}
+      </details>
+      {active.attributes.length ? (
+        <details part="section" className="drive-health-disclosure">
+          <summary part="section.title">SMART attributes · {active.attributes.length}</summary>
+          <p>Names and raw units are supplied by the manufacturer. Raw values are not comparable across models.</p>
+          <DriveTable label="SMART attributes" headings={['Attribute', 'Value', 'Worst', 'Threshold', 'Raw']}>
+            {active.attributes.map((attribute) => (
+              <tr part="row" key={attribute.id} data-failed={attribute.failing}>
+                <td part="table.cell">
+                  {attribute.id} · {attribute.name.replaceAll('_', ' ')}
+                </td>
+                <td part="table.cell">{reading(attribute.value)}</td>
+                <td part="table.cell">{reading(attribute.worst)}</td>
+                <td part="table.cell">{reading(attribute.threshold)}</td>
+                <td part="table.cell">{attribute.raw}</td>
+              </tr>
+            ))}
+          </DriveTable>
+        </details>
+      ) : null}
+    </>
+  );
+}
+
+export function DriveHealthView() {
+  const health = useDriveHealth();
+  const { path, visible, server, user, query, data, delayed, test, requestTest, waitsForTest } = health;
+  const reduced = useReducedMotion();
+  const [selected, setSelected] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
+  const [attention, setAttention] = useState(false);
+  const needingAttention = data?.drives.filter((drive) => drive.health === 'warning' || drive.health === 'failed') ?? [];
+  const match = createSearchMatcher(search);
+  const drives = data?.drives.filter((drive) => (!attention || needingAttention.includes(drive)) && match(drive.model, drive.device) > 0) ?? [];
+  const active = drives.find((drive) => drive.id === selected) ?? drives[0];
+  const progress = active && driveTestProgress(active.selfTest, delayed);
+  const pendingTest = waitsForTest(active);
   return (
     <OrbisMotionConfig>
       <section part="section" className="drive-health" aria-labelledby="drive-health-title" tabIndex={-1} data-dialog-focus-fallback>
@@ -423,83 +587,7 @@ export function DriveHealthView() {
                           )}
                         </section>
                       ) : null}
-                      {[active.errorCount, active.unsafeShutdowns, active.bytesRead, active.bytesWritten].some((value) => value !== null) ? (
-                        <details part="section" className="drive-health-disclosure">
-                          <summary part="section.title">More drive statistics</summary>
-                          <DriveMetrics
-                            values={[
-                              ['Error log entries', reading(active.errorCount)],
-                              ['Unsafe shutdowns', reading(active.unsafeShutdowns)],
-                              ['Data read', active.bytesRead === null ? 'Not reported' : formatBytes(active.bytesRead)],
-                              ['Data written', active.bytesWritten === null ? 'Not reported' : formatBytes(active.bytesWritten)],
-                            ]}
-                          />
-                        </details>
-                      ) : null}
-                      {active.errors.length || active.errorCount !== null ? (
-                        <details part="section" className="drive-health-disclosure">
-                          <summary part="section.title">
-                            Device error log · {active.errorCount === null ? 'count unavailable' : active.errorCount.toLocaleString()}
-                          </summary>
-                          <p>Entries can describe past command errors. Review them alongside current SMART warnings.</p>
-                          {active.errors.length ? (
-                            <ul part="list" className="drive-health-test-log">
-                              {active.errors.map((error, index) => (
-                                <li part="list.item" key={`${error.summary}-${index}`}>
-                                  <span>{error.summary}</span>
-                                  <span>{reading(error.hours, ' h')}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          ) : (
-                            <p part="empty">No detailed error entries reported.</p>
-                          )}
-                        </details>
-                      ) : null}
-                      <details part="section" className="drive-health-disclosure">
-                        <summary part="section.title">Health history · last 7 days</summary>
-                        <p>
-                          Hourly peak values and the most severe health state are retained while Drive health is open. Idle periods have no samples.
-                        </p>
-                        {active.history.length ? (
-                          <DriveTable
-                            label="Drive health history"
-                            headings={['Recorded', 'Health', 'Temperature', 'Wear', 'Pending sectors', 'Media errors']}
-                          >
-                            {[...active.history].reverse().map((point) => (
-                              <tr part="row" key={point.at}>
-                                <td part="table.cell">{new Date(point.at).toLocaleString()}</td>
-                                <td part="table.cell">{labels[point.health]}</td>
-                                <td part="table.cell">{temperature(point.temperature)}</td>
-                                <td part="table.cell">{reading(point.percentageUsed, '%')}</td>
-                                <td part="table.cell">{reading(point.pendingSectors)}</td>
-                                <td part="table.cell">{reading(point.mediaErrors)}</td>
-                              </tr>
-                            ))}
-                          </DriveTable>
-                        ) : (
-                          <p part="empty">No history has been recorded for this drive yet.</p>
-                        )}
-                      </details>
-                      {active.attributes.length ? (
-                        <details part="section" className="drive-health-disclosure">
-                          <summary part="section.title">SMART attributes · {active.attributes.length}</summary>
-                          <p>Names and raw units are supplied by the manufacturer. Raw values are not comparable across models.</p>
-                          <DriveTable label="SMART attributes" headings={['Attribute', 'Value', 'Worst', 'Threshold', 'Raw']}>
-                            {active.attributes.map((attribute) => (
-                              <tr part="row" key={attribute.id} data-failed={attribute.failing}>
-                                <td part="table.cell">
-                                  {attribute.id} · {attribute.name.replaceAll('_', ' ')}
-                                </td>
-                                <td part="table.cell">{reading(attribute.value)}</td>
-                                <td part="table.cell">{reading(attribute.worst)}</td>
-                                <td part="table.cell">{reading(attribute.threshold)}</td>
-                                <td part="table.cell">{attribute.raw}</td>
-                              </tr>
-                            ))}
-                          </DriveTable>
-                        </details>
-                      ) : null}
+                      <DriveDetails active={active} />
                     </motion.article>
                   ) : null}
                 </AnimatePresence>
@@ -509,61 +597,7 @@ export function DriveHealthView() {
             )}
           </>
         ) : null}
-        <Dialog
-          open={confirmation !== null}
-          onOpenChange={(open) => {
-            if (!open && !test.isPending) setConfirmation(null);
-          }}
-        >
-          <PressedDialogContent kind="question" closeDisabled={test.isPending} size="sm" className="drive-health-confirmation-dialog">
-            <DialogHeader>
-              <DialogTitle>
-                {confirmation?.kind === 'abort'
-                  ? 'Stop drive self-test?'
-                  : `Run ${confirmation?.kind === 'extended' ? 'an extended' : 'a short'} self-test?`}
-              </DialogTitle>
-            </DialogHeader>
-            <DialogDescription>
-              <p className="drive-health-confirmation-device">
-                <strong>{confirmation?.drive.model}</strong>
-                <span>{confirmation?.drive.device}</span>
-              </p>
-              <p>
-                {confirmation?.kind === 'abort'
-                  ? 'The drive may record this test as aborted. Existing data is kept.'
-                  : 'The disk stays online. A test can slow disk access and can wake a sleeping drive. Keep a current backup of important data.'}
-              </p>
-              {test.isError ? (
-                <p part="notice" data-level="error" role="alert" className="drive-health-command-error">
-                  <IconAlertTriangle size={18} aria-hidden="true" />
-                  <span>{test.error.message}</span>
-                </p>
-              ) : null}
-              {confirmationIssue ? (
-                <p>
-                  <output>{confirmationIssue}</output>
-                </p>
-              ) : null}
-            </DialogDescription>
-            <DialogFooter>
-              <button data-cancel part="button" type="button" className="btn" disabled={test.isPending} onClick={() => setConfirmation(null)}>
-                Cancel
-              </button>
-              <button
-                part="button"
-                ref={retry}
-                type="button"
-                className="btn btn-primary"
-                disabled={test.isPending || (test.isError && query.isFetching) || !confirmation || Boolean(confirmationIssue)}
-                onClick={() => {
-                  if (confirmation) test.mutate(confirmation);
-                }}
-              >
-                {test.isPending ? 'Sending request…' : confirmation?.kind === 'abort' ? 'Stop test' : 'Start self-test'}
-              </button>
-            </DialogFooter>
-          </PressedDialogContent>
-        </Dialog>
+        <DriveTestDialog health={health} />
       </section>
     </OrbisMotionConfig>
   );

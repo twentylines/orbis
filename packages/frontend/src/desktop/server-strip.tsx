@@ -82,12 +82,12 @@ export function ServerStrip({ label, index, count, arrange, children }: Props) {
   };
   return (
     <div className="server-strip" data-before={(scroll && more.before) || undefined} data-after={(scroll && more.after) || undefined}>
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: It is a radiogroup, unless there is one server. */}
       <div
         ref={row}
         part="choices"
         className="server-cards"
-        role="radiogroup"
-        aria-label={label}
+        {...{ role: count > 1 ? 'radiogroup' : 'group', 'aria-label': label }}
         data-look={look}
         data-narrow={(width > 0 && narrow) || undefined}
         data-scroll={scroll || undefined}

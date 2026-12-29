@@ -5,7 +5,7 @@ import { HostMemoryService, type HostMemory, type MemoryScope } from './host-mem
 import { X509Certificate } from 'node:crypto';
 import fs from 'node:fs/promises';
 import { nativeSystemProbes, type NativeFilesystemEntry } from './native-system-probes';
-import { cpuUsage, parseHostCpuStat, reportedCpuClockGHz, reportedCpuModel, type CpuSnapshot } from './host-cpu';
+import { cpuUsage, parseHostCpuStat, reportedCpuClockGHz, reportedCpuCores, reportedCpuModel, type CpuSnapshot } from './host-cpu';
 import { parseRuntimeNetwork, runtimeNetworkRates, type RuntimeNetworkSnapshot } from './runtime-network';
 import { freshSentinelSample, readSentinelSystemReadings } from './sentinel-system-readings';
 
@@ -26,6 +26,7 @@ type ProbeFreshness = 'current' | 'refreshing' | 'stale' | 'unavailable';
 export class SystemService {
   private previousHostCpu: CpuSnapshot | null = null;
   private previousHostCpuAt: number | null = null;
+  private physicalCores?: Promise<number | null>;
   private lastHostReadingsAt: number | null = null;
   private previousRuntimeNetwork: RuntimeNetworkSnapshot | null = null;
   private networkInterface: { expiresAt: number; name: string } | null = null;
@@ -226,6 +227,12 @@ export class SystemService {
     return fs.readFile('/proc/cpuinfo', 'utf8');
   }
 
+  /** Read once: the chip stays the same while the server runs. */
+  private readPhysicalCores() {
+    this.physicalCores ??= this.readCpuInformation().then(reportedCpuCores, () => null);
+    return this.physicalCores;
+  }
+
   private async readLegacyHostSystem() {
     const [cpuStatResult, uptimeResult, memoryResult, cpuInfoResult] = await Promise.allSettled([
       this.filesystem.readTextFile('/host/proc/stat'),
@@ -287,9 +294,10 @@ export class SystemService {
       this.previousHostCpu = this.previousHostCpuAt = null;
     }
     this.lastHostReadingsAt = system.sampledAt;
+    const cores = await this.readPhysicalCores();
     return {
       sampledAt: new Date(system.sampledAt).toISOString(),
-      cpu: system.cpu,
+      cpu: { ...system.cpu, ...(cores === null ? {} : { cores }) },
       memory: system.memory,
       filesystemStatus: disk.status,
       ...(disk.sampledAt ? { filesystemsSampledAt: disk.sampledAt } : {}),

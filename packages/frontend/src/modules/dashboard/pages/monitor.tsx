@@ -33,6 +33,8 @@ import { highTemperature, highUsage, temperatureLimit } from '../components/syst
 import { sensorOptions, useObserveSystemHealth } from '../components/use-system-health';
 import { MonitorDisclosure, MonitorUsage } from '../components/monitor-usage';
 import { DriveHealthView } from '../components/drive-health';
+import { MonitorBoard } from '../monitor/monitor-board';
+import { useThemed } from '@/modules/themes/theme-box';
 
 import {
   MonitorChartLink,
@@ -186,8 +188,23 @@ function Readings({ children, ...reading }: Reading & { children: (readings: Ret
 export default function Monitor() {
   return (
     <ChosenServer>
-      <ServerMonitor />
+      <MonitorLook />
     </ChosenServer>
+  );
+}
+
+/** A theme draws Monitor from its sections. The look of Orbis has a page of its own. */
+function MonitorLook() {
+  const themed = useThemed();
+  const arranged = useShownModules('monitor', null);
+  const { selectedId } = useCluster();
+  const path = useServerPath()('/api/system/telemetry');
+  if (themed || arranged) return <ServerMonitor />;
+  return (
+    <div className="desktop-monitor">
+      <HealthObserver path={path} serverId={selectedId} live={false} />
+      <MonitorBoard />
+    </div>
   );
 }
 

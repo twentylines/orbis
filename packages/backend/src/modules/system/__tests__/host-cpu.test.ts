@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cpuUsage, parseHostCpuStat, reportedCpuClockGHz, reportedCpuModel } from '../host-cpu';
+import { cpuUsage, parseHostCpuStat, reportedCpuClockGHz, reportedCpuCores, reportedCpuModel } from '../host-cpu';
 
 describe('host CPU snapshots', () => {
   it('reads a host model on x86 or ARM without exposing unrelated cpuinfo fields', () => {
@@ -19,6 +19,13 @@ describe('host CPU snapshots', () => {
     expect(reportedCpuClockGHz('model name : CPU @ 9.90GHz\n')).toBeNull();
     expect(reportedCpuClockGHz('cpu MHz : 0\n')).toBeNull();
     expect(reportedCpuClockGHz(null)).toBeNull();
+  });
+  it('counts the cores of every chip, not their threads', () => {
+    const block = (processor: number, chip: number, core: number) => `processor : ${processor}\nphysical id : ${chip}\ncore id\t: ${core}\n`;
+    expect(reportedCpuCores([block(0, 0, 0), block(1, 0, 1), block(2, 0, 0), block(3, 0, 1)].join('\n'))).toBe(2);
+    expect(reportedCpuCores([block(0, 0, 0), block(1, 1, 0)].join('\n'))).toBe(2);
+    expect(reportedCpuCores('processor : 0\nBogoMIPS : 108.00\n')).toBeNull();
+    expect(reportedCpuCores(null)).toBeNull();
   });
   it('calculates aggregate and ordered per-core load from counter deltas', () => {
     const before = parseHostCpuStat('cpu 10 0 10 80 0 0 0 0 0 0\ncpu1 5 0 5 40\ncpu0 5 0 5 40\n');

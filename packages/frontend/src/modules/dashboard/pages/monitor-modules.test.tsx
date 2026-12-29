@@ -10,11 +10,13 @@ import { PageFrameContext } from '@/desktop/page-frame';
 import { PageArrangementsContext, type PageArrangement } from '@/desktop/page-modules';
 import { expectStates, part, parts } from '@/tests/theme-parts';
 import Monitor from './monitor';
+import { boardSections } from '../monitor/monitor-board';
 import { monitorSections } from './monitor-navigation';
 
 vi.mock('@/desktop/motion-preferences', () => ({ useReducedMotion: () => true, useReducedTransparency: () => true }));
 vi.mock('@/desktop/preferences', async (original) => ({
   ...(await original<object>()),
+  useDesktopDisplay: () => ({ preferences: { serverName: 'Server' }, resolvedMode: 'dark' }),
   useDesktopPreferences: () => ({ preferences: { serverName: 'Server' }, commit: async () => undefined, syncState: 'saved' }),
 }));
 
@@ -99,14 +101,13 @@ test('page.side, tab.list, tab and tab.panel follow the chosen section', async (
   show();
   await settled();
   const tabs = parts('tab', part('tab.list', part('page.side')));
-  expect(tabs.map((tab) => tab.textContent)).toEqual(monitorSections.map(({ label }) => label));
+  expect(tabs.map((tab) => tab.textContent)).toEqual(boardSections.map(({ label }) => label));
   const [overview, usage] = tabs;
   if (!overview || !usage) throw new Error('Monitor needs its tabs.');
   expectStates('tab', overview, 'selected');
   expectStates('tab', usage);
   const [shown, hidden] = parts('tab.panel', part('page.main'));
   expect([shown?.hidden, hidden?.hidden]).toEqual([false, true]);
-  expect(part('page.header.label', shown).textContent).toBe('Overview');
   expect(hidden?.childElementCount).toBe(0);
   fireEvent.mouseDown(usage, { button: 0 });
   expectStates('tab', usage, 'selected');
@@ -151,11 +152,11 @@ test.each(monitorSections)('a window of its own shows $label without a way back'
 });
 
 test('the look of Orbis keeps its tabs and panels in every section', () => {
-  for (const { value, label } of monitorSections) {
+  for (const { value, label } of boardSections) {
     const { container } = show({ search: `?section=${value}` });
     expect(screen.getByRole('tab', { selected: true }).textContent).toBe(label);
     expect(screen.getByRole('tabpanel', { name: label }).childElementCount).toBeGreaterThan(0);
-    expect(container.querySelectorAll('.monitor-section-panel')).toHaveLength(monitorSections.length);
+    expect(container.querySelectorAll('.monitor-section-panel')).toHaveLength(boardSections.length);
     expect(container.querySelector('[data-arranged], [data-module]')).toBeNull();
     cleanup();
   }

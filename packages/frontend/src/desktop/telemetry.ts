@@ -7,6 +7,8 @@ export type Telemetry = {
   cpu: {
     scope: 'host-proc' | 'runtime';
     model?: string | null;
+    /** The cores of the chip, where Linux tells them apart from their threads. */
+    cores?: number | null;
     totalPercent: number | null;
     perCorePercent: (number | null)[];
     uptimeSeconds: number | null;

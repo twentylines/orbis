@@ -10,13 +10,19 @@ export function appendProcessorSample(previous: ProcessorSample[], sample: Telem
   return appendLiveSample(previous, sample.sampledAt, JSON.stringify([sample.cpu.scope, sample.cpu.model, values.length]), values);
 }
 
-export function appendLiveSample(previous: ProcessorSample[], sampledAt: string, identity: string, values: (number | null)[]): ProcessorSample[] {
+export function appendLiveSample(
+  previous: ProcessorSample[],
+  sampledAt: string,
+  identity: string,
+  values: (number | null)[],
+  windowMs = processorWindowMs,
+): ProcessorSample[] {
   const at = Date.parse(sampledAt);
   if (!Number.isFinite(at)) return previous;
   const last = previous.at(-1);
   const sameSource = last?.identity === identity;
   if (sameSource && last.at >= at) return previous;
-  const recent = sameSource ? previous.filter((point) => at - point.at <= processorWindowMs) : [];
+  const recent = sameSource ? previous.filter((point) => at - point.at <= windowMs) : [];
   return [...recent, { at, identity, values }].slice(-61);
 }
 

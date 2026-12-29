@@ -17,6 +17,7 @@ export const monitorSections = [
   { value: 'sensors', label: 'Sensors', Icon: IconTemperature },
 ] as const;
 export type MonitorSection = (typeof monitorSections)[number]['value'];
+type SectionItem = { value: string; label: string; Icon: (typeof monitorSections)[number]['Icon'] };
 
 const chartHashes = {
   cpu: '#telemetry-cpu-title',
@@ -167,8 +168,9 @@ export function useMonitorChartFocus(
 export function MonitorWorkspace({
   section,
   onSection,
+  sections = monitorSections,
   children,
-}: PropsWithChildren<{ section: MonitorSection; onSection: (value: string) => void }>) {
+}: PropsWithChildren<{ section: string; onSection: (value: string) => void; sections?: readonly SectionItem[] }>) {
   return (
     <Tabs.Root className="monitor-sections" orientation="vertical" value={section} onValueChange={onSection}>
       <div part="page.side" className="monitor-section-navigation">
@@ -178,7 +180,7 @@ export function MonitorWorkspace({
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="monitor-section-menu">
-              {monitorSections.map(({ value, label }) => (
+              {sections.map(({ value, label }) => (
                 <SelectItem key={value} value={value}>
                   {label}
                 </SelectItem>
@@ -188,7 +190,7 @@ export function MonitorWorkspace({
         </div>
         <Tabs.List part="tab.list" className="monitor-section-tabs" aria-label="Monitor sections">
           <SelectionGroup className="monitor-section-tab-track">
-            {monitorSections.map(({ value, label, Icon }) => (
+            {sections.map(({ value, label, Icon }) => (
               <Tabs.Trigger part="tab" className="monitor-section-tab" key={value} value={value}>
                 <Icon size={20} aria-hidden="true" />
                 <span>{label}</span>

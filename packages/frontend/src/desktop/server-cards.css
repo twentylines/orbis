@@ -24,7 +24,7 @@ body[data-has-orbis-theme] .server-cards > .server-card {
     height 560ms var(--orbis-bounce),
     background 240ms ease;
 }
-body[data-has-orbis-theme] .server-cards > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards > .server-card[data-chosen] {
   flex-grow: 6;
   background: color-mix(in srgb, var(--desktop-accent) 17%, var(--server-fill));
 }
@@ -48,7 +48,7 @@ body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card {
   min-width: 0;
   scroll-margin-inline: 48px;
 }
-body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card[data-chosen] {
   flex: 0 0 var(--card-open);
 }
 .server-strip:is([data-before], [data-after]) > .server-cards {
@@ -139,15 +139,31 @@ body[data-has-orbis-theme] .server-cards[data-scroll] > .server-card[aria-checke
   pointer-events: none;
   transition: border-color 240ms ease;
 }
-.server-card[aria-checked="true"]::after {
+.server-card[data-chosen]::after {
   border-color: color-mix(in srgb, var(--desktop-accent) 62%, transparent);
 }
-body[data-has-orbis-theme] .server-cards > .server-card:hover:not([aria-checked="true"], :disabled) {
+body[data-has-orbis-theme] .server-cards > .server-card:hover:not([data-chosen], :disabled, :has(> :disabled)) {
   background: color-mix(in srgb, var(--desktop-ink) 10%, var(--server-fill));
 }
-body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
+body[data-has-orbis-theme] .server-cards > :is(.server-card:focus-visible, .server-card:has(> .server-card-hit:focus-visible)) {
   outline: 2px solid var(--desktop-focus);
   outline-offset: 2px;
+}
+body[data-has-orbis-theme] .server-card > .server-card-hit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  background: none;
+  box-shadow: none;
+}
+.server-card[data-chosen] > .server-card-hit {
+  cursor: default;
 }
 .server-card-face {
   position: absolute;
@@ -157,6 +173,7 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
   flex-direction: column;
   width: calc(100% - 32px);
   max-width: 108px;
+  pointer-events: none;
 }
 .server-card-face > svg {
   flex: none;
@@ -166,7 +183,7 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
   color: var(--desktop-muted);
   transition: color 240ms ease;
 }
-.server-card[aria-checked="true"] .server-card-face > svg {
+.server-card[data-chosen] .server-card-face > svg {
   color: var(--desktop-accent);
 }
 .server-card-copy {
@@ -224,24 +241,25 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
   gap: 16px;
   width: 348px;
   opacity: 0;
+  pointer-events: none;
   translate: 26px 0;
   transition:
     opacity 140ms ease,
     translate 480ms var(--orbis-bounce);
 }
-.server-card[aria-checked="true"] .server-card-readings {
+.server-card[data-chosen] .server-card-readings {
   opacity: 1;
   translate: 0 0;
   transition:
     opacity 260ms ease 140ms,
     translate 620ms var(--orbis-bounce) 50ms;
 }
-.server-card-readings > span {
+.server-card-readings > :is(span, button) {
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
-.server-card-readings > span:last-child {
+.server-card-readings > :last-child {
   display: none;
 }
 .server-card-readings b {
@@ -256,7 +274,7 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
 .server-card-readings .server-bar {
   margin-top: auto;
 }
-.server-card[aria-checked="true"] .server-card-bars {
+.server-card[data-chosen] .server-card-bars {
   opacity: 0;
 }
 .server-card[data-away] :is(.server-card-face, .server-card-readings) {
@@ -265,18 +283,61 @@ body[data-has-orbis-theme] .server-cards > .server-card:focus-visible {
 .server-card[data-away] :is(.server-card-face > svg, .server-card-bars) {
   opacity: 0.55;
 }
-.server-card[data-away][aria-checked="true"] .server-card-bars {
+.server-card[data-away][data-chosen] .server-card-bars {
   opacity: 0;
 }
 
+/* The readings open what they stand for. Their numbers stay where they are without that. */
+body[data-has-orbis-theme] .server-card-readings > button {
+  min-width: 0;
+  min-height: 0;
+  margin: -10px;
+  padding: 10px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  transition:
+    background 200ms ease,
+    scale 420ms var(--orbis-bounce);
+}
+.server-card[data-chosen][data-live] > .server-card-readings {
+  pointer-events: auto;
+}
+@media (hover: hover) {
+  body[data-has-orbis-theme] .server-card-readings > button:hover {
+    background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
+  }
+}
+body[data-has-orbis-theme] .server-card-readings > button[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--desktop-accent) 20%, transparent);
+}
+body[data-has-orbis-theme] .server-card-readings > button:active {
+  scale: 0.975;
+}
+body[data-has-orbis-theme] .server-card-readings > button:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -3px;
+}
+/* A server without others has the whole row for its readings. */
+.server-cards[data-look="tall"] > .server-card:only-child {
+  --readings: min(64%, 620px);
+}
+.server-cards[data-look="tall"] > .server-card:only-child > .server-card-readings {
+  width: var(--readings);
+}
+
 /* One tall row: a closed card has no room for a second line. */
-.server-cards[data-look="tall"] .server-card:not([aria-checked="true"], [data-away]) .server-card-copy small {
+.server-cards[data-look="tall"] .server-card:not([data-chosen], [data-away]) .server-card-copy small {
   opacity: 0;
 }
 .server-cards[data-look="tall"] .server-card-copy small {
   transition: opacity 200ms ease;
 }
-.server-cards[data-look="tall"] .server-card[aria-checked="true"] .server-card-copy {
+.server-cards[data-look="tall"] .server-card[data-chosen] .server-card-copy {
   translate: 0 23px;
 }
 
@@ -286,7 +347,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card {
   height: 94px;
   border-radius: 16px;
 }
-body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[data-chosen] {
   flex-grow: 5;
 }
 .server-cards[data-look="low"] .server-card-face {
@@ -295,7 +356,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[aria-ch
   width: calc(100% - 24px);
   max-width: none;
 }
-.server-cards[data-look="low"] .server-card[aria-checked="true"] .server-card-face {
+.server-cards[data-look="low"] .server-card[data-chosen] .server-card-face {
   max-width: 88px;
 }
 .server-cards[data-look="low"] .server-card-face > svg {
@@ -309,7 +370,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[aria-ch
 .server-cards[data-look="low"] .server-card-bars {
   margin-top: 6px;
 }
-.server-cards[data-look="low"] .server-card[aria-checked="true"] .server-card-copy {
+.server-cards[data-look="low"] .server-card[data-chosen] .server-card-copy {
   translate: 0 10px;
 }
 .server-cards[data-look="low"] .server-card-readings {
@@ -323,10 +384,10 @@ body[data-has-orbis-theme] .server-cards[data-look="low"] > .server-card[aria-ch
   font-size: 1.375rem;
   line-height: 26px;
 }
-body[data-has-orbis-theme] .server-cards[data-look="low"][data-narrow] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-look="low"][data-narrow] > .server-card[data-chosen] {
   flex-grow: 2.5;
 }
-.server-cards[data-look="low"][data-narrow] .server-card[aria-checked="true"] .server-card-face {
+.server-cards[data-look="low"][data-narrow] .server-card[data-chosen] .server-card-face {
   max-width: 62px;
 }
 .server-cards[data-look="low"][data-narrow] .server-card-readings {
@@ -334,7 +395,7 @@ body[data-has-orbis-theme] .server-cards[data-look="low"][data-narrow] > .server
   gap: 12px;
   width: 104px;
 }
-.server-cards[data-look="low"][data-narrow] .server-card-readings > span:nth-child(3) {
+.server-cards[data-look="low"][data-narrow] .server-card-readings > :nth-child(3) {
   display: none;
 }
 .server-cards[data-look="low"][data-narrow] .server-card-readings b {
@@ -351,7 +412,7 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card {
   min-width: 0;
   height: 62px;
 }
-body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[aria-checked="true"] {
+body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[data-chosen] {
   height: 164px;
 }
 .server-cards[data-look="list"] .server-card-face {
@@ -382,10 +443,10 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[aria-c
   width: auto;
   translate: 0 14px;
 }
-.server-cards[data-look="list"] .server-card[aria-checked="true"] .server-card-readings {
+.server-cards[data-look="list"] .server-card[data-chosen] .server-card-readings {
   translate: 0 0;
 }
-.server-cards[data-look="list"] .server-card-readings > span {
+.server-cards[data-look="list"] .server-card-readings > :is(span, button) {
   display: grid;
   grid-template-columns: auto 1fr;
   align-content: start;
@@ -416,7 +477,7 @@ body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[aria-c
   .server-bar > i {
     background: CanvasText;
   }
-  body[data-has-orbis-theme] .server-cards > .server-card[aria-checked="true"] {
+  body[data-has-orbis-theme] .server-cards > .server-card[data-chosen] {
     outline: 2px solid Highlight;
   }
 }

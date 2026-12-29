@@ -3,6 +3,7 @@ import { queryOptions } from '@tanstack/react-query';
 import type { HostSensors } from '@runtipi/common/schemas';
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import type { HealthSamples, SystemHealth } from './system-health';
+import { keepSensors } from '../monitor/trails';
 import { sensorRefreshInterval } from './system-readings';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
@@ -11,7 +12,7 @@ import { sessionSystemHealth } from './system-health-store';
 export function sensorOptions(visible: boolean, path = '/api/system/host-sensors') {
   return queryOptions<HostSensors>({
     queryKey: ['host-sensors', path],
-    queryFn: ({ signal }) => readJson(path, signal, 'Hardware readings are unavailable'),
+    queryFn: async ({ signal }) => keepSensors(path, await readJson<HostSensors>(path, signal, 'Hardware readings are unavailable')),
     enabled: visible,
     refetchInterval: (query) => sensorRefreshInterval(query.state.data),
     refetchIntervalInBackground: false,

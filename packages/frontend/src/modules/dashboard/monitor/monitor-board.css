@@ -1,0 +1,1238 @@
+.desktop-monitor {
+  --monitor-soft: linear(
+    0,
+    0.06,
+    0.19,
+    0.35,
+    0.51,
+    0.65,
+    0.77,
+    0.865,
+    0.93,
+    0.975,
+    1.003,
+    1.017,
+    1.022,
+    1.021,
+    1.016,
+    1.01,
+    1.005,
+    1.001,
+    0.999,
+    0.998,
+    1
+  );
+  --monitor-line: var(--desktop-line);
+  --monitor-chosen: color-mix(in srgb, var(--desktop-accent) 17%, var(--desktop-content-fill));
+}
+.monitor-section-panels > .server-strip:has(+ .monitor-slot) {
+  margin-bottom: 0;
+}
+.monitor-board,
+.monitor-slot {
+  color: var(--desktop-ink);
+  font-variant-numeric: tabular-nums;
+}
+.monitor-board {
+  margin-top: 10px;
+  outline: none;
+}
+.monitor-board[data-enters],
+.monitor-stack[data-enters],
+.monitor-pane .monitor-wave > svg {
+  animation: monitor-in 420ms var(--monitor-soft);
+}
+@keyframes monitor-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.985);
+  }
+}
+body[data-has-orbis-theme]
+  :is(.monitor-board, .monitor-slot)
+  :is(.monitor-hit, .monitor-pick, .monitor-row-face, .monitor-part, .monitor-act, .monitor-plain) {
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+:is(.monitor-board, .monitor-slot) small {
+  display: block;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 18px;
+}
+:is(.monitor-board, .monitor-slot) [data-high]:is(b, small) {
+  color: var(--desktop-negative);
+}
+.monitor-off {
+  color: var(--desktop-muted);
+}
+
+/* Boxes and tiles */
+.monitor-box,
+.monitor-tile,
+body[data-has-orbis-theme] .monitor-board .monitor-pick,
+.monitor-facts > div {
+  position: relative;
+  overflow: hidden;
+  border-radius: 20px;
+  background: var(--monitor-card);
+}
+:is(.monitor-box, .monitor-tile, .monitor-pick)::after,
+.monitor-stack > .monitor-facts > div::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border: 1px solid var(--monitor-line);
+  border-radius: inherit;
+  pointer-events: none;
+  transition: border-color 240ms ease;
+}
+.monitor-box[data-chart] {
+  height: 220px;
+}
+.monitor-stack {
+  display: grid;
+  gap: 10px;
+}
+.monitor-slot {
+  height: 0;
+  opacity: 0;
+  transition:
+    height 560ms var(--monitor-soft),
+    margin 560ms var(--monitor-soft),
+    opacity 200ms ease;
+}
+.monitor-slot[data-open] {
+  height: 220px;
+  margin-top: 10px;
+  opacity: 1;
+}
+.monitor-slot:not([data-open]) {
+  overflow: hidden;
+}
+.monitor-tiles {
+  position: relative;
+  transition: height 600ms var(--monitor-soft);
+}
+.monitor-tiles > .monitor-tile {
+  position: absolute;
+  transition:
+    left 600ms var(--monitor-soft),
+    top 600ms var(--monitor-soft),
+    width 600ms var(--monitor-soft),
+    height 600ms var(--monitor-soft),
+    background 240ms ease,
+    scale 420ms var(--orbis-bounce);
+}
+.monitor-tiles[data-still],
+.monitor-tiles[data-still] > .monitor-tile {
+  transition: none;
+}
+.monitor-tile[data-open] {
+  background: color-mix(in srgb, var(--desktop-accent) 14%, var(--desktop-content-fill));
+}
+.monitor-tile[data-open]::after {
+  border-color: color-mix(in srgb, var(--desktop-accent) 55%, transparent);
+}
+@media (hover: hover) {
+  .monitor-tile[data-opens]:not([data-open]):hover,
+  body[data-has-orbis-theme] .monitor-board .monitor-pick:not([aria-pressed="true"]):hover {
+    background: color-mix(in srgb, var(--desktop-ink) 10%, var(--desktop-content-fill));
+  }
+}
+.monitor-tile[data-opens]:has(> .monitor-hit:active) {
+  scale: 0.975;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-hit {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  width: 100%;
+  height: auto;
+  min-height: 0;
+  padding: 0;
+  border-radius: inherit;
+  background: none;
+}
+body[data-has-orbis-theme]
+  .monitor-board
+  :is(.monitor-hit, .monitor-pick, .monitor-row-face, .monitor-act, .monitor-plain, .monitor-wave):focus-visible,
+body[data-has-orbis-theme] .monitor-slot .monitor-wave:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -3px;
+}
+.monitor-values {
+  position: absolute;
+  top: 16px;
+  inset-inline: 16px;
+  display: flex;
+  gap: 30px;
+  pointer-events: none;
+}
+.monitor-value {
+  min-width: 0;
+  white-space: nowrap;
+}
+.monitor-value > small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.monitor-value > b {
+  display: block;
+  margin-top: 3px;
+  font-size: 1.5rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 28px;
+}
+.monitor-value em {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-style: normal;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.monitor-value-detail {
+  margin-top: 2px;
+}
+.monitor-value[data-late] {
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+[data-open] > .monitor-values > .monitor-value[data-late] {
+  opacity: 1;
+}
+[data-tight] > .monitor-values {
+  inset-inline: 14px 8px;
+}
+[data-tight] > .monitor-values :is([data-extra], [data-late], .monitor-value-detail) {
+  display: none;
+}
+[data-tight] > .monitor-values b {
+  font-size: 1.25rem;
+  line-height: 24px;
+  white-space: normal;
+}
+[data-tight] .monitor-wave-limit > small,
+.monitor-tile:not([data-open]) > .monitor-first {
+  opacity: 0;
+}
+[data-tight] > .monitor-values em {
+  display: block;
+  line-height: 16px;
+}
+.monitor-tile-controls {
+  position: absolute;
+  top: 12px;
+  inset-inline-end: 12px;
+  z-index: 3;
+  opacity: 0;
+  scale: 0.8;
+  transform-origin: 100% 0;
+  pointer-events: none;
+  transition:
+    opacity 160ms ease,
+    scale 480ms var(--orbis-bounce);
+}
+[data-open] > .monitor-tile-controls {
+  opacity: 1;
+  scale: 1;
+  pointer-events: auto;
+  transition-delay: 140ms;
+}
+.monitor-tile-foot {
+  position: absolute;
+  bottom: 16px;
+  inset-inline-start: 16px;
+  white-space: nowrap;
+  transition: opacity 160ms ease;
+}
+[data-tight] > .monitor-tile-foot {
+  opacity: 0;
+}
+
+/* Charts */
+.monitor-wave {
+  position: relative;
+  overflow: hidden;
+  border-radius: 0 0 20px 20px;
+  touch-action: pan-y;
+}
+:is(.monitor-board, .monitor-slot) .monitor-wave > svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.monitor-tile > .monitor-wave {
+  position: absolute;
+  inset: 84px 0 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.monitor-wave-mark {
+  position: absolute;
+  inset-block: 0;
+  width: 1px;
+  background: color-mix(in srgb, var(--desktop-ink) 45%, transparent);
+  pointer-events: none;
+}
+.monitor-wave-limit {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px dashed color-mix(in srgb, var(--desktop-negative) 70%, transparent);
+  pointer-events: none;
+}
+.monitor-board .monitor-wave-limit > small {
+  position: absolute;
+  bottom: 3px;
+  inset-inline-end: 16px;
+  color: var(--desktop-negative);
+}
+.monitor-pane {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+.monitor-pane > .monitor-wave {
+  flex: 1;
+  min-height: 0;
+  margin-top: 8px;
+}
+.monitor-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 44px;
+  padding: 12px 12px 0 16px;
+}
+.monitor-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  min-width: 0;
+  font-size: 0.8125rem;
+  line-height: 18px;
+}
+.monitor-keys > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+}
+.monitor-keys i {
+  flex: none;
+  width: 16px;
+  height: 3px;
+  border-radius: 2px;
+}
+.monitor-keys b {
+  color: var(--desktop-ink);
+  font-weight: 650;
+}
+.monitor-pane-note {
+  position: absolute;
+  bottom: 12px;
+  inset-inline: 16px;
+  z-index: 2;
+}
+
+/* Small pictures inside the tiles */
+.monitor-arc {
+  position: absolute;
+  bottom: 14px;
+  inset-inline: 16px;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+.monitor-tile > .monitor-arc > svg {
+  display: block;
+  width: 100%;
+  max-width: 130px;
+  margin: auto;
+}
+.monitor-arc path {
+  fill: none;
+  stroke: color-mix(in srgb, var(--desktop-ink) 15%, transparent);
+  stroke-linecap: round;
+  stroke-width: 7;
+}
+.monitor-arc path[data-value] {
+  stroke: var(--desktop-accent);
+  transition: stroke-dasharray 700ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.monitor-arc[data-high] path[data-value] {
+  stroke: var(--desktop-negative);
+}
+.monitor-arc text {
+  fill: var(--desktop-muted);
+  font-size: 13px;
+}
+[data-tight] > .monitor-arc text {
+  display: none;
+}
+.monitor-meter {
+  display: block;
+  height: 7px;
+  overflow: hidden;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--desktop-ink) 15%, transparent);
+}
+.monitor-meter > i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--desktop-accent);
+  transition: inline-size 900ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.monitor-meter[data-high] > i {
+  background: var(--desktop-negative);
+}
+.monitor-level,
+.monitor-gpu-levels {
+  position: absolute;
+  bottom: 18px;
+  inset-inline: 16px;
+  pointer-events: none;
+}
+:is(.monitor-level, .monitor-gpu-levels) small {
+  overflow: hidden;
+  margin-bottom: 6px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-gpu-levels {
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  gap: 16px;
+}
+.monitor-small-bars,
+.monitor-small-bars > i,
+.monitor-core-bars,
+.monitor-core-bars > span,
+.monitor-core-bars i {
+  display: flex;
+}
+.monitor-small-bars {
+  position: absolute;
+  bottom: 16px;
+  inset-inline: 16px;
+  gap: 6px;
+  height: 66px;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.monitor-small-bars[data-many],
+[data-tight] > .monitor-small-bars {
+  gap: 3px;
+}
+[data-tight] > .monitor-small-bars {
+  inset-inline: 14px;
+}
+:is(.monitor-small-bars, .monitor-core-bars) i {
+  flex: 1;
+  align-items: end;
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
+}
+:is(.monitor-small-bars, .monitor-core-bars) s {
+  display: block;
+  width: 100%;
+  border-radius: inherit;
+  background: var(--desktop-accent);
+  transition: block-size 700ms cubic-bezier(0.3, 1.2, 0.5, 1);
+}
+.monitor-core-bars {
+  position: absolute;
+  inset: 98px 16px 14px;
+  gap: 8px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.monitor-core-bars > span {
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  text-align: center;
+}
+.monitor-core-bars i {
+  border-radius: 7px;
+}
+.monitor-board .monitor-core-bars small {
+  font-size: 0.75rem;
+  line-height: 14px;
+}
+.monitor-core-bars[data-many] {
+  gap: 4px;
+}
+.monitor-core-bars[data-many] small:first-child,
+.monitor-core-bars[data-crowd] small {
+  display: none;
+}
+[data-open] > .monitor-core-bars {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+[data-open] > :is(.monitor-small-bars, .monitor-arc:not(:only-of-type)) {
+  opacity: 0;
+}
+.monitor-arc + .monitor-wave {
+  opacity: 0;
+}
+[data-open] > .monitor-arc + .monitor-wave {
+  opacity: 1;
+  transition-delay: 120ms;
+}
+.monitor-sheet {
+  position: absolute;
+  inset: 106px 16px 14px;
+  z-index: 2;
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease;
+}
+.monitor-sheet p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+[data-open] > .monitor-sheet {
+  overflow-y: auto;
+  opacity: 1;
+  pointer-events: auto;
+  transition-delay: 120ms;
+}
+.monitor-tile:not([data-open]) > .monitor-sheet {
+  visibility: hidden;
+}
+
+/* The phone */
+.monitor-tiles[data-narrow] [data-low] > :is(.monitor-small-bars, .monitor-arc, .monitor-wave, .monitor-level) {
+  opacity: 0;
+}
+.monitor-tiles[data-narrow] [data-tight] > .monitor-small-bars {
+  height: 52px;
+}
+.monitor-tiles[data-narrow] [data-open] > .monitor-values [data-extra] {
+  display: none;
+}
+
+/* Rows of tiles that make room for each other */
+.monitor-row {
+  display: flex;
+  gap: 10px;
+}
+.monitor-row > .monitor-tile {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 150px;
+  transition:
+    flex-grow 640ms var(--orbis-bounce),
+    height 560ms var(--monitor-soft),
+    background 240ms ease,
+    scale 420ms var(--orbis-bounce);
+}
+.monitor-row > .monitor-tile[data-wide] {
+  flex-grow: 2;
+}
+.monitor-row[data-opened] > .monitor-tile {
+  flex-grow: 1;
+}
+.monitor-row > .monitor-tile[data-open] {
+  flex-grow: 4;
+}
+.monitor-row .monitor-value > b {
+  font-size: 1.375rem;
+}
+.monitor-row .monitor-values > .monitor-value:only-child {
+  flex: 1;
+}
+.monitor-row:not([data-kind]) .monitor-wave {
+  inset-block-start: 70px;
+  opacity: 0;
+}
+.monitor-row > [data-open] > .monitor-wave {
+  opacity: 1;
+  transition-delay: 140ms;
+}
+.monitor-rest {
+  transition: opacity 180ms ease;
+}
+.monitor-row > [data-open] > .monitor-rest {
+  opacity: 0;
+}
+.monitor-row[data-kind="charts"] > .monitor-tile {
+  height: 128px;
+}
+.monitor-row[data-kind="charts"] .monitor-wave {
+  inset-block-start: 72px;
+}
+.monitor-row[data-kind="charts"][data-opened] > .monitor-tile {
+  height: 210px;
+}
+.monitor-row[data-kind="charts"] > [data-open] > .monitor-wave {
+  inset-block-start: 112px;
+}
+.monitor-row[data-opened] > .monitor-tile:not([data-open]) :is([data-extra], .monitor-gpu-levels > :last-child:not(:only-child)) {
+  display: none;
+}
+.monitor-tile-details {
+  position: absolute;
+  top: 78px;
+  inset-inline: 16px;
+  display: flex;
+  gap: 28px;
+  opacity: 0;
+  pointer-events: none;
+  white-space: nowrap;
+}
+[data-open] > .monitor-tile-details {
+  opacity: 1;
+  transition: opacity 180ms ease 160ms;
+}
+.monitor-tile-details b {
+  margin-inline-start: 6px;
+  color: var(--desktop-ink);
+  font-weight: 650;
+}
+.monitor-fan {
+  position: absolute;
+  bottom: 14px;
+  inset-inline-end: 14px;
+  width: 44px;
+  height: 44px;
+  color: var(--desktop-accent);
+  animation: monitor-turn 1s linear infinite;
+}
+.monitor-tile > .monitor-fan > svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.monitor-fan[data-still] {
+  color: var(--desktop-muted);
+  animation: none;
+}
+@keyframes monitor-turn {
+  to {
+    rotate: 360deg;
+  }
+}
+
+/* Cards that choose what stands below */
+.monitor-picks {
+  display: flex;
+  gap: 10px;
+  min-width: 0;
+  margin: 0 0 10px;
+  padding: 0;
+  border: 0;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-pick {
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  height: 74px;
+  padding: 0 14px;
+  transition:
+    flex-grow 640ms var(--orbis-bounce),
+    background 240ms ease;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-pick[aria-pressed="true"] {
+  flex-grow: 2;
+  background: var(--monitor-chosen);
+}
+.monitor-pick[aria-pressed="true"]::after {
+  border-color: color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+}
+.monitor-picks > .monitor-pick > svg {
+  flex: none;
+  color: var(--desktop-muted);
+}
+.monitor-picks > .monitor-pick[aria-pressed="true"] > svg {
+  color: var(--desktop-accent);
+}
+.monitor-picks > .monitor-pick > span {
+  min-width: 0;
+  text-box: normal;
+}
+.monitor-pick :is(strong, small) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-pick strong {
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 20px;
+}
+
+/* Facts */
+.monitor-facts {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px 16px;
+  margin: 0;
+}
+.monitor-facts > div {
+  border-radius: 0;
+  background: none;
+}
+.monitor-facts dt {
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-weight: 400;
+  line-height: 18px;
+}
+.monitor-facts dd {
+  overflow: hidden;
+  margin: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 20px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-stack > .monitor-facts {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.monitor-stack > .monitor-facts > div {
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: var(--monitor-card);
+}
+.monitor-stack > .monitor-facts dd {
+  margin-top: 2px;
+  font-size: 1.25rem;
+  letter-spacing: -0.02em;
+  line-height: 24px;
+}
+.monitor-board .monitor-group {
+  margin: 8px 2px -2px;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  letter-spacing: 0;
+  line-height: 20px;
+}
+.monitor-stack > .monitor-group:first-child {
+  margin-top: 4px;
+}
+.monitor-note {
+  margin: 12px 2px 0;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+.monitor-stack > .monitor-note {
+  margin-top: 2px;
+}
+
+/* The processor */
+.monitor-box-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 22px;
+  padding: 14px 16px 0;
+}
+.monitor-board .monitor-box-head > h3 {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 650;
+  letter-spacing: -0.02em;
+  line-height: 28px;
+}
+.monitor-board .monitor-box-head > small {
+  font-size: 0.875rem;
+}
+.monitor-cores {
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(0, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 12px;
+  list-style: none;
+}
+.monitor-cores > li {
+  position: relative;
+  height: 92px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
+}
+.monitor-cores p {
+  position: absolute;
+  top: 8px;
+  inset-inline: 12px;
+  z-index: 1;
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 18px;
+}
+.monitor-cores p > span {
+  overflow: hidden;
+  color: var(--desktop-muted);
+  white-space: nowrap;
+}
+.monitor-cores b {
+  font-size: 0.875rem;
+  font-weight: 650;
+}
+.monitor-cores .monitor-wave {
+  position: absolute;
+  inset: 30px 0 0;
+  border-radius: 0;
+}
+.monitor-cores[data-many] > li {
+  height: 78px;
+}
+
+/* Choices, as small as they are important */
+.desktop-monitor .monitor-choices.orbis-selection-group:not(.monitor-section-tab-track) {
+  --orbis-selection-fill: color-mix(in srgb, var(--desktop-ink) 17%, transparent);
+  display: inline-flex;
+  flex: none;
+  gap: 0;
+  margin: 0;
+  padding: 3px;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+}
+.desktop-monitor .monitor-choices.orbis-selection-group:not(.monitor-section-tab-track) .orbis-selection-background {
+  border-radius: 9px;
+  box-shadow: none;
+}
+body[data-has-orbis-theme] .desktop-monitor .monitor-choices.orbis-selection-group:not(.monitor-section-tab-track) > button {
+  height: 32px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0 13px;
+  border: 0;
+  border-radius: 9px;
+  box-shadow: none;
+  font-family: inherit;
+  cursor: pointer;
+  background: none;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+body[data-has-orbis-theme] .desktop-monitor .monitor-choices[data-small].orbis-selection-group:not(.monitor-section-tab-track) > button {
+  height: 26px;
+  padding: 0 9px;
+  font-size: 0.8125rem;
+}
+@media (pointer: coarse) {
+  body[data-has-orbis-theme] .desktop-monitor .monitor-choices[data-small].orbis-selection-group:not(.monitor-section-tab-track) > button {
+    height: 34px;
+  }
+}
+body[data-has-orbis-theme] :is(.monitor-board, .monitor-slot) .monitor-act {
+  display: inline-flex;
+  align-items: center;
+  height: 34px;
+  min-height: 0;
+  padding: 0 15px;
+  border-radius: 11px;
+  background: var(--desktop-action);
+  color: var(--desktop-action-ink);
+  font-size: 0.875rem;
+  font-weight: 650;
+  text-decoration: none;
+  white-space: nowrap;
+  transition: scale 420ms var(--orbis-bounce);
+}
+body[data-has-orbis-theme] .monitor-board .monitor-act[data-plain] {
+  background: color-mix(in srgb, var(--desktop-ink) 11%, transparent);
+  color: inherit;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-act:active {
+  scale: 0.95;
+}
+.monitor-board .monitor-act:disabled {
+  opacity: 0.5;
+}
+body[data-has-orbis-theme] .monitor-section-panels .monitor-plain {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desktop-ink);
+  font: inherit;
+  font-weight: 650;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.monitor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Usage */
+.monitor-usage-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 12px 0;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-search {
+  flex: 0 1 220px;
+  min-width: 0;
+  height: 32px;
+  margin-inline-start: auto;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--desktop-ink) 9%, transparent);
+  color: inherit;
+  font-size: 0.875rem;
+}
+.monitor-strip {
+  display: flex;
+  gap: 3px;
+  height: 44px;
+  margin: 12px 12px 6px;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-strip > button.monitor-part {
+  display: grid;
+  flex: 1 1 0;
+  place-items: center;
+  min-width: 5px;
+  min-height: 0;
+  height: 44px;
+  overflow: hidden;
+  padding: 0;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--desktop-accent) 26%, transparent);
+  container-type: inline-size;
+  transition:
+    flex-grow 640ms var(--orbis-bounce),
+    background 240ms ease;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-strip > button.monitor-part[data-chosen] {
+  background: color-mix(in srgb, var(--desktop-accent) 62%, transparent);
+}
+@container (max-width: 31px) {
+  .monitor-strip > button > * {
+    display: none;
+  }
+}
+.monitor-rows,
+.monitor-parts,
+.monitor-stopped {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.monitor-rows {
+  position: relative;
+  padding: 0 16px;
+}
+.monitor-use-row + .monitor-use-row {
+  border-top: 1px solid var(--monitor-line);
+}
+body[data-has-orbis-theme] .monitor-board .monitor-row-face {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) minmax(0, 200px) 74px 84px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  height: 54px;
+  min-height: 0;
+  padding: 0;
+  border-radius: 12px;
+  background: none;
+}
+body[data-has-orbis-theme] .monitor-board div.monitor-row-face {
+  cursor: default;
+}
+.monitor-row-icon {
+  display: grid;
+  place-items: center;
+  color: var(--desktop-muted);
+}
+.monitor-row-face > strong {
+  min-width: 0;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 20px;
+}
+.monitor-row-face > strong > * {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-row-face > strong > small {
+  line-height: 16px;
+}
+.monitor-row-face > .monitor-meter {
+  height: 6px;
+  border-radius: 3px;
+}
+.monitor-row-face > :is(b, small) {
+  text-align: end;
+  white-space: nowrap;
+}
+.monitor-row-face > b {
+  font-weight: 650;
+  letter-spacing: -0.02em;
+}
+body[data-has-orbis-theme] .monitor-board .monitor-row-stopped {
+  display: block;
+  color: var(--desktop-muted);
+}
+.monitor-more {
+  display: grid;
+  grid-template-rows: 0fr;
+  overflow: hidden;
+  border-radius: 14px;
+  opacity: 0;
+  transition:
+    grid-template-rows 560ms var(--monitor-soft),
+    margin 560ms var(--monitor-soft),
+    opacity 200ms ease;
+}
+.monitor-more > div {
+  min-height: 0;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--desktop-ink) 5%, transparent);
+}
+.monitor-use-row[data-open] > .monitor-more {
+  grid-template-rows: 1fr;
+  margin-bottom: 14px;
+  opacity: 1;
+}
+.monitor-row-details {
+  display: grid;
+  gap: 14px;
+  padding: 14px 16px;
+}
+.monitor-row-details > p {
+  margin: 0;
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+.monitor-parts > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 74px 84px;
+  gap: 14px;
+  font-size: 0.875rem;
+  line-height: 26px;
+}
+.monitor-parts > li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.monitor-parts > li > small {
+  line-height: 26px;
+  text-align: end;
+}
+.monitor-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 18px;
+  padding: 14px 16px;
+}
+.monitor-stopped > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.875rem;
+  line-height: 22px;
+}
+.monitor-stopped > li > a {
+  color: inherit;
+}
+.monitor-stopped img {
+  filter: grayscale(1);
+  opacity: 0.75;
+}
+.monitor-box-note {
+  margin: 0;
+  padding: 14px 16px;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 20px;
+}
+.monitor-board .monitor-usage-foot {
+  padding: 8px 16px 14px;
+}
+
+/* Drives */
+.monitor-drive-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 12px;
+  padding-inline-start: 2px;
+}
+body[data-has-orbis-theme] .monitor-drive-values.orbis-dialog-content > .modal-body {
+  max-height: min(400px, 60dvh);
+  overflow-y: auto;
+}
+.monitor-drive-values .drive-health-metrics {
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 16px;
+  margin: 0 0 16px;
+}
+.monitor-drive-values .drive-health-metrics dt {
+  margin-bottom: 2px;
+}
+.monitor-drive-values h4 {
+  margin: 0 0 4px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.monitor-drive-tests {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.monitor-drive-tests > li {
+  display: grid;
+  grid-template-columns: 1fr 2fr auto;
+  gap: 16px;
+  color: var(--desktop-muted);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 26px;
+}
+.monitor-drive-tests [data-failed] {
+  color: var(--desktop-negative);
+}
+.monitor-drive-values .drive-health-disclosure {
+  margin-top: 8px;
+  padding-top: 0;
+}
+
+@container (max-width: 760px) {
+  .monitor-picks > .monitor-pick:not([aria-pressed="true"]) > svg {
+    display: none;
+  }
+}
+@container (max-width: 570px) {
+  .monitor-pane-head {
+    flex-wrap: wrap;
+    gap: 8px 10px;
+  }
+  .monitor-keys {
+    gap: 4px 12px;
+  }
+  .monitor-picks,
+  .monitor-row {
+    flex-wrap: wrap;
+  }
+  body[data-has-orbis-theme] .monitor-board .monitor-pick {
+    flex: 1 1 40%;
+    height: 62px;
+  }
+  body[data-has-orbis-theme] .monitor-board .monitor-picks:has(> :nth-child(5)) > .monitor-pick {
+    flex-basis: 28%;
+  }
+  .monitor-picks > .monitor-pick > svg {
+    display: none;
+  }
+  .monitor-row > .monitor-tile {
+    flex: 1 1 calc(50% - 5px);
+    height: 132px;
+  }
+  .monitor-row > .monitor-tile:is([data-open], [data-wide]),
+  .monitor-row[data-kind="charts"] > .monitor-tile:has(> .monitor-wave) {
+    flex-basis: 100%;
+  }
+  .monitor-row > .monitor-tile[data-open] {
+    order: -1;
+    height: 190px;
+  }
+  .monitor-stack > .monitor-facts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .monitor-row-details > .monitor-facts {
+    grid-template-columns: 1fr 1fr;
+  }
+  .monitor-cores {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .monitor-cores[data-many] {
+    grid-template-columns: repeat(var(--few), minmax(0, 1fr));
+  }
+  .monitor-cores[data-many] p {
+    inset-inline: 9px;
+  }
+  body[data-has-orbis-theme] .monitor-board .monitor-row-face {
+    grid-template-columns: 30px minmax(0, 1fr) 54px 66px;
+    gap: 12px;
+  }
+  .monitor-row-face > .monitor-meter {
+    display: none;
+  }
+}
+:root[data-orbis-motion="reduced"]
+  body[data-has-orbis-theme]
+  .desktop-monitor
+  .monitor-section-panels.monitor-section-panels
+  > :is(.monitor-board, .monitor-slot),
+:root[data-orbis-motion="reduced"]
+  body[data-has-orbis-theme]
+  .desktop-monitor
+  .monitor-section-panels.monitor-section-panels
+  > :is(.monitor-board, .monitor-slot)
+  *,
+:root[data-orbis-motion="reduced"]
+  body[data-has-orbis-theme]
+  .desktop-monitor
+  .monitor-section-panels.monitor-section-panels
+  > :is(.monitor-board, .monitor-slot)
+  *::after {
+  animation: none;
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot),
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot) *,
+  :root body[data-has-orbis-theme] .desktop-monitor .monitor-section-panels.monitor-section-panels > :is(.monitor-board, .monitor-slot) *::after {
+    animation: none;
+    transition: none;
+  }
+}
+@media (forced-colors: active) {
+  .monitor-meter > i,
+  :is(.monitor-small-bars, .monitor-core-bars) s {
+    background: CanvasText;
+  }
+}

@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClusterContext } from './cluster-context';
-import { ServerCards } from './server-cards';
+import { chipName, ServerCards } from './server-cards';
 
 const read = vi.hoisted(() => vi.fn());
 vi.mock('@/lib/dashboard-session-transport', () => ({ dashboardFetch: (url: string) => read(url) }));
@@ -45,14 +46,14 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-const show = (onSelect = vi.fn(), selectedId = 'attic') => ({
+const show = (onSelect = vi.fn(), selectedId = 'attic', more: Partial<ComponentProps<typeof ServerCards>> = {}) => ({
   onSelect,
   ...render(
     <QueryClientProvider client={client}>
       <ClusterContext.Provider
         value={{ data: { id: 'pair', name: 'Pair', localId: 'local', role: 'admin', servers: [local, attic, cellar] } } as never}
       >
-        <ServerCards label="Server to watch" selectedId={selectedId} onSelect={onSelect} />
+        <ServerCards label="Server to watch" selectedId={selectedId} onSelect={onSelect} {...more} />
       </ClusterContext.Provider>
     </QueryClientProvider>,
   ),
@@ -62,15 +63,32 @@ it('opens the chosen server with the readings of its own drives', async () => {
   const { getByRole, onSelect } = show();
   const card = await waitFor(() => getByRole('radio', { name: /Attic.*CPU 42 percent, Memory 60 percent/ }));
   expect(card.getAttribute('aria-checked')).toBe('true');
-  await waitFor(() => expect(card.textContent).toContain('72%'));
+  await waitFor(() => expect(card.parentElement?.textContent).toContain('72%'));
   fireEvent.click(getByRole('radio', { name: /Library/ }));
   expect(onSelect).toHaveBeenCalledWith('local');
 });
 
 it('names a server that does not answer offline and shows no old numbers', async () => {
   const { getByRole } = show();
-  await waitFor(() => expect(getByRole('radio', { name: /Cellar/ }).textContent).toContain('Offline'), { timeout: 4000 });
-  expect(getByRole('radio', { name: /Cellar/ }).textContent).not.toMatch(/\d%/);
+  const card = await waitFor(() => getByRole('radio', { name: 'Cellar, Offline' }), { timeout: 4000 });
+  expect(card.parentElement?.textContent).not.toMatch(/\d%/);
+});
+
+it('opens a reading of the chosen server only', async () => {
+  const onReading = vi.fn();
+  const view = show(vi.fn(), 'attic', { onReading, reading: 'memory' });
+  const memory = await waitFor(() => view.getByRole('button', { name: /Memory/ }));
+  expect(memory.getAttribute('aria-expanded')).toBe('true');
+  fireEvent.click(view.getByRole('button', { name: /Storage/ }));
+  expect(onReading).toHaveBeenCalledWith('storage');
+  expect(view.onSelect).not.toHaveBeenCalled();
+});
+
+it('names a chip without the words every chip has', () => {
+  expect(chipName('AMD Ryzen 7 5800X 8-Core Processor')).toBe('AMD Ryzen 7 5800X');
+  expect(chipName('Intel(R) Core(TM) i7-8700 CPU @ 3.20GHz')).toBe('Intel Core i7-8700');
+  expect(chipName('AMD Ryzen 7 7840U with Radeon 780M Graphics')).toBe('AMD Ryzen 7 7840U');
+  expect(chipName(null)).toBe('');
 });
 
 it('gives a theme a drop-down list of its own instead of the cards', async () => {

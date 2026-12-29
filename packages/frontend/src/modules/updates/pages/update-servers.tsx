@@ -90,6 +90,7 @@ export function UpdateServers({ servers, checking }: { servers: ServerUpdates[];
               part="card"
               className="server-card update-server"
               aria-checked={server.id === selectedId}
+              data-chosen={server.id === selectedId || undefined}
               aria-label={`${server.name}, ${server.label ?? words}${!quiet && waiting ? `: ${whatWaits(server)}` : ''}`}
               data-away={server.state === 'offline' || undefined}
               data-new={(!quiet && waiting > 0) || undefined}

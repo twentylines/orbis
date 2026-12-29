@@ -13,6 +13,18 @@ export function reportedCpuClockGHz(input: string | null): number | null {
   return samples.reduce((sum, mhz) => sum + mhz, 0) / samples.length / 1000;
 }
 
+/** The cores of the chip. Each of them may run two threads, which Linux counts as processors. */
+export function reportedCpuCores(input: string | null): number | null {
+  const cores = new Set(
+    (input ?? '').split(/\n\s*\n/).map((block) => {
+      const core = block.match(/^core id\s*:\s*(\d+)/m)?.[1];
+      return core && `${block.match(/^physical id\s*:\s*(\d+)/m)?.[1] ?? 0}:${core}`;
+    }),
+  );
+  cores.delete(undefined);
+  return cores.size || null;
+}
+
 export function parseHostCpuStat(input: string): CpuSnapshot {
   const counters: CpuSnapshot = new Map();
   for (const line of input.split('\n')) {
