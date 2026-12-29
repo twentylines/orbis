@@ -52,7 +52,15 @@ import { useDesktopDisplay } from '@/desktop/preferences';
 import { pullAppStores } from '@/api-client';
 import { checkPairedServers } from './check-servers';
 import { PairedPackageReview, PairedSystemCard, usePairedSystems, usePairedSystemWork } from './paired-systems';
-import { PairedAppUpdateRow, PairedOrbisCard, updatable, usePairedUpdates, useUpdatePairedApps, useUpdatePairedOrbis } from './paired-updates';
+import {
+  PairedAppUpdateRow,
+  PairedOrbisCard,
+  uncheckedRelease,
+  updatable,
+  usePairedUpdates,
+  useUpdatePairedApps,
+  useUpdatePairedOrbis,
+} from './paired-updates';
 import { type ServerUpdates, ThemedServerList, UpdateServers, updatesOf } from './update-servers';
 import { UpdateQuestion, waitsToo } from './update-question';
 import { UpdateAllButton } from '@/modules/app/components/update-all-button/update-all-button';
@@ -574,7 +582,8 @@ function UpdatesPage() {
     system: readyPackageCount,
     apps: available.length,
     themes: themeUpdates.length,
-    checkedAt: packageInventory?.checkedAt,
+    unchecked: failedRefresh || releases.isError,
+    checkedAt: failedRefresh ? undefined : packageInventory?.checkedAt,
   };
   const updatesByServer = new Map<string, ServerUpdates>([
     [localUpdates.id, localUpdates],
@@ -596,6 +605,7 @@ function UpdatesPage() {
           system: system?.count ?? 0,
           apps: own.filter(({ item }) => updatable(item)).length,
           themes: 0,
+          unchecked: system?.unchecked || problem === uncheckedRelease,
           checkedAt: system?.checkedAt,
         },
       ];
@@ -624,7 +634,7 @@ function UpdatesPage() {
         <DialogDescription>
           {other ? `${here}: ` : ''}
           {packageReviewExpired
-            ? 'Review expired. Check for updates again.'
+            ? 'This review expired'
             : `Needed for ${packageReview?.selectedCount} selected ${packageReview?.selectedCount === 1 ? 'update' : 'updates'}.`}
         </DialogDescription>
         <ActionConfirmationChoices
@@ -801,7 +811,7 @@ function UpdatesPage() {
               <div className="desktop-updates-product-content">
                 {lastCoreReview?.status === 'error' ? (
                   <p part="notice" data-level="error" role="alert">
-                    Check for updates again to review this release.
+                    This release couldn’t be checked
                   </p>
                 ) : null}
                 <div className="desktop-update-summary">
@@ -831,7 +841,7 @@ function UpdatesPage() {
                     ) : null}
                     {orbisUpdateAvailable && eligibility.isError ? (
                       <p part="notice" data-level="error" role="alert">
-                        Could not verify update compatibility. Check for updates again.
+                        This release couldn’t be checked
                       </p>
                     ) : null}
                   </div>
@@ -871,16 +881,12 @@ function UpdatesPage() {
                 <div className="desktop-orbis-release-state" aria-live="polite" aria-busy={channels.isFetching || releases.isFetching}>
                   {channels.isError ? (
                     <p part="notice" data-level="error" role="alert">
-                      {releaseChannelErrorMessage(channels.error, 'The selected release channel could not be checked.')} Latest release information is
-                      hidden until status recovers.
+                      {releaseChannelErrorMessage(channels.error, 'Couldn’t check for updates')}
                     </p>
                   ) : null}
                   {channels.data && !channels.isError && releases.isError ? (
                     <p part="notice" data-level="error" role="alert">
-                      {orbisReleaseErrorMessage(
-                        releases.error,
-                        'Published Orbis releases could not be checked. No current or latest release is shown.',
-                      )}
+                      {orbisReleaseErrorMessage(releases.error, 'Couldn’t check for updates')}
                     </p>
                   ) : null}
                   {channels.data && !channels.isError && releases.data?.length === 0 ? <p>No published Orbis releases.</p> : null}
@@ -1269,8 +1275,10 @@ function UpdatesPage() {
                                     ? `${readyPackageCount} update${readyPackageCount === 1 ? '' : 's'} ready`
                                     : deferredPackageCount
                                       ? 'Updates deferred'
-                                      : 'Up to date'
-                                  : 'Package readiness unavailable'}
+                                      : failedRefresh
+                                        ? 'Couldn’t check for updates'
+                                        : 'Up to date'
+                                  : 'Couldn’t check which updates are ready'}
                               </strong>
                               {!fullUpgrade && readyPackageCount > 0 && (deferredPackageCount > 0 || selectedPackages.length !== readyPackageCount)
                                 ? ` · ${selectedPackages.length} selected`
@@ -1283,17 +1291,11 @@ function UpdatesPage() {
                                 {readinessKnown && deferredPackageCount ? ` · ${deferredPackageCount} deferred by ${manager}` : ''}
                               </p>
                             ) : null}
-                            {readinessKnown ? null : (
-                              <p>
-                                {systemPackages.data.readiness === undefined
-                                  ? 'Update the system service to check which packages are ready.'
-                                  : `${manager} could not confirm which packages are ready. Check for updates to try again.`}
-                              </p>
-                            )}
+                            {systemPackages.data.readiness === undefined ? <p>The system service needs an update first.</p> : null}
                           </div>
                         ) : null}
                       </div>
-                      {user.operator && packageInventory?.checkedAt ? (
+                      {user.operator && packageInventory?.checkedAt && !failedRefresh ? (
                         <p className="desktop-os-check-status">
                           Last checked{' '}
                           <time dateTime={packageInventory.checkedAt}>
@@ -1405,17 +1407,17 @@ function UpdatesPage() {
                   ) : null}
                   {restartError && !packageStatusUnavailable ? (
                     <p part="notice" data-level="error" role="alert">
-                      Restart status could not be checked. Reconnecting to the server.
+                      Reconnecting to the server
                     </p>
                   ) : null}
                   {restart?.job?.state === 'failed' ? (
                     <p part="notice" data-level="error" role="alert">
-                      Restart didn’t start. Try again when the server reconnects.
+                      The restart didn’t start
                     </p>
                   ) : null}
                   {reviewRestart.isError || applyRestart.isError ? (
                     <p part="notice" data-level="error" role="alert">
-                      Restart could not be started. Check the server status before trying again.
+                      The restart didn’t start
                     </p>
                   ) : null}
                   <Dialog
@@ -1434,12 +1436,12 @@ function UpdatesPage() {
                         <div className="modal-body">
                           {restartReviewExpired ? (
                             <output part="notice" data-level="warning">
-                              Restart details expired. Reopen this review to continue.
+                              These details expired
                             </output>
                           ) : null}
                           {reviewRestart.isError || applyRestart.isError ? (
                             <p part="notice" data-level="error" role="alert">
-                              Restart could not be started. Check the server status before trying again.
+                              The restart didn’t start
                             </p>
                           ) : null}
                         </div>
@@ -1468,13 +1470,8 @@ function UpdatesPage() {
                     </p>
                   ) : packageStatusUnavailable ? (
                     <div part="notice" data-level="error" className="desktop-host-package-error" role="alert">
-                      <p part="notice.text">Orbis couldn’t check system updates. Use Check for updates to try again.</p>
+                      <p part="notice.text">Couldn’t check for updates</p>
                     </div>
-                  ) : null}
-                  {failedRefresh ? (
-                    <output part="notice" className="desktop-update-note">
-                      Use Check for updates to refresh the package list. Your installed packages are unchanged.
-                    </output>
                   ) : null}
                   <AnimatePresence mode="wait">
                     {latestPackageJob && latestPackageJob.state !== 'complete' && latestPackageJob.kind !== 'refresh' ? (

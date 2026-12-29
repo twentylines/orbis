@@ -106,7 +106,7 @@ function renderLocalUpdates({
   legacyHelper?: boolean;
   externalPackages?: boolean;
   setupPackages?: string[];
-  jobState?: 'running' | 'complete';
+  jobState?: 'running' | 'complete' | 'failed';
   packageRefresh?: boolean;
   archived?: boolean;
   operatingSystem?: string;
@@ -440,7 +440,15 @@ test('Orbis discovery leaves cached results, applications and ongoing operations
   }
   const failed = renderLocalUpdates({ lookup: 'failed' });
   expect(failed).not.toContain('desktop-update-scanning');
-  expect(failed).toContain('Published Orbis releases could not be checked');
+  expect(failed).toContain('Couldn’t check for updates');
+});
+
+test('a failed system check says so in one line, without a time or advice', () => {
+  const markup = renderLocalUpdates({ jobState: 'failed', packageRefresh: true, readyCount: 0 });
+  expect(markup).toContain('Couldn’t check for updates');
+  expect(markup).not.toContain('Last checked');
+  expect(markup).not.toMatch(/Use Check for updates|packages are unchanged/);
+  expect(renderLocalUpdates({ jobState: 'failed', packageRefresh: true, readyCount: 2 })).toContain('2 updates ready');
 });
 
 test('an active check replaces the inventory and keeps the toolbar in place', () => {
@@ -635,10 +643,10 @@ test('zero ready is distinct from unreadable or legacy readiness, with no instal
   expect(deferred).toContain('2 available · 2 deferred by APT');
   expect(deferred).not.toContain('aria-label="Update system"');
   const unavailable = renderLocalUpdates({ packagesReady: 'unavailable' });
-  expect(unavailable).toContain('APT could not confirm which packages are ready.');
+  expect(unavailable).toContain('Couldn’t check which updates are ready');
   expect(unavailable).not.toContain('aria-label="Update system"');
   const legacy = renderLocalUpdates({ packagesReady: 'legacy' });
-  expect(legacy).toContain('Update the system service to check which packages are ready.');
+  expect(legacy).toContain('The system service needs an update first.');
   expect(legacy).not.toContain('aria-label="Update system"');
 });
 

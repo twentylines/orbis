@@ -18,6 +18,7 @@ export type ServerUpdates = {
   /** Replaces the usual words of the state. */
   label?: string;
   failed?: boolean;
+  unchecked?: boolean;
   orbis: number;
   system: number;
   apps: number;
@@ -53,7 +54,7 @@ function wordsOf(server: ServerUpdates, checking: boolean) {
   if (checking || server.state === 'checking') return 'Checking';
   if (server.failed) return 'Last update failed';
   const waiting = updatesOf(server);
-  return waiting ? many(waiting, 'update') : 'Up to date';
+  return waiting ? many(waiting, 'update') : server.unchecked ? 'Couldn’t check' : 'Up to date';
 }
 
 /** One row on every screen: the chosen card opens to what waits there. */

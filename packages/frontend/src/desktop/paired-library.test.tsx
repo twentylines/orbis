@@ -375,7 +375,7 @@ it('uses the same live reading for the state, the progress and the button', asyn
   await page.findByRole('dialog', { name: 'Update Orbis on Attic?' });
   answers['update-status'] = new Error('No response');
   await client.invalidateQueries({ queryKey: key('update-status') });
-  await page.findByText(/^Offline\./);
+  await page.findByText(/^Offline/);
   await waitFor(() => expect(page.queryByRole('dialog', { name: 'Update Orbis on Attic?' })).toBeNull());
   expect(commands()).toEqual([]);
 });
@@ -390,14 +390,14 @@ it('accepts an empty release response from a server with no published builds', a
   answers.release = new Response(null);
   const page = view(<Updates />);
   await page.findByText(/Up to date/);
-  expect(page.queryByText(/release check failed/)).toBeNull();
+  expect(page.queryByText(/Couldn’t check/)).toBeNull();
 });
 
 it('checks the build again when a server that was offline on arrival returns', async () => {
   answers.build = new Error('No response');
   answers.apps = { installed: [], addresses: {}, offline: {} };
   const page = view(<Updates />);
-  await page.findByText(/^Offline\./);
+  await page.findByText(/^Offline/);
   answers.build = { version: 'v1' };
   client.setQueryData(key('apps'), { installed: [], addresses: {} });
   await page.findByRole('button', { name: 'Update Orbis on Attic' });

@@ -36,13 +36,13 @@ test('an internal error or an answer of a proxy falls back to safe copy', async 
   await withResponse(Response.json({ message: 'Internal server error' }, { status: 500 }), async () => {
     const error = await captureError(() => enrollOrbisReleaseChannel('stable', 'revision-2'));
     expect(error).toBeInstanceOf(ReleaseChannelRequestError);
-    expect(error).toMatchObject({ message: 'The host could not complete the release channel request (HTTP 500). Try again.' });
+    expect(error).toMatchObject({ message: 'The update channel couldn’t be changed' });
   });
 
   await withResponse(new Response('<html>private gateway detail</html>', { status: 502 }), async () => {
     const error = await captureError(() => enrollOrbisReleaseChannel('stable', 'revision-3'));
     expect(error).toBeInstanceOf(ReleaseChannelRequestError);
-    expect((error as Error).message).toBe('The host could not complete the release channel request (HTTP 502). Try again.');
+    expect((error as Error).message).toBe('The update channel couldn’t be changed');
   });
 });
 
@@ -75,7 +75,7 @@ test('unknown or malformed channel status bodies fall back to safe status copy',
     expect(error).toBeInstanceOf(ReleaseChannelsStatusError);
     expect(error).toMatchObject({
       status: 503,
-      message: 'The host could not read release channel status (HTTP 503). Try again.',
+      message: 'The update channel couldn’t be read',
     });
     expect((error as Error).message).not.toContain('private details');
   });
@@ -90,6 +90,6 @@ test('unknown or malformed channel status bodies fall back to safe status copy',
       }),
     );
     expect(error).toBeInstanceOf(ReleaseChannelsStatusError);
-    expect((error as Error).message).toBe('The host could not read release channel status (HTTP 502). Try again.');
+    expect((error as Error).message).toBe('The update channel couldn’t be read');
   });
 });

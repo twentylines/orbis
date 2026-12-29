@@ -50,7 +50,7 @@ test('package review shows a host refusal but keeps unexpected diagnostics priva
     </MemoryRouter>,
   );
   expect(other).not.toContain('APT candidate changed');
-  expect(other).toContain('Check for updates again before continuing.');
+  expect(other).toContain('The server didn’t accept this');
   const removals = renderToStaticMarkup(
     <MemoryRouter>
       <UpdateRequestError error={new Error('The transaction requires removals or unsupported changes. Review updates locally.')} />

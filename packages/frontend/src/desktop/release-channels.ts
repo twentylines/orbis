@@ -44,19 +44,16 @@ export class ReleaseChannelsStatusError extends Error {
 }
 
 function releaseChannelRequestMessage(status: number, reason?: string): string {
-  if (status === 401 || status === 403) return 'Your session cannot change the release channel. Sign in with an operator account and try again.';
-  if (status === 429) return 'Too many release channel requests were sent. Wait a moment and try again.';
+  if (status === 401 || status === 403) return 'Only an operator can change the update channel';
+  if (status === 429) return 'Too many tries. Wait a moment.';
   if (reason && status !== 500) return reason;
-  if (status === 409) return 'Release channel status changed before this request completed. Refresh the status and try again.';
-  if (status === 400) return 'The release channel change could not be completed. Refresh the status and try again.';
-  if (status >= 500) return `The host could not complete the release channel request (HTTP ${status}). Try again.`;
-  return `The release channel request could not be completed (HTTP ${status}). Refresh the status and try again.`;
+  if (status === 409) return 'The update channel was changed elsewhere';
+  if (status === 400) return 'The update channel couldn’t be changed';
+  return 'The update channel couldn’t be changed';
 }
 
 export function releaseChannelsStatusMessage(status: number): string {
-  if (status === 401 || status === 403) return 'Your session cannot read release channel status. Sign in again and retry.';
-  if (status >= 500) return `The host could not read release channel status (HTTP ${status}). Try again.`;
-  return `Release channel status could not be read (HTTP ${status}). Try again.`;
+  return status === 401 || status === 403 ? 'Sign in again to see the update channel' : 'The update channel couldn’t be read';
 }
 
 export const releaseChannelErrorMessage = (error: unknown, fallback: string) =>

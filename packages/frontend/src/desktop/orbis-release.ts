@@ -37,13 +37,8 @@ export class OrbisReleaseRequestError extends Error {
 }
 
 function orbisReleaseRequestMessage(path: string, status: number): string {
-  const resource = path === 'build' ? 'installed Orbis build information' : 'published Orbis releases';
-  if (status === 401 || status === 403) return `Your session could not read ${resource} (HTTP ${status}). Sign in again and retry.`;
-  const subject = `${resource[0]?.toUpperCase()}${resource.slice(1)}`;
-  const verb = path === 'build' ? 'is' : 'are';
-  if (status === 404) return `${subject} ${verb} unavailable (HTTP ${status}).`;
-  if (status >= 500) return `${subject} could not be checked right now (HTTP ${status}). Try again.`;
-  return `${subject} could not be checked (HTTP ${status}). Try again.`;
+  if (status === 401 || status === 403) return 'Sign in again to check for updates';
+  return path === 'build' ? 'The installed version couldn’t be read' : 'Couldn’t check for updates';
 }
 
 export function requestFailureMessage(error: unknown, fallback: string): string {

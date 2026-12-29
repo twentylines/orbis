@@ -214,7 +214,7 @@ export function UpdateRequestError({ error }: { error: Error }) {
       <p part="notice.text">
         {removalsRequired
           ? 'This update requires removing or replacing packages. Review and apply it directly on the server.'
-          : reason || 'Check for updates again before continuing.'}
+          : reason || 'The server didn’t accept this'}
       </p>
     </div>
   );

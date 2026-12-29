@@ -24,6 +24,7 @@ const serverPath = (id: string) => `/servers/${encodeURIComponent(id)}`;
 const read = <T,>(id: string, resource: string) => clusterRequest<T>(`${serverPath(id)}/read/${resource}`);
 export const command = <T,>(id: string, action: string, payload?: object) =>
   clusterRequest<T>(`${serverPath(id)}/command`, 'POST', { action, payload });
+export const uncheckedRelease = 'Couldn’t check for updates';
 const releaseKey = 'paired-release';
 export const pairedReleaseQuery = (server: ClusterServer) => ({
   queryKey: [releaseKey, server.id, server.pairing],
@@ -123,9 +124,9 @@ export function usePairedUpdates() {
         : job && !['complete', 'running', 'recovering'].includes(job.state)
           ? `The last update did not finish. ${job.message || job.state}`
           : waiting && !ready && !found?.isFetching
-            ? status?.reason || 'This server cannot update itself right now. Open its own Updates page to see why.'
+            ? status?.reason || 'This server can’t update itself right now'
             : release === undefined && found?.data
-              ? 'Its release check failed.'
+              ? uncheckedRelease
               : undefined;
     return {
       server,
@@ -330,7 +331,7 @@ export function PairedOrbisCard({
           <div className="desktop-update-summary">
             <div aria-live="polite">
               {updating ? null : state.kind !== 'online' ? (
-                <p>{state.kind === 'offline' ? `${state.label}. Its updates appear here when it is back.` : 'Checking…'}</p>
+                <p>{state.kind === 'offline' ? state.label : 'Checking…'}</p>
               ) : waiting ? (
                 <p>
                   Update available <strong>{orbisName(waiting.tag)}</strong>

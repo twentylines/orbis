@@ -96,6 +96,7 @@ export function usePairedSystems({ orbis }: Pick<PairedUpdates, 'orbis'>) {
     const restarting = isRestarting(work?.data);
     const old = [work?.error, packages?.error].some((error) => /Unsupported cluster command/.test(error?.message ?? ''));
     const failed = job?.kind !== 'refresh' && (job?.state === 'failed' || job?.state === 'interrupted') ? job : undefined;
+    const unchecked = job?.kind === 'refresh' && (job.state === 'failed' || job.state === 'interrupted');
     const known = inventory?.available === true && inventory.readiness === 'available';
     const waiting = known ? (inventory.readyPackageCount ?? 0) : 0;
     const whole = inventory?.fullUpgradeOnly === true;
@@ -123,7 +124,9 @@ export function usePairedSystems({ orbis }: Pick<PairedUpdates, 'orbis'>) {
                   : known
                     ? inventory.deferredPackageCount
                       ? 'Updates deferred'
-                      : 'Up to date'
+                      : unchecked
+                        ? 'Couldn’t check for updates'
+                        : 'Up to date'
                     : ''
               : 'Checking…';
     const problem =
@@ -136,14 +139,15 @@ export function usePairedSystems({ orbis }: Pick<PairedUpdates, 'orbis'>) {
             (inventory?.available === false && !setup
               ? inventory.reason || 'System updates could not be checked.'
               : inventory?.available && !known
-                ? 'Check for updates to see which are ready.'
+                ? 'Couldn’t check which updates are ready'
                 : work?.data?.restart.job?.state === 'failed'
                   ? 'The restart did not start.'
                   : undefined));
     return {
       server,
       os: inventory?.operatingSystem?.trim(),
-      checkedAt: inventory?.checkedAt,
+      checkedAt: unchecked ? undefined : inventory?.checkedAt,
+      unchecked,
       text,
       problem,
       failed: Boolean(failed),
