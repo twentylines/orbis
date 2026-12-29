@@ -51,8 +51,7 @@ async function checkboxes(markup: string) {
 test('unselected hosts render one unchecked host choice and no implicit selected categories', async () => {
   const markup = renderSync(<ClusterSyncHostChoices host={host} busy={false} run={run} />);
   expect((await checkboxes(markup)).map((box) => box.checked)).toEqual([false]);
-  expect(markup).toContain('orbis-checkbox cluster-sync-check');
-  expect(markup).toContain('Sync to this server');
+  expect(markup).toContain('Sync to Receiving server');
   expect(markup).not.toContain('Sync now');
 });
 test('reloaded saved rules hydrate exact category and keep-in-sync controls', async () => {
@@ -75,7 +74,7 @@ test('reloaded saved rules hydrate exact category and keep-in-sync controls', as
   expect(markup).toContain('Sync now');
   expect(markup).not.toContain('Selected settings synced');
   expect(markup).toContain('orbis-checkbox cluster-sync-check');
-  expect(markup).toContain('Keep selected settings in sync');
+  expect(markup).toContain('Keep in sync');
 });
 test('pairing changes, offline hosts and account mismatches make retry explicit', () => {
   const plan = {
@@ -90,10 +89,10 @@ test('pairing changes, offline hosts and account mismatches make retry explicit'
     trustCurrent: false,
   };
   const markup = renderSync(<ClusterSyncHostChoices host={{ ...host, available: false, plan }} busy={false} run={run} />);
-  expect(markup).toContain('Pairing changed');
-  expect(markup).toContain('another admin account');
-  expect(markup).toContain('Unavailable');
-  expect(markup).toContain('Unsupported local settings');
+  expect(markup).toContain('was paired again');
+  expect(markup).toContain('Another admin account');
+  expect(markup).toContain('Offline');
+  expect(markup).toContain('That server does not know these settings');
   expect(markup).toContain('disabled=""');
 });
 test('member receiving choices reload without account, hostname, wallpaper upload or package-install controls', async () => {
@@ -106,10 +105,8 @@ test('member receiving choices reload without account, hostname, wallpaper uploa
   };
   const markup = renderSync(<ClusterSyncSettings />, value);
   expect((await checkboxes(markup)).find((box) => box.id.endsWith('-customisation'))?.checked).toBe(true);
-  expect(markup).toContain('your account here');
-  expect(markup).toContain('Private wallpapers');
-  expect(markup).toContain('>Confirm receiving</button>');
-  expect(markup).not.toContain('>Save</button>');
+  expect(markup).toContain('What the main server may set here.');
+  expect(markup).toContain('>Save</button>');
   expect(markup).not.toContain('type="password"');
   expect(markup).not.toContain('Install');
 });
@@ -152,7 +149,7 @@ test('routine sync success captions stay quiet while skipped apps and conflicts 
       run={run}
     />,
   );
-  expect(problems).toContain('Changed locally');
+  expect(problems).toContain('Changed on that server');
   expect(problems).toContain('2 unmatched apps skipped');
   expect(problems).not.toContain('Applied');
 });

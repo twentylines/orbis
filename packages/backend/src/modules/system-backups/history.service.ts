@@ -211,7 +211,20 @@ export class HistoryService {
     credentials?: Credentials,
   ) {
     await authorizeBackupRestoreSession(this.auth, this.security, request, owner, credentials);
+    return this.putBack({ moment, ...review });
+  }
+
+  /** Whoever calls this has already made sure that the person may do it. */
+  async putBack({ moment, ...review }: { moment: string; app?: AppUrn; path?: string; reviewId: string; acceptWithoutSafety?: boolean }) {
     await this.host.history(review.path ? '/back-item' : '/back', { id: moment, ...review });
+    return this.read();
+  }
+
+  /** Stops putting one app back. The app then goes back to how it was. */
+  async stopPuttingBack(id: string) {
+    const { restore } = await this.host.history<HostHistory>('');
+    if (restore?.id !== id || !restore.app) throw new NotFoundException('This restore is over.');
+    await this.backups.ask('restore/cancel', { id });
     return this.read();
   }
 

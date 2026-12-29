@@ -13,12 +13,7 @@ import { ReleaseChannelSettings } from './release-channel-settings';
 import { followNetworkChange, isNetworkField, originAfter } from '../helpers/network-change';
 import { useGeneralSettingToggles } from '../hooks/use-general-setting-toggles';
 
-const SettingsBundleSettings = lazy(() =>
-  import('@/modules/system-backups/settings-bundle-settings').then((module) => ({ default: module.SettingsBundleSettings })),
-);
-const SystemBackupsSettings = lazy(() =>
-  import('@/modules/system-backups/system-backups-settings').then((module) => ({ default: module.SystemBackupsSettings })),
-);
+const RestoreFromFile = lazy(() => import('@/modules/system-backups/restore-from-file').then((module) => ({ default: module.RestoreFromFile })));
 const HostTransferPanel = lazy(() => import('@/modules/host-transfer/host-transfer-panel').then((module) => ({ default: module.HostTransferPanel })));
 
 type Props = {
@@ -79,14 +74,16 @@ export const UserSettingsContainer = ({ initialValues, section = 'general' }: Pr
   if (section === 'backups')
     return (
       <MemoryLaneSettings
-        older={
-          <div id="setting-server-backups" className="settings-backup-groups">
-            <SettingsBundleSettings />
-            <SystemBackupsSettings downloadsOnly />
+        bring={
+          <>
             <div id="setting-server-transfer">
               <HostTransferPanel contained />
             </div>
-          </div>
+            <div id="setting-restore-file" className="mls-bring-row">
+              <h3>Restore from a backup file</h3>
+              <RestoreFromFile />
+            </div>
+          </>
         }
       />
     );

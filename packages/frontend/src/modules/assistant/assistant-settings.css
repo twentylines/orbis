@@ -6,17 +6,8 @@
 .integration.assistant-settings {
   gap: 0;
 }
-:root:not([data-orbis-theme]) .integration.assistant-settings {
-  border-color: color-mix(in srgb, var(--desktop-action) 34%, var(--desktop-line));
-  background: color-mix(in srgb, var(--desktop-action) 13%, var(--desktop-content-fill));
-}
 :root:not([data-orbis-theme]) .assistant-tools li > .integration-icon {
   background: color-mix(in srgb, var(--desktop-ink) 7%, transparent);
-}
-:root:not([data-orbis-theme]) .assistant-settings > .integration-head > .integration-icon {
-  --orbis-logo-accent: var(--desktop-action-ink);
-  background: var(--desktop-action);
-  color: var(--desktop-action-ink);
 }
 .assistant-switch {
   display: flex;

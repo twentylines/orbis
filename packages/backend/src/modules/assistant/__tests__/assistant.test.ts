@@ -3511,7 +3511,7 @@ it.each(['old', 'disabled'] as const)('explains an %s peer before showing a comm
   const { latest, reply } = await requestCommand(rootCommand, 'full');
   expect(await latest()).toBeUndefined();
   expect(reply).toContain(wire.old ? 'Update Orbis on Blue first' : 'Commands as root is off on Blue');
-  if (!wire.old) expect(reply).toContain('Settings > Integrations > Assistant');
+  if (!wire.old) expect(reply).toContain('Settings > Integrations > Orbis Agent');
   expect(received).not.toHaveBeenCalled();
 });
 

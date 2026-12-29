@@ -207,17 +207,17 @@ export function backRequest(state: Extract<PutBack, { step: 'going' }>) {
 }
 
 /** The choices a moment offers. A whole moment can go back as a whole or one app at a time. */
-export function targetsOf(stop: Stop, scope: string | null): Target[] {
+export function targetsOf(stop: Stop, scope: string | null, onlyApps = false): Target[] {
   if (stop.kind !== 'moment') return [];
   const { moment, shape } = stop;
   if (scope) return shape.apps.includes(scope) ? [{ moment: moment.id, app: scope }] : [];
   const apps = moment.apps.filter(({ complete }) => complete).map(({ urn }) => ({ moment: moment.id, app: urn }));
-  return shape.whole ? [{ moment: moment.id, app: null }, ...apps] : apps;
+  return shape.whole && !onlyApps ? [{ moment: moment.id, app: null }, ...apps] : apps;
 }
 
 /** What the sheet starts with: the scoped app, the app a single moment saved, or the whole server. */
-export function firstTarget(stop: Stop, scope: string | null): Target | null {
-  const targets = targetsOf(stop, scope);
+export function firstTarget(stop: Stop, scope: string | null, onlyApps = false): Target | null {
+  const targets = targetsOf(stop, scope, onlyApps);
   return targets[0] ?? null;
 }
 

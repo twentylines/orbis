@@ -28,6 +28,8 @@ import { ClusterSharedAppsService, type Viewer } from './cluster-shared-apps.ser
 import { clusterAppActions, clusterAppLog, clusterLogRequest, newestLines, UNSUPPORTED_COMMAND } from './cluster-app.schema';
 import { colorizeLogs } from '../docker/helpers/colorize-logs';
 import { SentinelService } from '../system/sentinel.service';
+import { ClusterLooksService, looksCommand } from './cluster-looks.service';
+import { ClusterMemoryLaneService, laneCommand } from './cluster-memory-lane.service';
 import { MonitoringActivityService } from '@/core/monitoring/monitoring-activity.service';
 
 /** Every browser that shows a paired server asks for these again and again. */
@@ -61,6 +63,8 @@ export class ClusterService {
     private readonly channels: OrbisReleaseChannelsService,
     private readonly group?: ClusterGroupService,
     private readonly sentinel?: SentinelService,
+    private readonly looks?: ClusterLooksService,
+    private readonly lane?: ClusterMemoryLaneService,
   ) {}
 
   async remove(id: string, forget = false) {
@@ -77,7 +81,15 @@ export class ClusterService {
   }
 
   async describe(viewer?: Viewer) {
-    const cluster = await this.state.describe();
+    const described = await this.state.describe();
+    const looks = await this.looks?.all();
+    const cluster = looks?.size
+      ? {
+          ...described,
+          servers: described.servers.map((server) => ({ ...server, look: looks.get(server.id) })),
+          ...(described.admin && { admin: { ...described.admin, look: looks.get(described.admin.id) } }),
+        }
+      : described;
     if (!cluster.admin || !(await this.sharedApps.offered(viewer))) return cluster;
     return { ...cluster, admin: { ...cluster.admin, apps: true } };
   }
@@ -121,7 +133,7 @@ export class ClusterService {
       const { lines, truncated } = newestLines(answer, request.lines);
       return { lines: await colorizeLogs(lines), truncated };
     }
-    if (action === 'app-results') throw new BadRequestException(UNSUPPORTED_COMMAND);
+    if (action === 'app-results' || action === looksCommand || action === laneCommand) throw new BadRequestException(UNSUPPORTED_COMMAND);
     return this.state.send(id, { action: 'command', command: action, payload });
   }
 
@@ -147,6 +159,8 @@ export class ClusterService {
     if (body.action === 'command' && body.command === 'app') return this.appCommands.run(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-results') return this.appCommands.results(this.record(body.payload), pairing);
     if (body.action === 'command' && body.command === 'app-logs') return this.appCommands.logs(this.record(body.payload));
+    if (body.action === 'command' && body.command === looksCommand && this.looks) return this.looks.receive(body.payload);
+    if (body.action === 'command' && body.command === laneCommand && this.lane) return this.lane.carryOut(body.payload);
     if (body.action === 'command' && typeof body.command === 'string') return this.localCommand(body.command, this.record(body.payload), pairing);
     throw new BadRequestException('Unsupported cluster request.');
   }

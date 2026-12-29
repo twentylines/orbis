@@ -66,11 +66,10 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
     if (job) setFollowed(job);
   }, [job]);
 
-  const connect = async (event: FormEvent) => {
-    event.preventDefault();
+  const connect = async (to: string) => {
     let url: string;
     try {
-      url = sourceOrigin(address);
+      url = sourceOrigin(to);
     } catch (reason) {
       return setError(reasonOf(reason));
     }
@@ -81,11 +80,19 @@ export function PairServer({ onClose, onPaired }: { onClose: () => void; onPaire
   if (!job)
     return (
       <Grow step="choose">
-        <form className="cluster-pair" onSubmit={connect}>
+        <form
+          className="cluster-pair"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void connect(address);
+          }}
+        >
           <NearbyServers
+            action="Pair"
+            disabled={busy}
             onSelect={(url) => {
               setAddress(url);
-              setError('');
+              void connect(url);
             }}
           />
           <Input

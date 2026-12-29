@@ -45,7 +45,6 @@ test('visibility renders a disabled unconfirmed switch, without a manual interfa
     client.clear();
     expect(html).toContain('Allow nearby discovery');
     expect(html).toContain('disabled');
-    expect(html).toContain('Checking nearby discovery');
     expect(html).not.toContain('<form');
     expect(html).not.toContain('two minutes');
     expect(html).not.toContain('https://');

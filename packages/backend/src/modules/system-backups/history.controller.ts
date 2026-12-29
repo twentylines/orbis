@@ -1,52 +1,11 @@
 import { BadRequestException, Body, Controller, Get, HttpCode, Param, Post, Req, Res, StreamableFile, UseGuards } from '@nestjs/common';
 import { Throttle } from '@nestjs/throttler';
-import { type } from 'arktype';
 import type { Request, Response } from 'express';
-import { castAppUrn } from '@/common/helpers/app-helpers';
 import { AuthGuard } from '../auth/auth.guard';
 import { backupCredentials, backupOperator, optionalBackupCredentials } from './backup-access';
+import { asked, back, itemPath, look, one, place, saved, schedule, search, searched, spot, unlock, urn, uuid } from './history-requests';
 import { HistoryService } from './history.service';
 
-const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
-const app = /^[^/:\s.][^/:\s]*:[^/:\s.][^/:\s]*$/;
-const schedule = type({
-  '+': 'reject',
-  every: "'never' | 'day' | 'week'",
-  day: '0 <= number.integer <= 6',
-  hour: '0 <= number.integer <= 23',
-  minute: '0 <= number.integer <= 59',
-});
-const spot = type({ moment: uuid, 'app?': app, path: 'string <= 4096', 'credentials?': 'object' });
-const search = type({ '+': 'reject', moment: uuid, 'app?': app, name: '1 <= string <= 255', 'limit?': '1 <= number.integer <= 100' });
-const target = { moment: uuid, 'app?': app, 'path?': '1 <= string <= 4096' } as const;
-const back = type({
-  '+': 'reject',
-  ...target,
-  reviewId: uuid,
-  'acceptWithoutSafety?': 'boolean',
-  confirmation: "'replace'",
-  'credentials?': 'object',
-});
-const look = type({ '+': 'reject', ...target });
-const saved = type({ '+': 'reject', end: '1 <= string <= 20' });
-const unlock = type({ '+': 'reject', key: '1 <= string <= 100', credentials: 'object' });
-const place = type({ '+': 'reject', folder: '1 <= string <= 4096 | null', 'acceptSameDisk?': 'boolean', credentials: 'object' });
-const one = type({ '+': 'reject', moment: uuid, 'credentials?': 'object' });
-
-function asked<T>(schema: (value: unknown) => T | type.errors, body: unknown): T {
-  const value = schema(body);
-  if (value instanceof type.errors) throw new BadRequestException('Choose something from the history and try again.');
-  return value;
-}
-
-function itemPath(app?: string, path?: string) {
-  if (path === undefined) return;
-  if (!app || !/^(data|volume\.[^/]+)\//.test(path) || path.split('/').some((part) => !part || part === '.' || part === '..' || part.includes('\0')))
-    throw new BadRequestException('Choose a file or folder inside the app’s data.');
-  return path;
-}
-
-const urn = (value?: string) => (value === undefined ? undefined : castAppUrn(value));
 const few = { default: { limit: 5, ttl: 60_000 } };
 
 @Controller('system-backups/history')
@@ -150,9 +109,8 @@ export class HistoryController {
   @HttpCode(200)
   search(@Req() request: Request, @Body() body: unknown) {
     backupOperator(request);
-    const { moment, name, app, limit = 100 } = asked(search, body);
-    if (!name.trim() || name.includes('/')) throw new BadRequestException('Enter part of a file name.');
-    return this.history.search(moment, name.trim(), limit, app);
+    const { moment, name, app, limit } = searched(asked(search, body));
+    return this.history.search(moment, name, limit, app);
   }
 
   @Post('browse')

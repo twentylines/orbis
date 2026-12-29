@@ -1,6 +1,7 @@
 import { useDecided } from '@/modules/themes/active-look';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { useQuery } from '@tanstack/react-query';
-import { IconBrandDocker, IconExternalLink, IconServer } from '@tabler/icons-react';
+import { IconBrandDocker, IconExternalLink } from '@tabler/icons-react';
 import { useMemo } from 'react';
 import { useTranslation } from 'react-i18next';
 import { getInstalledAppsOptions, getLinksOptions } from '@/api-client/@tanstack/react-query.gen';
@@ -136,7 +137,7 @@ export function useAskWorld(open: boolean, chat = false) {
         name: server.name,
         status: '',
         detail: 'Paired server',
-        icon: <IconServer size={20} aria-hidden="true" />,
+        icon: <ServerMark id={server.id} className="ask-server-mark" />,
         path: '',
         server: server.id,
       },

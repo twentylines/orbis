@@ -7,7 +7,13 @@ import { PairingRequests, PairServer } from './cluster-pairing';
 const { asked, lists } = vi.hoisted(() => ({ asked: [] as [string, unknown][], lists: { incoming: [] as unknown[], outgoing: [] as unknown[] } }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { id: 1, operator: true } }) }));
 vi.mock('@/desktop/window-visibility', () => ({ useWindowVisible: () => true }));
-vi.mock('@/components/nearby-servers/nearby-servers', () => ({ NearbyServers: () => null }));
+vi.mock('@/components/nearby-servers/nearby-servers', () => ({
+  NearbyServers: ({ action, onSelect }: { action: string; onSelect: (url: string) => void }) => (
+    <button type="button" onClick={() => onSelect('http://192.168.1.40')}>
+      {action}
+    </button>
+  ),
+}));
 vi.mock('@/desktop/cluster', () => ({
   clusterRequest: async (path: string, method = 'GET', body?: unknown) => {
     if (method === 'GET') return { version: 2, ...lists };
@@ -53,6 +59,13 @@ test('asks a server by its plain address, compares the number and tells when bot
   expect(onPaired).not.toHaveBeenCalled();
   lists.outgoing = [{ ...request, status: 'complete' }];
   await waitFor(() => expect(onPaired).toHaveBeenCalledWith('Atlas'), { timeout: 4000 });
+});
+
+test('pairs with a server found on the network in one press', async () => {
+  show(<PairServer onClose={() => undefined} onPaired={() => undefined} />);
+  press('Pair');
+  expect(await screen.findByRole('img', { name: 'Number 4 8 2 9 1 3' })).toBeTruthy();
+  expect(asked).toEqual([['/pairing/requests', { url: 'http://192.168.1.40', confirmRequest: true }]]);
 });
 
 test('a refusal says why and offers another try', async () => {

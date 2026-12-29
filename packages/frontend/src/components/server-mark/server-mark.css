@@ -1,0 +1,24 @@
+.server-mark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: var(--server-mark, 32px);
+  height: var(--server-mark, 32px);
+  color: var(--desktop-muted);
+}
+.ask-server-mark {
+  --server-mark: 22px;
+}
+.server-mark > :is(svg, img),
+.server-mark > .distro-mark > :is(svg, img) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.server-mark > img {
+  border-radius: 22%;
+}
+.server-mark > .distro-mark {
+  grid-template: 100% / 100%;
+}

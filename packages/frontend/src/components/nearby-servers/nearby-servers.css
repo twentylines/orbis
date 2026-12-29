@@ -1,6 +1,6 @@
 .nearby-servers {
   display: grid;
-  gap: 16px;
+  gap: 12px;
   min-width: 0;
   margin-block: 16px;
 }
@@ -13,10 +13,6 @@
 }
 .nearby-servers-controls:has(.nearby-interface-select) {
   align-items: end;
-}
-.nearby-servers-controls > button {
-  flex: 0 0 auto;
-  min-height: 44px;
 }
 .nearby-servers-controls > span {
   font-size: 0.875rem;
@@ -48,22 +44,28 @@
 }
 .nearby-servers ul {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   margin: 0;
   padding: 0;
   list-style: none;
 }
 .nearby-servers li {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 12px;
+}
+.nearby-servers :is(li, .nearby-servers-controls) > .btn {
+  flex: none;
+  width: 96px;
+  min-height: 40px;
+  margin: 0;
+  padding-inline: 0;
 }
 .nearby-servers li > div {
   display: grid;
-  flex: 1 1 14rem;
-  gap: 4px;
+  flex: 1 1 0;
+  gap: 2px;
   min-width: 0;
   overflow-wrap: anywhere;
 }

@@ -39,6 +39,26 @@ const distributions = [
   { name: /^zorin os(?:\s|$)/i, brand: 'zorin', logo: zorinLogo },
   { name: /^red hat enterprise linux(?:\s|$)/i, brand: 'redhat' },
 ] as const;
+export const distributionNames = [
+  'Ubuntu',
+  'Debian',
+  'Fedora',
+  'Arch Linux',
+  'Raspberry Pi OS',
+  'Linux Mint',
+  'openSUSE',
+  'CentOS',
+  'AlmaLinux',
+  'Rocky Linux',
+  'Manjaro',
+  'EndeavourOS',
+  'NixOS',
+  'Alpine Linux',
+  'Gentoo',
+  'Pop!_OS',
+  'Zorin OS',
+  'elementary OS',
+];
 
 export function OperatingSystemArtwork({ name, compact = false }: { name: string; compact?: boolean }) {
   const distribution = distributions.find((item) => item.name.test(name.trim()));

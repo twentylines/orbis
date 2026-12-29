@@ -125,7 +125,10 @@ export type TakenFile = typeof takenSchema.infer;
 export type HistorySpot = { moment: string; app?: string; path: string };
 
 async function ask<T>(schema: (value: unknown) => T | type.errors, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
-  const answer = await requestJson(`/api/system-backups/history${path}`, {
+  return checkedAnswer(schema, `/api/system-backups/history${path}`, body, signal);
+}
+async function checkedAnswer<T>(schema: (value: unknown) => T | type.errors, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  const answer = await requestJson(path, {
     body,
     signal,
     refused: backupRefusal,
@@ -223,4 +226,27 @@ export async function takeOut(
   if (taken.status !== 'succeeded') throw new Error(taken.message);
   onProgress(taken);
   return downloadBackup(taken.id, {}, onError, 'history');
+}
+
+/** The history of a paired server. Its files, its recovery key and its place are only changed on that server. */
+export function pairedHistory(server: string) {
+  const path = `/api/cluster/servers/${encodeURIComponent(server)}/memory-lane`;
+  const work = <T>(schema: (value: unknown) => T | type.errors, work: string, body?: object, signal?: AbortSignal) =>
+    checkedAnswer(schema, path, { work, ...(body && { body }) }, signal);
+  return {
+    read: (signal?: AbortSignal) => work(historySchema, 'read', undefined, signal),
+    add: () => work(historySchema, 'start'),
+    cancel: (id: string) => work(historySchema, 'cancel', { id }),
+    schedule: (schedule: HistorySchedule) => work(historySchema, 'schedule', schedule),
+    check: (moment: string, app?: string, path?: string) => work(checkSchema, 'check', { moment, app, path }),
+    search: (moment: string, name: string, signal: AbortSignal) => work(resultsSchema, 'search', { moment, name, limit: 100 }, signal),
+    readFolder: (spot: HistorySpot, signal?: AbortSignal) => work(folderSchema, 'browse', spot, signal),
+    goBack: ({ acceptWithoutSafety, ...asked }: GoBack) =>
+      checkedAnswer(historySchema, `${path}/back`, { ...asked, ...(acceptWithoutSafety && { acceptWithoutSafety }), confirmation: 'replace' }),
+    desk: (moment: string, signal?: AbortSignal) => work(deskSchema, 'desk', { moment }, signal),
+    wallpaper: (moment: string, hash: string) => `${path}/${moment}/wallpaper/${hash}`,
+    cancelRestore: async (id: string) => {
+      await work(type('unknown'), 'stop', { id });
+    },
+  };
 }

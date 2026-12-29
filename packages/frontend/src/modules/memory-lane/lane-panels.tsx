@@ -29,7 +29,7 @@ import { OrbisMark } from './lane-shot';
 export function MomentMenu({ lane, inside = false }: { lane: MemoryLaneController; inside?: boolean }) {
   const stop = lane.current;
   if (stop.kind !== 'moment') return null;
-  const oneApp = lane.source.operator && !lane.scope && stop.shape.whole;
+  const oneApp = lane.source.operator && !lane.scope && !lane.source.server && stop.shape.whole;
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
@@ -282,7 +282,7 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
     }
   };
   const take = async () => {
-    if (!app || !target.length || taking) return;
+    if (!app || !target.length || taking || !source.takeOut) return;
     let credentials: { password: string; totpCode?: string } | undefined;
     if (source.proof.files) {
       const values = form.current ? new FormData(form.current) : null;
@@ -544,10 +544,12 @@ export function MomentFiles({ lane, phone }: { lane: MemoryLaneController; phone
         ) : null}
         {source.operator ? (
           <>
-            <Button type="submit" disabled={!target.length || Boolean(taking)}>
-              <IconDownload size={16} aria-hidden="true" />
-              {chosen || !path.length ? 'Download' : 'Download folder'}
-            </Button>
+            {source.takeOut ? (
+              <Button type="submit" disabled={!target.length || Boolean(taking)}>
+                <IconDownload size={16} aria-hidden="true" />
+                {chosen || !path.length ? 'Download' : 'Download folder'}
+              </Button>
+            ) : null}
             <Button
               type="button"
               intent="primary"

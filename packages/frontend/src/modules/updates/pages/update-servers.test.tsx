@@ -1,4 +1,6 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { type ServerUpdates, ThemedServerList, UpdateServers, whatWaits, whenChecked } from './update-servers';
@@ -32,6 +34,8 @@ const card = (id: string, more: Partial<ServerUpdates> = {}): ServerUpdates => (
   themes: 0,
   ...more,
 });
+const client = new QueryClient();
+const asks = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>;
 const show = (servers: ServerUpdates[], checking = false) => {
   const select = vi.fn();
   const list = servers.map(({ id, name }, index) => ({ id, name, local: index === 0 }));
@@ -41,6 +45,7 @@ const show = (servers: ServerUpdates[], checking = false) => {
       <ClusterContext.Provider value={{ data: { servers: list }, selectedId: servers[0]?.id, select } as never}>
         <UpdateServers servers={servers} checking={checking} />
       </ClusterContext.Provider>,
+      { wrapper: asks },
     ),
   };
 };
@@ -76,7 +81,7 @@ it('counts an Orbis update up on the card, and stands full for a moment when the
       <UpdateServers servers={[card('Library'), card('Hades', hades)]} checking={false} />
     </ClusterContext.Provider>
   );
-  const page = render(cards({ state: 'updating', label: 'Updating', way }));
+  const page = render(cards({ state: 'updating', label: 'Updating', way }), { wrapper: asks });
   const hades = () => page.getByRole('radio', { name: /Hades/ });
   expect(hades().getAttribute('aria-label')).toBe('Hades, Updating, 32%');
   page.rerender(cards({ state: 'updating', label: 'Connecting', way }));
@@ -94,7 +99,7 @@ it('does not call a failed update done', () => {
       <UpdateServers servers={[card('Library'), card('Hades', hades)]} checking={false} />
     </ClusterContext.Provider>
   );
-  const page = render(cards({ state: 'updating', way: { at: 0.9, to: 0.9 } }));
+  const page = render(cards({ state: 'updating', way: { at: 0.9, to: 0.9 } }), { wrapper: asks });
   page.rerender(cards({ failed: true }));
   expect(page.getByRole('radio', { name: /Hades/ }).getAttribute('aria-label')).toBe('Hades, Last update failed');
 });

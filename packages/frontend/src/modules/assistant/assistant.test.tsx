@@ -87,13 +87,13 @@ it('says that it is off, and uses an AI tool only after a person chose whose it 
   ];
   status = { enabled: false, program: null, programs: [] };
   show();
-  expect(await screen.findByRole('switch', { name: 'Assistant' })).not.toBeChecked();
+  expect(await screen.findByRole('switch', { name: 'Orbis Agent' })).not.toBeChecked();
   expect(screen.queryByText('Account one')).not.toBeInTheDocument();
-  await userEvent.click(screen.getByRole('switch', { name: 'Assistant' }));
+  await userEvent.click(screen.getByRole('switch', { name: 'Orbis Agent' }));
   await waitFor(() => expect(sent('PUT', '/api/assistant').map(([, init]) => init?.body)).toEqual(['{"enabled":true}']));
   expect(await screen.findByText('Account one')).toBeInTheDocument();
   expect(screen.getAllByText('Claude Max 5x')).toHaveLength(1);
-  expect(screen.getByRole('switch', { name: 'Assistant' })).toBeChecked();
+  expect(screen.getByRole('switch', { name: 'Orbis Agent' })).toBeChecked();
   expect(screen.queryByRole('button', { name: 'Send' })).not.toBeInTheDocument();
   expect(screen.getAllByRole('button', { name: /^Use / })).toHaveLength(2);
 

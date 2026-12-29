@@ -431,7 +431,7 @@
     .desktop-main
     .desktop-settings
     .settings-category-panel
-    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section) {
+    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section) {
     padding: 14px;
     border-radius: 16px;
   }

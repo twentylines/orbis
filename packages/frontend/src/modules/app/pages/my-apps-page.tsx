@@ -171,6 +171,7 @@ export default function MyApps() {
           recentlyInstalled={app.createdAt * 1000 > Date.now() - 7 * 86400000}
           docker={{ data: containers.data, stale: containers.isError }}
           place={paired.length && !only ? preferences.serverName : undefined}
+          placeId={paired.length && !only ? cluster?.localId : undefined}
         />
       </Link>
     );

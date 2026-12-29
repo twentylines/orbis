@@ -58,6 +58,7 @@ export function PairedAppTile({ app, paired, place }: { app: ClusterApp; paired:
           opensInTab={opensInTab}
           target={key}
           place={place}
+          placeId={place ? app.server.id : undefined}
           away={stale}
         />
       </Link>

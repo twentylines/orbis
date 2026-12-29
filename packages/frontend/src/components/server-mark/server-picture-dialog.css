@@ -1,0 +1,99 @@
+.server-look[data-themed] {
+  padding: 12px;
+}
+.server-look fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.server-look {
+  display: grid;
+  gap: 16px;
+  padding: 0 18px 18px;
+}
+.server-look-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+}
+.server-look-grid > button {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--desktop-ink);
+  transition:
+    background 160ms ease,
+    scale 420ms var(--orbis-bounce);
+}
+.server-look-grid > button > svg {
+  width: 72%;
+  height: 72%;
+}
+.server-look-grid > button:hover {
+  background: color-mix(in srgb, var(--desktop-ink) 8%, transparent);
+}
+.server-look-grid > button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--desktop-accent) 24%, transparent);
+  box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--desktop-accent) 70%, transparent);
+}
+.server-look-grid > button:active {
+  scale: 0.9;
+}
+.server-look fieldset.server-look-colours {
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  margin-top: 14px;
+}
+.server-look-colours > button {
+  display: grid;
+  place-items: center;
+  min-width: 0;
+  height: 36px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+}
+.server-look-colours > button::before {
+  content: "";
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: currentcolor;
+  outline: 2px solid transparent;
+  outline-offset: 3px;
+  transition:
+    scale 420ms var(--orbis-bounce),
+    outline-color 160ms ease;
+}
+.server-look-colours > button[aria-pressed="true"]::before {
+  outline-color: currentcolor;
+}
+.server-look-colours > button:hover::before {
+  scale: 1.12;
+}
+.server-look :is(.server-look-grid, .server-look-colours) > button:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -2px;
+}
+.server-look-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.server-look-actions > .btn {
+  width: 100%;
+  margin: 0;
+}
+@media (prefers-reduced-motion: reduce) {
+  .server-look :is(.server-look-grid, .server-look-colours) > button,
+  .server-look-colours > button::before {
+    transition: none;
+  }
+}

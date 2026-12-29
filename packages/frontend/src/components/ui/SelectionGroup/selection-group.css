@@ -83,3 +83,25 @@ body[data-has-orbis-theme] .orbis-selection-group > button:focus-visible {
     outline-offset: -4px;
   }
 }
+.equal-choice.orbis-selection-group {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  padding: 4px;
+  border: 1px solid var(--desktop-line);
+  border-radius: 13px;
+  background: var(--desktop-surface);
+}
+body[data-has-orbis-theme] .equal-choice.orbis-selection-group > button {
+  min-width: 0;
+  height: 38px;
+  min-height: 0;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 9px;
+  background: none;
+  color: var(--desktop-ink);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}

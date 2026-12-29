@@ -1,27 +1,15 @@
-.nearby-visibility {
-  display: grid;
-  min-width: 0;
-  gap: 12px;
-}
-.nearby-visibility > .btn {
-  justify-self: start;
-  min-height: 44px;
-}
-.nearby-visibility :is(p, output) {
-  margin: 0;
-  color: var(--desktop-muted);
-  line-height: 1.6;
+.nearby-visibility output {
+  display: block;
+  margin-top: 4px;
 }
 .nearby-visibility :is(button, input):focus-visible {
   scroll-margin-block: 20px;
 }
-
-.nearby-visibility-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 12px;
-  align-items: center;
-}
-.nearby-visibility-actions > .btn {
-  margin: 0;
+.nearby-visibility-retry {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--desktop-accent);
+  font: inherit;
+  text-decoration: underline;
 }

@@ -470,8 +470,7 @@
   min-height: 44px;
 }
 
-.settings-category-panel
-  :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section),
+.settings-category-panel :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section),
 .settings-general-form > form {
   min-width: 0;
   padding: clamp(16px, 2.5cqi, 24px);
@@ -507,7 +506,7 @@
 }
 @container settings (max-width: 38rem) {
   .settings-category-panel
-    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .settings-https, .cluster-settings-section),
+    :is(.settings-group, .appearance-section, .release-channel-settings, .automatic-updates-settings, .cluster-settings-section),
   .settings-general-form > form,
   .settings-category-panel .appearance > .appearance-section:first-child,
   .settings-category-panel .settings-store-groups > .appearance-section:first-child,

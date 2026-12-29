@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { IconServer } from '@tabler/icons-react';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { ProgressNumber } from '@/components/progress-number/progress-number';
 import { useCoast } from '@/components/recovery-progress/restore-flight';
@@ -64,7 +64,7 @@ function wordsOf(server: ServerUpdates, checking: boolean) {
 }
 
 /** One row on every screen: the chosen card opens to what waits there. */
-const arrange = (count: number) => (width: number) => {
+export const arrange = (count: number) => (width: number) => {
   const narrow = width < 560;
   const [open, closed] = narrow ? [232, 112] : [400, 156];
   return { look: 'updates', narrow, scroll: needsScroll(count, width, open, closed), open, closed };
@@ -123,7 +123,7 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
       onClick={onChoose}
     >
       <span className="update-server-logo" aria-hidden="true">
-        {server.os ? <OperatingSystemArtwork compact name={server.os} /> : server.state === 'checking' ? null : <IconServer stroke={1.5} />}
+        <ServerMark id={server.id} instead={server.os ? <OperatingSystemArtwork compact name={server.os} /> : undefined} />
       </span>
       <span className="update-server-name">
         <strong>

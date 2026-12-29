@@ -1,4 +1,5 @@
 import { AppLogo } from '@/components/app-logo/app-logo';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import type { AppInfo, AppStatus as AppStatusType } from '@/types/app.types';
 import { IconAlertCircle, IconDownload, IconRotateClockwise, IconServer, IconSparkles } from '@tabler/icons-react';
@@ -25,6 +26,8 @@ type AppTileProps = {
   target?: string;
   /** The paired server this app runs on. */
   place?: string;
+  /** The server of that name, for its picture. */
+  placeId?: string;
   /** That server does not answer, so this is what it last said. */
   away?: boolean;
   docker?: { data?: ContainerTelemetry; stale: boolean };
@@ -42,6 +45,7 @@ export const AppTile = memo(
     selected,
     target = info.urn,
     place,
+    placeId,
     away,
     docker,
   }: AppTileProps) {
@@ -89,7 +93,7 @@ export const AppTile = memo(
               )}
               {place ? (
                 <span part="app.detail" className="app-tile-place">
-                  <IconServer size={14} aria-hidden="true" />
+                  {placeId ? <ServerMark id={placeId} /> : <IconServer size={14} aria-hidden="true" />}
                   <span className="orbis-control-label">{away ? `${place}, offline` : place}</span>
                 </span>
               ) : null}
@@ -118,6 +122,7 @@ export const AppTile = memo(
     a.selected === b.selected &&
     a.target === b.target &&
     a.place === b.place &&
+    a.placeId === b.placeId &&
     a.away === b.away &&
     Boolean(a.docker) === Boolean(b.docker) &&
     sameAppHealth(appHealthSnapshot(a.docker?.data, a.info.urn, a.docker?.stale), appHealthSnapshot(b.docker?.data, b.info.urn, b.docker?.stale)),

@@ -16,6 +16,6 @@ import { SystemBackupsService } from './system-backups.service';
   imports: [AuthModule, HostUpdatesModule],
   controllers: [SetupRestoreController, SystemBackupsController, BackupImportsController, BackupRestoresController, HistoryController],
   providers: [HostBackups, SystemBackupsService, BackupImportsService, BackupRestoresService, HistoryService],
-  exports: [SystemBackupsService, BackupImportsService],
+  exports: [SystemBackupsService, BackupImportsService, HistoryService],
 })
 export class SystemBackupsModule {}

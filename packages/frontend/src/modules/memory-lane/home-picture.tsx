@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { ErrorBoundary } from 'react-error-boundary';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { useDesktopPreferences } from '@/desktop/preferences';
 import { Spring } from '@/desktop/spring';
 import type { HistoryMoment } from '../history/history-api';
@@ -13,10 +14,13 @@ const HomeStage = lazy(() => import('./home-stage').then((module) => ({ default:
 
 const still = new Spring(0, 1, 1);
 /** Drawn Homes stay for the next visit, as long as Orbis looks the same around them. */
-let kept: { look: string; shots: HomeShots } | null = null;
-const shotsFor = (look: string) => {
-  if (kept?.look !== look) kept = { look, shots: new HomeShots() };
-  return kept.shots;
+const kept = new Map<string, { look: string; shots: HomeShots }>();
+const shotsFor = (server: string, look: string) => {
+  const before = kept.get(server);
+  if (before?.look === look) return before.shots;
+  const shots = new HomeShots();
+  kept.set(server, { look, shots });
+  return shots;
 };
 
 const loaded = (element: HTMLLinkElement) =>
@@ -71,10 +75,11 @@ export function HomePicture({ source, moment, view, active }: Props) {
   const [quiet, setQuiet] = useState(false);
   const { preset, colours, wallpaper, wallpaperMode, wallpaperPreset, appearance } = preferences;
   const look = JSON.stringify([resolvedMode, preset, colours, wallpaper, wallpaperMode, wallpaperPreset, appearance, view]);
-  const shots = shotsFor(look);
+  const shots = shotsFor(source.server?.id ?? '', look);
   const id = moment?.id ?? '';
   const at = moment?.at ?? 0;
   const home = useSyncExternalStore(shots.subscribe, () => shots.exact(id));
+  const failed = useSyncExternalStore(shots.subscribe, () => shots.failed);
   const moments = source.history?.moments;
   const stops = useMemo<Stop[]>(() => (moment ? [{ kind: 'moment', moment, shape: shapeOf(moment, moments ?? []) }] : []), [moment, moments]);
 
@@ -119,7 +124,8 @@ export function HomePicture({ source, moment, view, active }: Props) {
   return (
     <>
       <div className="mlc-home" ref={box} inert />
-      {quiet && active && moment && !home ? (
+      {failed && !home && source.server ? <ServerMark id={source.server.id} /> : null}
+      {quiet && active && moment && !home && !failed ? (
         <ErrorBoundary fallback={null} onError={() => shots.fail()}>
           <Suspense>
             <HomeStage source={source} stops={stops} index={0} shots={shots} travel={still} />

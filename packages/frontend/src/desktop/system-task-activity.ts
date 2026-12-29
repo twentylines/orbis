@@ -29,7 +29,7 @@ export type SystemActivitySnapshot = {
   loading: boolean;
   incomplete: boolean;
 };
-const backups = '/settings?tab=backups#setting-server-backups';
+const backups = '/settings?tab=backups#setting-memory-lane';
 export const systemActivitySort = (a: { time?: number }, b: { time?: number }) => (b.time ?? 0) - (a.time ?? 0);
 export const settingsExportActive = (job: SettingsBackupJob) => job.status === 'queued' || job.status === 'running';
 export const settingsImportActive = (job: SettingsBackupImportJob) => job.status === 'uploading' || job.status === 'reviewing';

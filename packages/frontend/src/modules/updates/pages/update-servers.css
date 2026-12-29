@@ -22,13 +22,8 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
   transform-origin: 0 0;
   scale: 0.5;
 }
-.update-server-logo > svg,
-.update-server-logo .distro-mark > :is(img, svg) {
-  width: 100%;
-  height: 100%;
-}
-.update-server-logo .distro-mark {
-  grid-template: 100% / 100%;
+.update-server-logo {
+  --server-mark: 48px;
 }
 .update-server-name {
   inset-inline: 16px 12px;

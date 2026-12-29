@@ -268,8 +268,8 @@ export function AssistantSettings() {
       <IntegrationHead
         id="assistant-heading"
         icon={<OrbisLogo size={24} plain />}
-        title="Assistant"
-        about="Ask about this server, or let it install and set up apps for you."
+        title="Orbis Agent"
+        about="Manages your server for you: installs, updates and repairs apps, changes settings and answers questions."
       >
         <div className="assistant-switch">
           {status.isPending && !enabled ? <span className="assistant-checking">Checking…</span> : null}{' '}

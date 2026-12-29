@@ -44,6 +44,15 @@
 .mlc-picture:has(> .ml-stack) {
   background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
 }
+.mlc-picture:has(> .server-mark) {
+  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+}
+.mlc-picture > .server-mark {
+  --server-mark: 84px;
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
 .mlc-home {
   --picture-scale: max(var(--picture-room) / var(--picture-width), var(--picture-tall) / var(--picture-height));
   position: absolute;
@@ -188,9 +197,12 @@
   }
 }
 .mlc-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-auto-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
   gap: 8px;
+  width: max-content;
+  max-width: 100%;
   margin-top: auto;
 }
 .mlc-words + .mlc-actions {
@@ -200,9 +212,6 @@
   height: 36px;
   margin: 0;
   justify-content: center;
-}
-.mlc .mlc-actions > .btn.mlc-main {
-  min-width: 112px;
 }
 
 .mlc-facts {
@@ -230,7 +239,7 @@
   text-align: start;
   cursor: pointer;
 }
-.mlc-fact:is(:hover, [aria-expanded="true"]) {
+button.mlc-fact:is(:hover, [aria-expanded="true"]) {
   background: var(--mls-hover);
 }
 .mlc-fact:focus-visible {
@@ -356,18 +365,14 @@
   }
   .mlc-actions {
     grid-column: 1 / -1;
-    flex-wrap: nowrap;
+    width: 100%;
     margin: 0;
   }
   .mlc-words + .mlc-actions {
     padding-top: 0;
   }
   .mlc .mlc-actions > .btn.btn {
-    flex: 1 1 0;
     height: 44px;
-  }
-  .mlc .mlc-actions > .btn.mlc-main {
-    min-width: 0;
   }
   .mlc-facts {
     margin-bottom: -4px;

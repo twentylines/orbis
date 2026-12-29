@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import type { AssistantFrom, ClusterArrangement, ClusterChange } from '@runtipi/common/schemas/cluster';
 import { useMutation } from '@tanstack/react-query';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
+import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { clusterRequest, useCluster, type Cluster, type ClusterServer } from '@/desktop/cluster';
 import { ConfirmDialog } from '@/modules/app/components/dialogs/confirm-dialog';
@@ -12,7 +14,7 @@ const arrangements: { id: ClusterArrangement; name: string; about: string }[] = 
 ];
 const allowances: { id: AssistantFrom; name: string }[] = [
   { id: 'nobody', name: 'Nothing' },
-  { id: 'ask', name: 'What you allow' },
+  { id: 'ask', name: 'Ask first' },
   { id: 'all', name: 'Everything' },
 ];
 
@@ -35,37 +37,47 @@ export function ClusterArrangementSettings({ cluster, localName }: { cluster: Cl
   };
   const lost = change.error && /two main servers/.test(change.error.message) ? change.variables : undefined;
   return (
-    <div className="cluster-arrangement">
-      <div className="cluster-arrangement-choices" role="radiogroup" aria-label="Who is in charge">
-        {arrangements.map(({ id, name, about }) => (
-          // biome-ignore lint/a11y/useSemanticElements: The whole card is the choice.
-          <button
-            key={id}
-            type="button"
-            role="radio"
-            part="card"
-            aria-checked={shown.arrangement === id}
-            disabled={change.isPending}
-            onClick={() => ask({ arrangement: id, mainId })}
-          >
-            <strong part="card.title">{name}</strong>
-            <span>{about}</span>
-          </button>
-        ))}
+    <section className="cluster-settings-section" aria-labelledby="cluster-arrangement-heading">
+      <div className="cluster-settings-heading" data-wide>
+        <div>
+          <h2 id="cluster-arrangement-heading">Who is in charge</h2>
+          <p>{arrangements.find(({ id }) => id === shown.arrangement)?.about}</p>
+        </div>
+        <SelectionGroup className="cluster-choice equal-choice" role="radiogroup" aria-label="Who is in charge">
+          {arrangements.map(({ id, name }) => (
+            // biome-ignore lint/a11y/useSemanticElements: The selection moves between the buttons.
+            <button
+              key={id}
+              type="button"
+              role="radio"
+              part="button"
+              aria-checked={shown.arrangement === id}
+              data-selection-active={shown.arrangement === id}
+              disabled={change.isPending}
+              onClick={() => ask({ arrangement: id, mainId })}
+            >
+              <span className="orbis-control-label">{name}</span>
+            </button>
+          ))}
+        </SelectionGroup>
       </div>
       {arrangement === 'main' ? (
-        <Select value={shown.mainId} disabled={change.isPending} onValueChange={(id) => ask({ arrangement: 'main', mainId: id })}>
-          <SelectTrigger label="Main server">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            {servers.map(({ id, name }) => (
-              <SelectItem key={id} value={id}>
-                {name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <div className="cluster-settings-line">
+          <ServerMark id={shown.mainId ?? mainId} />
+          <strong id="cluster-main-server">Main server</strong>
+          <Select value={shown.mainId} disabled={change.isPending} onValueChange={(id) => ask({ arrangement: 'main', mainId: id })}>
+            <SelectTrigger aria-labelledby="cluster-main-server">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {servers.map(({ id, name }) => (
+                <SelectItem key={id} value={id}>
+                  {name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+        </div>
       ) : null}
       {change.error && !lost ? <InlineFeedback>{change.error.message}</InlineFeedback> : null}
       <ConfirmDialog
@@ -97,7 +109,7 @@ export function ClusterArrangementSettings({ cluster, localName }: { cluster: Cl
       >
         Two servers can be in charge until it is back.
       </ConfirmDialog>
-    </div>
+    </section>
   );
 }
 
@@ -108,14 +120,15 @@ function Allowance({ server }: { server: ClusterServer }) {
     onSettled: () => refetch(),
   });
   return (
-    <li part="card">
+    <li part="card" className="cluster-settings-line">
+      <ServerMark id={server.id} />
       <strong part="card.title">{server.name}</strong>
       <Select
-        value={change.isPending ? change.variables : server.assistantFrom}
+        value={change.isPending ? change.variables : (server.assistantFrom ?? 'nobody')}
         disabled={change.isPending}
         onValueChange={(next) => change.mutate(next as AssistantFrom)}
       >
-        <SelectTrigger fitContent aria-label={`The assistant on ${server.name} may do here`}>
+        <SelectTrigger aria-label={`The assistant on ${server.name} may do here`}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -132,7 +145,7 @@ function Allowance({ server }: { server: ClusterServer }) {
 }
 
 export const ClusterAssistantSettings = ({ others }: { others: ClusterServer[] }) => (
-  <ul className="cluster-settings-servers cluster-allowances">
+  <ul className="cluster-settings-lines">
     {others.map((server) => (
       <Allowance key={server.id} server={server} />
     ))}

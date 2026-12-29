@@ -208,7 +208,7 @@ export default function SettingsPage() {
                 backups: serverPanel('backups'),
                 'time-machine': null,
                 https: (
-                  <div className="card-body settings-https" id="setting-https-setup">
+                  <div className="host-integrations settings-https" id="setting-https-setup">
                     <SecureAccessSetup />
                   </div>
                 ),

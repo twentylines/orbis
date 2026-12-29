@@ -10,6 +10,7 @@ import { Input } from '@/components/ui/Input';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { Switch } from '@/components/ui/Switch/Switch';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
+import { ChosenServer, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
 import { useLook } from '@/modules/themes/active-look';
@@ -23,7 +24,9 @@ import { ago, dayLabel, nextLabel, recoveryKeyText, restoreSubject, scheduleLabe
 import { MemoryLaneCard, type Tone } from './memory-lane-card';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
-import { useOrbisLaneSource } from './orbis-lane-source';
+import { LaneServers } from './lane-servers';
+import { useOrbisLaneSource, usePairedLaneSource } from './orbis-lane-source';
+import type { LaneSource } from './lane-source';
 import { markRestoreSeen, restoreSeen } from './restore-notice';
 
 type History = Extract<HistorySnapshot, { available: true }>;
@@ -104,13 +107,38 @@ function useArrived(ids: string[] | undefined) {
   return arrived;
 }
 
-/** The Memory Lane page in Settings: how the history is doing, the newest moments, and its settings. */
-export function MemoryLaneSettings({ older }: { older: ReactNode }) {
+/** The Memory Lane page in Settings, for this server or the one chosen on top. */
+export function MemoryLaneSettings({ bring }: { bring: ReactNode }) {
+  return (
+    <ChosenServer>
+      <LaneOfServer bring={bring} />
+    </ChosenServer>
+  );
+}
+
+function LaneOfServer({ bring }: { bring: ReactNode }) {
+  const server = useCluster().selectedServer;
+  if (useAppContext().user?.operator !== true) return null;
+  return (
+    <div className="mls">
+      <LaneServers />
+      {server && !server.local ? <PairedLane key={server.id} server={server} /> : <OwnLane bring={bring} />}
+    </div>
+  );
+}
+function PairedLane({ server }: { server: ClusterServer }) {
+  return <Lane source={usePairedLaneSource(useWindowVisible(), server)} />;
+}
+function OwnLane({ bring }: { bring: ReactNode }) {
+  return <Lane source={useOrbisLaneSource(useWindowVisible())} bring={bring} />;
+}
+
+/** How the history is doing, the newest moments, and its settings. */
+function Lane({ source, bring }: { source: LaneSource; bring?: ReactNode }) {
   const visible = useWindowVisible();
-  const operator = useAppContext().user?.operator === true;
-  const query = useHistory(visible && operator);
-  const actions = useHistoryActions();
-  const source = useOrbisLaneSource(visible);
+  const { operator, server } = source;
+  const query = useHistory(visible && operator, server?.id);
+  const actions = useHistoryActions(server?.id);
   const themed = Boolean(useLook()?.theme);
   const { open, lane } = useMemoryLaneOpener(source);
   const [fold, setFold] = useState<Fold | null>(null);
@@ -132,16 +160,23 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   };
   const stopRestore = (id: string) => {
     setFeedback(null);
-    if (source.proof.restore) setFold('stop');
+    if (source.proof.stop ?? source.proof.restore) setFold('stop');
     else actions.cancelRestore.mutate({ id }, { onSuccess: () => stopped(id), onError: (error) => setFeedback(reason(error)) });
   };
+
+  /** What only the server itself can change. */
+  const there = (label: string, id: Fold): Status['action'] =>
+    server
+      ? server.url
+        ? { label: `Open ${server.name}`, run: () => window.open(server.url, '_blank', 'noopener') }
+        : undefined
+      : { label, run: () => setFold(id) };
 
   const status = ((): Status => {
     if (query.isPending) return { tone: undefined, title: '', text: 'Reading the history…' };
     if (query.error)
       return { tone: 'danger', title: 'Not available', text: query.error.message, action: { label: 'Try again', run: () => void query.refetch() } };
-    if (!history)
-      return { tone: undefined, title: 'Not available', text: 'This server runs an older Orbis without Memory Lane. Update Orbis to use it.' };
+    if (!history) return { tone: undefined, title: 'Not available', text: source.problem ?? 'This server runs an older Orbis without Memory Lane.' };
     if (feedback) return { tone: 'danger', title: 'That did not work', text: feedback };
     const { restore, run, place, moments } = history;
     const subject = restoreSubject(source.appName, restore?.app, restore?.path);
@@ -151,14 +186,14 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         title: 'Locked',
         line: 'It needs its recovery key.',
         text: 'Locked. It needs its recovery key.',
-        action: { label: 'Unlock', run: () => setFold('key') },
+        action: there('Unlock', 'key'),
       };
     if (place.state === 'wrong')
       return {
         tone: 'warning',
         title: 'Wrong disk',
         text: 'Another history is on the backup disk. Choose another folder.',
-        action: { label: 'Choose folder', run: () => setFold('place') },
+        action: there('Choose folder', 'place'),
       };
     if (place.state === 'full')
       return {
@@ -166,7 +201,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         title: 'Disk full',
         line: 'New moments cannot be added.',
         text: 'The backup disk is full. New moments cannot be added.',
-        action: { label: 'Choose folder', run: () => setFold('place') },
+        action: there('Choose folder', 'place'),
       };
     if (run?.status === 'failed') {
       const good = moments.find((moment) => moment.whole && moment.apps.every(({ complete }) => complete));
@@ -184,7 +219,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         tone: 'warning',
         title: 'Disk away',
         text: history.problem ?? 'The backup disk is away. New moments wait until it is back.',
-        action: { label: 'Choose folder', run: () => setFold('place') },
+        action: there('Choose folder', 'place'),
       };
     if (history.problem) return { tone: 'warning', title: 'Needs attention', text: history.problem };
     if (run?.status === 'running')
@@ -253,6 +288,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       className="mls-chip"
       data-tone={amber ? 'amber' : undefined}
       aria-haspopup="dialog"
+      disabled={Boolean(server) && id !== 'schedule'}
       onClick={() => setFold(id)}
     >
       <Icon size={16} aria-hidden="true" />
@@ -264,13 +300,25 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const arrived = useArrived(history?.moments.slice(0, PREVIEW).map(({ id }) => id));
   const amberPlace = ['wrong', 'full'].includes(history?.place.state ?? '') || (Boolean(history?.place.folder) && history?.place.sameDisk === true);
   const placeIcon = history?.place.folder ? IconDeviceFloppy : IconServer;
-  const fact = (id: Fold, value: string, label: string, Icon: typeof IconClock, amber = false) => (
-    <button type="button" className="mlc-fact" data-tone={amber ? 'amber' : undefined} aria-haspopup="dialog" onClick={() => setFold(id)}>
-      <Icon size={20} aria-hidden="true" />
-      <b>{value}</b>
-      <span>{label}</span>
-    </button>
-  );
+  const fact = (id: Fold, value: string, label: string, Icon: typeof IconClock, amber = false) => {
+    const words = (
+      <>
+        <Icon size={20} aria-hidden="true" />
+        <b>{value}</b>
+        <span>{label}</span>
+      </>
+    );
+    const tone = amber ? 'amber' : undefined;
+    return server && id !== 'schedule' ? (
+      <div className="mlc-fact" data-tone={tone}>
+        {words}
+      </div>
+    ) : (
+      <button type="button" className="mlc-fact" data-tone={tone} aria-haspopup="dialog" onClick={() => setFold(id)}>
+        {words}
+      </button>
+    );
+  };
   const place = history ? placeFact(history) : null;
   const main = status.action ?? (history && !busy ? { label: actions.add.isPending ? 'Starting…' : 'Back up now', run: backUp } : null);
   const quiet = Boolean(status.action) && !status.tone;
@@ -288,9 +336,8 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       </button>
     </div>
   ) : null;
-  if (!operator) return null;
   return (
-    <div className="mls">
+    <>
       {themed ? (
         <section id="setting-memory-lane" className="mls-pin" data-tone={status.tone} aria-label={`${MEMORY_LANE} status`}>
           <div className="mls-row">
@@ -404,7 +451,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         <>
           <Dialog open={fold === 'schedule'} onOpenChange={(on) => !on && close()}>
             <PressedDialogContent size="sm" hideClose className="mls-dialog">
-              <ScheduleDialog history={history} onDone={close} />
+              <ScheduleDialog history={history} server={server?.id} onDone={close} />
             </PressedDialogContent>
           </Dialog>
           <Dialog open={fold === 'place'} onOpenChange={(on) => !on && close()}>
@@ -486,15 +533,13 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
         </section>
       ) : null}
 
-      <details className="mls-older" open={data !== undefined && !history ? true : undefined}>
-        <summary>
-          <IconChevronRight size={16} className="mls-disc" aria-hidden="true" />
-          <span>Older backups and transfers</span>
-        </summary>
-        <div className="mls-older-body">{older}</div>
-      </details>
+      {bring ? (
+        <section className="mls-bring" aria-label="Bring data to this server">
+          {bring}
+        </section>
+      ) : null}
       {lane}
-    </div>
+    </>
   );
 }
 
@@ -572,8 +617,8 @@ function StopDialog({ id, subject, onDone, onStopped }: { id: string; subject: s
   );
 }
 
-function ScheduleDialog({ history, onDone }: { history: History; onDone: () => void }) {
-  const { schedule: save } = useHistoryActions();
+function ScheduleDialog({ history, server, onDone }: { history: History; server: string | undefined; onDone: () => void }) {
+  const { schedule: save } = useHistoryActions(server);
   const [draft, setDraft] = useState<HistorySchedule>(history.schedule);
   const [problem, setProblem] = useState<string | null>(null);
   const zone = serverClock(history.zone);

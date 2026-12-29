@@ -22,8 +22,8 @@
 }
 .app-launch-actions {
   display: flex;
-  flex: 1 1 176px;
-  min-width: 0;
+  flex: 1 1 120px;
+  min-width: 120px;
   gap: 4px;
 }
 .app-launch-actions > .app-launch-button {

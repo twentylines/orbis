@@ -3,7 +3,7 @@ import { dehydrate, hydrate, QueryClient, QueryClientProvider, useQueryClient } 
 import { startTransition, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ErrorBoundary } from 'react-error-boundary';
-import { getInstalledAppsQueryKey } from '@/api-client/@tanstack/react-query.gen';
+import { getInstalledAppsQueryKey, getLinksQueryKey } from '@/api-client/@tanstack/react-query.gen';
 import type { MyAppsDto } from '@/api-client/types.gen';
 import { readSystemColourMode } from '@/desktop/colour-mode';
 import { containerTelemetryKey } from '@/desktop/containers';
@@ -19,7 +19,6 @@ import { WindowVisibilityContext } from '@/desktop/window-visibility';
 import Dashboard from '@/modules/dashboard/pages/dashboard';
 import { type LoadedPlaces, placesKey } from '@/modules/widgets/widget-data';
 import type { ContainerTelemetry } from '@runtipi/common/schemas';
-import { deskWallpaper } from '../history/history-api';
 import { liveDesktop, stripCopy, surroundLike } from './desktop-copy';
 import type { HomeJob, HomeShots } from './home-shots';
 import { appsAround, type Stop, wholeNear } from './lane-model';
@@ -43,14 +42,23 @@ function installedThen(urn: string, now: Installed | undefined, name: string): I
   return { ...now, app, info, metadata: { ...now?.metadata, latestVersion: 1 } } as unknown as Installed;
 }
 
-const readings = new Set<unknown>(['history', 'system-telemetry', 'host-telemetry', 'host-sensors', 'widget-source']);
+const readings = new Set<unknown>(['history', 'history-of', 'system-telemetry', 'host-telemetry', 'host-sensors', 'widget-source']);
 /** What Home asks for, answered with what was true then. Readings of the present stay out of it. */
-function pastClient(live: QueryClient, { at, apps, widgets }: HomeJob, appName: LaneSource['appName']) {
+function pastClient(live: QueryClient, { at, apps, widgets }: HomeJob, { appName, server }: LaneSource) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnMount: false, refetchOnWindowFocus: false } } });
-  hydrate(client, dehydrate(live, { shouldDehydrateQuery: ({ queryKey, state }) => state.status === 'success' && !readings.has(queryKey[0]) }));
+  hydrate(
+    client,
+    dehydrate(live, {
+      shouldDehydrateQuery: ({ queryKey, state }) =>
+        state.status === 'success' &&
+        !readings.has(queryKey[0]) &&
+        !(server && ['cluster-server', 'orbis-cluster', 'tasks'].includes(String(queryKey[0]))),
+    }),
+  );
   const now = new Map(live.getQueryData<MyAppsDto>(getInstalledAppsQueryKey())?.installed.map((entry) => [entry.info.urn, entry]));
   client.setQueryData(getInstalledAppsQueryKey(), { installed: apps.map((urn) => installedThen(urn, now.get(urn), appName(urn))) });
-  client.setQueryData(['tasks'], tasksUntil(live, at) ?? { tasks: [] });
+  client.setQueryData(['tasks'], (!server && tasksUntil(live, at)) || { tasks: [] });
+  if (server) client.setQueryData(getLinksQueryKey(), { links: [] });
   if (widgets) client.setQueryData(placesKey, { places: { home: widgets }, revisions: {} } as LoadedPlaces);
   const containers = {
     available: true,
@@ -129,7 +137,14 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
   const present = useDesktopPreferences();
   const host = useRef<HTMLDivElement>(null);
   const [room, setRoom] = useState<HTMLElement | null>(null);
-  const [begun] = useState(() => ({ client: pastClient(live, job, source.appName), present, done: onDone }));
+  const [begun] = useState(() => ({
+    client: pastClient(live, job, source),
+    present,
+    done: onDone,
+    wallpaper: source.wallpaper,
+    server: source.server,
+    appIcon: source.appIcon,
+  }));
   const mode = modeOf(job.preferences);
   const value = useMemo(
     () => ({ ...begun.present, preferences: job.preferences, resolvedMode: mode, workspaceCapabilities: undefined }),
@@ -153,7 +168,7 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
           mode: begun.present.resolvedMode,
           colours: begun.present.preferences.appearance.wallpaperColours ? begun.present.displayedWallpaperColours : null,
         },
-        (hash) => deskWallpaper(job.desk, hash),
+        (hash) => begun.wallpaper(job.desk, hash),
       );
       if (!current) return;
       startTransition(() => setRoom(made.room));
@@ -167,6 +182,11 @@ function Past({ job, shots, source, onDone }: { job: HomeJob; shots: HomeShots; 
       stripCopy(desktop);
       for (const reading of desktop.querySelectorAll('.workspace-activity :is(dd, span, strong), .workspace-operations-empty'))
         if (/^(Unavailable|No recent operations\.)$/.test(reading.textContent)) reading.textContent = '—';
+      if (begun.server)
+        for (const image of desktop.querySelectorAll<HTMLImageElement>('img[src*="/api/marketplace/apps/"]')) {
+          const urn = /\/api\/marketplace\/apps\/([^/]+)\/image/.exec(image.src)?.[1];
+          if (urn) image.src = begun.appIcon(decodeURIComponent(urn));
+        }
       shots.keep(job, desktop);
       begun.done();
     };
@@ -257,6 +277,8 @@ export function HomeStage({ source, stops, index, shots, travel, only }: StagePr
     };
     void known().then((desk) => {
       if (!current) return;
+      // The Home of this server says nothing about a paired one.
+      if (from.server && !isPreferences(desk?.preferences)) return shots.fail();
       const { id, at } = next.moment;
       const then = isPreferences(desk?.preferences) ? normalisePreferences(desk.preferences) : today;
       const apps = [...new Set([...appsAround(next.moment, moments), ...next.shape.notReached])];
@@ -267,15 +289,16 @@ export function HomeStage({ source, stops, index, shots, travel, only }: StagePr
       });
       const { serverName, preset, mode, density, wallpaper, wallpaperMode, wallpaperPreset, workspace, appearance, colours } = then;
       const layout = JSON.stringify([
-        [serverName, preset, mode, density, wallpaper, wallpaperMode, wallpaperPreset, workspace, appearance, colours],
+        [from.server?.id, serverName, preset, mode, density, wallpaper, wallpaperMode, wallpaperPreset, workspace, appearance, colours],
         apps,
         widgets,
       ]);
-      const operations = workspace.hidden.includes('storage')
-        ? []
-        : (tasksUntil(client, at)
-            ?.tasks.slice(0, 6)
-            .map((task) => task.id) ?? []);
+      const operations =
+        from.server || workspace.hidden.includes('storage')
+          ? []
+          : (tasksUntil(client, at)
+              ?.tasks.slice(0, 6)
+              .map((task) => task.id) ?? []);
       const key = [layout, ...operations, ...(clock ? [at] : [])].join(' ');
       if (shots.share(id, key) || (!lent && shots.lend(id, layout))) setRound((count) => count + 1);
       else setJob({ id, desk: wholeNear(next.moment, moments)?.id ?? id, key, layout, at, apps, preferences: then, widgets });

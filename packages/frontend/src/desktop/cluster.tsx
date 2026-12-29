@@ -2,7 +2,7 @@ import { dashboardFetch } from '@/lib/dashboard-session-transport';
 import { useContext, useEffect, useRef, type ReactNode } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useLocation, useSearchParams } from 'react-router';
-import type { AssistantFrom, ClusterArrangement } from '@runtipi/common/schemas/cluster';
+import type { AssistantFrom, ClusterArrangement, ServerLook } from '@runtipi/common/schemas/cluster';
 import { useDesktopDisplay } from './preferences';
 import { useAppContext } from '@/context/app-context';
 import { useConnectionStore } from '@/stores/connection-store';
@@ -24,6 +24,8 @@ export type ClusterServer = {
   pairing?: string;
   /** What the assistant of that server may do on this one. */
   assistantFrom?: AssistantFrom;
+  /** The picture somebody chose for it. */
+  look?: ServerLook;
 };
 export type Cluster = {
   id: string;
@@ -37,7 +39,7 @@ export type Cluster = {
   /** Every paired server, also those that cannot be managed from here. */
   others?: ClusterServer[];
   /** On a member. `apps` is set when the admin server lets this one open its apps. */
-  admin?: { id: string; name: string; apps?: boolean; pairing?: string };
+  admin?: { id: string; name: string; apps?: boolean; pairing?: string; look?: ServerLook };
 };
 export type ServerReading = { cpu: number | null; memory: number | null; online?: boolean };
 export type ClusterContextValue = {

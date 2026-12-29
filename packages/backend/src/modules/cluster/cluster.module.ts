@@ -1,5 +1,9 @@
 import { ClusterIngress, ClusterPeerController } from './cluster-peer.controller';
 import { ThemesModule } from '../themes/themes.module';
+import { SystemBackupsModule } from '../system-backups/system-backups.module';
+import { ClusterExtrasController } from './cluster-extras.controller';
+import { ClusterLooksService } from './cluster-looks.service';
+import { ClusterMemoryLaneService } from './cluster-memory-lane.service';
 import { ClusterGroupController } from './cluster-group.controller';
 import { ClusterGroupService } from './cluster-group.service';
 import { Module } from '@nestjs/common';
@@ -55,11 +59,13 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
     PlatformAccessModule,
     TasksModule,
     SSEModule,
+    SystemBackupsModule,
   ],
   controllers: [
     ClusterPeerController,
     ClusterGroupController,
     ClusterController,
+    ClusterExtrasController,
     ClusterPairingController,
     ClusterPairingPeerController,
     ClusterSyncController,
@@ -69,6 +75,8 @@ import { ClusterPlatformAccessController, ClusterPlatformAccessService } from '.
   providers: [
     ClusterIngress,
     ClusterGroupService,
+    ClusterLooksService,
+    ClusterMemoryLaneService,
     ClusterPairingService,
     ClusterService,
     ClusterStateService,

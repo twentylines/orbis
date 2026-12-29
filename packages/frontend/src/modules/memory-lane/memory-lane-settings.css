@@ -21,7 +21,7 @@
 
 .mls-pin,
 .mls-moments,
-.mls-older {
+.mls-bring {
   box-sizing: border-box;
   min-width: 0;
   border: 1px solid var(--mls-line);
@@ -448,33 +448,35 @@
   color: var(--desktop-muted);
 }
 
-.mls-older > summary {
+.mls-bring {
+  padding: 0 16px;
+}
+.mls-bring :is(.mls-bring-row, .host-transfer-entry) {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
-  min-height: var(--mls-row);
-  padding: 0 12px;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0;
+  padding: 12px 0;
+  border: 0;
+}
+.mls-bring .mls-bring-row {
+  border-top: 1px solid var(--mls-hair);
+}
+.mls-bring h3 {
+  margin: 0;
+  font-size: 0.875rem;
   font-weight: 500;
-  list-style: none;
-  cursor: pointer;
+  line-height: 1.4;
 }
-.mls-older > summary::-webkit-details-marker {
-  display: none;
+.mls .mls-bring .btn.btn {
+  flex: none;
+  min-width: 112px;
+  min-height: 40px;
 }
-.mls-older > summary:focus-visible {
-  outline: 2px solid var(--desktop-focus);
-  outline-offset: -2px;
-  border-radius: var(--mls-radius);
-}
-.mls-disc {
-  color: var(--desktop-muted);
-  transition: transform 180ms cubic-bezier(0.2, 0.7, 0.2, 1);
-}
-.mls-older[open] .mls-disc {
-  transform: rotate(90deg);
-}
-.mls-older-body {
-  padding: 0 12px 12px;
+.mls-bring .receiver-request-card {
+  flex: 1 0 100%;
 }
 
 @container settings (max-width: 43rem) {

@@ -32,7 +32,7 @@ export function HostTransferPanel(props: Props = {}) {
   return (
     <section className="host-transfer-entry" data-contained={Boolean(props.contained)} aria-labelledby={`${id}-title`}>
       {props.contained ? <h3 id={`${id}-title`}>Move from another server</h3> : <h2 id={`${id}-title`}>Move from another server</h2>}
-      <p>Copy apps, their data and settings from another Orbis server on your network to this one.</p>
+      {props.contained ? null : <p>Copy apps, their data and settings from another Orbis server on your network to this one.</p>}
       <div className="host-transfer-entry-actions">
         <Button
           type="button"

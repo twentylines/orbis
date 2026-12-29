@@ -1,7 +1,10 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { Button } from '@/components/ui/Button';
 import { Checkbox } from '@/components/ui/Checkbox/Checkbox';
+import { Grow } from '@/components/ui/Grow/Grow';
+import { Switch } from '@/components/ui/Switch/Switch';
 import { useAppContext } from '@/context/app-context';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAutosavedToggle } from '../hooks/use-autosaved-toggle';
@@ -22,26 +25,26 @@ import {
 import './cluster-sync-settings.css';
 
 const explanations: Record<SyncCategory, string> = {
-  customisation: 'Colour, display and dock appearance. Private wallpapers, app pins and window layouts stay local.',
-  'orbis-updates': 'Orbis auto-update policy, including when idle. Orbis timing stays local.',
-  'app-updates': 'Enable or disable updates for matching installed store apps. Existing enabled schedules stay local.',
-  schedules: 'Daily app update time and matching app schedules. Orbis and system timings stay local; disabled apps stay disabled.',
+  customisation: 'Colours, display and menu bar. Wallpapers, pins and windows stay as they are.',
+  'orbis-updates': 'Whether Orbis updates itself. The time stays as it is.',
+  'app-updates': 'Whether the same apps update themselves.',
+  schedules: 'When the same apps update.',
 };
 const statusLabels = {
-  idle: 'Changes waiting to sync',
-  synced: '',
-  conflict: 'Local changes need review',
-  partial: 'Some categories need review',
-  unavailable: 'Server could not confirm sync',
-  disabled: 'Sync disabled',
+  idle: 'Changes waiting',
+  synced: 'In sync',
+  conflict: 'Changed there',
+  partial: 'Partly in sync',
+  unavailable: 'Did not answer',
+  disabled: 'Off',
 };
 const resultLabels = {
   applied: '',
   unchanged: '',
-  conflict: 'Changed locally · review before retrying',
-  refused: 'Receiving is not enabled',
-  failed: 'Could not apply · retry after review',
-  unsupported: 'Unsupported local settings · review or update this host',
+  conflict: 'Changed on that server. Sync now replaces it.',
+  refused: 'Not allowed on that server',
+  failed: 'Not applied',
+  unsupported: 'That server does not know these settings',
 };
 type Run = (work: (signal: AbortSignal) => Promise<unknown>, success: string) => Promise<void>;
 
@@ -71,11 +74,7 @@ function Categories({
           label={
             <>
               <strong>{syncCategoryNames[category]}</strong>
-              <small>
-                {accepted !== undefined && !accepted.includes(category)
-                  ? 'Enable receiving for this category on the other server first.'
-                  : explanations[category]}
-              </small>
+              <small>{accepted !== undefined && !accepted.includes(category) ? 'Allow this on that server first.' : explanations[category]}</small>
             </>
           }
         />
@@ -94,18 +93,15 @@ function Receiving({ value, busy, run }: { value: ClusterSyncSnapshot['receiving
         void run((signal) => saveReceiving(value.revision, selected, signal), 'Receiving choices saved for this server and your local account.');
       }}
     >
-      <p>
-        Choose what this paired server may receive. Customisation is applied only to your account here; accounts and security settings stay local.
-      </p>
       {value.configured && !value.usesYourAccount ? (
         <p part="notice" data-level="warning" className="cluster-sync-warning">
-          Current receiving choices use another local operator account. Confirming receiving binds customisation to your account.
+          Another account here chose this. Saving uses yours.
         </p>
       ) : null}
       <Categories id={id} selected={selected} onChange={setSelected} disabled={busy} />
       <div part="form.actions" className="cluster-sync-actions">
         <Button type="submit" intent="primary" disabled={busy}>
-          Confirm receiving
+          Save
         </Button>
       </div>
     </form>
@@ -126,7 +122,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
     canSet: (checked) => !checked || host.available,
     save: async (checked, signal) => {
       const latest = client.getQueryData<ClusterSyncSnapshot>(queryKey)?.hosts.find((entry) => entry.id === host.id);
-      if (!latest) throw new Error('Refresh status and review this host before trying again.');
+      if (!latest) throw new Error('The settings changed. Try again.');
       try {
         const saved = await saveClusterAutomatic(latest, checked, signal);
         await client.cancelQueries({ queryKey, exact: true });
@@ -167,29 +163,31 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
   };
   return (
     <article className="cluster-sync-host">
-      <div className="cluster-sync-host-heading">
-        <h3>{host.name}</h3>
-        <span>{host.available ? (host.plan ? statusLabels[host.plan.status] : 'Choose settings to sync') : 'Unavailable · check connection'}</span>
-      </div>
-      {host.plan && !host.plan.trustCurrent ? (
-        <p part="notice" data-level="warning" className="cluster-sync-warning">
-          Pairing changed. Enable receiving on this server again, then confirm the new sync choices.
-        </p>
-      ) : null}
-      {host.plan && !host.plan.usesYourAccount ? (
-        <p>These choices use another admin account’s customisation. Confirm the sync choices to use your account.</p>
-      ) : null}
-      <form className="cluster-sync-form" onSubmit={submit}>
-        <Checkbox
+      <div className="cluster-settings-line">
+        <ServerMark id={host.id} />
+        <div className="cluster-sync-name">
+          <h3>{host.name}</h3>
+          {host.available && !enabled && !host.plan?.categories.length ? null : (
+            <span>{host.available ? (host.plan ? statusLabels[host.plan.status] : 'Not set up yet') : 'Offline'}</span>
+          )}
+        </div>
+        <Switch
           id={`${id}-enabled`}
-          className="cluster-sync-check"
           checked={enabled}
           disabled={busy || autoSync.pending}
           onCheckedChange={setEnabled}
-          label={<strong>Sync to this server</strong>}
+          label={<span className="visually-hidden">Sync to {host.name}</span>}
         />
-        {enabled ? (
-          <>
+      </div>
+      {host.plan && !host.plan.trustCurrent ? (
+        <p part="notice" data-level="warning" className="cluster-sync-warning">
+          This server was paired again. Allow the settings there, then save here.
+        </p>
+      ) : null}
+      {host.plan && !host.plan.usesYourAccount ? <p>Another admin account chose this. Saving uses yours.</p> : null}
+      <form className="cluster-sync-form" onSubmit={submit}>
+        <Grow open={enabled}>
+          <div className="cluster-sync-choices">
             <Categories id={id} selected={selected} onChange={setSelected} disabled={busy || autoSync.pending} accepted={host.accepted} />
             <Checkbox
               id={`${id}-automatic`}
@@ -200,8 +198,8 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
               onCheckedChange={reviewed ? autoSync.setChecked : setAutomaticDraft}
               label={
                 <>
-                  <strong>Keep selected settings in sync</strong>
-                  <small>Checks each minute. Local changes stop that category until you review and sync again.</small>
+                  <strong>Keep in sync</strong>
+                  <small>What is changed on that server stays until you sync again.</small>
                 </>
               }
             />
@@ -216,13 +214,14 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
                 ) : null}
               </p>
             ) : null}
-          </>
-        ) : null}
+          </div>
+        </Grow>
         <div part="form.actions" className="cluster-sync-actions">
-          <Button type="submit" intent="primary" disabled={busy || autoSync.pending || (enabled && !selected.length)}>
-            Confirm sync choices
-          </Button>
-          {host.plan?.categories.length ? (
+          {dirty || (enabled && !reviewed) ? (
+            <Button type="submit" intent="primary" disabled={busy || autoSync.pending || (enabled && !selected.length)}>
+              Save
+            </Button>
+          ) : host.plan?.categories.length ? (
             <Button
               type="button"
               variant="outline"
@@ -231,11 +230,7 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
                 void run(async (signal) => {
                   const result = await runClusterSync(host, signal);
                   if (result.status !== 'synced')
-                    throw new Error(
-                      result.status === 'unavailable'
-                        ? 'This server did not confirm sync. Check its connection, then refresh and retry.'
-                        : 'Some categories were not synced. Refresh, review local changes or receiving choices, then retry.',
-                    );
+                    throw new Error(result.status === 'unavailable' ? 'That server did not answer.' : 'Not everything was synced.');
                 }, 'Selected settings synced. Each server keeps its own identity and data.');
               }}
             >
@@ -244,7 +239,6 @@ export function ClusterSyncHostChoices({ host, busy, run }: { host: ClusterSyncH
           ) : null}
         </div>
       </form>
-      {host.plan?.lastAttemptAt ? <p>Last checked {new Date(host.plan.lastAttemptAt).toLocaleString()}</p> : null}
       {host.plan?.results.some((result) => !['applied', 'unchanged'].includes(result.status) || Boolean(result.skippedApps)) ? (
         <ul className="cluster-sync-results">
           {host.plan.results
@@ -299,7 +293,7 @@ export function ClusterSyncSettings() {
     try {
       await work(controller.signal);
     } catch (reason) {
-      if (mounted.current) setError(reason instanceof Error ? reason.message : 'Settings sync did not finish. Refresh before retrying.');
+      if (mounted.current) setError(reason instanceof Error ? reason.message : 'The settings were not synced.');
     } finally {
       running.current = false;
       abort.current = null;
@@ -309,30 +303,16 @@ export function ClusterSyncSettings() {
       }
     }
   };
-  if (user?.operator !== true) return null;
+  if (user?.operator !== true || status.data?.role === 'standalone' || (status.data?.role === 'admin' && !status.data.hosts.length)) return null;
   return (
     <section className="cluster-settings-section cluster-sync-settings" aria-labelledby="cluster-sync-heading">
-      <div>
-        <h2 id="cluster-sync-heading">Settings sync</h2>
-        <p>
-          {status.data?.role === 'member'
-            ? 'Choose what the admin server may set here.'
-            : 'Copy chosen settings to paired servers. Addresses, accounts, app data and security settings stay local.'}
-        </p>
+      <div className="cluster-settings-heading">
+        <div>
+          <h2 id="cluster-sync-heading">Settings sync</h2>
+          <p>{status.data?.role === 'member' ? 'What the main server may set here.' : 'Use the settings of this server on the others.'}</p>
+        </div>
       </div>
       <div className="cluster-sync-content">
-        <div part="form.actions" className="cluster-sync-actions">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={busy || status.isFetching}
-            onClick={() => {
-              void status.refetch();
-            }}
-          >
-            Refresh sync status
-          </Button>
-        </div>
         {status.isPending ? <output>Reading settings sync…</output> : null}
         {status.isError || error ? (
           <p part="notice" data-level="warning" className="cluster-sync-warning" role="alert">
@@ -342,29 +322,16 @@ export function ClusterSyncSettings() {
         {status.data?.role === 'member' ? (
           <Receiving key={status.data.receiving.revision} value={status.data.receiving} busy={busy || status.isError} run={run} />
         ) : null}
-        {status.data?.role === 'admin' ? (
-          <>
-            {status.data.source ? (
-              <p>
-                Source: Orbis updates{' '}
-                {status.data.source.orbis.enabled ? (status.data.source.orbis.mode === 'idle' ? 'when idle' : 'scheduled') : 'off'} ·{' '}
-                {status.data.source.appCount} store apps · daily at {status.data.source.time}
-              </p>
-            ) : null}
-            {status.data.hosts.length ? null : <p>Pair a server first. Then enable receiving categories on it before choosing settings here.</p>}
-            {status.data.hosts.map((host) => (
+        {status.data?.role === 'admin'
+          ? status.data.hosts.map((host) => (
               <ClusterSyncHostChoices
                 key={JSON.stringify([host.id, host.plan?.categories, host.plan?.usesYourAccount, host.plan?.trustCurrent])}
                 host={host}
                 busy={busy || status.isError}
                 run={run}
               />
-            ))}
-          </>
-        ) : null}
-        {status.data?.role === 'standalone' ? (
-          <p>Create or join a cluster first. Every category starts off and requires an explicit choice.</p>
-        ) : null}
+            ))
+          : null}
       </div>
     </section>
   );

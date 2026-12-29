@@ -1,6 +1,6 @@
 import type { HostTelemetry } from '@runtipi/common/schemas';
 import { useQueries } from '@tanstack/react-query';
-import { IconDeviceLaptop, IconServer } from '@tabler/icons-react';
+import { ServerMark } from '@/components/server-mark/server-mark';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/Select/Select';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { readJson } from '@/lib/dashboard-json';
@@ -147,7 +147,6 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
         const chosen = server.id === selectedId || servers.length === 1;
         const name = server.local ? preferences.serverName : server.name;
         const kind = away ? 'Offline' : server.local ? 'This server' : 'Paired';
-        const Machine = hosts[index]?.data?.available && hosts[index].data.battery ? IconDeviceLaptop : IconServer;
         const spoken = meters.slice(0, 2).map(({ label, value }) => `${label} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
         const Reading = onReading ? 'button' : 'span';
         const press = (key: ServerReading) =>
@@ -179,7 +178,7 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
               />
             ) : null}
             <span className="server-card-face" aria-hidden={servers.length > 1 || undefined}>
-              <Machine stroke={1.5} aria-hidden="true" />
+              <ServerMark id={server.id} />
               <span className="server-card-copy">
                 <strong>
                   <WrapWords text={name} />

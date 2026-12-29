@@ -181,7 +181,7 @@ export function RestorePopup({ lane, phone, themed, closing }: { lane: MemoryLan
   }, [again, closing, lane.runCheck]);
   if (!state || stop.kind !== 'moment') return null;
   const { moment } = stop;
-  const targets = targetsOf(stop, lane.scope);
+  const targets = targetsOf(stop, lane.scope, Boolean(source.server));
   const whole = state.target.app === null;
   const name = state.target.app ? source.appName(state.target.app) : 'this server';
   const item = state.target.path ? baseName(state.target.path) : null;

@@ -76,6 +76,7 @@ const hostWork = new Map([
   ['packages-refresh', 70_000],
   ['refresh-apps', 60_000],
   ['packages-setup', 70_000],
+  ['memory-lane', 60_000],
 ]);
 
 export async function clusterRequest<T>(

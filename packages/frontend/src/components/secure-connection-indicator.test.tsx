@@ -44,7 +44,6 @@ test('private setup reuses only public certificate download and explicit manual 
   const html = renderGuide();
   expect(html).toContain('https://orbis.home.arpa:8443');
   expect(html).toContain('Trust on this device');
-  expect(html).toContain('Orbis does not change device trust');
   expect(html).toContain('Download certificate');
   expect(html).toContain('href="https://orbis.home.arpa:8443/login?');
   expect(html).toContain('target="_blank"');
@@ -56,7 +55,7 @@ test('private setup reuses only public certificate download and explicit manual 
 test('invalid/missing hostname cannot offer a certificate or HTTPS address and nonoperators cannot edit it', () => {
   for (const hostname of ['', '192.168.1.20', 'https://external.example', 'user@external.example']) {
     const html = renderGuide({ hostname, operator: false });
-    expect(html).toContain('Ask an operator');
+    expect(html).toContain('An operator has to set');
     expect(html).toContain('disabled');
     expect(html).not.toContain('<a ');
     expect(html).not.toContain('Set hostname');
@@ -157,15 +156,11 @@ test('available HTTPS and trusted HTTP contexts retain the real Add passkey acti
   }
 });
 
-test('HTTPS benefits state security and host-dependent discovery without promising unsupported features', () => {
+test('offers Tailscale first, and only to an operator', () => {
   const html = renderGuide();
-  for (const benefit of [
-    'Encrypt sign-in details',
-    'passkeys',
-    'Pair trusted private servers',
-    'Nearby discovery also needs supported host networking',
-  ])
-    expect(html).toContain(benefit);
+  expect(html).toContain('Your devices need the Tailscale app.');
+  expect(html.indexOf('Tailscale app')).toBeLessThan(html.indexOf('Without Tailscale'));
+  expect(renderGuide({ operator: false })).not.toContain('Turn on HTTPS');
 });
 
 test('unavailable HTTPS retains its actionable availability explanation', () => {

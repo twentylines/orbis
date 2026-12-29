@@ -1138,23 +1138,29 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 }
 .ml-panel-head {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   gap: 16px;
-  padding: 20px 20px 14px 24px;
+  padding: 20px;
 }
-.ml-panel-head > div,
+.ml-panel-head > div {
+  flex: 1;
+  min-width: 0;
+}
 .ml-panel-head h2 {
   font-size: 20px;
   font-weight: 600;
   line-height: 26px;
   letter-spacing: -0.015em;
 }
-.ml-panel-head p,
+.ml-panel-head p {
+  margin-top: 2px !important;
+  color: var(--ml-muted);
+}
 .ml-panel-body {
   flex: 1;
   min-height: 0;
   overflow: auto;
-  padding: 0 24px 20px;
+  padding: 0 20px 20px;
   scrollbar-width: thin;
 }
 .ml-panel-foot {
@@ -1162,7 +1168,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   align-items: center;
   justify-content: flex-end;
   gap: 12px;
-  padding: 12px 20px 16px 24px;
+  padding: 16px 20px;
   border-top: 1px solid var(--ml-line);
 }
 .ml-label {
@@ -1312,7 +1318,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   gap: 2px;
   width: 212px;
   flex: none;
-  padding: 10px !important;
+  padding: 8px !important;
   overflow: auto;
   border-right: 1px solid var(--ml-line);
   scrollbar-width: thin;
@@ -1322,8 +1328,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
+  height: 40px;
+  padding: 0 12px;
   border: 0;
   border-radius: 9px;
   background: none;
@@ -1359,8 +1365,8 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   display: flex;
   align-items: center;
   gap: 12px;
-  height: 56px;
-  padding: 0 12px 0 14px;
+  height: 57px;
+  padding: 0 20px 0 14px;
   border-bottom: 1px solid var(--ml-line);
 }
 .ml-crumbs {
@@ -1850,7 +1856,7 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   height: 86%;
 }
 .ml[data-phone="1"] .ml-panel-head {
-  padding: 0 12px 12px 20px;
+  padding: 0 20px 12px;
 }
 .ml[data-phone="1"] .ml-panel-body {
   padding: 0 20px 8px;
@@ -1884,11 +1890,13 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml[data-phone="1"] .ml-files-bar {
   flex-wrap: wrap;
   height: auto;
-  padding: 10px 12px;
+  padding: 8px 20px 12px 14px;
   row-gap: 8px;
 }
 .ml[data-phone="1"] .ml-find {
   flex: 1 1 100%;
+  height: 44px;
+  margin-inline-start: 6px;
 }
 .ml[data-phone="1"] .ml-find input {
   width: 100%;

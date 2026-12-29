@@ -1,19 +1,19 @@
 import { useErrorToast } from '@/lib/hooks/use-error-toast';
 import { appDetailsChanged } from '@/desktop/app-event-cache';
 import {
-  backupAppMutation,
   deleteAppBackupMutation,
   getAppBackupsOptions,
   restoreAppBackupMutation,
   uploadBackupMutation,
 } from '@/api-client/@tanstack/react-query.gen';
 import { Button } from '@/components/ui/Button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { TablePagination } from '@/components/ui/TablePagination/TablePagination';
 import { useDisclosure } from '@/lib/hooks/use-disclosure';
 import { downloadAppBackup } from '@/modules/system-backups/backup-api';
 import { AppMemoryLane } from '@/modules/memory-lane/app-memory-lane';
 import type { AppBackup, AppInfo, AppStatus } from '@/types/app.types';
-import { IconAlertTriangle } from '@tabler/icons-react';
+import { IconAlertTriangle, IconChevronRight, IconDots } from '@tabler/icons-react';
 import { useMutation, useSuspenseQuery } from '@tanstack/react-query';
 import React from 'react';
 import toast from 'react-hot-toast';
@@ -46,7 +46,6 @@ export const AppBackups = ({ info, status }: Props) => {
 
   React.useEffect(() => () => stopDownload.current?.(), []);
 
-  const backupModalDisclosure = useDisclosure();
   const restoreModalDisclosure = useDisclosure();
   const deleteBackupModalDisclosure = useDisclosure();
   const uploadModalDisclosure = useDisclosure();
@@ -56,13 +55,6 @@ export const AppBackups = ({ info, status }: Props) => {
   });
 
   const backupMeta = { invalidates: appDetailsChanged(info.urn) };
-  const backupApp = useMutation({
-    ...backupAppMutation(),
-    meta: backupMeta,
-    onMutate: backupModalDisclosure.close,
-    onError: showError,
-  });
-
   const restoreAppBackup = useMutation({
     ...restoreAppBackupMutation(),
     meta: backupMeta,
@@ -108,77 +100,70 @@ export const AppBackups = ({ info, status }: Props) => {
     status === 'updating' ||
     status === 'backing_up' ||
     status === 'restoring' ||
-    backupApp.isPending ||
     restoreAppBackup.isPending ||
     deleteAppBackup.isPending ||
     uploadBackup.isPending;
 
   return (
     <div className="card app-backups">
-      <div className="card-header d-flex justify-content-between align-items-center">
-        <div>
-          <h3 className="h3 mb-0">{t('BACKUPS_LIST')}</h3>
-        </div>
-        <div className="app-backup-actions">
-          <Button onClick={uploadModalDisclosure.open} disabled={disableActions}>
-            {t('APP_BACKUP_UPLOAD')}
-          </Button>
-          <Button onClick={backupModalDisclosure.open} disabled={disableActions}>
-            {t('BACKUPS_LIST_BACKUP_NOW')}
-          </Button>
-        </div>
-      </div>
-      <AppMemoryLane urn={info.urn} />
-      {data.data.length ? (
-        <ul className="app-backup-list">
-          {data.data.map((backup) => (
-            <li className="app-backup-row" key={backup.id}>
-              <BackupDetails backup={backup} />
-              <div className="app-backup-row-actions">
-                <Button size="sm" variant="ghost" onClick={() => handleDownloadClick(backup)} disabled={disableActions}>
-                  {t('APP_BACKUP_DOWNLOAD')}
-                </Button>
-                <Button size="sm" variant="ghost" onClick={() => openFor(backup, restoreModalDisclosure)} disabled={disableActions}>
+      <AppMemoryLane
+        urn={info.urn}
+        more={
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button size="icon" className="more-button" aria-label={`More for the backups of ${info.name}`} disabled={disableActions}>
+                <IconDots size={16} aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={uploadModalDisclosure.open}>Add a backup file</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        }
+      />
+      {data.total > 0 ? (
+        <details className="app-backups-older">
+          <summary>
+            <IconChevronRight size={16} aria-hidden="true" />
+            <span>Older backup files</span>
+            <small>{data.total}</small>
+          </summary>
+          <ul className="app-backup-list">
+            {data.data.map((backup) => (
+              <li className="app-backup-row" key={backup.id}>
+                <BackupDetails backup={backup} />
+                <Button size="sm" onClick={() => openFor(backup, restoreModalDisclosure)} disabled={disableActions}>
                   {t('APP_RESTORE_SUBMIT')}
                 </Button>
-                <Button
-                  size="sm"
-                  intent="danger"
-                  variant="ghost"
-                  onClick={() => openFor(backup, deleteBackupModalDisclosure)}
-                  disabled={disableActions}
-                >
-                  {t('DELETE_BACKUP_MODAL_SUBMIT')}
-                </Button>
-              </div>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="app-backups-empty">No backups. Create one or upload an existing backup.</p>
-      )}
-      {data.total > 0 ? (
-        <div className="card-footer d-flex justify-content-end">
-          <TablePagination
-            totalPages={Math.max(1, data.lastPage)}
-            currentPage={page}
-            onPageChange={(p) => setPage(p)}
-            onBack={() => setPage(page - 1)}
-            onNext={() => setPage(page + 1)}
-          />
-        </div>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" className="more-button" aria-label={`More for ${backup.id}`} disabled={disableActions}>
+                      <IconDots size={16} aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => handleDownloadClick(backup)}>{t('APP_BACKUP_DOWNLOAD')}</DropdownMenuItem>
+                    <DropdownMenuItem onSelect={() => openFor(backup, deleteBackupModalDisclosure)}>
+                      {t('DELETE_BACKUP_MODAL_SUBMIT')}
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </li>
+            ))}
+          </ul>
+          {data.lastPage > 1 ? (
+            <div className="card-footer d-flex justify-content-end">
+              <TablePagination
+                totalPages={data.lastPage}
+                currentPage={page}
+                onPageChange={(p) => setPage(p)}
+                onBack={() => setPage(page - 1)}
+                onNext={() => setPage(page + 1)}
+              />
+            </div>
+          ) : null}
+        </details>
       ) : null}
-      <ConfirmDialog
-        size="sm"
-        title={t('APP_BACKUP_TITLE', { name: info.name })}
-        submitLabel={t('APP_BACKUP_SUBMIT')}
-        intent="success"
-        isOpen={backupModalDisclosure.isOpen}
-        onClose={backupModalDisclosure.close}
-        onConfirm={() => backupApp.mutate({ path: { urn: info.urn } })}
-      >
-        <span className="text-muted">{t('APP_BACKUP_SUBTITLE')}</span>
-      </ConfirmDialog>
       <ConfirmDialog
         size="md"
         className="backup-dialog"

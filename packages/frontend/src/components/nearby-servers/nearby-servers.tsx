@@ -6,7 +6,17 @@ import { initialNearbySearch, NearbySearch } from './nearby-search';
 import type { NearbyCandidate } from './nearby-api';
 import './nearby-servers.css';
 
-export function NearbyResult({ item, disabled, onSelect }: { item: NearbyCandidate; disabled: boolean; onSelect: () => void }) {
+export function NearbyResult({
+  item,
+  disabled,
+  action = 'Select',
+  onSelect,
+}: {
+  item: NearbyCandidate;
+  disabled: boolean;
+  action?: string;
+  onSelect: () => void;
+}) {
   return (
     <li part="list.item">
       <div>
@@ -16,13 +26,13 @@ export function NearbyResult({ item, disabled, onSelect }: { item: NearbyCandida
         </span>
       </div>
       <Button type="button" variant="outline" disabled={disabled} onClick={onSelect}>
-        Select
+        {action}
       </Button>
     </li>
   );
 }
 
-export function NearbyServers({ onSelect }: { onSelect: (origin: string) => void }) {
+export function NearbyServers({ action, disabled, onSelect }: { action?: string; disabled?: boolean; onSelect: (origin: string) => void }) {
   const visible = useWindowVisible();
   const [state, setState] = useState(initialNearbySearch);
   const search = useRef<NearbySearch | null>(null);
@@ -76,7 +86,8 @@ export function NearbyServers({ onSelect }: { onSelect: (origin: string) => void
             <NearbyResult
               key={item.id}
               item={item}
-              disabled={busy || !visible}
+              action={action}
+              disabled={busy || !visible || disabled === true}
               onSelect={() => {
                 const origin = controller.choose(item.id);
                 if (origin) onSelect(origin);

@@ -1,10 +1,17 @@
 .cluster-sync-content,
-.cluster-sync-form,
 .cluster-sync-host,
 .cluster-sync-categories {
   display: grid;
   min-width: 0;
-  gap: 16px;
+  gap: 12px;
+}
+.cluster-sync-categories {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 0 24px;
+}
+.cluster-sync-form:not(.cluster-sync-host *) {
+  display: grid;
+  gap: 12px;
 }
 .cluster-sync-settings .cluster-sync-content p {
   max-width: none;
@@ -16,46 +23,74 @@
   font-size: 1rem;
   line-height: 1.5;
 }
+.cluster-sync-choices {
+  display: grid;
+  padding: 8px 0 0 44px;
+}
+.cluster-sync-host > :is(p, ul) {
+  margin-inline-start: 44px;
+}
+.cluster-sync-content {
+  gap: 8px;
+}
 .cluster-sync-host {
-  padding: 18px;
-  border: 1px solid var(--desktop-line);
-  border-radius: 14px;
-  background: color-mix(in srgb, var(--desktop-surface) 72%, transparent);
+  gap: 0;
+  padding-inline-end: 16px;
 }
-.cluster-sync-host-heading {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 8px 16px;
+.cluster-sync-host > .cluster-settings-line {
+  min-height: 40px;
 }
-.cluster-sync-host-heading > span,
+.cluster-sync-actions:not(:empty) {
+  padding: 8px 0 4px 44px;
+}
+.cluster-sync-name {
+  display: grid;
+  flex: 1 1 0;
+  min-width: 0;
+}
+.cluster-sync-content .cluster-sync-name h3 {
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 650;
+  line-height: 22px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cluster-sync-host .orbis-switch {
+  margin: 0;
+}
+.cluster-sync-name > span,
 .cluster-sync-content :is(output, small),
 .cluster-sync-results span {
   color: var(--desktop-muted);
   font-size: 0.8125rem;
   line-height: 1.6;
 }
-.cluster-sync-check.form-check {
+.cluster-sync-content .cluster-sync-check.form-check {
   display: flex;
   align-items: flex-start;
   gap: 12px;
-  min-height: 44px;
-  padding-block: 6px;
+  min-height: 0;
+  margin: 0;
+  padding: 8px 0;
   cursor: pointer;
-  line-height: 1.6;
 }
-.cluster-sync-check.form-check > .form-check-input {
-  margin: 0.15em 0 0;
+.cluster-sync-content .cluster-sync-check.form-check > .form-check-input {
+  flex: none;
+  margin: 1px 0 0;
 }
 .cluster-sync-check > span {
   display: grid;
   min-width: 0;
-  gap: 4px;
 }
 .cluster-sync-check strong {
+  color: var(--desktop-ink);
   font-size: 0.875rem;
   font-weight: 600;
+  line-height: 22px;
+}
+.cluster-sync-content .cluster-sync-check small {
+  line-height: 20px;
 }
 .cluster-sync-check:has(input:disabled) {
   cursor: not-allowed;
@@ -96,9 +131,6 @@
   scroll-margin-block: 20px;
 }
 @media (max-width: 520px) {
-  .cluster-sync-host {
-    padding: 14px;
-  }
   .cluster-sync-actions > .btn {
     flex: 1 1 160px;
   }

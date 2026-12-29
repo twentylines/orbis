@@ -1,11 +1,14 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { IconPlus, IconServer, IconTrash } from '@tabler/icons-react';
+import { IconDots, IconPlus } from '@tabler/icons-react';
+import { ServerMark } from '@/components/server-mark/server-mark';
+import { ServerPictureDialog } from '@/components/server-mark/server-picture-dialog';
 import { Button } from '@/components/ui/Button';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { Grow } from '@/components/ui/Grow/Grow';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
-import { ServerStateLabel, useServerStates, type ServerState } from '@/desktop/server-state';
+import { useServerStates } from '@/desktop/server-state';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
@@ -16,13 +19,31 @@ import { PairingRequests, PairServer } from './cluster-pairing';
 import { authorityRequestGate, requestScope, type PairingRequestScope } from './cluster-pairing-state';
 import './cluster-settings.css';
 
-function ClusterSection({ id, title, description, children }: { id: string; title: string; description: ReactNode; children: ReactNode }) {
+function ClusterSection({
+  id,
+  title,
+  description,
+  row = false,
+  actions,
+  children,
+}: {
+  id: string;
+  title: string;
+  description?: ReactNode;
+  /** The control stands beside the words. */
+  row?: boolean;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
   const heading = `cluster-${id}-heading`;
   return (
-    <section className="cluster-settings-section" aria-labelledby={heading}>
-      <div>
-        <h2 id={heading}>{title}</h2>
-        <p>{description}</p>
+    <section className="cluster-settings-section" data-row={row || undefined} aria-labelledby={heading}>
+      <div className="cluster-settings-heading">
+        <div>
+          <h2 id={heading}>{title}</h2>
+          {description ? <p>{description}</p> : null}
+        </div>
+        {actions ? <div className="cluster-settings-actions">{actions}</div> : null}
       </div>
       {children}
     </section>
@@ -30,7 +51,6 @@ function ClusterSection({ id, title, description, children }: { id: string; titl
 }
 
 const pairedWith = (name: string) => `Paired with ${name}.`;
-const KnownState = ({ state }: { state: ServerState | undefined }) => (state ? <ServerStateLabel state={state} /> : null);
 
 export function ClusterSettings() {
   const visible = useWindowVisible();
@@ -39,7 +59,9 @@ export function ClusterSettings() {
   const { preferences } = useDesktopDisplay();
   const [pairingOpen, setPairingOpen] = useState(false);
   const [clusterName, setClusterName] = useState(cluster.data?.name ?? '');
-  const pairTrigger = useRef<HTMLButtonElement>(null);
+  const [picturing, setPicturing] = useState<{ id: string; name: string } | null>(null);
+  const pictureButton = useRef<HTMLElement | null>(null);
+  const pictureButtons = useRef(new Map<string, HTMLElement | null>());
   const authorityRequests = useRef(authorityRequestGate());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ text: '', failed: false });
@@ -68,7 +90,7 @@ export function ClusterSettings() {
     event.preventDefault();
     const name = clusterName.trim();
     void (cluster.data?.role === 'standalone'
-      ? run(() => clusterRequest('/create', 'POST', { name, serverName: preferences.serverName }), 'Cluster created. This server is the admin.')
+      ? run(() => clusterRequest('/create', 'POST', { name, serverName: preferences.serverName }), '')
       : run(() => clusterRequest('', 'PUT', { name }), ''));
   };
   useLayoutEffect(() => {
@@ -102,10 +124,6 @@ export function ClusterSettings() {
   const known = (server: ClusterServer) => server.local || cluster.data?.role === 'admin' || (server.role === 'admin' && cluster.data?.admin?.apps);
   const states = useServerStates(rows.filter(known));
   const stateOf = (server: ClusterServer) => states[rows.filter(known).indexOf(server)];
-  const closePairing = () => {
-    setPairingOpen(false);
-    requestAnimationFrame(() => pairTrigger.current?.focus({ preventScroll: true }));
-  };
   const paired = (name: string) => {
     setPairingOpen(false);
     setMessage({ text: pairedWith(name), failed: false });
@@ -114,11 +132,8 @@ export function ClusterSettings() {
   const serverToRemove = cluster.data?.servers.find((server) => server.id === removal?.id);
   const leaving = removal?.id === 'membership';
   const askRemoval = (id: string) => setRemoval({ id, failed: false });
-  const leaveButton = (
-    <Button type="button" variant="outline" disabled={busy} intent="danger" onClick={() => askRemoval('membership')}>
-      Leave cluster
-    </Button>
-  );
+  const changesPictures = cluster.data?.role === 'admin';
+  const canLeave = member || (canManage && !others.length);
 
   if (cluster.isPending) return <output className="cluster-settings-state">Loading cluster settings…</output>;
   if (cluster.isError)
@@ -146,84 +161,124 @@ export function ClusterSettings() {
         <ClusterSection
           id="servers"
           title="Servers"
-          description={
-            equal
-              ? 'Each server manages the others.'
-              : member
-                ? `${cluster.data?.admin?.name ?? 'The main server'} manages this server.`
-                : 'This server manages the others.'
+          actions={
+            <>
+              {canManage ? (
+                <Button type="button" intent="primary" disabled={busy} onClick={() => setPairingOpen(true)}>
+                  <IconPlus size={18} aria-hidden="true" />
+                  Pair a server
+                </Button>
+              ) : null}
+              {canLeave ? (
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button size="icon" variant="outline" className="more-button" aria-label="More for this cluster" disabled={busy}>
+                      <IconDots size={18} aria-hidden="true" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end">
+                    <DropdownMenuItem onSelect={() => askRemoval('membership')}>Leave cluster</DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              ) : null}
+            </>
           }
         >
-          <div className="cluster-settings-paired">
-            <ul className="cluster-settings-servers">
-              {rows.map((server) => (
+          <ul className="cluster-servers">
+            {rows.map((server) => {
+              const name = server.local ? preferences.serverName : server.name;
+              const state = server.local ? undefined : stateOf(server);
+              const change = () => {
+                pictureButton.current = pictureButtons.current.get(server.id) ?? null;
+                setPicturing({ id: server.id, name });
+              };
+              return (
                 <li part="card" key={server.id} data-arrived={message.text === pairedWith(server.name) || undefined}>
-                  <IconServer part="card.icon" size={22} aria-hidden="true" />
-                  <div>
-                    <strong part="card.title">{server.local ? preferences.serverName : server.name}</strong>
-                    {server.local ? <span>This server</span> : <KnownState state={stateOf(server)} />}
+                  {changesPictures ? (
+                    <button
+                      type="button"
+                      className="cluster-server-picture"
+                      aria-label={`Change the picture of ${name}`}
+                      ref={(button) => {
+                        pictureButtons.current.set(server.id, button);
+                      }}
+                      onClick={change}
+                    >
+                      <ServerMark id={server.id} />
+                    </button>
+                  ) : (
+                    <span className="cluster-server-picture">
+                      <ServerMark id={server.id} />
+                    </span>
+                  )}
+                  <div className="cluster-server-copy">
+                    <strong part="card.title">{name}</strong>
+                    <span data-state={state?.kind}>{server.local ? 'This server' : (state?.label ?? 'Paired')}</span>
                     {server.local || !server.url ? null : <span>{server.url.replace(/^https?:\/\//i, '')}</span>}
                   </div>
-                  {canManage && !server.local ? (
-                    <Button
-                      variant="outline"
-                      intent="danger"
-                      disabled={busy}
-                      onClick={() => askRemoval(server.id)}
-                      aria-label={`Remove ${server.name}`}
-                    >
-                      <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />
-                      Remove
-                    </Button>
-                  ) : null}
+                  {server.local || !(changesPictures || server.url) ? null : (
+                    <DropdownMenu>
+                      <DropdownMenuTrigger asChild>
+                        <Button size="icon" variant="ghost" className="more-button" aria-label={`More for ${name}`} disabled={busy}>
+                          <IconDots size={18} aria-hidden="true" />
+                        </Button>
+                      </DropdownMenuTrigger>
+                      <DropdownMenuContent align="end">
+                        {server.url ? (
+                          <DropdownMenuItem asChild>
+                            <a href={server.url} target="_blank" rel="noreferrer">
+                              Open {name}
+                            </a>
+                          </DropdownMenuItem>
+                        ) : null}
+                        {changesPictures ? <DropdownMenuItem onSelect={change}>Change picture</DropdownMenuItem> : null}
+                        {canManage ? <DropdownMenuItem onSelect={() => askRemoval(server.id)}>Remove</DropdownMenuItem> : null}
+                      </DropdownMenuContent>
+                    </DropdownMenu>
+                  )}
                 </li>
-              ))}
-            </ul>
-            {canManage && !pairingOpen ? (
-              <Button type="button" intent="primary" ref={pairTrigger} disabled={busy} onClick={() => setPairingOpen(true)}>
-                <IconPlus size={18} aria-hidden="true" />
-                Pair a server
-              </Button>
-            ) : null}
-            {member ? leaveButton : null}
-          </div>
+              );
+            })}
+          </ul>
         </ClusterSection>
       )}
-      <Grow open={canManage && pairingOpen}>
-        <ClusterSection
-          id="pair"
-          title="Pair a server"
-          description="Pairing lets this server see the other one, manage its apps and update it. Anyone signed in on the other server can see the names and addresses of this server’s apps."
-        >
-          <PairServer onClose={closePairing} onPaired={paired} />
-        </ClusterSection>
-      </Grow>
+      <ServerPictureDialog server={picturing} from={pictureButton} onClose={() => setPicturing(null)} />
+      <Dialog open={canManage && pairingOpen} onOpenChange={setPairingOpen}>
+        <PressedDialogContent size="sm" className="cluster-pair-dialog">
+          <DialogHeader>
+            <DialogTitle>Pair a server</DialogTitle>
+          </DialogHeader>
+          <DialogDescription>
+            This server can then manage its apps and update it. Anyone signed in there can see the names and addresses of the apps here.
+          </DialogDescription>
+          <PairServer onClose={() => setPairingOpen(false)} onPaired={paired} />
+        </PressedDialogContent>
+      </Dialog>
       {cluster.data && others.length && (canManage || equal) ? (
-        <ClusterSection id="arrangement" title="Who is in charge" description="Apps and accounts stay on their own server.">
-          <ClusterArrangementSettings cluster={cluster.data} localName={preferences.serverName} />
-        </ClusterSection>
+        <ClusterArrangementSettings cluster={cluster.data} localName={preferences.serverName} />
       ) : null}
       {others.length ? (
         <ClusterSection
           id="assistant"
-          title="Assistant"
-          description="Everything lets the other assistant read everything the assistant here can read. Repairs and root commands still need your approval each time."
+          title="Orbis Agent"
+          description="What the agent of another server may do here. Repairs and root commands always ask you first."
         >
           <ClusterAssistantSettings others={others} />
         </ClusterSection>
       ) : null}
+      {equal ? null : <ClusterSyncSettings />}
       {member ? null : (
         <ClusterSection
           id="group"
+          row
           title={canManage ? 'Cluster name' : 'Create a cluster'}
-          description={canManage ? 'Shown when all servers are selected.' : 'Manage several servers from this one. Apps stay on their own server.'}
-        >
-          <form className="cluster-settings-form" onSubmit={saveCluster}>
-            <label htmlFor="cluster-name">Name</label>
-            <div className="cluster-settings-input-action">
+          description={canManage ? undefined : 'Manage several servers from this one. Apps stay on their own server.'}
+          actions={
+            <form className="cluster-settings-name" onSubmit={saveCluster}>
               <input
                 id="cluster-name"
                 part="field"
+                aria-label="Cluster name"
                 disabled={busy}
                 value={clusterName}
                 onChange={(event) => setClusterName(event.target.value)}
@@ -235,28 +290,21 @@ export function ClusterSettings() {
               <Button
                 type="submit"
                 disabled={busy || !clusterName.trim() || (canManage && clusterName.trim() === cluster.data?.name)}
-                intent={canManage ? 'default' : 'primary'}
+                variant={canManage ? 'outline' : 'default'}
+                intent={canManage ? undefined : 'primary'}
               >
-                {canManage ? 'Rename' : 'Create cluster'}
+                {canManage ? 'Rename' : 'Create'}
               </Button>
-            </div>
-            {canManage && cluster.data?.servers.length === 1 ? leaveButton : null}
-          </form>
-        </ClusterSection>
+            </form>
+          }
+        />
       )}
       {cluster.data?.role === 'standalone' ? (
-        <ClusterSection
-          id="join"
-          title="Join another server"
-          description="Choose Pair a server on the one that will manage this server. Its request shows up here."
-        >
+        <ClusterSection id="join" title="Join another server" description="Choose Pair a server on the other one. Its request shows up here.">
           <PairingRequests onPaired={paired} />
         </ClusterSection>
       ) : null}
-      <ClusterSection id="nearby" title="Nearby servers" description="Let other Orbis servers on this network find this one.">
-        <NearbyVisibility disabled={busy} />
-      </ClusterSection>
-      {equal ? null : <ClusterSyncSettings />}
+      <NearbyVisibility disabled={busy} />
       <Dialog
         open={removal !== null}
         onOpenChange={(open) => {
@@ -281,16 +329,15 @@ export function ClusterSettings() {
           <DialogDescription>
             {leaving
               ? member
-                ? 'The admin server will lose access to this server. Your apps and data stay here.'
+                ? `${cluster.data?.admin?.name ?? 'The main server'} can no longer manage this server. Your apps and data stay here.`
                 : 'This server will stand alone again, so another one can manage it. Your apps and data stay here.'
-              : 'Cluster access to this server will be revoked. Its apps and data will stay on that server.'}
+              : 'This server can no longer manage it. Its apps and data stay there.'}
           </DialogDescription>
           {removal?.failed ? (
             <div className="cluster-remove-recovery" role="alert">
-              <p>The server did not confirm removal. Try again when it is reachable, or forget it here.</p>
               <p>
-                Forgetting only removes this admin server’s record. If the other server still trusts this admin, leave the cluster in that server’s
-                settings to revoke access.
+                {serverToRemove?.name ?? 'The server'} did not answer. If you forget it, it still trusts this server until you leave the cluster
+                there.
               </p>
               <Button
                 intent="danger"
@@ -299,11 +346,11 @@ export function ClusterSettings() {
                   void run(
                     (scope) =>
                       scope.accept(clusterRequest(`/servers/${encodeURIComponent(removal.id)}?forget=true`, 'DELETE'), () => setRemoval(null)),
-                    'Server forgotten here. Revoke access on the other server separately.',
+                    'Server forgotten.',
                   )
                 }
               >
-                Forget unreachable server
+                Forget it
               </Button>
             </div>
           ) : null}
@@ -329,7 +376,6 @@ export function ClusterSettings() {
                 )
               }
             >
-              {leaving ? null : <IconTrash className="orbis-remove-icon" size={18} aria-hidden="true" />}
               {leaving ? 'Leave' : 'Remove'}
             </Button>
           </DialogFooter>

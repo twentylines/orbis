@@ -159,7 +159,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   const openPutBack = useCallback(
     (target?: Target | null) => {
       if (!source.operator) return;
-      const first = target ?? firstTarget(current, scope);
+      const first = target ?? firstTarget(current, scope, Boolean(source.server));
       if (!first) return;
       const state = startPutBack(first);
       sheetRef.current = state;
@@ -167,7 +167,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
       setAddFirst(true);
       setAccount(null);
     },
-    [current, scope, source.operator],
+    [current, scope, source.operator, source.server],
   );
   const runCheck = useCallback(async () => {
     const state = apply({ type: 'check' });
@@ -309,7 +309,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     async (typed?: BackupCredentials) => {
       if (!stoppable) return;
       const credentials = typed?.password ? typed : restoreProof.current;
-      if (source.proof.restore && !credentials?.password) {
+      if ((source.proof.stop ?? source.proof.restore) && !credentials?.password) {
         setStopping({ busy: false, proof: true, problem: null });
         setAccount({ field: 'password', message: 'Type your account password to stop.' });
         return;

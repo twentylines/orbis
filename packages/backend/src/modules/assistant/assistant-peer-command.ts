@@ -20,7 +20,8 @@ export function commandDigest(scope: CommandScope, card: AssistantAction, input:
 export const decisionDigest = (digest: string, confirmed: boolean, values: unknown) => sha256Hex(canonicalJson({ digest, confirmed, values }));
 
 export const suggestionLife = 60 * 60_000;
-export const rootOff = (name: string) => `Commands as root is off on ${name}. The owner can turn it on there in Settings > Integrations > Assistant.`;
+export const rootOff = (name: string) =>
+  `Commands as root is off on ${name}. The owner can turn it on there in Settings > Integrations > Orbis Agent.`;
 export const unknownCommand = 'It is not known if it ran. Check the target server before trying again.';
 
 export class CommandDecisions {

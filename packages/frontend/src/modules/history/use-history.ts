@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import {
   addMoment,
@@ -12,29 +12,34 @@ import {
   goBack,
   type GoBack,
   moveHistory,
+  pairedHistory,
   type HistorySchedule,
   type HistorySnapshot,
   readHistory,
   unlockHistory,
 } from './history-api';
 
-const key = ['history'];
+/** Without a server it is the history of this one. */
+export const historyKey = (server?: string) => (server ? ['history-of', server] : ['history']);
 
 export const isHistoryBusy = (history?: HistorySnapshot) =>
   history?.available === true && (history.run?.status === 'running' || history.restore?.status === 'running');
 
-export function useHistory(visible: boolean) {
-  return useQuery({
-    queryKey: key,
-    queryFn: ({ signal }) => readHistory(signal),
+export const historyQuery = (visible: boolean, server?: string) =>
+  queryOptions({
+    queryKey: historyKey(server),
+    queryFn: ({ signal }) => (server ? pairedHistory(server).read(signal) : readHistory(signal)),
     enabled: visible,
     // The schedule also adds moments while nobody does anything.
-    refetchInterval: (query) => (visible ? (isHistoryBusy(query.state.data) ? 1500 : 60_000) : false),
+    refetchInterval: (query) => (visible ? (isHistoryBusy(query.state.data) ? (server ? 2500 : 1500) : 60_000) : false),
+    ...(server && { retry: 1 }),
   });
-}
+export const useHistory = (visible: boolean, server?: string) => useQuery(historyQuery(visible, server));
 
-export function useHistoryActions() {
+export function useHistoryActions(server?: string) {
   const client = useQueryClient();
+  const key = historyKey(server);
+  const paired = server ? pairedHistory(server) : undefined;
   const settled = {
     onSuccess: async (history: HistorySnapshot) => {
       await client.cancelQueries({ queryKey: key, exact: true });
@@ -43,9 +48,9 @@ export function useHistoryActions() {
     onError: () => client.invalidateQueries({ queryKey: key, exact: true }),
   };
   return {
-    add: useMutation({ mutationFn: () => addMoment(), ...settled }),
-    cancel: useMutation({ mutationFn: (id: string) => cancelHistoryWork(id), ...settled }),
-    schedule: useMutation({ mutationFn: (schedule: HistorySchedule) => chooseSchedule(schedule), ...settled }),
+    add: useMutation({ mutationFn: () => (paired ? paired.add() : addMoment()), ...settled }),
+    cancel: useMutation({ mutationFn: (id: string) => (paired ? paired.cancel(id) : cancelHistoryWork(id)), ...settled }),
+    schedule: useMutation({ mutationFn: (schedule: HistorySchedule) => (paired ? paired.schedule(schedule) : chooseSchedule(schedule)), ...settled }),
     forget: useMutation({
       mutationFn: ({ moment, credentials }: { moment: string; credentials?: BackupCredentials }) => forgetMoment(moment, credentials),
       ...settled,
@@ -62,10 +67,13 @@ export function useHistoryActions() {
     }),
     beginNew: useMutation({ mutationFn: (credentials: BackupCredentials) => beginNewHistory(credentials), ...settled }),
     /** Its answer says what `goBack` would replace, and until when that may be used. */
-    check: useMutation({ mutationFn: ({ moment, app, path }: { moment: string; app?: string; path?: string }) => checkMoment(moment, app, path) }),
-    goBack: useMutation({ mutationFn: (request: GoBack) => goBack(request), ...settled }),
+    check: useMutation({
+      mutationFn: ({ moment, app, path }: { moment: string; app?: string; path?: string }) => (paired?.check ?? checkMoment)(moment, app, path),
+    }),
+    goBack: useMutation({ mutationFn: (request: GoBack) => (paired?.goBack ?? goBack)(request), ...settled }),
     cancelRestore: useMutation({
-      mutationFn: ({ id, credentials }: { id: string; credentials?: BackupCredentials }) => cancelRestore(id, credentials),
+      mutationFn: ({ id, credentials }: { id: string; credentials?: BackupCredentials }) =>
+        paired ? paired.cancelRestore(id) : cancelRestore(id, credentials),
       onSettled: () => client.invalidateQueries({ queryKey: key, exact: true }),
     }),
   };

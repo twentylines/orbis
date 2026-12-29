@@ -12,7 +12,9 @@ export type LaneSource = {
   problem: string | null;
   operator: boolean;
   /** The account confirms with its password before going back or taking a file out. */
-  proof: { restore: boolean; files: boolean; code: boolean };
+  proof: { restore: boolean; files: boolean; code: boolean; stop?: boolean };
+  /** Set for the history of a paired server. Its apps can be put back from here, everything else on that server itself. */
+  server?: { id: string; name: string; url: string };
   serverName: string;
   appName: (urn: string) => string;
   appIcon: (urn: string) => string;
@@ -27,9 +29,11 @@ export type LaneSource = {
   cancelRestore: (id: string, credentials?: BackupCredentials) => Promise<unknown>;
   /** How the desktop was arranged in a moment that holds Orbis. */
   readDesk?: (moment: string) => Promise<HistoryDesk>;
+  /** The address of a wallpaper of that time. */
+  wallpaper: (moment: string, hash: string) => string;
   search?: typeof searchMoment;
   readFolder: (spot: HistorySpot, signal?: AbortSignal) => Promise<HistoryFolder>;
-  takeOut: (
+  takeOut?: (
     spot: HistorySpot,
     options: { credentials?: BackupCredentials; signal: AbortSignal; onProgress: (taken: TakenFile) => void; onError: (message: string) => void },
   ) => Promise<unknown>;

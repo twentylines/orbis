@@ -977,7 +977,7 @@ export const agentTools: Record<string, Tool> = {
   back_up_app: {
     access: 'manage',
     title: 'Back up an app',
-    description: 'Make a backup of one app now.',
+    description: 'Make a backup file of only this app. For a normal backup use back_up_to_memory_lane.',
     input: { app },
     required: ['app'],
     run: async (input, { api }) => started(await api.post('/backups/:urn/backup', { urn: input.app })),

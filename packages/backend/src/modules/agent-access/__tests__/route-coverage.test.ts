@@ -190,6 +190,8 @@ const excluded: Record<string, string[]> = {
   ],
   'Signed peer protocols. App commands use the reviewed assistant protocol instead of unrestricted cluster commands': [
     'POST cluster/servers/:id/command',
+    'POST cluster/servers/:id/memory-lane',
+    'POST cluster/servers/:id/memory-lane/back',
     'POST cluster/peer',
     'POST cluster/settings-sync/peer',
     'POST cluster/platform-access/peer',
@@ -209,6 +211,8 @@ const excluded: Record<string, string[]> = {
     'GET backups/:urn/:filename/download',
     'GET system-backups/settings-bundles/:id/download',
     'GET cluster/servers/:id/icon',
+    'GET cluster/servers/:id/picture',
+    'GET cluster/servers/:id/memory-lane/:moment/wallpaper/:hash',
     'GET desktop-preferences/wallpaper',
     'GET marketplace/apps/:urn/image',
     'GET themes/catalogue/:id/pictures/:sha256',
