@@ -226,6 +226,8 @@ impl Host {
                 None => answered(200, self.network(|network| Ok(json!(network.now()?)))),
             },
             ("POST", "/v1/tailscale/apps") => answered(200, self.tailscale.open(&body)),
+            ("GET", "/v1/tailscale/containers") => answered(200, self.tailscale.containers()),
+            ("GET", "/v1/tailscale/peers") => answered(200, Tailscale::peers()),
             ("GET", "/v1/packages") => answer(self.packages.inventory()),
             ("GET", "/v1/packages/job") => answered(200, self.packages.status()),
             ("GET", "/v1/packages/changelog") => {

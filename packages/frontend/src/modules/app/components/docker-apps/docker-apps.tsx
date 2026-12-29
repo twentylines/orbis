@@ -65,6 +65,22 @@ async function removeDockerApp(plan: DockerAppRemoval) {
   }
 }
 
+/** Through Tailscale every web page of an app has an address of its own on the name of the server. */
+function addressesOf(app: DockerApp, access: ReturnType<typeof usePlatformAccess>) {
+  if (!access.status && access.checking) return [];
+  if (access.restricted) {
+    const start = `docker:${app.id}:`;
+    return [...(access.apps ?? [])].flatMap(([urn, found]) =>
+      urn.startsWith(start) && found.state === 'ready' ? [{ urn, port: urn.slice(start.length), launchUrl: found.url }] : [],
+    );
+  }
+  if (access.status?.mode === 'custom-domain') return [];
+  return (app.webUrls ?? []).map((launchUrl) => {
+    const port = new URL(launchUrl).port || (launchUrl.startsWith('https:') ? '443' : '80');
+    return { urn: `docker:${app.id}:${port}`, port, launchUrl };
+  });
+}
+
 export function DockerAppsSection({ filters = { search: '', category: '', sort: 'az' }, target }: { filters?: LibraryFilters; target?: string }) {
   const visible = useWindowVisible();
   const { user } = useAppContext();
@@ -370,22 +386,16 @@ export function DockerAppsSection({ filters = { search: '', category: '', sort: 
                         </label>
                       ) : (
                         <div className="docker-app-actions">
-                          {!access.restricted &&
-                            !access.checking &&
-                            access.status?.mode !== 'custom-domain' &&
-                            app.webUrls?.map((launchUrl) => {
-                              const port = new URL(launchUrl).port || (launchUrl.startsWith('https:') ? '443' : '80');
-                              return (
-                                <Button
-                                  key={launchUrl}
-                                  disabled={pendingUninstalls.has(app.id)}
-                                  aria-label={`Open ${app.name} at ${launchUrl}`}
-                                  onClick={() => openApp({ urn: `docker:${app.id}:${port}`, name: app.name, launchUrl })}
-                                >
-                                  <span className="orbis-control-label">{app.webUrls?.length === 1 ? 'Open' : `Open ${port}`}</span>
-                                </Button>
-                              );
-                            })}
+                          {addressesOf(app, access).map(({ urn, port, launchUrl }, _, all) => (
+                            <Button
+                              key={launchUrl}
+                              disabled={pendingUninstalls.has(app.id)}
+                              aria-label={`Open ${app.name} at ${launchUrl}`}
+                              onClick={() => openApp({ urn, name: app.name, launchUrl })}
+                            >
+                              <span className="orbis-control-label">{all.length === 1 ? 'Open' : `Open ${port}`}</span>
+                            </Button>
+                          ))}
                           {user.operator && app.powerKey ? (
                             <Button
                               aria-label={`Manage ${app.name}`}

@@ -6,6 +6,7 @@ import type Dockerode from 'dockerode';
 import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { Subject } from 'rxjs';
 import { isDoorKey } from '@/common/door-key';
+import { dockerAppHash } from '../docker-apps/docker-apps.model';
 import { appNames } from './tailnet-routes';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
@@ -64,18 +65,19 @@ function service(apps = [installed('notes')], info: Record<string, Info> = {}, c
     } as unknown as AppFilesManager,
     { getTopicObservable: () => events } as unknown as SSEService,
     { warn: vi.fn() } as unknown as LoggerService,
-    { listContainers: vi.fn().mockResolvedValue(containers) } as unknown as Dockerode,
+    { info: () => Promise.resolve({ ID: 'daemon' }), listContainers: vi.fn().mockResolvedValue(containers) } as unknown as Dockerode,
   );
   return access;
 }
 
-async function startHost(reply: unknown, doors?: { asked?: object[] }) {
+async function startHost(reply: unknown, doors?: { asked?: object[] }, others: object[] = []) {
   area = await mkdtemp(path.join(await realpath(tmpdir()), 'a-'));
   await mkdir(path.join(area, 'traefik/dynamic'), { recursive: true });
   const socket = path.join(area, 'h');
   const calls: string[] = [];
   server = http.createServer(async (req, res) => {
     calls.push(req.url ?? '');
+    if (req.url === '/v1/tailscale/containers') return res.end(JSON.stringify({ version: 1, containers: others }));
     if (req.url !== '/v1/tailscale/apps') return res.end(JSON.stringify(reply));
     const { apps, key } = JSON.parse(Buffer.concat(await req.toArray()).toString());
     expect(isDoorKey(key)).toBe(true);
@@ -368,4 +370,22 @@ it('knows which app a private name belongs to and whether it needs a sign-in', a
     dashboardOrigin,
   ])
     await expect(access.privateAppRoute(other)).resolves.toBeNull();
+});
+
+it('lists the containers that run without Orbis like the list of Docker apps does', async () => {
+  const url = `${dashboardOrigin}:21007`;
+  await startHost(status, undefined, [
+    { name: 'wiki-web-1', port: 8090, url },
+    { name: 'gone', port: 8091, url: `${dashboardOrigin}:21008` },
+    { name: 'wiki-web-1', port: 8092, url: 'https://elsewhere.example-tailnet.ts.net:21009' },
+  ]);
+  const labels = {
+    'com.docker.compose.project': 'wiki',
+    'com.docker.compose.service': 'web',
+    'com.docker.compose.project.working_dir': '/srv/wiki',
+    'com.docker.compose.project.config_files': '/srv/wiki/compose.yml',
+  };
+  const access = service([], {}, [{ ...container('wiki-web-1', [web(8090)]), Id: 'a'.repeat(64), Labels: labels }]);
+  const id = dockerAppHash(['daemon', ['compose', 'wiki', '/srv/wiki', '/srv/wiki/compose.yml']]);
+  expect((await access.launches(dashboardOrigin)).apps).toEqual({ [`docker:${id}:8090`]: ready(`${url}/`) });
 });

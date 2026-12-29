@@ -111,6 +111,20 @@ fn sockets() -> io::Result<Vec<Listener>> {
     Ok(sockets)
 }
 
+/// The ports that containers open on the network of the server itself, for other devices too.
+pub(super) fn of_containers() -> io::Result<Vec<(String, u16)>> {
+    let open = |socket: &Listener| {
+        socket.protocol == "tcp"
+            && !socket.container.is_empty()
+            && socket
+                .address
+                .parse::<IpAddr>()
+                .is_ok_and(|address| address.is_unspecified())
+    };
+    let found = sockets()?.into_iter().filter(open);
+    Ok(found.map(|socket| (socket.container, socket.port)).collect())
+}
+
 fn owner(container: &Value) -> Value {
     let labels = &container["Labels"];
     json!({"app":labels["runtipi.appurn"],"project":labels["com.docker.compose.project"],

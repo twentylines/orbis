@@ -9,6 +9,8 @@ import { DockerManagement } from './docker-management';
 import { DockerAppsSection } from './docker-apps';
 
 const openApp = vi.hoisted(() => vi.fn());
+const access = vi.hoisted(() => ({ value: {} }));
+vi.mock('@/desktop/platform-access-context', () => ({ usePlatformAccess: () => access.value }));
 vi.mock('@/desktop/app-launcher', () => ({ useAppLauncher: () => openApp }));
 vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('react-hot-toast', () => ({ default: { error: vi.fn() } }));
@@ -31,6 +33,7 @@ afterEach(() => {
   cleanup();
   vi.resetAllMocks();
   vi.unstubAllGlobals();
+  access.value = {};
 });
 it.each(['Start', 'Stop', 'Restart'])('shows %s progress on only the clicked action while Docker is pending', async (label) => {
   const client = new QueryClient();
@@ -242,5 +245,31 @@ it('opens each independent web port as its own app window', () => {
     fireEvent.click(view.getByRole('button', { name: `Open Photos at ${launchUrl}` }));
     expect(openApp).toHaveBeenLastCalledWith({ urn: `docker:photos:${new URL(launchUrl).port}`, name: 'Photos', launchUrl });
   }
+  client.clear();
+});
+
+it('opens the private address of every web port through Tailscale and never an address of the local network', () => {
+  const client = new QueryClient();
+  client.setQueryData(dockerAppsKey, { apps: [{ ...app, webUrls: ['http://10.0.0.2:8123/', 'http://10.0.0.2:9000/'] }] });
+  const launchUrl = 'https://server.example.ts.net:8123/';
+  access.value = {
+    restricted: true,
+    checking: true,
+    status: { mode: 'tailscale' },
+    apps: new Map([
+      ['docker:photos:8123', { state: 'ready', url: launchUrl }],
+      ['docker:photos:9000', { state: 'unavailable', url: null }],
+      ['docker:photos-2:8124', { state: 'ready', url: 'https://server.example.ts.net:8124/' }],
+    ]),
+  };
+  const view = render(
+    <QueryClientProvider client={client}>
+      <DockerAppsSection />
+    </QueryClientProvider>,
+  );
+  const buttons = view.getAllByRole('button', { name: /^Open Photos at/ });
+  expect(buttons).toHaveLength(1);
+  fireEvent.click(buttons[0] as HTMLElement);
+  expect(openApp).toHaveBeenCalledWith({ urn: 'docker:photos:8123', name: 'Photos', launchUrl });
   client.clear();
 });

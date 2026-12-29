@@ -29,8 +29,8 @@ const HERE: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 const CORE_PORT: u16 = 3000;
 /// How long an address of a container counts. It changes when the app starts again.
 const FRESH: Duration = Duration::from_secs(5);
-/// Until something that did not answer like a web page is asked again.
-const AGAIN: Duration = Duration::from_secs(300);
+/// What the names of containers begin with that nobody installed through Orbis. No app can have such a name.
+const FOUND: char = '@';
 const MOST: usize = 512;
 const MOST_APPS: usize = 500;
 
@@ -46,8 +46,6 @@ struct Place {
     /// The app speaks HTTPS itself.
     secure: bool,
     sign_in: bool,
-    /// Nobody knows whether this is a web page. It gets an address once it answers like one.
-    guess: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -70,6 +68,17 @@ struct Register {
     doors: BTreeMap<String, Door>,
 }
 
+/// The open port of a container that somebody runs without Orbis.
+struct Open {
+    /// Changes when the container is made again.
+    container: String,
+    place: Place,
+    port: u16,
+    /// Until it is asked again whether it is a web page.
+    pause: Duration,
+}
+
+type Pages = HashMap<(String, u16), (Option<bool>, Instant)>;
 type Seen = HashMap<String, (Option<Vec<IpAddr>>, Instant)>;
 
 pub struct Doors {
@@ -79,7 +88,7 @@ pub struct Doors {
     dashboard: Mutex<Option<String>>,
     seen: Mutex<Seen>,
     /// What answered like a web page, and whether over HTTPS.
-    pages: Mutex<HashMap<u16, (Option<bool>, Instant)>>,
+    pages: Mutex<Pages>,
     open: AtomicUsize,
     tls: Arc<rustls::ClientConfig>,
 }
@@ -182,15 +191,17 @@ fn secret() -> io::Result<String> {
 }
 
 impl Register {
-    /// Takes over which apps there are. Each keeps its port for good, so an address never leads to another app.
+    /// Takes over which apps or containers there are. Each keeps its port for good, so an address never leads to another
+    /// app.
     fn update(
         &mut self,
+        containers: bool,
         apps: BTreeMap<String, Place>,
         foreign: &BTreeSet<u16>,
         used: impl Fn(u16) -> bool,
     ) -> io::Result<()> {
         for (id, door) in &mut self.doors {
-            if !apps.contains_key(id) {
+            if id.starts_with(FOUND) == containers && !apps.contains_key(id) {
                 door.place = None;
             }
         }
@@ -226,7 +237,10 @@ impl Register {
 /// The apps somebody asks addresses for. What cannot be right is left out.
 fn wanted(apps: &Value) -> BTreeMap<String, Place> {
     let read = |app: &Value| {
-        let id = app["id"].as_str().filter(|id| !id.is_empty() && id.len() <= 256)?;
+        let id = app["id"].as_str()?;
+        if id.is_empty() || id.len() > 256 || id.starts_with(FOUND) {
+            return None;
+        }
         let mut place: Place = serde_json::from_value(app.clone()).ok()?;
         place.container = place.container.filter(|name| is_container_name(name));
         let reachable = (place.container.is_some() && place.port.is_some()) || place.published.is_some();
@@ -256,36 +270,119 @@ fn page(port: u16) -> Option<bool> {
     }
 }
 
+/// How long a port that is no web page is left alone. Many need a while after they started.
+fn pause(status: &str) -> Duration {
+    let young = status.contains("second") || status.contains("a minute");
+    Duration::from_secs(match status.contains("minutes") {
+        _ if young => 0,
+        true => 300,
+        false => 6 * 3600,
+    })
+}
+
+/// What other devices can open of the containers that nobody installed through Orbis. `listeners` knows the ports of those
+/// that use the network of the server.
+fn opened(containers: &Value, listeners: impl FnOnce() -> Vec<(String, u16)>) -> BTreeMap<String, Open> {
+    let ours = |name: &str| {
+        ["orbis", "runtipi"]
+            .iter()
+            .any(|own| name == *own || name.starts_with(&format!("{own}-")))
+    };
+    let independent = |container: &&Value| {
+        let labels = &container["Labels"];
+        let name = container["Names"][0].text().trim_start_matches('/');
+        is_container_name(name)
+            && !ours(name)
+            && !ours(labels["com.docker.compose.project"].text())
+            && labels["runtipi.managed"] != "true"
+            && ["runtipi.appurn", "io.orbis.role"]
+                .iter()
+                .all(|label| labels[label].is_null())
+    };
+    let mut found = BTreeMap::new();
+    let mut add = |container: &Value, inside: Option<u16>, port: u16| {
+        let name = container["Names"][0].text().trim_start_matches('/').to_owned();
+        let open = Open {
+            container: container["Id"].text().to_owned(),
+            port,
+            pause: pause(container["Status"].text()),
+            place: Place {
+                container: Some(name.clone()),
+                port: inside,
+                published: Some(port),
+                ..Place::default()
+            },
+        };
+        found.insert(format!("{FOUND}{name}:{}", inside.unwrap_or(port)), open);
+    };
+    let mut hosted = Vec::new();
+    for container in containers.each().filter(independent) {
+        if container["HostConfig"]["NetworkMode"] == "host" {
+            hosted.push(container);
+        }
+        for open in container["Ports"].each().filter(|port| port["Type"] == "tcp") {
+            let own = open["IP"]
+                .text()
+                .parse::<IpAddr>()
+                .is_ok_and(|address| address.is_loopback());
+            let port = |key: &str| open[key].as_u64().and_then(|port| u16::try_from(port).ok());
+            if let (false, Some(inside), Some(port)) = (own, port("PrivatePort"), port("PublicPort")) {
+                add(container, Some(inside), port);
+            }
+        }
+    }
+    if !hosted.is_empty() {
+        for (id, port) in listeners() {
+            if let Some(container) = hosted.iter().find(|container| container["Id"] == id.as_str()) {
+                add(container, None, port);
+            }
+        }
+    }
+    found
+}
+
 impl Doors {
     /// Leaves out what is no web page, and finds out how to speak to the rest.
-    fn look(&self, apps: &mut BTreeMap<String, Place>) {
-        locked(&self.pages)
-            .retain(|_, (found, at)| found.is_some() && at.elapsed() < AGAIN * 12 || at.elapsed() < AGAIN);
-        let ports: BTreeSet<u16> = apps
-            .values()
-            .filter(|place| place.guess)
-            .filter_map(|place| place.published)
-            .filter(|port| !locked(&self.pages).contains_key(port))
-            .collect();
-        for some in Vec::from_iter(ports).chunks(16) {
+    fn pages(&self, open: BTreeMap<String, Open>) -> BTreeMap<String, Place> {
+        let key = |open: &Open| (open.container.clone(), open.port);
+        let due: Vec<_> = {
+            let mut pages = locked(&self.pages);
+            let there: BTreeSet<_> = open.values().map(key).collect();
+            pages.retain(|key, _| there.contains(key));
+            let ready = |open: &&Open| match pages.get(&key(open)) {
+                Some((Some(_), _)) => open.pause.is_zero(),
+                Some((None, at)) => at.elapsed() >= open.pause,
+                None => true,
+            };
+            open.values().filter(ready).map(key).collect()
+        };
+        for some in due.chunks(16) {
             std::thread::scope(|scope| {
-                for port in some {
+                for key in some {
                     scope.spawn(|| {
-                        let found = page(*port);
-                        locked(&self.pages).insert(*port, (found, Instant::now()));
+                        let found = page(key.1);
+                        let mut pages = locked(&self.pages);
+                        let known = pages.get(key).and_then(|(known, _)| *known);
+                        pages.insert(key.clone(), (found.or(known), Instant::now()));
                     });
                 }
             });
         }
         let pages = locked(&self.pages);
-        apps.retain(|_, place| {
-            if !place.guess {
-                return true;
-            }
-            let found = place.published.and_then(|port| pages.get(&port)?.0);
-            place.secure = found.unwrap_or_default();
-            found.is_some()
-        });
+        let secured = |(id, open): (String, Open)| {
+            let secure = pages.get(&key(&open))?.0?;
+            Some((id, Place { secure, ..open.place }))
+        };
+        open.into_iter().filter_map(secured).take(MOST_APPS).collect()
+    }
+
+    /// Looks for the web pages of everything else that runs in Docker, so each has an address without anybody asking.
+    pub fn look(&self, serve: &Value) -> io::Result<()> {
+        let containers = self.docker.within(Duration::from_secs(5)).running()?;
+        let found = self.pages(opened(&containers, || {
+            super::listeners::of_containers().unwrap_or_default()
+        }));
+        self.take(true, found, None, &foreign(serve))
     }
 
     pub fn new(state: &std::path::Path, docker: Docker) -> Arc<Self> {
@@ -398,13 +495,23 @@ impl Doors {
 
     /// Remembers which apps get an address. `serve` is what Tailscale serves now, if it can be asked.
     pub fn choose(&self, body: &Value, serve: Option<&Value>) -> io::Result<()> {
-        let mut apps = wanted(&body["apps"]);
-        self.look(&mut apps);
+        let foreign = serve.map(foreign).unwrap_or_default();
+        self.take(false, wanted(&body["apps"]), Some(body["key"].text()), &foreign)
+    }
+
+    fn take(
+        &self,
+        containers: bool,
+        apps: BTreeMap<String, Place>,
+        key: Option<&str>,
+        foreign: &BTreeSet<u16>,
+    ) -> io::Result<()> {
         let mut register = locked(&self.register);
         let mut new = register.clone();
-        body["key"].text().clone_into(&mut new.key);
-        let foreign = serve.map(foreign).unwrap_or_default();
-        new.update(apps, &foreign, is_used)?;
+        if let Some(key) = key {
+            key.clone_into(&mut new.key);
+        }
+        new.update(containers, apps, foreign, is_used)?;
         if serde_json::to_value(&*register)? != serde_json::to_value(&new)? {
             files::save(&self.file, &new)?;
             *register = new;
@@ -425,13 +532,27 @@ impl Doors {
     /// The address of each app, if Tailscale serves it.
     pub fn addresses(&self, serve: &Value, name: &str) -> Value {
         let register = locked(&self.register);
-        let doors = register.doors.iter().filter(|(_, door)| {
-            door.place.is_some() && serve["Web"][format!("{name}:{}", door.port)]["Handlers"].is_object()
+        let doors = register.doors.iter().filter(|(id, door)| {
+            !id.starts_with(FOUND)
+                && door.place.is_some()
+                && serve["Web"][format!("{name}:{}", door.port)]["Handlers"].is_object()
         });
         doors
             .map(|(id, door)| (id.clone(), Value::from(format!("https://{name}:{}", door.port))))
             .collect::<serde_json::Map<_, _>>()
             .into()
+    }
+
+    /// The same for each container that runs without Orbis, with the port it has on the server.
+    pub fn containers(&self, serve: &Value, name: &str) -> Value {
+        let register = locked(&self.register);
+        let doors = register.doors.iter().filter_map(|(id, door)| {
+            let place = door.place.as_ref().filter(|_| id.starts_with(FOUND))?;
+            let served = serve["Web"][format!("{name}:{}", door.port)]["Handlers"].is_object();
+            let url = format!("https://{name}:{}", door.port);
+            served.then(|| json!({ "name": place.container, "port": place.published, "url": url }))
+        });
+        doors.collect()
     }
 }
 
@@ -460,7 +581,7 @@ mod tests {
             listen: 40_000,
             ..Register::default()
         };
-        register.update(apps(list), &BTreeSet::new(), |_| false).unwrap();
+        register.update(false, apps(list), &BTreeSet::new(), |_| false).unwrap();
         register
     }
 
@@ -478,12 +599,12 @@ mod tests {
 
         let secret = register.doors["one:store"].secret.clone();
         register
-            .update(apps(&json!([two, three])), &BTreeSet::new(), |_| false)
+            .update(false, apps(&json!([two, three])), &BTreeSet::new(), |_| false)
             .unwrap();
         assert_eq!(port(&register, "three:store"), 21_002);
         assert!(register.doors["one:store"].place.is_none());
         register
-            .update(apps(&json!([one])), &BTreeSet::new(), |_| false)
+            .update(false, apps(&json!([one])), &BTreeSet::new(), |_| false)
             .unwrap();
         assert_eq!(port(&register, "one:store"), 21_000);
         assert_eq!(register.doors["one:store"].secret, secret);
@@ -491,7 +612,7 @@ mod tests {
         // Somebody took the port on Tailscale, and others listen on the next ones.
         let foreign = BTreeSet::from([21_000]);
         register
-            .update(apps(&json!([one])), &foreign, |port| port < 21_010)
+            .update(false, apps(&json!([one])), &foreign, |port| port < 21_010)
             .unwrap();
         assert_eq!(port(&register, "one:store"), 21_010);
     }
@@ -499,17 +620,19 @@ mod tests {
     #[test]
     fn apps_that_are_gone_give_up_their_ports_only_when_none_is_left() {
         let mut register = register(&json!([{ "id": "old", "published": 80 }]));
-        register.update(BTreeMap::new(), &BTreeSet::new(), |_| false).unwrap();
+        register
+            .update(false, BTreeMap::new(), &BTreeSet::new(), |_| false)
+            .unwrap();
         let new = apps(&json!([{ "id": "new", "published": 80 }]));
         register
-            .update(new.clone(), &BTreeSet::new(), |port| port > 21_000)
+            .update(false, new.clone(), &BTreeSet::new(), |port| port > 21_000)
             .unwrap();
         assert_eq!(register.doors["new"].port, 21_000);
         assert!(!register.doors.contains_key("old"));
         let another = apps(&json!([{ "id": "new", "published": 80 }, { "id": "x", "published": 81 }]));
         assert!(
             register
-                .update(another, &BTreeSet::new(), |port| port > 21_000)
+                .update(false, another, &BTreeSet::new(), |port| port > 21_000)
                 .is_err()
         );
     }
@@ -533,7 +656,9 @@ mod tests {
         assert_eq!(foreign(&others), BTreeSet::from([443, 21_001]));
         let list = json!([{ "id": "one", "published": 80 }, { "id": "two", "published": 81 }]);
         let mut register = register(&list);
-        register.update(apps(&list), &foreign(&others), |_| false).unwrap();
+        register
+            .update(false, apps(&list), &foreign(&others), |_| false)
+            .unwrap();
         let serve = with_doors(&others, NAME, &register);
         assert_eq!(serve["TCP"].as_object().unwrap().len(), 4);
         assert_eq!(serve["TCP"]["21000"], json!({ "HTTPS": true }));
@@ -548,7 +673,9 @@ mod tests {
         let renamed = with_doors(&serve, "new.tail1234.ts.net", &register);
         assert!(renamed["Web"]["new.tail1234.ts.net:21000"].is_object());
         assert!(renamed["Web"]["home.tail1234.ts.net:21000"].is_null());
-        register.update(BTreeMap::new(), &BTreeSet::new(), |_| false).unwrap();
+        register
+            .update(false, BTreeMap::new(), &BTreeSet::new(), |_| false)
+            .unwrap();
         assert_eq!(with_doors(&renamed, NAME, &register), others);
         assert_eq!(with_doors(&Value::Null, NAME, &register), json!({}));
     }
@@ -602,12 +729,65 @@ mod tests {
         let plain = speaking(b"HTTP/1.1 401 Unauthorized\r\n\r\n");
         let secure = speaking(b"HTTP/1.1 400 Bad Request\r\n\r\nThis is an HTTPS server");
         let database = speaking(b"J\0\0\0mysql");
-        let guesses =
-            [plain, secure, database].map(|port| json!({ "id": port.to_string(), "published": port, "guess": true }));
-        let mut found = apps(&json!(guesses));
-        doors.look(&mut found);
-        assert_eq!(found.len(), 2);
-        assert!(!found[&plain.to_string()].secure && found[&secure.to_string()].secure);
+        let run = |name: &str, status: &str, port: u16, more: Value| {
+            let ports = json!([
+                { "IP": "0.0.0.0", "PrivatePort": 80, "PublicPort": port, "Type": "tcp" },
+                { "IP": "::", "PrivatePort": 80, "PublicPort": port, "Type": "tcp" },
+                { "PrivatePort": 81, "Type": "tcp" },
+            ]);
+            let mut container = json!({ "Id": format!("id-{name}"), "Names": [format!("/{name}")], "Status": status,
+                "Labels": {}, "HostConfig": { "NetworkMode": "bridge" }, "Ports": ports });
+            container
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            container
+        };
+        let closed = json!([{ "IP": "127.0.0.1", "PrivatePort": 80, "PublicPort": plain, "Type": "tcp" }]);
+        let containers = json!([
+            run("wiki", "Up 3 days", plain, json!({})),
+            run("cloud", "Up 3 days", secure, json!({})),
+            run("db", "Up 3 days", database, json!({})),
+            run("local", "Up 3 days", plain, json!({ "Ports": closed })),
+            run(
+                "app",
+                "Up 3 days",
+                plain,
+                json!({ "Labels": { "runtipi.managed": "true" } })
+            ),
+            run("runtipi-db", "Up 3 days", plain, json!({})),
+            run(
+                "home",
+                "Up 3 days",
+                plain,
+                json!({ "Ports": [], "HostConfig": { "NetworkMode": "host" } })
+            ),
+        ]);
+        let listening = || vec![("id-home".to_owned(), plain), ("id-app".to_owned(), plain)];
+        let found = doors.pages(opened(&containers, listening));
+        let names: Vec<_> = found.keys().cloned().collect();
+        assert_eq!(
+            names,
+            ["@cloud:80".to_owned(), format!("@home:{plain}"), "@wiki:80".to_owned()]
+        );
+        assert!(found["@cloud:80"].secure && !found["@wiki:80"].secure);
+        doors.take(true, found, None, &BTreeSet::new()).unwrap();
+        let more = doors.serve(&serve, NAME);
+        assert_eq!(more["Web"].as_object().unwrap().len(), 4);
+        assert_eq!(doors.addresses(&more, NAME), doors.addresses(&serve, NAME));
+        let wiki = doors.containers(&more, NAME);
+        let wiki = wiki.each().find(|one| one["name"] == "wiki").unwrap();
+        assert_eq!(wiki["port"], plain);
+        // Neither the apps nor the containers take away what belongs to the other.
+        doors.choose(&json!({ "key": "k", "apps": [] }), None).unwrap();
+        assert_eq!(doors.containers(&more, NAME).as_array().unwrap().len(), 3);
+        doors.choose(&body, None).unwrap();
+        doors.take(true, BTreeMap::new(), None, &BTreeSet::new()).unwrap();
+        assert_eq!(doors.containers(&more, NAME), json!([]));
+        assert_eq!(doors.serve(&more, NAME), serve);
+        // What just started may still become a web page. What runs for long and is none is left alone.
+        assert!(pause("Up 4 seconds").is_zero() && pause("Up About a minute").is_zero());
+        assert!(pause("Up 9 minutes") < pause("Up 2 hours"));
 
         // Whatever took the port of an app that is gone is not that app.
         let body = json!({ "key": "k", "apps": [

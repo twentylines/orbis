@@ -43,6 +43,7 @@ const FORWARDS: [u16; 3] = [8443, 10443, 9443];
 /// What Orbis lets Tailscale pass on.
 const WRITTEN: &str = "tailscale-forwards.json";
 const LOCK: &str = "tailscale.lock";
+const MOST_PEERS: usize = 200;
 const TAKEN: &str = "Tailscale Serve already uses the ports Orbis needs.";
 
 pub struct Tailscale {
@@ -72,12 +73,16 @@ fn socket() -> PathBuf {
 }
 
 fn call(path: &str, change: Option<(&str, &Value)>, limit: Duration) -> io::Result<Reply> {
+    call_for(1 << 20, path, change, limit)
+}
+
+fn call_for(size: usize, path: &str, change: Option<(&str, &Value)>, limit: Duration) -> io::Result<Reply> {
     let mut headers = vec![("Host", "local-tailscaled.sock")];
     headers.extend(change.map(|(version, _)| ("If-Match", version)));
     let method = if change.is_some() { "POST" } else { "GET" };
     let path = format!("/localapi/v0/{path}");
     let body = change.map(|(_, body)| body);
-    let reply = http::call(&socket(), method, &path, &headers, body, 1 << 20, limit)?;
+    let reply = http::call(&socket(), method, &path, &headers, body, size, limit)?;
     match reply.status {
         200 => Ok(reply),
         _ => Err(io::Error::other(format!(
@@ -149,6 +154,22 @@ impl Node {
             .as_deref()
             .filter(|_| self.state == "connected" && self.secure)
     }
+}
+
+/// The other computers of this tailnet that could run Orbis and can be reached now. Those somebody else shared are left out.
+fn others(node: &Node) -> Value {
+    let network = |name: &str| name.split_once('.').map(|(_, network)| network.to_owned());
+    let own = node.name.as_deref().and_then(network);
+    let peers = node.status["Peer"].as_object();
+    let peers = peers.into_iter().flat_map(|peers| peers.values()).filter_map(|peer| {
+        let name = peer["DNSName"].text().trim_end_matches('.').to_ascii_lowercase();
+        let name = Some(name).filter(|name| is_name(name));
+        let ours = name.as_deref().and_then(network) == own && peer["ShareeNode"] != true;
+        let there = peer["Online"] == true && peer["Expired"] != true && peer["OS"] == "linux";
+        let address = peer["TailscaleIPs"].texts().find(|address| address.contains('.'))?;
+        (ours && there).then(|| json!({ "name": name, "address": address }))
+    });
+    peers.take(MOST_PEERS).collect()
 }
 
 fn is_taken(serve: &Value, port: u16) -> bool {
@@ -606,15 +627,39 @@ impl Tailscale {
         Ok(json!({ "version": 1, "apps": self.doors.addresses(&read("serve-config")?, name) }))
     }
 
+    /// The addresses of the containers that nobody installed through Orbis.
+    pub fn containers(&self) -> io::Result<Value> {
+        let node = Node::read()?;
+        let name = node.ready().ok_or(io::ErrorKind::NotConnected)?;
+        Ok(json!({ "version": 1, "containers": self.doors.containers(&read("serve-config")?, name) }))
+    }
+
+    /// This server in its tailnet, and the ones around it.
+    pub fn peers() -> io::Result<Value> {
+        let node = Node::new(call_for(16 << 20, "status", None, Duration::from_secs(4))?.json()?);
+        if node.state != "connected" {
+            return Err(io::ErrorKind::NotConnected.into());
+        }
+        let own =
+            json!({ "name": node.name, "address": node.addresses().into_iter().find(|address| address.contains('.')) });
+        Ok(json!({ "version": 1, "own": own, "peers": others(&node) }))
+    }
+
     fn hang_doors(&self, name: &str) -> io::Result<()> {
         change_serve(|serve| Ok(self.doors.serve(serve, name)))
     }
 
     /// After the server started, or when something else changed what Tailscale serves.
     fn keep_doors(&self) -> io::Result<()> {
-        if self.doors.is_used() {
+        let set_up = self.root.as_deref().and_then(Names::read).is_some();
+        if set_up || self.doors.is_used() {
             let node = Node::read()?;
-            self.hang_doors(node.ready().ok_or(io::ErrorKind::NotConnected)?)?;
+            let name = node.ready().ok_or(io::ErrorKind::NotConnected)?;
+            if set_up {
+                // Docker may be away for a moment. Then everything stays as it is.
+                let _ = self.doors.look(&read("serve-config")?);
+            }
+            self.hang_doors(name)?;
         }
         Ok(())
     }
@@ -779,6 +824,27 @@ mod tests {
         );
         let expired = node(|status| status["Self"]["Expired"] = true.into());
         assert_eq!((expired.state, expired.ready()), ("key-expired", None));
+        let peer = |name: &str, change: Value| {
+            let mut peer =
+                json!({ "DNSName": name, "OS": "linux", "Online": true, "TailscaleIPs": ["100.64.0.9", "fd7a::9"] });
+            peer.as_object_mut()
+                .unwrap()
+                .extend(change.as_object().unwrap().clone());
+            peer
+        };
+        let around = node(|status| {
+            status["Peer"] = json!({
+                "a": peer("Attic.tail1234.ts.net.", json!({})),
+                "b": peer("phone.tail1234.ts.net.", json!({ "OS": "iOS" })),
+                "c": peer("off.tail1234.ts.net.", json!({ "Online": false })),
+                "d": peer("friend.tail9999.ts.net.", json!({})),
+                "e": peer("guest.tail1234.ts.net.", json!({ "ShareeNode": true })),
+            });
+        });
+        assert_eq!(
+            others(&around),
+            json!([{ "name": "attic.tail1234.ts.net", "address": "100.64.0.9" }])
+        );
         assert!(is_taken(&json!({ "TCP": { "443": { "HTTPS": true } } }), 443));
         assert!(is_taken(
             &json!({ "Foreground": { "a": { "TCP": { "443": {} } } } }),

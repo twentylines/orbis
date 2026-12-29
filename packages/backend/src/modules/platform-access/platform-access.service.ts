@@ -15,6 +15,7 @@ import { debounceTime, type Subscription } from 'rxjs';
 import { AppFilesManager } from '../apps/app-files-manager';
 import { AppsRepository } from '../apps/apps.repository';
 import { DOCKERODE } from '../docker/docker.module';
+import { dockerAppGroup, dockerAppHash } from '../docker-apps/docker-apps.model';
 import { readHostSocket } from '../system/host-socket';
 import { appNames, appTargets, mainService, ROUTES_FILE, routesFile, type AppRoute } from './tailnet-routes';
 
@@ -165,6 +166,7 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
   private syncing?: Promise<Routes>;
   private asked?: { body: string; dashboard: string; until: number; addresses: ReadonlyMap<string, string> };
   private changes?: Subscription;
+  private daemon?: string;
 
   constructor(
     private readonly apps: AppsRepository,
@@ -309,10 +311,42 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
     return { appOrigin: origin, dashboardOrigin: dashboard.origin, urn, requiresSignIn };
   }
 
+  /** Containers that run without Orbis have addresses too. Each port is one app, as in the list of Docker apps. */
+  private async containerLaunches(dashboard: URL): Promise<[string, AppDestination][]> {
+    const parse = (value: unknown) =>
+      isRecord(value) && value.version === 1 && Array.isArray(value.containers)
+        ? value.containers.flatMap((item: unknown) => {
+            const url = isRecord(item) ? tailnetUrl(item.url) : null;
+            return isRecord(item) &&
+              typeof item.name === 'string' &&
+              isPort(item.port) &&
+              url?.hostname === dashboard.hostname &&
+              isDoorPort(url.port)
+              ? [{ name: item.name, port: item.port, url: url.href }]
+              : [];
+          })
+        : [];
+    const found = await readHostSocket(process.env.ORBIS_HOST_SOCKET, '/v1/tailscale/containers', parse, () => []);
+    if (!found.length) return [];
+    const abortSignal = AbortSignal.timeout(3000);
+    const [daemon, running] = await interruptible(abortSignal, () =>
+      Promise.all([this.daemon ?? this.docker.info().then(({ ID }) => String(ID)), this.docker.listContainers({ abortSignal })]),
+    );
+    this.daemon = daemon;
+    return found.flatMap(({ name, port, url }) => {
+      const container = running.find((item) => item.Names.includes(`/${name}`));
+      return container
+        ? [[`docker:${dockerAppHash([daemon, dockerAppGroup(container)])}:${port}`, { state: 'ready' as const, url, reason: null }] as const]
+        : [];
+    }) as [string, AppDestination][];
+  }
+
   async launches(origin?: string) {
     const status = await this.hostStatus();
     const dashboard = tailnetUrl(status.dashboardUrl ?? status.appBaseUrl);
-    const { apps, addresses } = dashboard ? await this.routes() : noRoutes;
+    const [{ apps, addresses }, containers] = dashboard
+      ? await Promise.all([this.routes(), this.containerLaunches(dashboard).catch(() => [])])
+      : [noRoutes, []];
     const routes: AppRoute[] = dashboard
       ? apps
       : (await this.apps.getApps()).map((app) => ({ app, urn: createAppUrn(app.appName, app.appStoreSlug), info: undefined, name: '', ports: [] }));
@@ -338,7 +372,7 @@ export class PlatformAccessService implements OnModuleInit, OnModuleDestroy {
     };
     return {
       version: 1 as const,
-      apps: Object.fromEntries(routes.map((route) => [route.urn, destination(route)])),
+      apps: Object.fromEntries([...routes.map((route) => [route.urn, destination(route)] as const), ...containers]),
       ...(Object.keys(endpoints.tcp).length ? { tcpEndpoints: endpoints.tcp } : {}),
       ...(Object.keys(endpoints.udp).length ? { udpEndpoints: endpoints.udp } : {}),
     };

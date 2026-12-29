@@ -13,6 +13,8 @@ type Endpoint =
   | '/v1/disk-use'
   | '/v1/tailscale/status'
   | '/v1/tailscale/apps'
+  | '/v1/tailscale/containers'
+  | '/v1/tailscale/peers'
   | '/v1/ai-usage'
   | '/sentinel/api/v1/status'
   | '/sentinel/api/v1/system-readings';
@@ -23,6 +25,8 @@ const patience: Partial<Record<Endpoint, number>> = {
   '/sentinel/api/v1/system-readings': 550,
   '/v1/tailscale/status': 6000,
   '/v1/tailscale/apps': 20_000,
+  '/v1/tailscale/containers': 6000,
+  '/v1/tailscale/peers': 6000,
   '/v1/ai-usage': 45_000,
   '/v1/disk-use': 10500,
 };
