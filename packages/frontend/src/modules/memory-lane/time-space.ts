@@ -7,8 +7,7 @@ export type SpaceFrame = {
   stars: number;
   /** From loose dust at 0 to the Orbis logo at 1. */
   form: number;
-  /** How much the galaxy lies on its side, its turn, its distance and its light. */
-  tilt: number;
+  /** The turn of the galaxy, which faces you, its distance and its light. At 0 the logo stands upright. */
   turn: number;
   distance: number;
   galaxy: number;
@@ -124,14 +123,15 @@ const HEAD =
 
 const GALAXY = [
   `layout(location=0)in vec3 p;layout(location=1)in vec3 g;layout(location=2)in vec4 q;
-uniform float form,tilt,turn,dist,light;out vec4 c;out float soft;
+uniform float form,turn,dist,light;out vec4 c;out float soft;
 void main(){
   bool haze=q.z>1.5&&q.z<2.5;
-  float loose=mix(.115,.017,form)*(haze?1.6:1.);
-  vec3 o=p+g*vec3(loose,loose,mix(.05,.012,form));
-  o.xy=mat2(cos(turn),sin(turn),-sin(turn),cos(turn))*o.xy;
-  float ct=cos(tilt),st=sin(tilt);
-  o=vec3(o.x,o.y*ct-o.z*st,o.y*st+o.z*ct);
+  // The arms gather from the core outwards, and what is still loose trails behind their turn.
+  float whole=q.z>2.5?form:smoothstep(0.,1.,form*1.55-q.w*.55);
+  float loose=mix(.23,.0125,whole)*(haze?1.5:1.);
+  vec3 o=p+g*vec3(loose,loose,mix(.16,.004,whole));
+  float a=turn-(1.-whole)*(.25+1.15*length(p.xy));
+  o.xy=mat2(cos(a),sin(a),-sin(a),cos(a))*o.xy;
   float z=dist+o.z,k=1.15/max(z,.02);
   gl_Position=z<.04?vec4(9.):vec4((vec2(o.x,-o.y)*k+look*.035)*fit,0.,1.);
   gl_PointSize=min(q.x*pow(k/1.15*1.25,.8)*1.25,haze?260.:15.)*unit;
@@ -303,8 +303,8 @@ export class TimeSpace {
       }
     }
     if (frame.galaxy > 0) {
-      const { form, tilt, turn, distance: dist, galaxy: light } = frame;
-      this.use(this.galaxy, look, { form, tilt, turn, dist, light });
+      const { form, turn, distance: dist, galaxy: light } = frame;
+      this.use(this.galaxy, look, { form, turn, dist, light });
       gl.drawArrays(gl.POINTS, 0, this.grains);
     }
   }

@@ -69,7 +69,7 @@ it('goes no further than the server and only finishes the logo once it is done',
   run(12);
   expect(said()).toBe('40');
   expect(passed.at(-1)).toBeCloseTo(1.2, 1);
-  expect(drawn.at(-1)?.form).toBeLessThan(0.3);
+  expect(drawn.at(-1)?.form).toBeLessThan(0.5);
   expect(box('[data-was]')?.visibility).toBe('hidden');
   expect(frames.size).toBe(1);
 
@@ -77,7 +77,8 @@ it('goes no further than the server and only finishes the logo once it is done',
   run(8);
   expect(said()).toBe('landed');
   expect(passed.at(-1)).toBe(3);
-  expect(drawn.at(-1)?.form).toBeGreaterThan(0.95);
+  const stands = drawn.filter(({ form, turn }) => form > 0.999 && Math.abs(turn) < 0.01);
+  expect(stands.length).toBeGreaterThan(20);
   expect(box('[data-was]')).toMatchObject({ visibility: 'visible', opacity: '1', transform: 'none' });
   expect(document.querySelector('.ml-j-day [data-on]')?.textContent).toBe(longDate(today - 4 * day));
   expect(frames.size).toBe(0);

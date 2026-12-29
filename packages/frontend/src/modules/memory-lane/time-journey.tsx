@@ -28,10 +28,11 @@ type Props = {
 };
 
 const LEAVE = 1.35;
+/** How long the finished logo stands before the flight goes through it. */
+const HOLD = 0.55;
 const DIVE = 1.7;
 const RETURN = 1.2;
 const PACE = 0.23;
-const THIRD = (Math.PI * 2) / 3;
 /** How far apart the saved moments are on the way, and how near one is when it is passed. */
 const APART = 0.62;
 const PASSED = 0.22;
@@ -49,8 +50,8 @@ function flight({ start, progress, phase }: Props) {
     left: away ? 1 : 0,
     goal: away ? progress : 0,
     way: new Spring(away ? progress : 0, 9, 6),
-    turn: new Spring(-0.4, 3.4, 2 * Math.sqrt(3.4)),
-    turning: 0.17,
+    hold: over ? HOLD : 0,
+    clock: 0,
     speed: 0,
     go: 0,
     land: over ? 1 : 0,
@@ -119,7 +120,8 @@ export function TimeJourney(props: Props) {
     const p = clamp(s.way.value);
     if (doing === 'failed' && s.left === 1 && p < 0.03) s.failed = true;
     const landing = s.failed || (arrived && p > 0.965);
-    if (landing) s.land = Math.min(1, s.land + dt / (still ? 0.24 : s.failed ? RETURN : DIVE));
+    if (landing && !still && !s.failed) s.hold = Math.min(HOLD, s.hold + dt);
+    if (landing && (still || s.failed || s.hold === HOLD)) s.land = Math.min(1, s.land + dt / (still ? 0.24 : s.failed ? RETURN : DIVE));
     const dive = s.failed ? 0 : smooth(0, 1, s.land);
 
     // ---------- the windows ----------
@@ -153,24 +155,16 @@ export function TimeJourney(props: Props) {
     const speed = landing ? 0 : doing === 'saving' ? 0.35 : back ? -0.8 : arrived && p > 0.8 ? 0.4 : 1;
     s.speed += (speed - s.speed) * (1 - Math.exp(-dt * 1.7));
     s.go = (s.go + s.speed * 0.085 * dt + 1) % 1;
-    // Arms three alike: the finished logo comes to rest upright at the nearest third.
-    if (arrived && p > 0.62) {
-      s.turn.target = Math.round((s.turn.value + 0.3) / THIRD) * THIRD;
-      s.turn.step(dt);
-    } else {
-      s.turning += ((back ? -0.14 : 0.17) - s.turning) * (1 - Math.exp(-dt * 1.4));
-      s.turn.value += s.turning * dt;
-      s.turn.velocity = s.turning;
-    }
+    s.clock += dt;
     const there = smooth(0, 1, p);
     if (!still && s.land < 1)
       space.current?.draw({
         go: s.go,
         trail: 0.05 + 0.15 * Math.min(1, Math.abs(s.speed)),
         stars: 0.8 * smooth(0.02, 0.6, s.left) * (1 - smooth(0.45, 0.95, s.land)),
-        form: smooth(0.28, 0.98, p),
-        tilt: mix(1.12, 0, smooth(0.06, 0.94, p)),
-        turn: s.turn.value,
+        form: smooth(0.1, 0.97, p),
+        // It turns into its upright place with the flight, and only sways while the server takes its time.
+        turn: -1.25 * (1 - smooth(0, 0.97, p)) + 0.1 * Math.sin(s.clock * 0.34) * (1 - smooth(0.6, 0.95, p)),
         distance: mix(mix(5.2, 1.62, there), 0.1, dive ** 1.15),
         galaxy: smooth(0.05, 0.9, s.left) * (s.failed ? 1 - s.land : 1 - smooth(0.36, 0.86, s.land)),
         core: mix(0.018, 0.055, there) * (1 + dive * 2.2),
