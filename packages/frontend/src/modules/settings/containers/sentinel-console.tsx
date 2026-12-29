@@ -4,7 +4,7 @@ import { StartupSurface } from '@/components/startup/startup-surface';
 import { SentinelShutdown } from './sentinel-shutdown';
 import { SentinelControls } from './sentinel-controls';
 import { UpdateStages } from '@/components/recovery-progress/update-stages';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { SentinelUnlock, sentinelReason, sentinelRequest, type RecoveryGrant } from './sentinel-access';
 import { keepPreviousData, useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -102,7 +102,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
     setGrant(undefined);
     if (grant) void sentinelRequest('lock', { recoveryToken: grant.recoveryToken }).catch(() => undefined);
   }, [grant]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const exit = document.querySelector<HTMLAnchorElement>('.bar-tools a');
     const leave = (event: MouseEvent) => {
       if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
