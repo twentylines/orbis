@@ -117,13 +117,19 @@ export class ClusterTailnetService {
     }
   }
 
-  async greet(address: string) {
+  /** What another server learns when it asks. Linux hides from a container whether a request came through Tailscale. */
+  async greet() {
     const state = await this.state.read();
-    const own = { product: 'orbis', version: 1, id: state.id };
-    if (!tailnetIp(address)) return own;
     const lan = await Promise.resolve(state)
       .then((current) => this.state.address(current))
       .catch(() => undefined);
-    return { ...own, name: state.serverName, free: state.role === 'standalone', ...(lan && !overTailnet(lan) ? { lan } : {}) };
+    return {
+      product: 'orbis',
+      version: 1,
+      id: state.id,
+      name: state.serverName,
+      free: state.role === 'standalone',
+      ...(lan && !overTailnet(lan) ? { lan } : {}),
+    };
   }
 }

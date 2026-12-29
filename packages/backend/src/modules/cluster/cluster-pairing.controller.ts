@@ -148,7 +148,8 @@ export class ClusterPairingPeerController {
   @Throttle({ default: { ttl: 60_000, limit: 60 } })
   async hello(@Req() request: Request, @Body() body: unknown) {
     requestFields(body, ['version']);
-    return this.tailnet.greet(await this.ingress.address(request));
+    await this.ingress.address(request);
+    return this.tailnet.greet();
   }
 
   @Post('allow')

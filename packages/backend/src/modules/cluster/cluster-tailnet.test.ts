@@ -65,10 +65,11 @@ beforeEach(async () => {
   await a.state.create('Home', 'Kitchen');
   vi.mocked(post).mockImplementation(async (origin, endpoint, body) => {
     const { hostname } = new URL(origin);
-    const from = hostname === ips.b ? ips.a : hostname === lans.b && sameHome ? lans.a : undefined;
+    // Tailscale on Linux puts the address of the bridge in place of the sender's.
+    const from = hostname === ips.b ? '172.18.0.1' : hostname === lans.b && sameHome ? lans.a : undefined;
     if (!from) throw lost();
     const action = endpoint.split('/').at(-1);
-    if (action === 'hello') return b.tailnet.greet(from);
+    if (action === 'hello') return b.tailnet.greet();
     if (action === 'request' || action === 'reveal' || action === 'allow') return b.pairing[action](body, from);
     if (action === 'status' || action === 'confirm' || action === 'cancel') return b.pairing.control(action, body, from);
     throw new Error('Unexpected endpoint');
@@ -116,14 +117,13 @@ it('asks for the code of an owner who uses one', async () => {
   expect(await a.pairing.unlock(id, 7, { password: 'password-of-b', totpCode: code })).toMatchObject({ status: 'complete' });
 });
 
-it('takes a password only from the tailnet, and compares digits everywhere else', async () => {
+it('sends a password only through the tailnet, and compares digits everywhere else', async () => {
   sameHome = true;
   const job = await a.pairing.create(7, { url: `http://${lans.b}`, confirmRequest: true });
   expect(job.ask).toBeUndefined();
   await expect(a.pairing.unlock(job.id, 7, { password: 'password-of-b' })).rejects.toThrow();
-  await expect(b.pairing.allow({ id: job.id, seq: 2, data: '' }, lans.a)).rejects.toThrow('expired or unavailable');
   expect(verify).not.toHaveBeenCalled();
-  expect(await b.tailnet.greet(lans.a)).toEqual({ product: 'orbis', version: 1, id: expect.any(String) });
+  expect(vi.mocked(post).mock.calls.some(([, endpoint]) => endpoint.endsWith('/allow'))).toBe(false);
 });
 
 it('reaches a paired server through the tailnet while its home address leads nowhere, and keeps the address', async () => {

@@ -222,7 +222,6 @@ export class ClusterPairingService implements OnApplicationBootstrap, OnModuleDe
 
   /** The owner of this server typed its password on the other one. */
   async allow(raw: unknown, address: string) {
-    if (!overTailnet(`http://${address}`)) throw missing();
     const input = requestFields(raw, ['id', 'seq', 'data'], 4096);
     const job = this.entry(input.id, address).job;
     check(job);
