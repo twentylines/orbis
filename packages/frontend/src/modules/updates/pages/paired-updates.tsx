@@ -10,7 +10,8 @@ import { pairedIconUrl, pairedServers } from '@/desktop/cluster-data';
 import type { OrbisRelease } from '@/desktop/orbis-release';
 import { formatOrbisVersion, orbisName } from '@/desktop/orbis-version';
 import { serverAppsQuery, type ServerApps } from '@/desktop/paired-apps';
-import { appsPace, isUpdatingOrbis, serverState, statusPace, updateStatusQuery } from '@/desktop/server-state';
+import { appsPace, isUpdatingOrbis, serverState, statusPace, updateStatusQuery, useRefreshAfterPower } from '@/desktop/server-state';
+import { usePowerOrders } from '@/desktop/server-power';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { usePairedAppTask } from '@/modules/app/containers/app-actions/paired-app-actions';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
@@ -54,12 +55,16 @@ export function usePairedUpdates() {
   const visible = useWindowVisible();
   const queryClient = useQueryClient();
   const servers = cluster.data?.role === 'admin' ? pairedServers(cluster.data) : [];
+  const orders = usePowerOrders();
+  useRefreshAfterPower(orders);
   const inventories = useQueries({
     queries: servers.map((server) => ({
       ...serverAppsQuery(server),
       enabled: visible,
       refetchInterval: ({ state }: Query<ServerApps>) =>
-        state.data?.installed.some((item) => item.app.status === 'updating' || updatable(item)) ? 5000 : appsPace(state.data?.offline),
+        state.data?.installed.some((item) => item.app.status === 'updating' || updatable(item))
+          ? 5000
+          : appsPace(state.data?.offline, undefined, orders[server.id]),
       retry: false,
     })),
   });
@@ -104,6 +109,7 @@ export function usePairedUpdates() {
       pending: reading?.isPending || found?.isPending,
       failed: reading?.isError || found?.isError,
       offline: inventories[index]?.data?.offline,
+      order: orders[server.id],
       update: status,
       updateReadAt: reading?.dataUpdatedAt,
     });

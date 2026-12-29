@@ -160,6 +160,19 @@ button.cluster-server-picture:focus-visible {
   margin: 0;
   padding: 0;
 }
+body .cluster-servers > li > .wake-server.wake-server {
+  position: absolute;
+  top: 10px;
+  inset-inline-end: 50px;
+}
+.cluster-servers > li > .btn:not(.more-button) {
+  justify-self: start;
+}
+.server-power-problem {
+  margin: 0;
+  padding: 0 24px 16px;
+  color: var(--desktop-negative);
+}
 .cluster-choice.orbis-selection-group {
   flex: none;
   width: 320px;
@@ -232,6 +245,12 @@ button.cluster-server-picture:focus-visible {
   .cluster-servers > li > .more-button.btn {
     top: 50%;
     margin-top: -18px;
+  }
+  .cluster-servers > li:has(> .wake-server) {
+    padding-inline-end: 98px;
+  }
+  body .cluster-servers > li > .wake-server.wake-server {
+    top: calc(50% - 16px);
   }
   .cluster-settings-line:has(> label:not(.orbis-switch)) {
     flex-wrap: wrap;

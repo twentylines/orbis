@@ -118,3 +118,36 @@ export function ServerStrip({ label, index, count, arrange, children }: Props) {
     </div>
   );
 }
+
+/** One card of the row: all of it chooses the server, and a suspended one has its power button on top. */
+export function ServerCard({
+  label,
+  chosen,
+  onChoose,
+  wake,
+  children,
+  ...marks
+}: {
+  label: string;
+  chosen: boolean;
+  onChoose: () => void;
+  wake: ReactNode;
+  children: ReactNode;
+} & { [mark: `data-${string}`]: string | boolean | undefined }) {
+  return (
+    <div part="card" className="server-card update-server" data-chosen={chosen || undefined} {...marks}>
+      {/* biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can. */}
+      <button
+        type="button"
+        role="radio"
+        className="server-card-hit"
+        aria-checked={chosen}
+        aria-label={label}
+        tabIndex={chosen ? 0 : -1}
+        onClick={onChoose}
+      />
+      {children}
+      {wake}
+    </div>
+  );
+}

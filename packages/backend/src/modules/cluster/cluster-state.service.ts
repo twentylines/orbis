@@ -1,6 +1,7 @@
 import { groupSchema, replicaSchema, accessSchema } from './cluster-group.schema';
 import type { AssistantFrom, ClusterGroup, ClusterDescription } from '@runtipi/common/schemas/cluster';
 import { isMissing } from '@/common/read-private-file';
+import { stopReason } from '@/common/restoration-status';
 import { isRecord } from '@/common/values';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,7 +12,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { Subject } from 'rxjs';
 import { type } from 'arktype';
 import { ConfigurationService } from '@/core/config/configuration.service';
-import { clusterOrigin, clusterRequest, privateAddress } from './cluster-transport';
+import { clusterOrigin, clusterRequest, post, privateAddress } from './cluster-transport';
 import { inbound, outbound, type PeerEndpoint, type PeerIdentity } from './cluster-wire';
 import { clusterCertificateTrustSchema, pairedClusterCertificate, pairingId } from './cluster-certificate';
 import { writePrivateFile } from '@/common/write-private-file';
@@ -201,7 +202,9 @@ export class ClusterStateService {
 
   assistant?: (from: string, pairing: string, body: Record<string, unknown>) => Promise<unknown>;
 
-  onModuleDestroy() {
+  async onModuleDestroy() {
+    // Orbis is being reset or uninstalled from outside.
+    if (stopReason(this.config.get('directories').dataDir) === 'unpair') await this.unpair().catch(() => undefined);
     this.stop.abort();
   }
 
@@ -248,6 +251,16 @@ export class ClusterStateService {
       });
     };
     return clusterRequest<T>(peer.url, path, envelope, channel, learn, certificate, this.stop.signal);
+  }
+
+  /** Wakes the suspended Orbis of a paired server. */
+  async wake(id: string) {
+    const state = await this.read();
+    if (!inCharge(state)) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
+    const peer = state.peers.find((entry) => entry.id === id);
+    if (!peer) throw new NotFoundException('Paired server not found.');
+    await post(peer.url, '/recovery/api/wake', {}, pairedClusterCertificate(state.id, peer), undefined, this.stop.signal);
+    return { accepted: true };
   }
 
   private learn(peer: ClusterPeer, address: string) {

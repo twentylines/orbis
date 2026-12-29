@@ -10,8 +10,9 @@ import { useConnectionStore } from '@/stores/connection-store';
 import { useCluster } from './cluster';
 import { useDesktopDisplay } from './preferences';
 import { arrangeServers } from './server-arrangement';
-import { useServerStates } from './server-state';
+import { awayWords, useServerStates } from './server-state';
 import { ServerStrip } from './server-strip';
+import { WakeServer } from './wake-server';
 import { hostCpuPercent, telemetryOptions, type Telemetry } from './telemetry';
 import { useWindowVisible } from './window-visibility';
 
@@ -82,7 +83,9 @@ export function ServerCards(props: Props) {
 export function ServerList({ label, selectedId, onSelect, disabled, low }: Props) {
   const servers = useCluster().data?.servers ?? [];
   const { preferences } = useDesktopDisplay();
-  return (
+  const chosen = servers.find(({ id, local }) => id === selectedId && !local);
+  const [state] = useServerStates(chosen ? [chosen] : []);
+  const list = (
     <Select value={selectedId} onValueChange={onSelect} disabled={disabled}>
       <SelectTrigger label={label} className={low ? 'server-list' : 'server-list server-list-inline'}>
         <SelectValue />
@@ -95,6 +98,12 @@ export function ServerList({ label, selectedId, onSelect, disabled, low }: Props
         ))}
       </SelectContent>
     </Select>
+  );
+  return (
+    <div className="server-list-row">
+      {list}
+      {chosen ? <WakeServer id={chosen.id} name={chosen.name} suspended={state?.label === 'Suspended'} /> : null}
+    </div>
   );
 }
 
@@ -110,7 +119,8 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
   const readings = useQueries({
     queries: servers.map((server) => ({
       ...telemetryOptions(visible, readPath(server, 'telemetry'), server.id, streamFresh),
-      refetchInterval: server.local && streamFresh ? (false as const) : 10_000,
+      refetchInterval:
+        server.local && streamFresh ? (false as const) : ({ state }: { state: { status: string } }) => (state.status === 'error' ? 4000 : 10_000),
       staleTime: 9000,
       retry: 1,
     })),
@@ -148,7 +158,8 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
         const { meters, download } = readingsOf(away ? undefined : reading?.data, host);
         const chosen = server.id === selectedId || servers.length === 1;
         const name = server.local ? preferences.serverName : server.name;
-        const kind = away ? (states[index]?.label === 'Suspended' ? 'Suspended' : 'Offline') : server.local ? 'This server' : 'Paired';
+        const state = states[index];
+        const kind = away || (state?.kind === 'checking' && state.label !== 'Checking') ? awayWords(state) : server.local ? 'This server' : 'Paired';
         const spoken = meters.slice(0, 2).map(({ label, value }) => `${label} ${whole(value) ?? 'not known'}${value === null ? '' : ' percent'}`);
         const Reading = onReading ? 'button' : 'span';
         const press = (key: ServerReading) =>
@@ -207,6 +218,7 @@ function Cards({ label, selectedId, onSelect, disabled, low, onReading }: Props)
                 <b>{download}</b>
               </Reading>
             </span>
+            {server.local ? null : <WakeServer id={server.id} name={name} suspended={state?.label === 'Suspended'} />}
           </div>
         );
       })}

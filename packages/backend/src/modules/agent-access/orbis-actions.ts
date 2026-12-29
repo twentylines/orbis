@@ -163,11 +163,13 @@ export const actions: Record<string, Action> = {
   cluster: { ...read('/cluster'), description: 'Local server and paired server names, addresses, roles, arrangement and incoming assistant rights.' },
   create_cluster: post('/cluster/create', '{name, serverName}'),
   rename_cluster: put('/cluster', '{name, serverName}'),
+  name_server: put('/cluster/server-name', '{name}, only while it is not paired'),
   leave_cluster: remove('/cluster/membership'),
   set_server_picture: put(
     '/cluster/servers/:id/look',
     '{look: {kind: "device", device: server|tower|mini|nas|laptop|desktop|board|router|console|phone|cloud|home, colour: slate|blue|teal|green|amber|orange|rose|violet} or null for the usual one}',
   ),
+  wake_cluster_server: post('/cluster/servers/:id/wake'),
   remove_cluster_server: { ...remove('/cluster/servers/:id'), query: ['forget'] },
   cluster_sync: read('/cluster/settings-sync'),
   sync_receiving: put('/cluster/settings-sync/receiving', '{revision, categories} from cluster_sync'),

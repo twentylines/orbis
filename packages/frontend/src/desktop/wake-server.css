@@ -1,0 +1,199 @@
+body .wake-server.wake-server {
+  --wake: 32px;
+  position: relative;
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: var(--wake);
+  min-width: 0;
+  height: var(--wake);
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--desktop-action);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--desktop-accent) 20%, transparent);
+  color: var(--desktop-action-ink, white);
+  transition:
+    background 320ms ease,
+    box-shadow 420ms ease,
+    color 320ms ease,
+    opacity 260ms ease,
+    scale 520ms var(--orbis-bounce);
+}
+body .wake-server.wake-server::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+.wake-server > svg {
+  width: 62%;
+  height: 62%;
+  overflow: visible;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-width: 4.4;
+  transition:
+    stroke-width 420ms ease,
+    scale 560ms var(--orbis-bounce);
+}
+.wake-server > svg path {
+  transform-origin: 24px 24px;
+  transition:
+    opacity 220ms ease,
+    stroke-dasharray 520ms ease,
+    transform 420ms var(--orbis-bounce);
+}
+.wake-server > svg g {
+  transform-origin: 24px 24px;
+}
+.wake-server > svg g > path {
+  stroke-dasharray: 100 200;
+}
+@media (hover: hover) {
+  body .wake-server.wake-server[data-state="asleep"]:hover {
+    box-shadow: 0 0 0 6px color-mix(in srgb, var(--desktop-accent) 26%, transparent);
+    scale: 1.05;
+  }
+}
+body .wake-server.wake-server[data-state="asleep"]:active {
+  scale: 0.9;
+}
+body .wake-server.wake-server:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: 5px;
+}
+/* The ring of the sign lets go, grows to the edge and goes round until the server is back. */
+body .wake-server.wake-server[data-state="waking"] {
+  background: color-mix(in srgb, var(--desktop-accent) 16%, transparent);
+  box-shadow: 0 0 0 0 transparent;
+  color: var(--desktop-accent);
+  cursor: default;
+}
+.wake-server:not([data-state="asleep"]) > svg {
+  stroke-width: 2.4;
+  scale: 2.2;
+}
+.wake-server:not([data-state="asleep"]) > svg > path {
+  opacity: 0;
+  transform: scaleY(0.05);
+}
+.wake-server[data-state="waking"] > svg g {
+  animation: wake-server-round 1.5s linear infinite;
+}
+.wake-server[data-state="waking"] > svg g > path {
+  stroke-dasharray: 30 200;
+}
+body .wake-server.wake-server[data-state="woken"] {
+  background: transparent;
+  box-shadow: 0 0 0 0 transparent;
+  color: var(--desktop-accent);
+  opacity: 0;
+  scale: 1.35;
+  pointer-events: none;
+}
+@keyframes wake-server-round {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .wake-server[data-state="waking"] > svg g {
+    animation-duration: 6s;
+  }
+}
+:root[data-orbis-motion="reduced"] .wake-server[data-state="waking"] > svg g {
+  animation-duration: 6s;
+}
+@media (prefers-reduced-motion: no-preference) {
+  :root:not([data-orbis-motion="reduced"]) body .wake-server.wake-server[data-state="asleep"] {
+    animation: wake-server-in 520ms var(--orbis-bounce) backwards;
+  }
+}
+@keyframes wake-server-in {
+  from {
+    opacity: 0;
+    scale: 0.4;
+  }
+}
+
+/* On a server card it stands in the corner, and on the open card in the place of the readings. */
+body .server-card > .wake-server.wake-server {
+  position: absolute;
+  z-index: 1;
+  top: 17px;
+  inset-inline-end: 16px;
+  transition:
+    top 560ms var(--orbis-bounce),
+    inset-inline-end 560ms var(--orbis-bounce),
+    width 560ms var(--orbis-bounce),
+    height 560ms var(--orbis-bounce),
+    background 320ms ease,
+    box-shadow 420ms ease,
+    color 320ms ease,
+    opacity 260ms ease,
+    scale 520ms var(--orbis-bounce);
+}
+body .server-cards[data-look="tall"] > .server-card[data-chosen] > .wake-server.wake-server {
+  --wake: 64px;
+  top: calc(50% - 32px);
+  inset-inline-end: 32px;
+}
+.server-card:has(> .wake-server:not([data-state="woken"])) > .server-card-readings,
+.server-card:has(> .wake-server) .server-card-bars {
+  visibility: hidden;
+}
+body .server-cards[data-look="low"] > .server-card > .wake-server.wake-server {
+  --wake: 26px;
+  top: 12px;
+  inset-inline-end: 12px;
+}
+body .server-cards[data-look="low"] > .server-card[data-chosen] > .wake-server.wake-server {
+  --wake: 48px;
+  top: calc(50% - 24px);
+  inset-inline-end: 23px;
+}
+body .server-cards[data-look="list"] > .server-card > .wake-server.wake-server {
+  --wake: 34px;
+  top: 14px;
+}
+body[data-has-orbis-theme] .server-cards[data-look="list"] > .server-card[data-chosen]:has(> .wake-server:not([data-state="woken"])) {
+  height: 62px;
+}
+body .server-cards[data-look="updates"] > .server-card > .wake-server.wake-server {
+  --wake: 28px;
+  top: 12px;
+  inset-inline-end: 12px;
+}
+body .server-cards[data-look="updates"] > .server-card[data-chosen] > .wake-server.wake-server {
+  --wake: 48px;
+  top: calc(50% - 24px);
+  inset-inline-end: 24px;
+}
+.server-cards[data-look="updates"]:not([data-narrow]) > .server-card[data-chosen]:has(> .wake-server) > .update-server-sum {
+  inset-inline-end: 92px;
+}
+.server-card:has(> .wake-server) > .update-server-sum > small {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  body .wake-server.wake-server,
+  body .server-card > .wake-server.wake-server {
+    transition: none;
+  }
+}
+:root[data-orbis-motion="reduced"] body .wake-server.wake-server {
+  transition: none;
+}
+.server-list-row {
+  display: flex;
+  align-items: end;
+  gap: 8px;
+}
+.server-list-row > :first-child {
+  flex: 1;
+  min-width: 0;
+}

@@ -13,7 +13,7 @@ test('user should be redirected to /register', async ({ page }) => {
 
   await page.waitForURL(/register/);
 
-  await expect(page.getByRole('textbox', { name: 'Your name' })).toBeVisible();
+  await expect(page.getByRole('textbox', { name: 'Username' })).toBeVisible();
 });
 
 test('user can register a new account', async ({ page }) => {

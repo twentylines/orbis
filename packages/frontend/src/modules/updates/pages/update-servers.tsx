@@ -6,7 +6,8 @@ import { useCoast } from '@/components/recovery-progress/restore-flight';
 import { useCluster } from '@/desktop/cluster';
 import { needsScroll } from '@/desktop/server-arrangement';
 import { ServerList } from '@/desktop/server-cards';
-import { ServerStrip } from '@/desktop/server-strip';
+import { ServerCard, ServerStrip } from '@/desktop/server-strip';
+import { WakeServer } from '@/desktop/wake-server';
 import { useThemed } from '@/modules/themes/theme-box';
 import { OperatingSystemArtwork } from './operating-system-artwork';
 import { listed } from './update-question';
@@ -110,7 +111,7 @@ function Swap({ text }: { text: string }) {
 }
 
 type CardProps = { server: ServerUpdates; checking: boolean; chosen: boolean; onChoose: () => void };
-function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
+function UpdateCard({ server, checking, chosen, onChoose }: CardProps) {
   const way = useWay(server);
   const words = way === 100 ? 'Updated' : wordsOf(server, checking);
   const quiet = checking || server.state !== 'online' || server.failed;
@@ -133,26 +134,20 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
   const shown = last.current;
   const said = way === undefined ? (server.label ?? words) : `${words}, ${Math.floor(way)}%`;
   return (
-    // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
-    <button
-      type="button"
-      role="radio"
-      part="card"
-      className="server-card update-server"
-      aria-checked={chosen}
-      data-chosen={chosen || undefined}
-      aria-label={`${server.name}, ${said}${!quiet && waiting ? `: ${whatWaits(server)}` : ''}`}
+    <ServerCard
+      label={`${server.name}, ${said}${!quiet && waiting ? `: ${whatWaits(server)}` : ''}`}
+      chosen={chosen}
+      onChoose={onChoose}
+      wake={<WakeServer id={server.id} name={server.name} suspended={server.label === 'Suspended'} />}
       data-away={server.state === 'offline' || undefined}
       data-new={(!quiet && waiting > 0) || undefined}
       data-failed={(server.failed && !checking && server.state === 'online') || undefined}
       data-way={way === undefined ? undefined : ''}
-      tabIndex={chosen ? 0 : -1}
-      onClick={onChoose}
     >
       <span className="update-server-logo" aria-hidden="true">
         <ServerMark id={server.id} instead={server.os ? <OperatingSystemArtwork compact name={server.os} /> : undefined} />
       </span>
-      <span className="update-server-name">
+      <span className="update-server-name" aria-hidden="true">
         <strong>
           <WrapWords text={server.name} />
         </strong>
@@ -167,7 +162,7 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
         </small>
         <small className="update-server-os">{server.os || (server.state === 'offline' && server.label !== words ? server.label : '')}</small>
       </span>
-      <span className="update-server-sum" aria-hidden={way === undefined ? undefined : true}>
+      <span className="update-server-sum" aria-hidden="true">
         <b>
           <Swap text={before.current.words} />
         </b>
@@ -190,7 +185,7 @@ function ServerCard({ server, checking, chosen, onChoose }: CardProps) {
           </i>
         </span>
       ) : null}
-    </button>
+    </ServerCard>
   );
 }
 
@@ -202,7 +197,7 @@ export function UpdateServers({ servers, checking }: { servers: ServerUpdates[];
     <div className="update-servers">
       <ServerStrip label="Server" index={servers.findIndex(({ id }) => id === selectedId)} count={servers.length} arrange={arrange(servers.length)}>
         {servers.map((server) => (
-          <ServerCard key={server.id} server={server} checking={checking} chosen={server.id === selectedId} onChoose={() => select(server.id)} />
+          <UpdateCard key={server.id} server={server} checking={checking} chosen={server.id === selectedId} onChoose={() => select(server.id)} />
         ))}
       </ServerStrip>
     </div>

@@ -182,6 +182,16 @@ impl Orbis<'_> {
         let _ = files::save(&root.join(NOTICE), &notice);
     }
 
+    /// Runs what stops the dashboard for good. While it stops, it tells the paired servers that this one is no longer one of them.
+    pub fn part<T>(&self, stop: impl FnOnce() -> T) -> T {
+        self.announce("unpair");
+        let stopped = stop();
+        if let Some(root) = &self.root {
+            let _ = std::fs::remove_file(root.join(NOTICE));
+        }
+        stopped
+    }
+
     /// Stops Orbis and nothing else. Every step runs even if the ones before it failed.
     pub fn shut_down(&self, mut progress: impl FnMut(&str)) -> Outcome {
         let mut notes = Vec::new();
@@ -404,7 +414,7 @@ impl Orbis<'_> {
 
     pub fn remove_dashboard(&self) -> io::Result<()> {
         for core in self.stack()?.iter().filter(|item| item.is(CORE)) {
-            self.halt(&[core]);
+            self.part(|| self.halt(&[core]));
             found(self.docker.force_remove(&core.id))?;
         }
         Ok(())
@@ -510,6 +520,18 @@ pub fn record_locked(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_dashboard_hears_that_it_goes_only_while_it_stops() {
+        let folder = crate::fake::Folder::new("power-part");
+        std::fs::create_dir_all(folder.join("state")).unwrap();
+        let docker = Docker::context("orbis-test");
+        let units = crate::fake::FakeUnits::default();
+        let orbis = Orbis::new(&docker, &units, Some(folder.to_path_buf()), &folder, 1);
+        let told = orbis.part(|| std::fs::read_to_string(folder.join(NOTICE)).unwrap());
+        assert!(told.contains(r#""action":"unpair""#), "{told}");
+        assert!(!folder.join(NOTICE).exists());
+    }
 
     #[test]
     fn recognises_only_update_workers() {

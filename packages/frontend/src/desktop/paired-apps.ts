@@ -14,6 +14,7 @@ import { isTailscaleAddress, privateAppAccessMessage } from './platform-access';
 import { usePlatformAccess } from './platform-access-context';
 import { useDesktopDisplay } from './preferences';
 import { publicSecureAccessOrigin } from './secure-access';
+import { heardFrom } from './server-power';
 import { useWindowVisible } from './window-visibility';
 
 export type ClusterManagedApp = AppDestinationData & {
@@ -71,6 +72,7 @@ export const serverAppsQuery = ({ id: serverId, pairing }: ClusterServer) => ({
   queryFn: async (): Promise<ServerApps> => {
     // The apps of this server are shown in the same list, so an answer of another version must not break it.
     const answer = await clusterRequest<Partial<ServerApps> | null>(`/servers/${encodeURIComponent(serverId)}/read/apps`);
+    heardFrom(serverId, answer?.offline);
     return { ...answer, installed: answer?.installed ?? [], addresses: answer?.addresses ?? {} };
   },
   refetchIntervalInBackground: false,

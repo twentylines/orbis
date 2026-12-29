@@ -23,6 +23,20 @@ use crate::power::{CORE, DATABASE, Orbis};
 const JOURNAL: &str = "state/orbis-reset/active.json";
 const DATA: &str = "data/postgres";
 const LIMIT: u64 = 16 << 20;
+/// What `cluster.json` holds of the servers this one is paired with.
+const MEMBERSHIP: [&str; 11] = [
+    "access",
+    "admin",
+    "confirming",
+    "group",
+    "invite",
+    "pairingRequest",
+    "receipts",
+    "received",
+    "replica",
+    "rollout",
+    "nonces",
+];
 const MINUTE: Duration = Duration::from_secs(60);
 
 /// What the state folder holds of people and their choices. The dashboard resets by the same list.
@@ -215,7 +229,7 @@ impl Reset<'_> {
         }
         let docker = self.orbis.docker;
         for core in self.orbis.stack()?.iter().filter(|item| item.is(CORE)) {
-            docker.halt(&core.id, self.orbis.grace)?;
+            self.orbis.part(|| docker.halt(&core.id, self.orbis.grace))?;
         }
         let mut users = if lost {
             self.owners()?
@@ -329,7 +343,12 @@ impl Reset<'_> {
     fn forget_choices(&self) -> io::Result<()> {
         crate::schedules::forget(self.root)?;
         self.edit("cluster.json", |cluster| {
-            cluster.as_object_mut().map(|cluster| cluster.remove("invite"));
+            if let Some(cluster) = cluster.as_object_mut() {
+                cluster.retain(|key, _| !MEMBERSHIP.contains(&key.as_str()));
+            }
+            cluster["role"] = json!("standalone");
+            cluster["peers"] = json!([]);
+            cluster["nonces"] = json!([]);
         })?;
         let next = |value: &Value| json!(value.as_u64().unwrap_or(0) + 1);
         self.edit("cluster-sync/settings.json", |sync| {

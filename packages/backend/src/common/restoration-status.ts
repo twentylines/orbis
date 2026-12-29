@@ -8,16 +8,20 @@ import { currentUpdate, openDuringUpdate, updateHoldsOrbis } from './update-gate
 import { currentResetStep, recoverySessionRoute, resetOperationActive, resetRecoveryHeld, waitForBackupMutation } from './backup-maintenance';
 
 const clientStatusChanges = new Subject<undefined | 'host-shutdown' | 'orbis-shutdown'>();
-/** Whoever stops Orbis leaves the reason here first. Open dashboards then learn it before their streams end. */
-export function notifyShutdown(directory = DATA_DIR) {
+/** Whoever stops Orbis leaves the reason here first. An update or restart leaves none. */
+export function stopReason(directory = DATA_DIR): unknown {
   try {
     const { action, at } = JSON.parse(files.readFileSync(path.join(directory, 'state', 'power.json'), 'utf8'));
-    if (typeof at !== 'number' || Math.abs(Date.now() / 1000 - at) > 300) return;
-    if (action === 'shutdown') clientStatusChanges.next('host-shutdown');
-    else if (action === 'stop-orbis') clientStatusChanges.next('orbis-shutdown');
+    return typeof at === 'number' && Math.abs(Date.now() / 1000 - at) <= 300 ? action : undefined;
   } catch {
-    // An update or restart leaves no reason, and dashboards simply reconnect.
+    return undefined;
   }
+}
+/** Open dashboards learn the reason before their streams end. Without one they simply reconnect. */
+export function notifyShutdown(directory = DATA_DIR) {
+  const action = stopReason(directory);
+  if (action === 'shutdown') clientStatusChanges.next('host-shutdown');
+  else if (action === 'stop-orbis') clientStatusChanges.next('orbis-shutdown');
 }
 let clientStatusPending = false;
 export const observeClientStatusChanges = () => clientStatusChanges.asObservable();

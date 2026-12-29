@@ -38,7 +38,7 @@ export function MonitorBoard() {
   const silent = telemetry.isError && !telemetry.data;
   const chosen = data?.servers.find((server) => server.id === selectedId && !server.local);
   const [state] = useServerStates(chosen ? [chosen] : []);
-  const away = telemetry.isError && state?.kind === 'offline';
+  const away = telemetry.isError ? awayWord(state) : undefined;
 
   const go = (next: Partial<{ section: string; metric: string }>, replace = true) => {
     const to = new URLSearchParams(params);
@@ -66,7 +66,7 @@ export function MonitorBoard() {
     <MonitorWorkspace section={section} sections={boardSections} onSection={choose}>
       <ServerCards label="Server to watch" selectedId={selectedId} onSelect={(id) => select?.(id)} onReading={watch} />
       {away ? (
-        <output className="monitor-away">{`${chosen?.name} is ${awayWord(state)}`}</output>
+        <output className="monitor-away">{`${chosen?.name} is ${away}`}</output>
       ) : telemetry.isError ? (
         <p className="monitor-note" role="alert">
           {telemetry.data ? 'The server does not answer. These are its last readings.' : 'The server does not answer.'}{' '}

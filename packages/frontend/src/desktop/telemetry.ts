@@ -1,3 +1,4 @@
+import { heardFrom } from './server-power';
 import { readJson } from '@/lib/dashboard-json';
 import { useConnectionStore } from '@/stores/connection-store';
 import { queryOptions, type QueryClient } from '@tanstack/react-query';
@@ -104,7 +105,9 @@ export function telemetryOptions(visible: boolean, path = '/api/system/telemetry
     queryKey: isLocal ? telemetryQueryKey : serverId ? ['cluster-server', serverId, 'telemetry'] : [...telemetryQueryKey, path],
     queryFn: async ({ signal }) => {
       if (isLocal) return loadTelemetry(signal);
-      return readJson(path, signal, 'The selected server is unavailable');
+      const telemetry = await readJson<Telemetry>(path, signal, 'The selected server is unavailable');
+      if (serverId) heardFrom(serverId);
+      return telemetry;
     },
     enabled: visible,
     ...readingSchedule(isLocal && streamFresh, live),

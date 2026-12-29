@@ -302,7 +302,7 @@ function UpdatesPage() {
   const other = paired.orbis.find(({ server }) => server.id === cluster.selectedId);
   const otherId = other?.server.id;
   /** While it updates or is away there is nothing to choose on its page. */
-  const quietOther = !themed && other && ['updating', 'offline'].includes(other.state.kind) ? other : undefined;
+  const quietOther = !themed && other && (other.state.kind === 'updating' || awayWord(other.state)) ? other : undefined;
   const quietId = quietOther?.server.id;
   const wasQuiet = useRef(quietId);
   useLayoutEffect(() => {
@@ -708,7 +708,7 @@ function UpdatesPage() {
             </div>
           </div>
           {other && other.state.kind !== 'online' ? (
-            <p part="status">{other.state.kind === 'offline' ? `${other.server.name} is ${awayWord(other.state)}.` : `${other.state.label}…`}</p>
+            <p part="status">{awayWord(other.state) ? `${other.server.name} is ${awayWord(other.state)}.` : `${other.state.label}…`}</p>
           ) : null}
           {!other && apps.isPending ? (
             <p part="status" data-status="busy">

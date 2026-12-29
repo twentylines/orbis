@@ -304,6 +304,10 @@ export class ClusterService {
       case 'restart-apply':
         if (Object.keys(payload).length !== 1 || !Object.hasOwn(payload, 'planId')) throw new BadRequestException('Confirm one reviewed plan.');
         return action === 'packages-apply' ? this.updates.packageApply(payload.planId) : this.updates.restartApply(payload.planId);
+      case 'power':
+        if (!pairing || Object.keys(payload).length !== 1 || (payload.action !== 'suspend' && payload.action !== 'poweroff'))
+          throw new BadRequestException('Choose one power action.');
+        return this.updates.orbisPower(payload.action);
       case 'drive-self-test':
         if (Object.keys(payload).length !== 2 || !Object.hasOwn(payload, 'id') || !Object.hasOwn(payload, 'kind')) {
           throw new BadRequestException('Choose one drive and a supported self-test.');

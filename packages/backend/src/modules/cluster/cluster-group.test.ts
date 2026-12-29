@@ -25,10 +25,14 @@ import { ClusterStateService } from './cluster-state.service';
 import { ClusterGroupService } from './cluster-group.service';
 import { ClusterSyncService } from './cluster-sync.service';
 import { ClusterService } from './cluster.service';
-import { clusterRequest, ClusterNotCarriedOutException } from './cluster-transport';
+import { clusterRequest, post, ClusterNotCarriedOutException } from './cluster-transport';
 
 vi.unmock('node:fs');
-vi.mock('./cluster-transport', async (original) => ({ ...(await original<typeof import('./cluster-transport')>()), clusterRequest: vi.fn() }));
+vi.mock('./cluster-transport', async (original) => ({
+  ...(await original<typeof import('./cluster-transport')>()),
+  clusterRequest: vi.fn(),
+  post: vi.fn(),
+}));
 let root: string;
 const log = vi.fn();
 const logger = fromAny<LoggerService, unknown>({ info: log, warn: log });
@@ -175,6 +179,29 @@ it('tells every server it can reach when it unpairs, and never waits for the oth
 it('sends its members away when the main server unpairs', async () => {
   await a.state.unpair();
   for (const node of [a, b, c]) expect((await node.state.describe()).servers).toHaveLength(1);
+});
+
+it('unpairs while it stops for a reset or an uninstall from outside, and for nothing else', async () => {
+  const stop = async (action: string) => {
+    await fs.writeFile(path.join(root, 'cyan', 'state', 'power.json'), JSON.stringify({ action, at: Date.now() / 1000 }));
+    await c.state.onModuleDestroy();
+  };
+  const others = async () => (await a.state.read()).peers.map(({ id }) => id);
+  await stop('unpair');
+  expect(await others()).toEqual([b.id]);
+  expect((await c.state.read()).role).toBe('standalone');
+  await fs.writeFile(path.join(root, 'blue', 'state', 'power.json'), JSON.stringify({ action: 'stop-orbis', at: Date.now() / 1000 }));
+  await b.state.onModuleDestroy();
+  expect(await others()).toEqual([b.id]);
+});
+
+it('wakes a suspended server through its Sentinel, and only for who is in charge', async () => {
+  vi.mocked(post).mockResolvedValue({ state: 'waking' });
+  await a.state.wake(b.id);
+  expect(vi.mocked(post).mock.calls.map(([origin, endpoint, body]) => [origin, endpoint, body])).toEqual([[b.url, '/recovery/api/wake', {}]]);
+  await expect(b.state.wake(a.id)).rejects.toThrow('admin server');
+  await expect(a.state.wake(randomUUID())).rejects.toThrow('not found');
+  expect(post).toHaveBeenCalledOnce();
 });
 
 it('refuses older Orbis and offline transfers before a change, and teaches an offline member the arrangement', async () => {

@@ -557,7 +557,10 @@ pub(super) mod tests {
                 "state/auth/recovery.json",
                 include_str!("../../tests/fixtures/recovery.json"),
             ),
-            ("state/cluster.json", r#"{"id":"here","invite":{"a":1}}"#),
+            (
+                "state/cluster.json",
+                r#"{"id":"here","role":"member","invite":{"a":1},"admin":{"id":"there"},"peers":[{"id":"there"}],"nonces":[["a",1]]}"#,
+            ),
             (
                 "state/cluster-sync/settings.json",
                 r#"{"revision":3,"receiving":{"revision":1,"userId":2},"plans":[1],"receipts":{"a":1}}"#,
@@ -694,7 +697,10 @@ pub(super) mod tests {
             .unwrap();
         assert!(sql.contains("DELETE FROM link WHERE user_id IN (1,2); UPDATE") && !sql.contains(r#"FROM "user""#));
         let read = |path: &str| serde_json::from_str::<Value>(&server.read(path)).unwrap();
-        assert_eq!(read("state/cluster.json"), json!({ "id": "here" }));
+        assert_eq!(
+            read("state/cluster.json"),
+            json!({ "id": "here", "role": "standalone", "peers": [], "nonces": [] })
+        );
         let sync = json!({ "revision": 4, "plans": [], "receipts": {},
             "receiving": { "revision": 2, "userId": null, "categories": [], "trustRevision": null } });
         assert_eq!(read("state/cluster-sync/settings.json"), sync);

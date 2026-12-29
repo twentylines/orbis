@@ -7,6 +7,7 @@ import { type ServerUpdates, ThemedServerList, UpdateServers, whatWaits, whenChe
 
 const themed = vi.hoisted(() => vi.fn(() => false));
 vi.mock('@/modules/themes/theme-box', () => ({ useThemed: themed }));
+vi.mock('@/context/app-context', () => ({ useAppContext: () => ({ user: { operator: true } }) }));
 vi.mock('@/desktop/preferences', () => ({ useDesktopDisplay: () => ({ preferences: { serverName: 'Library' } }) }));
 
 beforeEach(() => {
@@ -42,7 +43,7 @@ const show = (servers: ServerUpdates[], checking = false) => {
   return {
     select,
     ...render(
-      <ClusterContext.Provider value={{ data: { servers: list }, selectedId: servers[0]?.id, select } as never}>
+      <ClusterContext.Provider value={{ data: { role: 'admin', servers: list }, selectedId: servers[0]?.id, select } as never}>
         <UpdateServers servers={servers} checking={checking} />
       </ClusterContext.Provider>,
       { wrapper: asks },
@@ -149,4 +150,11 @@ it('writes the parts and the time of the last check plainly', () => {
   expect(whenChecked(undefined)).toBe('');
   expect(whenChecked('2026-12-28T10:00:00', new Date('2026-12-29T10:00:00'))).toMatch(/^Checked on .*28/);
   expect(whenChecked('2026-12-29T09:00:00', new Date('2026-12-29T10:00:00'))).toMatch(/^Checked at 0?9:00/);
+});
+
+it('chooses a server with the card and wakes a suspended one with its button', () => {
+  const page = show([card('Library'), card('Attic', { state: 'offline', label: 'Suspended' })]);
+  fireEvent.click(page.getByRole('radio', { name: 'Attic, Suspended' }));
+  expect(page.select).toHaveBeenCalledExactlyOnceWith('Attic');
+  expect(page.getByRole('button', { name: 'Wake Attic' }).closest('[role=radio]')).toBeNull();
 });

@@ -63,6 +63,8 @@ export function peerRefusal(status: number, reason: unknown) {
 }
 
 type PairingEndpoint = `/api/cluster/pairing/peer/${'request' | 'reveal' | 'status' | 'confirm' | 'cancel'}`;
+/** A suspended server answers it with its Sentinel. */
+type WakeEndpoint = '/recovery/api/wake';
 export const outdated = 'Update Orbis on the other server and try again.';
 export const privateLanRequired = 'Use a private LAN connection.';
 
@@ -105,7 +107,7 @@ export async function clusterRequest<T>(
 
 export async function post(
   origin: string,
-  endpoint: PeerEndpoint | PairingEndpoint,
+  endpoint: PeerEndpoint | PairingEndpoint | WakeEndpoint,
   body: object,
   certificate?: ClusterCertificate,
   patience = 12_000,

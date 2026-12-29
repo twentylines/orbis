@@ -5,8 +5,9 @@ import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { useAppContext } from '@/context/app-context';
 import { useCluster } from '@/desktop/cluster';
 import { useDesktopDisplay } from '@/desktop/preferences';
-import { useServerStates } from '@/desktop/server-state';
-import { ServerStrip } from '@/desktop/server-strip';
+import { awayWords, type ServerState, useServerStates } from '@/desktop/server-state';
+import { ServerCard, ServerStrip } from '@/desktop/server-strip';
+import { WakeServer } from '@/desktop/wake-server';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useThemed } from '@/modules/themes/theme-box';
 import { arrange, ThemedServerList } from '@/modules/updates/pages/update-servers';
@@ -17,8 +18,8 @@ import { ago } from './lane-words';
 type Brief = { words: string; more?: string; bad?: boolean; away?: boolean };
 
 /** How the backups of one server are doing, in a few words. */
-export function briefOf(history: HistorySnapshot | undefined, failed: boolean, suspended = false): Brief {
-  if (failed) return { words: suspended ? 'Suspended' : 'Offline', away: true };
+export function briefOf(history: HistorySnapshot | undefined, failed: boolean, state?: ServerState): Brief {
+  if (failed) return { words: awayWords(state), away: true };
   if (!history) return { words: 'Checking' };
   if (!history.available) return { words: 'Older Orbis' };
   const { run, restore, place, moments, locked, problem } = history;
@@ -55,40 +56,34 @@ export function LaneServers() {
   return (
     <ServerStrip label="Server" index={servers.findIndex(({ id }) => id === selectedId)} count={servers.length} arrange={arrange(servers.length)}>
       {servers.map((server, at) => {
-        const { words, more, bad, away } = briefOf(histories[at]?.data, histories[at]?.isError === true, states[at]?.label === 'Suspended');
+        const { words, more, bad, away } = briefOf(histories[at]?.data, histories[at]?.isError === true, states[at]);
         const name = server.local ? preferences.serverName : server.name;
         const chosen = server.id === selectedId;
         return (
-          // biome-ignore lint/a11y/useSemanticElements: A card holds more than a native radio can.
-          <button
+          <ServerCard
             key={server.id}
-            type="button"
-            role="radio"
-            part="card"
-            className="server-card update-server"
-            aria-checked={chosen}
-            aria-label={`${name}, ${more ? `${more} ` : ''}${words}`}
-            data-chosen={chosen || undefined}
+            label={`${name}, ${more ? `${more} ` : ''}${words}`}
+            chosen={chosen}
+            onChoose={() => select?.(server.id)}
+            wake={<WakeServer id={server.id} name={name} suspended={states[at]?.label === 'Suspended'} />}
             data-away={away || undefined}
             data-failed={bad || undefined}
-            tabIndex={chosen ? 0 : -1}
-            onClick={() => select?.(server.id)}
           >
             <span className="update-server-logo" aria-hidden="true">
               <ServerMark id={server.id} />
             </span>
-            <span className="update-server-name">
+            <span className="update-server-name" aria-hidden="true">
               <strong>
                 <WrapWords text={name} />
               </strong>
               <small className="update-server-words">{words}</small>
               <small className="update-server-os">{server.local ? 'This server' : 'Paired'}</small>
             </span>
-            <span className="update-server-sum">
+            <span className="update-server-sum" aria-hidden="true">
               <b>{words}</b>
               <small>{more}</small>
             </span>
-          </button>
+          </ServerCard>
         );
       })}
     </ServerStrip>

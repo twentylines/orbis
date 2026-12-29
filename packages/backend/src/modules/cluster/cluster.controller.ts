@@ -1,5 +1,5 @@
 import { isRecord } from '@/common/values';
-import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Param, Post, Put, Query, Req, Res, UseGuards } from '@nestjs/common';
 import type { Request, Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard';
 import { HostUpdatesGuard } from '../host-updates/host-updates.guard';
@@ -64,6 +64,13 @@ export class ClusterController {
     if (!match?.[1] || !match[2] || match[2].length > 1_400_000) throw new BadRequestException('Invalid app icon.');
     response.set({ 'Content-Type': match[1], 'Cache-Control': 'private, max-age=3600', 'X-Content-Type-Options': 'nosniff' });
     return response.send(Buffer.from(match[2], 'base64'));
+  }
+
+  @Post('servers/:id/wake')
+  @HttpCode(202)
+  @UseGuards(AuthGuard, HostUpdatesGuard)
+  wake(@Param('id') id: string) {
+    return this.state.wake(id);
   }
 
   @Post('servers/:id/command')

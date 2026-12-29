@@ -9,6 +9,7 @@ import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } fr
 import { PressedDialogContent } from '@/components/ui/Dialog/PressedDialogContent';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { useServerStates } from '@/desktop/server-state';
+import { WakeServer } from '@/desktop/wake-server';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useAppContext } from '@/context/app-context';
@@ -18,6 +19,7 @@ import { SettingCard, SettingRow } from '../components/setting-rows/setting-rows
 import { NearbyVisibility } from '@/components/nearby-servers/nearby-visibility';
 import { PairingRequests, PairServer } from './cluster-pairing';
 import { authorityRequestGate, requestScope, type PairingRequestScope } from './cluster-pairing-state';
+import { powerChoices, type PowerQuestion, powerWords, ServerPowerDialog } from './server-power-dialog';
 import './cluster-settings.css';
 
 function ClusterSection({
@@ -58,6 +60,7 @@ export function ClusterSettings() {
   const [pairingOpen, setPairingOpen] = useState(false);
   const [clusterName, setClusterName] = useState(cluster.data?.name ?? '');
   const [picturing, setPicturing] = useState<{ id: string; name: string } | null>(null);
+  const [power, setPower] = useState<PowerQuestion | null>(null);
   const pictureButton = useRef<HTMLElement | null>(null);
   const pictureButtons = useRef(new Map<string, HTMLElement | null>());
   const authorityRequests = useRef(authorityRequestGate());
@@ -211,9 +214,12 @@ export function ClusterSettings() {
                   )}
                   <div className="cluster-server-copy">
                     <strong part="card.title">{name}</strong>
-                    <span data-state={state?.kind}>{server.local ? 'This server' : (state?.label ?? 'Paired')}</span>
+                    <span data-state={state?.label === 'Suspended' ? undefined : state?.kind}>
+                      {server.local ? 'This server' : (state?.label ?? 'Paired')}
+                    </span>
                     {server.local || !server.url ? null : <span>{server.url.replace(/^https?:\/\//i, '')}</span>}
                   </div>
+                  {server.local ? null : <WakeServer id={server.id} name={name} suspended={state?.label === 'Suspended'} />}
                   {server.local || !(changesPictures || server.url) ? null : (
                     <DropdownMenu>
                       <DropdownMenuTrigger asChild>
@@ -230,6 +236,13 @@ export function ClusterSettings() {
                           </DropdownMenuItem>
                         ) : null}
                         {changesPictures ? <DropdownMenuItem onSelect={change}>Change picture</DropdownMenuItem> : null}
+                        {changesPictures && state?.kind === 'online'
+                          ? powerChoices.map((action) => (
+                              <DropdownMenuItem key={action} onSelect={() => setPower({ id: server.id, name, action })}>
+                                {powerWords[action].verb}
+                              </DropdownMenuItem>
+                            ))
+                          : null}
                         {canManage ? <DropdownMenuItem onSelect={() => askRemoval(server.id)}>Remove</DropdownMenuItem> : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
@@ -240,6 +253,7 @@ export function ClusterSettings() {
           </ul>
         </ClusterSection>
       )}
+      <ServerPowerDialog order={power} onClose={() => setPower(null)} />
       <ServerPictureDialog server={picturing} from={pictureButton} onClose={() => setPicturing(null)} />
       <Dialog open={canManage && pairingOpen} onOpenChange={setPairingOpen}>
         <PressedDialogContent size="sm" className="cluster-pair-dialog">

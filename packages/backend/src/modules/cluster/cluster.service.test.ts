@@ -175,3 +175,19 @@ it('updates and restarts the system of a paired server only with reviewed plans'
   await send('restart-apply', { planId: 'restart' });
   expect(updates.restartApply).toHaveBeenCalledExactlyOnceWith('restart');
 });
+
+it('suspends and turns off a paired server only on a signed request', async () => {
+  const { state, updates, service } = peerFixture();
+  const send = (payload: Record<string, unknown>) => service.peer({}, { action: 'command', command: 'power', payload });
+  state.authorize.mockRejectedValueOnce(new Error('Invalid signature'));
+  await expect(send({ action: 'suspend' })).rejects.toThrow('Invalid signature');
+  state.authorize.mockResolvedValue(authority);
+  for (const payload of [{}, { action: 'sleep' }, { action: 'shutdown' }, { action: 'suspend', force: true }])
+    await expect(send(payload)).rejects.toThrow('Choose one power action.');
+  state.read.mockResolvedValue(fromAny({ id: 'local-server', role: 'admin' }));
+  await expect(service.command('local-server', 'power', { action: 'poweroff' })).rejects.toThrow('Choose one power action.');
+  expect(updates.orbisPower).not.toHaveBeenCalled();
+  await send({ action: 'suspend' });
+  await send({ action: 'poweroff' });
+  expect(updates.orbisPower.mock.calls).toEqual([['suspend'], ['poweroff']]);
+});

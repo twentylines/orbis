@@ -12,6 +12,7 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
 .update-server-name,
 .update-server-sum {
   position: absolute;
+  pointer-events: none;
 }
 .update-server-logo {
   top: 12px;
