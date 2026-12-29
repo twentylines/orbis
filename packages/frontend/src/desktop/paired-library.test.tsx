@@ -375,7 +375,7 @@ it('uses the same live reading for the state, the progress and the button', asyn
   await page.findByRole('dialog', { name: 'Update Orbis on Attic?' });
   answers['update-status'] = new Error('No response');
   await client.invalidateQueries({ queryKey: key('update-status') });
-  await page.findByText(/^Offline/);
+  await page.findByText(/^Connecting/);
   await waitFor(() => expect(page.queryByRole('dialog', { name: 'Update Orbis on Attic?' })).toBeNull());
   expect(commands()).toEqual([]);
 });

@@ -276,9 +276,11 @@ it('says since when the other server is away, in both directions and after a res
   expect(await member.service.read(adminId, 'apps', {}, boss)).toMatchObject({ installed: [{}], offline: { since: now + 3 * minute } });
 
   peer = async () => Promise.reject(away());
-  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}], actions: [], offline: { since: now } });
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ installed: [{}], actions: [], offline: { since: now, quietFor: 0 } });
+  vi.setSystemTime(Date.now() + 3 * minute);
+  expect(await admin.service.read(memberId, 'apps')).toMatchObject({ offline: { since: now, quietFor: 3 * minute } });
   const restarted = server(roots[0] as string);
-  expect(await restarted.service.read(memberId, 'apps')).toEqual({ installed: [], addresses: {}, actions: [], offline: {} });
+  expect(await restarted.service.read(memberId, 'apps')).toEqual({ installed: [], addresses: {}, actions: [], offline: { quietFor: 0 } });
   peer = async () => Promise.reject(new ClusterNotCarriedOutException('Pair the servers again.', 'signature'));
   await expect(restarted.service.read(memberId, 'apps')).rejects.toThrow('Pair the servers again.');
 });

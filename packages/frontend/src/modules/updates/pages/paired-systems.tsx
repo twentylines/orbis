@@ -26,6 +26,23 @@ import { SystemUpdateActivity, SystemUpdateProgress } from './system-update-prog
 import { UpdateDownloadButton } from './update-download-button';
 import { type Elsewhere, listed, UpdateQuestion, waitsToo } from './update-question';
 
+const systemsName = 'orbis-server-systems-v1';
+/** What a server runs on cannot be read while its packages change or Orbis restarts there, so the last answer stays. */
+let knownSystems: Record<string, string> | undefined;
+export function rememberedSystem(id: string, name: string | undefined) {
+  try {
+    knownSystems ??= JSON.parse(localStorage.getItem(systemsName) ?? '{}') as Record<string, string>;
+    if (name && knownSystems[id] !== name) {
+      knownSystems[id] = name;
+      localStorage.setItem(systemsName, JSON.stringify(knownSystems));
+    }
+  } catch {
+    knownSystems ??= {};
+  }
+  const known = knownSystems[id];
+  return name || (typeof known === 'string' ? known : undefined);
+}
+
 type Work = { packages: PackageUpdateStatus; restart: ServerRestartStatus };
 type Review = { server: ClusterServer; review: PackageReview };
 type What = 'update' | 'setup' | 'restart';
@@ -145,7 +162,7 @@ export function usePairedSystems({ orbis }: Pick<PairedUpdates, 'orbis'>) {
                   : undefined));
     return {
       server,
-      os: inventory?.operatingSystem?.trim(),
+      os: rememberedSystem(server.id, inventory?.operatingSystem?.trim()),
       checkedAt: unchecked ? undefined : inventory?.checkedAt,
       unchecked,
       text,

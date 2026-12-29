@@ -121,6 +121,64 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
     translate 620ms var(--orbis-bounce) 60ms;
 }
 
+/* An Orbis update: the name and how far it is on one line, and the bar across the card below them. */
+.update-server-words .progress-number {
+  --digit: 20px;
+  vertical-align: top;
+}
+.update-server-way {
+  position: absolute;
+  inset: 25px 20px auto 84px;
+  opacity: 0;
+  pointer-events: none;
+}
+.server-card[data-chosen] .update-server-way {
+  opacity: 1;
+  transition: opacity 260ms ease 160ms;
+}
+.update-server-way > span {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  height: 26px;
+}
+.server-card .update-server-way small {
+  position: relative;
+  top: 1.5px;
+  color: var(--desktop-muted);
+  font-size: 0.875rem;
+  line-height: 26px;
+}
+.update-server-way b {
+  display: inline-flex;
+  font-size: 1.125rem;
+  font-weight: 650;
+  line-height: 26px;
+}
+.update-server-way b .progress-number {
+  --digit: 26px;
+}
+.update-server-way > i {
+  display: block;
+  height: 10px;
+  margin-top: 6px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--desktop-ink) 12%, transparent);
+}
+.update-server-way > i > i {
+  display: block;
+  min-width: 10px;
+  height: 100%;
+  border-radius: 5px;
+  background: var(--desktop-accent);
+  transition: width 700ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.server-card[data-chosen][data-way] .update-server-os {
+  opacity: 0;
+}
+
 /* A phone: the name and one line fit, the sum does not. */
 .server-cards[data-look="updates"][data-narrow] .update-server-sum {
   display: none;
@@ -133,6 +191,20 @@ body[data-has-orbis-theme] .server-cards[data-look="updates"]:not([data-scroll])
 }
 .server-cards[data-look="updates"][data-narrow] .server-card[data-chosen] .update-server-os {
   opacity: 0;
+}
+
+.server-cards[data-look="updates"][data-narrow] .server-card[data-chosen] .update-server-way {
+  inset: auto 16px 10px;
+}
+.server-cards[data-look="updates"][data-narrow] .update-server-way > span {
+  display: none;
+}
+.server-cards[data-look="updates"][data-narrow] .update-server-way > i {
+  height: 8px;
+  margin: 0;
+}
+.server-cards[data-look="updates"][data-narrow] .server-card[data-chosen][data-way] :is(.update-server-logo, .update-server-name) {
+  margin-block: -8px 8px;
 }
 
 /* The page of the chosen server comes in once it was chosen. */

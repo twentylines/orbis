@@ -32,7 +32,7 @@ export type ServerApps = {
   actions?: string[];
   omitted?: number;
   /** The server is away and this is the last known list. */
-  offline?: { since?: number };
+  offline?: { since?: number /** Milliseconds since the first question without an answer. */; quietFor?: number };
 };
 type Browser = {
   access: Pick<ReturnType<typeof usePlatformAccess>, 'restricted' | 'apps' | 'appsPending' | 'appsFailed' | 'status'>;

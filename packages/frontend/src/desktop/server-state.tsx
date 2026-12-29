@@ -1,8 +1,9 @@
-import { useQueries } from '@tanstack/react-query';
+import { type Query, useQueries } from '@tanstack/react-query';
 import { WrapWords } from '@/components/wrap-words/wrap-words';
 import { clusterRequest, useCluster, type ClusterServer } from './cluster';
 import { Button } from '@/components/ui/Button';
-import { serverAppsQuery, type ClusterServerApps } from './paired-apps';
+import { serverAppsQuery, type ClusterServerApps, type ServerApps } from './paired-apps';
+import type { DownloadProgress } from './download-progress';
 import { useWindowVisible } from './window-visibility';
 import '@/modules/app/components/app-status/app-status.css';
 import './server-state.css';
@@ -16,7 +17,7 @@ export type UpdateStatus = {
   coreState?: string;
   coreHealth?: string;
   reason?: string;
-  job?: { state: string; targetTag: string; message?: string };
+  job?: { id?: string; state: string; targetTag: string; message?: string; phase?: string | null; download?: DownloadProgress };
 };
 
 export const updateStatusQuery = ({ id: serverId, pairing }: ClusterServer) => ({
@@ -26,10 +27,18 @@ export const updateStatusQuery = ({ id: serverId, pairing }: ClusterServer) => (
   staleTime: 29_000,
   retry: false,
 });
-export const isUpdatingOrbis = (status?: { job?: { state: string } }) => ['running', 'recovering'].includes(status?.job?.state ?? '');
+export const isUpdatingOrbis = (status?: { job?: { state: string } }) => ['queued', 'running', 'recovering'].includes(status?.job?.state ?? '');
 
 /** An update restarts Orbis, so the server is quiet for some minutes. */
 const updateSilence = 15 * 60_000;
+/** A server that restarts or loses its network for a moment is not offline yet. */
+const patience = 2 * 60_000;
+type Away = { since?: number; quietFor?: number };
+export const isConnecting = (offline: Away | undefined) => (offline?.quietFor ?? patience) < patience;
+/** How soon to ask again. Whoever is waited for is asked more often. */
+export const appsPace = (offline: Away | undefined, usual = 30_000) => (isConnecting(offline) ? 5000 : usual);
+export const statusPace = ({ state }: { state: { data?: UpdateStatus; status: string; dataUpdatedAt: number } }) =>
+  isUpdatingOrbis(state.data) ? 4000 : state.status === 'error' && Date.now() - state.dataUpdatedAt < patience ? 5000 : 30_000;
 
 export function serverState({
   pending,
@@ -41,13 +50,14 @@ export function serverState({
 }: {
   pending?: boolean;
   failed?: boolean;
-  offline?: { since?: number };
+  offline?: Away;
   update?: { job?: { state: string } };
   updateReadAt?: number;
   now?: number;
 }): ServerState {
   const away = Boolean(offline || failed);
-  if (isUpdatingOrbis(update) && (!away || now - updateReadAt < updateSilence)) return { kind: 'updating', label: 'Updating' };
+  if (isUpdatingOrbis(update) && (!away || now - updateReadAt < updateSilence)) return { kind: 'updating', label: away ? 'Connecting' : 'Updating' };
+  if (away && (offline ? isConnecting(offline) : now - updateReadAt < patience)) return { kind: 'checking', label: 'Connecting' };
   if (offline?.since) {
     const since = new Date(offline.since);
     const today = new Date(now).toDateString() === since.toDateString();
@@ -64,13 +74,18 @@ export function useServerStates(servers: ClusterServer[]) {
   const visible = useWindowVisible();
   const admin = useCluster().data?.role === 'admin';
   const apps = useQueries({
-    queries: servers.map((server) => ({ ...serverAppsQuery(server), enabled: visible && !server.local, refetchInterval: 30_000, retry: 1 })),
+    queries: servers.map((server) => ({
+      ...serverAppsQuery(server),
+      enabled: visible && !server.local,
+      refetchInterval: ({ state }: Query<ServerApps>) => appsPace(state.data?.offline),
+      retry: 1,
+    })),
   });
   const updates = useQueries({
     queries: servers.map((server) => ({
       ...updateStatusQuery(server),
       enabled: visible && admin && !server.local,
-      refetchInterval: 30_000,
+      refetchInterval: statusPace,
     })),
   });
   return servers.map((server, index) =>
@@ -112,7 +127,7 @@ export function PairedServerNote({ list: { server, query, inventory, stale } }: 
           </strong>{' '}
           {state?.kind === 'updating'
             ? 'is updating Orbis.'
-            : `is ${state?.kind === 'offline' ? state.label.replace(/^O/, 'o') : 'offline'}. ${inventory ? 'You see its last known apps.' : 'Its apps appear here when it is back.'}`}
+            : `is ${state?.kind === 'offline' ? state.label.replace(/^O/, 'o') : 'connecting'}. ${inventory ? 'You see its last known apps.' : 'Its apps appear here when it is back.'}`}
         </p>
         <Button onClick={() => void query?.refetch()}>Retry</Button>
       </div>

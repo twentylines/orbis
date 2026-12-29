@@ -51,7 +51,7 @@ import { ChosenServer, serverParam, useCluster } from '@/desktop/cluster';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { pullAppStores } from '@/api-client';
 import { checkPairedServers } from './check-servers';
-import { PairedPackageReview, PairedSystemCard, usePairedSystems, usePairedSystemWork } from './paired-systems';
+import { PairedPackageReview, PairedSystemCard, rememberedSystem, usePairedSystems, usePairedSystemWork } from './paired-systems';
 import {
   PairedAppUpdateRow,
   PairedOrbisCard,
@@ -443,7 +443,7 @@ function UpdatesPage() {
     job?.state === 'interrupted';
   const packageStatusUnavailable = user.operator && (systemPackages.isError || packageJob.isError || systemPackages.data?.available === false);
   const packageInventory = user.operator && !systemPackages.isError && systemPackages.data?.available ? systemPackages.data : undefined;
-  const osName = systemPackages.data?.operatingSystem?.trim() ?? '';
+  const osName = rememberedSystem('', systemPackages.data?.operatingSystem?.trim()) ?? '';
   const refreshSupported = host.data?.capabilities?.includes('packages.refresh.v1') === true;
   const externalPackages = host.data?.capabilities?.includes('packages.external.v1') === true;
   const osChecking = refreshPackages.isPending || (packageJobBusy && latestPackageJob?.kind === 'refresh');
@@ -587,7 +587,7 @@ function UpdatesPage() {
   };
   const updatesByServer = new Map<string, ServerUpdates>([
     [localUpdates.id, localUpdates],
-    ...paired.orbis.map(({ server, state, ready, problem }, index): [string, ServerUpdates] => {
+    ...paired.orbis.map(({ server, state, ready, problem, way }, index): [string, ServerUpdates] => {
       const system = pairedSystems[index];
       const own = paired.apps.filter((entry) => entry.server.id === server.id);
       const working = system?.busy && !system.checking;
@@ -599,7 +599,8 @@ function UpdatesPage() {
           name: server.name,
           os: system?.os,
           state: state.kind !== 'online' ? state.kind : updating ? 'updating' : system?.checking ? 'checking' : 'online',
-          label: state.kind === 'offline' ? state.label : working ? system.text : undefined,
+          label: state.kind !== 'online' ? state.label : working ? system.text : undefined,
+          way,
           failed: Boolean(problem?.startsWith('The last update') || system?.failed),
           orbis: Number(ready),
           system: system?.count ?? 0,
@@ -767,7 +768,7 @@ function UpdatesPage() {
       render: () =>
         other ? (
           <PairedOrbisCard
-            key={other.server.id}
+            key={`orbis ${otherId}`}
             entry={other}
             pending={updatePairedOrbis.isPending}
             elsewhere={
@@ -1025,7 +1026,7 @@ function UpdatesPage() {
         notes ? (
           <div part="card" className="desktop-updates-card desktop-updates-release">
             <OrbisReleaseNotes
-              key={otherId}
+              key={`release ${otherId}`}
               latest={notes}
               installed={other ? other.version : build.data?.version}
               channel={other ? undefined : channels.data?.current}
@@ -1047,9 +1048,9 @@ function UpdatesPage() {
       Icon: IconServerCog,
       render: () =>
         other ? (
-          otherSystem && user.operator && other.state.kind === 'online' ? (
+          otherSystem && user.operator && (other.state.kind === 'online' || (other.state.kind !== 'offline' && otherSystem.os)) ? (
             <PairedSystemCard
-              key={other.server.id}
+              key={`system ${otherId}`}
               system={otherSystem}
               work={systemWork}
               elsewhere={{
@@ -1487,7 +1488,11 @@ function UpdatesPage() {
     sentinel: {
       Icon: IconShieldCheck,
       render: () => (
-        <SentinelStatus key={otherId} active={visible && inView('sentinel') && (!other || other.state.kind === 'online')} server={other?.server}>
+        <SentinelStatus
+          key={`sentinel ${otherId}`}
+          active={visible && inView('sentinel') && (!other || other.state.kind === 'online')}
+          server={other?.server}
+        >
           {other ? (
             other.connection ? (
               <div className="desktop-sentinel-connection">

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render } from '@testing-library/react';
+import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ClusterContext } from '@/desktop/cluster-context';
 import { type ServerUpdates, ThemedServerList, UpdateServers, whatWaits, whenChecked } from './update-servers';
@@ -67,6 +67,36 @@ it('says on every card what waits there', () => {
   expect(page.select).toHaveBeenLastCalledWith('Attic');
   fireEvent.keyDown(page.getByRole('radio', { name: /Library/ }), { key: 'ArrowLeft' });
   expect(page.select).toHaveBeenLastCalledWith('Loft');
+});
+
+it('counts an Orbis update up on the card, and stands full for a moment when the server is back', async () => {
+  const way = { at: 0.324, to: 0.324 };
+  const cards = (hades: Partial<ServerUpdates>) => (
+    <ClusterContext.Provider value={{ data: { servers: [] }, selectedId: 'Hades', select: vi.fn() } as never}>
+      <UpdateServers servers={[card('Library'), card('Hades', hades)]} checking={false} />
+    </ClusterContext.Provider>
+  );
+  const page = render(cards({ state: 'updating', label: 'Updating', way }));
+  const hades = () => page.getByRole('radio', { name: /Hades/ });
+  expect(hades().getAttribute('aria-label')).toBe('Hades, Updating, 32%');
+  page.rerender(cards({ state: 'updating', label: 'Connecting', way }));
+  expect(hades().getAttribute('aria-label')).toBe('Hades, Connecting, 32%');
+  page.rerender(cards({ state: 'checking', label: 'Connecting' }));
+  expect(hades().getAttribute('aria-label')).toBe('Hades, Connecting');
+  page.rerender(cards({ checkedAt: undefined }));
+  expect(hades().getAttribute('aria-label')).toBe('Hades, Updated, 100%');
+  await waitFor(() => expect(hades().getAttribute('aria-label')).toBe('Hades, Up to date'), { timeout: 3000 });
+});
+
+it('does not call a failed update done', () => {
+  const cards = (hades: Partial<ServerUpdates>) => (
+    <ClusterContext.Provider value={{ data: { servers: [] }, selectedId: 'Hades', select: vi.fn() } as never}>
+      <UpdateServers servers={[card('Library'), card('Hades', hades)]} checking={false} />
+    </ClusterContext.Provider>
+  );
+  const page = render(cards({ state: 'updating', way: { at: 0.9, to: 0.9 } }));
+  page.rerender(cards({ failed: true }));
+  expect(page.getByRole('radio', { name: /Hades/ }).getAttribute('aria-label')).toBe('Hades, Last update failed');
 });
 
 it('keeps the cards while it looks for updates, and shows none for a single server', () => {

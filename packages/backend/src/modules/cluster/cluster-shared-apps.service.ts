@@ -95,7 +95,13 @@ const address = {
   sslPort: port,
 };
 type Addresses = { internalIp?: string; port?: number; localDomain?: string; domain?: string; sslPort?: number };
-type Inventory = { installed: (typeof sharedApp.infer)[]; addresses: Addresses; actions?: string[]; omitted?: number; offline?: { since?: number } };
+type Inventory = {
+  installed: (typeof sharedApp.infer)[];
+  addresses: Addresses;
+  actions?: string[];
+  omitted?: number;
+  offline?: { since?: number; quietFor?: number };
+};
 type Share = { version: 1; installed: unknown[]; omitted: number; addresses: Addresses; privateAccess?: object };
 const savedSchema = type({ version: '1', pairing: 'string', at: 'number', hash: 'string', inventory: 'object', 'privateAccess?': 'object' });
 type Saved = Omit<typeof savedSchema.infer, 'inventory'> & { inventory: Inventory };
@@ -133,6 +139,8 @@ function readInventory(value: unknown): Inventory | undefined {
 export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
   private readonly paused = new Map<string, number>();
   private readonly seen = new Map<string, { at: number; inventory: Inventory }>();
+  /** When a server first did not answer, since it last did. */
+  private readonly quiet = new Map<string, number>();
   private received?: Promise<Saved | undefined>;
   private timer?: NodeJS.Timeout;
   private changes?: Subscription;
@@ -352,7 +360,7 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
       const saved = await this.current(state);
       if (!saved) throw new ServiceUnavailableException(`${state.admin.name} has not sent its apps yet. They appear here by themselves.`);
       const { actions: _, ...inventory } = saved.inventory;
-      return Math.abs(Date.now() - saved.at) > silence ? { ...inventory, offline: { since: saved.at } } : inventory;
+      return Math.abs(Date.now() - saved.at) > silence ? { ...inventory, offline: { since: saved.at, quietFor: Date.now() - saved.at } } : inventory;
     }
     if (!inCharge(state)) throw new ForbiddenException('Only the cluster admin server can control paired hosts.');
     const pairing = this.pairing(state, id);
@@ -362,12 +370,19 @@ export class ClusterSharedAppsService implements OnModuleInit, OnModuleDestroy {
       if (!inventory) throw new BadGatewayException('The paired server sent an app list that cannot be read. Update Orbis on it, then try again.');
       if (this.pairing(await this.state.read(), id) !== pairing) throw new NotFoundException('The pairing with this server changed.');
       this.seen.set(pairing, { at: Date.now(), inventory });
+      this.quiet.delete(pairing);
       return inventory;
     } catch (error) {
       const away = error instanceof ClusterNotCarriedOutException ? error.kind === 'unreachable' : error instanceof ServiceUnavailableException;
       if (!away || this.pairing(await this.state.read(), id) !== pairing) throw error;
       const last = this.seen.get(pairing);
-      return { ...(last?.inventory ?? { installed: [], addresses: {} }), actions: [], offline: last ? { since: last.at } : {} };
+      const since = this.quiet.get(pairing) ?? Date.now();
+      this.quiet.set(pairing, since);
+      return {
+        ...(last?.inventory ?? { installed: [], addresses: {} }),
+        actions: [],
+        offline: { ...(last && { since: last.at }), quietFor: Date.now() - since },
+      };
     }
   }
 

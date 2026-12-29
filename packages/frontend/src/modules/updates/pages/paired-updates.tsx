@@ -2,19 +2,23 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQueries, useQueryClient, type Query } from '@tanstack/react-query';
 import toast from 'react-hot-toast';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
+import { useCoast } from '@/components/recovery-progress/restore-flight';
 import { useAppContext } from '@/context/app-context';
 import { clusterRequest, useCluster, type ClusterServer } from '@/desktop/cluster';
 import { pairedIconUrl, pairedServers } from '@/desktop/cluster-data';
 import type { OrbisRelease } from '@/desktop/orbis-release';
 import { formatOrbisVersion, orbisName } from '@/desktop/orbis-version';
 import { serverAppsQuery, type ServerApps } from '@/desktop/paired-apps';
-import { isUpdatingOrbis, serverState, updateStatusQuery, type UpdateStatus } from '@/desktop/server-state';
+import { appsPace, isUpdatingOrbis, serverState, statusPace, updateStatusQuery } from '@/desktop/server-state';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { usePairedAppTask } from '@/modules/app/containers/app-actions/paired-app-actions';
 import { AppUpdateReview } from '@/modules/app/components/app-update-review/app-update-review';
+import { useThemed } from '@/modules/themes/theme-box';
 import { AppUpdateLine, versionsOf } from './app-update-line';
 import { UpdateDownloadButton } from './update-download-button';
 import { type Elsewhere, UpdateQuestion, waitsToo } from './update-question';
+import { type UpdateWay, updateWay } from './update-way';
 
 type InstalledApp = ServerApps['installed'][number];
 type Plan = { planId: string; targetTag: string };
@@ -55,7 +59,7 @@ export function usePairedUpdates() {
       ...serverAppsQuery(server),
       enabled: visible,
       refetchInterval: ({ state }: Query<ServerApps>) =>
-        state.data?.installed.some((item) => item.app.status === 'updating' || updatable(item)) ? 5000 : 30_000,
+        state.data?.installed.some((item) => item.app.status === 'updating' || updatable(item)) ? 5000 : appsPace(state.data?.offline),
       retry: false,
     })),
   });
@@ -63,7 +67,7 @@ export function usePairedUpdates() {
     queries: servers.map((server) => ({
       ...updateStatusQuery(server),
       enabled: visible,
-      refetchInterval: ({ state }: Query<UpdateStatus>) => (isUpdatingOrbis(state.data) ? 4000 : 30_000),
+      refetchInterval: statusPace,
     })),
   });
   const releases = useQueries({
@@ -115,13 +119,13 @@ export function usePairedUpdates() {
         status.imageMatches &&
         status.coreState === 'running' &&
         status.coreHealth === 'healthy' &&
-        !['running', 'recovering', 'interrupted'].includes(job?.state ?? ''),
+        !['queued', 'running', 'recovering', 'interrupted'].includes(job?.state ?? ''),
     );
     const ready = Boolean(fit && waiting?.imageManifestUrl && status?.currentTag === version);
     const problem =
       state.kind !== 'online'
         ? undefined
-        : job && !['complete', 'running', 'recovering'].includes(job.state)
+        : job && !['complete', 'queued', 'running', 'recovering'].includes(job.state)
           ? `The last update did not finish. ${job.message || job.state}`
           : waiting && !ready && !found?.isFetching
             ? status?.reason || 'This server can’t update itself right now'
@@ -137,6 +141,7 @@ export function usePairedUpdates() {
       fit,
       ready,
       job,
+      way: updateWay(state.kind === 'updating' ? job : undefined, state.label === 'Connecting'),
       problem,
       connection: status && (status.available ? 'System connected' : status.reason || 'System service disconnected.'),
     };
@@ -289,6 +294,10 @@ export function useUpdatePairedOrbis() {
   });
 }
 
+function ThemedWay({ way }: { way: UpdateWay }) {
+  return <RecoveryProgressBar label="Updating Orbis" percentage={Math.floor(useCoast(way.at, true, way.to) * 100)} />;
+}
+
 /** Orbis on another server, in the place where this page shows its own. */
 export function PairedOrbisCard({
   entry,
@@ -308,7 +317,8 @@ export function PairedOrbisCard({
   const { user } = useAppContext();
   const anchor = useRef<HTMLButtonElement>(null);
   const [asked, setAsked] = useState(false);
-  const { server, state, version, waiting, ready, job, problem } = entry;
+  const { server, state, version, waiting, ready, job, way, problem } = entry;
+  const themed = useThemed();
   const updating = state.kind === 'updating';
   const close = () => setAsked(false);
   return (
@@ -331,7 +341,7 @@ export function PairedOrbisCard({
           <div className="desktop-update-summary">
             <div aria-live="polite">
               {updating ? null : state.kind !== 'online' ? (
-                <p>{state.kind === 'offline' ? state.label : 'Checking…'}</p>
+                <p>{state.kind === 'offline' ? state.label : `${state.label}…`}</p>
               ) : waiting ? (
                 <p>
                   Update available <strong>{orbisName(waiting.tag)}</strong>
@@ -367,6 +377,7 @@ export function PairedOrbisCard({
         <section part="notice" className="desktop-update-job is-busy" aria-label="Orbis update status" aria-live="polite">
           <strong part="notice.title">Installing Orbis</strong>
           <span part="notice.text">{job?.message || `${server.name} comes back by itself.`}</span>
+          {themed && way ? <ThemedWay way={way} /> : null}
         </section>
       ) : null}
       {problem ? (
