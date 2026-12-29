@@ -36,7 +36,7 @@ function PowerButton({ id, name, worded, waking, woken }: { id: string; name: st
   };
   if (themed || worded)
     return woken ? null : (
-      <Button type="button" loading={waking} onClick={wake} aria-label={`Wake ${name}`}>
+      <Button type="button" loading={waking && !themed} disabled={waking} onClick={wake} aria-label={`Wake ${name}`}>
         Wake
       </Button>
     );

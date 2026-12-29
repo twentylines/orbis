@@ -124,6 +124,7 @@ test('a chosen look is there and saved at once, without a question', async () =>
   expect(await loader.wearLook(choice)).toBe(true);
   expect(sent).toEqual([{ url: '/api/themes/mine', body: { theme: 'hills', mode: null, scheme: null }, keepalive: true }]);
   expect(styles()).toEqual(['hills', 'hills']);
+  expect(document.documentElement.dataset.themeFrames).toBe('');
   expect(toastError).not.toHaveBeenCalled();
 });
 
@@ -246,6 +247,7 @@ test('the way back works in this tab even when the server does not answer', asyn
   await loader.returnToOrbis();
   expect(currentLook()).toBeNull();
   expect(styles()).toEqual([]);
+  expect(document.documentElement.dataset.themeFrames).toBeUndefined();
   expect(sessionStorage.getItem('orbis-look')).toBe('default');
   expect(said()).toContain('This tab shows the Orbis look.');
 });

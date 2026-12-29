@@ -274,6 +274,7 @@ export async function loadTheme(
   const decided = decidedBy(manifest, { css: files.css, scheme, windows });
   const decides = new Set(decided.parts);
   const dress = (target: Document) => {
+    target.documentElement.dataset.themeFrames = '';
     if (scheme) target.documentElement.dataset.themeScheme = scheme;
     else delete target.documentElement.dataset.themeScheme;
     return css.map((text) => {
@@ -353,6 +354,7 @@ export async function loadTheme(
       for (const sheet of sheets.splice(0)) sheet.remove();
       if (document.querySelector(`style[${themeStyleMark}]`)) return;
       delete document.documentElement.dataset.themeScheme;
+      delete document.documentElement.dataset.themeFrames;
     },
     async keep() {
       await whole;

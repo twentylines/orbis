@@ -197,3 +197,11 @@ body .server-cards[data-look="updates"] > .server-card[data-chosen] > .wake-serv
   flex: 1;
   min-width: 0;
 }
+.server-list-row:has(> .server-list-inline) {
+  align-items: center;
+  margin-bottom: 8px;
+}
+.server-list-row > .server-list-inline {
+  flex: 0 1 auto;
+  margin-bottom: 0;
+}

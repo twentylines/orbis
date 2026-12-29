@@ -70,7 +70,10 @@ it('is only there for an operator of a server in charge', () => {
 
 it('is an ordinary button in a theme', () => {
   themed.mockReturnValue(true);
-  expect(render(card(true)).getByRole('button', { name: 'Wake Attic' }).textContent).toBe('Wake');
+  const button = render(card(true)).getByRole('button', { name: 'Wake Attic' }) as HTMLButtonElement;
+  expect(button.textContent).toBe('Wake');
+  fireEvent.click(button);
+  expect([button.textContent, button.disabled]).toEqual(['Wake', true]);
 });
 
 it('follows a restart from the way down until the server is back', async () => {

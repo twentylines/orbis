@@ -946,6 +946,21 @@ html:not([data-orbis-tab-focus])
   ):focus-visible,
 [data-orbis-tab-ring]:focus-visible {
   outline: none !important;
+}
+/* A theme draws the frame of its own parts with shadows. */
+html:not([data-orbis-tab-focus])
+:is(
+  button,
+  a:is([href], [data-orbis-href]),
+  summary,
+  [role="button"],
+  [role="tab"],
+  [role="menuitem"],
+  [role="menuitemcheckbox"],
+  [role="menuitemradio"],
+  [role="switch"]
+):focus-visible:not([data-theme-frames] [part]),
+[data-orbis-tab-ring]:focus-visible:not([data-theme-frames] [part]) {
   box-shadow: none !important;
 }
 
