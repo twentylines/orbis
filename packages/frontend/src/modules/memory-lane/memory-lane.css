@@ -151,27 +151,18 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   height: var(--ml-h);
   overflow: hidden;
   border-radius: var(--ml-radius);
-  background: #0b0f0f;
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 50%),
-    0 10px 22px -10px rgb(0 0 0 / 75%),
-    0 46px 80px -34px rgb(0 0 0 / 92%);
   contain: layout paint;
   will-change: transform, opacity;
-  transition: box-shadow 140ms ease-out;
 }
 .ml-card::after {
   content: "";
   position: absolute;
   inset: 0;
-  z-index: 3;
+  z-index: 1;
   border-radius: inherit;
   box-shadow: inset 0 0 0 1px rgb(255 255 255 / 12%);
   pointer-events: none;
   transition: opacity 140ms ease-out;
-}
-.ml:is([data-entering], [data-leaving]) .ml-card[data-now] {
-  box-shadow: none;
 }
 .ml:is([data-entering], [data-leaving]) .ml-card[data-now]::after {
   opacity: 0;
@@ -196,7 +187,6 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
   position: absolute;
   inset: 0;
   z-index: 2;
-  border-radius: inherit;
   background: color-mix(in srgb, var(--ml-tint) 10%, #050808);
   opacity: 0;
   will-change: opacity;
@@ -259,10 +249,12 @@ html[data-ml-open] body > :not(#root, .ml, [data-rht-toaster]) {
 .ml[data-themed] .ml-cur-text {
   color: var(--ml-surface);
 }
-.ml[data-themed] :is(.ml-dim, .ml-s-wall::after) {
+.ml[data-themed] .ml-dim,
+.ml[data-themed] .ml-s-wall::after {
   background: var(--theme-background, var(--desktop-wallpaper-base));
 }
-.ml[data-themed] :is(.ml-rim, .ml-card::after) {
+.ml[data-themed] .ml-rim,
+.ml[data-themed] .ml-card::after {
   display: none;
 }
 .ml[data-themed] .ml-card {

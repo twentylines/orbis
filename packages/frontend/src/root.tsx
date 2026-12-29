@@ -32,6 +32,7 @@ import { hasDashboardSessionAuthorization } from './lib/dashboard-session-transp
 import { firstScreenBootstrap, settleFirstScreen } from './modules/themes/first-screen/first-screen';
 import { SessionCoverHost } from './modules/themes/session/session-cover-host';
 import { watchSuspension } from './lib/suspension';
+import { restoreFlies } from './components/recovery-progress/restore-hold';
 import { quietLinks } from './lib/quiet-links';
 import { loadOperationStatus } from './components/recovery-progress/operation-status';
 import { operationPrepaintBootstrap } from './components/recovery-progress/operation-continuity';
@@ -143,7 +144,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const appearanceRoot = typeof document === 'undefined' ? null : document.documentElement;
   useEffect(() => {
     const handlePreloadError = (event: Event) => {
-      if (shutdown || coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
+      if (shutdown || restoreFlies() || coreUpdateIsPending() || networkIsChanging() || navigator.onLine === false || openPages()) {
         // After a shutdown there is nothing to reload from. The update or network watcher owns the reload; offline and unretried failures reach their error boundary, and so does one beside other windows.
         return;
       }

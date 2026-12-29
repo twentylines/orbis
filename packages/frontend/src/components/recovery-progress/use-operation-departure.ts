@@ -12,10 +12,13 @@ import {
   type OperationContinuity,
   type OperationJob,
 } from './operation-continuity';
+import { useRestoreFlies } from './restore-hold';
 import { loadOperationStatus, operationAllowsDeparture, operationIsSafeTerminal } from './operation-status';
 
-export function useOperationDeparture(job: OperationJob | null | undefined, reconnecting: boolean, beforeReload?: (id: string) => void) {
+export function useOperationDeparture(given: OperationJob | null | undefined, reconnecting: boolean, beforeReload?: (id: string) => void) {
   const reduced = useReducedMotion();
+  // Memory Lane loads the page again itself, once somebody has seen how its restore ended.
+  const job = useRestoreFlies() ? null : given;
   const [departure, setDeparture] = useState<{ jobId: string; operation: OperationJob['operation']; savedAt: number } | null>(null);
   const [storageFailed, setStorageFailed] = useState(false);
   const reloaded = useRef(false);

@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ProgressNumber } from '@/components/progress-number/progress-number';
 import { Button } from '@/components/ui/Button';
 import type { Journey } from './journey';
@@ -26,6 +26,21 @@ type Props = {
   onArrive: () => void;
   onStay: () => void;
 };
+
+/** A server that stays silent this long may need somebody. */
+const PATIENCE = 90_000;
+function useLate(waiting: boolean) {
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = window.setTimeout(() => setLate(true), PATIENCE);
+    return () => {
+      window.clearTimeout(timer);
+      setLate(false);
+    };
+  }, [waiting]);
+  return late;
+}
 
 /** A restore, shown inside the front window of the lane as the flight back to its moment. */
 export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading, ready, pointer, onPass, onArrive, onStay }: Props) {
@@ -71,6 +86,7 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading
   const kept = restore?.safetyMoment ? stops.find((stop) => stop.kind === 'moment' && stop.moment.id === restore.safetyMoment) : undefined;
   const { stopping } = lane;
   const run = source.history?.run;
+  const late = useLate(lane.server?.away === true);
   const icon = target.app ? <img src={source.appIcon(target.app)} alt="" width={40} height={40} /> : null;
 
   const under = (shown: number) => {
@@ -95,7 +111,11 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading
             </span>
           </p>
           <p className="ml-facts" aria-live="polite">
-            {phase === 'saving' ? 'So you can return to the server as it is now.' : (restore?.message ?? 'Getting ready.')}
+            {phase === 'saving'
+              ? 'So you can return to the server as it is now.'
+              : late
+                ? 'Orbis has not answered yet.'
+                : (restore?.message ?? 'Getting ready.')}
           </p>
         </div>
         {phase === 'saving' ? (
@@ -106,7 +126,11 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, fading
           <Button type="button" data-cancel disabled={stopping.busy} onClick={() => void lane.cancelRestore()}>
             {stopping.busy ? 'Stopping…' : 'Cancel'}
           </Button>
-        ) : (
+        ) : late ? (
+          <Button asChild>
+            <a href="/recovery/">Open Sentinel</a>
+          </Button>
+        ) : lane.server ? null : (
           <Button type="button" onClick={onStay}>
             Hide
           </Button>

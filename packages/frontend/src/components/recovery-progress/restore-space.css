@@ -1,0 +1,68 @@
+.orbis-dialog-content.recovery-scene:has(> .restore-scene) {
+  --ml-tint: var(--desktop-preset-tint, #88aaa0);
+  background: #000;
+}
+.recovery-scene:has(> .restore-scene)::before {
+  background: none;
+}
+.recovery-scene[data-variant] .restore-scene {
+  width: min(100% - 48px, 1120px, (100svh - 260px) * 1.6);
+  gap: 6px;
+  max-height: none;
+  overflow: visible;
+}
+.restore-space {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1.6;
+  margin-bottom: 14px;
+}
+.restore-space > .ml-j-frame {
+  --ml-radius: 14px;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.orbis-dialog-content.recovery-scene[data-variant] .restore-scene .modal-title {
+  position: relative;
+  top: 0;
+  margin: 0;
+  color: #eef3f1;
+  font: 600 20px / 26px var(--orbis-font-ui, system-ui, sans-serif);
+  letter-spacing: 0;
+}
+.recovery-scene[data-variant] .restore-scene .restore-number {
+  display: inline-flex;
+  height: 26px;
+  color: #eef3f1;
+  font: 600 20px / 26px var(--orbis-font-ui, system-ui, sans-serif);
+}
+.recovery-scene[data-variant] .restore-scene .restore-number .progress-number {
+  --digit: 26px;
+}
+.restore-number u {
+  margin-inline-start: 1px;
+  color: rgb(238 243 241 / 64%);
+}
+.recovery-scene[data-variant] .restore-scene :is(output, p) {
+  color: rgb(238 243 241 / 64%);
+  font: 400 14px / 20px var(--orbis-font-ui, system-ui, sans-serif);
+}
+.recovery-scene[data-variant] .restore-scene .recovery-scene-actions {
+  margin-top: 10px;
+}
+.restore-line {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+@media (max-width: 600px) {
+  .recovery-scene[data-variant] .restore-scene {
+    width: calc(100% - 32px);
+  }
+  .restore-space {
+    aspect-ratio: 0.82;
+    max-height: calc(100svh - 240px);
+  }
+}

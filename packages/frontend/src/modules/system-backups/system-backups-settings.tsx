@@ -1077,6 +1077,7 @@ export function SystemBackupsSettings({
     >
       <RecoveryScene
         open={showRestoreScene || showImportScene}
+        {...(showRestoreScene && { variant: 'restore' as const })}
         title={showRestoreScene ? (sceneRestore?.title ?? 'Restoring') : 'Preparing backup'}
         status={sceneStatus}
         detail={sceneDetail}

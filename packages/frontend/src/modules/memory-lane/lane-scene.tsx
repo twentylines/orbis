@@ -3,6 +3,7 @@ import { lazy, memo, Suspense, useCallback, useEffect, useLayoutEffect, useMemo,
 import { ErrorBoundary } from 'react-error-boundary';
 import { DropdownMenuBoundary } from '@/components/ui/DropdownMenu/DropdownMenu';
 import { useReducedMotion } from '@/desktop/motion-preferences';
+import { leaveForGood } from '@/lib/departure';
 import { Spring, frameSeconds, smooth } from '@/desktop/spring';
 import { flickTarget, keyTarget, passing, wheelTravel, type Stop } from './lane-model';
 import { MEMORY_LANE } from './memory-lane-name';
@@ -63,13 +64,19 @@ function measure(vw: number, vh: number) {
 }
 
 const HomeStage = lazy(() => import('./home-stage').then(({ HomeStage }) => ({ default: HomeStage })));
-const BEHIND = 3;
-const AHEAD = 7;
+const BEHIND = 2;
+const AHEAD = 5;
+/** How far away moments fade, and where nothing is left of them. */
+const FADES = 3.4;
+const GONE = 5;
 /** Every travel in the lane uses this one spring, so taps, held keys, wheel and flicks blend into each other. */
 const TRAVEL = 240;
 const OPEN: [number, number] = [240, 29];
 /** The page and its copy in the lane never look exactly the same, so one fades over the other where they meet. */
 const SWAP_MS = 140;
+/** A browser drops the picture of a page nobody can see, so the page is there, almost invisible, before it comes back. */
+const REPAINT_MS = 70;
+const BARELY = 0.01;
 
 /** A spring drawn as a CSS easing, for what the browser plays by itself: the desktop shrinking into the lane, panels and steps. */
 function springEasing(stiffness: number, damping: number, most = Number.POSITIVE_INFINITY, rest = 0.0015): [string, number] {
@@ -350,14 +357,14 @@ export function LaneScene({ lane }: LaneSceneProps) {
         past.current.set(card, pass.past);
         if (pass.late) passes = true;
         const { depth } = pass;
-        if (pass.past >= 1 || depth > 6.5) {
+        if (pass.past >= 1 || depth > GONE) {
           if (card.style.visibility !== 'hidden') card.style.visibility = 'hidden';
           continue;
         }
         if (card.style.visibility) card.style.visibility = '';
         let opacity = 1;
         if (pass.past > 0) opacity = (1 - pass.past) ** 2;
-        else if (depth > 4.9) opacity = Math.max(0, 1 - (depth - 4.9) / 1.6);
+        else if (depth > FADES) opacity = Math.max(0, 1 - (depth - FADES) / (GONE - FADES));
         const z = (pass.late * geo.P * 2.2 - depth * (depth < 0 ? geo.P * 2.2 : geo.G)) * e;
         card.style.transform = Math.abs(z) < 0.01 ? '' : `translate3d(0, 0, ${z.toFixed(2)}px)`;
         card.style.opacity = opacity >= 0.999 ? '' : opacity.toFixed(3);
@@ -365,7 +372,11 @@ export function LaneScene({ lane }: LaneSceneProps) {
         const dim = card.children[1] as HTMLElement | undefined;
         const rim = card.children[2] as HTMLElement | undefined;
         if (dim) dim.style.opacity = (far <= 0.001 ? 0 : Math.min(0.66, 0.05 + far * 0.12)).toFixed(3);
-        if (rim) rim.style.opacity = Math.max(0, 1 - Math.abs(depth) * 2.2).toFixed(3);
+        if (rim) {
+          const lit = Math.max(0, 1 - Math.abs(depth) * 2.2);
+          rim.style.visibility = lit > 0 ? '' : 'hidden';
+          rim.style.opacity = lit.toFixed(3);
+        }
       }
       if (stage.current) stage.current.style.opacity = d > 0 ? (1 - smooth(0.25, 0.6, d)).toFixed(3) : '';
       const chrome = d > 0 ? (1 - smooth(0, 0.35, d)).toFixed(3) : '';
@@ -583,11 +594,12 @@ export function LaneScene({ lane }: LaneSceneProps) {
         grow = lift;
         grow.reverse();
       } else {
-        wait = SWAP_MS;
+        wait = REPAINT_MS + SWAP_MS;
         app.classList.add('ml-lift');
         grow = app.animate([{ transform: frontTransform(geo) }, { transform: 'none' }], { duration, delay: wait, easing, fill: 'both' });
-        const swap = app.animate([{ opacity: motion.current.swap ? getComputedStyle(app).opacity : 0 }, { opacity: 1 }], {
+        const swap = app.animate([{ opacity: Math.max(BARELY, motion.current.swap ? Number(getComputedStyle(app).opacity) : 0) }, { opacity: 1 }], {
           duration: SWAP_MS,
+          delay: REPAINT_MS,
           fill: 'both',
         });
         for (const animation of motion.current.held) animation.cancel();
@@ -651,12 +663,45 @@ export function LaneScene({ lane }: LaneSceneProps) {
     kick();
   }, [stops, index, trackHeight, render, kick]);
 
+  // Another Orbis is running now, so the page is loaded again. The restored Home fills the screen until it is there.
+  const reopen = useCallback(() => {
+    const element = root.current;
+    if (motion.current.leaving || !element) return;
+    motion.current.leaving = true;
+    const open = () => {
+      leaveForGood();
+      window.location.replace('/');
+    };
+    const frame = element.querySelector<HTMLElement>('.ml-j-frame');
+    if (reducedRef.current || !frame || laneRef.current.journey?.phase !== 'arrived') return open();
+    const { left, top, k } = geometryRef.current;
+    const [easing, duration] = springEasing(...OPEN, 1, 0.0003);
+    element.dataset.leaving = '';
+    for (const part of element.querySelectorAll('.ml-head, .ml-rail, .ml-j-strip'))
+      part.animate([{ opacity: getComputedStyle(part).opacity }, { opacity: 0 }], { duration: 160, fill: 'both' });
+    frame.style.transformOrigin = '0 0';
+    frame
+      .animate([{ transform: 'none' }, { transform: `translate(${-left}px, ${-top}px) scale(${1 / k})`, borderRadius: '0' }], {
+        duration,
+        easing,
+        fill: 'both',
+      })
+      .finished.then(open, open);
+  }, []);
+  const whole = lane.server !== null;
+  const over = lane.server?.over === true;
+  useEffect(() => {
+    if (over) reopen();
+  }, [over, reopen]);
+
   const leaveFlight = useCallback(() => {
-    const { journey: flown, stopAdding } = laneRef.current;
-    if (flown?.phase === 'saving') void stopAdding();
+    const { journey: flown, stopAdding, server } = laneRef.current;
+    if (server) {
+      if (flown?.phase === 'arrived' || flown?.phase === 'failed') reopen();
+    } else if (flown?.phase === 'saving') void stopAdding();
     else if (flown?.phase === 'arrived') leave();
     else stay();
-  }, [leave, stay]);
+  }, [leave, stay, reopen]);
 
   // ---------- input ----------
   useEffect(() => {
@@ -1192,8 +1237,8 @@ export function LaneScene({ lane }: LaneSceneProps) {
               ready={() => !motion.current.entering && motion.current.dive.value < 0.01}
               pointer={() => [motion.current.pointer.cx, motion.current.pointer.cy]}
               onPass={onPass}
-              onArrive={leave}
-              onStay={stay}
+              onArrive={whole ? reopen : leave}
+              onStay={whole ? reopen : stay}
             />
           ) : null}
         </div>

@@ -23,6 +23,8 @@ export function stripCopy(copy: HTMLElement) {
   for (const node of copy.querySelectorAll('script, iframe, video')) node.remove();
   for (const node of copy.querySelectorAll('[id]')) node.removeAttribute('id');
   for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
+  for (const node of copy.querySelectorAll<HTMLElement>('[style*="translate3d"]'))
+    node.style.transform = node.style.transform.replace(/translate3d\(([^,()]+), ([^,()]+), 0(?:px)?\)/g, 'translate($1, $2)');
   copy.removeAttribute('id');
 }
 

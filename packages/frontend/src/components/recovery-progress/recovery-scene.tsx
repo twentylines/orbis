@@ -1,14 +1,23 @@
-import { useId, type ReactNode } from 'react';
+import { Suspense, useId, type ReactNode } from 'react';
+import { ErrorBoundary } from 'react-error-boundary';
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/Dialog/Dialog';
 import { useReducedMotion, useReducedTransparency } from '@/desktop/motion-preferences';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useCovered } from '@/modules/themes/session/session-cover';
 import { OrbisLogo } from '@/components/orbis-logo/orbis-logo';
+import { useRestoreFlies } from './restore-hold';
 import { RecoveryProgressBar } from './recovery-progress';
 import { formationProgress } from '@/components/startup/dot-formation';
+import { createLazy } from '@/lib/lazy-component';
 import { ThemeBox, useThemed } from '@/modules/themes/theme-box';
 import '@/components/startup/orbit-sky.css';
 import './recovery-scene.css';
+
+const restoreSpace = createLazy(
+  () => import('./restore-space'),
+  (module) => module.RestoreSpace,
+);
+const RestoreSpace = restoreSpace.Component;
 
 export function RecoverySpace() {
   const clouds = useId();
@@ -44,7 +53,7 @@ export function RecoveryScene({
   stages,
   active,
   departing = false,
-  variant = 'restore',
+  variant: given,
   indicator = 'progress',
   mark,
   actions,
@@ -65,10 +74,14 @@ export function RecoveryScene({
   actions?: ReactNode;
 }) {
   const visible = useWindowVisible();
-  const covered = useCovered();
+  const [covered, flying] = [useCovered(), useRestoreFlies()];
+  const shown = open && !covered && !flying;
   const solid = useReducedTransparency();
   const reduced = useReducedMotion();
   const themed = useThemed() && !mark;
+  const variant = given ?? 'restore';
+  // A restore looks like the travel in Memory Lane, wherever it is seen.
+  const travels = given === 'restore' && !mark && (active || progress !== undefined);
   const updating = variant === 'update' || variant === 'downgrade';
   const percentage = formationProgress(progress);
   const explanation = detail ? (
@@ -90,7 +103,7 @@ export function RecoveryScene({
   } as const;
   if (themed)
     return (
-      <Dialog open={open && !covered} onOpenChange={() => undefined}>
+      <Dialog open={shown} onOpenChange={() => undefined}>
         <DialogContent {...holdOpen} aria-describedby={undefined} className="theme-box-scene">
           <DialogTitle className="visually-hidden">{title}</DialogTitle>
           <ThemeBox title={title} text={[status?.replace(/\.$/, ''), detail].filter(Boolean).join('. ')}>
@@ -103,6 +116,15 @@ export function RecoveryScene({
         </DialogContent>
       </Dialog>
     );
+  const holds = {
+    ...holdOpen,
+    className: 'recovery-scene',
+    'data-solid': solid || undefined,
+    'data-visible': visible,
+    'data-reduced': Boolean(reduced),
+    'data-indicator': indicator,
+    'data-departing': departing || undefined,
+  };
   const readout = (
     <>
       {status ? (
@@ -115,31 +137,45 @@ export function RecoveryScene({
       {updating && explanation}
     </>
   );
+  const plain = (
+    <>
+      <RecoverySpace />
+      <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>
+        {mark ?? <OrbisLogo part="shutdown.icon" size={84} plain />}
+        <DialogTitle>{title}</DialogTitle>
+        <DialogDescription part={undefined} className="visually-hidden">
+          Recovery status
+        </DialogDescription>
+        {updating && !progressContent ? <div className="recovery-update-readout">{readout}</div> : readout}
+        {progressContent}
+        {actions ? <div className="recovery-scene-actions">{actions}</div> : null}
+      </div>
+    </>
+  );
   return (
-    <Dialog open={open && !covered} onOpenChange={() => undefined}>
+    <Dialog open={shown} onOpenChange={() => undefined}>
       <DialogContent
-        {...holdOpen}
-        className="recovery-scene"
-        data-solid={solid || undefined}
-        data-visible={visible}
-        data-reduced={Boolean(reduced)}
+        {...holds}
         data-variant={variant}
-        data-indicator={indicator}
-        data-departing={departing || undefined}
         data-footer={Boolean(stages) || undefined}
         onOpenAutoFocus={mark ? (event) => event.preventDefault() : undefined}
       >
-        <RecoverySpace />
-        <div className="recovery-scene-content" data-wake={mark ? '' : undefined}>
-          {mark ?? <OrbisLogo part="shutdown.icon" size={84} plain />}
-          <DialogTitle>{title}</DialogTitle>
-          <DialogDescription part={undefined} className="visually-hidden">
-            Recovery status
-          </DialogDescription>
-          {updating && !progressContent ? <div className="recovery-update-readout">{readout}</div> : readout}
-          {progressContent}
-          {actions ? <div className="recovery-scene-actions">{actions}</div> : null}
-        </div>
+        {travels ? (
+          <ErrorBoundary fallback={plain}>
+            <Suspense fallback={<DialogTitle className="visually-hidden">{title}</DialogTitle>}>
+              <RestoreSpace
+                label={title}
+                progress={progress}
+                active={active}
+                heading={<DialogTitle>{title}</DialogTitle>}
+                text={(active && detail) || status || detail}
+                actions={actions}
+              />
+            </Suspense>
+          </ErrorBoundary>
+        ) : (
+          plain
+        )}
         {stages}
       </DialogContent>
     </Dialog>

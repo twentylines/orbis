@@ -17,6 +17,7 @@ vi.mock('./recovery-scene', () => ({
 vi.mock('@/modules/system-reset/system-reset', () => ({ SystemResetWizard: () => null }));
 vi.mock('@/lib/departure', () => ({ leaveForGood: () => left() }));
 
+const { holdRestoreFlight } = await import('./restore-hold');
 const { OperationBoundary } = await import('./operation-boundary');
 const left = vi.fn();
 const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
@@ -155,7 +156,7 @@ test.each(unreadable)('a restore that unpacks while Orbis works is waited for: %
   remember('running');
   await open(120_000);
   expect(scene?.open).toBe(true);
-  expect(scene).toMatchObject({ title: 'Restoring', status: 'Restoring your server', detail: 'Unpacking the backup.', progress: 40 });
+  expect(scene).toMatchObject({ title: 'Restoring', status: 'Restoring your server', detail: 'Unpacking the backup.', progress: 27 });
   expect(screen.queryByRole('button')).toBeNull();
   expect(left).not.toHaveBeenCalled();
   expect(marker()).not.toBeNull();
@@ -315,4 +316,27 @@ test('a failed update says why, and Orbis can be opened when it works', async ()
   await act(async () => screen.getByRole('button', { name: 'Continue' }).click());
   expect(left).toHaveBeenCalledTimes(1);
   expect(marker()).toBeNull();
+});
+
+test('a restore that Memory Lane shows covers nothing, reloads nothing and keeps the page behind it', async () => {
+  armStartedOperation(id, 'restore', sessionStorage);
+  restore = () => Response.json(record('running'));
+  let land: () => void = () => {};
+  act(() => {
+    land = holdRestoreFlight();
+  });
+  await open(3000);
+  restore = () => new Response(null, { status: 502 });
+  healthy = false;
+  await wait(20_000);
+  expect(dashboard()).toBe(true);
+  expect(scene?.open).toBe(false);
+  restore = () => Response.json(record('succeeded'));
+  healthy = true;
+  await wait(8000);
+  expect(left).not.toHaveBeenCalled();
+  expect(marker()).not.toBeNull();
+  act(land);
+  await wait(8000);
+  expect(left).toHaveBeenCalledTimes(1);
 });

@@ -102,9 +102,11 @@ it('shrinks the page over a lane that is dark from the start, and fades it over 
 
   fireEvent.keyDown(document, { key: 'Escape' });
   const [grow, back] = of(app()).slice(2);
-  expect(back?.frames).toEqual([{ opacity: 0 }, { opacity: 1 }]);
+  // The browser needs a moment to paint a page nobody could see.
+  expect(back?.frames).toEqual([{ opacity: 0.01 }, { opacity: 1 }]);
+  expect(back?.options.delay).toBeGreaterThan(0);
   expect(grow && moves(grow)).toBe(true);
-  expect(grow?.options.delay).toBe(back?.options.duration);
+  expect(grow?.options.delay).toBe(Number(back?.options.delay) + Number(back?.options.duration));
   expect(of(document.querySelector('.ml-space[aria-hidden]'))).toEqual([]);
 });
 
@@ -146,7 +148,7 @@ it('goes on from the fade it interrupts, and keeps the copy away from the keyboa
   await vi.waitFor(() => expect(of(app())).toHaveLength(2));
   app().style.opacity = '0.8';
   fireEvent.keyDown(document, { key: 'Escape' });
-  expect(of(app())[3]?.frames).toEqual([{ opacity: '0.8' }, { opacity: 1 }]);
+  expect(of(app())[3]?.frames).toEqual([{ opacity: 0.8 }, { opacity: 1 }]);
   root.render(null);
   await vi.waitFor(() => expect(document.querySelector('.ml')).toBeNull());
   of(app())[2]?.end();

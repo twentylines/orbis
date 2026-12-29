@@ -74,6 +74,7 @@ import { holdFirstScreen, tellFirstScreen } from '@/modules/themes/first-screen/
 import { useThemed } from '@/modules/themes/theme-box';
 import { rememberArrival, useSessionCover, type CoverState } from '@/modules/themes/session/session-cover';
 import { restorePresentation } from './restore-presentation';
+import { useRestoreFlies } from './restore-hold';
 import {
   confirmResetSnapshot,
   clientStatusHintEvent,
@@ -82,7 +83,7 @@ import {
   loadOperationStatus,
   operationAllowsDeparture,
   operationBootIsReady,
-  operationControllerReady,
+  controllerIsReady,
   operationIsWaiting,
   readOperationStatus,
   operationShowsContent,
@@ -150,19 +151,6 @@ async function readCoreStatus(signal: AbortSignal) {
     throw new Error('Operation status is unavailable.');
   return { status, buildTag: typeof build?.version === 'string' ? build.version : undefined };
 }
-async function normalControllerReady(signal: AbortSignal) {
-  try {
-    const response = await dashboardFetch('/api/health', {
-      credentials: 'same-origin',
-      cache: 'no-store',
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(2500)]),
-    });
-    return response.ok && operationControllerReady(await response.json());
-  } catch {
-    return false;
-  }
-}
 function sameOperationSnapshot(a: OperationSnapshot | null, b: OperationSnapshot | null) {
   if (a === b) return true;
   if (!a || !b) return false;
@@ -193,6 +181,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   }, []);
   const released = useRef(false);
   const visible = useWindowVisible();
+  // Memory Lane follows a restore it shows, with everything of this page still behind it.
+  const flying = useRestoreFlies();
   const resetPhase = useSyncExternalStore(subscribeResetStartup, readResetStartupPhase, resetStartupPhaseServerSnapshot);
   const [snapshot, setSnapshot] = useState<OperationSnapshot | null>(null);
   const [job, setJob] = useState<RestoreJob | null>(null);
@@ -356,7 +346,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
     },
   );
   useEffect(() => {
-    if (!visible || replaced) return;
+    if (!visible || replaced || flying) return;
     let current = true;
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -445,7 +435,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             !(reported && coreJobIsActive(result.data.status.job)) &&
             submissionHadItsChance(resumedSubmission) &&
             operationAllowsDeparture(shared) &&
-            (await normalControllerReady(controller.signal));
+            (await controllerIsReady(controller.signal));
           if (over) {
             shared = await loadOperationStatus(true);
             over = operationAllowsDeparture(shared);
@@ -612,7 +602,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
           if (next.state === 'idle' && watch && ['ready', 'returned'].includes(watch.phase)) {
             next = await loadOperationStatus(true);
             if (!current) return;
-            if (operationAllowsDeparture(next) && !(await normalControllerReady(controller.signal))) {
+            if (operationAllowsDeparture(next) && !(await controllerIsReady(controller.signal))) {
               next = { state: 'checking', supported: true, unavailable: true };
             }
             if (!current) return;
@@ -633,7 +623,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             coreRef.current = watch;
             setCore(watch);
             let needsSignIn =
-              error instanceof OperationSessionUnavailable && operationAllowsDeparture(next) && (await normalControllerReady(controller.signal));
+              error instanceof OperationSessionUnavailable && operationAllowsDeparture(next) && (await controllerIsReady(controller.signal));
             if (needsSignIn) {
               next = await loadOperationStatus(true);
               needsSignIn = operationAllowsDeparture(next);
@@ -648,9 +638,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       }
       if (!current) return;
       const ready =
-        (nothingToFollow || unknown || cannotTell || failed) &&
-        operationAllowsDeparture(authority) &&
-        (await normalControllerReady(controller.signal));
+        (nothingToFollow || unknown || cannotTell || failed) && operationAllowsDeparture(authority) && (await controllerIsReady(controller.signal));
       if (!current) return;
       unknownSince.current = ready && unknown ? (unknownSince.current ?? performance.now()) : null;
       if (ready && (nothingToFollow || performance.now() - (unknownSince.current ?? Number.POSITIVE_INFINITY) >= unknownPatience)) {
@@ -683,7 +671,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [visible, attempt, resumedSubmission, replaced, openOrbis]);
+  }, [visible, attempt, resumedSubmission, replaced, flying, openOrbis]);
   useEffect(() => {
     const refresh = () => {
       if (document.visibilityState !== 'hidden') setAttempt((previous) => previous + 1);
@@ -785,7 +773,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   );
   const showChildren =
     !replaced &&
-    ((signInRequired && authRoute && snapshot && operationAllowsDeparture(snapshot)) ||
+    (flying ||
+      (signInRequired && authRoute && snapshot && operationAllowsDeparture(snapshot)) ||
       (!signInRequired && operationShowsContent(snapshot, authRoute, matchingTerminal && !bootReady, continuity.departing)));
   const server = (held ? null : snapshot) ?? { state: 'checking' as const, supported: true };
   const waiting = operationIsWaiting(server);
@@ -820,6 +809,8 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
   const coreStage = corePhase ? coreUpdateTitle(corePhase, core?.operation) : undefined;
   const reconnecting = core ? core.phase !== 'failed' && core.progressUnavailable === true : waiting;
   const unreadable = useUnreadableAddress();
+  /** Orbis is away because of a restore this page knows. */
+  const replacing = reconnecting && !core && !pendingPreparation && activeKind === 'restore';
   const newAddress = held && !core && !pendingPreparation ? unreadable : null;
   const overdue = useOverdue(reconnecting || Boolean(checkingSubmission), followingUpdate ? updatePatience : outagePatience);
   const doubtful = useOverdue(unsure, outagePatience);
@@ -872,7 +863,13 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
         : preparingUpdateDetail;
   } else if (reconnecting) {
     progressStatus = core && !download ? coreStage : undefined;
-    progressDetail = core ? undefined : held ? 'Orbis will continue where you left off.' : 'Orbis will reload automatically.';
+    progressDetail = core
+      ? undefined
+      : replacing
+        ? 'Restarting Orbis.'
+        : held
+          ? 'Orbis will continue where you left off.'
+          : 'Orbis will reload automatically.';
   }
   if (overdue) progressDetail = 'This is taking longer than usual.';
   if (doubtful) {
@@ -898,7 +895,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
               : 'Restoring');
   const resetting =
     resetPhase === 'accepted' || (resetPhase === 'handoff' && observedReset.current) || resetSceneVisible(snapshot, observedReset.current);
-  const sceneOpen = Boolean(pendingPreparation) || held || (!showChildren && !checkingArrival && snapshot !== null);
+  const sceneOpen = !flying && (Boolean(pendingPreparation) || held || (!showChildren && !checkingArrival && snapshot !== null));
   const undone = core?.phase === 'recovering' || core?.phase === 'returned';
   // Whenever somebody has to read or decide something, the screen of Orbis stands alone.
   const cover: CoverState | null =
@@ -1006,19 +1003,29 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
       {showChildren || checkingArrival || pendingScene ? (
         <OperationStartupContext.Provider value={observed.current ? operation.current : null}>
           <StartupBoundary pendingScene={pendingScene} verifiedArrival={Boolean(verifiedArrival && showChildren)}>
-            <WindowVisibilityContext.Provider value={!held}>{showChildren ? children : null}</WindowVisibilityContext.Provider>
+            <WindowVisibilityContext.Provider value={!held || flying}>{showChildren ? children : null}</WindowVisibilityContext.Provider>
           </StartupBoundary>
         </OperationStartupContext.Provider>
       ) : null}
       <RecoveryScene
         open={sceneOpen}
         title={
-          pendingPreparation ? orbisUpdateHeading(pendingPreparation.targetTag) : reconnecting && !core && !doubtful ? 'Reconnecting to Orbis' : title
+          pendingPreparation
+            ? orbisUpdateHeading(pendingPreparation.targetTag)
+            : replacing
+              ? 'Restoring'
+              : reconnecting && !core && !doubtful
+                ? 'Reconnecting to Orbis'
+                : title
         }
         status={progressStatus}
-        variant={reconnecting && !core && !pendingPreparation ? 'restart' : kind}
+        variant={reconnecting && !core && !pendingPreparation && !replacing ? 'restart' : kind}
         detail={progressDetail}
-        progress={!waiting && kind === 'restore' ? (restoration?.progress ?? server.progress) : undefined}
+        progress={
+          !waiting && kind === 'restore'
+            ? (restoration?.progress ?? (job?.status === 'running' ? restorePresentation(job, false).progress : server.progress))
+            : undefined
+        }
         stages={
           kind !== 'restore' && !interrupted && !refused ? (
             <UpdateStages phase={pendingPreparation ? 'preparing' : (core?.phase ?? server.stage ?? 'preparing')} />
@@ -1080,7 +1087,7 @@ export function OperationBoundary({ children }: { children: ReactNode }) {
             </>
           ) : kind === 'restore' && job ? (
             <>
-              {job.canCancel ? (
+              {job.canCancel && !reconnecting ? (
                 <Button
                   variant="outline"
                   onClick={() => {

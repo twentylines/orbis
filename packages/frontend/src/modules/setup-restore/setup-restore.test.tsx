@@ -14,6 +14,13 @@ const asked: { action: string; body: Record<string, unknown> }[] = [];
 
 beforeEach(() => {
   sessionStorage.clear();
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      disconnect() {}
+    },
+  );
   asked.length = 0;
   Object.assign(answers, {
     find: { folders: ['/mnt/usb/orbis-history'] },

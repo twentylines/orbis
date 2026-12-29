@@ -143,6 +143,7 @@ export function SetupRestoreSteps({ onActivityChange, back }: Props) {
     <div className="setup-restore">
       <RecoveryScene
         open={working || departure.departing}
+        variant="restore"
         title={scene?.title ?? 'Restoring'}
         status={scene?.status ?? 'Starting'}
         detail={scene?.detail}

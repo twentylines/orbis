@@ -1,4 +1,5 @@
 import { currentLook } from '@/modules/themes/active-look';
+import { restoreFlies } from '@/components/recovery-progress/restore-hold';
 import { leaveForGood } from './departure';
 
 // Only a response from this dashboard can switch a tab to the power screen.
@@ -21,7 +22,7 @@ export function openSuspensionScreen() {
 }
 
 export function observeSuspension(response: Response) {
-  if (navigating || response.redirected || !response.url || typeof window === 'undefined') return;
+  if (navigating || restoreFlies() || response.redirected || !response.url || typeof window === 'undefined') return;
   if (!response.url.startsWith(`${window.location.origin}/api/`)) return;
   if (response.status !== 503 || response.headers.get('X-Orbis-Suspended') !== '1') {
     if (response.ok) lastResponse = Date.now();

@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCoast, useServerRestore } from '@/components/recovery-progress/restore-flight';
+import { holdRestoreFlight } from '@/components/recovery-progress/restore-hold';
 import { Spring } from '@/desktop/spring';
+import { useLook } from '@/modules/themes/active-look';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, type AccountProblem } from '../system-backups/backup-account-fields';
 import type { HistoryCheck } from '../history/history-api';
@@ -17,7 +20,7 @@ import {
   type Stop,
   type Target,
 } from './lane-model';
-import { journeyOf, runningTarget } from './journey';
+import { coasts, followed, journeyOf, runningTarget } from './journey';
 import type { LaneSource } from './lane-source';
 import { markRestoreSeen } from './restore-notice';
 
@@ -274,7 +277,7 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
   }, [stopAdding]);
 
   const restore = source.history?.restore ?? null;
-  const ownRestore =
+  const known =
     sheet?.step === 'started' &&
     restore &&
     restore.moment === sheet.target.moment &&
@@ -282,7 +285,18 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     restore.path === sheet.target.path
       ? restore
       : null;
-  const journey = useMemo(() => journeyOf(sheet, stops, ownRestore), [sheet, stops, ownRestore]);
+  // Orbis itself is replaced here, so the lane stays until it is back. A theme shows its own screens meanwhile.
+  const themed = Boolean(useLook()?.theme);
+  const server = !themed && sheet?.target.app === null && (sheet.step === 'going' || sheet.step === 'started');
+  useLayoutEffect(() => (server ? holdRestoreFlight() : undefined), [server]);
+  const serverId = useRef<string | null>(null);
+  serverId.current = server ? (known?.id ?? serverId.current) : null;
+  const news = useServerRestore(serverId.current);
+  const away = news?.away === true;
+  const ownRestore = useMemo(() => (server ? followed(known, news) : known), [server, known, news]);
+  const flown = useMemo(() => journeyOf(sheet, stops, ownRestore), [sheet, stops, ownRestore]);
+  const progress = useCoast(flown?.progress ?? 0, server && coasts(ownRestore, away));
+  const journey = useMemo(() => (flown && progress > flown.progress ? { ...flown, progress } : flown), [flown, progress]);
   const finished = ownRestore && ownRestore.status !== 'running' ? ownRestore.id : null;
   useEffect(() => {
     if (!finished) return;
@@ -351,6 +365,8 @@ export function useMemoryLane(source: LaneSource, options: { app?: string | null
     restore: ownRestore,
     /** The put back as a flight, once it was confirmed. A look without one shows the sheet instead. */
     journey,
+    /** The whole server is being replaced: whether it is silent, and whether nothing is known of it any more. */
+    server: server ? { away, over: news?.over === true } : null,
     cancelRestore,
     /** Stopping a put back: busy, whether it needs the password typed again, and why it did not stop. */
     stopping,

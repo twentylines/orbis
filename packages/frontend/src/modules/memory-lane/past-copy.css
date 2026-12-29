@@ -21,31 +21,53 @@
   height: 100%;
   min-height: 0;
 }
-:is(.ml-home-stage, .ml-past-copy) :is(*, *::before, *::after) {
+:is(.ml-home-stage, .ml-past-copy) *,
+:is(.ml-home-stage, .ml-past-copy) *::before,
+:is(.ml-home-stage, .ml-past-copy) *::after {
   animation: none !important;
   transition: none !important;
+}
+/* A desktop is one picture here. Every part that asks for its own layer costs graphics memory, and a browser that runs out leaves parts unpainted. */
+.ml-now-copy .desktop *,
+.ml-now-copy .desktop *::before,
+.ml-now-copy .desktop *::after {
+  will-change: auto !important;
+  backface-visibility: visible !important;
+}
+.ml-now-copy .desktop .desktop-system-bar {
+  position: relative;
+  top: 0;
+}
+.ml-now-copy .desktop :is(.desktop-route-surface, .workspace-widget-material)::after {
+  transform: none !important;
 }
 .ml-past-copy[data-waiting] > .desktop > :not(.desktop-wallpaper-layer) {
   visibility: hidden;
 }
 /* Many of these lie behind each other, so their glass is painted once and never samples what is behind it. */
-.ml-past-copy .desktop :is(*, *::before, *::after) {
+.ml-past-copy .desktop *,
+.ml-past-copy .desktop *::before,
+.ml-past-copy .desktop *::after {
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }
-.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass) {
+.ml-now-copy .desktop :is(.desktop-system-bar, .desktop-system-material, .desktop-dock, .desktop-dock-glass) {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+.ml-now-copy .desktop :is(.desktop-system-material, .desktop-dock-glass) {
   overflow: visible;
   background: var(--desktop-wallpaper-base);
   mask-image: linear-gradient(black, black);
 }
-.ml-past-copy .desktop :is(.desktop-system-material, .desktop-dock-glass)::before {
+.ml-now-copy .desktop :is(.desktop-system-material, .desktop-dock-glass)::before {
   content: "";
   position: fixed;
   inset: 0;
   background: var(--orbis-wallpaper-image, none) var(--orbis-wallpaper-position, 50% 0%) / var(--orbis-wallpaper-fit, cover) no-repeat;
   filter: blur(24px) brightness(var(--orbis-bar-brightness, 0.46));
 }
-.ml-past-copy .desktop-dock-glass::after {
+.ml-now-copy .desktop-dock-glass::after {
   content: "";
   position: absolute;
   inset: 0;

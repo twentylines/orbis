@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
+import { holdRestoreFlight } from '@/components/recovery-progress/restore-hold';
 import { observeSuspension, openSuspensionScreen, watchSuspension } from './suspension';
 
 const origin = 'https://orbis.test';
@@ -102,4 +103,13 @@ test('Sentinel stays open while Orbis sleeps, unless it was the one asked to sus
   expect(replace).not.toHaveBeenCalled();
   openSuspensionScreen();
   expect(replace).toHaveBeenCalledExactlyOnceWith('/');
+});
+
+test('a restore that Memory Lane shows is not taken for a suspended server', () => {
+  const land = holdRestoreFlight();
+  observeSuspension(response());
+  expect(replace).not.toHaveBeenCalled();
+  land();
+  observeSuspension(response());
+  expect(replace).toHaveBeenCalledOnce();
 });

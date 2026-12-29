@@ -1,3 +1,4 @@
+import { travelled } from '@/modules/memory-lane/journey';
 import type { RestoreJob } from '@/modules/system-backups/contracts';
 
 const stages: Record<string, string> = {
@@ -16,7 +17,7 @@ export function restorePresentation(job: RestoreJob, reconnecting: boolean) {
   if (job.status === 'succeeded') return { title: 'Restore complete', status: 'Your server is ready', detail: undefined, progress: 100, active };
   if (job.status === 'rolled-back')
     return { title: 'Previous state restored', status: 'Your previous state has been restored', detail: job.message, progress: 100, active };
-  const progress = job.percent === null ? undefined : Math.min(99, Math.floor(job.percent));
+  const progress = job.percent === null ? undefined : Math.min(99, Math.floor(travelled({ ...job, step: job.stage }) * 100));
   return { title: 'Restoring', status: stages[job.stage] ?? 'Restoring your server', detail: undefined, progress, active };
 }
 

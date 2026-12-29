@@ -1,4 +1,5 @@
 import type { HistoryMoment } from '../history/history-api';
+import type { ServerRestore } from '@/components/recovery-progress/restore-flight';
 import type { History, PutBack, Restore, Stop, Target } from './lane-model';
 
 /**
@@ -32,6 +33,28 @@ export function travelled(restore: Pick<Restore, 'status' | 'step' | 'percent'> 
   const leg = restore.step ? LEGS[restore.step] : undefined;
   return leg ? leg[0] + (leg[1] - leg[0]) * part : part * 0.98;
 }
+
+/** Steps the server counts. In the others it says nothing until they are done. */
+const COUNTED = ['prepare', 'open'];
+/** What the lane knows of a restore of the whole server, although Orbis itself is away for most of it. */
+export function followed(known: Restore | null, seen: ServerRestore | null): Restore | null {
+  if (!known || !seen) return known && { ...known, ...(known.status === 'succeeded' && { status: 'running' as const, step: 'check' }) };
+  const { status, percent, canCancel, undoing, away } = seen;
+  const step = seen.step ?? known.step;
+  const message = away ? 'Restarting Orbis.' : seen.message || known.message;
+  return {
+    ...known,
+    status,
+    percent,
+    canCancel: canCancel && !away,
+    undoing: undoing || (away && known.undoing === true),
+    message,
+    ...(step && { step }),
+  };
+}
+/** Whether the flight goes on by itself, because nobody says how far the server is. */
+export const coasts = (restore: Restore | null, away: boolean) =>
+  restore?.status === 'running' && restore.undoing !== true && (away || !COUNTED.includes(restore.step ?? 'open'));
 
 export function journeyOf(sheet: PutBack | null, stops: readonly Stop[], restore: Restore | null): Journey | null {
   if (!sheet) return null;

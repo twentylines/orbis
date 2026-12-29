@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import type { History, PutBack, Restore, Stop } from './lane-model';
-import { awaited, journeyOf, runningTarget, travelled } from './journey';
+import type { ServerRestore } from '@/components/recovery-progress/restore-flight';
+import { awaited, coasts, followed, journeyOf, runningTarget, travelled } from './journey';
 
 const stop = (id: string) => ({ kind: 'moment', moment: { id, at: 1 } }) as unknown as Stop;
 const stops = [{ kind: 'now' } as unknown as Stop, stop('a'), stop('b'), stop('c')];
@@ -53,4 +54,26 @@ test('a restore that already runs is found again, a finished one is not', () => 
   expect(runningTarget({ restore: restore({ app: 'immich:store' } as Partial<Restore>) } as History)).toEqual({ moment: 'c', app: 'immich:store' });
   expect(runningTarget({ restore: restore({ status: 'succeeded' }) } as History)).toBeNull();
   expect(runningTarget(undefined)).toBeNull();
+});
+
+describe('a restore of the whole server', () => {
+  const seen = (over: object = {}) =>
+    ({ status: 'running', message: '', percent: null, canCancel: true, undoing: false, away: false, over: false, ...over }) as ServerRestore;
+  test('is only over once the server is ready again', () => {
+    expect(followed(null, seen())).toBeNull();
+    expect(followed(restore({ status: 'succeeded' }), null)).toMatchObject({ status: 'running', step: 'check' });
+    expect(followed(restore({ status: 'succeeded' }), seen({ status: 'succeeded' }))?.status).toBe('succeeded');
+  });
+  test('says that Orbis restarts, cannot be stopped then, and stays at the step it was in', () => {
+    const away = followed(restore({ step: 'replace', message: 'Replacing the data' }), seen({ away: true }));
+    expect(away).toMatchObject({ message: 'Restarting Orbis.', canCancel: false, step: 'replace' });
+  });
+  test('goes on by itself only where nobody counts', () => {
+    expect(coasts(restore({ step: 'open' }), false)).toBe(false);
+    expect(coasts(restore({ step: 'open' }), true)).toBe(true);
+    expect(coasts(restore({ step: 'replace' }), false)).toBe(true);
+    expect(coasts(restore({ step: 'replace', undoing: true }), true)).toBe(false);
+    expect(coasts(restore({ status: 'succeeded', step: 'replace' }), false)).toBe(false);
+    expect(coasts(null, true)).toBe(false);
+  });
 });

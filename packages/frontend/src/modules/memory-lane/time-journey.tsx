@@ -178,8 +178,9 @@ export function TimeJourney(props: Props) {
     const newer = times[Math.floor(passing)] ?? 0;
     const instant = mix(newer, times[Math.ceil(passing)] ?? newer, passing % 1);
     const leavingNow = s.left < 1 && start === 'moment';
-    if (s.left > 0.45) say.current(longDate(instant), at);
-    words.current?.toggleAttribute('data-on', s.left > 0.45 && s.land < 0.12);
+    const dated = times.length > 0 && s.left > 0.45;
+    if (dated) say.current(longDate(instant), at);
+    words.current?.toggleAttribute('data-on', dated && s.land < 0.12);
     live.current.onPass(leavingNow ? mix(to, passing, smooth(0.02, 0.62, s.left)) : passing);
     setShown(Math.round(p * 100));
     const down = s.land > (still ? 0.99 : 0.84);

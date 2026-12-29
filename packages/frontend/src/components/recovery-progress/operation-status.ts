@@ -120,6 +120,20 @@ export function operationControllerReady(value: unknown) {
   const health = value as { status?: unknown; maintenance?: unknown; details?: { queue?: { status?: unknown } } };
   return health.status === 'ok' && health.maintenance !== true && health.details?.queue?.status === 'up';
 }
+export async function controllerIsReady(signal?: AbortSignal) {
+  try {
+    const patience = AbortSignal.timeout(2500);
+    const response = await dashboardFetch('/api/health', {
+      credentials: 'same-origin',
+      cache: 'no-store',
+      redirect: 'error',
+      signal: signal ? AbortSignal.any([signal, patience]) : patience,
+    });
+    return response.ok && operationControllerReady(await response.json());
+  } catch {
+    return false;
+  }
+}
 export function operationIsSafeTerminal(job: { operation: string; status: string; needsRecovery: boolean }) {
   return !job.needsRecovery && (job.status === 'succeeded' || (job.status === 'returned' && ['update', 'downgrade'].includes(job.operation)));
 }

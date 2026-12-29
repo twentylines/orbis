@@ -1,4 +1,5 @@
 import { RecoveryScene } from '@/components/recovery-progress/recovery-scene';
+import { operationContinuityStorage, readOperationContinuity } from '@/components/recovery-progress/operation-continuity';
 import { WakeButton } from '@/components/recovery-progress/wake-button';
 import { orbisUpdateHeading } from '@/desktop/orbis-version';
 import { coreJobIsActive, coreUpdatePhaseMessage, type CoreUpdateStatus } from '@/desktop/core-update-state';
@@ -17,6 +18,7 @@ const openSentinel = (
 );
 const loadAgain = () => window.location.reload();
 const patience = 8000;
+const restorePatience = 90_000;
 const drawTime = 1500;
 const wakePatience = 20_000;
 
@@ -39,11 +41,16 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
     undress?.();
     setPlain(true);
   };
+  // This tab watched a restore, and Orbis is only away until that is done.
+  const [restoring] = useState(() => {
+    const storage = operationContinuityStorage();
+    return storage !== null && readOperationContinuity(storage)?.operation === 'restore';
+  });
   const [waited, setWaited] = useState(false);
   useEffect(() => {
-    const timer = setTimeout(() => setWaited(true), patience);
+    const timer = setTimeout(() => setWaited(true), restoring ? restorePatience : patience);
     return () => clearTimeout(timer);
-  }, []);
+  }, [restoring]);
   const health = useQuery({
     queryKey: ['standby-health'],
     queryFn: ({ signal }) => orbisAnswers(signal),
@@ -86,7 +93,7 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
     : stuck
       ? 'This is taking longer than usual. Your apps are still running.'
       : 'Your apps are still running.';
-  const asleep = Boolean((suspended || (slept && !stopped)) && !updating);
+  const asleep = Boolean((suspended || (slept && !stopped)) && !updating && (!restoring || waited));
   const known = status.data !== undefined;
   useEffect(() => {
     if (known && !plain) noteAsleep(asleep);
@@ -107,7 +114,7 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
   }, [health.data, reload, slept, updating]);
   const waitTitle = updating ? orbisUpdateHeading(updating.targetTag) : 'Reconnecting to Orbis';
   const waitDetail = (updating && coreUpdatePhaseMessage(updating.phase)) || 'Orbis will reload automatically.';
-  const unsure = !updating && (stopped || waited);
+  const unsure = !updating && ((stopped && !restoring) || waited);
   const press = () => {
     if (!wake.isPending) wake.mutate();
   };
@@ -156,5 +163,7 @@ export function SentinelStandby({ reload = loadAgain, undress }: { reload?: () =
         actions={stuck ? openSentinel : null}
       />
     );
+  if (restoring && !updating)
+    return <RecoveryScene title="Restoring" detail="Restarting Orbis." variant="restore" active actions={unsure ? openSentinel : null} />;
   return <RecoveryScene title={waitTitle} detail={waitDetail} variant="restart" active actions={unsure ? openSentinel : null} />;
 }
