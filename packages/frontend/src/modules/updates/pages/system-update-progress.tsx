@@ -1,3 +1,5 @@
+import { useLook } from '@/modules/themes/active-look';
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { motion, useIsPresent } from 'framer-motion';
 import { useId, useRef, useState } from 'react';
@@ -42,6 +44,7 @@ export function SystemUpdateActivity({ job }: { job: PackageJob }) {
 }
 
 export function SystemUpdateProgress({ job }: { job: PackageJob }) {
+  const themed = Boolean(useLook()?.theme);
   const [expanded, setExpanded] = useState(false);
   const outputId = useId();
   const toggle = useRef<HTMLButtonElement>(null);
@@ -164,7 +167,7 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
         <>
           {busy ? (
             <div className="host-job-summary">
-              <strong part="notice.title" aria-live="polite">
+              <strong part="notice.title" className={themed ? undefined : 'work-wait'} aria-live="polite">
                 {title}
               </strong>
               {!checking && job.operationCount !== undefined && job.operationCount > 0 ? (
@@ -184,7 +187,9 @@ export function SystemUpdateProgress({ job }: { job: PackageJob }) {
                 View live output
                 <IconChevronDown part="button.icon" className="update-disclosure" aria-hidden="true" size={16} />
               </button>
-              <progress part="progress" aria-label={title} />
+              <WorkProgress label={title} value={undefined}>
+                <progress part="progress" aria-label={title} />
+              </WorkProgress>
               {detail && detail !== title ? (
                 <span part="notice.text" className="host-job-detail">
                   {detail}

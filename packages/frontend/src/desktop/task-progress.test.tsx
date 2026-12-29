@@ -36,7 +36,7 @@ test('the same server phase reaches the dock and Task Centre without fabricating
   );
   expect(markup).toContain('Downloading images');
   expect(markup.match(/Downloading images/g)).toHaveLength(1);
-  expect(markup).not.toContain('%');
+  expect(markup).not.toContain('work-number');
 });
 
 test.each(['starting', 'recovering'] as const)('backup %s reports restoration in both task surfaces', (phase) => {

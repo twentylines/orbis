@@ -95,6 +95,9 @@ pub struct Backup {
     pub owner: u64,
     pub state: State,
     pub step: String,
+    /// The app being saved now.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub app: Option<String>,
     pub created: u64,
     pub changed: u64,
     #[serde(default)]
@@ -1667,6 +1670,7 @@ impl Worker<'_> {
             _ => self.check(&store, &mut backup, &key),
         };
         backup.drop_copies();
+        backup.app = None;
         match &result {
             Ok(()) => {
                 backup.state = State::Ready;

@@ -1,3 +1,5 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
+import { useLook } from '@/modules/themes/active-look';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { useReducedMotion } from '@/desktop/motion-preferences';
 import { formatBackupBytes, progressPercent } from '@/modules/system-backups/format-backup';
@@ -43,6 +45,23 @@ export function RecoveryProgressBar({ label, percentage, variant = 'bar' }: { la
 export function RecoveryProgress({ label, completed = 0, total = null, settled = false, unit = 'bytes' }: Props) {
   const percentage = progressPercent(completed, total, settled);
   const reduced = useReducedMotion();
+  const themed = Boolean(useLook()?.theme);
+  const amount =
+    total !== null && unit === 'bytes' ? (
+      <small>
+        {formatBackupBytes(completed)} of {formatBackupBytes(total)}
+      </small>
+    ) : null;
+  if (!themed)
+    return (
+      <div className="recovery-progress recovery-progress-number" data-known={percentage !== undefined}>
+        <WorkProgress label={label} value={percentage} />
+        <span className={percentage === undefined && !settled ? 'work-wait' : undefined}>
+          <span>{label}</span>
+          {amount}
+        </span>
+      </div>
+    );
   return (
     <div className="recovery-progress" data-reduced={Boolean(reduced)} data-active={!settled} data-known={percentage !== undefined}>
       <div className="recovery-progress-heading">
@@ -50,11 +69,7 @@ export function RecoveryProgress({ label, completed = 0, total = null, settled =
         <span>{percentage === undefined ? 'Working…' : `${percentage}%`}</span>
       </div>
       <RecoveryProgressBar label={label} percentage={percentage} />
-      {total !== null && unit === 'bytes' ? (
-        <small>
-          {formatBackupBytes(completed)} of {formatBackupBytes(total)}
-        </small>
-      ) : null}
+      {amount}
     </div>
   );
 }

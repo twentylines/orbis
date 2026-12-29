@@ -5,6 +5,16 @@
   min-width: 0;
   gap: 10px;
 }
+.recovery-progress-number {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.recovery-progress-number > :last-child {
+  display: grid;
+  min-width: 0;
+  line-height: 1.5;
+}
 .recovery-progress-heading {
   display: flex;
   align-items: center;
@@ -21,6 +31,10 @@
 .update-download-progress > small {
   text-align: center;
   display: block;
+}
+.update-download-progress > .work-number {
+  justify-self: center;
+  font-size: 40px;
 }
 
 .recovery-progress progress,

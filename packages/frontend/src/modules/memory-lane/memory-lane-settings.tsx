@@ -1,6 +1,6 @@
 import './memory-lane-settings.css';
 import { IconAlertTriangle, IconChevronRight, IconClock, IconDeviceFloppy, IconKey, IconLock, IconServer, IconX } from '@tabler/icons-react';
-import { useId, useReducer, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useId, useReducer, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
 import { useAppContext } from '@/context/app-context';
 import { Dialog, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
@@ -12,6 +12,7 @@ import { Switch } from '@/components/ui/Switch/Switch';
 import { TimeField, useTimeField } from '@/components/ui/TimeField/TimeField';
 import { useWindowVisible } from '@/desktop/window-visibility';
 import { copyText } from '@/lib/clipboard';
+import { useLook } from '@/modules/themes/active-look';
 import type { BackupCredentials } from '../system-backups/backup-api';
 import { accountProblem, BackupAccountFields, type AccountProblem } from '../system-backups/backup-account-fields';
 import { readRecoveryKey, type HistorySchedule, type HistorySnapshot } from '../history/history-api';
@@ -19,6 +20,7 @@ import { useHistory, useHistoryActions } from '../history/use-history';
 import { useMemoryLaneOpener } from './enter-memory-lane';
 import { acceptsSameDisk, sameDisk, shapeOf, type SameDisk, type SameDiskEvent } from './lane-model';
 import { ago, dayLabel, nextLabel, recoveryKeyText, restoreSubject, scheduleLabel, serverClock, size, time, whyLabel } from './lane-words';
+import { MemoryLaneCard, type Tone } from './memory-lane-card';
 import { MemoryLaneTile } from './memory-lane-icon';
 import { MEMORY_LANE } from './memory-lane-name';
 import { useOrbisLaneSource } from './orbis-lane-source';
@@ -26,8 +28,16 @@ import { markRestoreSeen, restoreSeen } from './restore-notice';
 
 type History = Extract<HistorySnapshot, { available: true }>;
 type Fold = 'schedule' | 'place' | 'key' | 'stop';
-type Tone = 'danger' | 'warning' | undefined;
-type Status = { tone: Tone; text: string; tail?: string; value?: string; action?: { label: string; run: () => void } };
+type Status = {
+  tone: Tone;
+  title: string;
+  line?: string;
+  text: string;
+  tail?: string | undefined;
+  more?: string | undefined;
+  value?: string | undefined;
+  action?: { label: string; run: () => void };
+};
 
 const PREVIEW = 5;
 const weekdays = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
@@ -69,6 +79,31 @@ function placeLabel(history: History) {
   return `Backup disk${free}`;
 }
 
+/** The same place, as a short value and what it is. */
+function placeFact({ place }: History) {
+  const free = place.freeBytes === null ? null : `${size(place.freeBytes)} free`;
+  const name = place.folder ? (place.sameDisk ? 'Same disk as Orbis' : 'Backup disk') : 'Next to Orbis';
+  if (place.folder && place.state === 'away') return { value: 'Away', label: 'Backup disk' };
+  if (place.folder && place.state === 'wrong') return { value: 'Wrong disk', label: 'Backup disk' };
+  if (place.folder && place.state === 'full') return { value: 'Full', label: 'Backup disk' };
+  return free ? { value: free, label: name } : { value: name, label: 'Backups' };
+}
+
+/** The moments that arrived while the page was open. */
+function useArrived(ids: string[] | undefined) {
+  const known = useRef<Set<string> | null>(null);
+  const [arrived, setArrived] = useState<ReadonlySet<string>>(new Set());
+  const key = ids?.join(' ');
+  useEffect(() => {
+    if (key === undefined) return;
+    const ids = key.split(' ');
+    const before = known.current;
+    known.current = new Set(ids);
+    if (before) setArrived(new Set(ids.filter((id) => !before.has(id))));
+  }, [key]);
+  return arrived;
+}
+
 /** The Memory Lane page in Settings: how the history is doing, the newest moments, and its settings. */
 export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const visible = useWindowVisible();
@@ -76,6 +111,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   const query = useHistory(visible && operator);
   const actions = useHistoryActions();
   const source = useOrbisLaneSource(visible);
+  const themed = Boolean(useLook()?.theme);
   const { open, lane } = useMemoryLaneOpener(source);
   const [fold, setFold] = useState<Fold | null>(null);
   const [feedback, setFeedback] = useState<string | null>(null);
@@ -101,23 +137,34 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   };
 
   const status = ((): Status => {
-    if (query.isPending) return { tone: undefined, text: 'Reading the history…' };
-    if (query.error) return { tone: 'danger', text: query.error.message, action: { label: 'Try again', run: () => void query.refetch() } };
-    if (!history) return { tone: undefined, text: 'This server runs an older Orbis without Memory Lane. Update Orbis to use it.' };
-    if (feedback) return { tone: 'danger', text: feedback };
+    if (query.isPending) return { tone: undefined, title: '', text: 'Reading the history…' };
+    if (query.error)
+      return { tone: 'danger', title: 'Not available', text: query.error.message, action: { label: 'Try again', run: () => void query.refetch() } };
+    if (!history)
+      return { tone: undefined, title: 'Not available', text: 'This server runs an older Orbis without Memory Lane. Update Orbis to use it.' };
+    if (feedback) return { tone: 'danger', title: 'That did not work', text: feedback };
     const { restore, run, place, moments } = history;
     const subject = restoreSubject(source.appName, restore?.app, restore?.path);
     if (history.locked)
-      return { tone: 'warning', text: 'Locked. It needs its recovery key.', action: { label: 'Unlock', run: () => setFold('key') } };
+      return {
+        tone: 'warning',
+        title: 'Locked',
+        line: 'It needs its recovery key.',
+        text: 'Locked. It needs its recovery key.',
+        action: { label: 'Unlock', run: () => setFold('key') },
+      };
     if (place.state === 'wrong')
       return {
         tone: 'warning',
+        title: 'Wrong disk',
         text: 'Another history is on the backup disk. Choose another folder.',
         action: { label: 'Choose folder', run: () => setFold('place') },
       };
     if (place.state === 'full')
       return {
         tone: 'warning',
+        title: 'Disk full',
+        line: 'New moments cannot be added.',
         text: 'The backup disk is full. New moments cannot be added.',
         action: { label: 'Choose folder', run: () => setFold('place') },
       };
@@ -125,6 +172,8 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
       const good = moments.find((moment) => moment.whole && moment.apps.every(({ complete }) => complete));
       return {
         tone: 'danger',
+        title: 'Backup failed',
+        line: run.message,
         text: `Last backup failed: ${run.message}`,
         tail: good ? ` · last good ${dayLabel(good.at).toLowerCase()} ${time(good.at)}` : undefined,
         action: { label: 'Try again', run: backUp },
@@ -133,13 +182,15 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (place.state === 'away')
       return {
         tone: 'warning',
+        title: 'Disk away',
         text: history.problem ?? 'The backup disk is away. New moments wait until it is back.',
         action: { label: 'Choose folder', run: () => setFold('place') },
       };
-    if (history.problem) return { tone: 'warning', text: history.problem };
+    if (history.problem) return { tone: 'warning', title: 'Needs attention', text: history.problem };
     if (run?.status === 'running')
       return {
         tone: undefined,
+        title: 'Starting',
         text: run.message ? `Backing up · ${run.message.replace(/\.$/, '')}` : 'Backing up',
         value: run.percent === null ? undefined : `${run.percent}%`,
         action: { label: 'Cancel', run: () => cancel(run.id) },
@@ -147,14 +198,31 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
     if (restore?.status === 'running')
       return {
         tone: undefined,
+        title: 'Starting',
         text: `Restoring ${subject ?? 'the server'}`,
         value: restore.percent === null ? undefined : `${restore.percent}%`,
         action: restore.canCancel ? { label: 'Cancel', run: () => stopRestore(restore.id) } : undefined,
       };
-    if (history.keySaved === false) return { tone: undefined, text: 'The recovery key is not saved yet.' };
     const last = moments[0];
-    if (!last) return { tone: undefined, text: place.folder ? 'Nothing saved on this disk yet' : 'Nothing saved yet' };
-    return { tone: undefined, text: `Safe · last moment ${ago(last.at)}`, tail: history.next ? ` · next ${nextLabel(history.next)}` : undefined };
+    const when = last ? ago(last.at) : 'no backup yet';
+    const title = when.charAt(0).toUpperCase() + when.slice(1);
+    if (history.keySaved === false) return { tone: undefined, title, text: 'The recovery key is not saved yet.' };
+    const next = history.next ? nextLabel(history.next) : undefined;
+    if (!last)
+      return {
+        tone: undefined,
+        title,
+        line: next ? `First one ${next}` : place.folder ? undefined : 'Saves your apps, their data and your Home',
+        text: place.folder ? 'Nothing saved on this disk yet' : 'Nothing saved yet',
+      };
+    return {
+      tone: undefined,
+      title,
+      line: 'Last backup',
+      more: next && `next ${next}`,
+      text: `Safe · last moment ${when}`,
+      tail: next && ` · next ${next}`,
+    };
   })();
 
   const undone =
@@ -193,84 +261,144 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
   );
 
   const moments = history?.moments ?? [];
+  const arrived = useArrived(history?.moments.slice(0, PREVIEW).map(({ id }) => id));
+  const amberPlace = ['wrong', 'full'].includes(history?.place.state ?? '') || (Boolean(history?.place.folder) && history?.place.sameDisk === true);
+  const placeIcon = history?.place.folder ? IconDeviceFloppy : IconServer;
+  const fact = (id: Fold, value: string, label: string, Icon: typeof IconClock, amber = false) => (
+    <button type="button" className="mlc-fact" data-tone={amber ? 'amber' : undefined} aria-haspopup="dialog" onClick={() => setFold(id)}>
+      <Icon size={20} aria-hidden="true" />
+      <b>{value}</b>
+      <span>{label}</span>
+    </button>
+  );
+  const place = history ? placeFact(history) : null;
+  const main = status.action ?? (history && !busy ? { label: actions.add.isPending ? 'Starting…' : 'Back up now', run: backUp } : null);
+  const quiet = Boolean(status.action) && !status.tone;
+  const result = undone ? (
+    <div className="mls-row mls-result">
+      <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" />
+      <p>
+        {restoreSubject(source.appName, undone.app, undone.path) ?? 'The server'} was not restored. {undone.message}
+      </p>
+      <button type="button" className="mls-link" onClick={() => open(undone.app, null, undone.moment)}>
+        Choose another
+      </button>
+      <button type="button" className="mls-dismiss" aria-label="Dismiss" onClick={() => stopped(undone.id)}>
+        <IconX size={16} aria-hidden="true" />
+      </button>
+    </div>
+  ) : null;
   if (!operator) return null;
   return (
     <div className="mls">
-      <section id="setting-memory-lane" className="mls-pin" data-tone={status.tone} aria-label={`${MEMORY_LANE} status`}>
-        <div className="mls-row">
-          <MemoryLaneTile size={32} />
-          <h2 className="mls-title">{MEMORY_LANE}</h2>
-          <p className="mls-sentence" aria-live="polite">
-            {status.tone ? <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" /> : null}
-            <span className="mls-text">
-              <span className="mls-main">{status.text}</span>
-              {status.tail ? <span className="mls-tail">{status.tail}</span> : null}
-            </span>
-            {status.value ? <span className="mls-value">{status.value}</span> : null}
-          </p>
-          {primary}
-        </div>
-        {undone ? (
-          <div className="mls-row mls-result">
-            <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" />
-            <p>
-              {restoreSubject(source.appName, undone.app, undone.path) ?? 'The server'} was not restored. {undone.message}
+      {themed ? (
+        <section id="setting-memory-lane" className="mls-pin" data-tone={status.tone} aria-label={`${MEMORY_LANE} status`}>
+          <div className="mls-row">
+            <MemoryLaneTile size={32} />
+            <h2 className="mls-title">{MEMORY_LANE}</h2>
+            <p className="mls-sentence" aria-live="polite">
+              {status.tone ? <IconAlertTriangle size={16} className="mls-glyph" aria-hidden="true" /> : null}
+              <span className="mls-text">
+                <span className="mls-main">{status.text}</span>
+                {status.tail ? <span className="mls-tail">{status.tail}</span> : null}
+              </span>
+              {status.value ? <span className="mls-value">{status.value}</span> : null}
             </p>
-            <button type="button" className="mls-link" onClick={() => open(undone.app, null, undone.moment)}>
-              Choose another
-            </button>
-            <button
-              type="button"
-              className="mls-dismiss"
-              aria-label="Dismiss"
-              onClick={() => {
-                markRestoreSeen(undone.id);
-                setSeen(undone.id);
-              }}
+            {primary}
+          </div>
+          {result}
+          <div className="mls-row mls-status">
+            <Button
+              size="sm"
+              variant="outline"
+              className="ml-enter"
+              data-ml-enter=""
+              disabled={!history || moments.length === 0}
+              onClick={(event) => open(null, event.currentTarget)}
             >
-              <IconX size={16} aria-hidden="true" />
-            </button>
+              <MemoryLaneTile size={18} />
+              <span>Enter {MEMORY_LANE}</span>
+            </Button>
+            {history ? (
+              <>
+                {chip('place', placeLabel(history), placeIcon, amberPlace)}
+                {chip('schedule', `${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`, IconClock)}
+                {history.locked
+                  ? chip('key', 'Locked · needs key', IconLock, true)
+                  : history.keySaved === null
+                    ? null
+                    : chip('key', history.keySaved ? 'Recovery key' : 'Key not saved', IconKey, !history.keySaved)}
+              </>
+            ) : null}
           </div>
-        ) : null}
-        <div className="mls-row mls-status">
-          <Button
-            size="sm"
-            variant="outline"
-            className="ml-enter"
-            data-ml-enter=""
-            disabled={!history || moments.length === 0}
-            onClick={(event) => open(null, event.currentTarget)}
-          >
-            <MemoryLaneTile size={18} />
-            <span>Enter {MEMORY_LANE}</span>
-          </Button>
-          {history ? (
+          {progress === undefined ? null : (
+            <div className="mls-track" aria-hidden="true">
+              <div
+                className="mls-bar"
+                data-unknown={progress === null ? '' : undefined}
+                style={progress === null ? undefined : { width: `${progress}%` }}
+              />
+            </div>
+          )}
+        </section>
+      ) : (
+        <MemoryLaneCard
+          source={source}
+          history={history}
+          moment={moments[0]}
+          visible={visible}
+          tone={status.tone}
+          title={status.title}
+          text={status.line ?? status.text}
+          more={status.more}
+          actions={
             <>
-              {chip(
-                'place',
-                placeLabel(history),
-                history.place.folder ? IconDeviceFloppy : IconServer,
-                ['wrong', 'full'].includes(history.place.state ?? '') || (history.place.folder !== null && history.place.sameDisk),
-              )}
-              {chip('schedule', `${scheduleLabel(history.schedule)}${zone && history.schedule.every !== 'never' ? ` ${zone}` : ''}`, IconClock)}
-              {history.locked
-                ? chip('key', 'Locked · needs key', IconLock, true)
-                : history.keySaved === null
-                  ? null
-                  : chip('key', history.keySaved ? 'Recovery key' : 'Key not saved', IconKey, !history.keySaved)}
+              {main ? (
+                <Button
+                  className="mlc-main"
+                  intent={quiet ? undefined : 'primary'}
+                  variant={quiet ? 'outline' : 'default'}
+                  onClick={main.run}
+                  disabled={actions.add.isPending}
+                  data-setting-review={main.run === backUp ? 'create-backup' : undefined}
+                >
+                  <span>{main.label}</span>
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                data-ml-enter=""
+                aria-label={`Enter ${MEMORY_LANE}`}
+                disabled={moments.length === 0}
+                onClick={(event) => open(null, event.currentTarget)}
+              >
+                <span>
+                  Enter<span className="mlc-wide"> {MEMORY_LANE}</span>
+                </span>
+              </Button>
             </>
-          ) : null}
-        </div>
-        {progress === undefined ? null : (
-          <div className="mls-track" aria-hidden="true">
-            <div
-              className="mls-bar"
-              data-unknown={progress === null ? '' : undefined}
-              style={progress === null ? undefined : { width: `${progress}%` }}
-            />
-          </div>
-        )}
-      </section>
+          }
+          facts={
+            history && place ? (
+              <>
+                {fact('place', place.value, place.label, placeIcon, amberPlace)}
+                {fact(
+                  'schedule',
+                  history.schedule.every === 'never' ? 'Off' : scheduleLabel(history.schedule),
+                  zone && history.schedule.every !== 'never' ? `Schedule · ${zone}` : 'Schedule',
+                  IconClock,
+                )}
+                {history.locked
+                  ? fact('key', 'Locked', 'Recovery key', IconLock, true)
+                  : history.keySaved === null
+                    ? null
+                    : fact('key', history.keySaved ? 'Saved' : 'Not saved', 'Recovery key', IconKey, !history.keySaved)}
+              </>
+            ) : null
+          }
+          notice={result}
+        />
+      )}
 
       {history ? (
         <>
@@ -320,7 +448,7 @@ export function MemoryLaneSettings({ older }: { older: ReactNode }) {
                     ? `${source.appName(shape.incomplete[0] as string)} incomplete`
                     : '';
                 return (
-                  <li key={moment.id}>
+                  <li key={moment.id} data-new={arrived.has(moment.id) ? '' : undefined}>
                     <button
                       type="button"
                       className="mls-moment"

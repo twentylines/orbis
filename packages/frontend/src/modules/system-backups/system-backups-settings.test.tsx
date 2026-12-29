@@ -175,7 +175,7 @@ test('restore remains in the embedded card with real preparation progress and re
     },
   });
   expect(markup).toContain('recovery-progress');
-  expect(markup).toContain('value="50"');
+  expect(markup).toContain('aria-valuenow="50"');
   expect(markup).toContain('>Cancel</button>');
   expect(markup).not.toContain('>Choose file</button>');
   expect(markup).toContain('data-embedded="true"');

@@ -1,3 +1,4 @@
+import { WorkProgress, shareOf } from '@/components/progress-number/work-progress';
 import { announceShutdown, useShutdown, type Shutdown } from '@/lib/shutdown';
 import { StartupSurface } from '@/components/startup/startup-surface';
 import { SentinelShutdown } from './sentinel-shutdown';
@@ -339,7 +340,7 @@ function RecoverySession({ onShutdown }: { onShutdown: (action: Shutdown) => voi
                     {updateDetail && <p className="description">{updateDetail}</p>}
                     <UpdateStages phase={job?.state === 'recovering' ? 'recovering' : (job?.phase ?? 'preparing')} />
                     {download?.totalBytes && !download.alreadyCached && download.phase === 'downloading' && job?.phase === 'downloading' ? (
-                      <progress aria-label="Download progress" max={download.totalBytes} value={download.currentBytes} />
+                      <WorkProgress label="Download progress" value={shareOf(download.currentBytes, download.totalBytes)} />
                     ) : null}
                   </>
                 ) : null}

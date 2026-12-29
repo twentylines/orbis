@@ -1,3 +1,4 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { useDecided } from '@/modules/themes/active-look';
 import { isSha256 } from '@/lib/identifiers';
 import { dashboardFetch } from '@/lib/dashboard-session-transport';
@@ -317,11 +318,16 @@ export function WallpaperSettings() {
             </div>
             <div className="appearance-upload-status" data-tone={tone} aria-busy={operation !== null}>
               {operation === 'checking' || operation === 'uploading' || operation === 'removing' ? (
-                <progress
-                  max={100}
+                <WorkProgress
+                  label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
                   value={operation === 'uploading' && progress !== null ? progress : undefined}
-                  aria-label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
-                />
+                >
+                  <progress
+                    max={100}
+                    value={operation === 'uploading' && progress !== null ? progress : undefined}
+                    aria-label={operation === 'removing' ? 'Removing wallpaper' : 'Uploading wallpaper'}
+                  />
+                </WorkProgress>
               ) : null}
               <output id="wallpaper-upload-status" className="appearance-upload-message" aria-live="polite">
                 {message || infoError}

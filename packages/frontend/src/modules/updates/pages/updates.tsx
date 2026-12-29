@@ -1,3 +1,4 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { usePreloadedMarkdown } from '@/components/markdown/late-markdown';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
 import { AnimatePresence, motion } from 'framer-motion';
@@ -1636,8 +1637,9 @@ function UpdatesPage() {
         </div>
         {scanning ? (
           <output part="status" data-status="busy" className="desktop-update-scanning" aria-live="polite">
-            <strong>Checking for updates…</strong>
-            <RecoveryProgressBar label="Checking for updates" variant="scan" />
+            <WorkProgress label="Checking for updates" value={undefined} />
+            <strong className={themed ? undefined : 'work-wait'}>Checking for updates…</strong>
+            {themed ? <RecoveryProgressBar label="Checking for updates" variant="scan" /> : null}
           </output>
         ) : null}
         <div

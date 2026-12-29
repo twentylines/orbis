@@ -1,15 +1,18 @@
+import { ProgressNumber } from '@/components/progress-number/progress-number';
 import './time-journey.css';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { clamp, frameSeconds, mix, smooth, Spring } from '@/desktop/spring';
 import type { Journey } from './journey';
 import { TimeGalaxy, type GalaxyView } from './time-galaxy';
-import { shortDate, time, weekdayDate } from './lane-words';
+import { time, weekdayDate } from './lane-words';
 
 export type JourneySlot = { left: number; top: number; w: number; h: number; vw: number; vh: number; phone: boolean };
 type Props = {
   slot: JourneySlot;
   phase: Journey['phase'];
   progress: number;
+  /** The number below: the saving first, then the restore. */
+  percent: number;
   /** When it began and where it goes. Without a destination only the galaxy and the words are there. */
   from: number;
   to: number | null;
@@ -64,7 +67,7 @@ function flight({ start, progress, phase }: Props) {
 
 /** The window falls into a star, its dust comes together as the Orbis logo as far as the server really is, and the moment opens out of it. */
 export function TimeJourney(props: Props) {
-  const { slot, phase, from, to, destination, present, title, detail, corner, landed } = props;
+  const { slot, phase, to, destination, present, title, detail, corner, landed } = props;
   const live = useRef(props);
   live.current = props;
   const state = useRef<ReturnType<typeof flight> | null>(null);
@@ -75,7 +78,6 @@ export function TimeJourney(props: Props) {
   const words = useRef<HTMLDivElement>(null);
   const day = useRef<HTMLSpanElement>(null);
   const clock = useRef<HTMLSpanElement>(null);
-  const bead = useRef<HTMLSpanElement>(null);
   const galaxy = useRef<TimeGalaxy | null>(null);
   const [down, setDown] = useState(false);
   const ended = phase === 'arrived' || phase === 'failed';
@@ -149,7 +151,6 @@ export function TimeJourney(props: Props) {
       if (day.current && day.current.textContent !== texts[0]) day.current.textContent = texts[0] ?? '';
       if (clock.current && clock.current.textContent !== texts[1]) clock.current.textContent = texts[1] ?? '';
     }
-    if (bead.current) bead.current.style.transform = `translateX(${((1 - formed) * 100).toFixed(2)}%)`;
     const over = s.open.target === 1;
     if (words.current) words.current.style.opacity = over ? '0' : '1';
     if (over && open > 0.5) setDown(true);
@@ -213,24 +214,16 @@ export function TimeJourney(props: Props) {
         <p className="ml-j-step" aria-live="polite">
           {detail}
         </p>
-        <div
-          className="ml-j-line"
+        <span
+          className="ml-j-number"
           role="progressbar"
           aria-label="Restoring"
           aria-valuemin={0}
           aria-valuemax={100}
-          aria-valuenow={Math.round(props.progress * 100)}
+          aria-valuenow={Math.round(props.percent)}
         >
-          {to === null ? null : (
-            <span className="ml-num">
-              {shortDate(to)} {time(to)}
-            </span>
-          )}
-          <i>
-            <b ref={bead} />
-          </i>
-          {to === null ? null : <span>{new Date(from).toDateString() === new Date().toDateString() ? 'Now' : shortDate(from)}</span>}
-        </div>
+          <ProgressNumber value={props.percent} />
+        </span>
       </div>
       {ended ? null : <div className="ml-j-corner">{corner}</div>}
       {down && ended ? landed : null}

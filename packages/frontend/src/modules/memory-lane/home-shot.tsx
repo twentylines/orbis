@@ -1,7 +1,8 @@
+import './past-copy.css';
 import { useLayoutEffect, useRef, useSyncExternalStore } from 'react';
-import { greetingForHour, homeDate } from '@/modules/dashboard/pages/home-greeting-time';
 import { useDesktopDisplay } from '@/desktop/preferences';
 import { liveDesktop, stripCopy, surroundLike } from './desktop-copy';
+import { dressHome } from './home-dress';
 import type { DrawnHome, HomeShots } from './home-shots';
 import { LaneShot, type ShotApp, type ShotProps } from './lane-shot';
 
@@ -20,11 +21,6 @@ function markApps(desktop: HTMLElement, apps: readonly ShotApp[], scope: string 
     if (state) entry.dataset.mlState = state;
     else delete entry.dataset.mlState;
   }
-}
-
-function setText(desktop: HTMLElement, selector: string, text: string) {
-  const element = desktop.querySelector(selector);
-  if (element && element.textContent !== text) element.textContent = text;
 }
 
 const changing = '.workspace-widget-placed, .workspace-operations';
@@ -87,9 +83,7 @@ export function HomeShot({ shots, ...shot }: Props) {
       else clear();
     }
     copied.current = { home, desktop };
-    const date = new Date(at);
-    setText(desktop, '.workspace-greeting h1', greetingForHour(date.getHours()));
-    setText(desktop, '.workspace-greeting time', homeDate(date));
+    dressHome(desktop, at);
     markApps(desktop, apps, scope);
   }, [home, id, at, apps, scope, resolvedMode]);
   return failed && !home ? <LaneShot {...shot} /> : <div className="ml-now-copy ml-past-copy" ref={host} inert />;

@@ -1,3 +1,5 @@
+import { useLook } from '@/modules/themes/active-look';
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { SelectionGroup } from '@/components/ui/SelectionGroup/SelectionGroup';
 import { driveHealthOptions, watchDriveTests } from '@/desktop/drive-test-activity';
 import { RecoveryProgressBar } from '@/components/recovery-progress/recovery-progress';
@@ -313,6 +315,7 @@ export function DriveDetails({ active }: { active: DriveHealth }) {
 }
 
 export function DriveHealthView() {
+  const themed = Boolean(useLook()?.theme);
   const health = useDriveHealth();
   const { path, visible, server, user, query, data, delayed, test, requestTest, waitsForTest } = health;
   const reduced = useReducedMotion();
@@ -516,11 +519,13 @@ export function DriveHealthView() {
                                     : 'Starting self-test…'
                                   : delayed
                                     ? 'Waiting for drive readings'
-                                    : progress === undefined
+                                    : progress === undefined || !themed
                                       ? 'Testing drive'
                                       : `Self-test · ${progress}% complete`}
                               </output>
-                              <RecoveryProgressBar label="Self-test progress" percentage={progress} />
+                              <WorkProgress label="Self-test progress" value={progress}>
+                                <RecoveryProgressBar label="Self-test progress" percentage={progress} />
+                              </WorkProgress>
                             </div>
                           ) : (
                             <p>

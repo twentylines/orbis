@@ -27,7 +27,7 @@ export function pairedServers(cluster: Cluster | undefined): ClusterServer[] {
   return admin ? [{ id: admin.id, name: admin.name, pairing: admin.pairing, url: '', role: 'admin', local: false }] : [];
 }
 
-export function pairedIconUrl(server: ClusterServer, urn: string) {
+export function pairedIconUrl(server: Pick<ClusterServer, 'id' | 'pairing'> & Partial<ClusterServer>, urn: string) {
   const pairing = server.pairing ? `pairing=${encodeURIComponent(server.pairing)}&` : '';
   return `/api/cluster/servers/${encodeURIComponent(server.id)}/icon?${pairing}urn=${encodeURIComponent(urn)}`;
 }

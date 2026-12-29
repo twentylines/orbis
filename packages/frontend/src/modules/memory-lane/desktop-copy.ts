@@ -25,3 +25,18 @@ export function stripCopy(copy: HTMLElement) {
   for (const node of copy.querySelectorAll('[data-ml-enter]')) node.removeAttribute('data-ml-enter');
   copy.removeAttribute('id');
 }
+
+/** What a frame with a picture of a Home shows. */
+export const pictured = new WeakMap<Element, HTMLElement>();
+/** A page inside a page is not copied with it, so its copy gets what the page shows. */
+export function copyPicture(original: Element, copy: Element) {
+  const desktop = pictured.get(original);
+  if (!desktop || !(original instanceof HTMLIFrameElement)) return;
+  const picture = document.createElement('div');
+  picture.className = 'ml-now-copy ml-past-copy';
+  picture.style.cssText = original.style.cssText;
+  const live = liveDesktop();
+  if (live) surroundLike(live, picture, desktop.dataset.desktopMode);
+  picture.append(desktop.cloneNode(true));
+  copy.replaceWith(picture);
+}

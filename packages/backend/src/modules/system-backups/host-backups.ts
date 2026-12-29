@@ -11,6 +11,8 @@ export type HostBackup = {
   owner: number;
   state: 'waiting' | 'working' | 'ready' | 'failed' | 'cancelled';
   step: string;
+  /** The app being saved now. */
+  app?: string;
   created: number;
   changed: number;
   expires: number | null;

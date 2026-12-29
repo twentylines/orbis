@@ -395,6 +395,17 @@
   height: 20px;
   color: var(--desktop-menu-muted, var(--desktop-muted));
 }
+.task-centre-group .task-centre-row:has(> .task-centre-symbol > .work-picture) {
+  grid-template-columns: 28px minmax(0, 1fr) max-content;
+}
+.task-centre-symbol:has(> .work-picture) {
+  width: 28px;
+  height: 28px;
+}
+.task-centre-number {
+  margin-block: 8px 2px;
+  font-size: 40px;
+}
 .task-centre-row-copy {
   display: grid;
   gap: 3px;
@@ -644,6 +655,9 @@
     grid-template-columns: 20px minmax(0, 1fr);
     gap: 8px;
     padding-inline: 10px 4px;
+  }
+  .task-centre-group .task-centre-row:has(> .work-number) {
+    padding-inline-end: 12px;
   }
   .task-centre-metadata > div {
     grid-template-columns: minmax(0, 1fr);

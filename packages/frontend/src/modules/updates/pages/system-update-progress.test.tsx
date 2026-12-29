@@ -18,8 +18,8 @@ test('running jobs show indeterminate progress and preserve real output without 
   expect(html).toContain('Installing system updates');
   expect(html).not.toContain('host-job-icon');
   expect(html).toContain('host-job-detail');
-  expect(html).toMatch(/<progress[^>]*><\/progress>/);
-  expect(html).not.toMatch(/<progress[^>]*value=/);
+  expect(html).toContain(`role="progressbar" aria-label="Installing system updates" aria-busy="true"`);
+  expect(html).not.toContain('aria-valuenow');
   expect(html).toContain('real apt output');
   expect(html).not.toContain('Waiting for output');
   expect(html).not.toContain('Planned changes');

@@ -478,7 +478,7 @@
   gap: 8px;
   min-width: 0;
 }
-.appearance-upload-status:has(output:empty):not(:has(progress, button)) {
+.appearance-upload-status:has(output:empty):not(:has(progress, .work-number, button)) {
   display: none;
 }
 .appearance-upload-status progress {

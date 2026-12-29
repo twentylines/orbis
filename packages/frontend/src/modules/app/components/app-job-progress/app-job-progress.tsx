@@ -1,3 +1,4 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { useEffect, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { IconPlayerStop } from '@tabler/icons-react';
@@ -136,18 +137,20 @@ export function AppJobProgress({ appUrn, owner }: { appUrn: string; owner: strin
         ) : null}
       </div>
       {active ? (
-        <div
-          part="progress"
-          className="template-progress app-job-bar"
-          role="progressbar"
-          aria-label={phase}
-          aria-busy={percent === undefined || undefined}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={percent === undefined ? undefined : Math.round(percent)}
-        >
-          <span part="progress.bar" style={percent === undefined ? undefined : { inlineSize: `${percent}%` }} />
-        </div>
+        <WorkProgress className="app-job-number" label={phase} value={percent}>
+          <div
+            part="progress"
+            className="template-progress app-job-bar"
+            role="progressbar"
+            aria-label={phase}
+            aria-busy={percent === undefined || undefined}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent === undefined ? undefined : Math.round(percent)}
+          >
+            <span part="progress.bar" style={percent === undefined ? undefined : { inlineSize: `${percent}%` }} />
+          </div>
+        </WorkProgress>
       ) : null}
       <AppJobCancel
         key={`${owner}:${job.requestId}`}

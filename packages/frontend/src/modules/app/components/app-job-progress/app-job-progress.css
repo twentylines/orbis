@@ -20,6 +20,10 @@
   order: 1;
   flex: 1 0 100%;
 }
+.app-job-number {
+  order: -1;
+  font-size: 34px;
+}
 .app-job-progress > .raw-error {
   flex: 1 0 100%;
 }

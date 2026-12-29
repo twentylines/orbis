@@ -46,7 +46,14 @@ export const historySchema = type({ available: 'false' }).or({
   schedule: scheduleSchema,
   'zone?': type({ name: 'string | null', offsetMinutes: '-1440 <= number.integer <= 1440' }).or('null'),
   next: type(time).or('null'),
-  run: type({ ...work, addedBytes: count }).or('null'),
+  /** An older Host does not say what it is saving. */
+  run: type({
+    ...work,
+    addedBytes: count,
+    'app?': type(urn).or('null'),
+    'doneBytes?': count,
+    'totalBytes?': type(count).or('null'),
+  }).or('null'),
   moments: momentSchema.array(),
   restore: type({
     id: uuid,

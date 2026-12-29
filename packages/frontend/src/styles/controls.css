@@ -4,6 +4,7 @@
 @import "../desktop/wallpaper.css";
 @import "../components/orbis-logo/orbis-logo.css";
 @import "../components/startup/startup-mark.css";
+@import "../components/progress-number/progress-number.css";
 @import "../components/recovery-progress/recovery-progress.css";
 @import "../components/startup/orbit-sky.css";
 @import "../components/startup/interstellar-backdrop.css";

@@ -97,7 +97,7 @@ test('a refused folder says why and starts nothing', async () => {
 
 test('a running move shows how far it is and can be stopped', async () => {
   const sent = show({ '': { ...still, move: { ...move, state: 'changing' } }, '/cancel': { ...still, move: { ...move, state: 'undoing' } } });
-  await screen.findByText('40%');
+  expect((await screen.findByRole('progressbar')).getAttribute('aria-valuenow')).toBe('40');
   expect(screen.queryByRole('button', { name: 'MOVE' })).toBeNull();
   press('APP_ACTION_CANCEL');
   await screen.findByText('Returning to the current folder');

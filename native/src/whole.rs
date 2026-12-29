@@ -1677,6 +1677,24 @@ fn the_history_keeps_every_app_and_only_grows_by_what_changed() {
 }
 
 #[test]
+fn a_run_says_which_app_it_saves() {
+    let server = Server::new("history-app");
+    let seen = Arc::new(std::sync::Mutex::new(BTreeSet::new()));
+    let (root, named) = (server.root.clone(), seen.clone());
+    server.on_call(move |call| {
+        if call.contains("stop") {
+            named
+                .lock()
+                .unwrap()
+                .extend(Store::new(&root).last_run().and_then(|run| run.app));
+        }
+    });
+    let run = remember(&server, |id| server.worker().run("history", id));
+    assert!(seen.lock().unwrap().contains("photos:store"), "{seen:?}");
+    assert_eq!((run.app, run.total), (None, Some(run.done)));
+}
+
+#[test]
 fn the_history_grows_on_time_and_forgets_what_nobody_wants() {
     use crate::history::{keeper, schedule::Schedule};
     let server = Server::new("history-time");

@@ -68,11 +68,11 @@ const task: Partial<TaskRecord> = {
   updatedAt: '2026-12-26T10:00:00.000Z',
   startedAt: null,
 };
-test('the bar runs until the server knows how much is done', () => {
+test('there is a number as soon as the server knows how much is done', () => {
   expect(render(job)).toContain('aria-busy="true"');
   const html = render(job, '7', [{ ...task, id: job.requestId, action: 'backup', percent: 40 }]);
   expect(html).toContain('aria-valuenow="40"');
-  expect(html).toContain('inline-size:40%');
+  expect(html).toContain('progress-number');
   expect(html).not.toContain('aria-busy');
 });
 test('an uninstall shows even though an older backup is the last job', () => {

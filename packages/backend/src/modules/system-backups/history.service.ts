@@ -117,7 +117,7 @@ export class HistoryService {
       schedule: { every: schedule.every, day: schedule.day, hour: schedule.hour, minute: schedule.minute },
       zone: history.zone,
       next,
-      run: run && { ...running(run), addedBytes: run.size },
+      run: run && { ...running(run), addedBytes: run.size, app: run.app ?? null, doneBytes: run.done, totalBytes: run.total },
       moments: moments.map(({ id, at, why, whole, added, parts }) => ({
         id,
         at,

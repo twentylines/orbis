@@ -1,0 +1,401 @@
+.mlc-box {
+  container: mlc / inline-size;
+  min-width: 0;
+}
+.mlc {
+  position: relative;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 188px;
+  gap: 12px 20px;
+  min-width: 0;
+  padding: 15px;
+  border: 1px solid var(--mls-line);
+  border-radius: var(--mls-radius);
+  background: var(--mls-surface);
+}
+.mlc .ml-stack {
+  color: color-mix(in oklab, var(--desktop-action) 45%, var(--desktop-ink));
+}
+.mlc[data-tone="danger"] {
+  --mls-tone: var(--desktop-negative);
+}
+.mlc[data-tone="warning"] {
+  --mls-tone: var(--desktop-warning);
+}
+
+.mlc-picture {
+  --picture-room: 256;
+  position: relative;
+  width: calc(var(--picture-room) * 1px);
+  height: 160px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--desktop-wallpaper-base, #0c1614);
+  isolation: isolate;
+}
+.mlc-picture > .ml-stack {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  opacity: 0.5;
+}
+.mlc-picture:has(> .ml-stack) {
+  background: color-mix(in srgb, var(--desktop-ink) 6%, transparent);
+}
+.mlc-home {
+  --picture-scale: calc(var(--picture-room) / var(--picture-width));
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  filter: blur(calc(15px * var(--left))) saturate(calc(1 - 0.5 * var(--left))) brightness(calc(1 + 0.12 * var(--left)));
+  transform: scale(calc(1 + 0.16 * var(--left)));
+  transition:
+    filter 1.4s linear,
+    transform 1.4s linear;
+}
+.mlc-picture[style*="--left:0.000"] > .mlc-home,
+.mlc-picture[style*="--left: 0.000"] > .mlc-home {
+  filter: none;
+  transition-duration: 0.5s;
+}
+.mlc-home > iframe,
+.mlc-home > .ml-past-copy {
+  position: absolute;
+  inset: 0 auto auto 0;
+  border: 0;
+  background: none;
+  color-scheme: normal;
+  transform-origin: 0 0;
+  pointer-events: none;
+}
+.mlc-home > iframe:not([data-ready]) {
+  opacity: 0;
+}
+
+.mlc-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.mlc-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  color: var(--desktop-ink);
+  font-size: 17px;
+  font-weight: 600;
+  line-height: 24px;
+  letter-spacing: 0;
+}
+.mlc-words {
+  min-width: 0;
+}
+.mlc-head {
+  position: relative;
+  height: 60px;
+  margin: 2px 0 0;
+  color: var(--desktop-ink);
+}
+.mlc-title {
+  position: absolute;
+  inset: auto auto 4px 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  font-size: 32px;
+  font-weight: 650;
+  line-height: 40px;
+  letter-spacing: -0.02em;
+  white-space: nowrap;
+  transition:
+    opacity 220ms ease,
+    transform 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mlc-title > svg {
+  flex: none;
+  color: var(--mls-tone);
+}
+.mlc-head[data-number] > .mlc-title {
+  opacity: 0;
+  transform: translateY(-16px);
+}
+.mlc-number {
+  position: absolute;
+  bottom: 0;
+  left: -2px;
+  height: 56px;
+  font-size: 60px;
+  font-weight: 700;
+  line-height: 56px;
+  animation: mlc-rise 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.mlc-number .progress-number {
+  --digit: 56px;
+}
+.mlc-number u {
+  margin: 5px 0 0 5px;
+  color: var(--desktop-muted);
+  font-size: 28px;
+  font-weight: 650;
+  line-height: 34px;
+}
+@keyframes mlc-rise {
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+  }
+}
+.mlc-line {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  margin: 0;
+  color: var(--desktop-muted);
+  line-height: 20px;
+  font-variant-numeric: tabular-nums;
+}
+.mlc-line > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mlc[data-tone] .mlc-line > span {
+  white-space: normal;
+}
+.mlc-more::before {
+  content: " · ";
+}
+.mlc-line > img {
+  flex: none;
+  border-radius: 5.5px;
+  object-fit: cover;
+  animation: mlc-arrive 480ms
+    linear(0, 0.1526, 0.4521, 0.7385, 0.9414, 1.051, 1.0878, 1.081, 1.056, 1.0293, 1.0091, 0.9973, 0.9926, 0.9924, 0.9944, 1);
+}
+@keyframes mlc-arrive {
+  from {
+    opacity: 0;
+    transform: scale(0.4);
+  }
+}
+.mlc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: auto;
+}
+.mlc-words + .mlc-actions {
+  padding-top: 12px;
+}
+.mlc .mlc-actions > .btn.btn {
+  height: 36px;
+  margin: 0;
+  justify-content: center;
+}
+.mlc .mlc-actions > .btn.mlc-main {
+  min-width: 112px;
+}
+
+.mlc-facts {
+  display: grid;
+  grid-auto-rows: 1fr;
+  align-self: stretch;
+  padding-left: 12px;
+  border-left: 1px solid var(--mls-hair);
+}
+.mlc-fact {
+  appearance: none;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  grid-template-rows: 18px 16px;
+  align-content: center;
+  align-items: center;
+  column-gap: 10px;
+  min-height: 48px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--desktop-ink);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.mlc-fact:is(:hover, [aria-expanded="true"]) {
+  background: var(--mls-hover);
+}
+.mlc-fact:focus-visible {
+  outline: 2px solid var(--desktop-focus);
+  outline-offset: -2px;
+}
+.mlc-fact > svg {
+  grid-row: span 2;
+  color: var(--desktop-muted);
+}
+.mlc .mlc-fact > :is(b, span) {
+  grid-column: 2;
+  text-box: normal;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mlc-fact > b {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 18px;
+}
+.mlc-fact > span {
+  color: var(--desktop-muted);
+  font-size: 12.5px;
+  line-height: 16px;
+}
+.mlc-fact[data-tone="amber"] > :is(svg, b) {
+  color: var(--desktop-warning);
+}
+.mlc > .mls-result {
+  grid-column: 1 / -1;
+}
+
+.mls-list > li[data-new] {
+  overflow: hidden;
+  animation: mlc-row 460ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@keyframes mlc-row {
+  from {
+    height: 0;
+    opacity: 0;
+  }
+  to {
+    height: var(--mls-row);
+  }
+}
+
+@container mlc (max-width: 48rem) {
+  .mlc {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .mlc-facts {
+    grid-column: 1 / -1;
+    grid-auto-rows: auto;
+    grid-auto-columns: minmax(0, 1fr);
+    grid-auto-flow: column;
+    padding: 8px 0 0;
+    border-top: 1px solid var(--mls-hair);
+    border-left: 0;
+  }
+  .mlc > .mls-result {
+    order: 1;
+  }
+}
+@container mlc (max-width: 36rem) {
+  .mlc {
+    gap: 12px 14px;
+    padding: 11px;
+  }
+  .mlc-picture {
+    --picture-room: 160;
+    height: 100px;
+  }
+  :is(.mlc-name, .mlc-wide) {
+    display: none;
+  }
+  .mlc-text {
+    display: contents;
+  }
+  .mlc-words {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+  }
+  .mlc-head {
+    height: 48px;
+    margin: 0;
+  }
+  .mlc-title {
+    font-size: 23px;
+    line-height: 32px;
+  }
+  .mlc[data-tone] .mlc-title {
+    gap: 6px;
+    font-size: 19px;
+  }
+  .mlc-title > svg {
+    width: 16px;
+    height: 16px;
+  }
+  .mlc-number {
+    height: 46px;
+    font-size: 46px;
+    line-height: 46px;
+  }
+  .mlc-number .progress-number {
+    --digit: 46px;
+  }
+  .mlc-number u {
+    margin-top: 4px;
+    font-size: 22px;
+    line-height: 28px;
+  }
+  .mlc-line {
+    align-items: flex-start;
+  }
+  .mlc-line > span:first-child {
+    white-space: normal;
+  }
+  .mlc-more {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mlc-more::before {
+    content: none;
+  }
+  .mlc-actions {
+    grid-column: 1 / -1;
+    flex-wrap: nowrap;
+    margin: 0;
+  }
+  .mlc-words + .mlc-actions {
+    padding-top: 0;
+  }
+  .mlc .mlc-actions > .btn.btn {
+    flex: 1 1 0;
+    height: 44px;
+  }
+  .mlc .mlc-actions > .btn.mlc-main {
+    min-width: 0;
+  }
+  .mlc-facts {
+    margin-bottom: -4px;
+  }
+  .mlc-fact {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 44px;
+    padding: 0 6px;
+    text-align: center;
+  }
+  .mlc-fact > svg {
+    display: none;
+  }
+  .mlc .mlc-fact > :is(b, span) {
+    grid-column: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mlc :is(.mlc-home, .mlc-title, .mlc-number, .mlc-line > img),
+  .mls-list > li[data-new] {
+    animation: none;
+    transition: none;
+  }
+}
+:root[data-orbis-motion="reduced"] .mlc :is(.mlc-home, .mlc-title, .mlc-number, .mlc-line > img),
+:root[data-orbis-motion="reduced"] .mls-list > li[data-new] {
+  animation: none;
+  transition: none;
+}

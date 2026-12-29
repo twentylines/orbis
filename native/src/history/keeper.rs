@@ -1093,6 +1093,9 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
             })();
             match read {
                 Ok(roots) => {
+                    run.backup.app = Some(urn.clone());
+                    run.backup.done = run.done;
+                    store.save(run.backup)?;
                     let read = run.read(&roots, &[], &own, known.get(&key).copied(), true)?;
                     known.insert(key, read.before);
                 }
@@ -1106,6 +1109,7 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
         None
     };
     run.backup.step = "database".to_owned();
+    run.backup.app = None;
     run.backup.done = run.done;
     run.backup.total = Some(run.done);
     let mut missing_database = None;
@@ -1197,6 +1201,7 @@ fn save(worker: &Worker, store: &Store, backup: &mut Backup, stopped: Option<&BT
             let containers = backup::apps(worker.docker)?.remove(urn).unwrap_or_default();
             running.extend(containers.into_iter().filter(|c| !c.stopped()).map(|c| c.id));
             run.backup.resume.extend(running.iter().cloned());
+            run.backup.app = Some(urn.clone());
             store.save(run.backup)?;
         }
         let stopped = backup::stop_all(worker.docker, &running);

@@ -1,3 +1,7 @@
+import { AppLogo } from '@/components/app-logo/app-logo';
+import { useLook } from '@/modules/themes/active-look';
+import { pairedIconUrl } from './cluster-data';
+import { WorkPicture, WorkProgress, shareOf } from '@/components/progress-number/work-progress';
 import { taskSections, type TaskSection } from './task-sections';
 import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AnimatePresence, motion, useIsPresent } from 'framer-motion';
@@ -77,6 +81,24 @@ const outcomeMarks = {
 } as const satisfies Record<TaskCentreOutcome, object>;
 
 function TaskSymbol({ record }: { record: TaskCentreRecord }) {
+  const themed = Boolean(useLook()?.theme);
+  const { task } = record;
+  if (record.bucket === 'active' && !themed) {
+    return (
+      <WorkPicture value={reportedShare(record)}>
+        {task?.appUrn ? (
+          <AppLogo
+            urn={task.appUrn}
+            url={task.server ? pairedIconUrl(task.server, task.appUrn.slice(task.server.id.length + 1)) : undefined}
+            size={28}
+            alt=""
+          />
+        ) : (
+          <IconActivity size={22} />
+        )}
+      </WorkPicture>
+    );
+  }
   return record.bucket === 'active' ? (
     <IconActivity size={19} />
   ) : record.outcome === 'succeeded' ? (
@@ -98,6 +120,10 @@ function reportedProgress(record: TaskCentreRecord) {
     ? progress
     : null;
 }
+function reportedShare(record: TaskCentreRecord) {
+  const progress = reportedProgress(record);
+  return progress ? shareOf(progress.completed, progress.total) : record.stale ? undefined : record.task?.percent;
+}
 function TaskRow({
   record,
   select,
@@ -108,6 +134,8 @@ function TaskRow({
   dismiss?: (record: TaskCentreGroup, button: HTMLButtonElement) => void;
 }) {
   const progress = reportedProgress(record);
+  const share = reportedShare(record);
+  const themed = Boolean(useLook()?.theme);
   const dismissible = dismiss && record.attempts.every(canDismissActivity);
   return (
     <li
@@ -138,13 +166,17 @@ function TaskRow({
             <time dateTime={record.time ? new Date(record.time).toISOString() : undefined}>{shortTaskTime(record.time)}</time>
           </span>
           {record.phase && record.bucket === 'active' ? <small part="list.item.detail">{record.phase.replaceAll('-', ' ')}</small> : null}
-          {progress && record.bucket === 'active' ? (
+          {progress && record.bucket === 'active' && themed ? (
             <progress part="progress" aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
           ) : null}
         </span>
-        <span className="task-centre-row-action" aria-hidden="true">
-          {record.bucket === 'review' ? 'Review' : 'Details'}
-        </span>
+        {share !== undefined && record.bucket === 'active' && !themed ? (
+          <WorkProgress label={`${record.title} progress`} value={share} />
+        ) : (
+          <span className="task-centre-row-action" aria-hidden="true">
+            {record.bucket === 'review' ? 'Review' : 'Details'}
+          </span>
+        )}
       </button>
       {dismissible ? (
         <button
@@ -174,7 +206,7 @@ export function TaskDetails({
   back?: () => void;
   owner?: string;
 }) {
-  const progress = reportedProgress(record);
+  const share = reportedShare(record);
   const duration = taskDuration(record);
   const explanation =
     record.message ||
@@ -246,8 +278,10 @@ export function TaskDetails({
           Current status could not be refreshed. Progress and elapsed time are not being estimated.
         </p>
       ) : null}
-      {progress ? (
-        <progress part="progress" aria-label={`${record.title} progress`} value={progress.completed} max={progress.total ?? undefined} />
+      {share !== undefined && record.bucket === 'active' ? (
+        <WorkProgress className="task-centre-number" label={`${record.title} progress`} value={share}>
+          <progress part="progress" aria-label={`${record.title} progress`} value={share} max={100} />
+        </WorkProgress>
       ) : null}
       {!['drives', 'data'].includes(record.system?.feed ?? '') && record.progress && record.progress.completed > 0 ? (
         <p className="task-centre-detail-bytes">

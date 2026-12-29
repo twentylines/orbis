@@ -1,3 +1,4 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { IconAlertTriangle, IconCheck, IconChevronDown, IconFile } from '@tabler/icons-react';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { Button } from '@/components/ui/Button';
@@ -241,12 +242,15 @@ export function RestorePopup({ lane, phone, themed, closing }: { lane: MemoryLan
       <div part="lane.panel.body" className="ml-ask-body">
         {started ? (
           <>
-            <p className={restore?.status === 'rolled-back' ? 'ml-problem' : undefined}>
-              {restore?.message ?? (whole ? 'Orbis restarts on its own.' : 'Getting ready.')}
-            </p>
+            <div className="ml-doing" data-number={progress && !themed && restore?.percent != null ? '' : undefined}>
+              {progress && !themed ? <WorkProgress label="Restoring" value={restore?.percent ?? undefined} /> : null}
+              <p className={restore?.status === 'rolled-back' ? 'ml-problem' : undefined}>
+                {restore?.message ?? (whole ? 'Orbis restarts on its own.' : 'Getting ready.')}
+              </p>
+            </div>
             {progress && lane.stopping.proof ? <Proof code={source.proof.code} account={account} /> : null}
             {progress && lane.stopping.problem ? <Problem>{lane.stopping.problem}</Problem> : null}
-            {progress ? (
+            {progress && themed ? (
               <div className="ml-progress" role="progressbar" aria-label="Restoring" aria-valuenow={restore?.percent ?? undefined}>
                 <span style={{ transform: `scaleX(${(restore?.percent ?? 0) / 100})` }} data-unknown={restore?.percent == null ? '' : undefined} />
               </div>

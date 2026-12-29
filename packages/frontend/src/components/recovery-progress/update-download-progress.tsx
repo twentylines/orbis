@@ -1,3 +1,4 @@
+import { WorkProgress } from '@/components/progress-number/work-progress';
 import { readDownloadProgress } from '@/desktop/download-progress';
 import { formatBackupBytes } from '@/modules/system-backups/format-backup';
 import { RecoveryProgressBar } from './recovery-progress';
@@ -19,7 +20,9 @@ export function UpdateDownloadProgress({ value, verified = false }: { value: unk
   return (
     <div className="recovery-progress update-download-progress" aria-live="polite">
       <div className="recovery-progress-heading">{label}</div>
-      <RecoveryProgressBar label={label} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
+      <WorkProgress label={label} value={percentage}>
+        <RecoveryProgressBar label={label} percentage={percentage} variant={percentage === undefined ? 'scan' : 'bar'} />
+      </WorkProgress>
       <small>
         {verified
           ? download.totalBytes

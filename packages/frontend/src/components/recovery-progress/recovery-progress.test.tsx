@@ -7,18 +7,18 @@ import { RecoveryProgress, RecoveryProgressBar } from './recovery-progress';
 test('inline progress reports measured transfer bytes without a background and waits for confirmed completion', () => {
   const markup = renderToStaticMarkup(<RecoveryProgress label="Receiving backup" completed={512} total={1024} />);
   expect(markup).toContain('aria-label="Receiving backup"');
-  expect(markup).toContain('value="50"');
+  expect(markup).toContain('aria-valuenow="50"');
   expect(markup).toContain('512 B of 1 KiB');
-  expect(renderToStaticMarkup(<RecoveryProgress label="Receiving backup" completed={1024} total={1024} />)).toContain('value="99"');
+  expect(renderToStaticMarkup(<RecoveryProgress label="Receiving backup" completed={1024} total={1024} />)).toContain('aria-valuenow="99"');
   const confirmed = renderToStaticMarkup(<RecoveryProgress label="Backup received" completed={1024} total={1024} settled />);
-  expect(confirmed).toContain('value="100"');
-  expect(confirmed).toContain('data-active="false"');
+  expect(confirmed).toContain('aria-valuenow="100"');
+  expect(confirmed).not.toContain('work-wait');
 });
 test('unknown restore totals do not invent a percentage or imply completion', () => {
   const markup = renderToStaticMarkup(<RecoveryProgress label="Restoring this server" />);
-  expect(markup).toContain('Working…');
+  expect(markup).toContain('aria-busy="true"');
   expect(markup).toContain('data-known="false"');
-  expect(markup).not.toContain('value=');
+  expect(markup).not.toContain('aria-valuenow');
   expect(markup).not.toContain('50%<');
   expect(markup).not.toContain('100%');
 });
@@ -73,8 +73,7 @@ test('percent progress and reduced-motion preference retain honest accessible pr
     </MotionPreferences>,
   );
   expect(markup).not.toContain('<small>');
-  expect(markup).toContain('value="25"');
-  expect(markup).toContain('data-reduced="true"');
+  expect(markup).toContain('aria-valuenow="25"');
 });
 
 test('update downloads show measured sizes, unknown totals and cached files without an invented percentage', async () => {
@@ -94,24 +93,24 @@ test('update downloads show measured sizes, unknown totals and cached files with
   const render = (input: unknown) => renderToStaticMarkup(<UpdateDownloadProgress value={input} />);
   expect(render(value)).toContain('512 B of 1 KiB');
   expect(render(value)).not.toContain('50%');
-  expect(render(value)).toContain('value="50"');
+  expect(render(value)).toContain('aria-valuenow="50"');
   const verified = renderToStaticMarkup(<UpdateDownloadProgress value={value} verified />);
   expect(verified).toContain('Download complete');
   expect(verified).toContain('1 KiB verified');
-  expect(verified).toContain('value="100"');
+  expect(verified).toContain('aria-valuenow="100"');
   expect(verified).not.toContain('512 B');
   expect(render(value)).not.toContain('orbis-startup-mark');
   const unknown = render({ ...value, totalKnown: false, totalBytes: null });
   expect(unknown).toContain('512 B downloaded');
   expect(render({ ...value, phase: 'complete', totalKnown: false, totalBytes: null })).toContain('512 B downloaded');
-  expect(unknown).not.toContain('value=');
+  expect(unknown).not.toContain('aria-valuenow');
   const cached = { ...value, phase: 'complete', currentBytes: 0, totalBytes: 0, alreadyCached: true };
   expect(render(cached)).toBe('');
   expect(renderToStaticMarkup(<UpdateDownloadProgress value={cached} verified />)).toBe('');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024 })).toContain('Unpacking files');
   expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('1 of 2 unpacked');
-  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('value="50"');
-  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersTotal: 0 })).not.toContain('value=');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersComplete: 1 })).toContain('aria-valuenow="50"');
+  expect(render({ ...value, phase: 'extracting', currentBytes: 1024, layersTotal: 0 })).not.toContain('aria-valuenow');
   for (const changed of [{ currentBytes: -1 }, { totalBytes: 10 }, { totalKnown: false }, { layersComplete: 3 }, { updatedAt: Number.NaN }]) {
     expect(readDownloadProgress({ ...value, ...changed })).toBeUndefined();
     expect(render({ ...value, ...changed })).toBe('');

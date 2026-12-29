@@ -60,12 +60,13 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, ready,
   const kept = restore?.safetyMoment ? stops.find((stop) => stop.kind === 'moment' && stop.moment.id === restore.safetyMoment) : undefined;
   const { stopping } = lane;
   const run = source.history?.run;
-  const saved = phase === 'saving' && run?.status === 'running' && run.percent !== null ? ` ${Math.round(run.percent)}%` : '';
+  const percent = phase === 'saving' ? ((run?.status === 'running' ? run.percent : null) ?? 0) : journey.progress * 100;
   return (
     <TimeJourney
       slot={slot}
       phase={phase}
       progress={journey.progress}
+      percent={percent}
       from={begun.at}
       to={moment.at}
       reduced={reduced}
@@ -80,7 +81,7 @@ export function LaneJourney({ lane, journey, slot, reduced, shots: homes, ready,
           <span>{phase === 'saving' ? 'Saving the present first' : phase === 'returning' ? 'Returning to now' : `Restoring ${subject}`}</span>
         </>
       }
-      detail={phase === 'saving' ? `So you can return to the server as it is now.${saved}` : (restore?.message ?? 'Getting ready.')}
+      detail={phase === 'saving' ? 'So you can return to the server as it is now.' : (restore?.message ?? 'Getting ready.')}
       corner={
         <>
           {phase === 'saving' ? (

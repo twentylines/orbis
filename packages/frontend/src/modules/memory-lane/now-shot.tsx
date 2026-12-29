@@ -1,5 +1,6 @@
+import './past-copy.css';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { liveDesktop, stripCopy, surroundLike } from './desktop-copy';
+import { copyPicture, liveDesktop, stripCopy, surroundLike } from './desktop-copy';
 import { appsAround, type Stop } from './lane-model';
 import { LaneShot, type ShotApp } from './lane-shot';
 import type { MemoryLaneController } from './use-memory-lane';
@@ -61,6 +62,7 @@ export function NowShot({ lane, phone }: { lane: MemoryLaneController; phone: bo
       const original = originals[at];
       if (original) pairs.set(node, original);
     });
+    for (const [node, original] of [...pairs]) copyPicture(original, node);
     stripCopy(copy);
     const main = document.querySelector<HTMLElement>('#root .desktop-main');
     const inner = copy.querySelector<HTMLElement>('.desktop-main');

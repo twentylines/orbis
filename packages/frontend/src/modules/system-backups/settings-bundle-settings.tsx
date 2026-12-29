@@ -1,3 +1,4 @@
+import { WorkProgress, shareOf } from '@/components/progress-number/work-progress';
 import { orbisRelease } from '@/desktop/orbis-version';
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -69,7 +70,11 @@ function Progress({ done, total }: { done: number; total: number | null }) {
         {bytes(done)}
         {total !== null ? ` of ${bytes(total)}` : ' processed'}
       </span>
-      {total !== null && total > 0 ? <progress value={done} max={total} aria-label="Bytes processed" /> : null}
+      {total !== null && total > 0 ? (
+        <WorkProgress label="Bytes processed" value={shareOf(done, total)}>
+          <progress value={done} max={total} aria-label="Bytes processed" />
+        </WorkProgress>
+      ) : null}
     </div>
   );
 }
