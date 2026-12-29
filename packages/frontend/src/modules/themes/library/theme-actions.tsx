@@ -210,6 +210,8 @@ export function ThemeButtons({ theme, actions, lead = false }: { theme: AnyTheme
   ) : null;
 }
 
+const asking = new Set(['Publish', 'Withdraw', 'Remove']);
+
 export function More({
   name,
   button,
@@ -230,7 +232,7 @@ export function More({
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end">
         {choices.map(([label, run]) => (
-          <DropdownMenuItem key={label} onSelect={run}>
+          <DropdownMenuItem asks={asking.has(label)} key={label} onSelect={run}>
             {label}
           </DropdownMenuItem>
         ))}

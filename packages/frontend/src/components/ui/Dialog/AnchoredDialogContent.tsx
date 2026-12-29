@@ -2,6 +2,7 @@ import { useContext, useLayoutEffect, useRef, useState, type ComponentProps, typ
 import { DialogContent } from './Dialog';
 import { placeAnchoredConfirmation, type ConfirmationPoint } from './anchor-position';
 import { animateConfirmationSurface } from './confirmation-morph';
+import { menuQuestion, type PressedEntry, pressedEntry, wasDeclined } from './pressed';
 import { QuestionFormContext } from './question-form';
 
 const widths = { sm: 22, md: 32, lg: 40, xl: 56 } as const;
@@ -30,6 +31,7 @@ export function AnchoredDialogContent({
 }) {
   const form = useContext(QuestionFormContext);
   const kind = props.kind ?? (action ? 'question' : 'dialog');
+  const question = kind === 'question';
   /** A theme may ask somewhere else, and shows every form as one. */
   const beside = !form || (kind === 'question' && (form.shape === 'balloon' || form.shape === 'inline'));
   const expand = expands && !form;
@@ -38,6 +40,7 @@ export function AnchoredDialogContent({
   const outside = useRef<HTMLElement | null>(null);
   const size = useRef(props.size ?? 'sm');
   size.current = props.size ?? 'sm';
+  const opened = useRef<{ panel: HTMLElement; entry?: PressedEntry; held?: HTMLElement }>(undefined);
   const reposition = useRef<() => void>(undefined);
 
   const pointX = point?.x;
@@ -46,7 +49,13 @@ export function AnchoredDialogContent({
     if (!beside || !panel || panel.dataset.state === 'closed') return;
 
     const item = menuItem?.current;
-    const opener = expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
+    if (opened.current?.panel !== panel) {
+      const pressed = expand && !item ? pressedEntry(anchor.current) : undefined;
+      const held = pressed?.item.isConnected && 'asks' in pressed.item.dataset;
+      opened.current = { panel, entry: held ? undefined : pressed, held: held ? pressed.item : undefined };
+    }
+    const { entry, held } = opened.current;
+    const opener = held?.isConnected ? held : expand && item?.isConnected && item.getClientRects().length ? item : anchor.current;
     // Radix coordinates dismissal and focus with the existing dialog stack.
     // Manual Popover enhances stacking without introducing a second dismissal path.
     if (topLayer && typeof panel.showPopover === 'function' && !panel.matches(':popover-open')) {
@@ -80,15 +89,17 @@ export function AnchoredDialogContent({
         bounds.right = Math.min(bounds.right, windowBounds.right);
         bounds.bottom = Math.min(bounds.bottom, windowBounds.bottom);
       }
+      const button = opener.getBoundingClientRect();
+      const rect = entry ? new DOMRect(button.left + entry.left, button.top + entry.top, entry.width, entry.height) : button;
+      const hidden = rect.bottom <= bounds.top || rect.top >= bounds.bottom;
       const bar = document.querySelector('.desktop-system-bar')?.getBoundingClientRect();
       const dock = document.querySelector('.desktop-dock')?.getBoundingClientRect();
       if (!expand && bar?.height) bounds.top = Math.max(bounds.top, bar.bottom);
       if (dock?.height && !opener.closest('.desktop-dock')) bounds.bottom = Math.min(bounds.bottom, dock.top);
 
-      const rect = opener.getBoundingClientRect();
       const preferredWidth = Number.parseFloat(getComputedStyle(panel).fontSize) * widths[size.current];
       const width = Math.min(preferredWidth, Math.max(0, bounds.right - bounds.left - 16), Math.max(0, (viewport?.width ?? window.innerWidth) - 32));
-      if (width <= 0 || bounds.bottom - bounds.top < 32 || rect.bottom <= bounds.top || rect.top >= bounds.bottom) {
+      if (width <= 0 || bounds.bottom - bounds.top < 32 || hidden) {
         panel.removeAttribute('data-placement');
         panel.style.removeProperty('left');
         panel.style.removeProperty('top');
@@ -139,8 +150,8 @@ export function AnchoredDialogContent({
       const scaleY = rect.height / Math.max(1, panel.offsetHeight);
       const x = rect.left - position.left - pivotX * (1 - scaleX);
       const y = rect.top - position.top - pivotY * (1 - scaleY);
-      const buttonStyle = getComputedStyle(opener);
-      const radius = Math.min(Number.parseFloat(buttonStyle.borderTopLeftRadius) || 0, rect.height / 2, rect.width / 2);
+      const corner = entry ? String(entry.surface.borderRadius) : getComputedStyle(opener).borderTopLeftRadius;
+      const radius = Math.min(Number.parseFloat(corner) || 0, rect.height / 2, rect.width / 2);
       panel.style.setProperty('--orbis-confirm-origin', `${pivotX}px`);
       panel.style.setProperty('--orbis-confirm-start', `translate3d(${x}px, ${y}px, 0) scale(${scaleX}, ${scaleY})`);
       panel.style.setProperty('--orbis-confirm-start-radius', `${radius / scaleX}px / ${radius / scaleY}px`);
@@ -150,7 +161,10 @@ export function AnchoredDialogContent({
         document.documentElement.dataset.orbisEffects !== 'low' &&
         !window.matchMedia('(prefers-reduced-motion: reduce)').matches
       ) {
-        paint = animateConfirmationSurface(panel, opener);
+        paint = animateConfirmationSurface(panel, opener, {
+          entry,
+          home: () => (held && !(question && wasDeclined(panel)) ? (anchor.current ?? opener) : opener),
+        });
       }
     }
 
@@ -186,7 +200,29 @@ export function AnchoredDialogContent({
       window.visualViewport?.removeEventListener('resize', schedulePosition);
       window.visualViewport?.removeEventListener('scroll', schedulePosition);
     };
-  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, topLayer]);
+  }, [alignChoices, anchor, beside, expand, menuItem, morph, panel, pointX, pointY, question, topLayer]);
+
+  useLayoutEffect(() => {
+    // The entry may be gone by the time its question is answered. The menu is not.
+    const menu = opened.current?.panel === panel ? opened.current?.held?.closest('[role="menu"]') : undefined;
+    if (!panel || !menu) return;
+    const tell = (name: string) => menu.dispatchEvent(new CustomEvent(name));
+    const end = () => tell(question && wasDeclined(panel) ? menuQuestion.declined : menuQuestion.answered);
+    let open = false;
+    const follow = () => {
+      if (open === (panel.dataset.state === 'open')) return;
+      open = !open;
+      if (open) tell(menuQuestion.asked);
+      else end();
+    };
+    follow();
+    const observer = new MutationObserver(follow);
+    observer.observe(panel, { attributeFilter: ['data-state'] });
+    return () => {
+      observer.disconnect();
+      if (open) end();
+    };
+  }, [panel, question]);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: Another size only moves the open panel. It must not open again.
   useLayoutEffect(() => reposition.current?.(), [props.size]);
@@ -220,7 +256,7 @@ export function AnchoredDialogContent({
           event.preventDefault();
           return;
         }
-        const item = menuItem?.current;
+        const item = menuItem?.current ?? opened.current?.held;
         if (item?.isConnected && item.getClientRects().length && !item.matches('[aria-disabled="true"]')) {
           event.preventDefault();
           item.focus({ preventScroll: true });

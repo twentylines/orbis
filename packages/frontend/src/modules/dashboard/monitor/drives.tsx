@@ -354,7 +354,9 @@ function MoreOfDrive({ drive, refresh }: { drive: DriveHealth; refresh: () => vo
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end">
           <DropdownMenuItem onSelect={refresh}>Read again</DropdownMenuItem>
-          <DropdownMenuItem onSelect={() => setOpen(true)}>SMART values</DropdownMenuItem>
+          <DropdownMenuItem asks onSelect={() => setOpen(true)}>
+            SMART values
+          </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
       <Dialog open={open} onOpenChange={setOpen}>

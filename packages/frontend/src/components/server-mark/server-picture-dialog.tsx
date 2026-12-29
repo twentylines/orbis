@@ -1,7 +1,7 @@
 import { serverColours, serverPictures, type ServerColour, type ServerLook, type ServerPicture as Device } from '@runtipi/common/schemas/cluster';
 import { useThemed } from '@/modules/themes/theme-box';
 import { useMutation } from '@tanstack/react-query';
-import { type RefObject, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { InlineFeedback } from '@/components/ui/Alert/Alert';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogHeader, DialogTitle } from '@/components/ui/Dialog/Dialog';
@@ -116,17 +116,17 @@ function Choices({ id }: { id: string }) {
       {wrong ? <InlineFeedback>{wrong}</InlineFeedback> : null}
       <div className="server-look-actions">
         <Button type="button" variant="outline" disabled={change.isPending} onClick={() => file.current?.click()}>
-          Own picture
+          Upload picture
         </Button>
         <Button type="button" variant="outline" disabled={!look || change.isPending} onClick={() => choose({ look: null })}>
-          Automatic
+          Reset
         </Button>
         <input
           ref={file}
           type="file"
           accept="image/*"
           hidden
-          aria-label="Own picture"
+          aria-label="Upload picture"
           onChange={(event) => {
             void upload(event.target.files?.[0]);
             event.target.value = '';
@@ -137,21 +137,13 @@ function Choices({ id }: { id: string }) {
   );
 }
 
-export function ServerPictureDialog({
-  server,
-  from,
-  onClose,
-}: {
-  server: { id: string; name: string } | null;
-  from: RefObject<HTMLElement | null>;
-  onClose: () => void;
-}) {
+export function ServerPictureDialog({ server, onClose }: { server: { id: string; name: string } | null; onClose: () => void }) {
   const last = useRef(server);
   if (server) last.current = server;
   const shown = last.current;
   return (
     <Dialog open={server !== null} onOpenChange={(open) => !open && onClose()}>
-      <PressedDialogContent size="sm" from={from} className="server-look-dialog" aria-describedby={undefined}>
+      <PressedDialogContent size="sm" className="server-look-dialog" aria-describedby={undefined}>
         <DialogHeader>
           <DialogTitle>Picture of {shown?.name}</DialogTitle>
         </DialogHeader>

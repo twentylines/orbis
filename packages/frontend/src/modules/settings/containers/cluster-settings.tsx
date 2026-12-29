@@ -61,8 +61,6 @@ export function ClusterSettings() {
   const [clusterName, setClusterName] = useState(cluster.data?.name ?? '');
   const [picturing, setPicturing] = useState<{ id: string; name: string } | null>(null);
   const [power, setPower] = useState<PowerQuestion | null>(null);
-  const pictureButton = useRef<HTMLElement | null>(null);
-  const pictureButtons = useRef(new Map<string, HTMLElement | null>());
   const authorityRequests = useRef(authorityRequestGate());
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState({ text: '', failed: false });
@@ -178,7 +176,9 @@ export function ClusterSettings() {
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onSelect={() => askRemoval('membership')}>Leave cluster</DropdownMenuItem>
+                    <DropdownMenuItem asks onSelect={() => askRemoval('membership')}>
+                      Leave cluster
+                    </DropdownMenuItem>
                   </DropdownMenuContent>
                 </DropdownMenu>
               ) : null}
@@ -189,22 +189,11 @@ export function ClusterSettings() {
             {rows.map((server) => {
               const name = server.local ? preferences.serverName : server.name;
               const state = server.local ? undefined : stateOf(server);
-              const change = () => {
-                pictureButton.current = pictureButtons.current.get(server.id) ?? null;
-                setPicturing({ id: server.id, name });
-              };
+              const change = () => setPicturing({ id: server.id, name });
               return (
                 <li part="card" key={server.id} data-arrived={message.text === pairedWith(server.name) || undefined}>
                   {changesPictures ? (
-                    <button
-                      type="button"
-                      className="cluster-server-picture"
-                      aria-label={`Change the picture of ${name}`}
-                      ref={(button) => {
-                        pictureButtons.current.set(server.id, button);
-                      }}
-                      onClick={change}
-                    >
+                    <button type="button" className="cluster-server-picture" aria-label={`Change the picture of ${name}`} onClick={change}>
                       <ServerMark id={server.id} />
                     </button>
                   ) : (
@@ -235,15 +224,23 @@ export function ClusterSettings() {
                             </a>
                           </DropdownMenuItem>
                         ) : null}
-                        {changesPictures ? <DropdownMenuItem onSelect={change}>Change picture</DropdownMenuItem> : null}
+                        {changesPictures ? (
+                          <DropdownMenuItem asks onSelect={change}>
+                            Change picture
+                          </DropdownMenuItem>
+                        ) : null}
                         {changesPictures && state?.kind === 'online'
                           ? powerChoices.map((action) => (
-                              <DropdownMenuItem key={action} onSelect={() => setPower({ id: server.id, name, action })}>
+                              <DropdownMenuItem asks key={action} onSelect={() => setPower({ id: server.id, name, action })}>
                                 {powerWords[action].verb}
                               </DropdownMenuItem>
                             ))
                           : null}
-                        {canManage ? <DropdownMenuItem onSelect={() => askRemoval(server.id)}>Remove</DropdownMenuItem> : null}
+                        {canManage ? (
+                          <DropdownMenuItem asks onSelect={() => askRemoval(server.id)}>
+                            Remove
+                          </DropdownMenuItem>
+                        ) : null}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   )}
@@ -254,7 +251,7 @@ export function ClusterSettings() {
         </ClusterSection>
       )}
       <ServerPowerDialog order={power} onClose={() => setPower(null)} />
-      <ServerPictureDialog server={picturing} from={pictureButton} onClose={() => setPicturing(null)} />
+      <ServerPictureDialog server={picturing} onClose={() => setPicturing(null)} />
       <Dialog open={canManage && pairingOpen} onOpenChange={setPairingOpen}>
         <PressedDialogContent size="sm" className="cluster-pair-dialog">
           <DialogHeader>

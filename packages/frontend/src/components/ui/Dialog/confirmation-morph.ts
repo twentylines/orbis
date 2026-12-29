@@ -1,7 +1,9 @@
+import type { PressedEntry } from './pressed';
+
 const duration = 390;
 const returnDuration = 305;
 
-function surfaceStyle(node: HTMLElement): Keyframe {
+export function surfaceStyle(node: HTMLElement): Keyframe {
   const style = getComputedStyle(node);
   return {
     backgroundColor: style.backgroundColor,
@@ -19,13 +21,23 @@ export function captureConfirmationOpener(opener: HTMLElement) {
   captured.set(opener, surfaceStyle(opener));
 }
 
-export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLElement, { tall = false } = {}) {
+export function animateConfirmationSurface(
+  panel: HTMLElement,
+  opener: HTMLElement,
+  { tall = false, entry, home = () => opener }: { tall?: boolean; entry?: PressedEntry; home?: () => HTMLElement } = {},
+) {
   if (!captured.has(opener)) captureConfirmationOpener(opener);
-  const start = captured.get(opener);
+  const start = entry?.surface ?? captured.get(opener);
   captured.delete(opener);
   if (!start || typeof panel.animate !== 'function') return;
 
-  const origin = opener.getBoundingClientRect();
+  /** An entry of a menu that is gone is only a place next to its button. The way back may lead to another control. */
+  let end = opener;
+  const place = () => {
+    const box = end.getBoundingClientRect();
+    return entry && panel.dataset.state !== 'closed' ? new DOMRect(box.left + entry.left, box.top + entry.top, entry.width, entry.height) : box;
+  };
+  const origin = place();
   const target = panel.getBoundingClientRect();
   if (!origin.width || !origin.height || !target.width || !target.height) return;
 
@@ -37,7 +49,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
   panel.append(surface);
 
   const sync = () => {
-    const button = opener.isConnected ? opener.getBoundingClientRect() : origin;
+    const button = end.isConnected ? place() : origin;
     const panelBox = panel.getBoundingClientRect();
     for (const [prefix, box] of [
       ['origin', button.width && button.height ? button : origin],
@@ -79,7 +91,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
   const timing = { duration, fill: 'both' } as const;
   // The original glyph stays at the button. Never fly a copy of it through
   // the dialog or restore a stale label after a confirmed operation.
-  const labelMotion = opener.animate([{ opacity: 1 }, { opacity: 0, offset: 0.16 }, { opacity: 0 }], timing);
+  const labelMotion = entry ? undefined : opener.animate([{ opacity: 1 }, { opacity: 0, offset: 0.16 }, { opacity: 0 }], timing);
   const content = Array.from(panel.children).filter((child) => child !== surface);
   const contentMotions = content.map((child) =>
     child.animate(
@@ -87,7 +99,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
       timing,
     ),
   );
-  const motions = [motion, labelMotion, ...contentMotions];
+  const motions = [motion, ...(labelMotion ? [labelMotion] : []), ...contentMotions];
 
   const restoreOpener = () => {
     surface.remove();
@@ -104,6 +116,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
       return;
     }
     if (returns.length) return;
+    end = home();
     // A page change can resize the open panel right before dismissal.
     // Reattach the painted layer at the live bounds before sampling it.
     panel.setAttribute('data-confirmation-travel', '');
@@ -112,17 +125,18 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
     // Reversing the opening spring would play its slow settling tail first.
     const { left, top, width, height } = surface.getBoundingClientRect();
     const from = { ...surfaceStyle(surface), left: `${left}px`, top: `${top}px`, width: `${width}px`, height: `${height}px` };
-    const labelOpacity = getComputedStyle(opener).opacity;
+    const labelOpacity = getComputedStyle(end).opacity;
     const opacity = content.map((child) => getComputedStyle(child).opacity);
     for (const part of motions) part.pause();
     surface.style.transformOrigin = 'center';
     const timing = { duration: returnDuration, fill: 'both' } as const;
+    const back = entry || end !== opener ? { ...buttonBounds, ...surfaceStyle(end) } : buttonBounds;
     const shrink = surface.animate(
       [
         { ...from, transform: 'scale(1)', easing: 'cubic-bezier(.32,.47,.35,1)' },
-        { ...buttonBounds, transform: 'scale(.91)', offset: 0.64, easing: 'cubic-bezier(.2,.7,.3,1)' },
-        { ...buttonBounds, transform: 'scale(1.035)', offset: 0.82, easing: 'ease-out' },
-        { ...buttonBounds, transform: 'scale(1)' },
+        { ...back, transform: 'scale(.91)', offset: 0.64, easing: 'cubic-bezier(.2,.7,.3,1)' },
+        { ...back, transform: 'scale(1.035)', offset: 0.82, easing: 'ease-out' },
+        { ...back, transform: 'scale(1)' },
       ],
       timing,
     );
@@ -131,7 +145,7 @@ export function animateConfirmationSurface(panel: HTMLElement, opener: HTMLEleme
     returns.push(surface.animate([{ opacity: 1, offset: 0.49 }, { opacity: 0, offset: 0.64 }, { opacity: 0 }], timing));
     returns.push(
       shrink,
-      opener.animate(
+      end.animate(
         [
           { opacity: labelOpacity, scale: '1' },
           { opacity: 0, scale: '.91', offset: 0.49 },

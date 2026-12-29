@@ -436,6 +436,10 @@ body[data-has-orbis-theme] .dropdown-item:is(:hover, :focus, [data-highlighted])
   background: color-mix(in srgb, var(--desktop-preset-tint) 18%, transparent);
   color: var(--desktop-ink);
 }
+/* The mouse still rests where the question had its button. Only the entry that asked is marked until it moves. */
+body[data-has-orbis-theme] .orbis-dropdown-menu:has(.dropdown-item[data-highlighted]) .dropdown-item:hover:not([data-highlighted]) {
+  background: transparent;
+}
 body[data-has-orbis-theme] .modal-content .form-control,
 body[data-has-orbis-theme] .modal-content .form-select,
 body[data-has-orbis-theme] :is(.form-control, .form-select, .input-group-text) {

@@ -116,7 +116,9 @@ export const AppBackups = ({ info, status }: Props) => {
               </Button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={uploadModalDisclosure.open}>Add a backup file</DropdownMenuItem>
+              <DropdownMenuItem asks onSelect={uploadModalDisclosure.open}>
+                Add a backup file
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         }
@@ -143,7 +145,7 @@ export const AppBackups = ({ info, status }: Props) => {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     <DropdownMenuItem onSelect={() => handleDownloadClick(backup)}>{t('APP_BACKUP_DOWNLOAD')}</DropdownMenuItem>
-                    <DropdownMenuItem onSelect={() => openFor(backup, deleteBackupModalDisclosure)}>
+                    <DropdownMenuItem asks onSelect={() => openFor(backup, deleteBackupModalDisclosure)}>
                       {t('DELETE_BACKUP_MODAL_SUBMIT')}
                     </DropdownMenuItem>
                   </DropdownMenuContent>

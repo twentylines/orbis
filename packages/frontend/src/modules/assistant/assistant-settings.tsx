@@ -243,7 +243,7 @@ export function AssistantSettings() {
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
                     {more.map(([words, run]) => (
-                      <DropdownMenuItem key={words} onSelect={run}>
+                      <DropdownMenuItem asks={words === 'Remove' || words === 'Sign in again'} key={words} onSelect={run}>
                         {words}
                       </DropdownMenuItem>
                     ))}
